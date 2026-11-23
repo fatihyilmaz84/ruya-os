@@ -739,7 +739,9 @@ mod tests {
                 "Session1.xml Day",
                 "Session1.xml Running",
                 "Session1.xml Session",
-                "Store1.xml App"
+                "Store1.xml App",
+                "Store1.xml Day",
+                "Store1.xml Job"
             ],
             "a new record block is listed here; a missing one is not in the shape the parser reads"
         );

@@ -18,6 +18,9 @@ Item {
         function onJobsReconciled() { host.jobsAtReconcile = Object.keys(Store.jobs) }
     }
 
+    SignalSpy { id: actions; target: Store; signalName: "jobActionDone" }
+    SignalSpy { id: stats; target: Store; signalName: "downloadStatsLoaded" }
+
     TestCase {
         id: tc
         name: "StoreBackend"
@@ -25,12 +28,16 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            // A job table the last test asked for lands before the reset, not in this test.
+            tryVerify(() => Store.mockPendingJobLists() === 0)
             Store.mockReset()
             tryVerify(() => Store.catalogue.length === 13)
             tryVerify(() => Store.installed.length === 3)
             tryVerify(() => Store.mockPendingReplies() === 0)   // the reset's own replies have landed
             finished.clear()
             reconciled.clear()
+            actions.clear()
+            stats.clear()
             host.jobsAtReconcile = []
         }
 
@@ -432,6 +439,143 @@ Item {
             tryCompare(finished, "count", 2)
             tryVerify(() => !isInstalled("org.example.Editor"))
             verify(!Store.mockDataDeleted("org.example.Editor"))
+        }
+
+        // ---- Job record v2 and the job actions (RUY-28) ----
+
+        function queued(id) { return Store.queue.find(j => j.appId === id) }
+
+        function test_a_running_job_carries_bytes_and_a_rate() {
+            const id = "org.example.Racer"
+            Store.install(id)
+            tryVerify(() => Store.jobs[id] !== undefined && Store.jobs[id].bytesDone > 0, 3000)
+            const job = Store.jobs[id]
+            compare(job.state, "running")
+            compare(job.source, "store")
+            compare(job.title, "Turbo Racer")
+            verify(job.bytesTotal > 0, "the download size is known")
+            verify(job.rateBps > 0, "a rate while bytes come in")
+            verify(job.etaS > 0)
+            verify(job.resumable)
+            compare(queued(id).id, job.id, "the queue has the same job")
+            tryCompare(finished, "count", 1)
+            verify(!Store.queue.some(j => j.id === job.id), "a finished job leaves the queue")
+        }
+
+        function test_pause_and_resume_a_running_job() {
+            const id = "org.example.Racer"
+            Store.install(id)
+            tryVerify(() => Store.jobs[id] !== undefined, 3000)
+            const jobId = Store.jobs[id].id
+            Store.mockPauseJobs(true)               // the job stands still while it is paused
+            const bytes = Store.jobs[id].bytesDone
+            Store.pauseJob(jobId)
+            tryCompare(actions, "count", 1)
+            compare(actions.signalArguments[0][0], "pause")
+            compare(actions.signalArguments[0][1], jobId)
+            compare(actions.signalArguments[0][2], "ok")
+            compare(Store.jobs[id], undefined, "a paused job is not running")
+            compare(queued(id).state, "paused")
+            compare(queued(id).bytesDone, bytes, "it keeps what it fetched")
+            compare(queued(id).position, 0)
+            compare(finished.count, 0, "no JobFinished for a pause")
+            Store.install(id)
+            tryCompare(finished, "count", 1)
+            compare(finished.signalArguments[0][1], "busy", "a paused job holds its app")
+            Store.pauseJob(jobId)
+            tryCompare(actions, "count", 2)
+            compare(actions.signalArguments[1][2], "wrong-state")
+            Store.mockPauseJobs(false)
+            Store.resumeJob(jobId)
+            tryCompare(actions, "count", 3)
+            compare(actions.signalArguments[2][2], "ok")
+            tryCompare(finished, "count", 2, 5000)
+            compare(finished.signalArguments[1][0], id)
+            compare(finished.signalArguments[1][1], "ok")
+        }
+
+        function test_a_paused_job_does_not_hold_the_queue() {
+            const first = "org.example.Racer"
+            const second = "org.example.Platformer"
+            Store.mockPauseJobs(true)
+            Store.install(first)
+            Store.install(second)
+            tryVerify(() => queued(second) !== undefined && queued(second).position === 1)
+            Store.pauseJob(queued(first).id)
+            tryCompare(actions, "count", 1)
+            compare(queued(first).state, "paused")
+            Store.mockPauseJobs(false)
+            tryCompare(finished, "count", 1, 5000)
+            compare(finished.signalArguments[0][0], second, "the next job ran")
+            compare(finished.signalArguments[0][1], "ok")
+            verify(!isInstalled(first))
+        }
+
+        function test_cancel_a_queued_job_and_a_running_one() {
+            const running = "org.example.Racer"
+            const waiting = "org.example.Platformer"
+            Store.mockPauseJobs(true)
+            Store.install(running)
+            Store.install(waiting)
+            tryVerify(() => queued(waiting) !== undefined)
+            Store.cancelJob(queued(waiting).id)
+            tryCompare(finished, "count", 1)
+            compare(finished.signalArguments[0][0], waiting)
+            compare(finished.signalArguments[0][1], "cancelled")
+            Store.cancelJob(queued(running).id)
+            tryCompare(finished, "count", 2)
+            compare(finished.signalArguments[1][0], running)
+            compare(finished.signalArguments[1][1], "cancelled")
+            compare(Store.queue.length, 0)
+            compare(Object.keys(Store.jobs).length, 0)
+            verify(!isInstalled(running) && !isInstalled(waiting), "nothing installed")
+            tryCompare(actions, "count", 2)
+            compare(actions.signalArguments[0][2], "ok")
+            compare(actions.signalArguments[1][2], "ok")
+        }
+
+        function test_move_sets_the_order_and_refusals_have_their_status() {
+            const ids = ["org.example.Racer", "org.example.Platformer", "org.example.Retro", "org.example.Player"]
+            Store.mockPauseJobs(true)
+            for (const id of ids)
+                Store.install(id)
+            tryVerify(() => Store.queue.length === 4)
+            Store.moveJob(queued(ids[3]).id, 1)
+            tryCompare(actions, "count", 1)
+            compare(actions.signalArguments[0][2], "ok")
+            compare(Store.queue.map(j => j.appId), [ids[0], ids[3], ids[1], ids[2]], "running first, then by position")
+            Store.moveJob(queued(ids[1]).id, 0)
+            Store.moveJob(queued(ids[1]).id, 4)
+            Store.moveJob(queued(ids[0]).id, 1)       // it runs
+            Store.moveJob("mock-999", 1)
+            Store.uninstall("org.example.Puzzle", false)
+            tryVerify(() => queued("org.example.Puzzle") !== undefined)
+            Store.pauseJob(queued("org.example.Puzzle").id)
+            tryCompare(actions, "count", 6)
+            compare([1, 2, 3, 4, 5].map(i => actions.signalArguments[i][2]),
+                    ["invalid", "invalid", "wrong-state", "unknown-job", "unsupported"])
+            Store.mockPauseJobs(false)
+            tryCompare(finished, "count", 5, 10000)
+            compare([0, 1, 2, 3, 4].map(i => finished.signalArguments[i][0]),
+                    [ids[0], ids[3], ids[1], ids[2], "org.example.Puzzle"])
+        }
+
+        function test_download_stats_count_todays_bytes() {
+            Store.install("org.example.Puzzle")      // installed already: refused, nothing counted
+            Store.install("org.example.Racer")
+            tryCompare(finished, "count", 2, 5000)
+            Store.loadDownloadStats(1)
+            tryCompare(stats, "count", 1)
+            compare(stats.signalArguments[0][0], "ok")
+            const days = stats.signalArguments[0][1]
+            compare(days.length, 1)
+            compare(days[0].jobs, 1)
+            compare(days[0].failed, 0)
+            compare(days[0].bytes, Store.app("org.example.Racer").downloadSize, "the whole download")
+            Store.loadDownloadStats(0)
+            tryCompare(stats, "count", 2)
+            compare(stats.signalArguments[1][0], "invalid")
+            compare(stats.signalArguments[1][1].length, 0)
         }
     }
 }

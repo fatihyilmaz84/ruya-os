@@ -20,6 +20,10 @@
     "invalid"           malformed argument (for the permission calls also: an unknown key, or a
                         key the app does not ask for: an override never grants)
     "not-withdrawable"  WithdrawPermission/RestorePermission of a key the console leaves alone
+    "unknown-job"       PauseJob/ResumeJob/CancelJob/MoveJob: no job with that id in the table
+    "wrong-state"       PauseJob of a job that is not running or queued, ResumeJob of a job that is
+                        not paused, CancelJob of a finished job, MoveJob of a job that is not queued
+    "unsupported"       PauseJob of a job that is not resumable (a remove or a rollback)
     "failed"            internal error
 
   JobFinished statuses (a job is a queued transaction; there is one transaction queue):
@@ -29,8 +33,61 @@
     "signature"         a commit or remote failed signature verification
     "missing-runtime"   a runtime the app needs could not be installed
     "disk-full"         not enough space
+    "cancelled"         CancelJob reached the job before Flatpak deployed anything (RUY-28)
 
   Jobs are named by an opaque string returned from Install/Uninstall/Update/Rollback.
+
+  Job record v2 (ADR-026, RUY-28; ListJobs and JobChanged). Update1 and Play1 use the same record,
+  with their own source; the shell's Downloads model merges the three by `source`. Unknown numbers
+  are 0, never a guess.
+
+  Job record (a{sv}), keys:
+    id           s   the job name returned by Install/Uninstall/Update/Rollback
+    source       s   "store"
+    kind         s   "install" | "remove" (Uninstall) | "update" | "rollback" ("runner" is
+                     reserved for runner extensions)
+    app          s   Flatpak application id
+    title        s   the app's name from the catalogue when the job was queued, else its id
+    state        s   "queued" | "running" | "paused" | "finished". A paused job keeps its place in
+                     the table but does not hold the queue: the next queued job runs
+    status       s   "" unless finished, then the JobFinished status ("ok", "failed",
+                     "cancelled", ...)
+    reason       s   "" | "interrupted" (the service died while the job was queued or running and
+                     cannot resume Flatpak's transaction: the job is "finished", "failed") |
+                     "playing" (paused by the download policy, not by the player; ResumeJob clears
+                     it) | "restarted" (paused in an earlier boot: the objects it fetched are gone,
+                     Resume starts the download over)
+    phase        s   "download" | "install" | "update" | "remove"
+    percent      u   0-100: libflatpak's own progress of the whole transaction (it counts objects
+                     this boot already has, so a resumed install starts above 0), never decreasing
+                     within a job, across its runs too; 100 for an "ok" job, 0 for one that never ran
+    bytes_done   t   bytes fetched over the network for this job, all its runs added up (what
+                     GetDownloadStats counts; after a resume it can exceed the completed share,
+                     because objects in flight at the pause are fetched again); never decreasing
+    bytes_total  t   the sum of the transaction's operations' download sizes, known before the
+                     first byte; 0 = unknown (the UI then shows no size)
+    rate_bps     t   smoothed rate while running: byte counts sampled once a second, exponential
+                     smoothing with a 5 s time constant; 0 after 10 s without a byte; 0 = unknown
+    eta_s        u   bytes_total * (100 - percent) / 100 / rate_bps rounded up while running;
+                     0 = unknown (the total or the rate is 0)
+    position     u   1-based place among the queued jobs (MoveJob), 0 for running, paused and
+                     finished jobs
+    resumable    b   PauseJob is offered: true for install and update jobs (they download), false
+                     for remove and rollback (PauseJob answers "unsupported")
+    started      x   unix seconds the job first ran, 0 while it never ran
+    finished     x   unix seconds it finished, 0 while not finished
+
+  Day record (a{sv}), keys:
+    day          s   the local day, "YYYY-MM-DD"
+    bytes        t   bytes this service fetched that day
+    jobs         u   jobs that finished that day, whatever their status
+    failed       u   of those, the ones that failed (any status but "ok" and "cancelled")
+
+  Byte source: the flatpak command prints no byte counts at all, and with --noninteractive no
+  progress either (RUY-27, measured: one "Installing app/..." line in 33 s while 335 MB arrived).
+  The transactions therefore run through libflatpak (FlatpakTransaction on the system
+  installation, its operations' download sizes and its progress's bytes transferred), cancelled
+  through its GCancellable; the listings still run the flatpak command.
 
   Every list is a plain array and every record an a{sv} dictionary, so fields can be added later
   without breaking clients (unknown keys are ignored). The installed list is re-read after InstalledChanged,
@@ -146,29 +203,71 @@
     </method>
 
     <!--
-      The service's job table: the jobs queued or running and the last finished ones (the 20 most
-      recent), oldest first. The shell calls it when it (re)connects, because a client that was away
-      (the service restarted, or the shell did) has missed the signals, and replaces what it shows
-      by the answer. One dictionary per job:
-        id       s   the job name returned by Install/Uninstall/Update/Rollback
-        app      s   Flatpak application id
-        kind     s   "install" | "remove" (Uninstall) | "update" | "rollback"
-        state    s   "queued" | "running" | "finished"
-        status   s   "" unless state is "finished", then the JobFinished status ("ok", "failed", ...)
-        reason   s   "" or "interrupted": the service died while the job was queued or running and
-                     cannot resume Flatpak's transaction. The job then reports state "finished",
-                     status "failed" - unless its result is visible in Flatpak (a running install of
-                     an installed app, a running remove of an app that is gone): that is status "ok"
-                     with no reason. A restarted service never reports a job as queued or running
-                     that it did not start itself.
-        percent  u   0-100 (100 for an "ok" job, 0 for a queued one)
-        phase    s   as JobProgress ("download" | "install" | "update" | "remove")
-      Job names continue after a restart (they are never reused). The table is kept in the service's
-      state directory, so a finished job can be listed after a restart too. No signal announces a
-      restart-time correction: the new bus name owner is the announcement.
+      The service's job table: the jobs queued, running or paused and the last finished ones (the
+      20 most recent), oldest first, each a Job record (see the header). The shell calls it when it
+      (re)connects, because a client that was away (the service restarted, or the shell did) has
+      missed the signals, and replaces what it shows by the answer. After a restart a job the
+      previous run left queued or running is "finished": "failed" with reason "interrupted" -
+      unless its result is visible in Flatpak (a running install of an installed app, a running
+      remove of an app that is gone): that is "ok" with no reason. A job the previous run left
+      paused is still paused, with reason "restarted" when the boot changed (the per-boot pause of
+      PauseJob). A restarted service never reports a job as queued or running that it did not
+      start itself. Job names continue after a restart (they are never reused). The table is kept
+      in the service's state directory, so a finished job can be listed after a restart too. No
+      signal announces a restart-time correction: the new bus name owner is the announcement.
     -->
     <method name="ListJobs">
       <arg name="jobs" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Running: the transaction is cancelled and the job becomes "paused" once it has stopped
+         (JobChanged; no JobFinished); the objects fetched so far stay in the system repository
+         for this boot (OSTree's staging directory is named by the boot id: measured, a resumed
+         install fetched 240 of 335 MB after 127 MB had arrived). Queued: it is paused where it
+         is. A pause that comes after Flatpak deployed the app ends the job "ok" instead (read
+         back from the installation, as for CancelJob). -->
+    <method name="PauseJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The paused job is queued first (position 1) and runs when the running job ends; the
+         transaction is started again and fetches only what this boot does not have yet. A job
+         whose app went away meanwhile (the remote dropped it, or the app of an update was
+         uninstalled) runs and finishes with Flatpak's status ("failed"); it never holds the
+         queue. -->
+    <method name="ResumeJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Running: the transaction is cancelled; queued or paused: it never runs and finishes at
+         once. The job finishes with status "cancelled" (JobFinished). Fetched objects are left to
+         OSTree's own cleanup; nothing is installed. A cancel during the install phase (after the
+         download) reports what Flatpak left, read back from the installation as at a restart:
+         "ok" when the deploy already happened (an install whose app is installed, a remove whose
+         app is gone), else "cancelled". -->
+    <method name="CancelJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- A queued job moves to `position` (1-based among the queued jobs); the others keep their
+         order. JobChanged is sent for every job whose position changed. -->
+    <method name="MoveJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="position" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Per local day, newest first, the days of the last `days` (1..90, today included) that
+         have bytes, each a Day record (see the header); status "invalid" for any other `days`.
+         Kept in a root-only ledger beside the job table (download-stats in the state directory)
+         for 90 days, at most 90 entries. -->
+    <method name="GetDownloadStats">
+      <arg name="days" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="stats" type="aa{sv}" direction="out"/>
     </method>
 
     <!--
@@ -261,14 +360,15 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- phase: "download" | "install" | "update" | "remove"; percent 0-100, never decreasing within a job. -->
-    <signal name="JobProgress">
-      <arg name="job" type="s"/>
-      <arg name="percent" type="u"/>
-      <arg name="phase" type="s"/>
+    <!-- The job's whole record (Job record, see the header): on every state change (queued,
+         running, paused, finished, a new position) and at most once a second per running job
+         while its numbers move. Replaces JobProgress (RUY-28). -->
+    <signal name="JobChanged">
+      <arg name="job" type="a{sv}"/>
     </signal>
 
-    <!-- Always sent once per job; InstalledChanged for a successful job comes first. -->
+    <!-- Always sent once per finished job (not for a pause); InstalledChanged for a successful
+         job comes first, then the job's last JobChanged. -->
     <signal name="JobFinished">
       <arg name="job" type="s"/>
       <arg name="status" type="s"/>

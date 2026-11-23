@@ -50,7 +50,7 @@ remove=(
 # update path run). Globs; checked against the dry run and against the final package set.
 protected=(
     bootc ostree ostree-libs rpm-ostree systemd systemd-udev systemd-libs greenboot 'greenboot-*'
-    NetworkManager NetworkManager-libnm NetworkManager-wifi wpa_supplicant flatpak bluez udisks2 upower
+    NetworkManager NetworkManager-libnm NetworkManager-wifi wpa_supplicant flatpak flatpak-libs bluez udisks2 upower
     openssh-server openssh-clients selinux-policy selinux-policy-targeted 'kernel*' 'kmod-*'
     polkit bubblewrap xdg-dbus-proxy python3 python3-libs skopeo podman dbus-broker pipewire
     wireplumber ffmpeg ffmpeg-libs 'qt6-*' 'xorg-x11-drv-nvidia*' 'mesa-*' 'linux-firmware*'
@@ -119,7 +119,7 @@ dnf -y remove "${to_remove[@]}"
 
 # 3: still there. Exact names (every one is installed in the image today).
 must_stay=(
-    bootc ostree rpm-ostree systemd greenboot NetworkManager flatpak bluez udisks2 upower
+    bootc ostree rpm-ostree systemd greenboot NetworkManager flatpak flatpak-libs bluez udisks2 upower
     openssh-server selinux-policy-targeted kernel-core polkit bubblewrap xdg-dbus-proxy python3
     skopeo podman dbus-broker pipewire wireplumber ffmpeg plymouth mdadm libsmbclient
     samba-client-libs libwbclient cloud-utils-growpart bootupd

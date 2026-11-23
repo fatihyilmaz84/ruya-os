@@ -2,6 +2,9 @@
 #include "MockArt.h"
 #include "../library/MockLibraryBackend.h"
 
+#include <QDate>
+#include <QDateTime>
+
 #include <algorithm>
 
 namespace {
@@ -197,6 +200,8 @@ void MockStoreBackend::reset()
     m_timer.stop();
     m_paused = false;
     m_jobs.clear();
+    m_pausedJobs.clear();
+    m_stats.clear();
     jobBook().forgetAll();
     m_finishedJobs.clear();
     m_dataDeleted.clear();
@@ -405,16 +410,65 @@ void MockStoreBackend::reject(const QString &id, const QString &status)
 
 void MockStoreBackend::startJob(const QString &id, Job::Kind kind)
 {
-    for (const Job &j : std::as_const(m_jobs)) {
-        if (j.id == id) {
-            reject(id, QStringLiteral("busy"));
-            return;
-        }
+    const auto busy = [&id](const Job &j) { return j.id == id; };
+    if (std::any_of(m_jobs.cbegin(), m_jobs.cend(), busy) || std::any_of(m_pausedJobs.cbegin(), m_pausedJobs.cend(), busy)) {
+        reject(id, QStringLiteral("busy"));
+        return;
     }
-    m_jobs.append({id, kind, 0, QStringLiteral("mock-%1").arg(++m_jobCounter)});
-    jobBook().track(m_jobs.last().jobId, id); // as the D-Bus client does once the call is answered
+    Job job;
+    job.id = id;
+    job.kind = kind;
+    job.jobId = QStringLiteral("mock-%1").arg(++m_jobCounter);
+    const int i = indexOf(id);
+    job.title = i >= 0 ? m_apps.at(i).name : id;
+    // An install or an update downloads the app's size; a remove fetches nothing.
+    job.total = kind == Job::Uninstall || i < 0 ? 0 : m_apps.at(i).downloadSize;
+    m_jobs.append(job);
+    jobBook().track(job.jobId, id); // as the D-Bus client does once the call is answered
+    // The mock's first job is the running one (jobTable); the others are queued at their index.
+    const uint at = uint(m_jobs.size() - 1);
+    jobBook().onChanged(recordOf(job, at == 0 ? QStringLiteral("running") : QStringLiteral("queued"), at));
     if (!m_paused && !m_timer.isActive())
         m_timer.start();
+}
+
+QString MockStoreBackend::phaseOf(const Job &job)
+{
+    if (job.kind == Job::Update)
+        return QStringLiteral("update");
+    if (job.kind == Job::Uninstall)
+        return QStringLiteral("remove");
+    return job.percent < 50 ? QStringLiteral("download") : QStringLiteral("install");
+}
+
+StoreJob MockStoreBackend::recordOf(const Job &job, const QString &state, uint position) const
+{
+    StoreJob r;
+    r.id = job.jobId;
+    r.appId = job.id;
+    r.kind = kindName(job.kind);
+    r.state = state;
+    r.percent = uint(job.percent);
+    r.phase = phaseOf(job);
+    r.title = job.title;
+    r.source = QStringLiteral("store");
+    r.bytesDone = job.bytes;
+    r.bytesTotal = job.total;
+    r.position = state == QLatin1String("queued") ? position : 0;
+    r.resumable = job.kind != Job::Uninstall;
+    r.started = job.started;
+    if (state == QLatin1String("running") && job.bytes < job.total) {
+        // The download is cut into ten steps (0-49 %): a tenth of the total per step.
+        r.rateBps = job.total / 10 * 1000 / qulonglong(m_stepMs);
+        r.etaS = uint((job.total - job.bytes + r.rateBps - 1) / r.rateBps);
+    }
+    return r;
+}
+
+void MockStoreBackend::announceQueue()
+{
+    for (int i = 1; i < m_jobs.size(); ++i)
+        jobBook().onChanged(recordOf(m_jobs.at(i), QStringLiteral("queued"), uint(i)));
 }
 
 void MockStoreBackend::pauseJobs(bool paused)
@@ -473,17 +527,16 @@ void MockStoreBackend::step()
         return;
     }
     Job &job = m_jobs.first();
+    if (job.started == 0)
+        job.started = QDateTime::currentSecsSinceEpoch();
     job.percent = std::min(100, job.percent + (job.kind == Job::Uninstall ? 50 : 5));
-    QString phase = QStringLiteral("remove");
-    if (job.kind == Job::Update)
-        phase = QStringLiteral("update");
-    else if (job.kind == Job::Install)
-        phase = job.percent < 50 ? QStringLiteral("download") : QStringLiteral("install");
-    jobBook().onProgress(job.jobId, uint(job.percent), phase);
+    job.bytes = std::max(job.bytes, job.total * qulonglong(std::min(job.percent, 50)) / 50);
+    jobBook().onChanged(recordOf(job, QStringLiteral("running"), 0));
 
     if (job.id == Broken && job.kind == Job::Install && job.percent >= 60) {
         const Job done = m_jobs.takeFirst();
         finish(done, QStringLiteral("failed"));
+        announceQueue();
     } else if (job.percent >= 100) {
         const Job done = m_jobs.takeFirst();
         AppInfo &a = m_apps[indexOf(done.id)];
@@ -503,15 +556,29 @@ void MockStoreBackend::step()
         }
         emit installedChanged();
         finish(done, QStringLiteral("ok"));
+        announceQueue();
     }
     if (m_jobs.isEmpty())
         m_timer.stop();
 }
 
-void MockStoreBackend::finish(const Job &job, const QString &status)
+void MockStoreBackend::finish(const Job &job, const QString &status, const QString &reason)
 {
-    m_finishedJobs.append({job.jobId, job.id, kindName(job.kind), QStringLiteral("finished"), status, QString(),
-                           status == QLatin1String("ok") ? 100u : uint(job.percent), QString()});
+    StoreJob r = recordOf(job, QStringLiteral("finished"), 0);
+    r.status = status;
+    r.reason = reason;
+    r.rateBps = 0;
+    r.etaS = 0;
+    if (status == QLatin1String("ok"))
+        r.percent = 100;
+    r.finished = QDateTime::currentSecsSinceEpoch();
+    m_finishedJobs.append(r);
+    DayStat &day = m_stats[QDate::currentDate().toString(Qt::ISODate)];
+    day.bytes += job.bytes;
+    ++day.jobs;
+    if (status != QLatin1String("ok") && status != QLatin1String("cancelled"))
+        ++day.failed;
+    jobBook().onChanged(r);
     jobBook().onFinished(job.jobId, status);
 }
 
@@ -525,15 +592,127 @@ QString MockStoreBackend::kindName(Job::Kind kind)
 QList<StoreJob> MockStoreBackend::jobTable() const
 {
     QList<StoreJob> out = m_finishedJobs;
-    for (int i = 0; i < m_jobs.size(); ++i) {
-        const Job &j = m_jobs.at(i);
-        const QString phase = j.kind == Job::Update ? QStringLiteral("update")
-                            : j.kind == Job::Uninstall ? QStringLiteral("remove")
-                            : j.percent < 50 ? QStringLiteral("download") : QStringLiteral("install");
-        out.append({j.jobId, j.id, kindName(j.kind), i == 0 ? QStringLiteral("running") : QStringLiteral("queued"),
-                    QString(), QString(), uint(j.percent), phase});
-    }
+    for (int i = 0; i < m_jobs.size(); ++i)
+        out.append(recordOf(m_jobs.at(i), i == 0 ? QStringLiteral("running") : QStringLiteral("queued"), uint(i)));
+    for (const Job &j : std::as_const(m_pausedJobs))
+        out.append(recordOf(j, QStringLiteral("paused"), 0));
     return out;
+}
+
+void MockStoreBackend::replyJobAction(const QString &action, const QString &job, const QString &status)
+{
+    QTimer::singleShot(0, this, [this, action, job, status] { emit jobActionDone(action, job, status); });
+}
+
+int MockStoreBackend::jobIndex(const QList<Job> &jobs, const QString &jobId)
+{
+    for (int i = 0; i < jobs.size(); ++i) {
+        if (jobs.at(i).jobId == jobId)
+            return i;
+    }
+    return -1;
+}
+
+bool MockStoreBackend::finishedJob(const QString &jobId) const
+{
+    return std::any_of(m_finishedJobs.cbegin(), m_finishedJobs.cend(), [&jobId](const StoreJob &j) { return j.id == jobId; });
+}
+
+void MockStoreBackend::pauseJob(const QString &jobId)
+{
+    const int i = jobIndex(m_jobs, jobId);
+    QString status = QStringLiteral("ok");
+    if (i < 0) {
+        status = jobIndex(m_pausedJobs, jobId) >= 0 || finishedJob(jobId) ? QStringLiteral("wrong-state")
+                                                                            : QStringLiteral("unknown-job");
+    } else if (m_jobs.at(i).kind == Job::Uninstall) {
+        status = QStringLiteral("unsupported");
+    } else {
+        // Running or queued: it stops and keeps what it fetched; the queue goes on.
+        const Job job = m_jobs.takeAt(i);
+        m_pausedJobs.append(job);
+        jobBook().onChanged(recordOf(job, QStringLiteral("paused"), 0));
+        announceQueue();
+        if (m_jobs.isEmpty())
+            m_timer.stop();
+    }
+    replyJobAction(QStringLiteral("pause"), jobId, status);
+}
+
+void MockStoreBackend::resumeJob(const QString &jobId)
+{
+    const int i = jobIndex(m_pausedJobs, jobId);
+    QString status = QStringLiteral("ok");
+    if (i < 0) {
+        status = jobIndex(m_jobs, jobId) >= 0 || finishedJob(jobId) ? QStringLiteral("wrong-state")
+                                                                      : QStringLiteral("unknown-job");
+    } else {
+        // Queued first: right after the running job.
+        m_jobs.insert(std::min<int>(1, int(m_jobs.size())), m_pausedJobs.takeAt(i));
+        if (m_jobs.size() == 1)
+            jobBook().onChanged(recordOf(m_jobs.first(), QStringLiteral("queued"), 1));
+        announceQueue();
+        if (!m_paused && !m_timer.isActive())
+            m_timer.start();
+    }
+    replyJobAction(QStringLiteral("resume"), jobId, status);
+}
+
+void MockStoreBackend::cancelJob(const QString &jobId)
+{
+    QString status = QStringLiteral("ok");
+    int i = jobIndex(m_jobs, jobId);
+    if (i >= 0) {
+        finish(m_jobs.takeAt(i), QStringLiteral("cancelled"));
+        announceQueue();
+        if (m_jobs.isEmpty())
+            m_timer.stop();
+    } else if ((i = jobIndex(m_pausedJobs, jobId)) >= 0) {
+        finish(m_pausedJobs.takeAt(i), QStringLiteral("cancelled"));
+    } else {
+        status = finishedJob(jobId) ? QStringLiteral("wrong-state") : QStringLiteral("unknown-job");
+    }
+    replyJobAction(QStringLiteral("cancel"), jobId, status);
+}
+
+void MockStoreBackend::moveJob(const QString &jobId, uint position)
+{
+    const int i = jobIndex(m_jobs, jobId);
+    QString status = QStringLiteral("ok");
+    if (i < 0) {
+        status = jobIndex(m_pausedJobs, jobId) >= 0 || finishedJob(jobId) ? QStringLiteral("wrong-state")
+                                                                            : QStringLiteral("unknown-job");
+    } else if (i == 0) {
+        status = QStringLiteral("wrong-state"); // it runs
+    } else if (position == 0 || position >= uint(m_jobs.size())) {
+        status = QStringLiteral("invalid"); // the queued ones are m_jobs[1..]
+    } else {
+        m_jobs.move(i, int(position));
+        announceQueue();
+    }
+    replyJobAction(QStringLiteral("move"), jobId, status);
+}
+
+void MockStoreBackend::getDownloadStats(uint days)
+{
+    QVariantList out;
+    QString status = QStringLiteral("ok");
+    if (days < 1 || days > 90) {
+        status = QStringLiteral("invalid");
+    } else {
+        const QDate today = QDate::currentDate();
+        for (auto it = m_stats.cend(); it != m_stats.cbegin();) {
+            --it;
+            const QDate day = QDate::fromString(it.key(), Qt::ISODate);
+            if (it.value().bytes == 0 || day > today || day.daysTo(today) >= qint64(days))
+                continue;
+            out.append(QVariantMap{{QStringLiteral("day"), it.key()},
+                                   {QStringLiteral("bytes"), it.value().bytes},
+                                   {QStringLiteral("jobs"), it.value().jobs},
+                                   {QStringLiteral("failed"), it.value().failed}});
+        }
+    }
+    QTimer::singleShot(0, this, [this, status, out] { emit downloadStatsLoaded(status, out); });
 }
 
 void MockStoreBackend::listJobs()
@@ -568,9 +747,14 @@ void MockStoreBackend::loseService()
 {
     for (const Job &j : std::as_const(m_jobs)) {
         // The service cannot resume Flatpak's transaction: the job ends as failed, interrupted.
-        m_finishedJobs.append({j.jobId, j.id, kindName(j.kind), QStringLiteral("finished"), QStringLiteral("failed"),
-                               QStringLiteral("interrupted"), uint(j.percent), QString()});
+        StoreJob r = recordOf(j, QStringLiteral("finished"), 0);
+        r.status = QStringLiteral("failed");
+        r.reason = QStringLiteral("interrupted");
+        r.rateBps = 0;
+        r.etaS = 0;
+        m_finishedJobs.append(r);
     }
+    // Paused jobs are in the service's table on disk: the next owner lists them paused again.
     m_timer.stop();
     m_jobs.clear();
     emit serviceLost(jobBook().lose());
@@ -585,8 +769,13 @@ void MockStoreBackend::forgetJobs()
 void MockStoreBackend::endJobsUnheard(const QString &status)
 {
     for (const Job &j : std::as_const(m_jobs)) {
-        m_finishedJobs.append({j.jobId, j.id, kindName(j.kind), QStringLiteral("finished"), status, QString(),
-                               status == QLatin1String("ok") ? 100u : uint(j.percent), QString()});
+        StoreJob r = recordOf(j, QStringLiteral("finished"), 0);
+        r.status = status;
+        r.rateBps = 0;
+        r.etaS = 0;
+        if (status == QLatin1String("ok"))
+            r.percent = 100;
+        m_finishedJobs.append(r);
     }
     m_timer.stop();
     m_jobs.clear();
@@ -594,8 +783,14 @@ void MockStoreBackend::endJobsUnheard(const QString &status)
 
 void MockStoreBackend::recordFinishedJob(const QString &appId, const QString &kind, const QString &status)
 {
-    m_finishedJobs.append({QStringLiteral("mock-other-%1").arg(++m_jobCounter), appId, kind, QStringLiteral("finished"),
-                           status, QString(), 0u, QString()});
+    StoreJob r;
+    r.id = QStringLiteral("mock-other-%1").arg(++m_jobCounter);
+    r.appId = appId;
+    r.kind = kind;
+    r.state = QStringLiteral("finished");
+    r.status = status;
+    r.source = QStringLiteral("store");
+    m_finishedJobs.append(r);
 }
 
 void MockStoreBackend::regainService(const QStringList &finishedApps)

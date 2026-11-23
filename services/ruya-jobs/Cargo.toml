@@ -1,0 +1,10 @@
+[package]
+name = "ruya-jobs"
+description = "RuyaOS: the download job record's numbers (ADR-026): smoothed rate, ETA, the per-day stats ledger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-days = { path = "../ruya-days" }  # the ledger's local days and their "YYYY-MM-DD" names

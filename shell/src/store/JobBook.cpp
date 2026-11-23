@@ -28,7 +28,9 @@ void JobBook::replay(const QString &job, const QString &app)
             m_apps.remove(job);
             emit jobFinished(app, e.status);
         } else {
-            emit jobProgress(app, int(e.percent), e.phase);
+            StoreJob record = e.record;
+            record.appId = app;
+            emit jobChanged(app, record);
         }
     }
 }
@@ -46,21 +48,27 @@ void JobBook::forgetAll()
     m_early.clear();
 }
 
-void JobBook::onProgress(const QString &job, uint percent, const QString &phase)
+void JobBook::onChanged(const StoreJob &record)
 {
-    const Signal s{job, false, percent, phase, QString(), ++m_signals};
+    const Signal s{record.id, false, record, QString(), ++m_signals};
     if (m_lists > 0)
         m_log.append(s);
-    const auto it = m_apps.constFind(job);
-    if (it != m_apps.cend())
-        emit jobProgress(it.value(), int(percent), phase);
-    else if (m_calls > 0)
-        m_early[job].append(s);
+    emit recordChanged(record);
+    if (record.state == QLatin1String("finished"))
+        return; // its JobFinished follows
+    const auto it = m_apps.constFind(record.id);
+    if (it != m_apps.cend()) {
+        StoreJob mapped = record;
+        mapped.appId = it.value();
+        emit jobChanged(it.value(), mapped);
+    } else if (m_calls > 0) {
+        m_early[record.id].append(s);
+    }
 }
 
 void JobBook::onFinished(const QString &job, const QString &status)
 {
-    const Signal s{job, true, 0, QString(), status, ++m_signals};
+    const Signal s{job, true, StoreJob(), status, ++m_signals};
     if (m_lists > 0)
         m_log.append(s);
     const QString app = m_apps.take(job);
@@ -112,10 +120,10 @@ void JobBook::listAnswered(quint64 request, QList<StoreJob> jobs)
                 j.phase.clear();
                 if (s.status == QLatin1String("ok"))
                     j.percent = 100;
-            } else if (j.state != QLatin1String("finished")) {
-                j.state = QStringLiteral("running");
-                j.percent = s.percent;
-                j.phase = s.phase;
+            } else if (j.state != QLatin1String("finished") && s.record.state != QLatin1String("finished")) {
+                const QString key = j.appId; // the table's key stays (Play: an install's path)
+                j = s.record;
+                j.appId = key;
             }
         }
     }

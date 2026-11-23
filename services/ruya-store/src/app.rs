@@ -15,6 +15,12 @@ pub enum Status {
     Invalid,
     /// A permission the console does not withdraw (WithdrawPermission, RestorePermission).
     NotWithdrawable,
+    /// The job actions (PauseJob, ResumeJob, CancelJob, MoveJob): no job with that id.
+    UnknownJob,
+    /// A job action the job's state does not allow (pausing a finished job, ...).
+    WrongState,
+    /// PauseJob of a job that downloads nothing (remove, rollback).
+    Unsupported,
     Failed,
 }
 
@@ -30,6 +36,9 @@ impl Status {
             Status::Forbidden => "forbidden",
             Status::Invalid => "invalid",
             Status::NotWithdrawable => "not-withdrawable",
+            Status::UnknownJob => "unknown-job",
+            Status::WrongState => "wrong-state",
+            Status::Unsupported => "unsupported",
             Status::Failed => "failed",
         }
     }
@@ -44,6 +53,8 @@ pub enum JobStatus {
     Signature,
     MissingRuntime,
     DiskFull,
+    /// CancelJob reached the job before Flatpak deployed anything.
+    Cancelled,
 }
 
 impl JobStatus {
@@ -55,6 +66,7 @@ impl JobStatus {
             JobStatus::Signature => "signature",
             JobStatus::MissingRuntime => "missing-runtime",
             JobStatus::DiskFull => "disk-full",
+            JobStatus::Cancelled => "cancelled",
         }
     }
 
@@ -66,6 +78,7 @@ impl JobStatus {
             "signature" => JobStatus::Signature,
             "missing-runtime" => JobStatus::MissingRuntime,
             "disk-full" => JobStatus::DiskFull,
+            "cancelled" => JobStatus::Cancelled,
             _ => return None,
         })
     }
@@ -116,6 +129,8 @@ pub struct App {
     pub update_available: bool,
     /// Where to install it from (not part of the record).
     pub remote: String,
+    /// The branch the remote offers it in (`stable` first): what an install asks libflatpak for.
+    pub branch: String,
 }
 
 impl App {
@@ -133,12 +148,23 @@ impl App {
 
 /// A remote name as flatpak accepts it, and nothing that could be read as an option.
 pub fn valid_remote_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name
+    plain_word(name)
+}
+
+/// 1 to 64 of `[A-Za-z0-9._-]`, starting with a letter or digit: remote names and branches.
+fn plain_word(word: &str) -> bool {
+    !word.is_empty()
+        && word.len() <= 64
+        && word.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && word
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+/// A Flatpak branch ("stable", "beta", "23.08"): what a ref's last part may be, nothing that could
+/// be read as an option or a path.
+pub fn valid_branch(branch: &str) -> bool {
+    plain_word(branch)
 }
 
 /// A commit id as `flatpak update --commit` takes it.

@@ -28,7 +28,7 @@ public:
     void listJobs() override;
 
 private slots:
-    void onJobProgress(const QString &job, uint percent, const QString &phase);
+    void onJobChanged(const QVariantMap &job);
     void onJobFinished(const QString &job, const QString &status);
     void onDeveloperModeChanged(bool on);
 

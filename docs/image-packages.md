@@ -61,7 +61,7 @@ every build).
 | `bluez` | `ruya-devices` Bluetooth (`bluetooth.service`, `bluetoothctl`, `btmon` for debugging on the Dell) |
 | `upower`, `upower-libs` | controller batteries (`ruya-devices`) |
 | `pipewire-pulseaudio`, `pipewire-alsa`, `pipewire-utils` | audio: PulseAudio and ALSA clients through PipeWire; `pw-dump` is what `ruya-devices` reads. `pipewire` and `wireplumber` come with them. **Never** `pulseaudio` or `jack` (conflict) |
-| `fedora-flathub-remote` | the signed Flathub `.flatpakrepo`, used by `ruya-flathub-remote.service`. It pulls `flatpak`, which `ruya-store`, `ruya-library` and `ruya-session` run; `bubblewrap` and `xdg-dbus-proxy` come with it (sandbox) |
+| `fedora-flathub-remote` | the signed Flathub `.flatpakrepo`, used by `ruya-flathub-remote.service`. It pulls `flatpak`, which `ruya-store`, `ruya-library` and `ruya-session` run (`flatpak-libs`, listed beside it, is libflatpak: `ruya-store` runs its transactions through it, RUY-28; Fedora's CLI does not link it); `bubblewrap` and `xdg-dbus-proxy` come with it (sandbox) |
 | `greenboot-default-health-checks` | `greenboot`, the automatic rollback (`greenboot-healthcheck.service`) |
 | `chrony` | the clock: TLS, update checks, the scheduled night restart |
 | `cloud-utils-growpart` | `bootc-generic-growpart` grows the root partition of a disk image on first boot |

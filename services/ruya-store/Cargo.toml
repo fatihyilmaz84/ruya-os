@@ -1,6 +1,6 @@
 [package]
 name = "ruya-store"
-description = "RuyaOS app store: catalogue and install jobs over the flatpak CLI (org.ruyaos.Store1)"
+description = "RuyaOS app store: catalogue and install jobs over Flatpak (org.ruyaos.Store1)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,9 +15,11 @@ futures-lite = "2"
 async-io = "2"  # timers; already in the tree through zbus
 blocking = "1"  # runs the blocking AddRemote off the executor; already in the tree through zbus
 async-channel = "2"  # job events from the runner thread to the signal emitter; already in the tree through zbus
+ruya-jobs = { path = "../ruya-jobs" }  # the job record's rate, ETA and the download stats ledger (ADR-026, shared with ruya-update)
+ruya-days = { path = "../ruya-days" }  # the ledger's local day
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "pty", "termios", "fs"] }  # a pseudo-terminal for flatpak's progress bar (already in the tree through async-io)
+libflatpak = "0.7"  # transactions with bytes and a cancel (RUY-28: the CLI prints no bytes); MIT, over Fedora's flatpak-libs
 
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)

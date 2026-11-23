@@ -27,21 +27,19 @@ pub const BUS_NAME: &str = "org.ruyaos.Play1";
 /// The object path.
 pub const OBJECT_PATH: &str = "/org/ruyaos/Play1";
 
-/// A job starts this long after its method returned, so the reply is on the wire before the first
-/// `JobProgress` (the Store's rule).
+/// A job starts this long after its method returned, so the reply is on the wire before the job's
+/// first `JobChanged` as running (the Store's rule).
 const START_DELAY: Duration = Duration::from_millis(100);
 
 /// What the job thread and the watchers want sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
-    /// `JobProgress`.
-    Progress {
-        /// The job.
-        job: String,
-        /// 0-100.
-        percent: u32,
-        /// The phase word.
-        phase: String,
+    /// `JobChanged`: the job's whole record and its place among the queued jobs.
+    Changed {
+        /// The record as the table has it now.
+        record: Box<JobRecord>,
+        /// 1-based among the queued jobs, 0 otherwise.
+        position: u32,
     },
     /// `JobFinished`.
     Finished {
@@ -87,24 +85,63 @@ pub fn source_record(c: &sources::Candidate) -> Dict {
     ])
 }
 
-/// The job record of `ListJobs`.
-pub fn job_record(r: &JobRecord) -> Dict {
+/// The job record of `ListJobs` and `JobChanged`: Store1's job record v2 (ADR-026, RUY-28) with
+/// source "play", plus the package `path`. A `.play` job is not paused and measures no rate:
+/// `resumable` is false, `rate_bps` and `eta_s` are 0 (unknown). `position` is its place among
+/// the queued jobs (`positions`).
+pub fn job_record(r: &JobRecord, position: u32) -> Dict {
     let status = match (r.state, r.status) {
         (JobState::Finished, Some(s)) => s.as_str(),
         _ => "",
     };
     dict(vec![
         ("id", Value::from(r.job.clone())),
+        ("source", Value::from("play")),
         ("kind", Value::from(r.kind.as_str().to_string())),
         ("path", Value::from(r.path.clone())),
         ("app", Value::from(r.app.clone())),
-        ("name", Value::from(r.name.clone())),
+        ("title", Value::from(r.name.clone())),
         ("state", Value::from(r.state.as_str().to_string())),
         ("status", Value::from(status.to_string())),
         ("reason", Value::from(r.reason().to_string())),
         ("percent", Value::from(r.percent.min(100))),
         ("phase", Value::from(r.phase.as_str().to_string())),
+        ("bytes_done", Value::from(r.bytes_done)),
+        ("bytes_total", Value::from(r.bytes_total)),
+        ("rate_bps", Value::from(0u64)),
+        ("eta_s", Value::from(0u32)),
+        ("position", Value::from(position)),
+        ("resumable", Value::from(false)),
+        ("started", Value::from(r.started)),
+        ("finished", Value::from(r.finished)),
     ])
+}
+
+/// Each job's place among the queued jobs of the table (1-based, in the order they run), 0 for
+/// the others.
+pub fn positions(jobs: &[JobRecord]) -> Vec<u32> {
+    let mut next = 0;
+    jobs.iter()
+        .map(|j| {
+            if j.state == JobState::Queued {
+                next += 1;
+                next
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
+/// `JobChanged` of one job as the table has it now; `None` when it is not in the table.
+fn changed(importer: &Importer, job: &str) -> Option<Signal> {
+    let jobs = importer.list_jobs();
+    let places = positions(&jobs);
+    let at = jobs.iter().position(|j| j.job == job)?;
+    Some(Signal::Changed {
+        record: Box::new(jobs[at].clone()),
+        position: places[at],
+    })
 }
 
 fn risk_word(r: Risk) -> &'static str {
@@ -293,24 +330,21 @@ impl PlayIface {
         std::thread::spawn(move || {
             std::thread::sleep(START_DELAY);
             while importer
-                .run_next(&mut |event| {
-                    let signal = match event {
-                        Event::Progress {
-                            job,
-                            percent,
-                            phase,
-                            ..
-                        } => Signal::Progress {
-                            job,
-                            percent,
-                            phase: phase.as_str().to_string(),
-                        },
-                        Event::Finished { job, status } => Signal::Finished {
+                .run_next(&mut |event| match event {
+                    Event::Progress { job, .. } => {
+                        if let Some(signal) = changed(&importer, &job) {
+                            let _ = events.send_blocking(signal);
+                        }
+                    }
+                    Event::Finished { job, status } => {
+                        if let Some(signal) = changed(&importer, &job) {
+                            let _ = events.send_blocking(signal);
+                        }
+                        let _ = events.send_blocking(Signal::Finished {
                             job,
                             status: status.as_str().to_string(),
-                        },
-                    };
-                    let _ = events.send_blocking(signal);
+                        });
+                    }
                 })
                 .is_some()
             {}
@@ -368,6 +402,9 @@ impl PlayIface {
     /// The answer (status, job) of a call that queued a job: the queue runs when it accepted.
     fn started(&self, (status, job): (MethodStatus, String)) -> (String, String) {
         if status == MethodStatus::Ok {
+            if let Some(signal) = changed(&self.importer, &job) {
+                self.send(signal);
+            }
             self.kick();
         }
         (status.as_str().to_string(), job)
@@ -496,19 +533,18 @@ impl PlayIface {
 
     /// The job table.
     async fn list_jobs(&self) -> Vec<Dict> {
-        self.importer.list_jobs().iter().map(job_record).collect()
+        let jobs = self.importer.list_jobs();
+        jobs.iter()
+            .zip(positions(&jobs))
+            .map(|(j, place)| job_record(j, place))
+            .collect()
     }
 
     #[zbus(signal)]
     async fn developer_mode_changed(emitter: &SignalEmitter<'_>, on: bool) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn job_progress(
-        emitter: &SignalEmitter<'_>,
-        job: String,
-        percent: u32,
-        phase: String,
-    ) -> zbus::Result<()>;
+    async fn job_changed(emitter: &SignalEmitter<'_>, job: Dict) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn job_finished(
@@ -561,11 +597,9 @@ pub async fn forward(connection: Connection, signals: Receiver<Signal>) {
                 .await?;
             let emitter = iface.signal_emitter();
             match signal {
-                Signal::Progress {
-                    job,
-                    percent,
-                    phase,
-                } => PlayIface::job_progress(emitter, job, percent, phase).await,
+                Signal::Changed { record, position } => {
+                    PlayIface::job_changed(emitter, job_record(&record, position)).await
+                }
                 Signal::Finished { job, status } => {
                     PlayIface::job_finished(emitter, job, status).await
                 }
@@ -579,5 +613,24 @@ pub async fn forward(connection: Connection, signals: Receiver<Signal>) {
         if let Err(err) = sent {
             eprintln!("ruya-play: emitting a signal failed: {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::jobs::JobKind;
+
+    #[test]
+    fn queued_jobs_are_numbered_in_table_order_and_the_others_have_no_place() {
+        let mut jobs: Vec<JobRecord> = (1..=4)
+            .map(|n| JobRecord::queued(&format!("job-{n}"), JobKind::Install, "/p"))
+            .collect();
+        jobs[0].state = JobState::Running;
+        jobs[2].state = JobState::Finished;
+        assert_eq!(positions(&jobs), [0, 1, 0, 2]);
+        let record = job_record(&jobs[3], 2);
+        assert_eq!(&*record["position"], &Value::from(2u32));
+        assert_eq!(&*record["state"], &Value::from("queued"));
     }
 }

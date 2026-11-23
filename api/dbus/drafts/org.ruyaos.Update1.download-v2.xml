@@ -4,7 +4,8 @@
   DRAFT (RUY-27 spike, lead, 2026-11-23): the OS image download as an ADR-026 v2 job for
   org.ruyaos.Update1. Not served by anything. RUY-29 merges these members into
   api/dbus/org.ruyaos.Update1.xml together with the implementation, the mock and the shell client,
-  and deletes this file. The record is the one in drafts/org.ruyaos.Store1.jobs-v2.xml with
+  and deletes this file. The record is Store1's Job record (org.ruyaos.Store1.xml, merged by RUY-28;
+  the rate, the ETA and the stats ledger are the shared crate services/ruya-jobs) with
   source "update", kind "os", app "" and title "RuyaOS <version>"; Update1 has at most one job.
 
   Byte source (spike finding): `bootc upgrade|switch --progress-fd <fd>` (bootc 1.17.1; the fd

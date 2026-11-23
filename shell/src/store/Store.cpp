@@ -66,11 +66,24 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
         if (!m_lastQuery.isEmpty() || m_gamepadOnly)
             m_backend->search(m_lastQuery, m_gamepadOnly, 0);
     });
-    connect(m_backend.get(), &StoreBackend::jobProgress, this, [this](const QString &id, int percent, const QString &phase) {
-        m_lost.remove(id); // a job after the lost one: the lost one is history
-        m_jobs.insert(id, QVariantMap{{QStringLiteral("percent"), percent}, {QStringLiteral("phase"), phase}});
-        emit jobsChanged();
+    connect(m_backend.get(), &StoreBackend::jobChanged, this, [this](const QString &id, const StoreJob &record) {
+        if (record.state == QLatin1String("running")) {
+            m_lost.remove(id); // a job after the lost one: the lost one is history
+            m_jobs.insert(id, record.toVariant());
+            emit jobsChanged();
+        } else if (m_jobs.remove(id)) { // paused (or queued again): not running any more
+            emit jobsChanged();
+        }
     });
+    connect(m_backend.get(), &StoreBackend::recordChanged, this, [this](const StoreJob &record) {
+        if (record.state == QLatin1String("finished"))
+            m_queue.remove(record.id);
+        else
+            m_queue.insert(record.id, record);
+        emit queueChanged();
+    });
+    connect(m_backend.get(), &StoreBackend::jobActionDone, this, &Store::jobActionDone);
+    connect(m_backend.get(), &StoreBackend::downloadStatsLoaded, this, &Store::downloadStatsLoaded);
     connect(m_backend.get(), &StoreBackend::jobFinished, this, [this](const QString &id, const QString &status) {
         m_lost.remove(id);
         if (m_jobs.remove(id))
@@ -90,6 +103,10 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
             m_jobs.clear();
             emit jobsChanged();
         }
+        if (!m_queue.isEmpty()) {
+            m_queue.clear();
+            emit queueChanged();
+        }
         // The job by its id: its app may get others. key() assumes one tracked job per app, which
         // holds because the service refuses a second job of an app with "busy".
         for (const QString &id : ids)
@@ -100,14 +117,19 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
     connect(m_backend.get(), &StoreBackend::jobsListed, this, [this](const QList<StoreJob> &jobs) {
         // The table is the truth: it replaces what was shown, which may be stale.
         QVariantMap running;
+        QHash<QString, StoreJob> active;
         for (const StoreJob &j : jobs) {
             if (j.state == QLatin1String("running"))
-                running.insert(j.appId, QVariantMap{{QStringLiteral("percent"), int(j.percent)}, {QStringLiteral("phase"), j.phase}});
+                running.insert(j.appId, j.toVariant());
+            if (j.state != QLatin1String("finished"))
+                active.insert(j.id, j);
         }
         if (running != m_jobs) {
             m_jobs = running;
             emit jobsChanged();
         }
+        m_queue = active;
+        emit queueChanged();
         // An app whose job was given up as failed may have a different result: Flatpak finished
         // it, or it failed for another reason. That job is found by its id (the app may have had
         // others since). What is "failed" already needs no second word.
@@ -141,6 +163,51 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
 }
 
 Store::~Store() = default;
+
+QVariantList Store::queue() const
+{
+    QList<StoreJob> jobs = m_queue.values();
+    // Running first, then the queued ones by position, then the paused ones; the job id keeps it stable.
+    const auto rank = [](const StoreJob &j) {
+        return j.state == QLatin1String("running") ? 0 : j.state == QLatin1String("queued") ? 1 : 2;
+    };
+    std::sort(jobs.begin(), jobs.end(), [&rank](const StoreJob &a, const StoreJob &b) {
+        if (rank(a) != rank(b))
+            return rank(a) < rank(b);
+        if (a.position != b.position)
+            return a.position < b.position;
+        return a.id < b.id;
+    });
+    QVariantList out;
+    for (const StoreJob &j : std::as_const(jobs))
+        out.append(j.toVariant());
+    return out;
+}
+
+void Store::pauseJob(const QString &jobId)
+{
+    m_backend->pauseJob(jobId);
+}
+
+void Store::resumeJob(const QString &jobId)
+{
+    m_backend->resumeJob(jobId);
+}
+
+void Store::cancelJob(const QString &jobId)
+{
+    m_backend->cancelJob(jobId);
+}
+
+void Store::moveJob(const QString &jobId, int position)
+{
+    m_backend->moveJob(jobId, uint(std::max(0, position)));
+}
+
+void Store::loadDownloadStats(int days)
+{
+    m_backend->getDownloadStats(uint(std::max(0, days)));
+}
 
 Store *Store::create(QQmlEngine *, QJSEngine *)
 {
@@ -374,6 +441,10 @@ void Store::mockReset()
     if (!m_jobs.isEmpty()) {
         m_jobs.clear();
         emit jobsChanged();
+    }
+    if (!m_queue.isEmpty()) {
+        m_queue.clear();
+        emit queueChanged();
     }
 }
 

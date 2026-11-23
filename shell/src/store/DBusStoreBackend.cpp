@@ -94,16 +94,7 @@ AppInfo toApp(const QVariantMap &d)
 
 StoreJob toJob(const QVariantMap &d)
 {
-    StoreJob j;
-    j.id = d.value(QStringLiteral("id")).toString();
-    j.appId = d.value(QStringLiteral("app")).toString();
-    j.kind = d.value(QStringLiteral("kind")).toString();
-    j.state = d.value(QStringLiteral("state")).toString();
-    j.status = d.value(QStringLiteral("status")).toString();
-    j.reason = d.value(QStringLiteral("reason")).toString();
-    j.percent = d.value(QStringLiteral("percent")).toUInt();
-    j.phase = d.value(QStringLiteral("phase")).toString();
-    return j;
+    return StoreJob::fromDict(d, d.value(QStringLiteral("app")).toString());
 }
 
 // aa{sv}
@@ -148,8 +139,7 @@ DBusStoreBackend::DBusStoreBackend(QObject *parent)
     });
     m_bus.connect(Service, Path, Interface, QStringLiteral("InstalledChanged"), this, SIGNAL(installedChanged()));
     m_bus.connect(Service, Path, Interface, QStringLiteral("CatalogChanged"), this, SIGNAL(catalogChanged()));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("JobProgress"), this,
-                  SLOT(onJobProgress(QString, uint, QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("JobChanged"), this, SLOT(onJobChanged(QVariantMap)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("JobFinished"), this, SLOT(onJobFinished(QString, QString)));
 }
 
@@ -329,9 +319,77 @@ void DBusStoreBackend::resetPermissions(const QString &id)
     changePermission(QStringLiteral("ResetPermissions"), id, QString(), {id});
 }
 
-void DBusStoreBackend::onJobProgress(const QString &job, uint percent, const QString &phase)
+void DBusStoreBackend::onJobChanged(const QVariantMap &job)
 {
-    jobBook().onProgress(job, percent, phase);
+    jobBook().onChanged(toJob(job));
+}
+
+void DBusStoreBackend::jobAction(const QString &method, const QString &action, const QString &job,
+                                 const QVariantList &args)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, method);
+    msg.setArguments(args);
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, method, action, job](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (!reply.isValid()) {
+            qWarning("ruya-shell: Store1 %s %s failed: %s", qPrintable(method), qPrintable(job),
+                     qPrintable(reply.error().message()));
+            emit jobActionDone(action, job, QStringLiteral("failed"));
+            return;
+        }
+        emit jobActionDone(action, job, reply.argumentAt<0>());
+    });
+}
+
+void DBusStoreBackend::pauseJob(const QString &job)
+{
+    jobAction(QStringLiteral("PauseJob"), QStringLiteral("pause"), job, {job});
+}
+
+void DBusStoreBackend::resumeJob(const QString &job)
+{
+    jobAction(QStringLiteral("ResumeJob"), QStringLiteral("resume"), job, {job});
+}
+
+void DBusStoreBackend::cancelJob(const QString &job)
+{
+    jobAction(QStringLiteral("CancelJob"), QStringLiteral("cancel"), job, {job});
+}
+
+void DBusStoreBackend::moveJob(const QString &job, uint position)
+{
+    jobAction(QStringLiteral("MoveJob"), QStringLiteral("move"), job, {job, position});
+}
+
+void DBusStoreBackend::getDownloadStats(uint days)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("GetDownloadStats"));
+    msg << days;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        const QDBusMessage reply = w->reply();
+        // (status s, stats aa{sv})
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2) {
+            qWarning("ruya-shell: Store1 GetDownloadStats failed: %s", qPrintable(reply.errorMessage()));
+            emit downloadStatsLoaded(QStringLiteral("failed"), {});
+            return;
+        }
+        QVariantList days;
+        const QDBusArgument arg = reply.arguments().at(1).value<QDBusArgument>();
+        arg.beginArray();
+        while (!arg.atEnd()) {
+            const QVariantMap d = parseDict(arg);
+            days.append(QVariantMap{{QStringLiteral("day"), d.value(QStringLiteral("day")).toString()},
+                                    {QStringLiteral("bytes"), d.value(QStringLiteral("bytes")).toULongLong()},
+                                    {QStringLiteral("jobs"), d.value(QStringLiteral("jobs")).toUInt()},
+                                    {QStringLiteral("failed"), d.value(QStringLiteral("failed")).toUInt()}});
+        }
+        arg.endArray();
+        emit downloadStatsLoaded(reply.arguments().at(0).toString(), days);
+    });
 }
 
 void DBusStoreBackend::onJobFinished(const QString &job, const QString &status)

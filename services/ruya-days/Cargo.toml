@@ -1,0 +1,10 @@
+[package]
+name = "ruya-days"
+description = "RuyaOS: the local day of a moment and the calendar (shared by the per-day ledgers)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"  # localtime_r for the device time zone (already in the tree)

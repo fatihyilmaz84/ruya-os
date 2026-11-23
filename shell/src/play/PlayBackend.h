@@ -148,7 +148,7 @@ public:
         : QObject(parent)
         , m_jobs(this)
     {
-        connect(&m_jobs, &JobBook::jobProgress, this, &PlayBackend::jobProgress);
+        connect(&m_jobs, &JobBook::jobChanged, this, &PlayBackend::jobChanged);
         connect(&m_jobs, &JobBook::jobFinished, this, &PlayBackend::jobFinished);
         connect(&m_jobs, &JobBook::jobsListed, this, &PlayBackend::jobsListed);
     }
@@ -179,7 +179,8 @@ signals:
     // A transport failure is "failed".
     void answered(const QString &op, const QString &key, const QString &status);
     void developerModeChanged(bool on);
-    void jobProgress(const QString &key, int percent, const QString &phase);
+    // A job of the caller's that is not finished changed (JobBook::jobChanged); key as for jobFinished.
+    void jobChanged(const QString &key, const StoreJob &record);
     // status: a JobFinished status of the XML. Only jobs the service accepted finish here.
     void jobFinished(const QString &key, const QString &status);
     // The service's bus name lost its owner: every job it ran is gone. jobKeys: job id -> key.

@@ -826,13 +826,54 @@ grep -q '"$stubborn|trap '"''"' TERM;' "$here/vm-session-check.sh" \
 grep -q 'judge_secs "AppExited after the Kill" "$secs" 0 2' "$here/vm-session-check.sh" \
     && grep -q 'judge_secs "AppExited after the Stop (the backstop)" "$secs" 29 33' "$here/vm-session-check.sh" \
     && pass "vm-session-check.sh kill judges the Kill (0-2 s) and the backstop (29-33 s)" || fail "vm-session-check.sh kill: a window is not judged"
-# vm-store-check.sh holds the install in a flatpak shim; no timing-dependent SIGSTOP.
-grep -q 'zz-hold-install.conf' "$here/vm-store-check.sh" && ! grep -q 'pkill -STOP' "$here/vm-store-check.sh"     && pass "vm-store-check.sh holds the install with a shim, not a race against SIGSTOP (RUY-708)" || fail "vm-store-check.sh: the install is not held deterministically"
-# ProtectSystem=strict: the drop-in must grant the shim's marker directory; an EXIT trap undoes the hold.
-grep -q 'ReadWritePaths=%s.*"\$shim" "\$shim"' "$here/vm-store-check.sh" \
-    && pass "vm-store-check.sh: the drop-in grants write access to the marker's directory (RUY-708)" || fail "vm-store-check.sh: the shim cannot write its marker under ProtectSystem=strict"
+# vm-store-check.sh holds the install over a throttled local remote (RUY-708, RUY-28: the transaction runs in
+# libflatpak inside the service, so there is no command to hold); no timing-dependent SIGSTOP.
+grep -q 'hold_server="$(serve_throttled "$work" "$dport" 1000000 "$hold/served")"' "$here/vm-store-check.sh" \
+    && ! grep -q 'pkill -STOP' "$here/vm-store-check.sh" && ! grep -q 'zz-hold-install.conf' "$here/vm-store-check.sh" \
+    && pass "vm-store-check.sh holds the install with a throttled remote, not a shim or a race against SIGSTOP" \
+    || fail "vm-store-check.sh: the install is not held deterministically"
 grep -q 'trap unhold EXIT' "$here/vm-store-check.sh" \
-    && pass "vm-store-check.sh: an EXIT trap removes the hold (RUY-708)" || fail "vm-store-check.sh: a FAIL leaves the blocking PATH"
+    && sed -n '/^    unhold() {$/,/^    }$/p' "$here/vm-store-check.sh" | grep -q 'remote-modify --system --url="file://$work/repo"' \
+    && pass "vm-store-check.sh: an EXIT trap puts the remote back on its file: URL (RUY-708)" || fail "vm-store-check.sh: a FAIL leaves the slow remote"
+# RUY-28 downloads: the helpers run here on canned data and a real local server.
+eval "$(sed -n '/^job_records() {$/,/^}$/p; /^never_decreasing() /p; /^serve_throttled() {$/,/^}$/p' "$here/vm-store-check.sh")"
+cat > "$tmp/monitor.log" <<'LOGEOF'
+{"type":"signal","member":"JobChanged","payload":{"type":"a{sv}","data":[{"state":{"type":"s","data":"queued"},"id":{"type":"s","data":"job-4"},"percent":{"type":"u","data":0},"bytes_done":{"type":"t","data":0},"rate_bps":{"type":"t","data":0},"bytes_total":{"type":"t","data":0},"status":{"type":"s","data":""},"reason":{"type":"s","data":""}}]}}
+not json at all
+{"type":"signal","member":"JobChanged","payload":{"type":"a{sv}","data":[{"id":{"type":"s","data":"job-5"},"state":{"type":"s","data":"running"},"percent":{"type":"u","data":50}}]}}
+{"type":"signal","member":"JobChanged","payload":{"type":"a{sv}","data":[{"bytes_total":{"type":"t","data":9000},"rate_bps":{"type":"t","data":300},"id":{"type":"s","data":"job-4"},"state":{"type":"s","data":"running"},"percent":{"type":"u","data":12},"bytes_done":{"type":"t","data":1200},"status":{"type":"s","data":""},"reason":{"type":"s","data":""}}]}}
+{"type":"signal","member":"JobFinished","payload":{"type":"ss","data":["job-4","ok"]}}
+{"type":"signal","member":"JobChanged","payload":{"type":"a{sv}","data":[{"id":{"type":"s","data":"job-4"},"state":{"type":"s","data":"finished"},"percent":{"type":"u","data":100},"bytes_done":{"type":"t","data":9100},"rate_bps":{"type":"t","data":0},"bytes_total":{"type":"t","data":9000},"status":{"type":"s","data":"ok"},"reason":{"type":"s","data":""}}]}}
+LOGEOF
+out="$(job_records job-4 "$tmp/monitor.log" | tr -d '\r' | tr '\n' ';')"   # a Windows python writes CRLF
+[ "$out" = "queued 0 0 0 0 - -;running 12 1200 300 9000 - -;finished 100 9100 0 9000 ok -;" ] \
+    && pass "vm-store-check.sh: job_records picks one job's JobChanged by key name, whatever the key order" \
+    || fail "vm-store-check.sh: job_records gave '$out'"
+printf '1\n5\n5\n9\n' | never_decreasing 1 && pass "vm-store-check.sh: never_decreasing passes a rising column" || fail "vm-store-check.sh: never_decreasing refused a rising column"
+printf '1\n5\n4\n9\n' | never_decreasing 1 && fail "vm-store-check.sh: never_decreasing passed a drop" || pass "vm-store-check.sh: never_decreasing fails a drop"
+mkdir -p "$tmp/served/repo/objects/ab"
+head -c 600000 /dev/zero > "$tmp/served/repo/objects/ab/cd.file"
+srv="$(serve_throttled "$tmp/served" 18197 1000000 "$tmp/served-marker")"
+sleep 1
+got="$(python3 -c '
+import sys, time, urllib.request
+t = time.monotonic()
+n = len(urllib.request.urlopen("http://127.0.0.1:18197/repo/objects/ab/cd.file", timeout=20).read())
+print(n, round(time.monotonic() - t, 2))
+' 2>&1)"
+kill "$srv" 2>/dev/null
+case "$got" in
+    "600000 "*) secs="${got#* }"
+        python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.4 else 1)" "$secs" \
+            && pass "vm-store-check.sh: serve_throttled sends 600 KB at 1 MB/s in ${secs} s" || fail "vm-store-check.sh: serve_throttled is not throttled (${secs} s)" ;;
+    *) fail "vm-store-check.sh: serve_throttled did not serve the file: $got" ;;
+esac
+[ -e "$tmp/served-marker" ] && pass "vm-store-check.sh: serve_throttled marks the first object asked for" || fail "vm-store-check.sh: serve_throttled left no marker"
+# The downloads mode: each step it claims, and a FAIL path for each.
+for want in 'case "$(dl_call PauseJob s "$job")"' 'case "$(dl_call ResumeJob s "$job")"' 'case "$(dl_call CancelJob s "$job2")"' \
+    'dd if=/dev/zero of="$staged"' 'sha256sum -c --quiet "$dwork/$dapp.sha256"' 'never_decreasing 3' 'GetDownloadStats u 1'; do
+    grep -qF "$want" "$here/vm-store-check.sh" && pass "vm-store-check.sh downloads: $want" || fail "vm-store-check.sh downloads lacks: $want"
+done
 # RUY-744 perms: the sandbox probe counts the interfaces other than lo in /proc/net/dev. It runs here on a
 # canned file in its place: lo alone is no network (a withdrawal shows), lo and one more is one.
 sed -n '/cat > "\$pwork\/app\/files\/bin\/probe" <<.EOF./,/^EOF$/p' "$here/vm-store-check.sh" | sed '1d;$d' > "$tmp/perms-probe.sh"

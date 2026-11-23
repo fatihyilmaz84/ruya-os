@@ -456,14 +456,36 @@ fn the_job_record_has_the_contracts_keys() {
     let r = h.install();
     assert_eq!(r.status, JobStatus::Ok);
     let jobs = h.importer.list_jobs();
-    let rec = job_record(&jobs[0]);
+    let rec = job_record(&jobs[0], 0);
     let keys: Vec<&str> = rec.keys().map(String::as_str).collect();
     assert_eq!(
         keys,
-        vec!["app", "id", "kind", "name", "path", "percent", "phase", "reason", "state", "status"]
+        vec![
+            "app",
+            "bytes_done",
+            "bytes_total",
+            "eta_s",
+            "finished",
+            "id",
+            "kind",
+            "path",
+            "percent",
+            "phase",
+            "position",
+            "rate_bps",
+            "reason",
+            "resumable",
+            "source",
+            "started",
+            "state",
+            "status",
+            "title"
+        ]
     );
     assert_eq!(&*rec["status"], &Value::from("ok"));
     assert_eq!(&*rec["percent"], &Value::from(100u32));
+    assert_eq!(&*rec["source"], &Value::from("play"));
+    assert_eq!(&*rec["resumable"], &Value::from(false));
 }
 
 #[test]
