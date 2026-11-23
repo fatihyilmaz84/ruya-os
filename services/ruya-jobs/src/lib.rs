@@ -78,9 +78,9 @@ impl Rate {
 }
 
 /// Seconds left: `total * (100 - percent) / 100 / rate`, rounded up; 0 (unknown) when the total
-/// or the rate is 0.
+/// or the rate is 0 (a total of 0 leaves nothing to count down).
 pub fn eta_s(total: u64, percent: u32, rate_bps: u64) -> u32 {
-    if total == 0 || rate_bps == 0 {
+    if rate_bps == 0 {
         return 0;
     }
     let left = u128::from(total) * u128::from(100 - percent.min(100));
