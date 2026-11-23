@@ -83,7 +83,7 @@
     jobs         u   jobs that finished that day, whatever their status
     failed       u   of those, the ones that failed (any status but "ok" and "cancelled")
 
-  Byte source: the flatpak command prints no byte counts at all, and with --noninteractive no
+  Byte source: the flatpak command prints no byte counts at all, and non-interactive no
   progress either (RUY-27, measured: one "Installing app/..." line in 33 s while 335 MB arrived).
   The transactions therefore run through libflatpak (FlatpakTransaction on the system
   installation, its operations' download sizes and its progress's bytes transferred), cancelled
