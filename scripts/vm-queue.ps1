@@ -13,7 +13,7 @@
 # Exits 0 when nothing FAILED. Run it only when no other QEMU is running; never builds an image.
 #
 # ORDER MATTERS (RUY-1318). The queue signs a profile in ONCE, before its first check (vm-goto.ps1 home, only when a queued
-# check declares `# needs: profile`). A check that signs out (vm-profiles-check.sh guests/follow/lifecycle, the Lock modes
+# check declares `# needs: profile`). A check that signs out (vm-profiles-check.sh guests/follow, the Lock modes
 # of vm-input-check.sh and vm-session-check.sh shutdown: each script's `# signs-out:` line) leaves the console locked, so
 # every `# needs: profile` check queued after it finds nobody signed in. Queue the signing-out checks LAST; the queue prints
 # a WARN line (and keeps it in the summary) for each check that comes after one that signs out.

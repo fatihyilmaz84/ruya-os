@@ -4095,6 +4095,9 @@ sw() { # <expect_exit result: 0|1>
     bash -c "stop_app() { echo stop; }; expect_exit() { echo \"exit \$*\"; return $1; }; $stop_fn; stop_wait play.x 1; echo rc=\$?"
 }
 [ "$(sw 0 | tr '\n' ' ')" = "stop exit play.x 1 60 *quit Stop ends play.x rc=0 " ] && pass "play: stop_wait stops, then waits for the app's AppExited" || fail "play: stop_wait: $(sw 0)"
+got="$(bash -c "stop_app() { :; }; expect_exit() { echo \"what=\$5\"; }; $stop_fn; stop_wait play.x 2 'the second Stop ends the game'")"
+[ "$got" = "what=the second Stop ends the game" ] && pass "play: stop_wait passes the caller's message to expect_exit" || fail "play: stop_wait's message: $got"
+[ "$(grep -c '^    stop_app$' "$pcs")" = 1 ] && [ "$(grep -c 'stop_wait "$app" [12] "' "$pcs")" = 3 ]     && pass "play: the one Stop-then-AppExited pair is stop_wait (no copy of it in launch, launch-windows, running)" || fail "play: a Stop and an expect_exit are written out beside stop_wait"
 [ "$(sw 1 | tail -1)" = "rc=1" ] && pass "play: stop_wait fails when the AppExited never comes" || fail "play: stop_wait passed without an AppExited"
 grep -q 'start_app "play.$appid" 1 && stop_wait "play.$appid" 1' "$pcs" && ! grep -q 'Session1.Launch starts play' "$pcs" \
     && pass "play: the check mode stops the launched app and waits for it (RUY-1265's guard would refuse the cleanup)" || fail "play: the check mode launches without stopping"

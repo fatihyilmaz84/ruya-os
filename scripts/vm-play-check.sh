@@ -1271,11 +1271,11 @@ stop_app() {
     esac
 }
 
-# stop_wait <app id> <n>: Session1.Stop of the running instance, then the n-th AppExited of the app (the instance
-# is gone, so Play1.Remove is not met by the running guard, RUY-1265). Returns expect_exit's status.
+# stop_wait <app id> <n> [<what>]: Session1.Stop of the running instance, then the n-th AppExited of the app (the
+# instance is gone, so Play1.Remove is not met by the running guard, RUY-1265). Returns expect_exit's status.
 stop_wait() {
     stop_app
-    expect_exit "$1" "$2" 60 '*quit' "Stop ends $1"
+    expect_exit "$1" "$2" 60 '*quit' "${3:-Stop ends $1}"
 }
 
 # expect_exit <app id> <n> <seconds> <pattern> <what>: the n-th AppExited of the app comes within
@@ -1325,15 +1325,13 @@ launch_checks() {
     start_app "$app" 1 || return
     wait_kv "$slot" plays 1 60 && ok "the save exists: $slot (plays=1)" || bad "no save with plays=1 within 60 s"
     [ "$(stat -c %U "$slot" 2>/dev/null)" = "$user" ] && ok "the save belongs to $user" || bad "owner of the save: $(stat -c %U "$slot" 2>&1)"
-    stop_app
-    expect_exit "$app" 1 60 '*quit' "Stop ends the game" || return
+    stop_wait "$app" 1 "Stop ends the game" || return
     got="$(launcher_state "$data/.ruya-play/state.json")"
     case "$got" in *" runner=none") ok "the launcher wrote its status file for a native game ($got)" ;; *) bad "the launcher's status file: $got" ;; esac
     echo "--- second launch: it loads the save"
     start_app "$app" 2 || return
     wait_kv "$slot" plays 2 60 && ok "plays=2: the first save was loaded and counted on" || bad "plays is $(kv "$slot" plays), not 2"
-    stop_app
-    expect_exit "$app" 2 60 '*quit' "the second Stop ends the game" || return
+    stop_wait "$app" 2 "the second Stop ends the game" || return
     avc_checks
     sigsys_checks
 }
@@ -1568,8 +1566,7 @@ running_checks() {
     refused_running "Remove of the frozen game" remove "$st $got" "$before"
     as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Thaw s "$linst" >/dev/null
     recommit_while_running
-    stop_app
-    expect_exit "$app" 1 60 '*quit' "Stop ends the game" || return
+    stop_wait "$app" 1 "Stop ends the game" || return
     # The next start finds it stopped: the re-commit that was skipped goes through.
     t="$(date '+%Y-%m-%d %H:%M:%S')"
     systemctl restart ruya-play.service

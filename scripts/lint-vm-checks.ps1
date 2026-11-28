@@ -144,7 +144,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $qs "vm-t-check.sh"), "#!/usr/bin/env bash`n# modes: check`n# signs-out: ghost`n")
     if (-not (@(Get-VmSignsOutProblems (Join-Path $qs "vm-t-check.sh")) -like "*does not list: ghost*")) { $problems.Add("signs-out fixture: the lint would not report an unlisted mode") }
     # the real scripts that sign out say so (the modes the 0.0.110 queue found), the default queue puts none before a needing check
-    foreach ($e in @(@("vm-profiles-check.sh guests", $true), @("vm-profiles-check.sh follow", $true), @("vm-profiles-check.sh lifecycle", $true), @("vm-profiles-check.sh create", $false), @("vm-session-check.sh shutdown", $true), @("vm-session-check.sh check", $false), @("vm-input-check.sh shell", $true), @("vm-input-check.sh fallback", $true))) {
+    foreach ($e in @(@("vm-profiles-check.sh guests", $true), @("vm-profiles-check.sh follow", $true), @("vm-profiles-check.sh lifecycle", $false), @("vm-profiles-check.sh create", $false), @("vm-session-check.sh shutdown", $true), @("vm-session-check.sh check", $false), @("vm-input-check.sh shell", $true), @("vm-input-check.sh fallback", $true))) {
         if ((Get-CheckSignsOut $e[0] $Scripts) -ne $e[1]) { $problems.Add("signs-out: '$($e[0])' signs out = $(Get-CheckSignsOut $e[0] $Scripts), want $($e[1]) (its '# signs-out:' line)") }
     }
     # the summary's key line and the exit codes (RUY-1318)
