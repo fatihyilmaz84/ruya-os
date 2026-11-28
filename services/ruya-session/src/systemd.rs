@@ -64,8 +64,8 @@ use zbus::{Connection, MatchRule, MessageStream};
 use crate::apps::{AppTable, Children, Display, Freeze, APPS_DIR};
 use crate::bounded::{run_bounded, run_bounded_status, run_capped};
 use crate::follow::{
-    bounded, bridge_args, deliver, drain, existence, signal_of, unit_path, usec_to_secs, Backoff,
-    ManagerLink, Probe, Read, Signal, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
+    bounded, bridge_args, deliver, drain, existence, sender_of, signal_of, unit_path, usec_to_secs,
+    Backoff, ManagerLink, Probe, Read, Signal, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
 };
 use crate::scope::{ChildScopes, ProbeRequest, RunScopes, Sweep};
 use crate::spawner::{
@@ -1204,6 +1204,7 @@ impl UserLink {
             &(states, names),
         )?;
         let serial = reply.primary_header().serial_num().get();
+        let sender = sender_of(&reply);
         let listed: Vec<ListedUnit> = reply.body().deserialize()?;
         let mut shows = Vec::new();
         for (id, _, load_state, active_state, _, _, path, ..) in listed {
@@ -1228,7 +1229,11 @@ impl UserLink {
                 ..ShowUnit::default()
             });
         }
-        Ok(Read { serial, shows })
+        Ok(Read {
+            sender,
+            serial,
+            shows,
+        })
     }
 
     /// The bus failed under a call: the connection is dropped, the watch falls back.

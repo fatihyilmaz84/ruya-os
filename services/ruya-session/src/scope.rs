@@ -239,20 +239,38 @@ struct Picture {
     read: BTreeMap<String, Serial>,
     /// The serial of the last read that covered every scope of each app (by its pattern).
     listed: BTreeMap<String, Serial>,
+    /// The manager's connection (unique bus name) those serials are of; empty before the first.
+    sender: String,
     /// When the CPU is read next (`cpu_due`).
     cpu_at: Instant,
 }
 
 impl Picture {
-    /// Was a signal of `unit` with this serial sent before the reply of a read that covered the
-    /// unit? Then the read said all of it already, and later (RUY-1317): a `PropertiesChanged`
-    /// `inactive` queued while the read of a new scope found it active is not its end.
-    fn superseded(&self, unit: &str, serial: Serial) -> bool {
+    /// Was this signal of `unit` sent before the reply of a read that covered the unit? Then the
+    /// read said all of it already, and later (RUY-1317): a `PropertiesChanged` `inactive` queued
+    /// while the read of a new scope found it active is not its end. `read` and `listed` hold
+    /// serials of `sender` only, and every signal's sender is followed first (`on_sender`), so
+    /// serials of two manager connections are never compared (`follow::Serial`).
+    fn superseded(&self, unit: &str, signal: &Signal) -> bool {
+        let serial = signal.serial;
         self.read.get(unit).is_some_and(|at| serial < *at)
             || self
                 .listed
                 .iter()
                 .any(|(app, at)| serial < *at && is_app_scope(app, unit))
+    }
+
+    /// Messages of `sender` follow: when it is not the sender so far, what that one's reads
+    /// covered is dropped. True when there was such a sender (the manager's connection changed).
+    fn follow_sender(&mut self, sender: &str) -> bool {
+        if self.sender == sender {
+            return false;
+        }
+        let changed = !self.sender.is_empty();
+        self.read.clear();
+        self.listed.clear();
+        sender.clone_into(&mut self.sender);
+        changed
     }
 }
 
@@ -645,6 +663,7 @@ impl RunScopes {
                 units: BTreeMap::new(),
                 read: BTreeMap::new(),
                 listed: BTreeMap::new(),
+                sender: String::new(),
                 cpu_at: now + CPU_EVERY,
             },
         );
@@ -669,6 +688,7 @@ impl RunScopes {
         let Some(picture) = self.pictures.get_mut(user) else {
             return Vec::new();
         };
+        picture.follow_sender(&read.sender);
         let patterns: Vec<String> = query
             .apps
             .iter()
@@ -689,9 +709,18 @@ impl RunScopes {
         self.judge(user, now)
     }
 
+    /// A message of `user`'s manager came from `sender` (its unique bus name). True when that is
+    /// a new connection of the manager (a `daemon-reexec`; the bridge and the subscription stay):
+    /// what the reads over the old one covered is dropped, and the caller lists the runs again.
+    pub fn on_sender(&mut self, user: &str, sender: &str) -> bool {
+        self.pictures
+            .get_mut(user)
+            .is_some_and(|p| p.follow_sender(sender))
+    }
+
     /// The read a `UnitNew` of `user`'s manager asks for (`on_read`): its unit by name, when it
     /// is one the runs care about (a run's own unit or a scope of its app) and no read since the
-    /// signal was sent has covered it.
+    /// signal was sent has covered it. The caller has followed its sender (`on_sender`) first.
     pub fn read_for(&self, user: &str, signal: &Signal) -> Option<Query> {
         let ManagerEvent::New { unit } = &signal.event else {
             return None;
@@ -700,7 +729,7 @@ impl RunScopes {
             || self
                 .pictures
                 .get(user)
-                .is_some_and(|p| p.superseded(unit, signal.serial))
+                .is_some_and(|p| p.superseded(unit, signal))
         {
             return None;
         }
@@ -714,7 +743,7 @@ impl RunScopes {
     /// A signal of `user`'s manager: what it says of a unit the runs care about goes into the
     /// picture, unless a read since covered the unit, and every run is judged again. Returns the
     /// ends that were handed on. A `UnitNew` only names the unit: the caller reads it
-    /// (`read_for`, `on_read`).
+    /// (`read_for`, `on_read`). The caller has followed the signal's sender (`on_sender`) first.
     pub fn on_manager_event(
         &mut self,
         user: &str,
@@ -733,7 +762,7 @@ impl RunScopes {
         let Some(picture) = self.pictures.get_mut(user) else {
             return Vec::new();
         };
-        if picture.superseded(unit, signal.serial) {
+        if picture.superseded(unit, signal) {
             return Vec::new();
         }
         match event {

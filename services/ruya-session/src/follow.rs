@@ -64,24 +64,41 @@ pub enum ManagerEvent {
 /// Where a message stands in what one user's manager sent over the connection: its D-Bus serial.
 /// The manager numbers every message it sends, signals and replies alike, one after the other
 /// (sd-bus), and the bridge passes them on in that order, so a signal whose serial is lower than
-/// a reply's was sent before that reply (RUY-1317). Compared only within one connection.
+/// a reply's was sent before that reply (RUY-1317). Serials are compared only between messages
+/// of the same sender (the manager's unique bus name, `Signal::sender`): a `daemon-reexec` gives
+/// the manager a new bus connection whose serials start again at 1, so a message from a new
+/// sender drops what the reads of the old one covered (`RunScopes::on_sender`). sd-bus wraps its
+/// cookie from `u32::MAX` to `0x8000_0000`, where `<` would invert; that takes about 4e9 messages
+/// of one manager connection, so it is left alone.
 pub type Serial = u32;
 
 /// A signal of the manager and where it stands among the replies (`Serial`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signal {
+    /// The unique bus name of the manager's connection that sent it.
+    pub sender: String,
     pub serial: Serial,
     pub event: ManagerEvent,
 }
 
 /// Units read over the connection (`ManagerLink::list`): what the manager answered, and the
-/// serial of the reply their states came from. The read supersedes every signal of the units it
-/// covered that was sent before that reply, whenever the signal is handed out
-/// (`RunScopes::on_read`).
+/// sender and serial of the reply their states came from. The read supersedes every signal of
+/// the same sender of the units it covered that was sent before that reply, whenever the signal
+/// is handed out (`RunScopes::on_read`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Read {
+    pub sender: String,
     pub serial: Serial,
     pub shows: Vec<ShowUnit>,
+}
+
+/// The unique bus name that sent `message` (set by the bus), empty when it has none.
+pub fn sender_of(message: &Message) -> String {
+    message
+        .header()
+        .sender()
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 /// The outcome of waiting for the manager.
@@ -454,6 +471,16 @@ impl UserWatch {
         signal: &Signal,
         now: Instant,
     ) -> bool {
+        // A new sender (the manager re-executed, its bus connection is new): what the old one's
+        // reads covered is dropped, and the runs are listed again at the next round, as after a
+        // reconnect. The signal itself is newer than all of that and is taken below.
+        if scopes_of(sink).on_sender(&self.user, &signal.sender) {
+            eprintln!(
+                "ruya-session: the manager of {} has a new bus connection, listing again",
+                self.user
+            );
+            self.fresh = true;
+        }
         if let ManagerEvent::New { .. } = signal.event {
             let Some(query) = scopes_of(sink).read_for(&self.user, signal) else {
                 return true;
@@ -625,6 +652,7 @@ pub fn usec_to_secs(usec: u64) -> i64 {
 /// The signal `message` is (`parse_signal`), with its serial, or `None` for any other message.
 pub fn signal_of(message: &Message) -> Option<Signal> {
     Some(Signal {
+        sender: sender_of(message),
         serial: message.primary_header().serial_num().get(),
         event: parse_signal(message)?,
     })
@@ -749,6 +777,9 @@ mod tests {
         /// before the reply of a read made after it, as when it waits in the connection's queue
         /// while the watch reads (RUY-1317).
         serial: Serial,
+        /// The unique bus name of the manager's connection: a `daemon-reexec` makes a new one
+        /// whose serials start again (RUY-1317 review).
+        sender: String,
         /// Does `reconnect` work?
         can_connect: bool,
         connected: bool,
@@ -774,6 +805,7 @@ mod tests {
                 epoch: Instant::now(),
                 wakes: VecDeque::new(),
                 serial: 0,
+                sender: ":1.1".to_owned(),
                 can_connect: false,
                 connected: false,
                 probes: HashMap::new(),
@@ -803,6 +835,7 @@ mod tests {
         fn signal(&mut self, event: ManagerEvent) {
             self.serial += 1;
             self.wakes.push_back(Wake::Event(Signal {
+                sender: self.sender.clone(),
                 serial: self.serial,
                 event,
             }));
@@ -850,6 +883,7 @@ mod tests {
             let shows = self.mgr.show(&query(names))?;
             self.serial += 1;
             Some(Read {
+                sender: self.sender.clone(),
                 serial: self.serial,
                 shows,
             })
@@ -1769,6 +1803,35 @@ mod tests {
         removed(&mut link, SCOPE);
         assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(15)]);
         assert_eq!(link.spawns, 0);
+    }
+
+    #[test]
+    fn a_new_manager_connection_drops_what_the_old_ones_reads_covered_and_lists_again() {
+        // RUY-1317 review: `systemctl --user daemon-reexec` gives the manager a new bus
+        // connection whose serials start at 1; the bridge and the subscription stay, so nothing
+        // is lost. A serial of the new one says nothing against a read of the old one.
+        let mut link = connected_link();
+        link.serial = 99;
+        link.mgr.set(unit_show(1000, None));
+        link.mgr.set(scope_show(SCOPE, 1001, None));
+        let sink = Recorder::default();
+        let mut w = UserWatch::new(USER);
+        sink.runs().begin(UNIT, USER, APP, link.now());
+        step(&mut w, &mut link, &sink);
+        assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert_eq!((link.lists, link.serial), (1, 100), "listed at serial 100");
+        assert!(deliver(&sink, run_exited(15), link.now()).held);
+        // The re-executed manager stops the scope: its first signal is serial 2.
+        link.sender = ":1.42".to_owned();
+        link.serial = 1;
+        link.signal(changed(SCOPE, Some("deactivating"), None, None));
+        assert!(drain(&mut w, &mut link, &sink).is_empty(), "still held");
+        step(&mut w, &mut link, &sink);
+        assert_eq!(link.lists, 2, "listed again as after a reconnect");
+        // Its UnitRemoved, a low serial of the new sender, hands the end on.
+        removed(&mut link, SCOPE);
+        assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(15)]);
+        assert_eq!((link.connects, link.spawns), (1, 0));
     }
 
     #[test]
