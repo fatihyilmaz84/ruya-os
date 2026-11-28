@@ -5,7 +5,8 @@
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-security-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-security-check.sh [check|measure|signals]
 # Steps (each prints PASS or FAIL lines; any FAIL makes the exit status 1):
-#   units     every ruya-*.service in the image: systemd-analyze security exposure <= its baseline value
+#   units     every ruya-*.service in the image: systemd-analyze security exposure <= its baseline value; a row with a
+#             "user" also needs that User= in the unit as installed (RUY-1137: ruya-platform is not root, ADR-047)
 #   ports     listening TCP/UDP sockets (ss -H -tuln), as proto:scope:port (scope loopback or any, RUY-18),
 #             equal the baseline set
 #   selinux   getenforce is Enforcing; no ruya-* process in unconfined_service_t unless the baseline names it
@@ -16,7 +17,9 @@
 #   busrecv   (RUY-594) every /usr/share/dbus-1/system.d/org.ruyaos.*.conf denies receiving the service's signals in the
 #             default context (a deny narrowed by receive_member/_interface/_path/_error/_requested_reply or eavesdrop closes nothing: RUY-616)
 #             and allows them to root and ruya-shell only, with no receive deny in their policies (the policy as installed;
-#             `signals` proves the bus keeps it)
+#             `signals` proves the bus keeps it); besides, a follower that is not root (the baseline's signal_followers, its
+#             unit's User=: ruya-platform, RUY-1137) may receive exactly each signal it follows (sender, path, interface,
+#             member), and a public door's listed interfaces go to every user
 # `signals` (RUY-594; not part of `check`: it stops the compositor for about 25 s and needs a pad-capable VM) runs
 # `vm-input-check.sh signals` from this directory (copy it and vm-input-probe.py next to this script): plain bus clients as root
 # and ruya-shell hear Input1's TestInput and UserActive while a pad is pressed; as nobody, a profile user, ruya-link and
@@ -100,10 +103,38 @@ cp "$buspolicy"/org.ruyaos.*.conf "$t/bus/" 2>/dev/null || echo "no org.ruyaos.*
 cp "$passwd" "$t/passwd.txt" 2>> "$t/gather-errors.txt" || echo "cannot read $passwd" >> "$t/gather-errors.txt"
 cp "$shadow" "$t/shadow.txt" 2>> "$t/gather-errors.txt" || echo "cannot read $shadow" >> "$t/gather-errors.txt"
 
-python3 -I - "$mode" "$baseline" "$t" <<'PYEOF'
+python3 -I - "$mode" "$baseline" "$t" "$unitdirs" <<'PYEOF'
 import json, os, re, sys
 
-mode, baseline_path, t = sys.argv[1:4]
+mode, baseline_path, t, unitdirs = sys.argv[1:5]
+
+def unit_user(unit):
+    """The user a system unit runs as, from its files as installed (RUY-1137): the last User= of its
+    [Service] in the unit file, then its <unit>.d/*.conf drop-ins in name order. unitdirs is in rising
+    priority (/usr/lib, then /etc): the last directory with the unit file holds the one systemd loads, and a
+    drop-in of a later directory replaces one of the same name. "root" without a User=, None without the unit."""
+    dirs = unitdirs.split()
+    found = [d for d in dirs if os.path.isfile(os.path.join(d, unit))]
+    if not found:
+        return None
+    dropins = {}
+    for d in dirs:
+        dd = os.path.join(d, unit + ".d")
+        if os.path.isdir(dd):
+            for f in os.listdir(dd):
+                if f.endswith(".conf"):
+                    dropins[f] = os.path.join(dd, f)
+    user = ""
+    for fpath in [os.path.join(found[-1], unit)] + [dropins[k] for k in sorted(dropins)]:
+        section = ""
+        with open(fpath, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip()
+                if s.startswith("[") and s.endswith("]"):
+                    section = s[1:-1]
+                elif section == "Service" and s.startswith("User="):
+                    user = s[len("User="):].strip()
+    return user or "root"
 
 def read(name):
     with open(os.path.join(t, name), encoding="utf-8", errors="replace") as f:
@@ -247,6 +278,14 @@ for u in sorted(units):
             bad("unit %s: exposure %.1f is above the baseline %.1f" % (u, units[u], limit))
         else:
             ok("unit %s exposure %.1f (baseline %.1f)" % (u, units[u], limit))
+    # A row with a "user" (RUY-1137, ADR-047: the door is not root) holds the unit to that User=.
+    want_user = bu.get(key, {}).get("user")
+    if want_user:
+        got_user = unit_user(u)
+        if got_user == want_user:
+            ok("unit %s runs as %s" % (u, want_user))
+        else:
+            bad("unit %s runs as %s, the baseline says %s" % (u, got_user, want_user))
 for u in sorted(set(bu) - set(units)):
     bad("baseline lists %s but the image has no such unit (remove it from the baseline)" % u)
 
@@ -334,6 +373,14 @@ if not xwayland:
 import xml.etree.ElementTree as ET
 # The public doors (security-baseline.json public_bus_doors; lint-bus-policies.ps1 checks the same list).
 doors = {k: set(v) for k, v in base.get("public_bus_doors", {}).items() if not k.startswith("_")}
+# The signals a service that is not root follows (security-baseline.json signal_followers, RUY-1275; its unit's
+# User=, RUY-1137): that user may receive exactly these, each named by sender, path, interface and member.
+follow_recv = set()
+for f in base.get("signal_followers", {}).get("followers", []):
+    fu = unit_user("%s.service" % f.get("follower", ""))
+    if fu and fu not in ("root", "ruya-shell"):
+        follow_recv.add((fu, f.get("name"), f.get("path"), f.get("interface"), f.get("member")))
+FOLLOW_ATTRS = {"receive_sender", "receive_type", "receive_path", "receive_interface", "receive_member"}
 bus_dir = os.path.join(t, "bus")
 bus_files = sorted(os.listdir(bus_dir)) if os.path.isdir(bus_dir) else []
 if not bus_files:
@@ -344,7 +391,7 @@ for fname in bus_files:
     except Exception as e:
         bad("busrecv: %s is not valid XML: %s" % (fname, e))
         continue
-    names, recv_deny, recv_allow, door_recv = set(), set(), {}, set()
+    names, recv_deny, recv_allow, door_recv, followed = set(), set(), {}, set(), {}
     for pol in root.iter("policy"):
         user, ctx = pol.get("user"), pol.get("context")
         for rule in pol:
@@ -370,6 +417,10 @@ for fname in bus_files:
                 # A public door (ADR-022): every user hears its listed public interfaces' signals, which
                 # the service sends unicast; nothing else of it. After the default deny (the last rule wins).
                 door_recv.add("%s %s" % (sender, rule.get("receive_interface")))
+            elif (rule.tag == "allow" and user and set(rule.attrib) == FOLLOW_ATTRS
+                  and (user, sender, rule.get("receive_path"), rule.get("receive_interface"), rule.get("receive_member")) in follow_recv):
+                # A follower that is not root (ruya-platform, ADR-047) hears exactly the signals it follows.
+                followed.setdefault(sender, set()).add("%s %s.%s" % (user, rule.get("receive_interface"), rule.get("receive_member")))
             else:
                 bad("busrecv: %s: unexpected receive rule %s for %s in policy %s%s" % (
                     fname, rule.tag, sender, user or ctx,
@@ -383,6 +434,8 @@ for fname in bus_files:
             bad("busrecv: %s: signals of %s are allowed to %s, want root and ruya-shell" % (fname, n, ", ".join(sorted(recv_allow.get(n, []))) or "nobody"))
         elif n in doors:
             ok("busrecv: %s signals go to root and ruya-shell; every user hears only %s" % (n, ", ".join(sorted(door_recv)) or "nothing"))
+        elif n in followed:
+            ok("busrecv: %s signals go to root and ruya-shell; followers hear only %s" % (n, ", ".join(sorted(followed[n]))))
         else:
             ok("busrecv: %s signals go to root and ruya-shell only" % n)
 

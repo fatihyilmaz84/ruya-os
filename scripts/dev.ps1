@@ -1144,7 +1144,7 @@ function Test-Boot {
 
 # The rules live in scripts\lint-bus-policies.ps1 (shared with CI); -SelfTest proves each rule refuses its fixture (T-423).
 function Test-BusPolicies {
-    Step "bus policy lint (deny-by-default, allow only root/ruya-shell/ruya-link per method)"
+    Step "bus policy lint (deny-by-default, allow only root/ruya-shell, the per-method callers and declared signals)"
     & (Join-Path $PSScriptRoot "lint-bus-policies.ps1") -SelfTest
     Record "bus policy lint" ($LASTEXITCODE -eq 0)
 }

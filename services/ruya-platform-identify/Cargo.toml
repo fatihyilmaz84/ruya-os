@@ -1,6 +1,6 @@
 [package]
 name = "ruya-platform-identify"
-description = "RuyaOS Platform identity helper (ADR-022 decision 4): reads a sandboxed caller's .flatpak-info and cgroup for ruya-platform over a root-only socket; the wire codec and the helper's rules are a pure lib"
+description = "RuyaOS Platform identity helper (ADR-022 decision 4): reads a sandboxed caller's .flatpak-info and cgroup for ruya-platform over a socket only its user may use; the wire codec and the helper's rules are a pure lib"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ ruya-keyfile = { path = "../ruya-keyfile" }  # MAX_BYTES: the .flatpak-info cap 
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ruya-fs = { path = "../ruya-fs" }  # the caller's .flatpak-info and the fdinfo, never through a link (RUY-911)
+ruya-users = { path = "../ruya-users" }  # the door user's uid (getpwnam_r), the one copy of the NSS calls (ADR-047)
 # SO_PEERCRED and recvmsg with SCM_RIGHTS on the accepted socket, a safe API (linux_raw); already in
 # the tree (ruya-fs, async-io), the net feature adds no crate.
 rustix = { version = "1", default-features = false, features = ["std", "net"] }

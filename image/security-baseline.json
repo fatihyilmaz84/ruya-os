@@ -43,11 +43,12 @@
     },
     "ruya-platform.service": {
       "max_exposure": 1.1,
-      "reason": "root (owns its bus name), empty capability set and ProtectProc=invisible (ADR-022 decision 4: the identity helper reads a caller's .flatpak-info), no network, writes only its StateDirectory; the ruya-notifications hardening. Measured 1.1 on the Dell (0.0.106 with the RUY-1129 units and binaries, transient)"
+      "user": "ruya-platform",
+      "reason": "own user ruya-platform (ADR-047, RUY-1137: the door every sandbox talks to is not root; it reaches internal services only under method_callers), empty capability set and ProtectProc=invisible (ADR-022 decision 4: the identity helper reads a caller's .flatpak-info), no network, writes only its StateDirectory; the ruya-notifications hardening. Measured 1.1 as root on the Dell (0.0.106 with the RUY-1129 units and binaries, transient); kept as the ceiling until the first VM run measures the unit with User= (systemd-analyze scores a non-root user lower, never higher)"
     },
     "ruya-platform-identify@.service": {
       "max_exposure": 1.6,
-      "reason": "root, socket-activated per request of ruya-platform only (0600 root socket), exactly CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH (another uid's /proc/<pid>/root/.flatpak-info, 0600), no bus (InaccessiblePaths=/run/dbus), no network, no address family, one task, 5 s; ADR-022 decision 4. Measured 1.6 on the Dell (0.0.106 with the RUY-1129 units, transient)"
+      "reason": "root, socket-activated per request of ruya-platform only (0600 ruya-platform socket, and the helper refuses every peer uid but ruya-platform's, root included: ADR-047, RUY-1137), exactly CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH (another uid's /proc/<pid>/root/.flatpak-info, 0600), no bus (InaccessiblePaths=/run/dbus), no network, no address family, one task, 5 s; ADR-022 decision 4. Measured 1.6 on the Dell (0.0.106 with the RUY-1129 units, transient)"
     },
     "ruya-play.service": {
       "max_exposure": 3.5,
@@ -97,7 +98,7 @@
       "path": "/org/ruyaos/Profiles1",
       "interface": "org.ruyaos.Profiles1",
       "member": "ProfilesChanged",
-      "reason": "ruya-platform follows Profiles1 through ruya_profiles_client::follow and drops a removed profile's permissions and registrations (profile_gone) on ProfilesChanged; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads by method call. Follower root."
+      "reason": "ruya-platform follows Profiles1 through ruya_profiles_client::follow and drops a removed profile's permissions and registrations (profile_gone) on ProfilesChanged; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads by method call. Follower ruya-platform (ADR-047, RUY-1137): Profiles1.conf lets it receive exactly this signal (signal_followers)."
     },
     {
       "user": "ruya-profiles",
@@ -105,7 +106,7 @@
       "path": "/org/ruyaos/Profiles1",
       "interface": "org.freedesktop.DBus.Properties",
       "member": "PropertiesChanged",
-      "reason": "ruya-platform follows Profiles1.ActiveProfile (the Lifecycle gate of the active profile) through ruya_profiles_client::follow; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads ActiveProfile by Get. Follower root."
+      "reason": "ruya-platform follows Profiles1.ActiveProfile (the Lifecycle gate of the active profile) through ruya_profiles_client::follow; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads ActiveProfile by Get. Follower ruya-platform (ADR-047, RUY-1137): Profiles1.conf lets it receive exactly this signal (signal_followers)."
     },
     {
       "user": "ruya-profiles",
@@ -116,6 +117,22 @@
       "reason": "ruya-session follows Profiles1.ActiveProfile (watch_active_profile: it freezes the apps of a profile that left and plans the Steam scan of the new one). The third follower the ADR-045 amendment of 2026-11-28 did not name; found by the signal_followers scan (RUY-1275), same reason and shape. A hint only: the service re-reads ActiveProfile by Get. Follower root."
     }
   ],
+  "method_callers": {
+    "_comment": "The per-method callers of internal services (ADR-029, ADR-047): a user that is neither root nor ruya-shell and may call exactly these methods, each allowed in the destination's bus policy as send_destination + send_type=method_call + send_path + send_interface + send_member, all exact. A method is a <method> of api/dbus/<destination>.xml not marked org.ruyaos.Caller root, or a property read (org.freedesktop.DBus.Properties Get/GetAll: a bus policy cannot narrow which property is read, so every property of that object is audited when the read is added). What a caller receives is not listed here: it is the signals its unit follows (signal_followers). Read by scripts/lint-bus-policies.ps1 (rules 2 and 7: an allow outside this table, a widened allow and a stale entry are refused).",
+    "ruya-link": {
+      "reason": "ADR-029 (owner, 2026-11-10): the companion link's service calls internal services only under a per-method allow-list; no method is on it yet (Input1.conf and Play1.conf say so).",
+      "methods": []
+    },
+    "ruya-platform": {
+      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow); RUY-1153 and RUY-1154 add their members here. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity).",
+      "methods": [
+        { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListProfiles", "reason": "ruya_profiles_client::fetch: the kept profiles' ids (a removed profile's permissions go, RUY-1098). Answers id, display name, avatar colour, role and whether a PIN is set: never the PIN or its hash." },
+        { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListGuests", "reason": "ruya_profiles_client::fetch: the live temporary guests' ids (answers id, avatar colour and number)." },
+        { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "Get", "reason": "ruya_profiles_client::fetch reads ActiveProfile (the Lifecycle gate of the active profile). Property audit (RUY-1137): Profiles1's only property is ActiveProfile (s, read), the active profile's id, no secret (api/dbus/org.ruyaos.Profiles1.xml, services/ruya-profiles/src/dbus.rs); a new Profiles1 property must be no secret either, or this read moves to a method." },
+        { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "GetAll", "reason": "zbus's property cache may read ActiveProfile with GetAll; the same one property as Get (audit above)." }
+      ]
+    }
+  },
   "signal_followers": {
     "_comment": "Every service that follows an org.ruyaos.* service's broadcasts (a zbus MatchRule on that sender, in its own source or in a path dependency such as ruya-profiles-client), one entry per signal: the sender's unit and bus name, the signal (path, interface, member) and the follower crate (its unit is services/<follower> -> <follower>.service, system or user) and the bus name it owns. dbus-broker checks a broadcast's send rules against each receiver's names and its receive rules against the receiver's user, so scripts/lint-bus-policies.ps1 (rule 6, RUY-1275, ADR-045 amendment 2026-11-28) requires: the sender's user (the unit's User=, root without one; a user unit's ConditionUser=) may send that signal to the follower's name in <follower_name>.conf (for a service user the exact signal-only allow of a service_signals entry), and the follower's user may receive it in <name>.conf; and the scan of services/*/src finds no follower missing here and no entry without one. not_followers: source folders the scan skips, each with its reason.",
     "followers": [

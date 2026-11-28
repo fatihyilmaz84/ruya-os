@@ -214,8 +214,14 @@ done
 echo "vm-security-check.sh: each step fails on a worse fixture"
 sec="$tmp/sec"; mkdir -p "$sec/bin" "$sec/units"
 touch "$sec/units/ruya-aaa.service" "$sec/units/ruya-bbb@.service"
+# The door as its own user (RUY-1137, ADR-047): the units step holds it to its User=, busrecv lets it hear what it follows.
+printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' > "$sec/units/ruya-platform.service"
 cat > "$sec/baseline.json" <<'JSONEOF'
-{"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"}},
+{"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"},
+           "ruya-platform.service": {"max_exposure": 1.5, "user": "ruya-platform", "reason": "t"}},
+ "signal_followers": {"followers": [
+   {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
  "unconfined": [{"process": "ruya-odd", "reason": "t"}, {"process": "ruya-notifications", "reason": "t"}],
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
@@ -281,7 +287,7 @@ printf 'root:x:0:0:root:/root:/bin/bash\nruya-shell:x:990:990::/var/lib/ruya-she
 printf 'root:!locked:19000::::::\nruya-shell:!*:19000::::::\n' > "$sec/shadow"
 busgood="$here/../image/rootfs/usr/share/dbus-1/system.d"   # the policies we ship are the good fixture
 runsec() { # env assignments are inherited from the caller's prefix
-    SEC_BUSPOLICY="${BUS:-$busgood}" SEC_BASELINE="$sec/baseline.json" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="${PW:-$sec/passwd}" SEC_SHADOW="${SH:-$sec/shadow}" \
+    SEC_BUSPOLICY="${BUS:-$busgood}" SEC_BASELINE="$sec/baseline.json" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="${UNITS:-$sec/units}" SEC_PASSWD="${PW:-$sec/passwd}" SEC_SHADOW="${SH:-$sec/shadow}" \
         PATH="${EXTRA_BIN:+$EXTRA_BIN:}$sec/bin:$PATH" bash "$here/vm-security-check.sh" "$@" 2>&1
 }
 out="$(runsec)"; rc=$?
@@ -347,9 +353,13 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in Devices1 Input1 Library1 Profiles1 Session1 Store1 Update1; do
+for n in Devices1 Input1 Library1 Session1 Store1 Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: org.ruyaos.$n signals go to root and ruya-shell only"
 done
+# RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows.
+expect_contains "the shipped Profiles1 policy: root, ruya-shell and the two signals ruya-platform follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
+expect_contains "the door's unit runs as its baseline user" "$out" "PASS: unit ruya-platform.service runs as ruya-platform"
 mkdir -p "$sec/bus"
 mutate_bus() { # name, file, sed script: a copy of the shipped policies with one file changed
     rm -rf "$sec/bus/$1"; mkdir -p "$sec/bus/$1"; cp "$busgood"/org.ruyaos.*.conf "$sec/bus/$1/"
@@ -387,6 +397,20 @@ expect_contains "a receive deny in the root policy: FAIL" "$out" "FAIL: busrecv:
 mutate_bus shelldeny org.ruyaos.Store1.conf 's|\(<policy user="ruya-shell">\)|\1<deny receive_sender="org.ruyaos.Store1" receive_type="signal"/>|'
 out="$(BUS="$sec/bus/shelldeny" runsec)"
 expect_contains "a receive deny in the ruya-shell policy: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Store1.conf: unexpected receive rule deny for org.ruyaos.Store1 in policy ruya-shell (it would cut the shell or root off"
+# RUY-1137: a follower's receive allow is exactly a followed signal; widened, another signal, or a root follower FAILs.
+mutate_bus followwide org.ruyaos.Profiles1.conf 's| receive_member="ProfilesChanged"||'
+out="$(BUS="$sec/bus/followwide" runsec)"
+expect_contains "a follower's receive allow widened to every member: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Profiles1.conf: unexpected receive rule allow for org.ruyaos.Profiles1 in policy ruya-platform"
+mutate_bus followother org.ruyaos.Profiles1.conf 's|receive_member="ProfilesChanged"|receive_member="Other"|'
+out="$(BUS="$sec/bus/followother" runsec)"
+expect_contains "a follower's receive allow of a signal it does not follow: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Profiles1.conf: unexpected receive rule allow for org.ruyaos.Profiles1 in policy ruya-platform"
+mkdir -p "$sec/units-root"; cp "$sec/units/"* "$sec/units-root/"; printf '[Service]\nExecStart=/x\n' > "$sec/units-root/ruya-platform.service"
+out="$(UNITS="$sec/units-root" runsec)"
+expect_contains "the door's unit without its User=: FAIL" "$out" "FAIL: unit ruya-platform.service runs as root, the baseline says ruya-platform"
+expect_contains "a root follower's receive allows are unexpected: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Profiles1.conf: unexpected receive rule allow for org.ruyaos.Profiles1 in policy ruya-platform"
+mkdir -p "$sec/units-dropin/ruya-platform.service.d"; cp "$sec/units/"* "$sec/units-dropin/" 2>/dev/null; printf '[Service]\nUser=root\n' > "$sec/units-dropin/ruya-platform.service.d/50-root.conf"
+out="$(UNITS="$sec/units-dropin" runsec)"
+expect_contains "a drop-in that makes the door root: FAIL" "$out" "FAIL: unit ruya-platform.service runs as root, the baseline says ruya-platform"
 # RUY-157: the one public door (ADR-022): every user hears Platform1.Lifecycle's signals, nothing else of it
 out="$(runsec)"
 expect_contains "the shipped Platform1 policy: a door for Lifecycle only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle"
@@ -3750,9 +3774,11 @@ grep -q '"ruya-update: download {}: {steps_cached} layers ({bytes_cached} bytes)
     && pass "ruya-update still writes the journal line the download mode reads" || fail "ruya-update's download journal line changed: update cached_layers in vm-update-check.sh"
 
 # RUY-1129: vm-platform-check.sh identity and deputy (ADR-022 decision 4): the door's capabilities, the
-# helper's socket and bounding set (configured and live), its answer to root and its refusal of a profile
-# user, and the confused deputy's verdicts; each can FAIL. One fake over systemctl, stat, journalctl,
-# systemd-run, runuser and the probe's helper command; FAKE_BUG breaks one fact.
+# helper's socket and bounding set (configured and live), its answer to the door's user and its refusal of
+# root and of a profile user, the door's own user (RUY-1137, ADR-047: its uids, its state, its allow-list,
+# the PIN store), and the confused deputy's verdicts; each can FAIL. One fake over systemctl, stat,
+# journalctl, systemd-run, runuser, setpriv, busctl, getent, ls and the probe's helper command; FAKE_BUG
+# breaks one fact.
 echo "== vm-platform-check.sh identity and deputy: the identity helper (RUY-1129) =="
 pt="$tmp/platform"; mkdir -p "$pt/bin" "$pt/proc/100" "$pt/proc/200" "$pt/work"
 realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
@@ -3774,14 +3800,39 @@ if tool == "systemctl":
         print("200" if "ruya-platform-identify@" in line else "100")
     sys.exit(0)
 if tool == "stat":
-    print("666 root socket" if "socket_mode" in bugs else "600 root socket")
+    if args[-1].endswith("sock"):
+        print("666 ruya-platform socket" if "socket_mode" in bugs else "600 root socket" if "socket_root" in bugs else "600 ruya-platform socket")
+    else:  # the door's StateDirectory
+        print("700 root directory" if "state_root" in bugs else "700 ruya-platform directory")
     sys.exit(0)
 if tool == "busctl":
-    print('s "p1"')
+    # As root: the signed-in profile. As the door's user (setpriv): its allow-list answers, the rest is denied.
+    if not os.environ.get("FAKE_AS_DOOR"):
+        print('s "p1"')
+    elif "ListProfiles" in args:
+        print("Call failed: Access denied" if "door_noread" in bugs else 'a(ssssb) 1 "p1" "Player One" "#aabbcc" "admin" true')
+    elif "get-property" in args:
+        print('s "p1"')
+    elif "door_admin" in bugs and "Uninstall" in args:
+        print("Call failed: Invalid arguments")
+    else:
+        print("Call failed: Access denied")
+        sys.exit(1)
     sys.exit(0)
 if tool == "getent":
-    print("ruya-p1:x:1001:1001:RuyaOS profile:/var/home/ruya-p1:/usr/sbin/nologin")
+    if "ruya-platform" in args:
+        if "no_door_user" not in bugs:
+            print("ruya-platform:x:985:985:RuyaOS platform service:/:/usr/sbin/nologin")
+    else:
+        print("ruya-p1:x:1001:1001:RuyaOS profile:/var/home/ruya-p1:/usr/sbin/nologin")
     sys.exit(0)
+if tool == "ls":
+    # As the door's user, the PIN store (0700 ruya-profiles) cannot be opened.
+    if "store_readable" in bugs:
+        print("profiles.toml")
+        sys.exit(0)
+    print("ls: cannot open directory '%s': Permission denied" % args[-1])
+    sys.exit(2)
 if tool == "systemd-run":
     print("register ok" if "deputy_ok" in bugs else "register not-an-app")
     sys.exit(0)
@@ -3798,13 +3849,16 @@ if tool == "journalctl":
             print("ruya-platform: :1.532 is not an app: flatpak-info not-owned")
     sys.exit(0)
 if tool == "helper":
-    # The probe's helper command: root gets an answer, a profile user (runuser) cannot connect.
+    # The probe's helper command: the door's user (setpriv) gets an answer, root is refused, a profile user
+    # (runuser) cannot connect.
     if os.environ.get("FAKE_AS_USER"):
         print("helper files pid 1 info missing" if "user_connects" in bugs else "helper error PermissionError")
+    elif not os.environ.get("FAKE_AS_DOOR"):
+        print("helper files pid 1 info missing" if "root_answered" in bugs else "helper refused not-the-door")
     elif args[-1] == "0":
         print("helper files pid 1 info missing" if "root_uid" in bugs else "helper refused bad-request")
     else:
-        print("helper files pid %s info %s" % (args[0], "bytes" if "root_info" in bugs else "missing"))
+        print("helper files pid %s info %s" % (args[0], "bytes" if "door_info" in bugs else "missing"))
     sys.exit(0)
 PYEOF
 for t in systemctl stat busctl getent systemd-run journalctl; do
@@ -3814,12 +3868,18 @@ done
 # shim), anything else runs the real one.
 cat > "$pt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-platform-probe.py\ helper*) exec "$realpy" "$pt/fake.py" helper "\$\$" "\$@" ;; esac
+case "\$*" in *vm-platform-probe.py\ helper*) exec "$realpy" "$pt/fake.py" helper "\${FAKE_PID:-\$\$}" "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$pt/bin/python3"
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS_USER=1 exec "$@"\n' > "$pt/bin/runuser"; chmod +x "$pt/bin/runuser"
-status() { printf 'Name:\tx\nCapInh:\t0000000000000000\nCapPrm:\t%s\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' "$1" "$2" "$3"; }
+# setpriv as the door's user (RUY-1137). The real one execs, so the pid stays the one the check holds; an
+# MSYS exec of another script is a new process, so the shim hands its own pid on (FAKE_PID).
+printf '#!/bin/sh\ncase "$*" in *--reuid=ruya-platform*) ;; *) echo "setpriv: not the door user: $*" >&2; exit 1 ;; esac\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS_DOOR=1 FAKE_PID=$$ exec "$@"\n' > "$pt/bin/setpriv"; chmod +x "$pt/bin/setpriv"
+# ls of the fake PIN store goes to the fake, anything else to the real ls.
+printf '#!/bin/sh\ncase "$*" in *"%s"*) exec "%s" "%s" ls "$@" ;; esac\nexec "%s" "$@"\n' "$pt/pstore" "$realpy" "$pt/fake.py" "$(command -v ls)" > "$pt/bin/ls"; chmod +x "$pt/bin/ls"
+# A /proc/<pid>/status: the capability sets (CapPrm, CapEff, CapBnd) and the uids ($4, default the door's 985).
+status() { printf 'Name:\tx\nUid:\t%s\t%s\t%s\t%s\nCapInh:\t0000000000000000\nCapPrm:\t%s\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' "${4:-985}" "${4:-985}" "${4:-985}" "${4:-985}" "$1" "$2" "$3"; }
 # readlink of a fake /proc/<pid>/exe (a file holding the link's target; MSYS cannot make a dangling symlink).
 # A link with a .late file (the exec still to come) becomes right, caps included, on its third read.
 cat > "$pt/bin/readlink" <<SHIMEOF
@@ -3837,7 +3897,7 @@ SHIMEOF
 chmod +x "$pt/bin/readlink"
 plat() { # <mode>; FAKE_BUG in the environment
     local rc
-    status 0000000000000000 0000000000000000 "${DOOR_BND:-0000000000000000}" > "$pt/proc/100/status"
+    status 0000000000000000 0000000000000000 "${DOOR_BND:-0000000000000000}" "${DOOR_UID:-985}" > "$pt/proc/100/status"
     # The helper right after systemd's fork (exe is systemd, caps still systemd's), and at its exec: exe_late
     # at the third look at exe, no_exec never. Its caps are final only at exec.
     rm -f "$pt/proc/200/exe.late" "$pt/proc/200/exe.n"
@@ -3852,13 +3912,17 @@ plat() { # <mode>; FAKE_BUG in the environment
         status 0000000000080004 0000000000080004 "${HELPER_BND:-0000000000080004}" > "$pt/proc/200/status"
         echo /usr/libexec/ruya-platform-identify > "$pt/proc/200/exe"
     fi
-    PLAT_PROC="$pt/proc" PLAT_SOCK="$pt/sock" PLAT_WORK="$pt/work" PATH="$pt/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" "$1" 2>&1
+    PLAT_PROC="$pt/proc" PLAT_SOCK="$pt/sock" PLAT_STATE="$pt/state" PLAT_PSTORE="$pt/pstore" PLAT_WORK="$pt/work" PATH="$pt/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" "$1" 2>&1
     return $?
 }
 out="$(plat identity)"
-for want in "the door's CapBnd is 0" "the door's CapEff is 0" "ruya-platform-identify.socket is active" "is 0600 root" \
-    "bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" "a live helper's CapBnd is exactly the two" "a root request is answered" \
-    "ruya-p1 cannot connect to the helper" "a request for uid 0 is refused" "ALL CHECKS PASSED"; do
+for want in "the door's CapBnd is 0" "the door's CapEff is 0" "ruya-platform-identify.socket is active" "is 0600 ruya-platform" \
+    "bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" "a live helper's CapBnd is exactly the two" "a request of ruya-platform is answered" \
+    "ruya-p1 cannot connect to the helper" "a request for uid 0 is refused" "root is refused by the helper (not-the-door)" \
+    "the door runs as ruya-platform (every uid 985)" "$pt/state is 0700 ruya-platform" "as ruya-platform, Profiles1.ListProfiles answers" \
+    "as ruya-platform, Profiles1.ActiveProfile answers" "as ruya-platform, DeleteProfile of org.ruyaos.Profiles1 is AccessDenied" \
+    "as ruya-platform, SwitchTo of org.ruyaos.Profiles1 is AccessDenied" "as ruya-platform, Uninstall of org.ruyaos.Store1 is AccessDenied" \
+    "as ruya-platform, SetChannel of org.ruyaos.Update1 is AccessDenied" "as ruya-platform, $pt/pstore cannot be read" "ALL CHECKS PASSED"; do
     expect_contains "platform identity: $want" "$out" "$want"
 done
 expect_lacks "platform identity: no FAIL when all is well" "$out" "FAIL"
@@ -3868,9 +3932,17 @@ out="$(DOOR_BND=0000000000080000 plat identity)"
 expect_contains "platform identity: a door with CAP_SYS_PTRACE FAILs" "$out" "FAIL: the door's CapBnd is '0000000000080000'"
 out="$(HELPER_BND=00000000002c0004 plat identity)"
 expect_contains "platform identity: a live helper with more caps FAILs" "$out" "FAIL: a live helper's CapBnd is '00000000002c0004'"
-for case in "socket_down:FAIL: ruya-platform-identify.socket is not active" "socket_mode:want '600 root socket'" \
+# RUY-1137 (ADR-047): the door as its own user; each fact can FAIL.
+out="$(DOOR_UID=0 plat identity)"
+expect_contains "platform identity: a door running as root FAILs" "$out" "FAIL: the door's uids are '0 0 0 0', want ruya-platform's 985"
+for case in "socket_down:FAIL: ruya-platform-identify.socket is not active" "socket_mode:want '600 ruya-platform socket'" \
+    "socket_root:FAIL: $pt/sock: '600 root socket'" "state_root:FAIL: $pt/state: '700 root directory'" \
     "config_caps:FAIL: the helper's configured bounding set is" "no_live:FAIL: no live ruya-platform-identify@ instance" \
-    "root_info:FAIL: the helper's answer to root" "root_uid:FAIL: a request for uid 0" "user_connects:FAIL: ruya-p1 and the helper's socket"; do
+    "door_info:FAIL: the helper's answer to ruya-platform" "root_uid:FAIL: a request for uid 0" "user_connects:FAIL: ruya-p1 and the helper's socket" \
+    "root_answered:FAIL: the helper's answer to root: 'helper files pid 1 info missing'" \
+    "door_noread:FAIL: as ruya-platform, ListProfiles: 'Call failed: Access denied'" \
+    "door_admin:FAIL: as ruya-platform, org.ruyaos.Store1 Uninstall: 'Call failed: Invalid arguments', want AccessDenied" \
+    "store_readable:FAIL: as ruya-platform, ls $pt/pstore: exit 0" "no_door_user:FAIL: there is no user ruya-platform"; do
     out="$(FAKE_BUG="${case%%:*}" plat identity)"
     expect_contains "platform identity: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform identity: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

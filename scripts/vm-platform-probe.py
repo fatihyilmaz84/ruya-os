@@ -86,7 +86,7 @@ def app(log_path):
 
 # The wire's codes (ruya-platform-identify wire.rs): a part's code, a refusal's code.
 FILE_CODES = ["bytes", "missing", "denied", "not-owned", "not-regular", "too-large", "failed"]
-REFUSALS = ["files", "bad-request", "not-root", "not-a-pidfd", "process-gone"]
+REFUSALS = ["files", "bad-request", "not-the-door", "not-a-pidfd", "process-gone"]
 
 
 def name_of(names, code):

@@ -2,8 +2,9 @@
 //! socket, [`Kernel`] for `/proc`), so every step is tested on any host; `main.rs` has the Linux
 //! implementations.
 //!
-//! 1. The peer must be root (`SO_PEERCRED`); otherwise the answer is `not-root` and nothing else
-//!    happens: the request is not even received.
+//! 1. The peer must be the door's own user (`SO_PEERCRED` uid equal to `wire::DOOR_USER`'s, ADR-047;
+//!    root is refused too); otherwise the answer is `not-the-door` and nothing else happens: the
+//!    request is not even received.
 //! 2. One request of the wire's size with exactly one descriptor, else `bad-request`.
 //! 3. The pid is the helper's own fdinfo `Pid:` of that descriptor (`not-a-pidfd` without one,
 //!    `process-gone` for `-1`), never a number the door sends.
@@ -76,7 +77,7 @@ pub fn read_capped(r: &mut impl Read, max: usize) -> Result<Vec<u8>, FileError> 
     Ok(bytes)
 }
 
-/// Steps 2 to 5 for a request of a root peer.
+/// Steps 2 to 5 for a request of the door.
 pub fn answer(kernel: &impl Kernel, received: &Received) -> Reply {
     let (Ok(request), [fd], false) = (
         decode_request(&received.data),
@@ -143,10 +144,17 @@ impl Opened for InMemory {
     }
 }
 
-/// One connection, all steps; the reply sent is returned (for the journal line).
-pub fn serve(conn: &mut impl Connection, kernel: &impl Kernel) -> io::Result<Reply> {
-    let reply = if conn.peer_uid() != Some(0) {
-        Reply::Refused(Refusal::NotRoot)
+/// One connection, all steps; the reply sent is returned (for the journal line). `door` is the uid
+/// of the door's user (`wire::DOOR_USER`), `None` when there is no such user: then every peer is
+/// refused.
+pub fn serve(
+    conn: &mut impl Connection,
+    kernel: &impl Kernel,
+    door: Option<u32>,
+) -> io::Result<Reply> {
+    let peer = conn.peer_uid();
+    let reply = if peer.is_none() || peer != door {
+        Reply::Refused(Refusal::NotTheDoor)
     } else {
         answer(kernel, &conn.receive()?)
     };
@@ -181,6 +189,8 @@ mod tests {
     use std::collections::HashMap;
 
     const UID: u32 = 1001;
+    /// The ruya-platform user's uid (a sysusers uid).
+    const DOOR: u32 = 985;
     const PID: u32 = 4242;
     const FD: i32 = 9;
 
@@ -297,7 +307,12 @@ mod tests {
     }
 
     fn run(conn: &mut FakeConn, k: &FakeKernel) -> Reply {
-        let reply = serve(conn, &k).expect("the fake socket works");
+        run_with(conn, k, Some(DOOR))
+    }
+
+    /// `run` where the door's user has the uid `door` (`None`: there is no such user).
+    fn run_with(conn: &mut FakeConn, k: &FakeKernel, door: Option<u32>) -> Reply {
+        let reply = serve(conn, &k, door).expect("the fake socket works");
         assert_eq!(conn.sent.len(), 1, "one reply per connection");
         assert_eq!(
             decode_reply(&conn.sent[0]),
@@ -308,9 +323,9 @@ mod tests {
     }
 
     #[test]
-    fn a_root_peer_gets_the_callers_two_files() {
+    fn the_door_gets_the_callers_two_files() {
         let k = FakeKernel::new();
-        let reply = run(&mut FakeConn::from(Some(0)), &k);
+        let reply = run(&mut FakeConn::from(Some(DOOR)), &k);
         assert_eq!(
             reply,
             Reply::Files(Files {
@@ -326,18 +341,33 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_that_is_not_root_is_refused_before_anything() {
-        for peer in [Some(1001), Some(990), None] {
+    fn a_peer_that_is_not_the_door_is_refused_before_anything() {
+        // Root too (ADR-047): the door is the one client, and it is not root.
+        for (peer, door) in [
+            (Some(0), Some(DOOR)),
+            (Some(1001), Some(DOOR)),
+            (Some(990), Some(DOOR)),
+            (Some(DOOR + 1), Some(DOOR)),
+            (None, Some(DOOR)),
+            // No ruya-platform user: nobody is the door, not even a peer without credentials.
+            (Some(DOOR), None),
+            (Some(0), None),
+            (None, None),
+        ] {
             let k = FakeKernel::new();
             let mut conn = FakeConn::from(peer);
             assert_eq!(
-                run(&mut conn, &k),
-                Reply::Refused(Refusal::NotRoot),
-                "{peer:?}"
+                run_with(&mut conn, &k, door),
+                Reply::Refused(Refusal::NotTheDoor),
+                "{peer:?} with the door {door:?}"
             );
             assert!(!conn.received, "the request is not even received");
             assert!(k.calls.borrow().is_empty(), "nothing is looked at");
         }
+        assert_eq!(
+            describe(&Reply::Refused(Refusal::NotTheDoor)),
+            "refused: not-the-door"
+        );
     }
 
     #[test]
@@ -346,7 +376,7 @@ mod tests {
         // /etc/shadow bound onto /.flatpak-info by code running as the profile (root owns it).
         k.info
             .insert(PID, Ok((0, b"root:$6$secret:...\n".to_vec())));
-        let Reply::Files(files) = run(&mut FakeConn::from(Some(0)), &k) else {
+        let Reply::Files(files) = run(&mut FakeConn::from(Some(DOOR)), &k) else {
             panic!("files expected");
         };
         assert_eq!(files.info, Err(FileError::NotOwned));
@@ -364,7 +394,7 @@ mod tests {
     #[test]
     fn a_request_for_root_is_refused() {
         let k = FakeKernel::new();
-        let mut conn = FakeConn::from(Some(0));
+        let mut conn = FakeConn::from(Some(DOOR));
         conn.request.data = encode_request(&Request { uid: 0 }).to_vec();
         assert_eq!(run(&mut conn, &k), Reply::Refused(Refusal::BadRequest));
         assert!(k.calls.borrow().is_empty(), "nothing is looked at");
@@ -375,12 +405,12 @@ mod tests {
         let mut k = FakeKernel::new();
         k.pidfds.insert(FD, -1);
         assert_eq!(
-            run(&mut FakeConn::from(Some(0)), &k),
+            run(&mut FakeConn::from(Some(DOOR)), &k),
             Reply::Refused(Refusal::ProcessGone)
         );
         k.pidfds.remove(&FD);
         assert_eq!(
-            run(&mut FakeConn::from(Some(0)), &k),
+            run(&mut FakeConn::from(Some(DOOR)), &k),
             Reply::Refused(Refusal::NotAPidfd)
         );
         assert_eq!(*k.calls.borrow(), ["pidfd", "pidfd"], "no file is opened");
@@ -409,7 +439,7 @@ mod tests {
             (vec![2, 0, 0, 0, 0], vec![FD], false),
         ];
         for (data, fds, truncated) in cases {
-            let mut conn = FakeConn::from(Some(0));
+            let mut conn = FakeConn::from(Some(DOOR));
             conn.request = Received {
                 data,
                 fds,
@@ -426,7 +456,7 @@ mod tests {
         k.info.insert(PID, Err(FileError::Denied));
         k.cgroup.remove(&PID);
         assert_eq!(
-            run(&mut FakeConn::from(Some(0)), &k),
+            run(&mut FakeConn::from(Some(DOOR)), &k),
             Reply::Files(Files {
                 pid: PID,
                 info: Err(FileError::Denied),
@@ -434,7 +464,7 @@ mod tests {
             })
         );
         k.info.insert(PID, Ok((UID, vec![b'x'; MAX_INFO + 1])));
-        let Reply::Files(files) = run(&mut FakeConn::from(Some(0)), &k) else {
+        let Reply::Files(files) = run(&mut FakeConn::from(Some(DOOR)), &k) else {
             panic!("files expected");
         };
         assert_eq!(files.info, Err(FileError::TooLarge));

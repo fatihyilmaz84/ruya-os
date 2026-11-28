@@ -13,9 +13,14 @@
 #      `send_interface` + `send_type="method_call"`, or `receive_sender` + `receive_interface` +
 #      `receive_type="signal"`. vm-security-check.sh busrecv reads the same list.
 #   2. `allow` appears only in `user="root"` and `user="ruya-shell"` policies, plus:
-#      - `user="ruya-link"` (ADR-029): every allow names `send_destination` AND `send_member`
-#        (never a whole destination or interface), and never `own`;
-#      - a service user (ruya-library, ruya-input, ruya-profiles: ADR-049) may `allow own`, plus one declared signal allow per entry of
+#      - a per-method caller, a user of image/security-baseline.json "method_callers" (ruya-link: ADR-029;
+#        ruya-platform: ADR-047, RUY-1137): every send allow is exactly send_destination, send_type="method_call",
+#        send_path, send_interface and send_member, all exact, equal to a method the table declares for that user
+#        (never a whole destination, interface or path); it owns no name unless it is a service user as well;
+#      - a service user or a caller may receive exactly the signals its unit follows (rule 6's "signal_followers",
+#        its follower unit running as that user): receive_sender, receive_type="signal", receive_path,
+#        receive_interface and receive_member, all exact, nothing else (ruya-platform follows Profiles1, RUY-1137);
+#      - a service user (ruya-library, ruya-input, ruya-profiles: ADR-049, ruya-platform: ADR-047) may `allow own`, plus one declared signal allow per entry of
 #        image/security-baseline.json "service_signals" (ADR-045 amendment, owner 2026-11-25, RUY-1196): exactly the
 #        attributes send_destination, send_type="signal", send_path, send_interface, send_member, all exact (no
 #        wildcard, none empty), equal to an entry of that user, and the member is a <signal> of that interface in
@@ -47,6 +52,11 @@
 #      crate follows an org.ruyaos.* name the table does not list for it, when an entry has no such MatchRule
 #      (stale), when the follower's source never names the member, or when a sender cannot be read. The
 #      "not_followers" paths (each with a reason) are skipped and must still skip something.
+#   7. Per-method callers (RUY-1137, ADR-047): the "method_callers" table itself. Each caller has a reason and is
+#      neither root nor ruya-shell; each method is exact (destination, path, interface, member) with a reason, is a
+#      <method> of that interface in api/dbus/<destination>.xml that is not marked org.ruyaos.Caller (root only), or
+#      a property read org.freedesktop.DBus.Properties Get/GetAll (a policy cannot narrow which property: the
+#      destination's properties are audited when it is added, never Set); and some policy allows it (no stale entry).
 #   Every compare of a policy value (user, context, names, interface, member, send_type, receive_type) is
 #   case-sensitive (-c*), as dbus-broker's: `user="Root"` is not root. A rule element is exactly `allow` or `deny`
 #   (RUY-1199). The table of public doors is ordinal too: two doors differing only in case are two doors (RUY-1206).
@@ -54,7 +64,7 @@ param([string]$Root, [switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Root) { $Root = $Repo }
-$ownerOnlyUsers = @("ruya-library", "ruya-input", "ruya-profiles")
+$ownerOnlyUsers = @("ruya-library", "ruya-input", "ruya-profiles", "ruya-platform")
 
 # The attributes that narrow a receive rule in dbus-daemon(1): with one of them the rule matches only some signals.
 # Attribute names are matched case-insensitively here and in the receive-deny check on purpose: a rule that
@@ -166,6 +176,124 @@ function Get-ServiceSignals([string]$BaselinePath) {
     return $list
 }
 
+# The per-method callers (image/security-baseline.json "method_callers", ADR-029, ADR-047, RUY-1137): @{ Callers =
+# user -> list of {destination, path, interface, member, reason}; Problems }. Ordinal keys: dbus-broker matches a
+# user name exactly. Each caller needs a reason; a caller with no method yet (ruya-link) has an empty list.
+function Get-MethodCallers([string]$BaselinePath) {
+    $callers = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal); $problems = @()
+    $json = (Read-Baseline $BaselinePath).Json   # an unreadable baseline is already Get-PublicDoors's FAIL line
+    if ($null -eq $json) { return @{ Callers = $callers; Problems = $problems } }
+    if ($null -eq $json.method_callers) { return @{ Callers = $callers; Problems = @("security-baseline.json has no method_callers table") } }
+    foreach ($p in $json.method_callers.PSObject.Properties) {
+        if ($p.Name -clike "_*") { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$p.Value.reason)) { $problems += "method_callers $($p.Name): no reason" }
+        $list = @()
+        foreach ($m in @($p.Value.methods)) {
+            if ($null -eq $m) { continue }
+            $list += @{ destination = [string]$m.destination; path = [string]$m.path; interface = [string]$m.interface; member = [string]$m.member; reason = [string]$m.reason }
+        }
+        $callers[$p.Name] = $list
+    }
+    return @{ Callers = $callers; Problems = $problems }
+}
+
+# The standard D-Bus methods a caller may be allowed (the D-Bus specification): reading properties. A bus policy
+# cannot narrow which property is read, so an entry of them is a read of every property of the destination's
+# object (RUY-1137: the lead audits them); Set is never one.
+$standardMethods = @{ "org.freedesktop.DBus.Properties" = @("Get", "GetAll") }
+
+# Why a "method_callers" entry is refused (rule 7), or nothing: exact fields and a reason, a method of that interface
+# in api/dbus/<destination>.xml (or a standard read of $standardMethods), and never a root-only one (org.ruyaos.Caller).
+function Test-MethodCallerList($Callers, [string]$ApiDir) {
+    foreach ($user in @($Callers.Keys | Sort-Object)) {
+        if ($user -cin @("root", "ruya-shell")) { "method_callers ${user}: root and ruya-shell call whole services, never under a per-method allow-list" }
+        foreach ($m in @($Callers[$user])) {
+            $who = "method_callers $user -> $($m.destination) $($m.interface).$($m.member)"
+            $exact = $true
+            foreach ($k in "destination", "path", "interface", "member") {
+                if ([string]::IsNullOrWhiteSpace($m[$k]) -or $m[$k].Contains("*")) { "${who}: $k must be exact, not empty or a wildcard"; $exact = $false }
+            }
+            if ([string]::IsNullOrWhiteSpace($m.reason)) { "${who}: no reason" }
+            if (-not $exact) { continue }
+            if ($standardMethods.Keys -ccontains $m.interface) {
+                if (@($standardMethods[$m.interface]) -cnotcontains $m.member) { "${who}: $($m.member) is not a read of that standard interface (only $(@($standardMethods[$m.interface]) -join ', '))" }
+                continue
+            }
+            if ($m.destination -cnotmatch '^[A-Za-z0-9_.]+$' -or $m.interface -cnotmatch '^[A-Za-z0-9_.]+$' -or $m.member -cnotmatch '^[A-Za-z0-9_]+$') { "${who}: not an exact bus name, interface and member"; continue }
+            $xml = Join-Path $ApiDir "$($m.destination).xml"
+            if (-not (Test-Path $xml)) { "${who}: there is no $xml"; continue }
+            $settings = New-Object System.Xml.XmlReaderSettings
+            $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+            $settings.XmlResolver = $null
+            $doc = New-Object System.Xml.XmlDocument
+            $reader = [System.Xml.XmlReader]::Create($xml, $settings)
+            try { $doc.Load($reader) } finally { $reader.Dispose() }
+            $node = $doc.SelectSingleNode("//interface[@name='$($m.interface)']/method[@name='$($m.member)']")
+            if ($null -eq $node) { "${who}: $($m.member) is not a <method> of $($m.interface) in $xml"; continue }
+            foreach ($an in $node.SelectNodes("annotation")) {
+                if ($an.GetAttribute("name") -eq "org.ruyaos.Caller") { "${who}: $($m.member) is marked org.ruyaos.Caller `"$($an.GetAttribute('value'))`" (root only), never on an allow-list" }
+            }
+        }
+    }
+}
+
+# Why a per-method caller's send allow is refused (rule 2), or nothing when it is a declared method: exactly
+# send_destination, send_type="method_call", send_path, send_interface and send_member, all exact, equal to an entry
+# of that user. A matched entry is recorded in $Seen ("user|destination|path|interface|member") for rule 7's stale check.
+function Test-MethodCallAllow($Rule, [string]$User, $Callers, $Seen) {
+    $r = Read-ExactRule $Rule "send" "method_call" "may only call a declared method" "call a method"
+    if ($r.Problem) { return $r.Problem }
+    $declared = @(@($Callers[$User]) | Where-Object { $null -ne $_ -and $_.destination -ceq $r.Name -and $_.path -ceq $r.Path -and $_.interface -ceq $r.Interface -and $_.member -ceq $r.Member })
+    if ($declared.Count -eq 0) { return "calls $($r.Name) $($r.Interface).$($r.Member), which security-baseline.json method_callers does not declare for $User" }
+    [void]$Seen.Add("$User|$($r.Name)|$($r.Path)|$($r.Interface)|$($r.Member)")
+    return $null
+}
+
+# One send or receive rule of exactly five attributes, the way rule 2 allows a service user's signal, a caller's
+# method and a follower's receive: the bus name (send_destination or receive_sender), <kind>_type equal to $Type,
+# <kind>_path, <kind>_interface and <kind>_member, every value exact (no wildcard, none empty), nothing else.
+# @{ Problem = why not ($Shape and $Verb word it); Name; Path; Interface; Member }. Compares are case-sensitive (-c*):
+# dbus-broker matches names and types exactly.
+function Read-ExactRule($Rule, [string]$Kind, [string]$Type, [string]$Shape, [string]$Verb) {
+    $nameAttr = if ($Kind -ceq "send") { "send_destination" } else { "receive_sender" }
+    $want = @($nameAttr, "${Kind}_type", "${Kind}_path", "${Kind}_interface", "${Kind}_member")
+    $attrs = (@($Rule.Attributes | ForEach-Object { $_.Name } | Sort-Object)) -join ","
+    if ($attrs -cne ((@($want | Sort-Object)) -join ",")) { return @{ Problem = "$Shape ($($want -join ', ') and nothing else)" } }
+    if ($Rule.GetAttribute("${Kind}_type") -cne $Type) { return @{ Problem = "may only ${Verb}: ${Kind}_type must be `"$Type`"" } }
+    foreach ($a in $want) {
+        if ($a -ceq "${Kind}_type") { continue }
+        $v = $Rule.GetAttribute($a)
+        if ([string]::IsNullOrWhiteSpace($v) -or $v.Contains("*")) { return @{ Problem = "needs an exact $a, not empty or a wildcard" } }
+    }
+    return @{ Problem = $null; Name = $Rule.GetAttribute($nameAttr); Path = $Rule.GetAttribute("${Kind}_path"); Interface = $Rule.GetAttribute("${Kind}_interface"); Member = $Rule.GetAttribute("${Kind}_member") }
+}
+
+# The signals each non-root follower's user receives (rule 6's table, its follower units' users): a list of
+# {user, sender, path, interface, member}. Rule 2 lets a service user or a caller receive exactly these and nothing
+# else; a follower whose unit cannot be read is rule 6's FAIL and gives nothing here.
+function Get-FollowerReceives([string]$Root, $Table) {
+    $list = @()
+    $rootfs = Join-Path $Root "image/rootfs"
+    foreach ($e in @($Table.Followers)) {
+        if ($null -eq $e -or [string]::IsNullOrWhiteSpace($e.follower)) { continue }
+        $u = Get-UnitUser $rootfs "$($e.follower).service"
+        if ($u.Problem -or $u.User -cin @("root", "ruya-shell")) { continue }
+        $list += @{ user = $u.User; sender = $e.name; path = $e.path; interface = $e.interface; member = $e.member }
+    }
+    return $list
+}
+
+# Why a service user's or caller's receive allow is refused (rule 2), or nothing when it is a signal its unit follows
+# (signal_followers): exactly receive_sender, receive_type="signal", receive_path, receive_interface and
+# receive_member, all exact, equal to a follower receive of that user.
+function Test-FollowerReceiveAllow($Rule, [string]$User, $Receives) {
+    $r = Read-ExactRule $Rule "receive" "signal" "may only receive a followed signal" "receive a signal"
+    if ($r.Problem) { return $r.Problem }
+    $listed = @(@($Receives) | Where-Object { $null -ne $_ -and $_.user -ceq $User -and $_.sender -ceq $r.Name -and $_.path -ceq $r.Path -and $_.interface -ceq $r.Interface -and $_.member -ceq $r.Member })
+    if ($listed.Count -eq 0) { return "receives $($r.Name) $($r.Interface).$($r.Member), which security-baseline.json signal_followers does not list for a unit of $User" }
+    return $null
+}
+
 # Why a "service_signals" entry itself is refused: an empty field or a wildcard, or no reason (every baseline entry has one).
 function Test-ServiceSignalList($Signals) {
     foreach ($s in $Signals) {
@@ -179,21 +307,11 @@ function Test-ServiceSignalList($Signals) {
 
 # Why a service user's allow is refused, or nothing when it is a declared service signal (rule 2).
 function Test-ServiceSignalAllow($Rule, [string]$User, $Signals, [string]$ApiDir) {
-    $attrs = (@($Rule.Attributes | ForEach-Object { $_.Name } | Sort-Object)) -join ","
-    # Every compare here is case-sensitive (-c*): dbus-broker matches names and types exactly.
-    if ($attrs -cne "send_destination,send_interface,send_member,send_path,send_type") {
-        return "may only allow own or a declared signal (send_destination, send_type, send_path, send_interface, send_member and nothing else)"
-    }
-    if ($Rule.GetAttribute("send_type") -cne "signal") { return "may only send a signal: send_type must be `"signal`"" }
-    foreach ($a in "send_destination", "send_path", "send_interface", "send_member") {
-        $v = $Rule.GetAttribute($a)
-        if ([string]::IsNullOrWhiteSpace($v) -or $v.Contains("*")) { return "needs an exact $a, not empty or a wildcard" }
-    }
-    $dest = $Rule.GetAttribute("send_destination"); $path = $Rule.GetAttribute("send_path")
-    $iface = $Rule.GetAttribute("send_interface"); $member = $Rule.GetAttribute("send_member")
-    $declared = @($Signals | Where-Object { $_.user -ceq $User -and $_.destination -ceq $dest -and $_.path -ceq $path -and $_.interface -ceq $iface -and $_.member -ceq $member })
+    $r = Read-ExactRule $Rule "send" "signal" "may only allow own or a declared signal" "send a signal"
+    if ($r.Problem) { return $r.Problem }
+    $declared = @($Signals | Where-Object { $_.user -ceq $User -and $_.destination -ceq $r.Name -and $_.path -ceq $r.Path -and $_.interface -ceq $r.Interface -and $_.member -ceq $r.Member })
     if ($declared.Count -eq 0) { return "is not declared in security-baseline.json service_signals" }
-    return (Test-ContractSignal $ApiDir $iface $member)
+    return (Test-ContractSignal $ApiDir $r.Interface $r.Member)
 }
 
 # The signals of the D-Bus standard interfaces a service emits without a contract of ours (the D-Bus
@@ -242,7 +360,7 @@ function Test-DoorAllow($Rule, $Doors, $DeniedNames, $DeniedRecv) {
     return $null
 }
 
-function Test-BusPolicyFile([string]$Path, [string]$ApiDir, $Doors, $Signals) {
+function Test-BusPolicyFile([string]$Path, [string]$ApiDir, $Doors, $Signals, $Callers, $Receives, $Seen) {
     $errs = New-Object System.Collections.Generic.List[string]
     $settings = New-Object System.Xml.XmlReaderSettings
     $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
@@ -283,7 +401,8 @@ function Test-BusPolicyFile([string]$Path, [string]$ApiDir, $Doors, $Signals) {
             }
             continue
         }
-        if ($ctx -or ($user -cnotin @("root", "ruya-shell", "ruya-link") -and $user -cnotin $ownerOnlyUsers)) {
+        $isCaller = @($Callers.Keys) -ccontains $user
+        if ($ctx -or ($user -cnotin @("root", "ruya-shell") -and $user -cnotin $ownerOnlyUsers -and -not $isCaller)) {
             $errs.Add("policy kind not allowed: $($p.OuterXml.Substring(0, [Math]::Min(60, $p.OuterXml.Length)))")
             continue
         }
@@ -297,21 +416,22 @@ function Test-BusPolicyFile([string]$Path, [string]$ApiDir, $Doors, $Signals) {
                 if ($r.GetAttribute("receive_type") -ceq "signal") { [void]$allowedRecv.Add("$user|$($r.GetAttribute('receive_sender'))") }
                 else { $errs.Add("a receive allow must name receive_type=signal ($($r.OuterXml))") }
             }
-            if ($user -ceq "ruya-link") {
-                if ($r.HasAttribute("own")) { $errs.Add("ruya-link may not own a name ($($r.OuterXml))") }
-                if (-not ($r.HasAttribute("send_destination") -and $r.HasAttribute("send_member"))) { $errs.Add("ruya-link allow needs send_destination and send_member ($($r.OuterXml))") }
-                foreach ($a in "send_destination", "send_member") {
-                    $v = $r.GetAttribute($a)
-                    if ($r.HasAttribute($a) -and ([string]::IsNullOrWhiteSpace($v) -or $v.Contains("*"))) { $errs.Add("ruya-link $a must be an exact name, not empty or a wildcard ($($r.OuterXml))") }
-                }
-            } elseif ($user -cin $ownerOnlyUsers) {
-                if ($r.HasAttribute("own")) {
-                    if ($r.Attributes.Count -ne 1) { $errs.Add("$user may only allow own ($($r.OuterXml))") }
-                } else {
-                    $why = Test-ServiceSignalAllow $r $user $Signals $ApiDir
-                    if ($why) { $errs.Add("$user $why ($($r.OuterXml))") }
-                }
+            if ($user -cin @("root", "ruya-shell")) { continue }
+            # A service user (owns its name, sends declared signals) or a per-method caller (calls declared methods),
+            # or both (ruya-platform, ADR-047); either receives only the signals its unit follows (rule 6's table).
+            $owner = $user -cin $ownerOnlyUsers
+            $why = $null
+            if ($r.HasAttribute("own")) {
+                if (-not $owner) { $why = "may not own a name (not a service user)" }
+                elseif ($r.Attributes.Count -ne 1) { $why = "may only allow own" }
+            } elseif (@($r.Attributes | Where-Object { $_.Name -like "receive_*" -or $_.Name -eq "eavesdrop" }).Count -gt 0) {
+                $why = Test-FollowerReceiveAllow $r $user $Receives
+            } elseif ($owner -and -not ($isCaller -and $r.GetAttribute("send_type") -ceq "method_call")) {
+                $why = Test-ServiceSignalAllow $r $user $Signals $ApiDir
+            } elseif ($isCaller) {
+                $why = Test-MethodCallAllow $r $user $Callers $Seen
             }
+            if ($why) { $errs.Add("$user $why ($($r.OuterXml))") }
         }
     }
     foreach ($n in $allowedNames) {
@@ -346,13 +466,23 @@ function Test-BusPolicyFile([string]$Path, [string]$ApiDir, $Doors, $Signals) {
     return $errs
 }
 
-function Test-BusPolicies([string]$Dir, [string]$ApiDir, $Doors, $Signals) {
+function Test-BusPolicies([string]$Dir, [string]$ApiDir, $Doors, $Signals, $Callers, $Receives) {
     $files = @(Get-ChildItem -Path $Dir -Filter "*.conf" -File -ErrorAction SilentlyContinue)
     if ($files.Count -eq 0) { Write-Host "FAIL: no policy files in $Dir"; return 1 }
     $bad = 0
+    $seen = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
     foreach ($f in $files) {
-        $e = @(Test-BusPolicyFile $f.FullName $ApiDir $Doors $Signals)
+        $e = @(Test-BusPolicyFile $f.FullName $ApiDir $Doors $Signals $Callers $Receives $seen)
         foreach ($m in $e) { Write-Host "FAIL: $($f.Name): $m"; $bad++ }
+    }
+    # Rule 7: the table says what the policies allow, no more (above) and no less: a declared method no policy allows is stale.
+    foreach ($user in @($Callers.Keys | Sort-Object)) {
+        foreach ($m in @($Callers[$user])) {
+            if ($null -eq $m) { continue }
+            if (-not $seen.Contains("$user|$($m.destination)|$($m.path)|$($m.interface)|$($m.member)")) {
+                Write-Host "FAIL: method_callers $user -> $($m.destination) $($m.interface).$($m.member) has no allow in any policy (a stale entry)"; $bad++
+            }
+        }
     }
     return $bad
 }
@@ -620,20 +750,25 @@ $policyDir = Join-Path $Root "image/rootfs/usr/share/dbus-1/system.d"
 $apiDir = Join-Path $Root "api/dbus"
 $publicDoors = Get-PublicDoors (Join-Path $Root "image/security-baseline.json") $apiDir
 $serviceSignals = @(Get-ServiceSignals (Join-Path $Root "image/security-baseline.json"))
+$methodCallers = Get-MethodCallers (Join-Path $Root "image/security-baseline.json")
+$followers = Get-SignalFollowers (Join-Path $Root "image/security-baseline.json")
+$followerReceives = @(Get-FollowerReceives $Root $followers)
 $bad = 0
 foreach ($m in $publicDoors.Problems) { Write-Host "FAIL: $m"; $bad++ }
 foreach ($m in @(Test-ServiceSignalList $serviceSignals)) { Write-Host "FAIL: $m"; $bad++ }
-$bad += Test-BusPolicies $policyDir $apiDir $publicDoors.Doors $serviceSignals
-$followers = Get-SignalFollowers (Join-Path $Root "image/security-baseline.json")
+foreach ($m in @($methodCallers.Problems) + @(Test-MethodCallerList $methodCallers.Callers $apiDir)) { Write-Host "FAIL: $m"; $bad++ }
+$bad += Test-BusPolicies $policyDir $apiDir $publicDoors.Doors $serviceSignals $methodCallers.Callers $followerReceives
 foreach ($m in @(Test-SignalFollowers $Root $followers $serviceSignals $apiDir)) { Write-Host "FAIL: $m"; $bad++ }
-if ($bad -eq 0) { Write-Host "ok: bus policies are deny-by-default (public doors: $(@($publicDoors.Doors.Keys) -join ', '); service signals: $($serviceSignals.Count); signal followers: $(@($followers.Followers).Count))" }
+$callerCount = (@($methodCallers.Callers.Keys | ForEach-Object { "$_ ($(@($methodCallers.Callers[$_]).Count))" }) | Sort-Object) -join ', '
+if ($bad -eq 0) { Write-Host "ok: bus policies are deny-by-default (public doors: $(@($publicDoors.Doors.Keys) -join ', '); service signals: $($serviceSignals.Count); signal followers: $(@($followers.Followers).Count); method callers: $callerCount)" }
 
 if ($SelfTest) {
     $good = @'
 <busconfig>
   <policy user="root"><allow own="org.x.A1"/><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/></policy>
   <policy user="ruya-shell"><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/><deny send_destination="org.x.A1" send_member="Put"/></policy>
-  <policy user="ruya-link"><allow send_destination="org.x.A1" send_member="Ping"/></policy>
+  <policy user="ruya-link"><allow send_destination="org.x.A1" send_type="method_call" send_path="/org/x/A1" send_interface="org.x.A1" send_member="Get"/></policy>
+  <policy user="ruya-platform"><allow own="org.x.A1"/><allow send_destination="org.x.A1" send_type="method_call" send_path="/org/x/A1" send_interface="org.freedesktop.DBus.Properties" send_member="GetAll"/><allow receive_sender="org.x.A1" receive_type="signal" receive_path="/org/x/A1" receive_interface="org.x.A1" receive_member="Changed"/></policy>
   <policy user="ruya-library"><allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.x.B1" send_member="Wanted"/><allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.freedesktop.DBus.Properties" send_member="PropertiesChanged"/></policy>
   <policy context="default"><deny own="org.x.A1"/><deny send_destination="org.x.A1"/><deny receive_sender="org.x.A1" receive_type="signal"/><allow send_destination="org.x.A1" send_interface="org.x.A1.Pub" send_type="method_call"/><allow receive_sender="org.x.A1" receive_interface="org.x.A1.Pub" receive_type="signal"/></policy>
 </busconfig>
@@ -652,6 +787,11 @@ if ($SelfTest) {
     $propAllow = '<allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.freedesktop.DBus.Properties" send_member="PropertiesChanged"/>'
     $doorAllow = '<allow send_destination="org.x.A1" send_interface="org.x.A1.Pub" send_type="method_call"/>'
     $doorRecv = '<allow receive_sender="org.x.A1" receive_interface="org.x.A1.Pub" receive_type="signal"/>'
+    # The per-method callers (ADR-029, ADR-047, RUY-1137): ruya-link may call org.x.A1.Get, ruya-platform (a service
+    # user too) may read org.x.A1's properties and receives the one signal its unit follows (rule 6's table).
+    $linkAllow = '<allow send_destination="org.x.A1" send_type="method_call" send_path="/org/x/A1" send_interface="org.x.A1" send_member="Get"/>'
+    $platCall = '<allow send_destination="org.x.A1" send_type="method_call" send_path="/org/x/A1" send_interface="org.freedesktop.DBus.Properties" send_member="GetAll"/>'
+    $platRecv = '<allow receive_sender="org.x.A1" receive_type="signal" receive_path="/org/x/A1" receive_interface="org.x.A1" receive_member="Changed"/>'
     $cases = @(
         @{ Name = "the good fixture (control)"; From = ""; To = ""; Expect = 0 },
         @{ Name = "a missing default deny"; From = '<deny send_destination="org.x.A1"/>'; To = ""; Expect = 1 },
@@ -663,7 +803,8 @@ if ($SelfTest) {
         @{ Name = "no receive allow for ruya-shell"; From = '<policy user="ruya-shell"><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/>'; To = '<policy user="ruya-shell"><allow send_destination="org.x.A1"/>'; Expect = 1 },
         @{ Name = "no receive allow for root"; From = '<allow own="org.x.A1"/><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/>'; To = '<allow own="org.x.A1"/><allow send_destination="org.x.A1"/>'; Expect = 1 },
         @{ Name = "a receive allow without receive_type"; From = '<policy user="ruya-shell"><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/>'; To = '<policy user="ruya-shell"><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1"/>'; Expect = 1 },
-        @{ Name = "ruya-link receiving the service's signals"; From = '<allow send_destination="org.x.A1" send_member="Ping"/>'; To = '<allow send_destination="org.x.A1" send_member="Ping"/><allow receive_sender="org.x.A1" receive_type="signal"/>'; Expect = 1 },
+        @{ Name = "ruya-link receiving the service's signals"; From = $linkAllow; To = $linkAllow + '<allow receive_sender="org.x.A1" receive_type="signal"/>'; Expect = 1 },
+        @{ Name = "ruya-link receiving exactly the signal ruya-platform follows (no unit of ruya-link follows it)"; From = $linkAllow; To = $linkAllow + $platRecv; Expect = 1 },
         @{ Name = "a default receive deny narrowed by receive_member"; From = '<deny receive_sender="org.x.A1" receive_type="signal"/>'; To = '<deny receive_sender="org.x.A1" receive_type="signal" receive_member="Nothing"/>'; Expect = 1 },
         @{ Name = "a default receive deny narrowed by receive_interface"; From = '<deny receive_sender="org.x.A1" receive_type="signal"/>'; To = '<deny receive_sender="org.x.A1" receive_type="signal" receive_interface="org.x.Nothing"/>'; Expect = 1 },
         @{ Name = "a default receive deny narrowed by receive_path"; From = '<deny receive_sender="org.x.A1" receive_type="signal"/>'; To = '<deny receive_sender="org.x.A1" receive_type="signal" receive_path="/nothing"/>'; Expect = 1 },
@@ -673,11 +814,30 @@ if ($SelfTest) {
         @{ Name = "a receive deny in the ruya-shell policy"; From = '<policy user="ruya-shell"><allow send_destination="org.x.A1"/>'; To = '<policy user="ruya-shell"><deny receive_sender="org.x.A1" receive_type="signal"/><allow send_destination="org.x.A1"/>'; Expect = 1 },
         @{ Name = "an allow for another user"; From = '<policy user="ruya-shell">'; To = '<policy user="nobody">'; Expect = 1 },
         @{ Name = "a group policy"; From = '<policy user="ruya-shell">'; To = '<policy group="wheel">'; Expect = 1 },
-        @{ Name = "ruya-link allowing a whole destination"; From = ' send_member="Ping"'; To = ""; Expect = 1 },
-        @{ Name = "ruya-link with a wildcard send_member"; From = 'send_member="Ping"'; To = 'send_member="*"'; Expect = 1 },
-        @{ Name = "ruya-link with a wildcard send_destination"; From = '<allow send_destination="org.x.A1" send_member'; To = '<allow send_destination="*" send_member'; Expect = 1 },
-        @{ Name = "ruya-link with an empty send_member"; From = 'send_member="Ping"'; To = 'send_member=""'; Expect = 1 },
-        @{ Name = "ruya-link owning a name"; From = '<allow send_destination="org.x.A1" send_member="Ping"/>'; To = '<allow own="org.x.A1"/>'; Expect = 1 },
+        @{ Name = "ruya-link allowing a whole destination"; From = $linkAllow; To = '<allow send_destination="org.x.A1"/>'; Expect = 1 },
+        @{ Name = "ruya-link with a wildcard send_member (declared the same)"; From = $linkAllow; To = $linkAllow.Replace('send_member="Get"', 'send_member="*"'); LinkMember = "*"; Expect = 1 },
+        @{ Name = "ruya-link with a wildcard send_destination"; From = $linkAllow; To = $linkAllow.Replace('send_destination="org.x.A1"', 'send_destination="*"'); Expect = 1 },
+        @{ Name = "ruya-link with an empty send_member"; From = $linkAllow; To = $linkAllow.Replace('send_member="Get"', 'send_member=""'); Expect = 1 },
+        @{ Name = "ruya-link owning a name"; From = $linkAllow; To = '<allow own="org.x.A1"/>'; Expect = 1 },
+        # RUY-1137: a widened allow-list is refused; every allow of a caller is one declared method, exactly.
+        @{ Name = "a caller allowed a method the table does not declare (a widened allow-list)"; From = $linkAllow; To = $linkAllow + $linkAllow.Replace('send_member="Get"', 'send_member="Put"'); Expect = 1 },
+        @{ Name = "a caller allowed a declared member on every interface (no send_interface)"; From = $linkAllow; To = $linkAllow.Replace(' send_interface="org.x.A1"', ''); Expect = 1 },
+        @{ Name = "a caller allowed a declared member on every path (no send_path)"; From = $linkAllow; To = $linkAllow.Replace(' send_path="/org/x/A1"', ''); Expect = 1 },
+        @{ Name = "a caller allowed a declared member of any message type (no send_type)"; From = $linkAllow; To = $linkAllow.Replace(' send_type="method_call"', ''); Expect = 1 },
+        @{ Name = "a caller allowed to send a signal"; From = $linkAllow; To = $linkAllow.Replace('method_call', 'signal'); Expect = 1 },
+        @{ Name = "a caller's allow with a further attribute"; From = $linkAllow; To = $linkAllow.Replace('/>', ' send_requested_reply="true"/>'); Expect = 1 },
+        @{ Name = "a caller's allow in another case than the table's member"; From = $linkAllow; To = $linkAllow.Replace('send_member="Get"', 'send_member="GET"'); Expect = 1 },
+        @{ Name = "a caller's allow of the whole Properties interface (no send_member)"; From = $platCall; To = $platCall.Replace(' send_member="GetAll"', ''); Expect = 1 },
+        @{ Name = "a caller whose table lists no method (its allow undeclared)"; From = ""; To = ""; NoLinkMethods = $true; Expect = 1 },
+        @{ Name = "a caller the table does not name"; From = ""; To = ""; NoPlatformCaller = $true; Expect = 1 },
+        @{ Name = "a declared method no policy allows (a stale entry)"; From = $linkAllow; To = ""; Expect = 1 },
+        @{ Name = "a caller that is not a service user owning a name"; From = $linkAllow; To = $linkAllow + '<allow own="org.x.A1"/>'; Expect = 1 },
+        @{ Name = "a follower's receive allow widened to every member (no receive_member)"; From = $platRecv; To = $platRecv.Replace(' receive_member="Changed"', ''); Expect = 1 },
+        @{ Name = "a follower's receive allow widened to every path (no receive_path)"; From = $platRecv; To = $platRecv.Replace(' receive_path="/org/x/A1"', ''); Expect = 1 },
+        @{ Name = "a follower's receive allow of a signal its unit does not follow"; From = $platRecv; To = $platRecv.Replace('receive_member="Changed"', 'receive_member="Other"'); Expect = 1 },
+        @{ Name = "a follower's receive allow without receive_type"; From = $platRecv; To = $platRecv.Replace(' receive_type="signal"', ''); Expect = 1 },
+        @{ Name = "a follower's receive allow with eavesdrop"; From = $platRecv; To = $platRecv.Replace('/>', ' eavesdrop="true"/>'); Expect = 1 },
+        @{ Name = "a follower's receive allow when no unit of it follows anything"; From = ""; To = ""; NoReceives = $true; Expect = 1 },
         @{ Name = "a root-only member not denied to ruya-shell"; From = '<deny send_destination="org.x.A1" send_member="Put"/>'; To = ""; Expect = 1 },
         @{ Name = "a root-only member denied for another member"; From = 'send_member="Put"/></policy>'; To = 'send_member="Get"/></policy>'; Expect = 1 },
         @{ Name = "a door's allow before its default deny"; From = '<deny send_destination="org.x.A1"/><deny receive_sender'; To = $doorAllow.Replace('/>', '/><deny send_destination="org.x.A1"/><deny receive_sender'); Expect = 1 },
@@ -757,7 +917,11 @@ if ($SelfTest) {
         if (-not $c.NoSignals -and -not $c.NoProp) {
             $signals += @{ user = "ruya-library"; destination = "org.x.A1"; path = "/org/x/B1"; interface = $(if ($c.PropIface) { $c.PropIface } else { "org.freedesktop.DBus.Properties" }); member = $(if ($c.PropMember) { $c.PropMember } else { "PropertiesChanged" }); reason = "fixture" }
         }
-        $n = Test-BusPolicies $pd $ad $doors $signals 6>&1 | Where-Object { $_ -is [int] } | Select-Object -Last 1
+        $callers = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+        $callers["ruya-link"] = @(if (-not $c.NoLinkMethods) { @{ destination = "org.x.A1"; path = "/org/x/A1"; interface = "org.x.A1"; member = $(if ($c.LinkMember) { $c.LinkMember } else { "Get" }); reason = "fixture" } })
+        if (-not $c.NoPlatformCaller) { $callers["ruya-platform"] = @(@{ destination = "org.x.A1"; path = "/org/x/A1"; interface = "org.freedesktop.DBus.Properties"; member = "GetAll"; reason = "fixture" }) }
+        $receives = @(if (-not $c.NoReceives) { @{ user = "ruya-platform"; sender = "org.x.A1"; path = "/org/x/A1"; interface = "org.x.A1"; member = "Changed" } })
+        $n = Test-BusPolicies $pd $ad $doors $signals $callers $receives 6>&1 | Where-Object { $_ -is [int] } | Select-Object -Last 1
         $failed = [bool]($n -gt 0)
         $want = ($c.Expect -gt 0)
         if ($failed -ne $want) { Write-Host "FAIL: self-test: lint $(if ($want) {'accepted'} else {'refused'}) $($c.Name)"; $bad++ }
@@ -808,6 +972,38 @@ if ($SelfTest) {
         $got = @(Test-ServiceSignalList @($t.S)).Count
         if (($got -gt 0) -ne ($t.Expect -gt 0)) { Write-Host "FAIL: self-test: signal list $(if ($t.Expect) {'accepted'} else {'refused'}) $($t.Name)"; $bad++ }
     }
+    # Rule 7 (RUY-1137): the method_callers table itself. org.x.A1's contract ($api): Get, and Put marked root only.
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-callers-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir "org.x.A1.xml"), $api)
+    $entry = { param($iface, $member) @{ destination = "org.x.A1"; path = "/org/x/A1"; interface = $iface; member = $member; reason = "r" } }
+    foreach ($t in @(
+        @{ Name = "a caller with a method of the contract and a property read (control)"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Get"), (& $entry "org.freedesktop.DBus.Properties" "Get"), (& $entry "org.freedesktop.DBus.Properties" "GetAll")); Expect = 0 },
+        @{ Name = "a caller with no method yet (control)"; User = "ruya-link"; M = @(); Expect = 0 },
+        @{ Name = "a declared method the contract marks root only"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Put")); Expect = 1 },
+        @{ Name = "a declared method the contract lacks"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Nope")); Expect = 1 },
+        @{ Name = "a declared method of another interface than the contract's"; User = "ruya-platform"; M = @((& $entry "org.x.A1.Pub" "Get")); Expect = 1 },
+        @{ Name = "a declared Properties.Set (a write, not a read)"; User = "ruya-platform"; M = @((& $entry "org.freedesktop.DBus.Properties" "Set")); Expect = 1 },
+        @{ Name = "a declared method with a wildcard member"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "*")); Expect = 1 },
+        @{ Name = "a declared method without a reason"; User = "ruya-platform"; M = @(@{ destination = "org.x.A1"; path = "/org/x/A1"; interface = "org.x.A1"; member = "Get"; reason = "" }); Expect = 1 },
+        @{ Name = "a declared method with an empty path"; User = "ruya-platform"; M = @(@{ destination = "org.x.A1"; path = ""; interface = "org.x.A1"; member = "Get"; reason = "r" }); Expect = 1 },
+        @{ Name = "root listed as a per-method caller"; User = "root"; M = @(); Expect = 1 })) {
+        $tbl = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+        $tbl[$t.User] = $t.M
+        $got = @(Test-MethodCallerList $tbl $dir).Count
+        if (($got -gt 0) -ne ($t.Expect -gt 0)) { Write-Host "FAIL: self-test: method_callers $(if ($t.Expect) {'accepted'} else {'refused'}) $($t.Name)"; $bad++ }
+    }
+    # The table as the baseline gives it: a caller without a reason, and a baseline without the table, are refused.
+    foreach ($t in @(
+        @{ Name = "a baseline caller with a reason (control)"; Json = '{"method_callers": {"_comment": "c", "ruya-link": {"reason": "r", "methods": []}}}'; Expect = 0 },
+        @{ Name = "a baseline caller without a reason"; Json = '{"method_callers": {"ruya-link": {"methods": []}}}'; Expect = 1 },
+        @{ Name = "a baseline without method_callers"; Json = '{"public_bus_doors": {}}'; Expect = 1 })) {
+        $bp = Join-Path $dir "baseline.json"
+        [IO.File]::WriteAllText($bp, $t.Json)
+        $got = @((Get-MethodCallers $bp).Problems).Count
+        if (($got -gt 0) -ne ($t.Expect -gt 0)) { Write-Host "FAIL: self-test: method_callers baseline $(if ($t.Expect) {'accepted'} else {'refused'}) $($t.Name)"; $bad++ }
+    }
+    Remove-Item -Recurse -Force $dir
     # Rule 6 (RUY-1275): a small tree. svc-s (a service user, like ruya-profiles) sends org.ruyaos.S1.Changed, which
     # fol-a (root) follows through its path dependency lib-c (like ruya-profiles-client); root's snd2 sends
     # org.ruyaos.S2.Done, which fol-b (a user unit of ruya-shell, like ruya-devices) follows itself; tool's probe
@@ -889,6 +1085,26 @@ if ($SelfTest) {
         $sigs = @(if (-not $c.NoSignals) { @{ user = "svc-s"; destination = "org.ruyaos.F1"; path = "/org/ruyaos/S1"; interface = "org.ruyaos.S1"; member = $(if ($c.SigMember) { $c.SigMember } else { "Changed" }); reason = "fixture" } })
         $got = @(Test-SignalFollowers $dir $table $sigs (Join-Path $dir "api/dbus"))
         if (($got.Count -gt 0) -ne ($c.Expect -gt 0)) { Write-Host "FAIL: self-test: signal followers $(if ($c.Expect) {'accepted'} else {'refused'}) $($c.Name)$(if ($got.Count) { ': ' + ($got -join ' | ') })"; $bad++ }
+        Remove-Item -Recurse -Force $dir
+    }
+    # Rule 2's follower receives (RUY-1137) come from rule 6's table and the follower units' users: a root follower
+    # (fol-a) and a user unit of ruya-shell (fol-b) give none; fol-a as its own user gives exactly its one signal.
+    foreach ($t in @(
+        @{ Name = "followers of root and ruya-shell receive through their own policies (control)"; User = $null; Want = "" },
+        @{ Name = "a follower with its own user"; User = "svc-f"; Want = "svc-f org.ruyaos.S1 /org/ruyaos/S1 org.ruyaos.S1 Changed" })) {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-receives-" + [guid]::NewGuid().ToString("N"))
+        foreach ($k in $tree.Keys) {
+            $p = Join-Path $dir $k
+            New-Item -ItemType Directory -Force (Split-Path -Parent $p) | Out-Null
+            $text = $tree[$k]
+            if ($t.User -and $k -ceq "image/rootfs/usr/lib/systemd/system/fol-a.service") { $text = $text.Replace("[Service]", "[Service]`nUser=$($t.User)") }
+            [IO.File]::WriteAllText($p, $text)
+        }
+        $table = @{ Followers = @(
+            @{ sender = "snd.service"; name = "org.ruyaos.S1"; path = "/org/ruyaos/S1"; interface = "org.ruyaos.S1"; member = "Changed"; follower = "fol-a"; follower_name = "org.ruyaos.F1"; reason = "fixture" },
+            @{ sender = "snd2.service"; name = "org.ruyaos.S2"; path = "/org/ruyaos/S2"; interface = "org.ruyaos.S2"; member = "Done"; follower = "fol-b"; follower_name = "org.ruyaos.F2"; reason = "fixture" }); NotFollowers = @(); Problem = $null }
+        $got = (@(Get-FollowerReceives $dir $table) | ForEach-Object { "$($_.user) $($_.sender) $($_.path) $($_.interface) $($_.member)" }) -join " | "
+        if ($got -cne $t.Want) { Write-Host "FAIL: self-test: follower receives for $($t.Name): got '$got', want '$($t.Want)'"; $bad++ }
         Remove-Item -Recurse -Force $dir
     }
     if ($bad -eq 0) { Write-Host "ok: each bus policy rule refuses its fixture" }
