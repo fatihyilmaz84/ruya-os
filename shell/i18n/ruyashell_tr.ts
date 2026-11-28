@@ -8064,7 +8064,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+17"/>
         <source>Roll back %1?</source>
-        <translation>%1 eski sürüme döndürülsün mü?</translation>
+        <translation>%1 eski sürüme dönsün mü?</translation>
     </message>
     <message>
         <location line="+63"/>

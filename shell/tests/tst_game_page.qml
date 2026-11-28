@@ -1069,10 +1069,13 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             for (const lang of ["en", "tr"]) {
                 DeviceSettings.language = lang
+                while (Notifications.model.count > 0)
+                    Notifications.dismiss(Notifications.model.get(0).toastId)
                 keptHopper(true)
                 openPage({ id: tc.hopper })
                 tryVerify(() => find("detailRollback").visible, 5000)
-                find("detailRollback").forceActiveFocus()
+                for (let i = 0; i < 20 && !find("detailRollback").activeFocus; ++i)
+                    keyClick(Qt.Key_Down)
                 tryVerify(() => find("detailRollback").activeFocus, 2000)
                 settle()
                 grabImage(tc.shell).save(shotsDir + "/" + "110-game-page-play-rollback-" + lang + ".png")
