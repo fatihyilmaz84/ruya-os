@@ -19,6 +19,7 @@ public:
     void listPermissions(const QString &profileId) override;
     void setPermission(const QString &profileId, const QString &appId, const QString &capability,
                        bool allowed) override;
+    void clearPermission(const QString &profileId, const QString &appId, const QString &capability) override;
 
 private:
     QDBusConnection m_bus;

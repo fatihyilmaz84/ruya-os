@@ -8,9 +8,13 @@
 //! It holds Platform capabilities only (keyed by app id, then capability): never a Flatpak
 //! override (network, files, devices: `Store1`, RUY-744) and never a sandbox grant.
 //!
-//! The format, version 1: `{"version": 1, "apps": {"<app id>": {"<capability>": true|false}}}`.
-//! A file that is not that (another version, bad JSON, an invalid id inside, too big) is an
-//! error: reads fail closed and a write is refused, so a corrupt file is never overwritten.
+//! The format, version 1: `{"version": 1, "apps": {"<app id>": {"<capability>": true|false}}}`:
+//! true allowed, false denied, a key that is not there unset (its family's default,
+//! `capabilities.rs`; ADR-048 A3). An app has at most [`MAX_ROM_KEYS`] `rom.<sha1>` keys; a set
+//! beyond them is refused ([`WriteError::Full`]) and nothing is evicted. A file that is not that
+//! (another version, bad JSON, an invalid id or a key of no family inside, too many ROM keys, too
+//! big) is an error: reads fail closed and a write is refused, so a corrupt file is never
+//! overwritten.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -22,11 +26,13 @@ use ruya_fs::{Dir, Kind};
 use ruya_ids::valid_profile_id;
 use serde::{Deserialize, Serialize};
 
-use crate::capabilities::valid_capability;
+use crate::capabilities::{family, is_rom_key};
 
 pub const SCHEMA_VERSION: u32 = 1;
 /// The largest permission file read.
 pub const MAX_FILE: u64 = 1024 * 1024;
+/// The most `rom.<sha1>` keys one app has in one profile (ADR-048 A3).
+pub const MAX_ROM_KEYS: usize = 256;
 const PROFILES: &str = "profiles";
 const SUFFIX: &str = ".json";
 
@@ -38,6 +44,29 @@ pub type Choices = BTreeMap<String, BTreeMap<String, bool>>;
 struct File {
     version: u32,
     apps: Choices,
+}
+
+/// Why a choice was not written.
+#[derive(Debug)]
+pub enum WriteError {
+    /// The app has [`MAX_ROM_KEYS`] ROM keys already: nothing was written.
+    Full,
+    Io(io::Error),
+}
+
+impl From<io::Error> for WriteError {
+    fn from(err: io::Error) -> WriteError {
+        WriteError::Io(err)
+    }
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::Full => write!(f, "{MAX_ROM_KEYS} rom keys already"),
+            WriteError::Io(err) => err.fmt(f),
+        }
+    }
 }
 
 fn invalid(path: &Path, why: &str) -> io::Error {
@@ -97,8 +126,14 @@ impl Store {
             if !valid_app_id(app) {
                 return Err(invalid(&path, &format!("not an app id: {app:?}")));
             }
-            if let Some(cap) = caps.keys().find(|c| !valid_capability(c)) {
+            if let Some(cap) = caps.keys().find(|c| family(c).is_none()) {
                 return Err(invalid(&path, &format!("not a capability: {cap:?}")));
+            }
+            if rom_keys(caps) > MAX_ROM_KEYS {
+                return Err(invalid(
+                    &path,
+                    &format!("{app}: over {MAX_ROM_KEYS} rom keys"),
+                ));
             }
         }
         Ok(file.apps)
@@ -119,24 +154,46 @@ impl Store {
     }
 
     /// Sets one choice and writes the profile's file at once. A file that cannot be read is left
-    /// as it is and the write refused.
+    /// as it is and the write refused; a new ROM key beyond [`MAX_ROM_KEYS`] is
+    /// [`WriteError::Full`] (a key that is set already may change).
     pub fn set(
         &self,
         profile: &str,
         app_id: &str,
         capability: &str,
         allowed: bool,
-    ) -> io::Result<()> {
-        if !valid_app_id(app_id) || !valid_capability(capability) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("not an app id and capability: {app_id:?} {capability:?}"),
-            ));
-        }
+    ) -> Result<(), WriteError> {
+        checked(app_id, capability)?;
         let mut apps = self.load(profile)?;
-        apps.entry(app_id.to_owned())
-            .or_default()
-            .insert(capability.to_owned(), allowed);
+        let caps = apps.entry(app_id.to_owned()).or_default();
+        let new = !caps.contains_key(capability);
+        if new && is_rom_key(capability) && rom_keys(caps) >= MAX_ROM_KEYS {
+            return Err(WriteError::Full);
+        }
+        caps.insert(capability.to_owned(), allowed);
+        Ok(self.write(profile, apps)?)
+    }
+
+    /// Makes one choice unset again: the key leaves the file (and an app with no key left leaves
+    /// it too), written at once. False, and nothing written, when it was not set.
+    pub fn clear(&self, profile: &str, app_id: &str, capability: &str) -> io::Result<bool> {
+        checked(app_id, capability)?;
+        let mut apps = self.load(profile)?;
+        let Some(caps) = apps.get_mut(app_id) else {
+            return Ok(false);
+        };
+        if caps.remove(capability).is_none() {
+            return Ok(false);
+        }
+        if caps.is_empty() {
+            apps.remove(app_id);
+        }
+        self.write(profile, apps)?;
+        Ok(true)
+    }
+
+    /// Writes `apps` as `profile`'s whole file.
+    fn write(&self, profile: &str, apps: Choices) -> io::Result<()> {
         let file = File {
             version: SCHEMA_VERSION,
             apps,
@@ -181,6 +238,22 @@ impl Store {
     }
 }
 
+/// An app id and a capability key a write may name.
+fn checked(app_id: &str, capability: &str) -> io::Result<()> {
+    if valid_app_id(app_id) && family(capability).is_some() {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("not an app id and capability: {app_id:?} {capability:?}"),
+    ))
+}
+
+/// How many `rom.<sha1>` keys `caps` has.
+fn rom_keys(caps: &BTreeMap<String, bool>) -> usize {
+    caps.keys().filter(|k| is_rom_key(k)).count()
+}
+
 /// The profile id of a file name `<id>.json` or `<id>.json.tmp`, else `None`.
 fn profile_of_file(name: &OsStr) -> Option<String> {
     let name = name.to_str()?;
@@ -196,6 +269,7 @@ mod tests {
     use super::*;
 
     const APP: &str = "org.example.Racer";
+    const OTHER_APP: &str = "org.example.Chess";
 
     fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -283,6 +357,104 @@ mod tests {
             std::fs::write(file(&dir, "p1"), bad).expect("write");
             assert!(store.choice("p1", APP, "lifecycle").is_err(), "{bad}");
             assert!(store.set("p1", APP, "lifecycle", false).is_err(), "{bad}");
+            assert_eq!(
+                std::fs::read_to_string(file(&dir, "p1")).expect("read"),
+                bad
+            );
+        }
+    }
+
+    fn rom(n: usize) -> String {
+        format!("rom.{n:040x}")
+    }
+
+    #[test]
+    fn a_choice_set_and_cleared_is_unset_again() {
+        let (dir, store) = store();
+        store.set("p1", APP, "roms.snes", true).expect("writes");
+        store.set("p1", APP, "lifecycle", false).expect("writes");
+        assert_eq!(
+            store.choice("p1", APP, "roms.snes").expect("reads"),
+            Some(true)
+        );
+        assert!(store.clear("p1", APP, "roms.snes").expect("clears"));
+        assert_eq!(store.choice("p1", APP, "roms.snes").expect("reads"), None);
+        assert_eq!(
+            store.choice("p1", APP, "lifecycle").expect("reads"),
+            Some(false),
+            "only that key"
+        );
+        assert!(store.clear("p1", APP, "lifecycle").expect("clears"));
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file(&dir, "p1")).expect("a file"))
+                .expect("json");
+        assert_eq!(
+            json["apps"],
+            serde_json::json!({}),
+            "an app with no key left goes"
+        );
+        assert!(!store.clear("p1", APP, "lifecycle").expect("nothing set"));
+        assert!(!store.clear("p2", APP, "roms.all").expect("no file"));
+        assert!(
+            !file(&dir, "p2").exists(),
+            "a clear of nothing writes nothing"
+        );
+        assert!(store.clear("p1", APP, "bios.psx").is_err(), "no family");
+    }
+
+    #[test]
+    fn the_257th_rom_key_of_an_app_is_refused_and_nothing_is_evicted() {
+        let (dir, store) = store();
+        for n in 0..MAX_ROM_KEYS {
+            store.set("p1", APP, &rom(n), n % 2 == 0).expect("writes");
+        }
+        store
+            .set("p1", APP, "roms.all", true)
+            .expect("other families are not counted");
+        let before = std::fs::read(file(&dir, "p1")).expect("a file");
+        assert!(matches!(
+            store.set("p1", APP, &rom(MAX_ROM_KEYS), true),
+            Err(WriteError::Full)
+        ));
+        assert_eq!(
+            std::fs::read(file(&dir, "p1")).expect("a file"),
+            before,
+            "nothing written"
+        );
+        assert_eq!(
+            store.choice("p1", APP, &rom(0)).expect("reads"),
+            Some(true),
+            "none evicted"
+        );
+        store
+            .set("p1", APP, &rom(1), true)
+            .expect("a key that is set may change");
+        store
+            .set("p1", OTHER_APP, &rom(MAX_ROM_KEYS), true)
+            .expect("per app");
+        store
+            .set("p2", APP, &rom(MAX_ROM_KEYS), true)
+            .expect("per profile");
+        assert!(store.clear("p1", APP, &rom(0)).expect("clears"));
+        store
+            .set("p1", APP, &rom(MAX_ROM_KEYS), true)
+            .expect("room again");
+    }
+
+    #[test]
+    fn a_file_with_too_many_rom_keys_or_a_key_of_no_family_fails_closed() {
+        let (dir, store) = store();
+        store.set("p1", APP, "lifecycle", true).expect("writes");
+        let many: BTreeMap<String, bool> = (0..=MAX_ROM_KEYS).map(|n| (rom(n), true)).collect();
+        let text = serde_json::json!({"version": 1, "apps": {APP: many}}).to_string();
+        for bad in [
+            text.as_str(),
+            "{\"version\":1,\"apps\":{\"org.example.Racer\":{\"captures\":true}}}",
+            "{\"version\":1,\"apps\":{\"org.example.Racer\":{\"bios.psx\":true}}}",
+        ] {
+            std::fs::write(file(&dir, "p1"), bad).expect("write");
+            assert!(store.load("p1").is_err(), "{}", &bad[..60.min(bad.len())]);
+            assert!(store.clear("p1", APP, "lifecycle").is_err());
             assert_eq!(
                 std::fs::read_to_string(file(&dir, "p1")).expect("read"),
                 bad

@@ -1,19 +1,23 @@
 //! The door: every call of a capability's interface passes [`Platform::admit`] (the caller's rate,
 //! its identity from the connection, its profile, the player's permission), and the management
-//! calls (`Manage`) read and set the permissions. Pure apart from the injected reads
-//! (`identity.rs`) and the permission files (`store.rs`); time is passed in.
+//! calls (`Manage`) read, set and clear the permissions and give launch grants. Pure apart from
+//! the injected reads (`identity.rs`) and the permission files (`store.rs`); time is passed in.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 use ruya_flatpak::valid_app_id;
-use ruya_ids::valid_profile_id;
+use ruya_ids::{valid_entry_id, valid_profile_id};
+pub use ruya_profiles_client::Directory;
 
-use crate::capabilities::default_allowed;
+use crate::capabilities::{family, state_of, Family, State, FAMILIES};
+use crate::grants::Grants;
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
-use crate::limits::{self, Buckets, CALLER_RATE, MAX_APP_ID, MAX_CAPABILITY, MAX_PROFILE_ID};
+use crate::limits::{
+    self, Buckets, CALLER_RATE, MAX_APP_ID, MAX_CAPABILITY, MAX_PROFILE_ID, MAX_ROM_ID,
+};
 use crate::registry::Registry;
-use crate::store::Store;
+use crate::store::{Store, WriteError};
 use crate::Status;
 
 /// Which profiles a call is taken from.
@@ -31,9 +35,30 @@ pub enum Gate {
 /// could not be found, then root only). The bus policy says the same; this is defence in depth.
 pub use ruya_users::root_or_shell as may_manage;
 
-/// Who may send lifecycle events (`NotifyLifecycle`, org.ruyaos.Caller "root"): root only.
+/// Who may send lifecycle events and launch grants (`NotifyLifecycle`, `GrantLaunch`,
+/// org.ruyaos.Caller "root"): root only.
 pub fn may_notify(uid: u32) -> bool {
     uid == 0
+}
+
+/// Who changes a permission: root (an OS service) or the shell. An admin-only key from the shell
+/// needs an admin signed in (ADR-048 A3); root is not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Manager {
+    Root,
+    Shell,
+}
+
+impl Manager {
+    /// The manager of a `Manage` caller's uid (the adapter checked that it may manage). `None`,
+    /// the session-bus dev mode where nobody is checked, counts as the shell, the stricter one.
+    pub fn of(uid: Option<u32>) -> Manager {
+        if uid == Some(0) {
+            Manager::Root
+        } else {
+            Manager::Shell
+        }
+    }
 }
 
 /// A string argument's size and characters (`limits::text`); `InvalidArgument` otherwise.
@@ -44,9 +69,9 @@ pub fn arg(s: &str, max: usize) -> Result<&str, Status> {
 pub struct Platform {
     procfs: Box<dyn Procfs>,
     users: Box<dyn Users>,
-    /// The profiles (and guests) Profiles1 lists; `None` until it answered: then nobody is a
-    /// profile and nothing is removed.
-    profiles: Option<BTreeSet<String>>,
+    /// The profiles (and guests) Profiles1 lists, with its admins and temporary guests; `None`
+    /// until it answered: then nobody is a profile and nothing is removed.
+    profiles: Option<Directory>,
     active: String,
     store: Store,
     /// The identity of each unique name that passed the recipe, until the name leaves the bus.
@@ -55,6 +80,8 @@ pub struct Platform {
     /// (profile, scope): one bucket per instance, whatever connections it opens.
     by_instance: Buckets<(String, String)>,
     registry: Registry,
+    /// What instances hold "only this time" (`grants.rs`), never written.
+    grants: Grants,
 }
 
 impl Platform {
@@ -74,6 +101,7 @@ impl Platform {
             by_name: Buckets::new(CALLER_RATE),
             by_instance: Buckets::new(CALLER_RATE),
             registry,
+            grants: Grants::default(),
         }
     }
 
@@ -86,9 +114,19 @@ impl Platform {
         &mut self.registry
     }
 
+    /// The instances' "only this time" grants (`grants.rs`).
+    pub fn grants(&self) -> &Grants {
+        &self.grants
+    }
+
+    pub fn grants_mut(&mut self) -> &mut Grants {
+        &mut self.grants
+    }
+
     /// The gate of a call of `interface`, in this order: the connection's bucket (before any
-    /// read, so a flood costs nothing), the identity (cached per unique name), the instance's
-    /// bucket, the profile (`gate`), the player's permission for the interface's capability.
+    /// read, so a flood costs nothing), the identity (cached per unique name; a new one may bind
+    /// a waiting launch grant), the instance's bucket, the profile (`gate`), the player's
+    /// permission for the interface's capability.
     pub fn admit(
         &mut self,
         caller: &Caller<'_>,
@@ -107,11 +145,17 @@ impl Platform {
             None => {
                 let profiles = self.profiles.as_ref();
                 let found = identify(&*self.procfs, &*self.users, caller, |p| {
-                    profiles.is_some_and(|known| known.contains(p))
+                    profiles.is_some_and(|known| known.ids.contains(p))
                 });
                 match found {
                     Ok(id) => {
                         self.names.insert(caller.name.to_owned(), id.clone());
+                        if let Some(rom) = self.grants.identified(&id, now) {
+                            eprintln!(
+                                "ruya-platform: {} {}: the launch grant of {rom} is bound",
+                                id.profile, id.scope
+                            );
+                        }
                         id
                     }
                     Err(why) => {
@@ -130,17 +174,18 @@ impl Platform {
         if gate == Gate::ActiveProfile && id.profile != self.active {
             return Err(Status::NotAllowed);
         }
-        if !self.allowed(&id.profile, &id.app_id, key)? {
+        if self.state(&id.profile, &id.app_id, key)? != State::Allow {
             return Err(Status::NotAllowed);
         }
         Ok(id)
     }
 
-    /// The player's choice, else the capability's default. A permission file that cannot be read
-    /// fails closed (`Failed`).
-    pub fn allowed(&self, profile: &str, app_id: &str, key: &str) -> Result<bool, Status> {
+    /// The state of `key` for (profile, app): the player's choice, else its family's default
+    /// (`capabilities.rs`; unset is `Ask` for the ROM families, never a silent deny). A
+    /// permission file that cannot be read fails closed (`Failed`).
+    pub fn state(&self, profile: &str, app_id: &str, key: &str) -> Result<State, Status> {
         match self.store.choice(profile, app_id, key) {
-            Ok(choice) => Ok(choice.unwrap_or_else(|| default_allowed(key))),
+            Ok(choice) => Ok(state_of(key, choice)),
             Err(err) => {
                 eprintln!("ruya-platform: permissions of {profile} not readable: {err}");
                 Err(Status::Failed)
@@ -148,29 +193,36 @@ impl Platform {
         }
     }
 
-    /// Profiles1 said which profiles exist and which is active. Everything of a profile that is
-    /// gone is dropped: its cached identities, the capabilities' state, its permission file (also a
-    /// file left of a profile removed while the service was down). The profiles whose file was
-    /// removed.
-    pub fn follow_profiles(
-        &mut self,
-        known: BTreeSet<String>,
-        active: &str,
-        now: Instant,
-    ) -> Vec<String> {
+    /// May the instance `id` use `key` now: allowed, or asked and granted this time to that
+    /// instance (`grants.rs`). A ROM id the instance holds is no key: a pick never opens a
+    /// library scope.
+    pub fn may_use(&self, id: &Identity, key: &str) -> Result<bool, Status> {
+        Ok(match self.state(&id.profile, &id.app_id, key)? {
+            State::Allow => true,
+            State::Deny => false,
+            State::Ask => self.grants.holds_key(id, key),
+        })
+    }
+
+    /// Profiles1 said which profiles exist (with its admins and temporary guests) and which is
+    /// active. Everything of a profile that is gone is dropped: its cached identities, the
+    /// capabilities' state, its "only this time" grants, its permission file (also a file left of
+    /// a profile removed while the service was down). The profiles whose file was removed.
+    pub fn follow_profiles(&mut self, known: Directory, active: &str, now: Instant) -> Vec<String> {
         let gone: Vec<String> = self
             .profiles
             .iter()
-            .flatten()
-            .filter(|p| !known.contains(*p))
+            .flat_map(|d| d.ids.iter())
+            .filter(|p| !known.ids.contains(*p))
             .cloned()
             .collect();
-        self.names.retain(|_, id| known.contains(&id.profile));
+        self.names.retain(|_, id| known.ids.contains(&id.profile));
         for profile in &gone {
             self.registry.profile_gone(profile);
+            self.grants.profile_gone(profile);
         }
         self.by_instance.forget_full(now);
-        let removed = match self.store.retain(&known) {
+        let removed = match self.store.retain(&known.ids) {
             Ok(removed) => removed,
             Err(err) => {
                 eprintln!("ruya-platform: permission files not swept: {err}");
@@ -204,21 +256,20 @@ impl Platform {
         self.names.contains_key(name)
     }
 
-    fn known_profile(&self, profile: &str) -> Result<(), Status> {
+    fn known_profile(&self, profile: &str) -> Result<&Directory, Status> {
         let profile = arg(profile, MAX_PROFILE_ID)?;
-        let known = self.profiles.as_ref().is_some_and(|k| k.contains(profile));
-        if valid_profile_id(profile) && known {
-            Ok(())
-        } else {
-            Err(Status::InvalidArgument)
+        match &self.profiles {
+            Some(dir) if valid_profile_id(profile) && dir.ids.contains(profile) => Ok(dir),
+            _ => Err(Status::InvalidArgument),
         }
     }
 
-    /// `Manage.ListCapabilities`: every registered capability's key with its default.
-    pub fn list_capabilities(&self) -> Vec<(String, bool)> {
-        self.registry
-            .keys()
-            .map(|key| (key.to_owned(), default_allowed(key)))
+    /// `Manage.ListCapabilities`: every family of the key table with its unset state and whether
+    /// it is admin only.
+    pub fn list_capabilities(&self) -> Vec<(String, String, bool)> {
+        FAMILIES
+            .iter()
+            .map(|f| (f.key.to_owned(), f.unset.as_str().to_owned(), f.admin_only))
             .collect()
     }
 
@@ -238,34 +289,136 @@ impl Platform {
             .collect())
     }
 
-    /// `Manage.SetPermission`. Turning a capability off ends what the app holds of it.
+    /// The checks of a change of (profile, app, key) by `by`: the arguments, then the two rules
+    /// the service can tell itself (ADR-048 A3): a temporary guest keeps nothing, and an
+    /// admin-only key from the shell needs an admin signed in. Who may change whose permissions
+    /// otherwise is the shell's rule (`Platform.mayChange`).
+    fn may_change(
+        &self,
+        profile: &str,
+        app_id: &str,
+        key: &str,
+        by: Manager,
+    ) -> Result<&'static Family, Status> {
+        let dir = self.known_profile(profile)?;
+        let (Ok(app_id), Ok(key)) = (arg(app_id, MAX_APP_ID), arg(key, MAX_CAPABILITY)) else {
+            return Err(Status::InvalidArgument);
+        };
+        let Some(fam) = family(key).filter(|_| valid_app_id(app_id)) else {
+            return Err(Status::InvalidArgument);
+        };
+        if dir.guests.contains(profile) {
+            return Err(Status::NotAllowed);
+        }
+        if fam.admin_only && by == Manager::Shell && !dir.admins.contains(&self.active) {
+            return Err(Status::NotAllowed);
+        }
+        Ok(fam)
+    }
+
+    /// What the app's instances hold of `key` ends: the capabilities' state (Lifecycle: its
+    /// registrations) and their "only this time" grants of it.
+    fn withdraw(&mut self, profile: &str, app_id: &str, key: &str) {
+        self.registry.withdrawn(profile, app_id, key);
+        self.grants.withdrawn(profile, app_id, key);
+    }
+
+    /// `Manage.SetPermission`. Denying ends what the app holds of it.
     pub fn set_permission(
         &mut self,
         profile: &str,
         app_id: &str,
         capability: &str,
         allowed: bool,
+        by: Manager,
+    ) -> Status {
+        if let Err(status) = self.may_change(profile, app_id, capability, by) {
+            return status;
+        }
+        match self.store.set(profile, app_id, capability, allowed) {
+            Ok(()) => {}
+            Err(WriteError::Full) => {
+                eprintln!(
+                    "ruya-platform: {profile} {app_id} {capability} refused: {}",
+                    WriteError::Full
+                );
+                return Status::LimitReached;
+            }
+            Err(WriteError::Io(err)) => {
+                eprintln!("ruya-platform: permission of {profile} not written: {err}");
+                return Status::Failed;
+            }
+        }
+        eprintln!("ruya-platform: {profile} {app_id} {capability} = {allowed}");
+        if !allowed {
+            self.withdraw(profile, app_id, capability);
+        }
+        Status::Ok
+    }
+
+    /// `Manage.ClearPermission`: the key is unset again, its family's default. When that is not
+    /// "allow" (the ROM families ask), what the app holds of it ends, as with a deny.
+    pub fn clear_permission(
+        &mut self,
+        profile: &str,
+        app_id: &str,
+        capability: &str,
+        by: Manager,
+    ) -> Status {
+        let fam = match self.may_change(profile, app_id, capability, by) {
+            Ok(fam) => fam,
+            Err(status) => return status,
+        };
+        match self.store.clear(profile, app_id, capability) {
+            Ok(true) => eprintln!("ruya-platform: {profile} {app_id} {capability} cleared"),
+            Ok(false) => {}
+            Err(err) => {
+                eprintln!("ruya-platform: permission of {profile} not written: {err}");
+                return Status::Failed;
+            }
+        }
+        if State::of(None, fam.unset) != State::Allow {
+            self.withdraw(profile, app_id, capability);
+        }
+        Status::Ok
+    }
+
+    /// `Manage.GrantLaunch` (the adapter checked the caller is root): a pending launch grant of
+    /// the ROM entry `rom_id` for the next instance of `app_id` in `profile` (`grants.rs`). The
+    /// instances of that app the door knows now are not it.
+    pub fn grant_launch(
+        &mut self,
+        profile: &str,
+        app_id: &str,
+        rom_id: &str,
+        now: Instant,
     ) -> Status {
         if let Err(status) = self.known_profile(profile) {
             return status;
         }
-        let (Ok(app_id), Ok(capability)) =
-            (arg(app_id, MAX_APP_ID), arg(capability, MAX_CAPABILITY))
-        else {
+        let (Ok(app_id), Ok(rom_id)) = (arg(app_id, MAX_APP_ID), arg(rom_id, MAX_ROM_ID)) else {
             return Status::InvalidArgument;
         };
-        if !valid_app_id(app_id) || !self.registry.has_key(capability) {
+        if !valid_app_id(app_id) || !valid_entry_id(rom_id) {
             return Status::InvalidArgument;
         }
-        if let Err(err) = self.store.set(profile, app_id, capability, allowed) {
-            eprintln!("ruya-platform: permission of {profile} not written: {err}");
-            return Status::Failed;
-        }
-        eprintln!("ruya-platform: {profile} {app_id} {capability} = {allowed}");
-        if !allowed {
-            self.registry.withdrawn(profile, app_id, capability);
-        }
+        let before: BTreeSet<String> = self
+            .names
+            .values()
+            .filter(|id| id.profile == profile && id.app_id == app_id)
+            .map(|id| id.scope.clone())
+            .collect();
+        self.grants.launch(profile, app_id, rom_id, before, now);
+        eprintln!("ruya-platform: {profile} {app_id}: a launch grant of {rom_id} waits");
         Status::Ok
+    }
+
+    /// `NotifyLifecycle` "ended": the instance `scope` of `profile` has gone; everything it held
+    /// ends (the capabilities' state, its "only this time" grants).
+    pub fn instance_ended(&mut self, profile: &str, scope: &str) {
+        self.registry.instance_ended(profile, scope);
+        let dropped = self.grants.instance_ended(profile, scope);
+        eprintln!("ruya-platform: {profile} {scope} ended, {dropped} grant(s) dropped");
     }
 }
 
@@ -390,40 +543,378 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn known(ids: &[&str]) -> BTreeSet<String> {
-        ids.iter().map(|s| (*s).to_owned()).collect()
+    /// Profiles1's directory of `ids`, with no admin and no temporary guest.
+    pub fn known(ids: &[&str]) -> Directory {
+        directory(ids, &[], &[])
+    }
+
+    /// `ids` with the admins and the temporary guests named (a guest is in `ids` too).
+    pub fn directory(ids: &[&str], admins: &[&str], guests: &[&str]) -> Directory {
+        Directory::of(
+            ids.iter().filter(|id| !guests.contains(id)).map(|id| {
+                (
+                    *id,
+                    if admins.contains(id) {
+                        "admin"
+                    } else {
+                        "standard"
+                    },
+                )
+            }),
+            guests.iter().copied(),
+        )
     }
 
     const L: &str = lifecycle::INTERFACE;
+    const SHA1: &str = "0123456789abcdef0123456789abcdef01234567";
+    const ROM_ID: &str = "00112233445566778899aabbccddeeff";
 
-    /// A second capability, to see the listing follows the registry (RUY-1104).
-    struct Captures;
+    fn rom_key() -> String {
+        format!("rom.{SHA1}")
+    }
 
-    impl crate::registry::Handler for Captures {
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-            self
+    /// The door with one app of p1 (instance 7) admitted through Lifecycle: the fixture, the app
+    /// and its identity.
+    fn one_admitted() -> (Fixture, App, Identity) {
+        let mut w = World::new();
+        let a = w.app(1, APP, "7");
+        let mut f = w.door();
+        let id = f
+            .door
+            .admit(&a.caller(), L, Gate::ActiveProfile, f.now)
+            .expect("admitted");
+        (f, a, id)
+    }
+
+    /// The listing is the key table's families (ADR-048 A3), whatever the registry holds: the
+    /// ROM families are listed before their interface exists (RUY-1154; before it, the
+    /// registry's keys, RUY-1104).
+    #[test]
+    fn capabilities_are_the_tables_families_with_their_defaults() {
+        let f = World::new().door();
+        let s = |k: &str, d: &str, a: bool| (k.to_owned(), d.to_owned(), a);
+        assert_eq!(
+            f.door.list_capabilities(),
+            [
+                s("lifecycle", "allow", false),
+                s("rom.<sha1>", "ask", false),
+                s("roms.<system>", "ask", false),
+                s("roms.all", "ask", false),
+                s("roms.manage", "ask", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn unset_is_the_familys_default_and_never_a_silent_deny() {
+        let (mut f, _a, id) = one_admitted();
+        let door = &mut f.door;
+        assert_eq!(door.state("p1", APP, "lifecycle"), Ok(State::Allow));
+        for key in [
+            rom_key(),
+            "roms.snes".into(),
+            "roms.all".into(),
+            "roms.manage".into(),
+        ] {
+            assert_eq!(door.state("p1", APP, &key), Ok(State::Ask), "{key}");
+            assert_eq!(door.may_use(&id, &key), Ok(false), "asking is not having");
+        }
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.snes", true, Manager::Shell),
+            Status::Ok
+        );
+        assert_eq!(door.may_use(&id, "roms.snes"), Ok(true));
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.snes", false, Manager::Shell),
+            Status::Ok
+        );
+        assert_eq!(door.state("p1", APP, "roms.snes"), Ok(State::Deny));
+        assert_eq!(
+            door.clear_permission("p1", APP, "roms.snes", Manager::Shell),
+            Status::Ok
+        );
+        assert_eq!(
+            door.state("p1", APP, "roms.snes"),
+            Ok(State::Ask),
+            "cleared: ask again"
+        );
+        assert_eq!(door.list_permissions("p1"), Ok(vec![]));
+    }
+
+    #[test]
+    fn set_and_clear_take_every_family_and_refuse_what_is_none() {
+        let mut f = World::new().door();
+        let door = &mut f.door;
+        door.follow_profiles(directory(&["p1", "p2"], &["p1"], &[]), "p1", f.now);
+        for key in [
+            rom_key(),
+            "roms.snes".into(),
+            "roms.all".into(),
+            "roms.manage".into(),
+        ] {
+            assert_eq!(
+                door.set_permission("p1", APP, &key, true, Manager::Shell),
+                Status::Ok,
+                "{key}"
+            );
+            assert_eq!(
+                door.clear_permission("p1", APP, &key, Manager::Shell),
+                Status::Ok,
+                "{key}"
+            );
+        }
+        for bad in ["bios.psx", "roms.", "roms.ALL", "rom.ABC", "captures", ""] {
+            assert_eq!(
+                door.set_permission("p1", APP, bad, true, Manager::Shell),
+                Status::InvalidArgument,
+                "{bad:?}"
+            );
+            assert_eq!(
+                door.clear_permission("p1", APP, bad, Manager::Shell),
+                Status::InvalidArgument,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            door.clear_permission("p9", APP, "roms.all", Manager::Shell),
+            Status::InvalidArgument
+        );
+        assert_eq!(
+            door.clear_permission("p1", "Racer", "roms.all", Manager::Shell),
+            Status::InvalidArgument
+        );
+        assert_eq!(
+            door.clear_permission("p1", APP, "roms.all", Manager::Shell),
+            Status::Ok,
+            "nothing set is ok"
+        );
+    }
+
+    #[test]
+    fn the_257th_rom_key_is_limit_reached_not_not_allowed() {
+        let mut f = World::new().door();
+        let door = &mut f.door;
+        for n in 0..crate::store::MAX_ROM_KEYS {
+            let key = format!("rom.{n:040x}");
+            assert_eq!(
+                door.set_permission("p1", APP, &key, true, Manager::Shell),
+                Status::Ok
+            );
+        }
+        let next = format!("rom.{:040x}", crate::store::MAX_ROM_KEYS);
+        assert_eq!(
+            door.set_permission("p1", APP, &next, true, Manager::Shell),
+            Status::LimitReached
+        );
+        assert_eq!(
+            door.list_permissions("p1").expect("lists").len(),
+            crate::store::MAX_ROM_KEYS,
+            "nothing evicted"
+        );
+    }
+
+    #[test]
+    fn roms_manage_needs_an_admin_signed_in_from_the_shell() {
+        let mut f = World::new().door();
+        let (door, now) = (&mut f.door, f.now);
+        door.follow_profiles(directory(&["p1", "p2"], &["p1"], &[]), "p2", now);
+        let by = Manager::Shell;
+        assert_eq!(
+            door.set_permission("p2", APP, "roms.manage", true, by),
+            Status::NotAllowed
+        );
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.manage", true, by),
+            Status::NotAllowed,
+            "for an admin's profile too: who is signed in counts"
+        );
+        assert_eq!(
+            door.clear_permission("p2", APP, "roms.manage", by),
+            Status::NotAllowed
+        );
+        assert_eq!(
+            door.set_permission("p2", APP, "roms.all", true, Manager::Shell),
+            Status::Ok,
+            "other keys are the shell's rule"
+        );
+        assert_eq!(
+            door.list_permissions("p2").expect("lists").len(),
+            1,
+            "the refused set wrote nothing"
+        );
+        assert_eq!(
+            door.set_permission("p2", APP, "roms.manage", true, Manager::Root),
+            Status::Ok,
+            "root is an OS service, not a player"
+        );
+        door.follow_profiles(directory(&["p1", "p2"], &["p1"], &[]), "p1", now);
+        assert_eq!(
+            door.set_permission("p2", APP, "roms.manage", false, Manager::Shell),
+            Status::Ok
+        );
+        assert_eq!(
+            door.clear_permission("p2", APP, "roms.manage", Manager::Shell),
+            Status::Ok
+        );
+        door.follow_profiles(directory(&["p1", "p2"], &["p1"], &[]), "", now);
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.manage", true, Manager::Shell),
+            Status::NotAllowed,
+            "nobody signed in"
+        );
+        assert_eq!(Manager::of(Some(0)), Manager::Root);
+        assert_eq!(Manager::of(Some(990)), Manager::Shell);
+        assert_eq!(
+            Manager::of(None),
+            Manager::Shell,
+            "unchecked dev mode is the stricter one"
+        );
+    }
+
+    #[test]
+    fn a_temporary_guest_persists_nothing() {
+        let mut f = World::new().door();
+        let guest_file = f.file("p11");
+        let (door, now) = (&mut f.door, f.now);
+        door.follow_profiles(directory(&["p1", "p11"], &["p1"], &["p11"]), "p1", now);
+        for by in [Manager::Shell, Manager::Root] {
+            assert_eq!(
+                door.set_permission("p11", APP, "roms.all", true, by),
+                Status::NotAllowed
+            );
+            assert_eq!(
+                door.set_permission("p11", APP, "lifecycle", false, by),
+                Status::NotAllowed
+            );
+            assert_eq!(
+                door.clear_permission("p11", APP, "roms.all", by),
+                Status::NotAllowed
+            );
+        }
+        assert!(!guest_file.exists(), "nothing written for a guest");
+        assert_eq!(door.list_permissions("p11"), Ok(vec![]));
+        assert_eq!(
+            door.grant_launch("p11", APP, ROM_ID, now),
+            Status::Ok,
+            "only this time is in memory"
+        );
+    }
+
+    #[test]
+    fn deny_and_clear_withdraw_the_key_and_its_instance_grants() {
+        let (mut f, a, id) = one_admitted();
+        let (door, now) = (&mut f.door, f.now);
+        for key in ["roms.snes", "roms.all"] {
+            assert!(door.grants_mut().grant_key(&id, key));
+        }
+        assert_eq!(
+            door.may_use(&id, "roms.snes"),
+            Ok(true),
+            "asked, granted this time"
+        );
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.snes", false, Manager::Shell),
+            Status::Ok
+        );
+        assert!(
+            !door.grants().holds_key(&id, "roms.snes"),
+            "a deny drops it at once"
+        );
+        assert!(
+            door.grants().holds_key(&id, "roms.all"),
+            "another key stays"
+        );
+        assert_eq!(
+            door.clear_permission("p1", APP, "roms.all", Manager::Shell),
+            Status::Ok
+        );
+        assert!(
+            !door.grants().holds_key(&id, "roms.all"),
+            "a clear to ask drops it too"
+        );
+        // A clear back to "allow" (lifecycle) withdraws nothing: the registration stays.
+        assert_eq!(
+            crate::lifecycle::register(door, &a.caller(), now),
+            Status::Ok
+        );
+        assert_eq!(
+            door.clear_permission("p1", APP, "lifecycle", Manager::Shell),
+            Status::Ok
+        );
+        let l = door
+            .registry_mut()
+            .handler_mut::<Lifecycle>(L)
+            .expect("lifecycle");
+        assert_eq!(l.names("p1", &id.scope), std::slice::from_ref(&a.name));
+    }
+
+    #[test]
+    fn a_pick_never_implies_a_library_grant() {
+        let (mut f, _a, id) = one_admitted();
+        let door = &mut f.door;
+        assert!(door.grants_mut().grant_roms(&id, &[ROM_ID.to_owned()]));
+        for key in ["roms.snes", "roms.all", &rom_key()] {
+            assert_eq!(door.may_use(&id, key), Ok(false), "{key}");
         }
     }
 
     #[test]
-    fn capabilities_are_the_registrys_keys_with_their_defaults() {
-        let mut f = World::new().door();
-        assert_eq!(f.door.list_capabilities(), [("lifecycle".to_owned(), true)]);
-        f.door
-            .registry_mut()
-            .register(
-                "org.ruyaos.Platform1.Captures",
-                "captures",
-                Box::new(Captures),
-            )
-            .expect("registers");
-        assert_eq!(
-            f.door.list_capabilities(),
-            [
-                ("lifecycle".to_owned(), true),
-                ("captures".to_owned(), false)
-            ]
+    fn a_launch_grant_binds_to_the_instance_identified_after_it() {
+        let mut w = World::new();
+        let before = w.app(1, APP, "7");
+        let launched = w.app(1, APP, "8");
+        let other_profile = w.app(2, APP, "9");
+        let mut f = w.door();
+        let (door, now) = (&mut f.door, f.now);
+        let old = door
+            .admit(&before.caller(), L, Gate::ActiveProfile, now)
+            .expect("admitted");
+        assert_eq!(door.grant_launch("p1", APP, ROM_ID, now), Status::Ok);
+        door.admit(&other_profile.caller(), L, Gate::AnyProfile, now)
+            .expect("admitted");
+        let new = door
+            .admit(&launched.caller(), L, Gate::ActiveProfile, now)
+            .expect("admitted");
+        assert!(
+            door.grants().holds_rom(&new, ROM_ID),
+            "bound to the new instance"
         );
+        assert!(
+            !door.grants().holds_rom(&old, ROM_ID),
+            "the one known before is not it"
+        );
+        door.instance_ended("p1", &new.scope);
+        assert!(
+            !door.grants().holds_rom(&new, ROM_ID),
+            "ended with its instance"
+        );
+        for (p, app, rom) in [
+            ("p9", APP, ROM_ID),
+            ("p1", "Racer", ROM_ID),
+            ("p1", APP, SHA1),
+            ("p1", APP, "00112233445566778899AABBCCDDEEFF"),
+            ("p1", APP, ""),
+        ] {
+            assert_eq!(
+                door.grant_launch(p, app, rom, now),
+                Status::InvalidArgument,
+                "{p} {app} {rom}"
+            );
+        }
+    }
+
+    #[test]
+    fn grants_go_with_their_profile() {
+        let mut w = World::new();
+        let a2 = w.app(2, APP, "7");
+        let mut f = w.door();
+        let (door, now) = (&mut f.door, f.now);
+        let id = door
+            .admit(&a2.caller(), L, Gate::AnyProfile, now)
+            .expect("admitted");
+        assert!(door.grants_mut().grant_roms(&id, &[ROM_ID.to_owned()]));
+        door.follow_profiles(known(&["p1"]), "p1", now);
+        assert!(!door.grants().holds_rom(&id, ROM_ID));
     }
 
     #[test]
@@ -453,7 +944,7 @@ pub(crate) mod tests {
         let mut f = w.door();
         let (door, now) = (&mut f.door, f.now);
         assert_eq!(
-            door.set_permission("p1", APP, "lifecycle", false),
+            door.set_permission("p1", APP, "lifecycle", false, Manager::Shell),
             Status::Ok
         );
         assert_eq!(
@@ -465,7 +956,7 @@ pub(crate) mod tests {
             "only that app"
         );
         assert_eq!(
-            door.set_permission("p1", APP, "lifecycle", true),
+            door.set_permission("p1", APP, "lifecycle", true, Manager::Shell),
             Status::Ok
         );
         assert!(door.admit(&a.caller(), L, Gate::ActiveProfile, now).is_ok());
@@ -479,7 +970,7 @@ pub(crate) mod tests {
         let (door, now) = (&mut f.door, f.now);
         door.follow_profiles(known(&["p1", "p2"]), "p2", now);
         assert_eq!(
-            door.set_permission("p1", APP, "lifecycle", false),
+            door.set_permission("p1", APP, "lifecycle", false, Manager::Shell),
             Status::Ok
         );
         assert!(
@@ -557,7 +1048,7 @@ pub(crate) mod tests {
             Err(Status::NotAnApp)
         );
         assert_eq!(
-            door.set_permission("p1", APP, "lifecycle", false),
+            door.set_permission("p1", APP, "lifecycle", false, Manager::Shell),
             Status::InvalidArgument
         );
     }
@@ -570,7 +1061,7 @@ pub(crate) mod tests {
         let file = f.file("p2");
         let (door, now) = (&mut f.door, f.now);
         assert_eq!(
-            door.set_permission("p2", APP, "lifecycle", true),
+            door.set_permission("p2", APP, "lifecycle", true, Manager::Shell),
             Status::Ok
         );
         assert!(
@@ -697,14 +1188,14 @@ pub(crate) mod tests {
             ("p1", APP, &"x".repeat(1000)),
         ] {
             assert_eq!(
-                door.set_permission(p, app, cap, false),
+                door.set_permission(p, app, cap, false, Manager::Shell),
                 Status::InvalidArgument,
                 "{p:?} {app:?} {cap:?}"
             );
         }
         assert_eq!(door.list_permissions("p1"), Ok(vec![]));
         assert_eq!(
-            door.set_permission("p1", APP, "lifecycle", false),
+            door.set_permission("p1", APP, "lifecycle", false, Manager::Shell),
             Status::Ok
         );
         assert_eq!(
@@ -725,7 +1216,7 @@ pub(crate) mod tests {
         let file = f.file("p1");
         let (door, now) = (&mut f.door, f.now);
         assert_eq!(
-            door.set_permission("p1", OTHER, "lifecycle", true),
+            door.set_permission("p1", OTHER, "lifecycle", true, Manager::Shell),
             Status::Ok
         );
         std::fs::write(&file, "{").expect("write");
@@ -734,7 +1225,7 @@ pub(crate) mod tests {
             Err(Status::Failed)
         );
         assert_eq!(
-            door.set_permission("p1", APP, "lifecycle", true),
+            door.set_permission("p1", APP, "lifecycle", true, Manager::Shell),
             Status::Failed
         );
         assert_eq!(door.list_permissions("p1"), Err(Status::Failed));

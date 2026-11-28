@@ -43,7 +43,9 @@
 #   - vm-platform-check.sh (RUY-1129) the `identity` and `deputy` modes against fakes: the door's capability sets,
 #                          the helper's socket (active, 0600 root), its configured and live bounding set, its answer
 #                          to root, a profile user's refused connect, and the confused deputy's three verdicts each
-#                          can FAIL
+#                          can FAIL; (RUY-1154) the `perms` mode: the five families, set/list/clear as the shell,
+#                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch grant
+#                          bound and dropped at the end of the run, each can FAIL
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -3891,6 +3893,124 @@ for case in "deputy_ok:FAIL: Register with /etc/shadow on /.flatpak-info: 'regis
     "door_silent:FAIL: no 'flatpak-info not-owned' in the door's journal" "door_bytes:FAIL: the door was given bytes of the bound file"; do
     out="$(FAKE_BUG="${case%%:*}" plat deputy)"
     expect_contains "platform deputy: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
+
+# RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
+# cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch
+# grant bound to A's instance and dropped at the end of its run; each can FAIL. One fake over busctl
+# (Platform1 Manage with a state file, Profiles1, Session1), getent, runuser, flatpak, ldd, systemctl and
+# journalctl; FAKE_BUG breaks one fact, FAKE_ROLE is the signed-in profile's role.
+echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
+pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"
+cat > "$pp/fake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+state_file = os.environ["FAKE_STATE"]
+shell = bool(os.environ.get("FAKE_AS_USER"))
+APP_A = "org.ruyaos.TestPlatformA"
+SCOPE = "app-flatpak-org.ruyaos.TestPlatformA-4242.scope"
+FAMILIES = ('sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
+            '"roms.all" "ask" false "roms.manage" "ask" true')
+def load():
+    try:
+        return json.load(open(state_file))
+    except OSError:
+        return {}
+def save(s):
+    json.dump(s, open(state_file, "w"))
+if tool in ("flatpak", "ldd", "systemd-run"):
+    sys.exit(0)
+if tool == "systemctl":
+    if "list-units" in args and any("app-flatpak-" in a for a in args) and "--state=active" in args:
+        print(SCOPE + " loaded active running app")
+    sys.exit(0)
+if tool == "journalctl":
+    if "bound" not in bugs:
+        print("ruya-platform: p1 %s: the launch grant of 00112233445566778899aabbccddeeff is bound" % SCOPE)
+    if "ended" not in bugs:
+        print("ruya-platform: p1 %s ended, 1 grant(s) dropped" % SCOPE)
+    sys.exit(0)
+if tool != "busctl":
+    sys.exit(0)
+if args[1] == "get-property":
+    print('s "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+st = load()
+if method == "ListCapabilities":
+    print(FAMILIES.replace(" 5 ", " 1 ", 1).split(' "rom.')[0] if "caps_old" in bugs else FAMILIES)
+elif method == "ListProfiles":
+    print('a(ssssb) 1 "p1" "Player One" "#ff7a00" "%s" true' % os.environ.get("FAKE_ROLE", "standard"))
+elif method == "SetPermission":
+    key = rest[3]
+    if key == "bios.psx":
+        print('s "ok"' if "bios_ok" in bugs else 's "invalid-argument"')
+    elif key == "roms.manage" and shell and os.environ.get("FAKE_ROLE") != "admin":
+        print('s "ok"' if "manage_ok" in bugs else 's "not-allowed"')
+    else:
+        st[key] = rest[4]
+        save(st)
+        print('s "ok"')
+elif method == "ClearPermission":
+    if "clear_keeps" not in bugs:
+        st.pop(rest[3], None)
+        save(st)
+    print('s "ok"')
+elif method == "ListPermissions":
+    items = " ".join('"%s" "%s" %s' % (APP_A, k, v) for k, v in st.items())
+    print(('sa(ssb) "ok" %d %s' % (len(st), items)).rstrip())
+elif method == "GrantLaunch":
+    if shell and "shell_grants" not in bugs:
+        print("Call failed: Access denied")
+        sys.exit(1)
+    print('s "ok"')
+elif method == "Launch":
+    # The probe's log is written by the busctl shim (a POSIX path a Windows python would not reach).
+    print('ss "ok" "ruya-app-ruya-p1-%s.service"' % rest[1])
+elif method == "ListRunning":
+    print("a(sssssxs) 0")
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak ldd systemctl journalctl systemd-run; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$pp/fake.py" "$t" > "$pp/bin/$t"; chmod +x "$pp/bin/$t"
+done
+# getent and busctl in sh: the profile's home and a launched app's probe log ("listening", which the
+# check's wait_line waits for) at the POSIX path the check reads (a Windows python gets a C: path).
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$pp/bin/getent"; chmod +x "$pp/bin/getent"
+cat > "$pp/bin/busctl" <<SHIMEOF
+#!/bin/sh
+if [ "\$6" = Launch ]; then
+    mkdir -p "\$FAKE_HOME/.var/app/\$8/data" && printf 'register ok\nlistening\n' > "\$FAKE_HOME/.var/app/\$8/data/platform.log"
+fi
+exec "$realpy" "$pp/fake.py" busctl "\$@"
+SHIMEOF
+chmod +x "$pp/bin/busctl"
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS_USER=1 exec "$@"\n' > "$pp/bin/runuser"; chmod +x "$pp/bin/runuser"
+perms() { # FAKE_BUG and FAKE_ROLE in the environment
+    rm -rf "$pp/work" "$pp/home/.var" "$pp/state.json"
+    FAKE_STATE="$pp/state.json" FAKE_HOME="$pp/home" PLAT_WORK="$pp/work" PATH="$pp/bin:$shims:$PATH" \
+        bash "$here/vm-platform-check.sh" perms 2>&1
+}
+out="$(perms)"
+for want in "ListCapabilities as the shell: the five families" "SetPermission rom.0123456789abcdef0123456789abcdef01234567 as the shell: ok" \
+    "ListPermissions lists it allowed" "a cleared key is unset again" "bios.psx is no key: invalid-argument" \
+    "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
+    "GrantLaunch as root: ok" "the grant is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "A's run ended: ruya-session told the door, the grant is gone" "ALL CHECKS PASSED"; do
+    expect_contains "platform perms: $want" "$out" "$want"
+done
+expect_lacks "platform perms: no FAIL when all is well" "$out" "FAIL"
+out="$(FAKE_ROLE=admin perms)"
+expect_contains "platform perms: an admin signed in may set roms.manage as the shell" "$out" "PASS: roms.manage as the shell with an admin signed in: ok"
+for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a cleared key is still listed" \
+    "bios_ok:FAIL: SetPermission bios.psx" "manage_ok:FAIL: roms.manage as the shell, standard p1" \
+    "shell_grants:FAIL: GrantLaunch as the shell" "bound:FAIL: no 'the launch grant of" "ended:FAIL: no 'ended, 1 grant(s) dropped'"; do
+    out="$(FAKE_BUG="${case%%:*}" perms)"
+    expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
 echo

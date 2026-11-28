@@ -24,7 +24,7 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
-use crate::door::arg;
+use crate::door::{arg, Directory};
 use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
@@ -75,6 +75,9 @@ pub struct Scenario {
     /// The app of a process without `RUYA_MOCK_APP`; absent: such a process is unsandboxed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_app: Option<String>,
+    /// The admins among `profiles` (an admin-only key needs one signed in); absent: none.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub admins: BTreeSet<String>,
     pub apps: BTreeMap<String, ScenarioApp>,
 }
 
@@ -92,6 +95,9 @@ impl Scenario {
         }
         if !s.profiles.contains(s.active()) {
             return Err(format!("active {:?} is not in profiles", s.active()));
+        }
+        if let Some(a) = s.admins.iter().find(|a| !s.profiles.contains(*a)) {
+            return Err(format!("admin {a:?} is not in profiles"));
         }
         for (name, app) in &s.apps {
             if !valid_app_id(&app.app_id) {
@@ -114,6 +120,21 @@ impl Scenario {
 
     pub fn active(&self) -> &str {
         self.active.as_deref().unwrap_or(&self.profile)
+    }
+
+    /// The scenario's profiles as Profiles1 would list them: no temporary guest.
+    pub fn directory(&self) -> Directory {
+        Directory::of(
+            self.profiles.iter().map(|p| {
+                let role = if self.admins.contains(p) {
+                    "admin"
+                } else {
+                    "standard"
+                };
+                (p.as_str(), role)
+            }),
+            [],
+        )
     }
 
     /// The app `name` names ("" the default app).
@@ -277,7 +298,7 @@ pub fn core(
         store,
         Registry::served()?,
     );
-    door.follow_profiles(scenario.profiles.clone(), scenario.active(), Instant::now());
+    door.follow_profiles(scenario.directory(), scenario.active(), Instant::now());
     Ok(Arc::new(Mutex::new(door)))
 }
 
@@ -364,7 +385,7 @@ impl MockIface {
         let Ok(mut door) = self.core.lock() else {
             return Status::Failed;
         };
-        door.follow_profiles(self.scenario.profiles.clone(), profile, Instant::now());
+        door.follow_profiles(self.scenario.directory(), profile, Instant::now());
         eprintln!("ruya-platform-mock: {profile} is the active profile");
         Status::Ok
     }
@@ -593,6 +614,7 @@ mod tests {
         assert!(with("active", "p9".into()).contains("not in profiles"));
         assert!(with("default_app", "nope".into()).contains("not in apps"));
         assert!(with("profiles", serde_json::json!(["p1", "bad id"])).contains("not a profile id"));
+        assert!(with("admins", serde_json::json!(["p9"])).contains("not in profiles"));
         assert!(with(
             "apps",
             serde_json::json!({"a": {"app_id": "Racer", "instance": "1"}})
@@ -604,6 +626,17 @@ mod tests {
         )
         .contains("not an instance id"));
         assert!(with("extra", 1.into()).contains("not a scenario"));
+    }
+
+    #[test]
+    fn the_directory_names_the_scenarios_admins() {
+        let mut s = Scenario::parse(SCENARIO).expect("valid");
+        assert!(s.directory().admins.is_empty(), "none unless named");
+        s.admins = ["p2".to_owned()].into();
+        let dir = s.directory();
+        assert_eq!(dir.ids, s.profiles);
+        assert_eq!(dir.admins, s.admins);
+        assert!(dir.guests.is_empty());
     }
 
     #[test]
