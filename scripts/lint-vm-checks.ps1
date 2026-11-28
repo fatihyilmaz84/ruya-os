@@ -83,6 +83,7 @@ foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
     if ($extra) { $problems.Add("scripts/$($f.Name): lists in '# modes:' but does not dispatch: $($extra -join ' ')") }
     # the `# needs:` lines (RUY-1163): readable, a known keyword, every mode named is one the script lists
     foreach ($p in @(Get-VmNeedsProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
+    foreach ($p in @(Get-VmSignsOutProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
 }
 
 # 1d. The queue's skip rules on a temporary tree: a mode not listed, no modes line, a missing script,
@@ -123,6 +124,42 @@ try {
             if (-not ($bad | Where-Object { $_ -like "*$($nf.bad)*" })) { $problems.Add("needs fixture '$($nf.name)': the lint would not report '$($nf.bad)', got: $($bad -join ' | ')") }
         } elseif ($bad) { $problems.Add("needs fixture '$($nf.name)': reported a problem on a good line: $($bad -join ' | ')") }
     }
+    # `# signs-out:` and the queue's order warning (RUY-1318): a check that needs a profile queued after a mode that
+    # leaves the console locked is named; the other order, a signing-out mode alone and an unlisted mode are not
+    [IO.File]::WriteAllText((Join-Path $qs "vm-s-check.sh"), "#!/usr/bin/env bash`n# modes: check out other`n# signs-out: out`nmode=`"`${1:-check}`"`n")
+    [IO.File]::WriteAllText((Join-Path $qs "vm-p-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n# needs: profile check`n")
+    $orderCases = @(
+        @{ name = "needing after a signing-out mode"; checks = @("vm-s-check.sh out", "vm-p-check.sh check"); warn = 1 },
+        @{ name = "needing before it"; checks = @("vm-p-check.sh check", "vm-s-check.sh out"); warn = 0 },
+        @{ name = "a mode that does not sign out"; checks = @("vm-s-check.sh other", "vm-p-check.sh check"); warn = 0 },
+        @{ name = "the bare call runs the default mode"; checks = @("vm-s-check.sh", "vm-p-check.sh check"); warn = 0 },
+        @{ name = "a mode that needs no profile after it"; checks = @("vm-s-check.sh out", "vm-p-check.sh other"); warn = 0 },
+        @{ name = "two needing after it"; checks = @("vm-s-check.sh out", "vm-p-check.sh check", "vm-p-check.sh check"); warn = 2 }
+    )
+    foreach ($oc in $orderCases) {
+        $got = @(Get-QueueOrderWarnings $oc.checks $qs)
+        if ($got.Count -ne $oc.warn) { $problems.Add("queue order fixture '$($oc.name)': $($got.Count) warning(s), want $($oc.warn): $($got -join ' | ')") }
+    }
+    if (-not (@(Get-QueueOrderWarnings @("vm-s-check.sh out", "vm-p-check.sh check") $qs) -like "*vm-s-check.sh out*signs out*")) { $problems.Add("queue order: the warning does not name the signing-out check") }
+    [IO.File]::WriteAllText((Join-Path $qs "vm-t-check.sh"), "#!/usr/bin/env bash`n# modes: check`n# signs-out: ghost`n")
+    if (-not (@(Get-VmSignsOutProblems (Join-Path $qs "vm-t-check.sh")) -like "*does not list: ghost*")) { $problems.Add("signs-out fixture: the lint would not report an unlisted mode") }
+    # the real scripts that sign out say so (the modes the 0.0.110 queue found), the default queue puts none before a needing check
+    foreach ($e in @(@("vm-profiles-check.sh guests", $true), @("vm-profiles-check.sh follow", $true), @("vm-profiles-check.sh lifecycle", $true), @("vm-profiles-check.sh create", $false), @("vm-session-check.sh shutdown", $true), @("vm-session-check.sh check", $false), @("vm-input-check.sh shell", $true), @("vm-input-check.sh fallback", $true))) {
+        if ((Get-CheckSignsOut $e[0] $Scripts) -ne $e[1]) { $problems.Add("signs-out: '$($e[0])' signs out = $(Get-CheckSignsOut $e[0] $Scripts), want $($e[1]) (its '# signs-out:' line)") }
+    }
+    # the summary's key line and the exit codes (RUY-1318)
+    $kl = Keyline @("PASS: a", "PASS: the helper reads the passed descriptor", "vm-play-check helper: PASS")
+    if ($kl -ne "vm-play-check helper: PASS") { $problems.Add("Keyline picked '$kl' from a passing helper run, want its verdict line") }
+    $kl = Keyline @("PASS: a", "FAIL: b", "ALL CHECKS PASSED")
+    if ($kl -ne "1 FAIL line(s); ALL CHECKS PASSED") { $problems.Add("Keyline: '$kl' for a run with a FAIL line and ALL CHECKS PASSED") }
+    $kl = Keyline @("PASS: x", "SOME CHECKS FAILED")
+    if ($kl -ne "SOME CHECKS FAILED") { $problems.Add("Keyline: '$kl' for SOME CHECKS FAILED") }
+    foreach ($e in @(@(0, "PASS"), @(1, "FAIL"), @(2, "SKIPPED"), @(3, "FAIL"), @(255, "FAIL"))) {
+        if ((Get-CheckResult $e[0]) -ne $e[1]) { $problems.Add("Get-CheckResult $($e[0]) = $(Get-CheckResult $e[0]), want $($e[1])") }
+    }
+    # the manual checks are never run by the queue; the default queue lists none of them
+    $manual = Get-CheckSkip "vm-session-check.sh steam-pause" $Scripts $Repo
+    if (-not $manual -or $manual -notlike "*Steam*") { $problems.Add("vm-queue rules: 'vm-session-check.sh steam-pause' should be SKIPPED (needs Steam), got: $manual") }
     # the real scripts, the answers the hard-coded list of vm-queue.ps1 gave (the default queue and the
     # modes around it); a bare vm-platform-check.sh and vm-runner-check.sh run `check`, which needs it
     foreach ($e in @(
@@ -142,6 +179,9 @@ try {
     $defaultChecks = @(& ([scriptblock]::Create($checksParam.DefaultValue.Extent.Text)))
     $needing = @($defaultChecks | Where-Object { Get-CheckNeedsProfile $_ $Scripts })
     $wantNeeding = @("vm-x11-check.sh", "vm-library-check.sh steam", "vm-platform-check.sh")
+    $orderWarn = @(Get-QueueOrderWarnings $defaultChecks $Scripts)
+    if ($orderWarn) { $problems.Add("vm-queue.ps1's default queue puts a check that needs a profile after one that signs out: $($orderWarn -join ' | ')") }
+    foreach ($d in $defaultChecks) { if ($script:VmManualChecks.ContainsKey($d)) { $problems.Add("vm-queue.ps1's default queue lists '$d', which needs a person or a machine the queue lacks") } }
     if ($defaultChecks.Count -lt 10 -or ($needing -join "|") -ne ($wantNeeding -join "|")) { $problems.Add("vm-queue.ps1 default checks ($($defaultChecks.Count)): those that sign a profile in are '$($needing -join ' | ')', want '$($wantNeeding -join ' | ')'") }
     # The dispatch reader on one fixture per shape (RUY-890): the canonical forms are read, every other
     # top-level mention of $1 (or of a name assigned from it) fails, never counts as single-mode.

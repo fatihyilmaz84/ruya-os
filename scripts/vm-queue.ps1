@@ -9,7 +9,18 @@
 # when both exist (build them with `$script:PlayCommand in vm-queue-lib.ps1); otherwise they are SKIPPED with that command.
 # vm-play-check.sh launch-windows and bundled also need output\play-vm\hello-play-wine.play.zip (same command).
 # Output: output\vm-queue\<script>-<mode>.log (full), output\vm-queue\summary.txt (at most 16 lines: every FAIL or SKIPPED line, passes counted when there are many).
+# A check's exit code: 0 PASS, 2 SKIPPED ("not run": a check that cannot run here says so, e.g. steam-pause without Steam), else FAIL.
 # Exits 0 when nothing FAILED. Run it only when no other QEMU is running; never builds an image.
+#
+# ORDER MATTERS (RUY-1318). The queue signs a profile in ONCE, before its first check (vm-goto.ps1 home, only when a queued
+# check declares `# needs: profile`). A check that signs out (vm-profiles-check.sh guests/follow/lifecycle, the Lock modes
+# of vm-input-check.sh and vm-session-check.sh shutdown: each script's `# signs-out:` line) leaves the console locked, so
+# every `# needs: profile` check queued after it finds nobody signed in. Queue the signing-out checks LAST; the queue prints
+# a WARN line (and keeps it in the summary) for each check that comes after one that signs out.
+# Never queued, because they need a person or a machine the queue lacks (SKIPPED with the reason): `vm-session-check.sh
+# steam-pause` (a signed-in profile with Steam and a running game: the Dell, by hand). `vm-reboot-check.ps1 -PadShutdown`
+# is a reboot, not a queue entry: run `vm-session-check.sh display` first and NOT display-clean (it removes the Wayland
+# test app the pad half launches); the script checks the app is installed and says so before it reboots anything.
 param(
     [string[]]$Checks = @(
         "vm-session-check.sh check", "vm-session-check.sh display", "vm-session-check.sh restart", "vm-x11-check.sh",
@@ -46,16 +57,6 @@ $t0 = Get-Date
 function Stop-Vm {   # waits for the exit, so a queue started right after this one does not meet a dying QEMU
     $p = @(Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue)
     if ($p) { $p | Stop-Process -Force; $p | Wait-Process -Timeout 120 -ErrorAction SilentlyContinue }   # WHPX teardown can take a minute
-}
-function Keyline([string[]]$Text) {
-    $t = @($Text | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-    if (-not $t) { return "(no output)" }
-    $k = $t | Where-Object { $_ -match "ALL CHECKS PASSED|SOME CHECKS FAILED|ALL PASS|PASSED|FAILED|_OK" } | Select-Object -Last 1
-    if (-not $k) { $k = $t[-1] }
-    $nfail = @($t | Where-Object { $_ -cmatch "^FAIL\b" }).Count
-    $s = if ($nfail) { "$nfail FAIL line(s); $k" } else { $k }
-    if ($s.Length -gt 110) { $s = $s.Substring(0, 110) }
-    return $s
 }
 function Write-Summary {
     $lines | Set-Content -Encoding UTF8 (Join-Path $outDir "summary.txt")
@@ -103,6 +104,12 @@ if ($needsProfile) {
     else { $lines.Add("PASS vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')") }
 }
 
+# ---- order: a check that needs a profile after one that signs out (see the header)
+foreach ($w in @(Get-QueueOrderWarnings $Checks $PSScriptRoot)) {
+    Write-Host "WARN $w" -ForegroundColor Yellow
+    $lines.Add("WARN $w")
+}
+
 # ---- run
 foreach ($c in $Checks) {
     $parts = @($c -split "\s+" | Where-Object { $_ })
@@ -132,9 +139,10 @@ foreach ($c in $Checks) {
     }
     $out | Set-Content -Encoding UTF8 $log
     $dt = [int]((Get-Date) - $ts).TotalSeconds
-    $res = "PASS"
-    if ($code -ne 0) { $res = "FAIL"; $failed++ }
-    $lines.Add("$res $name (${dt}s, exit $code): $(Keyline $out)")
+    $res = Get-CheckResult $code
+    if ($res -eq "FAIL") { $failed++ }
+    if ($res -eq "SKIPPED") { $lines.Add("SKIPPED $name (${dt}s, exit ${code}: not run): $(Keyline $out)") }
+    else { $lines.Add("$res $name (${dt}s, exit $code): $(Keyline $out)") }
 }
 
 # ---- finish

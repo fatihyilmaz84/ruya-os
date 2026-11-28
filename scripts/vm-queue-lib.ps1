@@ -9,6 +9,11 @@
 # (or `# needs: profile all`); vm-queue.ps1 runs vm-goto.ps1 home once when a queued check needs one.
 # The lint checks every named mode is in `# modes:`. It does not guess a need from the script text.
 #
+# Signs-out. A script whose modes leave the console locked (a Lock, a deleted active profile) says so, `# signs-out:
+# guests follow`. vm-queue.ps1 signs a profile in once, before its first check, so a `# needs: profile` check queued
+# after such a mode would find nobody signed in: Get-QueueOrderWarnings names the pair (RUY-1318). The lint checks every
+# named mode is in `# modes:`.
+#
 # The .play files. vm-play-check.sh and vm-library-check.sh play need the sample package and
 # ruya-pack on the guest (scripts/play-vm-files.sh builds both into output\play-vm).
 
@@ -82,6 +87,47 @@ function Get-CheckNeedsProfile([string]$Check, [string]$ScriptsDir) {
     if ($need.all) { return $true }
     $mode = if ($parts.Count -ge 2) { $parts[1] } else { (Get-VmDispatchedModes $path).default }
     return [bool]$mode -and ($mode -in $need.modes)
+}
+
+# The modes a script lists in its `# signs-out:` lines (RUY-1318); an empty array when it has none.
+function Get-VmSignsOut([string]$Path) {
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($l in [IO.File]::ReadAllLines($Path)) {
+        if ($l -match '^#\s*signs-out:\s*(.*?)\s*$') { foreach ($m in @($Matches[1] -split '\s+' | Where-Object { $_ })) { $out.Add($m) } }
+    }
+    return $out.ToArray()
+}
+
+# What is wrong with a script's `# signs-out:` lines (the lint's side): a mode that `# modes:` does not list.
+function Get-VmSignsOutProblems([string]$Path) {
+    $listed = Get-VmModes $Path
+    return @(Get-VmSignsOut $Path | Where-Object { $null -eq $listed -or $_ -notin $listed } |
+        ForEach-Object { "'# signs-out:' names a mode that '# modes:' does not list: $_" })
+}
+
+# Does this check leave nobody signed in? $Check is "<script> [mode ...]"; a bare call runs the default mode.
+function Get-CheckSignsOut([string]$Check, [string]$ScriptsDir) {
+    $parts = @($Check -split "\s+" | Where-Object { $_ })
+    $path = Join-Path $ScriptsDir $parts[0]
+    if (-not $parts[0].EndsWith(".sh") -or -not (Test-Path $path)) { return $false }
+    $signsOut = @(Get-VmSignsOut $path)
+    if (-not $signsOut) { return $false }
+    $mode = if ($parts.Count -ge 2) { $parts[1] } else { (Get-VmDispatchedModes $path).default }
+    return [bool]$mode -and ($mode -in $signsOut)
+}
+
+# The warnings for a queue order that cannot work (RUY-1318): a check that needs a signed-in profile queued after one
+# that signs out, because vm-queue.ps1 signs in once, before its first check. One message per such check.
+function Get-QueueOrderWarnings([string[]]$Checks, [string]$ScriptsDir) {
+    $warn = New-Object System.Collections.Generic.List[string]
+    for ($i = 1; $i -lt $Checks.Count; $i++) {
+        if (-not (Get-CheckNeedsProfile $Checks[$i] $ScriptsDir)) { continue }
+        $before = @($Checks[0..($i - 1)] | Where-Object { Get-CheckSignsOut $_ $ScriptsDir })
+        if ($before) {
+            $warn.Add("'$($Checks[$i])' needs a signed-in profile but '$($before[-1])' runs before it and signs out; the queue signs in once, before its first check: queue the signing-out check after it")
+        }
+    }
+    return $warn.ToArray()
 }
 
 # What a script dispatches (the lint's side of the `# modes:` line; the queue never guesses):
@@ -243,6 +289,33 @@ function Test-PlayCheck([string]$Script, [string]$Mode) {
     return $false
 }
 
+# What the queue calls a check's exit code (RUY-1318): 0 PASS, 2 SKIPPED (a check that could not run says so with exit 2,
+# `vm-session-check.sh steam-pause` on a machine without Steam), anything else FAIL.
+function Get-CheckResult([int]$Code) {
+    if ($Code -eq 0) { return "PASS" }
+    if ($Code -eq 2) { return "SKIPPED" }
+    return "FAIL"
+}
+
+# The one line of a check's output the summary shows: the last verdict-looking line, else the last line; with the number
+# of FAIL lines in front. The words are matched case-sensitively: `PASS: the helper reads the passed descriptor` is not
+# a verdict (RUY-1318).
+function Keyline([string[]]$Text) {
+    $t = @($Text | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if (-not $t) { return "(no output)" }
+    $k = $t | Where-Object { $_ -cmatch "ALL CHECKS PASSED|SOME CHECKS FAILED|ALL PASS|PASSED|FAILED|_OK" } | Select-Object -Last 1
+    if (-not $k) { $k = $t[-1] }
+    $nfail = @($t | Where-Object { $_ -cmatch "^FAIL\b" }).Count
+    $s = if ($nfail) { "$nfail FAIL line(s); $k" } else { $k }
+    if ($s.Length -gt 110) { $s = $s.Substring(0, 110) }
+    return $s
+}
+
+# Checks the queue never runs, with the reason (RUY-1318): they need a person or a machine the queue does not have.
+$script:VmManualChecks = @{
+    "vm-session-check.sh steam-pause" = "needs Steam running with a game on a signed-in profile (the Dell, by hand: see the script's header); the VM has no Steam"
+}
+
 # Why a check cannot run, or $null when it can. $Check is "<script> [mode ...]".
 function Get-CheckSkip([string]$Check, [string]$ScriptsDir, [string]$Repo) {
     $parts = @($Check -split "\s+" | Where-Object { $_ })
@@ -250,6 +323,7 @@ function Get-CheckSkip([string]$Check, [string]$ScriptsDir, [string]$Repo) {
     $mode = if ($parts.Count -ge 2) { $parts[1] } else { "" }
     $path = Join-Path $ScriptsDir $name
     if (-not (Test-Path $path)) { return "$name does not exist" }
+    if ($script:VmManualChecks.ContainsKey("$name $mode")) { return $script:VmManualChecks["$name $mode"] }
     if ($name.EndsWith(".sh") -and $mode) {
         $modes = Get-VmModes $path
         if ($null -eq $modes) { return "$name has no '# modes:' line" }
