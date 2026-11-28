@@ -113,7 +113,7 @@ Page {
     // What the app may do on this console (RUY-744): every installed Flatpak has it, a .play app too (RUY-854), whether or
     // not the Store lists it (the service lists an app it finds installed; the page does not wait for that).
     readonly property bool permissionsShown: installed && !isSteam && !working && (hasRecord || isPlay)
-    readonly property bool uninstallShown: manageShown && !running && !closing
+    readonly property bool uninstallShown: manageShown && !running && !closing && !(uninstallConfirm?.runs(appId) ?? false)
     // Which runner a .play game starts with, and the signed-in profile's choice of it (RUY-905): a game the
     // launcher resolves a runner for, or refuses one (a native game has neither).
     readonly property bool compatShown: isPlay && installed && !working
