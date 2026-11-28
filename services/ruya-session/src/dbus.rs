@@ -671,7 +671,8 @@ impl SessionIface {
                 );
                 (status.as_str().to_owned(), instance)
             }
-            None => ("invalid".to_owned(), String::new()),
+            // A ROM item is started by Platform1 (ADR-048 A6), not here.
+            Some(ItemId::Rom(_)) | None => ("invalid".to_owned(), String::new()),
         }
     }
 

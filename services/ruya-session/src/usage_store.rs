@@ -106,7 +106,7 @@ fn valid_item(item: &str, app_id: &str) -> bool {
     match parse_item(item) {
         Some(ItemId::Flatpak(id)) => id == app_id,
         Some(ItemId::Steam(_)) => true,
-        None => false,
+        Some(ItemId::Rom(_)) | None => false,
     }
 }
 
