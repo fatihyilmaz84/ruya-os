@@ -27,6 +27,9 @@ pub enum JobStatus {
     DiskFull,
     /// The platform needs the internet once (`platform.offline`, RUY-1004).
     Offline,
+    /// The app runs (`app.running`, 05 §11, RUY-1265): an Install over it, its Remove or its Rollback
+    /// changed nothing. Transient: never an `Inspect` verdict.
+    AppRunning,
     /// `Cancel` reached the job in time.
     Cancelled,
     /// Internal error (including an unreadable image blocklist: `blocklist.unavailable`).
@@ -35,7 +38,7 @@ pub enum JobStatus {
 
 impl JobStatus {
     /// Every status, in the order of the contract.
-    pub const ALL: [JobStatus; 11] = [
+    pub const ALL: [JobStatus; 12] = [
         JobStatus::Ok,
         JobStatus::InvalidPackage,
         JobStatus::BadSignature,
@@ -45,6 +48,7 @@ impl JobStatus {
         JobStatus::Unsupported,
         JobStatus::DiskFull,
         JobStatus::Offline,
+        JobStatus::AppRunning,
         JobStatus::Cancelled,
         JobStatus::Failed,
     ];
@@ -61,6 +65,7 @@ impl JobStatus {
             JobStatus::Unsupported => "unsupported",
             JobStatus::DiskFull => "disk-full",
             JobStatus::Offline => "offline",
+            JobStatus::AppRunning => "app-running",
             JobStatus::Cancelled => "cancelled",
             JobStatus::Failed => "failed",
         }
@@ -180,6 +185,7 @@ fn status_of_code(code: &str) -> JobStatus {
         trust::ROTATION_NOT_BY_OLD_KEY | trust::ROTATION_WRONG_ID => JobStatus::BadSignature,
         codes::SPACE_NOT_ENOUGH => JobStatus::DiskFull,
         codes::PLATFORM_OFFLINE => JobStatus::Offline,
+        codes::APP_RUNNING => JobStatus::AppRunning,
         codes::STAGING_CHANGED
         | codes::STAGING_IO
         | codes::SOURCE_MISSING
@@ -194,7 +200,8 @@ fn status_of_code(code: &str) -> JobStatus {
         | codes::HELPER_FAILED
         | codes::SOURCE_CHANGED
         | codes::SOURCE_UNSAFE_MOUNT
-        | codes::INSTALLED_UNRECONCILED => JobStatus::Failed,
+        | codes::INSTALLED_UNRECONCILED
+        | codes::SESSION_UNAVAILABLE => JobStatus::Failed,
         _ => match group {
             "sig" | "store_sig" => JobStatus::BadSignature,
             "revoked" => JobStatus::Revoked,
@@ -207,10 +214,10 @@ fn status_of_code(code: &str) -> JobStatus {
 
 /// The one status a refusal finishes with. With several problems the most specific wins, in this
 /// order: an internal fault (`failed`), `revoked`, `unsupported` (a package for another console
-/// is that whatever else is wrong with it), then the signature and key statuses, `disk-full`, `offline`, and
-/// `invalid-package` for the rest. An empty list is `failed`: a refusal always names its reason.
+/// is that whatever else is wrong with it), then the signature and key statuses, `disk-full`, `offline`,
+/// `app-running`, and `invalid-package` for the rest. An empty list is `failed`: a refusal always names its reason.
 pub fn status_of(problems: &[Problem]) -> JobStatus {
-    const ORDER: [JobStatus; 9] = [
+    const ORDER: [JobStatus; 10] = [
         JobStatus::Failed,
         JobStatus::Revoked,
         JobStatus::Unsupported,
@@ -219,6 +226,7 @@ pub fn status_of(problems: &[Problem]) -> JobStatus {
         JobStatus::NeedsDeveloperMode,
         JobStatus::DiskFull,
         JobStatus::Offline,
+        JobStatus::AppRunning,
         JobStatus::InvalidPackage,
     ];
     if problems.is_empty() {
@@ -271,6 +279,8 @@ mod tests {
             ("rollback.prefix_epoch", JobStatus::Unsupported),
             ("rollback.runner_changed", JobStatus::Unsupported),
             ("rollback.key_changed", JobStatus::DifferentDeveloper),
+            ("app.running", JobStatus::AppRunning),
+            ("session.unavailable", JobStatus::Failed),
         ];
         for (code, status) in cases {
             assert_eq!(status_of(&[p(code)]), status, "{code}");

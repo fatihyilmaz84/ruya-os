@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. Modes:
@@ -57,6 +57,18 @@
 #          still says shared=!network, GetPrevious and a second Rollback are no-previous and change
 #          nothing, the first build again is refused build.not_newer, the next build installs again
 #          (an update), and the removal leaves no ref of the app in the repo
+#   running RUY-1265 (05 section 7.3, the running-app guard): the native sample installed (developer mode, from
+#          incoming/) and its next build over it (play.json's build only: the game stays playable and a build is
+#          kept), then started as a profile through Session1.Launch as the launch mode does (AppStarted is the "it
+#          runs" this check reads, never ListRunning). While it runs: an Install of the build after that, a Remove
+#          and a Rollback each finish app-running (state/jobs: error app.running) and change nothing (Flatpak's
+#          deployed commit, `flatpak info --show-commit`, and the app's entry in installed.json as they were);
+#          Freeze (Session1) then Remove is app-running still; Thaw, Stop, then Remove finishes ok. One INFO
+#          line shows what Flatpak itself lists of the running instance (`flatpak ps`); Flatpak's own uninstall
+#          or update of it is not tried (a check never changes a .play app outside Play1, RUY-1001). Its own id
+#          (<id>_running)
+#   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
+#          of that kind in the job table ("-" for an empty error, "none" without such a job; running reads it)
 #   launch RUY-902 (ADR-037/038): the native sample installed (developer mode, from incoming/) and started as a
 #          profile through Session1.Launch (the check makes one when the VM has none, as vm-sample-check.sh
 #          does, and removes it again): AppStarted, the save in the app's data folder (plays=1), Stop ends
@@ -562,6 +574,20 @@ print(entry.get("generation", 0))
 PY
 }
 
+# last_job <state/jobs> <kind>: "<status> <error>" of the newest finished job of <kind> in the job table
+# (JSON Lines after a header line, written oldest first), "-" for an empty error; "none" without such a job.
+last_job() {
+    python3 -I - "$1" "$2" <<'PY'
+import json, sys
+found = "none"
+for line in open(sys.argv[1], encoding="utf-8"):
+    j = json.loads(line)
+    if j.get("kind") == sys.argv[2] and j.get("state") == "finished":
+        found = "%s %s" % (j.get("status") or "-", j.get("error") or "-")
+print(found)
+PY
+}
+
 # ADR-038 (RUY-900): an app recorded with an older metadata generation is committed again at the
 # next start, once. The service is stopped while installed.json is edited (it keeps the file in
 # memory), and the second start must plan nothing for the app.
@@ -795,6 +821,10 @@ if [ "$mode" = pkgid ]; then
 fi
 if [ "$mode" = runid ]; then
     run_id "${2:?id}"
+    exit $?
+fi
+if [ "$mode" = lastjob ]; then
+    last_job "${2:?state/jobs}" "${3:?kind}"
     exit $?
 fi
 if [ "$mode" = generation ]; then
@@ -1431,6 +1461,68 @@ launch_run() {
     "$checks"
 }
 
+# --- running (RUY-1265): the running-app guard, 05 section 7.3 -------------------------------------------
+# install_build <zip> <build>: a copy of the unsigned <zip> as build <build> (play.json only: play.files does
+# not list it, so the game's files stay what they were), installed through incoming/; prints the job's status.
+install_build() {
+    patch_manifest "$1" "$work/build-$2.play.zip" "{\"build\": $2}" || { echo "no-copy"; return; }
+    install -m 0600 "$work/build-$2.play.zip" "$state/incoming/vm-play-check-next.play.zip"
+    install_wait "$state/incoming/vm-play-check-next.play.zip"
+}
+
+# installed_entry <id>: the app's entry in installed.json on one line, keys sorted ("none" without one).
+installed_entry() {
+    python3 -I - "$state/state/installed.json" "$1" <<'PY'
+import json, sys
+for e in json.load(open(sys.argv[1], encoding="utf-8"))["installed"]:
+    if e["id"].lower() == sys.argv[2].lower():
+        print(json.dumps(e, sort_keys=True))
+        sys.exit(0)
+print("none")
+PY
+}
+
+# refused_running <what> <kind> <answer> <before>: the newest <kind> job ended app-running with app.running,
+# and the deployed commit and the installed.json entry are still <before> ("<commit> <entry>").
+refused_running() {
+    local got
+    got="$(last_job "$state/state/jobs" "$2")"
+    [ "$got" = "app-running app.running" ] && ok "$1 of the running game finishes app-running (app.running)" || bad "$1 of the running game: '$3', state/jobs says '$got'"
+    [ "$(deployed_commit "$appid") $(installed_entry "$appid")" = "$4" ] && ok "$1 changed nothing (Flatpak's commit, installed.json)" || bad "$1 of the running game changed the app or its record"
+}
+
+running_checks() {
+    local app="play.$appid" files="/var/lib/flatpak/app/play.$appid/current/active/files" b1 before got st job
+    b1="$(build_in "$files/play.json")"
+    got="$(install_build "$work/running.play.zip" $((b1 + 1)))"
+    [ "$got" = ok ] && ok "build $((b1 + 1)) installs over it (build $b1 is kept)" || { bad "the update before the launch: $got"; return; }
+    launch_profile || return
+    flatpak override --system --env=SDL_VIDEODRIVER=dummy --env=SDL_AUDIODRIVER=dummy "$app" && lover="$app"
+    start_monitor
+    start_app "$app" 1 || return
+    # What Flatpak itself knows of it (informative). A check never removes or updates a .play app outside Play1
+    # (RUY-1001: the records would go stale), so Flatpak's own uninstall or update of a running instance is not tried.
+    echo "INFO: flatpak ps of the running $app: $(flatpak ps --columns=instance,application 2>&1 | grep -F "$app" | head -1 | tr -s '[:space:]' ' ')"
+    before="$(deployed_commit "$appid") $(installed_entry "$appid")"
+    got="$(install_build "$work/running.play.zip" $((b1 + 2)))"
+    refused_running "Install of build $((b1 + 2))" install "$got" "$before"
+    read -r st got job <<< "$(remove_wait "$app")"
+    refused_running "Remove" remove "$st $got" "$before"
+    read -r st got job <<< "$(rollback_wait "$app")"
+    refused_running "Rollback" rollback "$st $got" "$before"
+    case "$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Freeze s "$linst")" in
+        's "ok"') ok "Freeze answered ok" ;;
+        *) bad "Freeze of $linst" ;;
+    esac
+    read -r st got job <<< "$(remove_wait "$app")"
+    refused_running "Remove of the frozen game" remove "$st $got" "$before"
+    as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Thaw s "$linst" >/dev/null
+    stop_app
+    expect_exit "$app" 1 60 '*quit' "Stop ends the game" || return
+    read -r st got job <<< "$(remove_wait "$app")"
+    [ "$st $got" = "ok ok" ] && ok "Remove after the game stopped finishes ok" || { bad "Remove after the game stopped: $st $got"; return; }
+}
+
 # --- bundled (RUY-1248): which runner a launch uses, 05 section 6.2 -----------------------------------------
 lsvc=org.ruyaos.Library1
 lpath=/org/ruyaos/Library1
@@ -1645,6 +1737,19 @@ if [ "$mode" = rollback ]; then
     [ "$got" = ok ] && ok "the sample installs (developer mode)" || bad "the sample: $got"
     [ "$got" = ok ] && rollback_checks
     [ "$fail" = 0 ] && echo "vm-play-check rollback: PASS" || echo "vm-play-check rollback: FAIL"
+    exit "$fail"
+fi
+
+if [ "$mode" = running ]; then
+    dev_mode true >/dev/null
+    appid="$(pkg_id "$appid" running)" || { bad "no running id for $appid"; exit 1; }
+    with_id "$zip" "$work/running.play.zip" "$appid" || { bad "with_id: no copy of the sample with the id $appid"; exit 1; }
+    mkdir -p "$state/incoming"
+    install -m 0600 "$work/running.play.zip" "$state/incoming/vm-play-check.play.zip"
+    got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
+    [ "$got" = ok ] && ok "the sample installs (developer mode)" || bad "the sample: $got"
+    [ "$got" = ok ] && running_checks
+    [ "$fail" = 0 ] && echo "vm-play-check running: PASS" || echo "vm-play-check running: FAIL"
     exit "$fail"
 fi
 
