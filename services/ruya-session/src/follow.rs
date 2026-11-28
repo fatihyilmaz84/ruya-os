@@ -4,9 +4,10 @@
 //!
 //! - **The Flatpak scopes of the runs** (`scope::RunScopes`): after each `Subscribe` one listing
 //!   over the bus, then the manager's `UnitNew`, `PropertiesChanged` and `UnitRemoved` attach a
-//!   run's scope, end it and hand on the unit end it held; the CPU is read over the bus. The wait
-//!   lasts until the next thing that has no signal (`RunScopes::next_deadline`), a signal, or a
-//!   poke of another thread (a held end, a probe's verdict, a new run).
+//!   run's scope, end it and hand on the unit end it held (a signal sent before the reply of a
+//!   read that covered its unit is superseded by it, `Serial`); the CPU is read over the bus.
+//!   The wait lasts until the next thing that has no signal (`RunScopes::next_deadline`), a
+//!   signal, or a poke of another thread (a held end, a probe's verdict, a new run).
 //! - **The app units that were already running when the service started** (`Follower`):
 //!   `PropertiesChanged` of a unit (`ActiveState`, `ExecMainStatus`, `ExecMainCode`) and
 //!   `UnitRemoved` keep the real exit status that a `--collect`ed unit takes with it. A unit
@@ -60,10 +61,33 @@ pub enum ManagerEvent {
     },
 }
 
+/// Where a message stands in what one user's manager sent over the connection: its D-Bus serial.
+/// The manager numbers every message it sends, signals and replies alike, one after the other
+/// (sd-bus), and the bridge passes them on in that order, so a signal whose serial is lower than
+/// a reply's was sent before that reply (RUY-1317). Compared only within one connection.
+pub type Serial = u32;
+
+/// A signal of the manager and where it stands among the replies (`Serial`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signal {
+    pub serial: Serial,
+    pub event: ManagerEvent,
+}
+
+/// Units read over the connection (`ManagerLink::list`): what the manager answered, and the
+/// serial of the reply their states came from. The read supersedes every signal of the units it
+/// covered that was sent before that reply, whenever the signal is handed out
+/// (`RunScopes::on_read`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Read {
+    pub serial: Serial,
+    pub shows: Vec<ShowUnit>,
+}
+
 /// The outcome of waiting for the manager.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wake {
-    Event(ManagerEvent),
+    Event(Signal),
     /// Nothing came within the time (or another thread poked the watch).
     Quiet,
     /// The connection is gone.
@@ -91,9 +115,10 @@ pub trait ManagerLink {
     /// has not passed yet; true when it is connected now.
     fn reconnect(&mut self) -> bool;
     /// The units matching `names` (names and globs), any state, over the connection, with
-    /// `ActiveEnterTimestamp`, `FreezerState` and `CPUUsageNSec`; `None` when the connection broke
-    /// (it is dropped then). Starts no process.
-    fn list(&mut self, names: &[String]) -> Option<Vec<ShowUnit>>;
+    /// `ActiveEnterTimestamp`, `FreezerState` and `CPUUsageNSec`, and the serial of the reply
+    /// their states came from; `None` when the connection broke (it is dropped then). Starts no
+    /// process.
+    fn list(&mut self, names: &[String]) -> Option<Read>;
     /// `CPUUsageNSec` of each of `units` that has one, over the connection; `None` when the
     /// connection broke (it is dropped then). Starts no process.
     fn cpu(&mut self, units: &[String]) -> Option<Vec<(String, u64)>>;
@@ -312,16 +337,16 @@ pub fn bounded<T>(
 }
 
 /// Takes every signal `stream` holds already, without waiting, into `pending` (the ones
-/// `parse_signal` reads, in the order they came): a stream left full stops zbus reading the
+/// `signal_of` reads, in the order they came): a stream left full stops zbus reading the
 /// connection, the reply of the next call included. False when the stream ended or failed.
-pub fn drain<S>(stream: &mut S, pending: &mut VecDeque<ManagerEvent>) -> bool
+pub fn drain<S>(stream: &mut S, pending: &mut VecDeque<Signal>) -> bool
 where
     S: Stream<Item = zbus::Result<Message>> + Unpin,
 {
     loop {
         match future::block_on(future::poll_once(stream.next())) {
             None => return true,
-            Some(Some(Ok(message))) => pending.extend(parse_signal(&message)),
+            Some(Some(Ok(message))) => pending.extend(signal_of(&message)),
             Some(_) => return false,
         }
     }
@@ -392,12 +417,12 @@ impl UserWatch {
             .map_or(EVENT_WAIT, |at| at.saturating_duration_since(now))
             .min(EVENT_WAIT);
         match link.wait(max) {
-            Wake::Event(event) => {
+            Wake::Event(signal) => {
                 let now = link.now();
-                if let Some(end) = self.follower.on_event(&event) {
+                if let Some(end) = self.follower.on_event(&signal.event) {
                     deliver(sink, end, now);
                 }
-                if !self.on_event(link, sink, &event, now) {
+                if !self.on_event(link, sink, &signal, now) {
                     return;
                 }
             }
@@ -421,26 +446,26 @@ impl UserWatch {
     }
 
     /// A signal for the scopes: a new unit they care about is read over the connection first (a
-    /// `UnitNew` names it only). False when the connection broke.
+    /// `UnitNew` names it only; `RunScopes::read_for`). False when the connection broke.
     fn on_event(
         &mut self,
         link: &mut dyn ManagerLink,
         sink: &dyn Sink,
-        event: &ManagerEvent,
+        signal: &Signal,
         now: Instant,
     ) -> bool {
-        if let ManagerEvent::New { unit } = event {
-            if !scopes_of(sink).concerns(&self.user, unit) {
+        if let ManagerEvent::New { .. } = signal.event {
+            let Some(query) = scopes_of(sink).read_for(&self.user, signal) else {
                 return true;
-            }
-            let Some(shows) = link.list(std::slice::from_ref(unit)) else {
+            };
+            let Some(read) = link.list(&query.names) else {
                 self.lose(sink, now);
                 return false;
             };
-            settle(sink, |s| s.on_read(&self.user, &shows, now));
+            settle(sink, |s| s.on_read(&self.user, &query, &read, now));
             return true;
         }
-        settle(sink, |s| s.on_manager_event(&self.user, event, now));
+        settle(sink, |s| s.on_manager_event(&self.user, signal, now));
         true
     }
 
@@ -485,17 +510,19 @@ impl UserWatch {
     fn list_and_look(&mut self, link: &mut dyn ManagerLink, sink: &dyn Sink, now: Instant) -> bool {
         self.fresh = false;
         let query = scopes_of(sink).listing(&self.user);
-        let shows = match query {
+        let listed = match query {
             Some(query) => match link.list(&query.names) {
-                Some(shows) => shows,
+                Some(read) => Some((query, read)),
                 None => {
                     self.lose(sink, now);
                     return false;
                 }
             },
-            None => Vec::new(),
+            None => None,
         };
-        settle(sink, |s| s.on_listing(&self.user, &shows, now));
+        settle(sink, |s| {
+            s.on_listing(&self.user, listed.as_ref().map(|(q, r)| (q, r)), now)
+        });
         for end in self.follower.look_at_all(link) {
             deliver(sink, end, now);
         }
@@ -595,6 +622,14 @@ pub fn usec_to_secs(usec: u64) -> i64 {
     i64::try_from(usec / 1_000_000).unwrap_or(0)
 }
 
+/// The signal `message` is (`parse_signal`), with its serial, or `None` for any other message.
+pub fn signal_of(message: &Message) -> Option<Signal> {
+    Some(Signal {
+        serial: message.primary_header().serial_num().get(),
+        event: parse_signal(message)?,
+    })
+}
+
 /// The event a signal from the manager means for the units we follow, or `None` for any other
 /// message.
 pub fn parse_signal(message: &Message) -> Option<ManagerEvent> {
@@ -676,8 +711,13 @@ mod tests {
         }
     }
 
-    fn changed(unit: &str, state: Option<&str>, status: Option<i32>, code: Option<i32>) -> Wake {
-        Wake::Event(ManagerEvent::Changed {
+    fn changed(
+        unit: &str,
+        state: Option<&str>,
+        status: Option<i32>,
+        code: Option<i32>,
+    ) -> ManagerEvent {
+        ManagerEvent::Changed {
             unit: unit.to_owned(),
             change: UnitChange {
                 active_state: state.map(str::to_owned),
@@ -685,7 +725,7 @@ mod tests {
                 exec_main_code: code,
                 ..UnitChange::default()
             },
-        })
+        }
     }
 
     fn alive(unit: &str) -> Probe {
@@ -703,8 +743,12 @@ mod tests {
     struct FakeLink {
         epoch: Instant,
         /// What `wait` returns while connected, in order; `Quiet` when empty (the whole time
-        /// passes). Without the connection the whole time passes.
+        /// passes). Without the connection the whole time passes. Signals go in with `signal`.
         wakes: VecDeque<Wake>,
+        /// The serial of the manager's last message: every signal queued (`signal`) was sent
+        /// before the reply of a read made after it, as when it waits in the connection's queue
+        /// while the watch reads (RUY-1317).
+        serial: Serial,
         /// Does `reconnect` work?
         can_connect: bool,
         connected: bool,
@@ -729,6 +773,7 @@ mod tests {
             FakeLink {
                 epoch: Instant::now(),
                 wakes: VecDeque::new(),
+                serial: 0,
                 can_connect: false,
                 connected: false,
                 probes: HashMap::new(),
@@ -749,6 +794,18 @@ mod tests {
         Query {
             user: USER.to_owned(),
             names: names.to_vec(),
+            apps: Vec::new(),
+        }
+    }
+
+    impl FakeLink {
+        /// The manager sends `event`: it waits for the watch, behind what was sent before it.
+        fn signal(&mut self, event: ManagerEvent) {
+            self.serial += 1;
+            self.wakes.push_back(Wake::Event(Signal {
+                serial: self.serial,
+                event,
+            }));
         }
     }
 
@@ -783,14 +840,19 @@ mod tests {
             self.connected
         }
 
-        fn list(&mut self, names: &[String]) -> Option<Vec<ShowUnit>> {
+        fn list(&mut self, names: &[String]) -> Option<Read> {
             assert!(self.connected, "a bus listing needs the connection");
             self.lists += 1;
             if self.stuck {
                 self.connected = false;
                 return None;
             }
-            self.mgr.show(&query(names))
+            let shows = self.mgr.show(&query(names))?;
+            self.serial += 1;
+            Some(Read {
+                serial: self.serial,
+                shows,
+            })
         }
 
         fn cpu(&mut self, units: &[String]) -> Option<Vec<(String, u64)>> {
@@ -911,14 +973,11 @@ mod tests {
             "the first round connects"
         );
         // A non-zero status of a normal exit: the app crashed.
-        link.wakes
-            .push_back(changed(A, Some("deactivating"), Some(3), Some(1)));
-        link.wakes
-            .push_back(changed(A, Some("inactive"), None, None));
+        link.signal(changed(A, Some("deactivating"), Some(3), Some(1)));
+        link.signal(changed(A, Some("inactive"), None, None));
         // A clean exit, then the manager forgets the unit.
-        link.wakes.push_back(changed(B, None, Some(0), Some(1)));
-        link.wakes
-            .push_back(Wake::Event(ManagerEvent::Removed { unit: B.to_owned() }));
+        link.signal(changed(B, None, Some(0), Some(1)));
+        link.signal(ManagerEvent::Removed { unit: B.to_owned() });
         let mut ended = Vec::new();
         for _ in 0..4 {
             ended.extend(step(&mut f, &mut link, &sink));
@@ -934,8 +993,8 @@ mod tests {
         let mut f = adopted(&[A]);
         let sink = Recorder::default();
         step(&mut f, &mut link, &sink);
-        link.wakes.push_back(changed(A, None, Some(9), Some(2)));
-        link.wakes.push_back(changed(A, Some("failed"), None, None));
+        link.signal(changed(A, None, Some(9), Some(2)));
+        link.signal(changed(A, Some("failed"), None, None));
         step(&mut f, &mut link, &sink);
         assert_eq!(step(&mut f, &mut link, &sink), [exited(A, 9, true)]);
     }
@@ -983,8 +1042,7 @@ mod tests {
         link.can_connect = true;
         assert!(step(&mut f, &mut link, &sink).is_empty());
         let spawned = link.spawns;
-        link.wakes
-            .push_back(changed(B, Some("inactive"), Some(7), Some(1)));
+        link.signal(changed(B, Some("inactive"), Some(7), Some(1)));
         assert_eq!(step(&mut f, &mut link, &sink), [exited(B, 7, false)]);
         assert_eq!(link.spawns, spawned);
     }
@@ -1091,10 +1149,8 @@ mod tests {
         let mut f = adopted(&[A]);
         let sink = Recorder::default();
         step(&mut f, &mut link, &sink);
-        link.wakes
-            .push_back(changed(B, Some("inactive"), Some(1), Some(1)));
-        link.wakes
-            .push_back(Wake::Event(ManagerEvent::Removed { unit: B.to_owned() }));
+        link.signal(changed(B, Some("inactive"), Some(1), Some(1)));
+        link.signal(ManagerEvent::Removed { unit: B.to_owned() });
         assert!(step(&mut f, &mut link, &sink).is_empty());
         assert!(step(&mut f, &mut link, &sink).is_empty());
         assert!(f.adopted_left());
@@ -1299,10 +1355,10 @@ mod tests {
     /// `PropertiesChanged`.
     fn up(link: &mut FakeLink, show: ShowUnit) {
         link.mgr.set(show.clone());
-        link.wakes.push_back(Wake::Event(ManagerEvent::New {
+        link.signal(ManagerEvent::New {
             unit: show.id.clone(),
-        }));
-        link.wakes.push_back(Wake::Event(ManagerEvent::Changed {
+        });
+        link.signal(ManagerEvent::Changed {
             unit: show.id.clone(),
             change: UnitChange {
                 active_state: Some(show.active_state.clone()),
@@ -1310,15 +1366,15 @@ mod tests {
                 freezer_state: Some(show.freezer_state.clone()),
                 ..UnitChange::default()
             },
-        }));
+        });
     }
 
     /// The manager drops `name`: its `UnitRemoved`.
     fn removed(link: &mut FakeLink, name: &str) {
         link.mgr.gone(name);
-        link.wakes.push_back(Wake::Event(ManagerEvent::Removed {
+        link.signal(ManagerEvent::Removed {
             unit: name.to_owned(),
-        }));
+        });
     }
 
     /// Rounds until the signals queued so far are taken.
@@ -1356,14 +1412,14 @@ mod tests {
         assert_eq!(sink.runs().scope_of(UNIT), None, "no scope yet");
         // The unit starts, then `flatpak run` makes its scope a second later.
         link.mgr.set(unit_show(1000, None));
-        link.wakes.push_back(Wake::Event(ManagerEvent::Changed {
+        link.signal(ManagerEvent::Changed {
             unit: UNIT.to_owned(),
             change: UnitChange {
                 active_state: Some("active".to_owned()),
                 entered: Some(1000),
                 ..UnitChange::default()
             },
-        }));
+        });
         up(&mut link, scope_show(SCOPE, 1001, None));
         assert!(drain(&mut w, &mut link, &sink).is_empty());
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
@@ -1474,10 +1530,10 @@ mod tests {
         // More signals in the same second (the sandbox starting): no second probe yet.
         let asked = link.now();
         for _ in 0..3 {
-            link.wakes.push_back(Wake::Event(ManagerEvent::Changed {
+            link.signal(ManagerEvent::Changed {
                 unit: GAME.to_owned(),
                 change: UnitChange::default(),
-            }));
+            });
         }
         drain(&mut w, &mut link, &sink);
         assert!(
@@ -1624,8 +1680,7 @@ mod tests {
         let mut w = adopted(&[A]);
         step(&mut w, &mut link, &sink);
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
-        link.wakes
-            .push_back(changed(A, Some("inactive"), Some(0), Some(1)));
+        link.signal(changed(A, Some("inactive"), Some(0), Some(1)));
         assert_eq!(drain(&mut w, &mut link, &sink), [exited(A, 0, false)]);
         assert!(deliver(&sink, run_exited(0), link.now()).held);
         removed(&mut link, SCOPE);
@@ -1653,13 +1708,13 @@ mod tests {
         assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(0)]);
         // The relaunch: its unit's first signal, before any scope of its own exists.
         sink.runs().begin(UNIT, USER, APP, link.now());
-        link.wakes.push_back(Wake::Event(ManagerEvent::Changed {
+        link.signal(ManagerEvent::Changed {
             unit: UNIT.to_owned(),
             change: UnitChange {
                 active_state: Some("activating".to_owned()),
                 ..UnitChange::default()
             },
-        }));
+        });
         drain(&mut w, &mut link, &sink);
         assert_eq!(
             sink.runs().scope_of(UNIT),
@@ -1674,19 +1729,140 @@ mod tests {
         // The scope's UnitNew, and a change that names its state only: what the read over the
         // bus said of it (when it became active) is what places it after the unit.
         link.mgr.set(scope_show(SCOPE, 1001, None));
-        link.wakes.push_back(Wake::Event(ManagerEvent::New {
+        link.signal(ManagerEvent::New {
             unit: SCOPE.to_owned(),
-        }));
-        link.wakes.push_back(Wake::Event(ManagerEvent::Changed {
+        });
+        link.signal(ManagerEvent::Changed {
             unit: SCOPE.to_owned(),
             change: UnitChange {
                 active_state: Some("active".to_owned()),
                 ..UnitChange::default()
             },
-        }));
+        });
         drain(&mut w, &mut link, &sink);
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
         assert_eq!((link.lists, link.spawns), (2, 0));
+    }
+
+    #[test]
+    fn signals_sent_before_a_read_never_overwrite_it() {
+        // RUY-1317 (VM 0.0.110): a new scope's UnitNew, PropertiesChanged inactive and active
+        // came 4 ms apart; the read at the UnitNew answered active, the queued inactive was
+        // applied after it, and the run counted its scope gone at once.
+        let (mut w, mut link, sink) = launched(vec![unit_show(1000, None)]);
+        link.mgr.set(scope_show(SCOPE, 1001, None));
+        link.signal(ManagerEvent::New {
+            unit: SCOPE.to_owned(),
+        });
+        link.signal(changed(SCOPE, Some("inactive"), None, None));
+        link.signal(changed(SCOPE, Some("active"), None, None));
+        assert!(drain(&mut w, &mut link, &sink).is_empty());
+        assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
+        // The Stop: the unit ends first, its end is held while the scope is stopped.
+        assert!(deliver(&sink, run_exited(15), link.now()).held);
+        link.signal(changed(SCOPE, Some("deactivating"), None, None));
+        link.signal(changed(UNIT, Some("inactive"), Some(15), Some(2)));
+        removed(&mut link, UNIT);
+        assert!(drain(&mut w, &mut link, &sink).is_empty(), "still held");
+        assert!(sink.runs().unit_ended(UNIT));
+        // Only the scope's UnitRemoved hands the end on.
+        removed(&mut link, SCOPE);
+        assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(15)]);
+        assert_eq!(link.spawns, 0);
+    }
+
+    #[test]
+    fn signals_sent_after_a_read_still_change_the_picture() {
+        // The read of the new scope came between its inactive and its active: it found it not
+        // started yet, and the active sent after the read attaches it.
+        let (mut w, mut link, sink) = launched(vec![unit_show(1000, None)]);
+        let mut starting = scope_show(SCOPE, 0, None);
+        starting.active_state = "inactive".to_owned();
+        link.mgr.set(starting);
+        link.signal(ManagerEvent::New {
+            unit: SCOPE.to_owned(),
+        });
+        link.signal(changed(SCOPE, Some("inactive"), None, None));
+        step(&mut w, &mut link, &sink);
+        assert_eq!(link.lists, 2, "the UnitNew was read");
+        drain(&mut w, &mut link, &sink);
+        assert_eq!(sink.runs().scope_of(UNIT), None, "not started yet");
+        link.mgr.set(scope_show(SCOPE, 1001, None));
+        link.signal(ManagerEvent::Changed {
+            unit: SCOPE.to_owned(),
+            change: UnitChange {
+                active_state: Some("active".to_owned()),
+                entered: Some(1001),
+                ..UnitChange::default()
+            },
+        });
+        drain(&mut w, &mut link, &sink);
+        assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
+        // A failed seen after the scope was alive is its end: the held end goes on at once.
+        assert!(deliver(&sink, run_exited(15), link.now()).held);
+        link.signal(changed(SCOPE, Some("failed"), None, None));
+        assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(15)]);
+        assert_eq!((link.lists, link.spawns), (2, 0));
+    }
+
+    #[test]
+    fn the_listing_supersedes_the_signals_of_a_scope_gone_before_it() {
+        // A scope of the app came and went between Subscribe and the listing's reply: its
+        // signals, taken after the listing, are older than it; the run waits for its own scope,
+        // and the stale UnitNew is not read again.
+        let mut link = connected_link();
+        link.mgr.set(unit_show(1000, None));
+        let sink = Recorder::default();
+        let mut w = UserWatch::new(USER);
+        sink.runs().begin(UNIT, USER, APP, link.now());
+        let early = "app-flatpak-net.supertuxkart.SuperTuxKart-17.scope";
+        link.signal(ManagerEvent::New {
+            unit: early.to_owned(),
+        });
+        link.signal(ManagerEvent::Changed {
+            unit: early.to_owned(),
+            change: UnitChange {
+                active_state: Some("active".to_owned()),
+                entered: Some(1001),
+                ..UnitChange::default()
+            },
+        });
+        link.signal(ManagerEvent::Removed {
+            unit: early.to_owned(),
+        });
+        // The first round connects and lists: the scope is gone by then.
+        step(&mut w, &mut link, &sink);
+        assert!(drain(&mut w, &mut link, &sink).is_empty());
+        assert_eq!(sink.runs().scope_of(UNIT), None);
+        assert_eq!(link.lists, 1, "the stale UnitNew was not read");
+        // The run's own scope is attached, and its end held as before.
+        up(&mut link, scope_show(SCOPE, 1001, None));
+        drain(&mut w, &mut link, &sink);
+        assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert!(deliver(&sink, run_exited(0), link.now()).held);
+    }
+
+    #[test]
+    fn without_the_link_a_deactivating_scope_holds_the_end_until_it_is_gone() {
+        let (mut w, mut link, sink) =
+            launched(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
+        link.can_connect = false;
+        link.wakes.push_back(Wake::Lost);
+        step(&mut w, &mut link, &sink);
+        // The Stop: the unit ends and is gone, the scope is being stopped.
+        assert!(deliver(&sink, run_exited(15), link.now()).held);
+        link.mgr.gone(UNIT);
+        let mut stopping = scope_show(SCOPE, 1001, None);
+        stopping.active_state = "deactivating".to_owned();
+        link.mgr.set(stopping);
+        let looks = link.spawns;
+        for _ in 0..5 {
+            assert!(step(&mut w, &mut link, &sink).is_empty(), "still held");
+        }
+        assert!(link.spawns > looks, "looked at meanwhile");
+        assert!(sink.runs().unit_ended(UNIT));
+        let sent = gone_without_a_signal(&mut w, &mut link, &sink);
+        assert_eq!(sent, [run_exited(15)]);
     }
 
     #[test]
@@ -1756,10 +1932,23 @@ mod tests {
             "nothing more ready: the stream is open"
         );
         assert_eq!(pending.len(), 200);
-        let first = |e: Option<&ManagerEvent>| match e {
+        let first = |s: Option<&Signal>| match s.map(|s| &s.event) {
             Some(ManagerEvent::Changed { unit, .. }) => unit.clone(),
             other => panic!("{other:?}"),
         };
+        // Each keeps the serial its message was sent with (RUY-1317).
+        let serial_of = |m: &zbus::Result<Message>| match m {
+            Ok(m) => m.primary_header().serial_num().get(),
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(
+            pending.front().map(|s| s.serial),
+            Some(serial_of(&queued[0]))
+        );
+        assert_eq!(
+            pending.back().map(|s| s.serial),
+            Some(serial_of(&queued[398]))
+        );
         assert_eq!(
             first(pending.front()),
             "app-flatpak-org.ruyaos.Racer-0.scope"

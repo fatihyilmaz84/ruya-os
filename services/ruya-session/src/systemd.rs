@@ -64,8 +64,8 @@ use zbus::{Connection, MatchRule, MessageStream};
 use crate::apps::{AppTable, Children, Display, Freeze, APPS_DIR};
 use crate::bounded::{run_bounded, run_bounded_status, run_capped};
 use crate::follow::{
-    bounded, bridge_args, deliver, drain, existence, parse_signal, unit_path, usec_to_secs,
-    Backoff, ManagerEvent, ManagerLink, Probe, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
+    bounded, bridge_args, deliver, drain, existence, signal_of, unit_path, usec_to_secs, Backoff,
+    ManagerLink, Probe, Read, Signal, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
 };
 use crate::scope::{ChildScopes, ProbeRequest, RunScopes, Sweep};
 use crate::spawner::{
@@ -1102,7 +1102,7 @@ struct UserLink {
     conn: Option<Connection>,
     stream: Option<MessageStream>,
     /// Signals taken from the stream before a call (`drain`), handed out by `wait` first.
-    pending: VecDeque<ManagerEvent>,
+    pending: VecDeque<Signal>,
     /// Was the failure to connect logged? Once per outage is enough.
     warned: bool,
     /// The pokes of the other threads (`Gate::poke`): they end a wait early.
@@ -1193,8 +1193,9 @@ impl UserLink {
     }
 
     /// `ListUnitsByPatterns` and, per unit, its Unit properties (`GetAll`: timestamp, freezer
-    /// state) and its CPU: two calls per unit.
-    fn list_bus(&mut self, names: &[String]) -> Result<Vec<ShowUnit>, zbus::Error> {
+    /// state) and its CPU: two calls per unit. The read stands where the listing's reply does
+    /// (`follow::Serial`): the states are its.
+    fn list_bus(&mut self, names: &[String]) -> Result<Read, zbus::Error> {
         let states: Vec<String> = Vec::new();
         let reply = self.call(
             MANAGER_PATH,
@@ -1202,6 +1203,7 @@ impl UserLink {
             "ListUnitsByPatterns",
             &(states, names),
         )?;
+        let serial = reply.primary_header().serial_num().get();
         let listed: Vec<ListedUnit> = reply.body().deserialize()?;
         let mut shows = Vec::new();
         for (id, _, load_state, active_state, _, _, path, ..) in listed {
@@ -1226,7 +1228,7 @@ impl UserLink {
                 ..ShowUnit::default()
             });
         }
-        Ok(shows)
+        Ok(Read { serial, shows })
     }
 
     /// The bus failed under a call: the connection is dropped, the watch falls back.
@@ -1262,7 +1264,7 @@ impl UserLink {
         let conn = bounded(SYSTEMCTL_LIMIT, builder.build()).map_err(|e| e.to_string())?;
         // One rule for every signal of the manager, in the order it sent them: the exit status
         // of a unit comes in a PropertiesChanged before its UnitRemoved (`UnitWatch`), which
-        // streams per member could reorder. What `parse_signal` does not read is dropped at the
+        // streams per member could reorder. What `signal_of` does not read is dropped at the
         // next `drain` or `wait`.
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
@@ -1388,8 +1390,8 @@ impl ManagerLink for UserLink {
             match got {
                 Woke::Time => return Wake::Quiet,
                 Woke::Message(Some(Ok(message))) => {
-                    if let Some(event) = parse_signal(&message) {
-                        return Wake::Event(event);
+                    if let Some(signal) = signal_of(&message) {
+                        return Wake::Event(signal);
                     }
                 }
                 Woke::Message(_) => {
@@ -1430,9 +1432,9 @@ impl ManagerLink for UserLink {
         }
     }
 
-    fn list(&mut self, names: &[String]) -> Option<Vec<ShowUnit>> {
+    fn list(&mut self, names: &[String]) -> Option<Read> {
         match self.list_bus(names) {
-            Ok(shows) => Some(shows),
+            Ok(read) => Some(read),
             Err(err) => {
                 self.broke("a listing", &err);
                 None
