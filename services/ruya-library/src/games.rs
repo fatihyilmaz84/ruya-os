@@ -36,7 +36,8 @@ pub fn keys(item: &Item) -> Vec<Key> {
     let own = match ruya_ids::parse_item(&item.id) {
         Some(ItemId::Steam(appid)) => Some(Key::SteamAppId(appid.to_owned())),
         Some(ItemId::Flatpak(id)) => Some(Key::FlatpakId(id.to_owned())),
-        None => None,
+        // A ROM's key is the content hash its source declares, not its entry id.
+        Some(ItemId::Rom(_)) | None => None,
     };
     own.into_iter()
         .chain(item.declared.iter().cloned())

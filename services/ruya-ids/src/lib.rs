@@ -1,6 +1,6 @@
 //! The ids the RuyaOS services share (RUY-1008; the Library1 item id, RUY-1051). One rule, one
-//! place: a service never copies the profile-id or the item-id grammar. Flatpak app ids stay in
-//! `ruya-flatpak`.
+//! place: a service never copies the profile-id, item-id, system-id or entry-id grammar. Flatpak
+//! app ids stay in `ruya-flatpak`.
 
 /// The longest profile id, in bytes.
 pub const MAX_PROFILE_ID: usize = 32;
@@ -37,6 +37,16 @@ pub const STEAM_ITEM: &str = "steam:";
 /// The most digits a Steam app id has (a 32-bit number).
 pub const MAX_STEAM_APPID: usize = 10;
 
+/// The prefix of a ROM entry's Library1 item id ("rom:0123...", ADR-048 A8).
+pub const ROM_ITEM: &str = "rom:";
+/// The most bytes a ROM system id has (ADR-048 A8).
+pub const MAX_SYSTEM_ID: usize = 32;
+/// The system ids that are key words, never a system (ADR-048 A10 point 7: the keys `roms.all`
+/// and `roms.manage`).
+const RESERVED_SYSTEM_IDS: [&str; 2] = ["all", "manage"];
+/// The random bytes of a ROM entry id.
+pub const ENTRY_ID_BYTES: usize = 16;
+
 /// What a Library1 item id names (ADR-041): the source and the id inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemId<'a> {
@@ -44,6 +54,8 @@ pub enum ItemId<'a> {
     Flatpak(&'a str),
     /// A Steam game: its app id, ASCII digits only.
     Steam(&'a str),
+    /// A ROM entry (ADR-048 A8): its entry id, a `valid_entry_id`.
+    Rom(&'a str),
 }
 
 /// A Steam app id as it appears in an item id: 1 to `MAX_STEAM_APPID` ASCII digits.
@@ -51,11 +63,15 @@ pub fn valid_steam_appid(appid: &str) -> bool {
     !appid.is_empty() && appid.len() <= MAX_STEAM_APPID && appid.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Reads a Library1 item id: `flatpak:<id>` with a non-empty id, or `steam:<digits>`. `None` for
-/// any other prefix and for a Steam id that is not digits.
+/// Reads a Library1 item id: `flatpak:<id>` with a non-empty id, `steam:<digits>` or
+/// `rom:<entry-id>`. `None` for any other prefix, for a Steam id that is not digits and for a ROM
+/// id that is not a `valid_entry_id`.
 pub fn parse_item(item: &str) -> Option<ItemId<'_>> {
     if let Some(id) = item.strip_prefix(FLATPAK_ITEM) {
         return (!id.is_empty()).then_some(ItemId::Flatpak(id));
+    }
+    if let Some(id) = item.strip_prefix(ROM_ITEM) {
+        return valid_entry_id(id).then_some(ItemId::Rom(id));
     }
     item.strip_prefix(STEAM_ITEM)
         .filter(|appid| valid_steam_appid(appid))
@@ -70,6 +86,40 @@ pub fn flatpak_item(app_id: &str) -> String {
 /// The item id of a Steam game ("70" -> "steam:70"); `appid` is a `valid_steam_appid` already.
 pub fn steam_item(appid: &str) -> String {
     format!("{STEAM_ITEM}{appid}")
+}
+
+/// The item id of a ROM entry ("0123..." -> "rom:0123..."); `entry` is a `valid_entry_id` already.
+pub fn rom_item(entry: &str) -> String {
+    format!("{ROM_ITEM}{entry}")
+}
+
+/// A ROM system id (ADR-048 A8 and A10 point 7): `[a-z0-9_]{1,32}`, so it is safe as a folder
+/// name and inside a key (`roms.<system>`); `all` and `manage` are refused, they are key words.
+pub fn valid_system_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_SYSTEM_ID
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !RESERVED_SYSTEM_IDS.contains(&id)
+}
+
+/// A ROM entry id (ADR-048 A8): what `entry_id_from` makes, `2 * ENTRY_ID_BYTES` lowercase hex
+/// digits, so it is safe as a folder name and inside an item id.
+pub fn valid_entry_id(id: &str) -> bool {
+    id.len() == 2 * ENTRY_ID_BYTES && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The entry id of a ROM entry from `ENTRY_ID_BYTES` random bytes: opaque, never derived from a
+/// path, a title or the content, and stable because the service stores it (a move keeps it). The
+/// caller draws the bytes from the system's random source (`/dev/urandom`); this crate has no
+/// dependencies and no I/O, so every service and the host tests can link it.
+pub fn entry_id_from(random: [u8; ENTRY_ID_BYTES]) -> String {
+    use std::fmt::Write;
+    random.iter().fold(String::new(), |mut id, byte| {
+        let _ = write!(id, "{byte:02x}");
+        id
+    })
 }
 
 #[cfg(test)]
@@ -134,6 +184,87 @@ mod tests {
             "org.example.Racer",
             "play:x",
             ":70",
+        ] {
+            assert_eq!(parse_item(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn system_ids() {
+        for ok in [
+            "snes",
+            "ps_2",
+            "a",
+            "n64",
+            "_",
+            "0",
+            &"x".repeat(32),
+            "allx",
+            "manager",
+        ] {
+            assert!(valid_system_id(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            &"x".repeat(33),
+            "SNES",
+            "Snes",
+            "ps-2",
+            "a b",
+            "a/b",
+            "a.b",
+            "p\u{e9}",
+            "p\0",
+            "all",
+            "manage",
+        ] {
+            assert!(!valid_system_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn entry_ids_are_opaque_hex_and_distinct() {
+        let id = entry_id_from([0xab; ENTRY_ID_BYTES]);
+        assert_eq!(id, "ab".repeat(16));
+        assert!(valid_entry_id(&id));
+        assert!(valid_entry_id(&entry_id_from([0; ENTRY_ID_BYTES])));
+        // N different draws are N different ids, each valid.
+        let mut seen = std::collections::HashSet::new();
+        for n in 0..1000u32 {
+            let mut bytes = [0u8; ENTRY_ID_BYTES];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            bytes[15] = 0x5a;
+            let id = entry_id_from(bytes);
+            assert!(valid_entry_id(&id), "{id}");
+            assert!(seen.insert(id), "{n}");
+        }
+        for bad in [
+            "",
+            "ab",
+            &"a".repeat(31),
+            &"a".repeat(33),
+            &"A".repeat(32),
+            &"g".repeat(32),
+            &"-".repeat(32),
+            "../../etc/passwd/../../../ab",
+        ] {
+            assert!(!valid_entry_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rom_items_round_trip() {
+        let entry = entry_id_from([7; ENTRY_ID_BYTES]);
+        let item = rom_item(&entry);
+        assert_eq!(item, format!("rom:{entry}"));
+        assert_eq!(parse_item(&item), Some(ItemId::Rom(&entry)));
+        for bad in [
+            "rom:",
+            "rom:abc",
+            "rom:ABCDEF0123456789ABCDEF0123456789",
+            "rom:../x",
+            "Rom:07070707070707070707070707070707",
+            "rom:0707070707070707070707070707070700",
         ] {
             assert_eq!(parse_item(bad), None, "{bad:?}");
         }
