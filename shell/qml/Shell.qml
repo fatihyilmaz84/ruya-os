@@ -2407,7 +2407,9 @@ FocusScope {
         uninstallRuns = runs
         if (status !== "ok") {
             Sfx.error()
-            Notifications.show(qsTr("Could not uninstall %1. Try again.").arg(Notifications.named(run.title)), "error")
+            // A .play game that runs (Play's running-app guard, RUY-1265) says what to do first.
+            Notifications.show(qsTr("Could not uninstall %1. Try again.").arg(Notifications.named(run.title)), "error", "", "",
+                               status === "app-running" ? PlayCopy.jobStatusText(status, "", "remove") : "")
             return
         }
         Notifications.show(qsTr("%1 was uninstalled.").arg(Notifications.named(run.title)), "success")

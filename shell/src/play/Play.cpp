@@ -258,6 +258,12 @@ void Play::mockSetPrevious(const QString &appId, uint build)
         mock->setPrevious(appId, build);
 }
 
+void Play::mockSetRunning(const QString &appId, bool running)
+{
+    if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))
+        mock->setRunning(appId, running);
+}
+
 void Play::mockCorruptInstalled(const QString &appId)
 {
     if (auto *mock = qobject_cast<MockPlayBackend *>(m_backend.get()))

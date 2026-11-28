@@ -2284,6 +2284,24 @@ gen() { bash "$here/vm-play-check.sh" generation "$@"; }
 [ "$(gen "$gj" com.example.none)" = none ] && pass "play: an id without an entry is none" || fail "play: an id without an entry reads '$(gen "$gj" com.example.none)'"
 gen "$gj" com.example.new 0 >/dev/null
 [ "$(gen "$gj" com.example.new)" = 0 ] && [ "$(gen "$gj" com.example.old)" = 0 ] && grep -q '"build": 3' "$gj" && pass "play: setting a generation keeps the other entries" || fail "play: setting a generation: $(cat "$gj")"
+# RUY-1265: the newest finished job of a kind in state/jobs, which the running mode reads after each guarded job.
+jl="$tmp/jobs"
+printf '%s\n' '{"format":1,"counter":4}' \
+    '{"job":"job-1","kind":"install","state":"finished","status":"ok","error":""}' \
+    '{"job":"job-2","kind":"remove","state":"finished","status":"app-running","error":"app.running"}' \
+    '{"job":"job-3","kind":"install","state":"finished","status":"app-running","error":"app.running"}' \
+    '{"job":"job-4","kind":"install","state":"running","status":"","error":""}' > "$jl"
+lj() { bash "$here/vm-play-check.sh" lastjob "$@" | tr -d '\r'; }
+[ "$(lj "$jl" install)" = "app-running app.running" ] && pass "play: lastjob reads the newest finished job of the kind, not a running one" || fail "play: lastjob install reads '$(lj "$jl" install)'"
+[ "$(lj "$jl" remove)" = "app-running app.running" ] && pass "play: lastjob reads each kind apart" || fail "play: lastjob remove reads '$(lj "$jl" remove)'"
+printf '%s\n' '{"format":1,"counter":1}' '{"job":"job-1","kind":"rollback","state":"finished","status":"ok","error":""}' > "$jl"
+[ "$(lj "$jl" rollback)" = "ok -" ] && pass "play: lastjob writes - for an empty error" || fail "play: lastjob rollback reads '$(lj "$jl" rollback)'"
+[ "$(lj "$jl" verify)" = none ] && pass "play: lastjob of a kind without a job is none" || fail "play: lastjob verify reads '$(lj "$jl" verify)'"
+# The words the running mode waits for are the service's own.
+grep -q 'JobStatus::AppRunning => "app-running"' "$here/../services/ruya-play/src/core/status.rs" \
+    && grep -q 'pub const APP_RUNNING: &str = "app.running";' "$here/../services/ruya-play/src/core/codes.rs" \
+    && grep -q '"app-running app.running"' "$here/vm-play-check.sh" \
+    && pass "play: the running mode waits for the service's own status and code" || fail "play: vm-play-check.sh and ruya-play disagree on app-running / app.running"
 # The log lines the recommit check waits for are the service's own.
 main_rs="$here/../services/ruya-play/src/main.rs"
 grep -q 'eprintln!("ruya-play: recommitted play.{id}")' "$main_rs" && grep -q 'grep -qx "ruya-play: recommitted play.$id"' "$here/vm-play-check.sh" && pass "play: the recommit check waits for the service's own log line" || fail "play: vm-play-check.sh and main.rs disagree on the recommit log line"
@@ -2429,7 +2447,7 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "${#out}" -le "$rust_max" ] && pass "vm-play-check.sh runid: an id that fits the limit passes" || fail "vm-play-check.sh runid: '$out' (rc $rc)"
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
-[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245)" || fail "vm-play-check.sh: mode ids '$ids'"
+[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
 ! grep -Eq 'appid="\$appid\.|run_id\(\) \{ echo' "$here/vm-play-check.sh" && pass "vm-play-check.sh: no id is made by appending a dotted part (RUY-887)" || fail "vm-play-check.sh: an id with an appended dotted part"
 # RUY-887: every mode's id keeps a last part with '-' valid (verify, perms, the library check, check).
 for part in verify perms library; do
@@ -2513,7 +2531,7 @@ expect_contains "library play: a missing vm-play-check.sh FAIL names its path" "
 ! grep -q 'm\["id"\] = ' "$here/vm-library-check.sh" && grep -q '"\$playcheck" withid' "$here/vm-library-check.sh" && pass "vm-library-check.sh has no copy of the id rewrite, it calls vm-play-check.sh withid (RUY-878)" || fail "vm-library-check.sh: its own id rewrite"
 grep -q 'play_pkg_id "\$play_id"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play installs under the id playid prints" || fail "vm-library-check.sh play does not use play_pkg_id"
 n="$(grep -c 'with_id "\$zip"' "$here/vm-play-check.sh")"; m="$(grep 'with_id "\$zip"' "$here/vm-play-check.sh" | grep -c 'bad "with_id.*exit 1')"
-[ "$n" = 5 ] && [ "$m" = 5 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
+[ "$n" = 6 ] && [ "$m" = 6 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
 grep -q 'play_clean$' "$here/vm-library-check.sh" && grep -q 'rm -f "$play_state/incoming/vm-library-check.play.zip"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play removes the sample and the incoming file" || fail "vm-library-check.sh play: no clean-up"
 
 echo "== vm-play-check.sh: launch and launch-windows (RUY-902) =="

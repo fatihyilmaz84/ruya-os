@@ -310,12 +310,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+83"/>
+        <location line="+85"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-85"/>
         <source>Community</source>
         <translation>Community</translation>
     </message>
@@ -490,7 +490,7 @@ This can&apos;t be undone.</translation>
         <translation>This game is managed by the Play service, not the Store.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Something went wrong. You can try again.</source>
         <translation>Something went wrong. You can try again.</translation>
     </message>
@@ -632,7 +632,7 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-949"/>
+        <location line="-951"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -643,13 +643,13 @@ This can&apos;t be undone.</translation>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+687"/>
+        <location line="+689"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-587"/>
-        <location line="+587"/>
+        <location line="-589"/>
+        <location line="+589"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -670,7 +670,7 @@ This can&apos;t be undone.</translation>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-715"/>
+        <location line="-717"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -708,7 +708,7 @@ This can&apos;t be undone.</translation>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="+404"/>
+        <location line="+406"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -4613,7 +4613,22 @@ This can&apos;t be undone.</translation>
         <translation>%1 · %2 %</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
+        <source>Close the game to roll it back.</source>
+        <translation>Close the game to roll it back.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close the game to uninstall it.</source>
+        <translation>Close the game to uninstall it.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close the game to update it.</source>
+        <translation>Close the game to update it.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>This package is damaged or incomplete. Copy it to the USB drive again.</source>
         <translation>This package is damaged or incomplete. Copy it to the USB drive again.</translation>
     </message>
@@ -6401,12 +6416,12 @@ This can&apos;t be undone.</translation>
         <translation>Could not change %1. Try again.</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+67"/>
         <source>Could not uninstall %1. Try again.</source>
         <translation>Could not uninstall %1. Try again.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>%1 was uninstalled.</source>
         <translation>%1 was uninstalled.</translation>
     </message>
@@ -6438,7 +6453,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2102"/>
+        <location line="-2104"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6475,7 +6490,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+764"/>
+        <location line="+766"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>

@@ -54,6 +54,32 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> UnixSeconds;
 }
 
+/// One instance `Session1.ListRunning` lists: the part of its record the running-app guard reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningApp {
+    /// The opaque instance name (for the log line only).
+    pub instance: String,
+    /// Its Flatpak application id (a Steam child's: Steam's).
+    pub app_id: String,
+}
+
+/// The app instances that run now, in any profile and any state (`starting`, `running`,
+/// `stopping`, frozen or not): `org.ruyaos.Session1.ListRunning` on the console (05 §11, RUY-1265).
+/// `Err` when the answer cannot be had or read (Session1 is away, a malformed record): the guard
+/// then fails closed, it never reads that as "nothing runs".
+pub trait RunningApps: Send + Sync {
+    /// Every instance listed now.
+    fn list(&self) -> Result<Vec<RunningApp>, String>;
+}
+
+/// The instance of `apps` that runs the app `play.<id>`, if any: its `app_id` compared without
+/// letter case, the rule job ids follow (`play.x` never matches `play.x2`). A Steam child carries
+/// Steam's app id, so it matches only Steam.
+pub fn running_instance<'a>(apps: &'a [RunningApp], id: &str) -> Option<&'a RunningApp> {
+    let app = crate::service::commit::app_id(id);
+    apps.iter().find(|a| a.app_id.eq_ignore_ascii_case(&app))
+}
+
 /// The store blocklist (05 §9.2): the image's copy and a verified download, if any.
 pub trait Blocklists: Send + Sync {
     /// The image's file, `None` when it is missing or unreadable (installs are then refused).
@@ -263,6 +289,8 @@ pub struct Deps {
     pub trust: Box<dyn TrustStore + Send>,
     /// The builds installed per id.
     pub installed: Box<dyn InstalledBuilds + Send>,
+    /// The apps that run now (the guard of Install, Remove and Rollback).
+    pub running: Box<dyn RunningApps>,
     /// Step observers.
     pub hooks: Box<dyn Hooks>,
 }
@@ -388,8 +416,56 @@ impl<T: Clock + ?Sized> Clock for std::sync::Arc<T> {
     }
 }
 
+impl<T: RunningApps + ?Sized> RunningApps for std::sync::Arc<T> {
+    fn list(&self) -> Result<Vec<RunningApp>, String> {
+        (**self).list()
+    }
+}
+
 impl<T: Hooks + ?Sized> Hooks for std::sync::Arc<T> {
     fn step(&self, job: &str, step: &Step<'_>) {
         (**self).step(job, step)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(instance: &str, app_id: &str) -> RunningApp {
+        RunningApp {
+            instance: instance.to_string(),
+            app_id: app_id.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_running_instance_is_the_play_app_of_the_id_without_letter_case() {
+        let apps = [
+            app("steam", "com.valvesoftware.Steam"),
+            app("child", "com.valvesoftware.Steam"),
+            app("x2", "play.com.example.x2"),
+            app("other", "org.example.Other"),
+            app("mini", "Play.COM.Example.Mini"),
+        ];
+        assert_eq!(
+            running_instance(&apps, "com.example.mini").map(|a| a.instance.as_str()),
+            Some("mini")
+        );
+        assert_eq!(
+            running_instance(&apps, "COM.EXAMPLE.MINI").map(|a| a.instance.as_str()),
+            Some("mini")
+        );
+        // play.x never matches play.x2, nor a prefix of it.
+        assert!(running_instance(&apps, "com.example.x").is_none());
+        assert_eq!(
+            running_instance(&apps, "com.example.x2").map(|a| a.instance.as_str()),
+            Some("x2")
+        );
+        // A Steam child carries Steam's app id: it matches no play app, whatever its item.
+        assert!(running_instance(&apps, "com.valvesoftware.Steam").is_none());
+        // The bare id without the play. prefix is another app.
+        assert!(running_instance(&apps, "org.example.Other").is_none());
+        assert!(running_instance(&[], "com.example.mini").is_none());
     }
 }
