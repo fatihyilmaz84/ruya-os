@@ -373,6 +373,7 @@ pub fn job_record(job: &JobInfo) -> Dict {
         ("state", Value::from(job.state.as_str())),
         ("status", Value::from(job.status.map_or("", |s| s.as_str()))),
         ("reason", Value::from(job.reason.as_str())),
+        ("detail", Value::from(job.detail.clone())),
         ("phase", Value::from(job.phase.as_str())),
         ("percent", Value::from(job.percent)),
         ("bytes_done", Value::from(job.bytes_done)),

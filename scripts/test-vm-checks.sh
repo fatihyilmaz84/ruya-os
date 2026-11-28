@@ -991,6 +991,32 @@ out="$(printf '%s' "$answer" | listed_job job-3 | tr -d '\r')"
 [ "$out" = "finished failed interrupted" ] && pass "vm-store-check.sh: listed_job reads a job of ListJobs by key name" || fail "vm-store-check.sh: listed_job gave '$out'"
 out="$(printf '%s' "$answer" | listed_job job-9; printf 'garbage' | listed_job job-3)"
 [ -z "$out" ] && pass "vm-store-check.sh: listed_job prints nothing for a job not listed or an answer that is not JSON" || fail "vm-store-check.sh: listed_job gave '$out' for nothing"
+# RUY-1316: a FAIL line names the job's detail (listed_job with a key), and the cleanups show flatpak's errors.
+answer='{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"job-2"},"status":{"type":"s","data":"failed"},"detail":{"type":"s","data":"Ref app/org.x.Y/x86_64/master not installed"}}]]}'
+out="$(printf '%s' "$answer" | listed_job job-2 detail | tr -d '\r')"
+[ "$out" = "Ref app/org.x.Y/x86_64/master not installed" ] && pass "vm-store-check.sh: listed_job reads the detail a key names" || fail "vm-store-check.sh: listed_job detail gave '$out'"
+eval "$(sed -n '/^uninstall_present() {$/,/^}$/p; /^remote_delete_present() {$/,/^}$/p' "$here/vm-store-check.sh")"
+flatpak() { # a stand-in: org.x.In is installed, remote r1 is there; uninstall fails with an error on stderr when asked to
+    case "$1 $2" in
+        "info --system") [ "$3" = org.x.In ] ;;
+        "remotes --system") echo r1 ;;
+        "uninstall --system") echo "$*" >> "$tmp/fp-calls"; [ -z "${fp_fail:-}" ] || { echo "error: it broke" >&2; return 1; } ;;
+        "remote-delete --system") echo "remote-delete $4" >> "$tmp/fp-calls" ;;
+    esac
+}
+rm -f "$tmp/fp-calls"
+uninstall_present org.x.Gone org.x.In && remote_delete_present r0 && remote_delete_present r1 \
+    && [ "$(cat "$tmp/fp-calls")" = "$(printf 'uninstall --system -y --noninteractive org.x.In\nremote-delete r1')" ] \
+    && pass "vm-store-check.sh: the cleanup removes only what is there" || fail "vm-store-check.sh: the cleanup ran '$(cat "$tmp/fp-calls" 2>/dev/null)'"
+out="$(fp_fail=1 uninstall_present org.x.In 2>&1)" && fail "vm-store-check.sh: a failed cleanup uninstall passed" \
+    || { case "$out" in *"error: it broke"*"failed"*) pass "vm-store-check.sh: a failed cleanup uninstall shows flatpak's error";; *) fail "vm-store-check.sh: a failed cleanup said '$out'";; esac; }
+unset -f flatpak
+for want in 'bad "uninstall did not finish ok: $(job_said "$job")"' '[ "$branch" = stable ]' \
+    'flatpak install --system -y --noninteractive "$play_remote" "$papp" >/dev/null \'; do
+    grep -qF "$want" "$here/vm-store-check.sh" && pass "vm-store-check.sh RUY-1316: $want" || fail "vm-store-check.sh RUY-1316 lacks: $want"
+done
+grep -E '^(perms|playmanaged|dl)_clean\(\) \{' -A4 "$here/vm-store-check.sh" | grep -q '2>&1' \
+    && fail "vm-store-check.sh: a cleanup still sends flatpak's errors to /dev/null" || pass "vm-store-check.sh: the cleanups keep flatpak's errors"
 # The downloads mode: each step it claims, and a FAIL path for each.
 for want in 'case "$(dl_call PauseJob s "$job")"' 'case "$(dl_call ResumeJob s "$job")"' 'case "$(dl_call CancelJob s "$job2")"' \
     'kill -KILL "$pid"' '[ "$listed" = "finished failed interrupted" ]' '[ "$sent_again" -lt "$total3" ]' \

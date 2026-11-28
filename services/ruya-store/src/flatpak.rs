@@ -272,13 +272,15 @@ impl Cancel {
     }
 }
 
-/// Why a transaction failed, as far as the user can act on it.
+/// Why a transaction failed, as far as the user can act on it. Every failure carries Flatpak's own
+/// words (libflatpak's error message, the command's last line): the job's `detail` (RUY-1316, a
+/// remove ended `failed` with nothing to say why).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlatpakError {
-    Network,
-    Signature,
-    MissingRuntime,
-    DiskFull,
+    Network(String),
+    Signature(String),
+    MissingRuntime(String),
+    DiskFull(String),
     /// The transaction stopped because `Cancel::cancel` was called (a pause or a cancel).
     Cancelled,
     Other(String),
@@ -288,12 +290,72 @@ impl FlatpakError {
     pub fn job_status(&self) -> JobStatus {
         match self {
             FlatpakError::Cancelled => JobStatus::Cancelled,
-            FlatpakError::Network => JobStatus::Network,
-            FlatpakError::Signature => JobStatus::Signature,
-            FlatpakError::MissingRuntime => JobStatus::MissingRuntime,
-            FlatpakError::DiskFull => JobStatus::DiskFull,
+            FlatpakError::Network(_) => JobStatus::Network,
+            FlatpakError::Signature(_) => JobStatus::Signature,
+            FlatpakError::MissingRuntime(_) => JobStatus::MissingRuntime,
+            FlatpakError::DiskFull(_) => JobStatus::DiskFull,
             FlatpakError::Other(_) => JobStatus::Failed,
         }
+    }
+
+    /// What Flatpak said, never empty for a failure; "" for a cancel (no failure).
+    pub fn detail(&self) -> &str {
+        match self {
+            FlatpakError::Cancelled => "",
+            FlatpakError::Network(text)
+            | FlatpakError::Signature(text)
+            | FlatpakError::MissingRuntime(text)
+            | FlatpakError::DiskFull(text)
+            | FlatpakError::Other(text) => {
+                if text.trim().is_empty() {
+                    SILENT
+                } else {
+                    text
+                }
+            }
+        }
+    }
+}
+
+/// The detail of a failure Flatpak gave no words for.
+const SILENT: &str = "flatpak failed without saying why";
+
+/// AddRemote's refusal of a remote Flatpak accepted without a signing key.
+pub const NO_KEY: &str = "the remote has no signing key";
+
+/// An app's ref as libflatpak lists the installed ones (`list_installed_refs_by_kind`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledRef {
+    pub id: String,
+    pub arch: String,
+    pub branch: String,
+}
+
+/// The full ref ("app/<id>/<arch>/<branch>") an update, rollback or remove of `id` acts on: the one
+/// installed app of that id, whatever its branch (a lookup by id alone means branch `master` in
+/// libflatpak, so it missed every `stable` app: RUY-1316). The machine's `arch` is preferred; an
+/// id installed on several branches is refused (Flatpak would have to ask which one), as is one
+/// that is not installed, both in words that name the refs.
+pub fn installed_ref_of(
+    refs: &[InstalledRef],
+    id: &str,
+    arch: &str,
+) -> Result<String, FlatpakError> {
+    let of_id: Vec<&InstalledRef> = refs.iter().filter(|r| r.id == id).collect();
+    let native: Vec<&InstalledRef> = of_id.iter().copied().filter(|r| r.arch == arch).collect();
+    let candidates = if native.is_empty() { of_id } else { native };
+    let full = |r: &InstalledRef| format!("app/{}/{}/{}", r.id, r.arch, r.branch);
+    match candidates.as_slice() {
+        [] => Err(FlatpakError::Other(format!("app {id} is not installed"))),
+        [one] => Ok(full(one)),
+        several => Err(FlatpakError::Other(format!(
+            "app {id} is installed more than once: {}",
+            several
+                .iter()
+                .map(|r| full(r))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
     }
 }
 
@@ -346,10 +408,19 @@ pub trait Flatpak: Send + Sync {
 pub fn classify_error(stderr: &str) -> FlatpakError {
     let text = stderr.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
+    // The last line that says something (a terminal's output can end in blank lines); never an
+    // empty detail, which the journal shows as `failed: ` (RUY-679: `Remote "x" not found`).
+    let line = stderr
+        .lines()
+        .map(|l| l.trim_matches(|c: char| c.is_control() || c.is_whitespace()))
+        .rev()
+        .find(|l| !l.is_empty())
+        .unwrap_or(SILENT)
+        .to_owned();
     if has(&["no space left", "not enough disk space", "disk full"]) {
-        FlatpakError::DiskFull
+        FlatpakError::DiskFull(line)
     } else if has(&["gpg", "signature", "untrusted"]) {
-        FlatpakError::Signature
+        FlatpakError::Signature(line)
     } else if has(&[
         "unable to connect",
         "could not resolve",
@@ -362,7 +433,7 @@ pub fn classify_error(stderr: &str) -> FlatpakError {
         "unable to load summary",
         "failed to connect",
     ]) {
-        FlatpakError::Network
+        FlatpakError::Network(line)
     } else if (text.contains("runtime") || text.contains("sdk"))
         && has(&[
             "not found",
@@ -372,17 +443,9 @@ pub fn classify_error(stderr: &str) -> FlatpakError {
             "requires",
         ])
     {
-        FlatpakError::MissingRuntime
+        FlatpakError::MissingRuntime(line)
     } else {
-        // The last line that says something (a terminal's output can end in blank lines); never an
-        // empty reason, which the journal shows as `failed: ` (RUY-679: `Remote "x" not found`).
-        let line = stderr
-            .lines()
-            .map(|l| l.trim_matches(|c: char| c.is_control() || c.is_whitespace()))
-            .rev()
-            .find(|l| !l.is_empty())
-            .unwrap_or("flatpak failed without saying why");
-        FlatpakError::Other(line.to_owned())
+        FlatpakError::Other(line)
     }
 }
 
@@ -623,6 +686,14 @@ impl FakeFlatpak {
         self.state()
             .installed
             .push(fake_installed(remote, id, size));
+        self
+    }
+
+    /// An app installed on `branch` (the fake installs `stable`); again for a second branch of it.
+    pub fn with_installed_branch(self, remote: &str, id: &str, branch: &str) -> Self {
+        let mut app = fake_installed(remote, id, 0);
+        app.branch = branch.to_owned();
+        self.state().installed.push(app);
         self
     }
 
@@ -909,6 +980,9 @@ impl FakeFlatpak {
     }
 }
 
+/// The machine the fake installs for.
+const FAKE_ARCH: &str = "x86_64";
+
 /// An app as the fake installs it: branch `stable`, its first commit `c1`.
 fn fake_installed(remote: &str, id: &str, size: u64) -> InstalledApp {
     InstalledApp {
@@ -1050,15 +1124,27 @@ impl Flatpak for FakeFlatpak {
         let (steps, total, failure, hook) = {
             let mut state = self.state();
             state.ran.push(op.clone());
-            // As libflatpak: an install needs the ref in the remote, an update an installed app.
+            // As libflatpak: an install needs the ref in the remote; an update, a rollback and a
+            // remove find the installed ref as `transaction.rs` does.
             let missing = match op {
-                Operation::Install { id, .. } => !state.available.iter().any(|a| a.id == *id),
-                Operation::Update { id } => !state.installed.iter().any(|a| a.id == *id),
-                _ => false,
+                Operation::Install { id, .. } => (!state.available.iter().any(|a| a.id == *id))
+                    .then(|| FlatpakError::Other(format!("error: {id} not found"))),
+                Operation::Update { id }
+                | Operation::Rollback { id, .. }
+                | Operation::Uninstall { id, .. } => {
+                    let refs: Vec<InstalledRef> = state
+                        .installed
+                        .iter()
+                        .map(|a| InstalledRef {
+                            id: a.id.clone(),
+                            arch: FAKE_ARCH.to_owned(),
+                            branch: a.branch.clone(),
+                        })
+                        .collect();
+                    installed_ref_of(&refs, id, FAKE_ARCH).err()
+                }
             };
-            let failure = state.fail_next.take().or_else(|| {
-                missing.then(|| FlatpakError::Other(format!("error: {} not found", op.app())))
-            });
+            let failure = state.fail_next.take().or(missing);
             let hook = state.cancel_hook.take();
             (state.steps.clone(), state.total, failure, hook)
         };
@@ -1182,7 +1268,7 @@ impl Flatpak for FakeFlatpak {
     fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError> {
         let mut state = self.state();
         if url.contains("unsigned") {
-            return Err(FlatpakError::Signature);
+            return Err(FlatpakError::Signature(format!("{name}: {NO_KEY}")));
         }
         state.added.push((name.to_owned(), url.to_owned()));
         state.remotes.push(RemoteInfo {
@@ -1340,6 +1426,88 @@ mod tests {
             };
             assert!(!line.is_empty(), "{silent:?} gave an empty reason");
         }
+    }
+
+    #[test]
+    fn every_classified_error_keeps_flatpaks_words() {
+        // RUY-1316: a failed job carries the error text whatever its status.
+        for text in [
+            "error: No space left on device",
+            "error: GPG verification enabled, but no signatures found",
+            "error: Unable to connect to example.org",
+            "error: The application requires the runtime org.x.Platform which was not found",
+            "error: Ref app/org.x.Y/x86_64/master not installed",
+        ] {
+            let error = classify_error(&format!("{text}\n"));
+            assert_eq!(error.detail(), text, "{error:?}");
+        }
+        assert!(!FlatpakError::Other(String::new()).detail().is_empty());
+        assert_eq!(
+            FlatpakError::Cancelled.detail(),
+            "",
+            "a cancel is no failure"
+        );
+    }
+
+    fn installed(id: &str, arch: &str, branch: &str) -> InstalledRef {
+        InstalledRef {
+            id: id.to_owned(),
+            arch: arch.to_owned(),
+            branch: branch.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_installed_ref_is_found_by_id_whatever_its_branch() {
+        // RUY-1316: libflatpak's lookup with no branch means `master`; a `stable` app was missed.
+        let refs = [
+            installed("org.x.Stable", "x86_64", "stable"),
+            installed("org.x.Master", "x86_64", "master"),
+            installed("org.x.Stable.Locale", "x86_64", "stable"),
+        ];
+        assert_eq!(
+            installed_ref_of(&refs, "org.x.Stable", "x86_64"),
+            Ok("app/org.x.Stable/x86_64/stable".to_owned())
+        );
+        assert_eq!(
+            installed_ref_of(&refs, "org.x.Master", "x86_64"),
+            Ok("app/org.x.Master/x86_64/master".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_installed_ref_prefers_the_machines_arch_and_refuses_a_guess() {
+        let refs = [
+            installed("org.x.Y", "i386", "stable"),
+            installed("org.x.Y", "x86_64", "stable"),
+            installed("org.x.Old", "i386", "stable"),
+            installed("org.x.Two", "x86_64", "stable"),
+            installed("org.x.Two", "x86_64", "beta"),
+        ];
+        assert_eq!(
+            installed_ref_of(&refs, "org.x.Y", "x86_64"),
+            Ok("app/org.x.Y/x86_64/stable".to_owned())
+        );
+        assert_eq!(
+            installed_ref_of(&refs, "org.x.Old", "x86_64"),
+            Ok("app/org.x.Old/i386/stable".to_owned()),
+            "only another arch: that one"
+        );
+        let Err(two) = installed_ref_of(&refs, "org.x.Two", "x86_64") else {
+            panic!("two branches are no single ref");
+        };
+        assert_eq!(
+            two.detail(),
+            "app org.x.Two is installed more than once: \
+             app/org.x.Two/x86_64/stable, app/org.x.Two/x86_64/beta"
+        );
+        let Err(none) = installed_ref_of(&refs, "org.x.Gone", "x86_64") else {
+            panic!("not installed");
+        };
+        assert_eq!(
+            (none.job_status(), none.detail()),
+            (JobStatus::Failed, "app org.x.Gone is not installed")
+        );
     }
 
     #[test]
