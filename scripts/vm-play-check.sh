@@ -65,8 +65,11 @@
 #          deployed commit, `flatpak info --show-commit`, and the app's entry in installed.json as they were);
 #          Freeze (Session1) then Remove is app-running still; Thaw, Stop, then Remove finishes ok. One INFO
 #          line shows what Flatpak itself lists of the running instance (`flatpak ps`); Flatpak's own uninstall
-#          or update of it is not tried (a check never changes a .play app outside Play1, RUY-1001). Its own id
-#          (<id>_running)
+#          or update of it is not tried (a check never changes a .play app outside Play1, RUY-1001). RUY-1286: with
+#          the game running (thawed again) ruya-play is restarted with the app's recorded generation set to 0: the
+#          start-up re-commit is skipped (the log line "not recommitted: it is running"), Flatpak's commit and the
+#          installed.json entry are unchanged and no "recommitted" line appears; after Stop the next restart commits it.
+#          Its own id (<id>_running)
 #   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
 #          of that kind in the job table ("-" for an empty error, "none" without such a job; running reads it)
 #   launch RUY-902 (ADR-037/038): the native sample installed (developer mode, from incoming/) and started as a
@@ -588,6 +591,17 @@ print(found)
 PY
 }
 
+# wait_play_log <since> <grep -E pattern> <seconds>: ruya-play's journal since <since> (`date '+%Y-%m-%d %H:%M:%S'`)
+# has a line matching the pattern, polled once a second for up to <seconds>; 0 when it has.
+wait_play_log() {
+    local n=0
+    while [ "$n" -lt "$3" ]; do
+        journalctl -u ruya-play.service --since "$1" -o cat | grep -qE "$2" && return 0
+        sleep 1; n=$((n + 1))
+    done
+    return 1
+}
+
 # ADR-038 (RUY-900): an app recorded with an older metadata generation is committed again at the
 # next start, once. The service is stopped while installed.json is edited (it keeps the file in
 # memory), and the second start must plan nothing for the app.
@@ -598,11 +612,7 @@ recommit_check() { # <id>
     generation "$state/state/installed.json" "$id" 0 >/dev/null
     t="$(date '+%Y-%m-%d %H:%M:%S')"
     systemctl start ruya-play.service || { bad "ruya-play.service did not start for the recommit"; return; }
-    n=0
-    while [ "$n" -lt 120 ]; do
-        journalctl -u ruya-play.service --since "$t" -o cat | grep -qx "ruya-play: recommitted play.$id" && break
-        sleep 1; n=$((n + 1))
-    done
+    wait_play_log "$t" "^ruya-play: recommitted play.$id\$" 120
     journalctl -u ruya-play.service --since "$t" -o cat | grep -qx "ruya-play: recommitted play.$id" \
         && ok "play.$id of generation 0 is committed again at start" \
         || bad "play.$id of generation 0 was not committed again: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$id" | tail -3)"
@@ -1491,8 +1501,29 @@ refused_running() {
     [ "$(deployed_commit "$appid") $(installed_entry "$appid")" = "$4" ] && ok "$1 changed nothing (Flatpak's commit, installed.json)" || bad "$1 of the running game changed the app or its record"
 }
 
+# recommit_while_running (RUY-1286): ruya-play restarts while the game runs and its recorded generation is old,
+# so the start-up reconcile plans a re-commit: it is skipped with the log line that says why, and Flatpak's
+# deployed commit and the installed.json entry stay as they were (generation 0 included, so the next start
+# plans it again). Needs the game running and Session1 up (it runs: the guard asked it).
+recommit_while_running() {
+    local before t
+    systemctl stop ruya-play.service
+    generation "$state/state/installed.json" "$appid" 0 >/dev/null
+    before="$(deployed_commit "$appid") $(installed_entry "$appid")"
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl start ruya-play.service || { bad "ruya-play.service did not start while the game runs"; return; }
+    wait_play_log "$t" "^ruya-play: play.$appid not recommitted: it is running" 120 \
+        && ok "the start-up re-commit of the running play.$appid is skipped, with the reason logged" \
+        || bad "no 'not recommitted: it is running' line for play.$appid: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$appid" | tail -3)"
+    journalctl -u ruya-play.service --since "$t" -o cat | grep -q "^ruya-play: recommitted play.$appid\$" \
+        && bad "play.$appid was committed again while it ran"
+    [ "$(deployed_commit "$appid") $(installed_entry "$appid")" = "$before" ] \
+        && ok "the restart replaced nothing of the running game (Flatpak's commit, installed.json)" \
+        || bad "the restart changed the running game's app or its record"
+}
+
 running_checks() {
-    local app="play.$appid" files="/var/lib/flatpak/app/play.$appid/current/active/files" b1 before got st job
+    local app="play.$appid" files="/var/lib/flatpak/app/play.$appid/current/active/files" b1 before got st job t
     b1="$(build_in "$files/play.json")"
     got="$(install_build "$work/running.play.zip" $((b1 + 1)))"
     [ "$got" = ok ] && ok "build $((b1 + 1)) installs over it (build $b1 is kept)" || { bad "the update before the launch: $got"; return; }
@@ -1517,8 +1548,15 @@ running_checks() {
     read -r st got job <<< "$(remove_wait "$app")"
     refused_running "Remove of the frozen game" remove "$st $got" "$before"
     as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Thaw s "$linst" >/dev/null
+    recommit_while_running
     stop_app
     expect_exit "$app" 1 60 '*quit' "Stop ends the game" || return
+    # The next start finds it stopped: the re-commit that was skipped goes through.
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl restart ruya-play.service
+    wait_play_log "$t" "^ruya-play: recommitted play.$appid\$" 120 \
+        && ok "after the game stopped, the next start commits play.$appid again" \
+        || bad "play.$appid was not committed again after the game stopped: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$appid" | tail -3)"
     read -r st got job <<< "$(remove_wait "$app")"
     [ "$st $got" = "ok ok" ] && ok "Remove after the game stopped finishes ok" || { bad "Remove after the game stopped: $st $got"; return; }
 }

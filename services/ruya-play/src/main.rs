@@ -293,8 +293,8 @@ fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
         return;
     }
     std::thread::spawn(move || {
-        for id in ids {
-            match importer.recommit(&id) {
+        let mut log = |id: &str, answer: Result<Recommitted, ruya_play_format::Problem>| {
+            match answer {
                 Ok(Recommitted::Done) => eprintln!("ruya-play: recommitted play.{id}"),
                 Ok(Recommitted::NotNeeded) => eprintln!("ruya-play: play.{id} needed no recommit"),
                 Ok(Recommitted::Widens(added)) => eprintln!(
@@ -303,11 +303,24 @@ fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
                 Ok(Recommitted::MetadataUnreadable) => eprintln!(
                     "ruya-play: play.{id} not recommitted: its deployed metadata cannot be read safely"
                 ),
+                Ok(Recommitted::Running(instance)) => eprintln!(
+                    "ruya-play: play.{id} not recommitted: it is running ({instance}); it stays as it is until the next start"
+                ),
+                Ok(Recommitted::SessionUnavailable(why)) => eprintln!(
+                    "ruya-play: play.{id} not recommitted: whether it runs could not be learnt ({why}); it stays as it is until the next start"
+                ),
                 Err(p) => eprintln!(
                     "ruya-play: play.{id} could not be recommitted ({}: {}); it stays as it was",
                     p.code, p.message
                 ),
             }
+        };
+        let unasked = importer.recommit_each(&ids, &mut log);
+        if !unasked.is_empty() {
+            eprintln!(
+                "ruya-play: Session1 could not be asked: {} more re-commit(s) were not tried and stay as they are until the next start: {unasked:?}",
+                unasked.len()
+            );
         }
     });
 }
