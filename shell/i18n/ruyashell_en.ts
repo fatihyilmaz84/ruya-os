@@ -304,7 +304,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+249"/>
+        <location filename="../qml/AppDetailPage.qml" line="+279"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -502,12 +502,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-7"/>
-        <location line="+375"/>
+        <location line="+404"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-374"/>
+        <location line="-403"/>
         <source>Steam app ID</source>
         <translation>Steam app ID</translation>
     </message>
@@ -577,7 +577,7 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+243"/>
+        <location line="+272"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
@@ -617,7 +617,7 @@ This can&apos;t be undone.</translation>
         <translation>Permissions</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+25"/>
         <source>Uninstall…</source>
         <translation>Uninstall…</translation>
     </message>
@@ -632,7 +632,7 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-949"/>
+        <location line="-991"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -643,13 +643,13 @@ This can&apos;t be undone.</translation>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+687"/>
+        <location line="+716"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-587"/>
-        <location line="+587"/>
+        <location line="-616"/>
+        <location line="+616"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -670,7 +670,7 @@ This can&apos;t be undone.</translation>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-715"/>
+        <location line="-744"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -708,7 +708,7 @@ This can&apos;t be undone.</translation>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="+404"/>
+        <location line="+433"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -4714,6 +4714,68 @@ This can&apos;t be undone.</translation>
         <source>Remove</source>
         <translation>Remove</translation>
     </message>
+    <message>
+        <location line="+7"/>
+        <source>Roll back to %1</source>
+        <translation>Roll back to %1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Rolled back to %1</source>
+        <comment>Toast: the rollback finished</comment>
+        <translation>Rolled back to %1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Not rolled back</source>
+        <comment>Toast: the rollback failed</comment>
+        <translation>Not rolled back</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Only an admin can roll a game back.</source>
+        <translation>Only an admin can roll a game back.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another change to this game is running. Try again when it ends.</source>
+        <translation>Another change to this game is running. Try again when it ends.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There is no earlier version to go back to.</source>
+        <translation>There is no earlier version to go back to.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version is from a different developer, so it can&apos;t be restored.</source>
+        <translation>The earlier version is from a different developer, so it can&apos;t be restored.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version can&apos;t use this version&apos;s saved games, so it wasn&apos;t restored.</source>
+        <translation>The earlier version can&apos;t use this version&apos;s saved games, so it wasn&apos;t restored.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version was removed for safety and can&apos;t be restored.</source>
+        <translation>The earlier version was removed for safety and can&apos;t be restored.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version isn&apos;t signed. An admin can turn on developer mode in Settings.</source>
+        <translation>The earlier version isn&apos;t signed. An admin can turn on developer mode in Settings.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There isn&apos;t enough space. Free some, then try again.</source>
+        <translation>There isn&apos;t enough space. Free some, then try again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The game wasn&apos;t rolled back. Try again.</source>
+        <translation>The game wasn&apos;t rolled back. Try again.</translation>
+    </message>
 </context>
 <context>
     <name>PlayTrust</name>
@@ -6411,7 +6473,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 was uninstalled.</translation>
     </message>
     <message>
-        <location line="+542"/>
+        <location line="+570"/>
         <location line="+14"/>
         <location line="+4"/>
         <source>Select</source>
@@ -6438,7 +6500,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2102"/>
+        <location line="-2130"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6475,7 +6537,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+764"/>
+        <location line="+792"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -7998,18 +8060,18 @@ This can&apos;t be undone.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+44"/>
-        <location line="+254"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
+        <location line="+284"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-254"/>
+        <location line="-284"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+45"/>
         <source>Uninstall and delete data</source>
         <translation>Uninstall and delete data</translation>
     </message>
@@ -8019,19 +8081,32 @@ This can&apos;t be undone.</translation>
         <translation>Uninstall</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="+0"/>
+        <source>Roll back</source>
+        <translation>Roll back</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Roll back %1?</source>
+        <translation>Roll back %1?</translation>
+    </message>
+    <message>
+        <location line="+63"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+48"/>
-        <location line="+25"/>
-        <location line="+5"/>
+        <location line="-63"/>
         <source>Uninstall %1?</source>
         <translation>Uninstall %1?</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+165"/>
+        <source>Goes back to version %1. Saved games and settings stay on this console.</source>
+        <translation>Goes back to version %1. Saved games and settings stay on this console.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Saved data stays on this console.</source>
         <translation>Saved data stays on this console.</translation>
     </message>

@@ -14,15 +14,23 @@ import "controls"
 // removal; it keeps the saved data, so there is no toggle for it). This is the one place that decides which.
 // The owner follows the job.
 //
+// The same card, PIN step and job tracking also serve "Roll back <app>?" (RUY-1246): the app page's Roll back to
+// <version> row for a .play app that keeps its previous build (`Play.rollback`, same admin rule). One way to ask an
+// admin and follow a Play job, so the card has a `mode` and the rest is shared.
+//
 //   open(appId, name, context)   opens it; the focus returns to the item that had it when it closes;
 //                        `context` is the caller's own note, handed back by started()
+//   openRollback(appId, name, version)   opens it for a rollback to `version`; rollbackStarted() and rollbackFinished()
+//                        follow it (the Shell's uninstall bookkeeping never sees it)
 //   started(appId, deleteData, context)   the removal was asked (the dialog has closed)
+//   rollbackStarted(appId, name, version) the rollback was asked (the dialog has closed)
 //   closed()             it closed, for any reason
 //   canUninstall(appId)  true when the service that owns the app can remove it now: Play for a .play app, else the
 //                        Store (it must know the app); both must answer, and neither has a job on the app
 //   jobOf(appId)         the running job of that service on the app ({ percent, phase }), else null
 //   finished(appId, status)   the owning service's job on the app ended (Store: a job of any kind; Play: a removal), or a
 //                        Remove it refused (it never became a job, and ends like a failed one)
+//   rollbackFinished(appId, status)   the same for a Rollback: its job ended, or Play refused it
 //
 // Modal: it accepts every key. Back is Cancel, on the PIN pad too (which cancels everything).
 FocusScope {
@@ -37,6 +45,11 @@ FocusScope {
     // "confirm" | "pin": the PIN pad is up (the card is hidden behind its own scrim).
     property string step: "confirm"
     property bool pendingWipe: false
+    // "uninstall" | "rollback": what the card asks (set by open() and openRollback()).
+    property string mode: "uninstall"
+    readonly property bool rollingBack: mode === "rollback"
+    // The kept build's version text, for a rollback.
+    property string version: ""
     // A .play app: Play removes it and keeps its saved data, so the dialog offers no toggle.
     readonly property bool keepsData: Play.isPlayApp(appId)
 
@@ -44,8 +57,10 @@ FocusScope {
     readonly property var modalHints: [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Cancel") }]
 
     signal started(string appId, bool deleteData, var context)
+    signal rollbackStarted(string appId, string name, string version)
     signal closed()
     signal finished(string appId, string status)
+    signal rollbackFinished(string appId, string status)
 
     // The one rule of which service owns an app (see above); the card row and the app page both ask it.
     function canUninstall(id) {
@@ -68,10 +83,14 @@ FocusScope {
         function onAnswered(op, id, status) {
             if (op === "remove" && status !== "ok")
                 dialog.finished(id, status)
+            else if (op === "rollback" && status !== "ok")
+                dialog.rollbackFinished(id, status)
         }
         function onJobFinished(id, status, kind) {
             if (kind === "remove")
                 dialog.finished(id, status)
+            else if (kind === "rollback")
+                dialog.rollbackFinished(id, status)
         }
     }
 
@@ -80,7 +99,7 @@ FocusScope {
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - (120 + 2 * Theme.spaceXl) * u))
     readonly property real cancelWidth: 300 * u
     readonly property real buttonPad: Theme.spaceL * u
-    readonly property string goLabel: deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
+    readonly property string goLabel: rollingBack ? qsTr("Roll back") : deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
     // The danger pill grows with its label (never narrower than Cancel, as in PowerConfirm); Cancel, `spaceM`
     // and the pill on one row, else stacked.
     readonly property real goWidth: Math.max(cancelWidth, goMetrics.advanceWidth + 2 * buttonPad)
@@ -95,15 +114,30 @@ FocusScope {
     readonly property real fit: Math.min(1, (bandBottom - bandTop) / (card.height + 96 * u))
     readonly property real bandShift: (bandTop + bandBottom) / 2 - height / 2
 
-    function open(id, name, note) {
+    // The question the card asks, with the app's (cut) name in it.
+    function titleText(name) {
+        return rollingBack ? qsTr("Roll back %1?").arg(name) : qsTr("Uninstall %1?").arg(name)
+    }
+
+    function present(id, name, note, what, build) {
         returnTo = Window.activeFocusItem
+        mode = what
+        version = build
         appId = id
         appName = name
-        context = note ?? null
+        context = note
         deleteData.checked = false         // off on every opening
         step = "confirm"
         shown = true
         cancelButton.forceActiveFocus()
+    }
+
+    function open(id, name, note) {
+        present(id, name, note ?? null, "uninstall", "")
+    }
+
+    function openRollback(id, name, build) {
+        present(id, name, null, "rollback", build)
     }
 
     function close() {
@@ -151,6 +185,14 @@ FocusScope {
     function start(wipe) {
         const id = appId
         const play = keepsData
+        if (rollingBack) {
+            const build = version
+            const title = appName
+            close()
+            Play.rollback(id, true)             // the dialog has made sure an admin asked
+            rollbackStarted(id, title, build)
+            return
+        }
         close()
         if (play)
             Play.remove(id, true)               // the dialog has made sure an admin asked
@@ -193,7 +235,7 @@ FocusScope {
     TextMetrics {
         id: frameMetrics
         font: title.font
-        text: qsTr("Uninstall %1?").arg("")
+        text: dialog.titleText("")
     }
     TextMetrics {
         id: nameMetrics
@@ -218,12 +260,12 @@ FocusScope {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
-            text: qsTr("Uninstall %1?").arg(nameMetrics.elidedText)
+            text: dialog.titleText(nameMetrics.elidedText)
             color: Theme.text
             font.pixelSize: Theme.typeTitle * dialog.u
             font.weight: Theme.weightDemiBold
             Accessible.role: Accessible.StaticText
-            Accessible.name: qsTr("Uninstall %1?").arg(dialog.appName)
+            Accessible.name: dialog.titleText(dialog.appName)
         }
 
         // The data line; with the toggle on, the warning takes its place.
@@ -239,7 +281,8 @@ FocusScope {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                text: qsTr("Saved data stays on this console.")
+                text: dialog.rollingBack ? qsTr("Goes back to version %1. Saved games and settings stay on this console.").arg(Notifications.named(dialog.version))
+                                         : qsTr("Saved data stays on this console.")
                 color: Theme.textDim
                 font.pixelSize: Theme.typeBody * dialog.u
             }

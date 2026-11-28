@@ -140,4 +140,37 @@ QtObject {
     function removeLabel() {
         return language === undefined ? "" : qsTr("Remove")
     }
+
+    // ---- Rolling an updated game back to the build Play1 kept (RUY-1245, RUY-1246) ----
+
+    // The row on the game page: `version` is the kept build's own text (from its play.json), cut so the row survives it.
+    function rollbackLabel(version) {
+        return language === undefined ? "" : qsTr("Roll back to %1").arg(Notifications.named(version))
+    }
+
+    function rolledBackToast(version) {
+        return language === undefined ? "" : qsTr("Rolled back to %1", "Toast: the rollback finished").arg(Notifications.named(version))
+    }
+
+    function notRolledBackToast() {
+        return language === undefined ? "" : qsTr("Not rolled back", "Toast: the rollback failed")
+    }
+
+    // The sentence of a Rollback that ended or was refused: a method status (forbidden, busy, no-previous, unknown-app)
+    // or a JobFinished status (api/dbus/org.ruyaos.Play1.xml). The game itself is as it was after any of them.
+    function rollbackStatusText(status) {
+        if (language === undefined)
+            return ""
+        switch (status) {
+        case "forbidden": return qsTr("Only an admin can roll a game back.")
+        case "busy": return qsTr("Another change to this game is running. Try again when it ends.")
+        case "no-previous": return qsTr("There is no earlier version to go back to.")
+        case "different-developer": return qsTr("The earlier version is from a different developer, so it can't be restored.")
+        case "unsupported": return qsTr("The earlier version can't use this version's saved games, so it wasn't restored.")
+        case "revoked": return qsTr("The earlier version was removed for safety and can't be restored.")
+        case "needs-developer-mode": return qsTr("The earlier version isn't signed. An admin can turn on developer mode in Settings.")
+        case "disk-full": return qsTr("There isn't enough space. Free some, then try again.")
+        }
+        return qsTr("The game wasn't rolled back. Try again.")
+    }
 }
