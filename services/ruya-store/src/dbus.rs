@@ -67,6 +67,9 @@ impl Flatpak for DynFlatpak {
     fn show_override(&self, id: &str) -> Result<String, String> {
         (**self).show_override(id)
     }
+    fn overrides(&self) -> Result<BTreeMap<String, String>, String> {
+        (**self).overrides()
+    }
     fn add_override(&self, id: &str, args: &[String]) -> Result<(), String> {
         (**self).add_override(id, args)
     }
@@ -94,9 +97,12 @@ const TICK: Duration = Duration::from_secs(1);
 /// Samples the running job once a second for as long as the service runs (`JobChanged` at most
 /// once a second per running job, the rate's sampling, the ledger's bytes).
 pub fn spawn_ticker(store: Shared, events: Sender<Event>) {
+    // The tick's clock: milliseconds since the ticker started, never going back.
+    let start = Instant::now();
     std::thread::spawn(move || loop {
         std::thread::sleep(TICK);
-        store.tick(Instant::now(), &mut |event| {
+        let now_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        store.tick(now_ms, &mut |event| {
             let _ = events.send_blocking(event);
         });
     });
@@ -293,6 +299,7 @@ pub fn record(app: &App, detail: bool) -> Dict {
         ("installed", Value::from(app.installed)),
         ("update_available", Value::from(app.update_available)),
         ("compatible", Value::from(app.compatible)),
+        ("min_api_level", Value::from(app.min_api_level)),
     ];
     // An unknown rating is left out: the client keeps its own default.
     if !app.age_rating.is_empty() {
@@ -380,9 +387,9 @@ pub fn job_record(job: &JobInfo) -> Dict {
 }
 
 /// One day of GetDownloadStats.
-pub fn day_record(day: &ruya_jobs::DayStats) -> Dict {
+pub fn day_record(day: &ruya_jobs::ledger::Day) -> Dict {
     dict(vec![
-        ("day", Value::from(ruya_days::format_day(day.day))),
+        ("day", Value::from(day.day.clone())),
         ("bytes", Value::from(day.bytes)),
         ("jobs", Value::from(day.jobs)),
         ("failed", Value::from(day.failed)),
@@ -562,6 +569,13 @@ impl StoreIface {
         )
     }
 
+    async fn get_withdrawn_counts(&self) -> (String, BTreeMap<String, u32>) {
+        let (status, counts) = self
+            .off_executor(|store, emit| store.withdrawn_counts(emit))
+            .await;
+        (status.as_str().to_owned(), counts)
+    }
+
     async fn withdraw_permission(
         &self,
         app_id: &str,
@@ -693,6 +707,9 @@ mod tests {
         }
         fn show_override(&self, id: &str) -> Result<String, String> {
             self.0.show_override(id)
+        }
+        fn overrides(&self) -> Result<BTreeMap<String, String>, String> {
+            self.0.overrides()
         }
         fn add_override(&self, id: &str, args: &[String]) -> Result<(), String> {
             self.0.add_override(id, args)

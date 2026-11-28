@@ -33,6 +33,9 @@
 # T-165 (RUY-87): after the Freeze/Thaw steps a Lock must freeze the profile's app (its unit and every
 # scope, FrozenChanged, the journal's "froze" line) with no Freeze from the check; a Thaw while locked
 # is refused; after the sign-in a Thaw (the shell's sweep stands in) runs it again.
+# RUY-1250: `check` (with the app idle) and `steam-pause` (with Steam and its game idle, before the Guide
+# key) judge QUIET_SECS (default 30) of the journal once the service follows the profile's manager over
+# its connection: no PAM session of the profile user and no run-p/run-u unit started (judge_quiet_link).
 # `restart` (T-290) needs a profile (run `check` once on an empty store, or create one) and
 # installs the test apps itself when they are missing.
 # On an empty profile store the check creates the admin "Check Admin" (PIN 1234) and a standard
@@ -196,6 +199,16 @@ wait_fstate() {
         sleep 1; n=$((n + 1))
     done
     bad "$2: FreezerState $got, not $3, after $n s"
+    return 1
+}
+# RUY-711: assert_fstate <user> <unit> <state> <ok text> <context>: reads the FreezerState ONCE, PASS with
+# the ok text or FAIL naming that value ("<unit>: FreezerState <read> <context>"). No wait: use it where
+# the state is already settled, or must stay (a unit that stays frozen); wait_fstate after a Thaw.
+assert_fstate() {
+    local got
+    got="$(fstate "$1" "$2")"
+    [ "$got" = "$3" ] && { ok "$4"; return 0; }
+    bad "$2: FreezerState $got $5"
     return 1
 }
 # --- wait_fstate end
@@ -401,6 +414,26 @@ judge_secs() {
     return 1
 }
 # --- judge_secs end
+# --- judge_stop_order begin (test-vm-checks.sh sources these lines)
+# judge_stop_order <signal log> <instance> (RUY-1235): the Stop of a frozen app sends AppStopping first,
+# then the FrozenChanged(false) of its thaw, and AppExited last (lines of `busctl --json=short monitor`).
+# PASS in that order; a FAIL names the missing signal or the wrong order.
+judge_stop_order() {
+    local at_stop at_thaw at_exit
+    at_stop="$(grep -n -F '"member":"AppStopping"' "$1" | grep -F "\"$2\"" | head -1 | cut -d: -f1)"
+    at_thaw="$(grep -n -F '"member":"FrozenChanged"' "$1" | grep -F "\"$2\",false" | head -1 | cut -d: -f1)"
+    at_exit="$(grep -n -F '"member":"AppExited"' "$1" | grep -F "\"$2\"" | head -1 | cut -d: -f1)"
+    [ -n "$at_stop" ] || { bad "no AppStopping for $2 after its Stop"; return 1; }
+    [ -n "$at_thaw" ] || { bad "no FrozenChanged(false) for $2 after its Stop"; return 1; }
+    [ -n "$at_exit" ] || { bad "no AppExited for $2 after its Stop"; return 1; }
+    if [ "$at_stop" -lt "$at_thaw" ] && [ "$at_thaw" -lt "$at_exit" ]; then
+        ok "the Stop of $2 sent AppStopping, then FrozenChanged(false), then AppExited"
+        return 0
+    fi
+    bad "the Stop of $2 sent its signals out of order (lines: AppStopping $at_stop, FrozenChanged(false) $at_thaw, AppExited $at_exit)"
+    return 1
+}
+# --- judge_stop_order end
 # --- judge_clean_end begin (test-vm-checks.sh sources these lines)
 # judge_clean_end <what> <uid> (RUY-888), the journal on stdin: a FAIL when it shows that systemd had to
 # kill an app of that user's manager ("user@<uid>.service: Killing process ... with signal SIGKILL") or
@@ -439,6 +472,33 @@ judge_limits() {
     ok "$1: memory.max=$mem bytes and pids.max=8192 in the kernel"
 }
 # --- judge_limits end
+# --- judge_quiet_link begin (test-vm-checks.sh sources these lines)
+# judge_quiet_link <what> <user> (RUY-1250), the journal of an idle window on stdin: a game of the profile
+# runs and nothing is asked of it, so ruya-session follows its scopes over the one connection to the
+# user's manager and starts nothing there. Every `systemctl --machine=<user>@.host` (the old 5 s scope
+# poll, 1 s for Steam) opened a PAM session for the user and a transient run-u/run-p unit in PID 1, both
+# in the journal; a process that lives 60 ms is easily missed by `ps`, the journal is not. PASS when the
+# window has neither; a FAIL counts them and shows the first three.
+judge_quiet_link() {
+    local hits n
+    hits="$(grep -a -E "pam_unix\(systemd-user:session\): session opened for user $2([( ]|\$)|Started run-[pu][0-9][0-9a-z-]*[.]service" | head -50)"
+    n="$(printf '%s' "$hits" | grep -c .)"
+    if [ "$n" -eq 0 ]; then ok "$1: no PAM session of $2 and no run-p unit started"; return 0; fi
+    bad "$1: $n PAM sessions of $2 or run-p units started: $(printf '%s\n' "$hits" | head -3 | tr '\n' '|')"
+    return 1
+}
+# --- judge_quiet_link end
+# quiet_window <user> <what> (RUY-1250): waits until the service follows the manager of <user> over its
+# connection (its journal line), then judges ${QUIET_SECS:-30} s of the whole journal in which the
+# check asks nothing of that profile.
+quiet_window() {
+    local n=0 t0 t1
+    until journalctl -u ruya-session -b --no-pager -o cat 2>/dev/null | grep -a -q "following the manager of $1 over one connection" || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    [ "$n" -lt 20 ] || { bad "$2: no 'following the manager of $1 over one connection' line in the journal"; return 1; }
+    sleep 2
+    t0="$(date +%s)"; sleep "${QUIET_SECS:-30}"; t1="$(date +%s)"
+    journalctl -b --no-pager -o cat --since "@$t0" --until "@$t1" 2>/dev/null | judge_quiet_link "$2" "$1"
+}
 # The unit name out of 'ss "ok" "ruya-app-..."'.
 unit_of() { sed -n 's/^ss "ok" "\(.*\)"$/\1/p'; }
 # sign_in <profile>: SwitchTo with no PIN, then the dev PIN 1234 when a PIN is asked; prints the reply.
@@ -599,6 +659,8 @@ steam-pause)
     echo "info: game scopes:$game_scopes; Steam's own:${own_scopes:- none}"
     clog="$(getent passwd "$user" | cut -d: -f6)/.var/app/com.valvesoftware.Steam/.local/share/Steam/logs/connection_log.txt"
     before="$(wc -l < "$clog" 2>/dev/null || echo 0)"
+    # RUY-1250: Steam and its game idle; their scopes are followed over the one connection.
+    quiet_window "$user" "30 s with Steam and its game idle"
     python3 /root/vm-inject-key.py guide
     sleep 3
     for sc in $game_scopes; do [ "$(cg_frozen "$sc")" = 1 ] && ok "the game's scope $sc is frozen" || bad "the game's scope $sc is not frozen"; done
@@ -712,8 +774,8 @@ restart)
     # runs `systemctl show` only while that connection is down, and says so in the journal ("no
     # connection to the manager of ..." / "lost a user manager, looking at its apps every 2 s",
     # follow.rs, systemd.rs). A 0.3 s `pgrep` loop for a short-lived `systemctl` could miss one;
-    # the journal cannot (RUY-23). The Flatpak scope watcher's `show` of the unit and its scope
-    # every 5 s (T-363, scope.rs WATCH_EVERY) is a different poll and logs nothing.
+    # the journal cannot (RUY-23). The app's Flatpak scope is followed over the same connection
+    # (RUY-1250; `systemctl show` every 5 s, scope.rs WATCH_EVERY, only while it is down).
     sleep 6
     pgrep -u "$user" -f systemd-stdio-bridge >/dev/null && ok "the bridge to the manager of $user is running" || bad "no systemd-stdio-bridge of $user: the service has no connection to the manager"
     polled="$(journalctl -u ruya-session -b --no-pager -o cat --since "@$trestart" 2>/dev/null | grep -a -E "no connection to the manager|looking at its apps every 2 s" | tail -3)"
@@ -1128,6 +1190,9 @@ check)
     # T-363: the run follows the app's own Flatpak scope (the service logs the attach and the end).
     n=0; while ! journalctl -u ruya-session -b --no-pager -o cat 2>/dev/null | grep -a -q "$inst: attached app-flatpak-$sleeper_re-[0-9]*[.]scope" && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
     [ "$n" -lt 20 ] && ok "the run attached the app's Flatpak scope (after about $n s)" || bad "no 'attached app-flatpak-$sleeper-N.scope' line for $inst in the journal"
+    # RUY-1250: the app idles and its scope is followed over the one connection to the manager.
+    echo "--- an idle app starts nothing in its manager (RUY-1250)"
+    quiet_window "$user" "30 s with the app idle"
     # T-435: no X server on the console, so Electron/Chromium must be told it is a Wayland session.
     systemctl --user -M "$user@.host" show -p Environment "$inst" </dev/null 2>&1 | cat | tr ' ' '\n' | grep -q "^XDG_SESSION_TYPE=wayland$" \
         && ok "the app got XDG_SESSION_TYPE=wayland (Electron picks Wayland)" || bad "the app has no XDG_SESSION_TYPE=wayland"
@@ -1221,7 +1286,7 @@ check)
     tfrozen="$(date +%s)"
     case "$(freeze_app "$inst")" in 's "ok"') ok "Freeze answered ok";; *) bad "Freeze";; esac
     for u in "$inst" $scopes; do
-        [ "$(fstate "$user" "$u")" = frozen ] && ok "$u is frozen" || bad "$u: FreezerState $(fstate "$user" "$u") after Freeze"
+        assert_fstate "$user" "$u" frozen "$u is frozen" "after Freeze"
     done
     wait_sig "\"member\":\"FrozenChanged\".*$inst.*true" 10 && ok "FrozenChanged(true) arrived" || bad "no FrozenChanged(true)"
     running | grep -q '"frozen":{"type":"b","data":true}' && ok "ListRunning says frozen" || bad "ListRunning does not say frozen: $(running)"
@@ -1272,7 +1337,7 @@ check)
         || bad "ruya-shell's manager is gone with the shell stopped: the restore below has nowhere to run"
     case "$(thaw_app "$inst")" in 's "ok"') ok "Thaw answered ok";; *) bad "Thaw";; esac
     for u in "$inst" $scopes; do
-        [ "$(fstate "$user" "$u")" = running ] && ok "$u runs again" || bad "$u: FreezerState $(fstate "$user" "$u") after Thaw"
+        wait_fstate "$user" "$u" running 5
     done
     wait_sig "\"member\":\"FrozenChanged\".*$inst.*false" 10 && ok "FrozenChanged(false) arrived" || bad "no FrozenChanged(false)"
     if [ "$audio" = 1 ]; then
@@ -1331,7 +1396,7 @@ check)
     # Without swap a wrong reclaim logs 'no swap is active' instead, so both lines count (review).
     slog2 | grep -a -q "$inst: memory reclaim\|$inst: no swap is active" && bad "a reclaim ran for a freeze that was thawed at once: $(slog2 | grep -a "$inst: memory reclaim\|$inst: no swap is active" | head -1)" || ok "no reclaim line for the freeze thawed at once"
     for u in "$inst" $scopes; do
-        [ "$(fstate "$user" "$u")" = running ] && ok "$u runs on after the quick Thaw" || bad "$u: FreezerState $(fstate "$user" "$u") after the quick Thaw"
+        wait_fstate "$user" "$u" running 5
     done
     kill -0 "$(pgrep -u "$user" -f "sleep 3000" | head -1)" 2>/dev/null && ok "the app's process runs on" || bad "the app's process is gone after the quick Freeze and Thaw"
     # T-165 (RUY-87): a profile that leaves has its apps frozen. ruya-session follows Profiles1's
@@ -1345,7 +1410,7 @@ check)
     wait_sig "\"member\":\"FrozenChanged\".*$inst.*true" 15 && ok "the Lock froze the app: FrozenChanged(true), no Freeze from the check" \
         || bad "no FrozenChanged(true) within 15 s of the Lock"
     for u in "$inst" $lscopes; do
-        [ "$(fstate "$user" "$u")" = frozen ] && ok "$u is frozen after the Lock" || bad "$u: FreezerState $(fstate "$user" "$u") after the Lock"
+        assert_fstate "$user" "$u" frozen "$u is frozen after the Lock" "after the Lock"
     done
     [ "$(echo "$lscopes" | grep -c .)" -ge 2 ] && ok "the dashed id's scopes (named with \\x2d) were checked: $(echo $lscopes)" || bad "expected at least two active scopes of $sleeper before the Lock, found: $lscopes"
     running | grep -q '"frozen":{"type":"b","data":true}' && ok "ListRunning says frozen while locked" || bad "ListRunning does not say frozen while locked: $(running)"
@@ -1353,7 +1418,7 @@ check)
         && ok "journal: froze $inst: its profile is not signed in" || bad "no 'froze $inst' line in the journal after the Lock"
     case "$(freeze_app "$inst")" in 's "not-allowed"') ok "Freeze with nobody signed in: not-allowed";; *) bad "Freeze while locked";; esac
     case "$(thaw_app "$inst")" in 's "not-allowed"') ok "Thaw with nobody signed in: not-allowed";; *) bad "Thaw while locked";; esac
-    [ "$(fstate "$user" "$inst")" = frozen ] && ok "and it stays frozen" || bad "$inst: FreezerState $(fstate "$user" "$inst") after the refused Thaw"
+    assert_fstate "$user" "$inst" frozen "and it stays frozen" "after the refused Thaw"
     # The reply status decides, not busctl's exit code: a wrong or missing PIN is a successful call
     # (RUY-441). An empty PIN on a PIN profile answers "pin-required" (0.0.78), a stale one "wrong-pin".
     out="$(sign_in "$pid")"
@@ -1361,19 +1426,21 @@ check)
     # The service thaws nothing at a sign-in: the shell's sweep does (it is stopped here), so a Thaw from
     # the check stands in for it.
     sleep 2
-    [ "$(fstate "$user" "$inst")" = frozen ] && ok "signed in again: still frozen until the shell's Thaw" || bad "$inst: FreezerState $(fstate "$user" "$inst") after the sign-in"
+    assert_fstate "$user" "$inst" frozen "signed in again: still frozen until the shell's Thaw" "after the sign-in"
     case "$(thaw_app "$inst")" in 's "ok"') ok "Thaw after the sign-in: ok";; *) bad "Thaw after the sign-in";; esac
     for u in "$inst" $lscopes; do
-        [ "$(fstate "$user" "$u")" = running ] && ok "$u runs again after the Thaw" || bad "$u: FreezerState $(fstate "$user" "$u") after the Thaw"
+        wait_fstate "$user" "$u" running 5
     done
     # Frozen again for the Stop below: it must thaw first, so the app quits on its SIGTERM ("quit",
     # not "killed" after the grace time).
     case "$(freeze_app "$inst")" in 's "ok"') ok "frozen again before Stop";; *) bad "Freeze before Stop";; esac
 
     echo "--- Stop"
+    sleep 1; : > "$work/signals.log"   # the Freeze and Thaw lines above must not count for the Stop's order
     t0="$(date +%s)"
     case "$(stop_app "$inst")" in 's "ok"') ok "Stop answered ok";; *) bad "Stop";; esac
     wait_sig "\"member\":\"AppExited\".*$sleeper.*\"quit\"" 20 && ok "AppExited with reason quit after $(( $(date +%s) - t0 )) s" || bad "no AppExited quit within 20 s"
+    judge_stop_order "$work/signals.log" "$inst"
     gone "sleep 3000" && ok "Stop ended the app itself, not only the unit (its scope is gone)" || bad "the app's process is still there after Stop"
     journalctl -u ruya-session -b --no-pager -o cat 2>/dev/null | grep -a -q "$inst: scope gone" \
         && ok "the run ended with its scope (journal: scope gone)" || bad "no 'scope gone' line for $inst in the journal"
@@ -1418,7 +1485,7 @@ check)
     wait_sig "\"member\":\"AppStarted\".*$sleeper" 30 && ok "AppStarted arrived" || bad "no AppStarted within 30 s"
     wait_sig "\"member\":\"FrozenChanged\".*$instl.*true" 15 && ok "FrozenChanged(true) for the app launched before the Lock" \
         || bad "no FrozenChanged(true) within 15 s for $instl"
-    [ "$(fstate "$user" "$instl")" = frozen ] && ok "$instl is frozen (FreezerState)" || bad "$instl: FreezerState $(fstate "$user" "$instl") after the early Lock"
+    assert_fstate "$user" "$instl" frozen "$instl is frozen (FreezerState)" "after the early Lock"
     journalctl -u ruya-session -b --no-pager -o cat --since "@$tlock2" 2>/dev/null | grep -a -q "froze $instl: its profile is not signed in" \
         && ok "journal: froze $instl: its profile is not signed in" || bad "no 'froze $instl' line in the journal"
     out="$(sign_in "$pid")"

@@ -104,8 +104,8 @@ fn store1_job_and_day_records_have_the_documented_keys() {
             ("a paused update", record_signatures(&job_record(&paused))),
         ],
     );
-    let day = ruya_jobs::DayStats {
-        day: 20_415,
+    let day = ruya_jobs::ledger::Day {
+        day: "2026-11-23".to_owned(),
         bytes: 1_000,
         jobs: 2,
         failed: 1,

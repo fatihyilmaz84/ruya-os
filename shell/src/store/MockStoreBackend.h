@@ -78,15 +78,26 @@ public:
     void addApps(int count);
     // Installed with no signal (RUY-854): the list shows it from the next refresh().
     void installOutside(const QString &id, const QString &name, const QStringList &permissions);
+    // Tests only: an app of the catalogue that is not installed (RUY-1244: a removed .play app, which the local remote
+    // still offers), until reset(); then CatalogChanged.
+    void offer(const QString &id, const QString &name);
     // Tests only: the console's API level (0 at start and after reset, like RUYA_API_LEVEL). An app is
     // compatible when its minimum level is at or below it. Then InstalledChanged and CatalogChanged (RUY-636).
     void setApiLevel(int level);
+    // Tests only: the API level one app asks for (so an installed app with an update can be incompatible),
+    // until reset(); then InstalledChanged and CatalogChanged (RUY-1181).
+    void setMinApiLevel(const QString &id, int level);
+    // Tests only: an update the Store's record reports for an installed app (RUY-1244: a .play app is never offered
+    // it), until reset(); then InstalledChanged and CatalogChanged.
+    void setUpdateAvailable(const QString &id, bool available);
 
     // The console's override, as the service keeps it (RUY-744): network, home-files, host-files and
     // all-devices can be withdrawn from an installed app that asks for them, all-devices keeping the
     // controllers (gamepad); audio, session-bus and gamepad cannot. Text Editor starts with home-files
     // withdrawn. An uninstall drops the app's withdrawals.
     void getPermissions(const QString &id) override;
+    // The count per installed app that has a withdrawn key, from the same list getPermissions reports.
+    void getWithdrawnCounts() override;
     void withdrawPermission(const QString &id, const QString &key) override;
     void restorePermission(const QString &id, const QString &key) override;
     void resetPermissions(const QString &id) override;
@@ -108,6 +119,10 @@ public:
     void permissionsDelayed(int ms) { m_permissionsDelayMs = ms; }
     int pendingPermissionReplies() const { return m_pendingPermissions; }
     int permissionReads() const { return m_permissionReads; }
+    // Tests only, the same for getWithdrawnCounts.
+    void withdrawnCountsDelayed(int ms) { m_withdrawnCountsDelayMs = ms; }
+    int pendingWithdrawnCountReplies() const { return m_pendingWithdrawnCounts; }
+    int withdrawnCountReads() const { return m_withdrawnCountReads; }
 
 private:
     struct Job
@@ -146,6 +161,8 @@ private:
     void searchAfter(const QString &query, bool gamepadOnly, uint limit, int ms);
     void reject(const QString &id, const QString &status);
     void changePermission(const QString &id, const QString &key, bool withdraw);
+    // The keys of the app's permissions the console's override takes away.
+    QStringList withdrawnKeys(const AppInfo &app) const;
     QList<AppInfo> installedApps() const;
     QList<StoreJob> jobTable() const;
     static QString kindName(Job::Kind kind);
@@ -171,4 +188,7 @@ private:
     int m_permissionsDelayMs = 0;
     int m_pendingPermissions = 0;
     int m_permissionReads = 0; // GetPermissions asked since the last reset
+    int m_withdrawnCountsDelayMs = 0;
+    int m_pendingWithdrawnCounts = 0;
+    int m_withdrawnCountReads = 0; // GetWithdrawnCounts asked since the last reset
 };

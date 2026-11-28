@@ -1,9 +1,19 @@
-//! Profile records persisted as one root-only TOML file (default
-//! `/var/lib/ruyaos/profiles.toml`, mode 0600, written atomically).
+//! Profile records persisted as one private TOML file, written atomically (mode 0600). In the
+//! image it is `/var/lib/ruyaos/profiles/profiles.toml`: the store has its own directory (0700,
+//! owned by the service's own user `ruya-profiles`, ADR-049), which every other root `ruya-*` unit
+//! but the listed exceptions hides with `InaccessiblePaths=` (RUY-1130, `01` section 3 item 11). A
+//! hidden directory holds across the store's tmp + rename; a hidden file would not (the overmount
+//! stays on the old inode). The directory is the unit's `StateDirectory` (and a tmpfiles line);
+//! nothing moves an older image's store (owner, 2026-11-27: there are no installs to migrate).
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+/// The store's own directory under the state directory (RUY-1130).
+pub const STORE_DIR: &str = "profiles";
+/// The store file, in `STORE_DIR`.
+pub const STORE_FILE: &str = "profiles.toml";
 
 use serde::{Deserialize, Serialize};
 
@@ -88,17 +98,16 @@ pub struct Store {
 
 impl Store {
     /// Opens the store; a missing file is an empty store. A corrupt file is an error and is
-    /// never overwritten silently.
+    /// never overwritten silently, and so is a file that cannot be read (`data_of`).
     pub fn open(path: impl Into<PathBuf>) -> io::Result<Store> {
         let path = path.into();
-        let data = match fs::read_to_string(&path) {
-            Ok(text) => {
-                toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Data::default(),
-            Err(e) => return Err(e),
-        };
+        let data = data_of(fs::read(&path))?;
         Ok(Store { path, data })
+    }
+
+    /// The store file.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn profiles(&self) -> &[Profile] {
@@ -181,14 +190,31 @@ impl Store {
     pub fn save(&self) -> io::Result<()> {
         let text = toml::to_string_pretty(&self.data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = tmp_path(&self.path);
-        fs::write(&tmp, text)?;
-        restrict_permissions(&tmp)?;
-        fs::rename(&tmp, &self.path)
+        write_atomic(&self.path, text.as_bytes())
     }
+}
+
+/// The store file of a state directory: `<state_dir>/profiles/profiles.toml`.
+pub fn file_in(state_dir: &Path) -> PathBuf {
+    state_dir.join(STORE_DIR).join(STORE_FILE)
+}
+
+/// The store's data from the read of its file: only a missing file is an empty store. Any other
+/// failure is an error, never an empty store: in the image a store this user cannot read
+/// (`PermissionDenied`: an older image, running as root, wrote it as root) stops the service, so
+/// nobody is handed the first-run setup and its unguarded first admin (01 section 4).
+fn data_of(read: io::Result<Vec<u8>>) -> io::Result<Data> {
+    match read {
+        Ok(bytes) => parse(&bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Data::default()),
+        Err(e) => Err(e),
+    }
+}
+
+fn parse(bytes: &[u8]) -> io::Result<Data> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    toml::from_str(text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 fn tmp_path(path: &Path) -> PathBuf {
@@ -197,14 +223,78 @@ fn tmp_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// The store's one write: a 0600 tmp file next to `path`, flushed to disk, renamed over `path`,
+/// and the directory flushed, so a crash leaves the old or the new content, never a part. A
+/// missing directory is made 0700.
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() && !dir.exists() {
+            create_private_dir_all(dir)?;
+        }
+    }
+    let tmp = tmp_path(path);
+    let mut file = private_file_options().open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    // The tmp file may be left from a crash with another mode: the open did not set it then.
+    restrict_permissions(&tmp, 0o600)?;
+    fs::rename(&tmp, path)?;
+    sync_parent(path)
+}
+
 #[cfg(unix)]
-fn restrict_permissions(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+fn create_private_dir_all(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
 }
 
 #[cfg(not(unix))]
-fn restrict_permissions(_path: &Path) -> io::Result<()> {
+fn create_private_dir_all(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
+#[cfg(unix)]
+fn private_file_options() -> fs::OpenOptions {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(0o600);
+    options
+}
+
+#[cfg(not(unix))]
+fn private_file_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    options
+}
+
+#[cfg(unix)]
+fn restrict_permissions(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_path: &Path, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Flushes the directory entry of `path` (a rename or a remove in it) to disk.
+#[cfg(unix)]
+fn sync_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => fs::File::open(dir)?.sync_all(),
+        _ => fs::File::open(".")?.sync_all(),
+    }
+}
+
+/// Windows cannot open a directory as a file; the host tests do not need the flush.
+#[cfg(not(unix))]
+fn sync_parent(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -288,6 +378,49 @@ mod tests {
         assert_eq!(
             Store::open(&path).unwrap_err().kind(),
             io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn only_a_missing_file_is_an_empty_store() {
+        assert!(data_of(Err(io::ErrorKind::NotFound.into()))
+            .unwrap()
+            .profiles
+            .is_empty());
+        // A store the service user cannot read (an older image wrote it as root) is an error,
+        // never an empty store; so is any other failed read.
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::Other,
+        ] {
+            assert_eq!(data_of(Err(kind.into())).unwrap_err().kind(), kind);
+        }
+    }
+
+    /// A store file with one profile named `name` (with a PIN hash), saved at `path`.
+    #[cfg(unix)]
+    fn saved_store(path: &Path, name: &str) -> Vec<u8> {
+        let mut store = Store::open(path).unwrap();
+        let id = store.insert(profile(name, Role::Admin)).id.clone();
+        store.get_mut(&id).unwrap().pin_hash = Some("$argon2id$x".into());
+        store.save().unwrap();
+        fs::read(path).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_makes_a_missing_directory_0700() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        saved_store(&dir.path().join("sub/profiles.toml"), "Ada");
+        assert_eq!(
+            fs::metadata(dir.path().join("sub"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
         );
     }
 

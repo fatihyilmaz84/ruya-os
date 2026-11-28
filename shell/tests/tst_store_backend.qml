@@ -355,6 +355,73 @@ Item {
             compare(finished.signalArguments[1][1], "unknown-app")
         }
 
+        // RUY-634: the backend, not the button, refuses an app that needs a newer level.
+        function test_install_of_an_incompatible_app_is_refused() {
+            const id = "org.example.Future"
+            compare(Store.app(id).compatible, false)
+            compare(Store.app(id).minApiLevel, 1)
+            Store.install(id)
+            tryCompare(finished, "count", 1)
+            compare(finished.signalArguments[0][1], "incompatible")
+            verify(!isInstalled(id))
+            Store.mockSetApiLevel(1)
+            Store.install(id)
+            tryCompare(finished, "count", 2)
+            compare(finished.signalArguments[1][1], "ok", "the level now fits")
+        }
+
+        // RUY-1181: the same rule for an update; Open Chess is installed and has one.
+        function test_update_of_an_incompatible_app_is_refused() {
+            const id = "org.example.Chess"
+            verify(Store.app(id).updateAvailable)
+            Store.mockSetMinApiLevel(id, 1)
+            tryVerify(() => Store.app(id).compatible === false)
+            Store.update(id)
+            tryCompare(finished, "count", 1)
+            compare(finished.signalArguments[0][1], "incompatible")
+            verify(Store.app(id).updateAvailable, "the update is still there")
+            Store.mockSetApiLevel(1)
+            Store.update(id)
+            tryCompare(finished, "count", 2)
+            compare(finished.signalArguments[1][1], "ok", "the level now fits")
+        }
+
+        // RUY-1244: Play1 owns a .play app, so the Store answers play-managed to every mutation and starts no job.
+        function test_a_play_app_is_refused_play_managed() {
+            const id = "play.com.example.starhopper"
+            Store.mockInstallOutside(id, "starhopper", ["network"])
+            Store.refreshInstalled()
+            tryVerify(() => isInstalled(id))
+            Store.update(id)
+            Store.uninstall(id, false)
+            Store.install(id)
+            tryCompare(finished, "count", 3)
+            for (let i = 0; i < 3; ++i) {
+                compare(finished.signalArguments[i][0], id)
+                compare(finished.signalArguments[i][1], "play-managed")
+            }
+            verify(isInstalled(id), "nothing was removed")
+            compare(Object.keys(Store.jobs).length, 0, "no job was started")
+            // An app that is not a .play app keeps its own answers.
+            Store.uninstall("org.example.Puzzle", false)
+            tryCompare(finished, "count", 4)
+        }
+
+        // The same for a removed .play app that the local remote still offers: Install is Play1's (RUY-1244).
+        function test_install_of_a_removed_play_app_is_refused_play_managed() {
+            const id = "play.com.example.removed"
+            Store.mockOffer(id, "removed")
+            tryVerify(() => Store.app(id).installed === false)
+            Store.install(id)
+            tryCompare(finished, "count", 1)
+            compare(finished.signalArguments[0][1], "play-managed")
+            verify(!isInstalled(id))
+            compare(Object.keys(Store.jobs).length, 0, "no job was started")
+            Store.mockReset()
+            Store.mockCatalogChanged()                   // the reset does not announce the catalogue
+            tryVerify(() => Store.catalogue.length === 13)
+        }
+
         function test_update() {
             verify(Store.app("org.example.Chess").updateAvailable)
             Store.update("org.example.Chess")

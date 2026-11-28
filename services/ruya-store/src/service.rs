@@ -2,10 +2,9 @@
 //! checks in front of every job, and the running of one job with its progress and result. All
 //! side effects go through the `Flatpak` trait; the D-Bus adapter only converts and emits.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::app::{valid_commit, valid_remote_name, App, JobStatus, Status};
 use crate::appstream::{self, Component};
@@ -16,11 +15,14 @@ use crate::jobs::{self, JobInfo, JobKind, JobState, Reason};
 use crate::overrides::{self, Context, Permissions, Refusal};
 use crate::queue::{self as jobqueue, Monotone, MoveRefused, Queue};
 use ruya_flatpak::valid_app_id;
-use ruya_jobs::{eta_s, DayStats, Ledger, Rate};
+use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
+use ruya_jobs::rate::{eta_s, Rate};
 
 /// The download stats are written at most this often while bytes come in (and at every job
-/// that ends or pauses).
-const LEDGER_WRITE: Duration = Duration::from_secs(60);
+/// that ends or pauses), in milliseconds of the ticker's monotonic clock.
+const LEDGER_WRITE_MS: u64 = 60_000;
+/// The download stats' file, beside the job table (the format is `ruya_jobs::ledger`'s).
+const LEDGER_FILE: &str = "downloads.json";
 
 /// What a running job tells the outside world, in the order it must be sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,9 +98,12 @@ struct State {
     run: Option<RunCtl>,
     /// Bytes and finished jobs per day (`GetDownloadStats`).
     ledger: Ledger,
-    /// The ledger has changes not written yet, and when it was written last.
+    /// Why the kept ledger could not be read ("" when it could): it is then neither counted into
+    /// nor written over, and `GetDownloadStats` answers `failed`.
+    ledger_problem: String,
+    /// The ledger has changes not written yet, and when `tick` wrote it last (monotonic ms).
     ledger_dirty: bool,
-    ledger_written: Option<Instant>,
+    ledger_written: Option<u64>,
 }
 
 /// What a pause or a cancel asked of the running transaction.
@@ -133,8 +138,8 @@ enum Ending {
 pub trait Clock: Send + Sync {
     /// Unix seconds now.
     fn unix(&self) -> i64;
-    /// The local day number of now (`ruya_days::day_of`).
-    fn today(&self) -> i32;
+    /// The local zone's offset east of UTC now, in seconds (the ledger's days).
+    fn utc_offset_secs(&self) -> i64;
 }
 
 /// The system's clock and time zone.
@@ -147,8 +152,8 @@ impl Clock for SystemClock {
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
     }
 
-    fn today(&self) -> i32 {
-        ruya_days::day_of(self.unix(), &ruya_days::SystemZone)
+    fn utc_offset_secs(&self) -> i64 {
+        ruya_calendar::system_utc_offset_secs(self.unix())
     }
 }
 
@@ -161,15 +166,17 @@ pub struct Store<F: Flatpak> {
     api_level: u32,
     /// Whether this console's Flatpak has `--device=input` (read once, `flatpak --version`).
     device_input: OnceLock<bool>,
-    /// Held across every read-modify-write of an override (withdraw, restore, reset, the drop
-    /// after an uninstall), from the installed check to the last write: the calls run on separate
-    /// threads, and a restore resets the override before it writes the rest back.
-    overrides_lock: Mutex<()>,
     /// Where the download stats are kept (beside the job table); `None` keeps them in memory.
     stats_file: Option<PathBuf>,
     clock: Box<dyn Clock>,
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
+    /// Written (held exclusively) across every read-modify-write of an override (withdraw,
+    /// restore, reset, the drop after an uninstall), from the installed check to the last write:
+    /// the calls run on separate threads, and a restore resets the override before it writes the
+    /// rest back. Read (shared) by the calls that only read overrides, so they never wait for each
+    /// other and see an override before a change or after it, never between a restore's two steps.
+    overrides_lock: RwLock<()>,
 }
 
 /// An installed app's permissions as the permission calls read them: its metadata, the same with
@@ -197,7 +204,7 @@ impl<F: Flatpak> Store<F> {
             jobs_file: None,
             api_level: crate::level::api_level(),
             device_input: OnceLock::new(),
-            overrides_lock: Mutex::new(()),
+            overrides_lock: RwLock::new(()),
             stats_file: None,
             clock: Box::new(SystemClock),
             boot: String::new(),
@@ -239,8 +246,9 @@ impl<F: Flatpak> Store<F> {
 
     /// Like `new`, with the job table kept in `path`: what a previous run wrote is loaded (its
     /// unfinished jobs are settled by `recover`) and job names continue after its last one.
-    /// The download stats are kept beside it (`download-stats`). A job left paused waits for its
-    /// ResumeJob, as before the restart (`with_boot` says whether its objects survived).
+    /// The download stats are kept beside it (`downloads.json`, `ruya_jobs::ledger`). A job left
+    /// paused waits for its ResumeJob, as before the restart (`with_boot` says whether its objects
+    /// survived).
     pub fn with_jobs_file(flatpak: F, path: PathBuf) -> Self {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let (counter, jobs) = jobs::decode(&text);
@@ -258,8 +266,14 @@ impl<F: Flatpak> Store<F> {
                 });
             }
         }
-        let stats_file = path.with_file_name("download-stats");
-        let ledger = Ledger::decode(&std::fs::read_to_string(&stats_file).unwrap_or_default());
+        let stats_file = path.with_file_name(LEDGER_FILE);
+        let (ledger, ledger_problem) = match ledger::load(&stats_file) {
+            Ok(ledger) => (ledger, String::new()),
+            Err(problem) => {
+                eprintln!("ruya-store: the download stats are left as they are: {problem}");
+                (Ledger::default(), problem)
+            }
+        };
         Store {
             flatpak,
             state: Mutex::new(State {
@@ -267,12 +281,13 @@ impl<F: Flatpak> Store<F> {
                 jobs,
                 stale,
                 ledger,
+                ledger_problem,
                 ..State::default()
             }),
             jobs_file: Some(path),
             api_level: crate::level::api_level(),
             device_input: OnceLock::new(),
-            overrides_lock: Mutex::new(()),
+            overrides_lock: RwLock::new(()),
             stats_file: Some(stats_file),
             clock: Box::new(SystemClock),
             boot: String::new(),
@@ -284,10 +299,19 @@ impl<F: Flatpak> Store<F> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The override lock (`overrides_lock`). Taken before `state`, never while holding it.
-    fn overrides_held(&self) -> MutexGuard<'_, ()> {
+    /// The override lock (`overrides_lock`) for a change. Taken before `state`, never while
+    /// holding it.
+    fn overrides_held(&self) -> RwLockWriteGuard<'_, ()> {
         self.overrides_lock
-            .lock()
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The override lock (`overrides_lock`) for a read: shared with every other read, waiting only
+    /// for a change under way. Taken before `state`, never while holding it.
+    fn overrides_read(&self) -> RwLockReadGuard<'_, ()> {
+        self.overrides_lock
+            .read()
             .unwrap_or_else(|e| e.into_inner())
     }
 
@@ -346,10 +370,8 @@ impl<F: Flatpak> Store<F> {
         }
         for app in &mut catalogue {
             if let Some(i) = installed.iter().find(|i| i.id == app.id) {
-                app.installed = true;
-                app.installed_size = app.installed_size.max(i.installed_size);
                 app.update_available = updates.contains(&app.id);
-                set_installed_version(app, &i.version);
+                mark_installed(app, i);
             }
         }
         catalogue.sort_by_key(|a| a.name.to_lowercase());
@@ -493,15 +515,12 @@ impl<F: Flatpak> Store<F> {
         }
         for app in &mut state.catalogue {
             match installed.iter().find(|i| i.id == app.id) {
-                Some(i) => {
-                    app.installed = true;
-                    app.installed_size = app.installed_size.max(i.installed_size);
-                    set_installed_version(app, &i.version);
-                }
+                Some(i) => mark_installed(app, i),
                 None => {
                     app.installed = false;
                     app.update_available = false;
                     app.installed_version.clear();
+                    app.origin.clear();
                 }
             }
         }
@@ -547,6 +566,11 @@ impl<F: Flatpak> Store<F> {
         let Some(app) = state.catalogue.iter().find(|a| a.id == id).cloned() else {
             return (Status::UnknownApp, String::new());
         };
+        // The one place every mutation passes: Play1 owns a `.play` app (RUY-1244), so the Store
+        // runs nothing on it, whatever the method.
+        if app.is_play_managed() {
+            return (Status::PlayManaged, String::new());
+        }
         if let Some(refused) = check(&app) {
             return (refused, String::new());
         }
@@ -569,7 +593,13 @@ impl<F: Flatpak> Store<F> {
         self.queue(
             id,
             emit,
-            |app| app.installed.then_some(Status::AlreadyInstalled),
+            |app| {
+                if app.installed {
+                    Some(Status::AlreadyInstalled)
+                } else {
+                    (!app.compatible).then_some(Status::Incompatible)
+                }
+            },
             |app| Operation::Install {
                 id: app.id.clone(),
                 remote: app.remote.clone(),
@@ -605,7 +635,7 @@ impl<F: Flatpak> Store<F> {
                 } else if !app.update_available {
                     Some(Status::NoUpdate)
                 } else {
-                    None
+                    (!app.compatible).then_some(Status::Incompatible)
                 }
             },
             |app| Operation::Update { id: app.id.clone() },
@@ -724,27 +754,77 @@ impl<F: Flatpak> Store<F> {
             eprintln!("ruya-store: the override of {id} cannot be read: {err}");
             Status::Failed
         })?;
-        let app = Context::parse(&metadata);
+        Ok(self.sandbox_of(&metadata, over))
+    }
+
+    /// An app's sandbox from its metadata and its override text: the one rule of what is withdrawn
+    /// (`overrides::permissions`), for `GetPermissions` and `GetWithdrawnCounts` alike.
+    fn sandbox_of(&self, metadata: &str, over: String) -> Sandbox {
+        let app = Context::parse(metadata);
         let parsed = Context::parse(&over);
-        Ok(Sandbox {
+        Sandbox {
             permissions: overrides::permissions(&app, &parsed, self.device_input()),
             now: app.merged(&parsed),
             app,
             over_text: over,
-        })
+        }
     }
 
     /// `GetPermissions`: open to every caller (a Standard profile sees them read-only). The
-    /// override is read under the lock, so a restore is never seen half done.
+    /// override is read under the shared lock: reads do not wait for each other, only for a change
+    /// under way. A restore is two writes (the reset, then what stays withdrawn), so a read
+    /// between them would see every key given back.
     pub fn get_permissions(&self, id: &str, emit: &mut dyn FnMut(Event)) -> (Status, Permissions) {
         let result = self.installed_app(id, emit).and_then(|()| {
-            let _held = self.overrides_held();
+            let _reading = self.overrides_read();
             self.sandbox(id)
         });
         match result {
             Ok(sandbox) => (Status::Ok, sandbox.permissions),
             Err(status) => (status, Permissions::default()),
         }
+    }
+
+    /// `GetWithdrawnCounts`: for every installed app with at least one withdrawn key, how many
+    /// (the length of its `withdrawn` in `get_permissions`, from the same rule). One read of
+    /// Flatpak's installed set and one pass over the overrides; only an app that has an override
+    /// is read further (its metadata), the others cannot have a key withdrawn. An app whose
+    /// metadata cannot be read is left out, logged.
+    pub fn withdrawn_counts(&self, emit: &mut dyn FnMut(Event)) -> (Status, BTreeMap<String, u32>) {
+        self.sync_and_announce(emit);
+        let installed: Vec<String> = self
+            .state()
+            .catalogue
+            .iter()
+            .filter(|a| a.installed)
+            .map(|a| a.id.clone())
+            .collect();
+        let _reading = self.overrides_read();
+        let overrides = match self.flatpak.overrides() {
+            Ok(overrides) => overrides,
+            Err(err) => {
+                eprintln!("ruya-store: the overrides cannot be read: {err}");
+                return (Status::Failed, BTreeMap::new());
+            }
+        };
+        let mut counts = BTreeMap::new();
+        for id in installed {
+            let Some(over) = overrides.get(&id).filter(|o| !o.trim().is_empty()) else {
+                continue;
+            };
+            let Some(metadata) = self.flatpak.installed_metadata(&id) else {
+                eprintln!("ruya-store: the metadata of {id} cannot be read");
+                continue;
+            };
+            let withdrawn = self
+                .sandbox_of(&metadata, over.clone())
+                .permissions
+                .withdrawn;
+            if !withdrawn.is_empty() {
+                counts.insert(id, withdrawn.len() as u32);
+            }
+        }
+        (Status::Ok, counts)
     }
 
     /// A change of one key the app asks for and the console withdraws (an admin's): `change` runs
@@ -915,7 +995,7 @@ impl<F: Flatpak> Store<F> {
         let stale = std::mem::take(&mut state.stale);
         for job in state.jobs.iter_mut().filter(|j| stale.contains(&j.id)) {
             let done = job.state == JobState::Running
-                && done_in_flatpak(job.kind, &job.app, installed.as_deref());
+                && done_in_flatpak(job.kind, &job.app, installed.as_deref(), None);
             if done {
                 job.finish(JobStatus::Ok, now);
             } else {
@@ -941,10 +1021,16 @@ impl<F: Flatpak> Store<F> {
             return Status::Unsupported;
         }
         if job.state == JobState::Running {
-            if let Some(run) = state.run.as_mut().filter(|r| r.id == id) {
+            let cancel = state.run.as_mut().filter(|r| r.id == id).map(|run| {
                 // A cancel asked for first stays a cancel.
                 run.stop.get_or_insert(Stop::Pause);
-                run.cancel.cancel();
+                run.cancel.clone()
+            });
+            // Outside the lock: libflatpak runs the cancellable's handlers in this call, and the
+            // transaction thread may wait in `g_cancellable_disconnect` for them meanwhile.
+            drop(state);
+            if let Some(cancel) = cancel {
+                cancel.cancel();
             }
             return Status::Ok;
         }
@@ -993,7 +1079,6 @@ impl<F: Flatpak> Store<F> {
     /// stop and finishes with what Flatpak left (`run_next`).
     pub fn cancel_job(&self, id: &str, emit: &mut dyn FnMut(Event)) -> Status {
         let now = self.clock.unix();
-        let today = self.clock.today();
         let mut state = self.state();
         let Some(job) = state.jobs.iter().find(|j| j.id == id) else {
             return Status::UnknownJob;
@@ -1001,9 +1086,14 @@ impl<F: Flatpak> Store<F> {
         match job.state {
             JobState::Finished => return Status::WrongState,
             JobState::Running => {
-                if let Some(run) = state.run.as_mut().filter(|r| r.id == id) {
+                let cancel = state.run.as_mut().filter(|r| r.id == id).map(|run| {
                     run.stop = Some(Stop::Cancel);
-                    run.cancel.cancel();
+                    run.cancel.clone()
+                });
+                // Outside the lock, as in `pause_job`.
+                drop(state);
+                if let Some(cancel) = cancel {
+                    cancel.cancel();
                 }
                 return Status::Ok;
             }
@@ -1013,8 +1103,7 @@ impl<F: Flatpak> Store<F> {
         if let Some(job) = state.jobs.iter_mut().find(|j| j.id == id) {
             job.finish(JobStatus::Cancelled, now);
         }
-        state.ledger.add_finished(today, false);
-        state.ledger_dirty = true;
+        self.count(&mut state, 0, Some(false));
         let mut changed = renumber(&mut state);
         changed.insert(0, id.to_owned());
         self.changed_jobs(&mut state);
@@ -1046,47 +1135,44 @@ impl<F: Flatpak> Store<F> {
         }
     }
 
-    /// GetDownloadStats: the last `days` (1..=90) local days with bytes, newest first.
-    pub fn download_stats(&self, days: u32) -> (Status, Vec<DayStats>) {
-        let today = self.clock.today();
-        match self.state().ledger.recent(today, days) {
-            Some(list) => (Status::Ok, list),
-            None => (Status::Invalid, Vec::new()),
+    /// GetDownloadStats: the local days of the last `days` (1..=90) with bytes, newest first;
+    /// `failed` when the kept ledger could not be read.
+    pub fn download_stats(&self, days: u32) -> (Status, Vec<Day>) {
+        if days == 0 || i64::from(days) > KEEP_DAYS {
+            return (Status::Invalid, Vec::new());
         }
+        let state = self.state();
+        if !state.ledger_problem.is_empty() {
+            return (Status::Failed, Vec::new());
+        }
+        let oldest = oldest_kept(self.clock.unix(), self.clock.utc_offset_secs(), KEEP_DAYS);
+        (Status::Ok, state.ledger.stats(days, &oldest))
     }
 
     /// Once a second while the service runs: the running job's rate and ETA from its bytes, its
     /// bytes into the ledger, and its record sent when it changed (`JobChanged` at most once a
-    /// second per running job). `now` is the monotonic clock.
-    pub fn tick(&self, now: Instant, emit: &mut dyn FnMut(Event)) {
-        let today = self.clock.today();
+    /// second per running job). `now_ms`: milliseconds on a clock that never goes back.
+    pub fn tick(&self, now_ms: u64, emit: &mut dyn FnMut(Event)) {
         let mut state = self.state();
-        let State {
-            run,
-            jobs,
-            ledger,
-            ledger_dirty,
-            ..
-        } = &mut *state;
+        let State { run, jobs, .. } = &mut *state;
         let Some(run) = run.as_mut() else {
             return;
         };
         let Some(job) = jobs.iter_mut().find(|j| j.id == run.id) else {
             return;
         };
-        job.rate_bps = run
-            .rate
-            .sample(now, job.bytes_done.saturating_sub(run.bytes_before));
-        job.eta_s = eta_s(job.bytes_total, job.percent, job.rate_bps);
-        if ledger.add_bytes(today, job.bytes_done.saturating_sub(run.counted)) {
-            *ledger_dirty = true;
-        }
+        run.rate
+            .sample(now_ms, job.bytes_done.saturating_sub(run.bytes_before));
+        job.rate_bps = run.rate.bps(now_ms);
+        job.eta_s = eta_s(bytes_left(job.bytes_total, job.percent), job.rate_bps);
+        let fetched = job.bytes_done.saturating_sub(run.counted);
         run.counted = job.bytes_done;
         if run.last_sent.as_ref() != Some(job) {
             run.last_sent = Some(job.clone());
             emit(Event::JobChanged(Box::new(job.clone())));
         }
-        self.write_ledger(&mut state, Some(now));
+        self.count(&mut state, fetched, None);
+        self.write_ledger(&mut state, Some(now_ms));
     }
 
     /// What a running transaction reports: kept in its record, sent by the next `tick`. Neither
@@ -1112,24 +1198,39 @@ impl<F: Flatpak> Store<F> {
         }
     }
 
-    /// Writes the ledger when it changed: at once without `now` (a job ended or paused), else at
-    /// most every `LEDGER_WRITE`. Old days are dropped first. A failing write is logged.
-    fn write_ledger(&self, state: &mut State, now: Option<Instant>) {
+    /// Counts `bytes` and a finished job (`Some(failed)`) on today's local day, dropping the days
+    /// no longer kept; written by `write_ledger`. Nothing is counted into a ledger that could not be
+    /// read (it stays as it is).
+    fn count(&self, state: &mut State, bytes: u64, finished: Option<bool>) {
+        if !state.ledger_problem.is_empty() || (bytes == 0 && finished.is_none()) {
+            return;
+        }
+        let (now, offset) = (self.clock.unix(), self.clock.utc_offset_secs());
+        state.ledger.add(&local_day(now, offset), bytes, finished);
+        state.ledger.prune(&oldest_kept(now, offset, KEEP_DAYS));
+        state.ledger_dirty = true;
+    }
+
+    /// Writes the ledger when it changed: at once without `now_ms` (a job ended or paused), else
+    /// at most every `LEDGER_WRITE_MS` (`tick`). A failing write is logged.
+    fn write_ledger(&self, state: &mut State, now_ms: Option<u64>) {
         if !state.ledger_dirty {
             return;
         }
-        if let (Some(now), Some(at)) = (now, state.ledger_written) {
-            if now.saturating_duration_since(at) < LEDGER_WRITE {
+        if let Some(now) = now_ms {
+            if state
+                .ledger_written
+                .is_some_and(|at| now.saturating_sub(at) < LEDGER_WRITE_MS)
+            {
                 return;
             }
+            state.ledger_written = Some(now);
         }
-        state.ledger.prune(self.clock.today());
         state.ledger_dirty = false;
-        state.ledger_written = Some(now.unwrap_or_else(Instant::now));
         let Some(path) = &self.stats_file else {
             return;
         };
-        if let Err(err) = replace_file(path, &state.ledger.encode()) {
+        if let Err(err) = replace_file(path, &state.ledger.to_json()) {
             eprintln!("ruya-store: writing {} failed: {err}", path.display());
         }
     }
@@ -1145,6 +1246,17 @@ impl<F: Flatpak> Store<F> {
         if let Err(err) = replace_file(path, &text) {
             eprintln!("ruya-store: writing {} failed: {err}", path.display());
         }
+    }
+
+    /// The commit Flatpak has deployed for `app`; `None` when it is not installed, its commit is
+    /// not known, or Flatpak cannot be read.
+    fn deployed_commit(&self, app: &str) -> Option<String> {
+        let installed = self.flatpak.installed().ok()?;
+        installed
+            .into_iter()
+            .find(|a| a.id == app)
+            .map(|a| a.commit)
+            .filter(|c| !c.is_empty())
     }
 
     /// Runs the first queued job until its transaction stops (blocking) unless one is already
@@ -1186,18 +1298,25 @@ impl<F: Flatpak> Store<F> {
             (job, cancel)
         };
 
+        let kind = JobKind::of(&job.op);
+        // An update or a rollback shows in the installation only as another deployed commit: the
+        // one before the run is what a cancel that came late is compared with.
+        let commit_before = match kind {
+            JobKind::Update | JobKind::Rollback => self.deployed_commit(job.op.app()),
+            JobKind::Install | JobKind::Remove => None,
+        };
         let result = self
             .flatpak
             .run(&job.op, &cancel, &mut |p| self.note_progress(&job.id, p));
         let stop = self.state().run.as_ref().and_then(|r| r.stop);
-        let kind = JobKind::of(&job.op);
         let ending = match &result {
             Ok(()) => Ending::Finished(JobStatus::Ok),
             // What Flatpak left decides, read back as after a restart: a deploy that happened
             // before the cancel took effect is a finished job.
             Err(FlatpakError::Cancelled) => {
                 let installed = self.flatpak.installed().ok();
-                if done_in_flatpak(kind, job.op.app(), installed.as_deref()) {
+                let before = commit_before.as_deref();
+                if done_in_flatpak(kind, job.op.app(), installed.as_deref(), before) {
                     Ending::Finished(JobStatus::Ok)
                 } else if stop == Some(Stop::Pause) {
                     Ending::Paused
@@ -1219,15 +1338,15 @@ impl<F: Flatpak> Store<F> {
         }
 
         // Free the app before the catalogue is rebuilt, so a client reacting to the signals can
-        // queue the next job for it at once.
+        // queue the next job for it at once. The job's last record is sent under the lock (the
+        // events go to an unbounded channel), as every other state change is: a ResumeJob right
+        // after a pause can then never be overtaken by the "paused" record.
         let now = self.clock.unix();
-        let today = self.clock.today();
-        let record = {
+        {
             let mut state = self.state();
             let counted = state.run.take().map_or(0, |r| r.counted);
             let boot = self.boot.clone();
             let mut fetched = 0;
-            let mut record = None;
             match ending {
                 Ending::Paused => state.queue.park(&job.id),
                 Ending::Finished(_) => state.queue.finish(&job.id),
@@ -1243,29 +1362,27 @@ impl<F: Flatpak> Store<F> {
                     }
                     Ending::Finished(status) => info.finish(status, now),
                 }
-                record = Some(info.clone());
             }
-            if state.ledger.add_bytes(today, fetched) {
-                state.ledger_dirty = true;
-            }
-            if let Ending::Finished(status) = ending {
-                let failed = !matches!(status, JobStatus::Ok | JobStatus::Cancelled);
-                state.ledger.add_finished(today, failed);
-                state.ledger_dirty = true;
-            }
+            // A cancelled job is a finished job that did not fail.
+            let finished = match ending {
+                Ending::Paused => None,
+                Ending::Finished(status) => {
+                    Some(!matches!(status, JobStatus::Ok | JobStatus::Cancelled))
+                }
+            };
+            self.count(&mut state, fetched, finished);
             self.changed_jobs(&mut state);
             self.write_ledger(&mut state, None);
-            record
-        };
+            send_jobs(&state, std::slice::from_ref(&job.id), emit);
+        }
+        // A finished job is final: nothing can follow its record, so the catalogue is read (and
+        // InstalledChanged sent before JobFinished) without the lock.
         if let Ending::Finished(JobStatus::Ok) = ending {
             match self.refresh() {
                 Ok(true) => emit(Event::InstalledChanged),
                 Ok(false) => {}
                 Err(err) => eprintln!("ruya-store: reading Flatpak failed: {err}"),
             }
-        }
-        if let Some(record) = record {
-            emit(Event::JobChanged(Box::new(record)));
         }
         if let Ending::Finished(status) = ending {
             emit(Event::Finished {
@@ -1277,19 +1394,35 @@ impl<F: Flatpak> Store<F> {
     }
 }
 
+/// The bytes a job still has to fetch: the share of its total its percent has not reached (the
+/// percent is weighted by download size, `flatpak::Tally`); 0 when the total is unknown.
+fn bytes_left(total: u64, percent: u32) -> u64 {
+    let left = u128::from(total) * u128::from(100 - percent.min(100)) / 100;
+    u64::try_from(left).unwrap_or(u64::MAX)
+}
+
 /// Whether Flatpak shows the result of a job of this kind for `app`: an install whose app is
-/// installed, a remove whose app is gone. Nothing for an update or a rollback (the installation
-/// does not tell), nor when Flatpak could not be read. The one rule of `recover` and of a cancel
-/// that came late.
-fn done_in_flatpak(kind: JobKind, app: &str, installed: Option<&[InstalledApp]>) -> bool {
+/// installed, a remove whose app is gone, an update or a rollback whose app now runs another
+/// commit than `commit_before` (the one deployed when the job started; without it, as after a
+/// restart, nothing is assumed). Nothing either when Flatpak could not be read. The one rule of
+/// `recover` and of a cancel that came late.
+fn done_in_flatpak(
+    kind: JobKind,
+    app: &str,
+    installed: Option<&[InstalledApp]>,
+    commit_before: Option<&str>,
+) -> bool {
     let Some(installed) = installed else {
         return false;
     };
-    let present = installed.iter().any(|a| a.id == app);
+    let now = installed.iter().find(|a| a.id == app);
     match kind {
-        JobKind::Install => present,
-        JobKind::Remove => !present,
-        JobKind::Update | JobKind::Rollback => false,
+        JobKind::Install => now.is_some(),
+        JobKind::Remove => now.is_none(),
+        JobKind::Update | JobKind::Rollback => match (now, commit_before) {
+            (Some(now), Some(before)) => !now.commit.is_empty() && now.commit != before,
+            _ => false,
+        },
     }
 }
 
@@ -1325,13 +1458,43 @@ fn send_jobs(state: &State, ids: &[String], emit: &mut dyn FnMut(Event)) {
 /// renamed over it. Synced before the rename: after a power cut the name must never point at a
 /// file whose data did not reach the disk (the rename can be persisted before the data). The job
 /// table and an override written back (`flatpak_cli`) go through it.
-pub(crate) fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.tmp"));
     write_synced(&tmp, text).and_then(|()| std::fs::rename(&tmp, path))
 }
 
-fn write_synced(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+/// Every app's override keyfile in Flatpak's overrides directory, by app id (`Flatpak::overrides`):
+/// the files `replace_file` and `flatpak override` write, read whole. No directory is no override.
+/// A name that is not an app id (the `.<id>.tmp` a write is still making) is not an override. A file
+/// that cannot be read is left out and logged: one broken file does not hide the others. Only
+/// the Linux `flatpak_cli` calls it; it lives here beside `replace_file` so the Windows tests run it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn read_overrides(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut found = BTreeMap::new();
+    for entry in entries.flatten() {
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !valid_app_id(&id) {
+            continue;
+        }
+        match std::fs::read_to_string(entry.path()) {
+            Ok(keyfile) => {
+                found.insert(id, keyfile);
+            }
+            Err(e) => eprintln!("ruya-store: the override of {id} cannot be read: {e}"),
+        }
+    }
+    Ok(found)
+}
+
+fn write_synced(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut file = std::fs::File::create(path)?;
     file.write_all(text.as_bytes())?;
@@ -1390,6 +1553,15 @@ fn unoffered_app(installed: &InstalledApp, api_level: u32) -> App {
     app.source = trust_of(&installed.remote).to_owned();
     app.installed_size = installed.installed_size;
     app
+}
+
+/// What `flatpak list` says of an installed app: the installed flag, its size, version and origin
+/// (`refresh` and `sync_installed` both apply it, so the origin is never older than the flag).
+fn mark_installed(app: &mut App, installed: &InstalledApp) {
+    app.installed = true;
+    app.installed_size = app.installed_size.max(installed.installed_size);
+    app.origin = installed.remote.clone();
+    set_installed_version(app, &installed.version);
 }
 
 /// What flatpak says is installed; an app with no update is at the catalogue's newest release
@@ -1514,7 +1686,7 @@ mod tests {
         assert_eq!(s.install("org.ruya.Racer", &mut |_| {}).0, Status::Busy);
         let events = drain(&s);
         let last_three = &events[events.len() - 3..];
-        assert_eq!(last_three[0], Event::InstalledChanged, "before JobFinished");
+        assert_eq!(last_three[1], Event::InstalledChanged, "before JobFinished");
         assert_eq!(
             last_three[2],
             Event::Finished {
@@ -1532,9 +1704,9 @@ mod tests {
             "it starts"
         );
         assert_eq!(
-            changed(&last_three[1]),
+            changed(&last_three[0]),
             Some((JobState::Finished, 100)),
-            "its record ends finished, right before JobFinished"
+            "its record ends finished, sent with the change (under the lock), then the catalogue"
         );
         assert!(s.get_app("org.ruya.Racer").1.installed);
         assert_eq!(s.list_installed(&mut |_| {}).len(), 1);
@@ -2156,6 +2328,56 @@ mod tests {
         assert!(!compatible(&s, "org.ruya.Racer"));
         assert!(compatible(&build(99), "org.ruya.Puzzle"));
     }
+
+    #[test]
+    fn install_of_an_incompatible_app_is_refused() {
+        let f = FakeFlatpak::default()
+            .with_remote("ruyaos", "RuyaOS", true)
+            .with_app("ruyaos", "org.ruya.Racer", 1)
+            .with_app("ruyaos", "org.ruya.Puzzle", 1)
+            .with_appstream("ruyaos", LEVELS);
+        let s = Store::new(f).with_api_level(2);
+        s.refresh().unwrap();
+        let (status, job) = s.install("org.ruya.Puzzle", &mut |_| {});
+        assert_eq!(status, Status::Incompatible);
+        assert_eq!(status.as_str(), "incompatible");
+        assert_eq!(job, "");
+        assert!(s.list_jobs().is_empty(), "nothing was queued");
+        assert_eq!(
+            s.install("org.ruya.Racer", &mut |_| {}).0,
+            Status::Ok,
+            "a compatible app installs as before"
+        );
+    }
+
+    #[test]
+    fn update_of_an_incompatible_app_is_refused() {
+        let f = FakeFlatpak::default()
+            .with_remote("ruyaos", "RuyaOS", true)
+            .with_app("ruyaos", "org.ruya.Racer", 1)
+            .with_app("ruyaos", "org.ruya.Puzzle", 1)
+            .with_installed("ruyaos", "org.ruya.Racer", 1)
+            .with_installed("ruyaos", "org.ruya.Puzzle", 1)
+            .with_update("org.ruya.Racer")
+            .with_update("org.ruya.Puzzle")
+            .with_appstream("ruyaos", LEVELS);
+        let s = Store::new(f).with_api_level(2);
+        s.refresh().unwrap();
+        let (status, job) = s.update("org.ruya.Puzzle", &mut |_| {});
+        assert_eq!(status, Status::Incompatible);
+        assert_eq!(job, "");
+        assert!(s.list_jobs().is_empty(), "nothing was queued");
+        assert_eq!(
+            s.update("org.ruya.Racer", &mut |_| {}).0,
+            Status::Ok,
+            "a compatible update runs as before"
+        );
+        // Removing an app that no longer fits is not gated.
+        assert_eq!(
+            s.uninstall("org.ruya.Puzzle", false, &mut |_| {}).0,
+            Status::Ok
+        );
+    }
     #[test]
     fn the_limit_caps_the_result() {
         let s = store(fake());
@@ -2197,20 +2419,20 @@ mod tests {
     const PUZZLE: &str = "org.ruya.Puzzle";
     const BOOT: &str = "1f2e3d4c-0000-4000-8000-00000000000a";
 
-    /// A wall clock the test sets.
+    /// A wall clock the test sets, in UTC.
     struct FakeClock(Arc<std::sync::atomic::AtomicI64>);
 
     impl Clock for FakeClock {
         fn unix(&self) -> i64 {
             self.0.load(std::sync::atomic::Ordering::SeqCst)
         }
-        fn today(&self) -> i32 {
-            ruya_days::day_of(self.unix(), &ruya_days::FixedZone(0))
+        fn utc_offset_secs(&self) -> i64 {
+            0
         }
     }
 
     /// 2026-11-23 12:00 UTC.
-    const NOON: i64 = 20_415 * 86_400 + 12 * 3600;
+    const NOON: i64 = 1_795_435_200;
 
     fn clocked(s: Store<FakeFlatpak>) -> (Store<FakeFlatpak>, Arc<std::sync::atomic::AtomicI64>) {
         let now = Arc::new(std::sync::atomic::AtomicI64::new(NOON));
@@ -2228,11 +2450,10 @@ mod tests {
     /// first `steps` steps, one second apart.
     fn tick_at_steps(s: &Arc<Store<FakeFlatpak>>, steps: usize) -> Arc<Mutex<Vec<JobInfo>>> {
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let t0 = Instant::now();
         for i in 0..steps {
             let (store, seen) = (s.clone(), seen.clone());
             s.flatpak.at_step(i, move || {
-                store.tick(t0 + Duration::from_secs(i as u64 + 1), &mut |e| {
+                store.tick((i as u64 + 1) * 1000, &mut |e| {
                     if let Event::JobChanged(job) = e {
                         seen.lock().unwrap().push(*job);
                     }
@@ -2476,6 +2697,96 @@ mod tests {
         }
     }
 
+    /// An update or a rollback shows in Flatpak as another deployed commit: one deployed before
+    /// the cancel took effect is a finished job, one cancelled while downloading is cancelled and
+    /// leaves the commit as it was (round 2: they were always "cancelled").
+    #[test]
+    fn a_late_cancel_of_an_update_or_a_rollback_is_read_back_from_the_deployed_commit() {
+        for deployed in [true, false] {
+            for kind in ["update", "rollback"] {
+                let f = fake()
+                    .with_installed("ruyaos", PUZZLE, 1)
+                    .with_update(PUZZLE)
+                    .with_transfer(1000, &[(50, 1000), (100, 1000)]);
+                if deployed {
+                    f.deploys_before_cancel();
+                }
+                let s = Arc::new(store(f));
+                let (status, a) = if kind == "update" {
+                    s.update(PUZZLE, &mut |_| {})
+                } else {
+                    s.rollback(PUZZLE, "abcdef123456", &mut |_| {})
+                };
+                assert_eq!(status, Status::Ok, "{kind}");
+                act_at_step(&s, usize::from(deployed), &a, Store::cancel_job);
+                let events = drain(&s);
+                let want = if deployed {
+                    JobStatus::Ok
+                } else {
+                    JobStatus::Cancelled
+                };
+                assert_eq!(
+                    finished(&events),
+                    [(a.clone(), want)],
+                    "{kind}, deployed: {deployed}"
+                );
+                assert_eq!(
+                    s.flatpak.commit_of(PUZZLE) != "c1",
+                    deployed,
+                    "{kind}, deployed: {deployed}"
+                );
+            }
+        }
+    }
+
+    /// libflatpak runs the cancellable's handlers inside the cancel, and its transaction thread
+    /// may wait for them: PauseJob and CancelJob stop a running transaction with the store's lock
+    /// released.
+    #[test]
+    fn a_pause_or_a_cancel_stops_the_transaction_outside_the_stores_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let actions: [(&str, Action); 2] =
+            [("pause", Store::pause_job), ("cancel", Store::cancel_job)];
+        for (what, action) in actions {
+            let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+            let s = Arc::new(store(f));
+            let (_, a) = s.install(RACER, &mut |_| {});
+            let free = Arc::new(AtomicBool::new(false));
+            let (weak, flag) = (Arc::downgrade(&s), free.clone());
+            s.flatpak.on_cancel(move || {
+                if let Some(s) = weak.upgrade() {
+                    flag.store(s.state.try_lock().is_ok(), Ordering::SeqCst);
+                }
+            });
+            act_at_step(&s, 0, &a, action);
+            drain(&s);
+            assert!(free.load(Ordering::SeqCst), "{what}");
+        }
+    }
+
+    /// The last record of a run (paused, or finished) is sent while the store's lock is held, as
+    /// every other change: a ResumeJob right after a pause can never be overtaken by it.
+    #[test]
+    fn the_last_record_of_a_run_is_sent_under_the_lock() {
+        let actions: [(&str, Action); 2] =
+            [("pause", Store::pause_job), ("cancel", Store::cancel_job)];
+        for (what, action) in actions {
+            let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+            let s = Arc::new(store(f));
+            let (_, a) = s.install(RACER, &mut |_| {});
+            act_at_step(&s, 0, &a, action);
+            let mut held = Vec::new();
+            s.run_next(&mut |e| {
+                if let Event::JobChanged(job) = &e {
+                    if matches!(job.state, JobState::Paused | JobState::Finished) {
+                        held.push(s.state.try_lock().is_err());
+                    }
+                }
+            });
+            assert_eq!(held, [true], "{what}");
+        }
+    }
+
     #[test]
     fn a_queued_or_paused_job_is_cancelled_at_once_and_never_runs() {
         let s = store(fake());
@@ -2538,11 +2849,10 @@ mod tests {
         let s = Arc::new(store(f));
         s.install(RACER, &mut |_| {});
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let t0 = Instant::now();
         for (step, secs) in [(0, 1), (1, 2), (2, 3), (3, 14)] {
             let (store, seen) = (s.clone(), seen.clone());
             s.flatpak.at_step(step, move || {
-                store.tick(t0 + Duration::from_secs(secs), &mut |e| {
+                store.tick(secs * 1000, &mut |e| {
                     if let Event::JobChanged(job) = e {
                         seen.lock().unwrap().push((job.rate_bps, job.eta_s));
                     }
@@ -2649,7 +2959,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
         let f = fake().with_transfer(1000, &[(50, 600), (100, 1000)]);
-        let (s, now) = clocked(file_store(f, &file));
+        let (s, _) = clocked(file_store(f, &file));
         s.install(RACER, &mut |_| {});
         drain(&s);
         s.flatpak.fail_next(FlatpakError::Network);
@@ -2657,70 +2967,83 @@ mod tests {
         drain(&s);
         let (_, queued) = s.install(PUZZLE, &mut |_| {});
         s.cancel_job(&queued, &mut |_| {});
-        let day = |d: i32, bytes: u64, jobs: u32, failed: u32| DayStats {
-            day: d,
-            bytes,
-            jobs,
-            failed,
-        };
         // Two jobs fetched 1000 bytes each; the cancelled one fetched nothing and did not fail.
-        let want = vec![day(
-            ruya_days::day_of(NOON, &ruya_days::FixedZone(0)),
-            2000,
-            3,
-            1,
-        )];
+        let want = vec![Day {
+            day: "2026-11-23".into(),
+            bytes: 2000,
+            jobs: 3,
+            failed: 1,
+        }];
         assert_eq!(s.download_stats(1), (Status::Ok, want.clone()));
         assert_eq!(s.download_stats(0).0, Status::Invalid);
         assert_eq!(s.download_stats(91).0, Status::Invalid);
-        now.fetch_add(86_400, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(
-            s.download_stats(1),
-            (Status::Ok, vec![]),
-            "the next day: today only"
-        );
-        assert_eq!(s.download_stats(2), (Status::Ok, want.clone()));
         drop(s);
 
         let (again, later) = clocked(file_store(fake(), &file));
         later.store(NOON + 86_400, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
             again.download_stats(90),
-            (Status::Ok, want),
-            "read back from the ledger file"
+            (Status::Ok, want.clone()),
+            "read back from the ledger file the next day"
         );
+        later.store(NOON + 90 * 86_400, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            again.download_stats(90),
+            (Status::Ok, vec![]),
+            "90 days later the day is no longer kept"
+        );
+    }
+
+    /// A ledger file that cannot be read is left as it is: GetDownloadStats says so, and nothing
+    /// is counted into it or written over it (as Update1's).
+    #[test]
+    fn a_corrupt_ledger_is_left_alone_and_the_stats_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let ledger_file = dir.path().join(LEDGER_FILE);
+        std::fs::write(&ledger_file, "garbage").unwrap();
+        let f = fake().with_transfer(1000, &[(100, 1000)]);
+        let (s, _) = clocked(file_store(f, &file));
+        s.install(RACER, &mut |_| {});
+        assert_eq!(finished(&drain(&s)).len(), 1, "the job itself runs");
+        assert_eq!(s.download_stats(1), (Status::Failed, vec![]));
+        assert_eq!(std::fs::read_to_string(&ledger_file).unwrap(), "garbage");
     }
 
     #[test]
     fn the_ledger_is_written_once_a_minute_while_bytes_come_in() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jobs");
-        let stats = dir.path().join("download-stats");
+        let stats = dir.path().join(LEDGER_FILE);
         let f = fake().with_transfer(10_000, &[(10, 1000), (20, 2000), (30, 3000), (100, 10_000)]);
         let (s, _) = clocked(file_store(f, &file));
         let s = Arc::new(s);
         s.install(RACER, &mut |_| {});
-        let t0 = Instant::now();
-        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_default();
+        // The bytes and finished jobs of the one day the file holds (0, 0 without a file).
+        let kept = |path: &std::path::Path| {
+            ledger::load(path)
+                .expect("a readable ledger")
+                .stats(90, "0000-01-01")
+                .first()
+                .map_or((0, 0), |d| (d.bytes, d.jobs))
+        };
         let written = Arc::new(Mutex::new(Vec::new()));
         for (step, secs) in [(0, 1), (1, 2), (2, 70)] {
             let (store, written, stats) = (s.clone(), written.clone(), stats.clone());
             s.flatpak.at_step(step, move || {
-                store.tick(t0 + Duration::from_secs(secs), &mut |_| {});
-                written.lock().unwrap().push(
-                    read(&stats).contains("\t1000\t") as u8
-                        + 2 * read(&stats).contains("\t3000\t") as u8,
-                );
+                store.tick(secs * 1000, &mut |_| {});
+                written.lock().unwrap().push(kept(&stats).0);
             });
         }
         drain(&s);
         assert_eq!(
             *written.lock().unwrap(),
-            [1, 1, 2],
+            [1000, 1000, 3000],
             "first bytes, a second later nothing new, a minute later"
         );
-        assert!(
-            read(&stats).contains("\t10000\t1\t0\n"),
+        assert_eq!(
+            kept(&stats),
+            (10_000, 1),
             "the end of the job is written at once"
         );
     }
@@ -3088,8 +3411,7 @@ mod tests {
     // ---- A `.play` app (RUY-854): a normal system-installation app from the console's own remote ----
 
     const PLAY: &str = "play.com.example.game";
-    /// `ruya_play_art::PLAY_REMOTE`; ruya-store does not depend on that crate for a name.
-    const PLAY_REMOTE: &str = "ruyaos-play-local";
+    const PLAY_REMOTE: &str = ruya_play_art::PLAY_REMOTE;
     /// What the importer's generated metadata holds for a package that asks for the network, all
     /// devices and USB drives (05 section 8): the always-granted lines and the three requests.
     const PLAY_META: &str = "[Application]
@@ -3107,6 +3429,108 @@ filesystems=/run/media:ro;
         let s = perm_store(fake().with_installed_metadata(PLAY, PLAY_META));
         s.flatpak.add_installed(PLAY_REMOTE, PLAY, 9_000_000);
         s
+    }
+
+    // ---- Play1 owns a `.play` app's mutations (RUY-1244) ----
+
+    /// Every method that queues a transaction answers `play-managed` for `id` and queues nothing:
+    /// no job, no Flatpak command.
+    fn assert_play_managed(s: &Store<FakeFlatpak>, id: &str) {
+        for (method, (status, job)) in [
+            ("install", s.install(id, &mut none)),
+            ("update", s.update(id, &mut none)),
+            ("uninstall", s.uninstall(id, true, &mut none)),
+            ("rollback", s.rollback(id, "abcdef123456", &mut none)),
+        ] {
+            assert_eq!(status, Status::PlayManaged, "{method}");
+            assert_eq!(job, "", "{method}: no job");
+        }
+        assert!(!s.run_next(&mut none), "nothing is queued");
+        assert!(s.flatpak.ran().is_empty(), "no Flatpak command ran");
+        assert_eq!(Status::PlayManaged.as_str(), "play-managed");
+    }
+
+    #[test]
+    fn a_play_app_the_catalogue_read_is_refused_by_every_mutation() {
+        let s = store(
+            fake()
+                .with_installed(PLAY_REMOTE, PLAY, 9_000_000)
+                .with_update(PLAY),
+        );
+        assert_play_managed(&s, PLAY);
+    }
+
+    #[test]
+    fn a_play_app_installed_behind_the_stores_back_is_refused_too() {
+        let s = play_store();
+        assert_play_managed(&s, PLAY);
+    }
+
+    #[test]
+    fn a_play_app_is_refused_before_the_other_checks() {
+        // No update is available: still `play-managed`, not `no-update`.
+        let s = store(fake().with_installed(PLAY_REMOTE, PLAY, 9_000_000));
+        assert!(!s.get_app(PLAY).1.update_available);
+        assert_play_managed(&s, PLAY);
+    }
+
+    #[test]
+    fn an_app_of_another_origin_or_with_none_read_is_not_a_play_app() {
+        // `.play` is a real top-level domain: Flathub may ship a `play.*` app, and an origin the
+        // listing did not give is not proof of anything.
+        const HUB: &str = "play.org.example.hub";
+        const UNREAD: &str = "play.org.example.unread";
+        let s = store(
+            fake()
+                .with_installed("flathub", HUB, 1)
+                .with_installed("", UNREAD, 1)
+                .with_installed(PLAY_REMOTE, PLAY, 1)
+                .with_update(HUB)
+                .with_update(UNREAD),
+        );
+        for id in [HUB, UNREAD] {
+            assert_eq!(s.update(id, &mut none).0, Status::Ok, "{id}: update");
+            drain(&s);
+            assert_eq!(
+                s.rollback(id, "abcdef123456", &mut none).0,
+                Status::Ok,
+                "{id}: rollback"
+            );
+            drain(&s);
+            assert_eq!(
+                s.uninstall(id, false, &mut none).0,
+                Status::Ok,
+                "{id}: uninstall"
+            );
+            drain(&s);
+        }
+        assert_eq!(s.flatpak.ran().len(), 6);
+        // The `.play` app next to them is still refused.
+        assert_eq!(s.uninstall(PLAY, false, &mut none).0, Status::PlayManaged);
+    }
+
+    #[test]
+    fn a_play_app_play1_removed_is_still_play1s_to_install() {
+        // `Play1.Remove` only runs `flatpak uninstall`: the commit stays in the local remote, which
+        // the catalogue still lists, so the app is offered with no origin to read. Installing it
+        // through the Store would bypass installed.json and the trust record (first version of
+        // this test took the Store's own `not-installed` for it, which left that door open).
+        let s = store(fake().with_app(PLAY_REMOTE, PLAY, 1));
+        assert!(!s.get_app(PLAY).1.installed);
+        assert_play_managed(&s, PLAY);
+        // Installed, then removed behind the Store's back (what Play1.Remove does): the same.
+        s.flatpak.add_installed(PLAY_REMOTE, PLAY, 1);
+        assert_play_managed(&s, PLAY);
+        s.flatpak.remove_installed(PLAY);
+        assert_play_managed(&s, PLAY);
+        // An app the local remote does not offer at all stays unknown, and a `play.*` app offered
+        // by another remote is the Store's.
+        assert_eq!(
+            s.install("play.org.example.nope", &mut none).0,
+            Status::UnknownApp
+        );
+        let hub = store(fake().with_app("flathub", "play.org.example.hub", 1));
+        assert_eq!(hub.install("play.org.example.hub", &mut none).0, Status::Ok);
     }
 
     fn writes(s: &Store<FakeFlatpak>) -> Vec<Vec<String>> {
@@ -3433,29 +3857,211 @@ directory=launcher
         thread
     }
 
-    #[test]
-    fn a_change_that_comes_during_a_restore_waits_for_it() {
+    /// A restore of the network of `STREAM`, whose override withdraws the network and the home
+    /// files, with `call` run on a thread of its own at the moment `at` hooks into the fake
+    /// (`after_next_show_override`: the restore has read the override; `after_next_reset_override`:
+    /// it has reset it and not written the rest back yet). The restore finishes; returns the
+    /// store and what `call` answered.
+    fn restore_with_a_call_meanwhile<T: Send + 'static>(
+        at: impl FnOnce(&FakeFlatpak, Box<dyn FnOnce() + Send>),
+        call: impl FnOnce(std::sync::Arc<Store<FakeFlatpak>>) -> T + Send + 'static,
+    ) -> (std::sync::Arc<Store<FakeFlatpak>>, T) {
         let s = std::sync::Arc::new(perm_store(fake()));
         s.withdraw_permission(STREAM, "network", true, &mut none);
         s.withdraw_permission(STREAM, "home-files", true, &mut none);
-        // Between the restore's read of the override and its reset, the devices are withdrawn
-        // from another thread (a second page, or root).
         let (other, (send, receive)) = (s.clone(), std::sync::mpsc::channel());
-        s.flatpak.after_next_show_override(move || {
-            let _ = send.send(meanwhile(move || {
-                other.withdraw_permission(STREAM, "all-devices", true, &mut none)
-            }));
-        });
+        at(
+            &s.flatpak,
+            Box::new(move || {
+                let _ = send.send(meanwhile(move || call(other)));
+            }),
+        );
         assert_eq!(
             s.restore_permission(STREAM, "network", true, &mut none),
             Status::Ok
         );
-        let withdrawal = receive.recv().unwrap();
-        assert_eq!(withdrawal.join().unwrap(), Status::Ok);
+        let answer = receive.recv().unwrap().join().unwrap();
+        (s, answer)
+    }
+
+    #[test]
+    fn a_change_that_comes_during_a_restore_waits_for_it() {
+        // Between the restore's read of the override and its reset, the devices are withdrawn
+        // from another thread (a second page, or root).
+        let (s, withdrawal) = restore_with_a_call_meanwhile(
+            |flatpak, hook| flatpak.after_next_show_override(hook),
+            |other| other.withdraw_permission(STREAM, "all-devices", true, &mut none),
+        );
+        assert_eq!(withdrawal, Status::Ok);
         // Both answered ok, so both hold: the reset did not take the devices' withdrawal away.
         let (_, p) = s.get_permissions(STREAM, &mut none);
         assert_eq!(p.withdrawn, strings(&["home-files", "all-devices"]));
         assert!(p.effective.contains(&"network".to_owned()));
+    }
+
+    #[test]
+    fn two_reads_do_not_wait_for_each_other() {
+        // Each read of the override waits inside the fake until the other is inside too: a read
+        // that queued behind the other (a lock held across the reads) never meets it.
+        let s = std::sync::Arc::new(perm_store(fake()));
+        let meeting = s.flatpak.readers_meet(2, std::time::Duration::from_secs(5));
+        let reads: Vec<_> = (0..2)
+            .map(|_| {
+                let s = s.clone();
+                std::thread::spawn(move || s.get_permissions(STREAM, &mut none).0)
+            })
+            .collect();
+        for read in reads {
+            assert_eq!(read.join().unwrap(), Status::Ok);
+        }
+        assert!(
+            meeting.met(),
+            "both reads were reading the override at once"
+        );
+    }
+
+    /// Runs `read` after a restore of the network has reset the override of `STREAM` and has not
+    /// written home-files' withdrawal back yet, and returns its answer once the restore is done.
+    /// Before the restore the override withdraws the network and the home files; after it only the
+    /// home files; in between it is gone.
+    fn read_between_a_restores_steps<T: Send + 'static>(
+        read: impl FnOnce(std::sync::Arc<Store<FakeFlatpak>>) -> T + Send + 'static,
+    ) -> T {
+        restore_with_a_call_meanwhile(
+            |flatpak, hook| flatpak.after_next_reset_override(hook),
+            read,
+        )
+        .1
+    }
+
+    #[test]
+    fn a_read_that_comes_during_a_restore_never_sees_it_half_done() {
+        let (status, p) = read_between_a_restores_steps(|s| s.get_permissions(STREAM, &mut none));
+        assert_eq!(status, Status::Ok);
+        assert_eq!(
+            p.withdrawn,
+            strings(&["home-files"]),
+            "the override after the restore, not the one between its steps (nothing withdrawn)"
+        );
+    }
+
+    #[test]
+    fn a_batch_that_comes_during_a_restore_never_sees_it_half_done() {
+        let (status, counts) = read_between_a_restores_steps(|s| s.withdrawn_counts(&mut none));
+        assert_eq!(status, Status::Ok);
+        assert_eq!(counts, BTreeMap::from([(STREAM.to_owned(), 1)]));
+    }
+
+    // ---- GetWithdrawnCounts (RUY-1190) ----
+
+    const ROCKET: &str = "org.ruya.Rocket";
+    const BROKEN: &str = "org.ruya.Broken";
+
+    /// Five apps installed: `STREAM` with the network and the devices withdrawn, `Racer` (network)
+    /// and `ROCKET` (network, with an override that withdraws nothing), no override on the first;
+    /// `BROKEN` has an override and no readable metadata; `Puzzle` is not installed.
+    fn counted_store() -> Store<FakeFlatpak> {
+        let s = store(
+            fake()
+                .with_app("ruyaos", STREAM, 1)
+                .with_installed("ruyaos", STREAM, 1)
+                .with_metadata(STREAM, STREAM_META)
+                .with_installed("ruyaos", "org.ruya.Racer", 1)
+                .with_installed("ruyaos", ROCKET, 1)
+                .with_installed_metadata(ROCKET, "[Context]\nshared=network;\n")
+                .with_override(ROCKET, "[Environment]\nFOO=bar\n")
+                .with_installed("ruyaos", BROKEN, 1)
+                .with_override(BROKEN, "[Context]\nshared=!network;\n"),
+        );
+        s.withdraw_permission(STREAM, "network", true, &mut none);
+        s.withdraw_permission(STREAM, "all-devices", true, &mut none);
+        s
+    }
+
+    #[test]
+    fn the_batch_counts_the_withdrawn_keys_of_each_app_by_the_rule_of_get_permissions() {
+        let s = counted_store();
+        let (shows, lists, metadata) = (
+            s.flatpak.override_runs().len(),
+            s.flatpak.installed_reads(),
+            s.flatpak.installed_metadata_reads().len(),
+        );
+        let (status, counts) = s.withdrawn_counts(&mut none);
+        assert_eq!(status, Status::Ok);
+        // Only the app with withdrawn keys; the one whose override withdraws nothing and the one
+        // whose metadata cannot be read are left out.
+        assert_eq!(counts, BTreeMap::from([(STREAM.to_owned(), 2)]));
+        // The cost of the batch: one `flatpak list`, no `flatpak override --show` for any app,
+        // the metadata of the apps that have an override only (not Racer's).
+        assert_eq!(s.flatpak.installed_reads() - lists, 1);
+        assert_eq!(s.flatpak.override_runs().len(), shows);
+        let mut asked = s.flatpak.installed_metadata_reads()[metadata..].to_vec();
+        asked.sort();
+        assert_eq!(asked, [BROKEN, ROCKET, STREAM]);
+        // One rule: each count is the length of what GetPermissions calls withdrawn.
+        for id in [STREAM, "org.ruya.Racer", ROCKET] {
+            let (_, p) = s.get_permissions(id, &mut none);
+            assert_eq!(
+                counts.get(id).copied().unwrap_or(0) as usize,
+                p.withdrawn.len(),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_batch_reads_the_installed_set_first_and_announces_a_correction() {
+        let s = counted_store();
+        s.flatpak.remove_installed(STREAM);
+        let mut events = Vec::new();
+        let (status, counts) = s.withdrawn_counts(&mut |e| events.push(e));
+        assert_eq!(status, Status::Ok);
+        assert!(
+            counts.is_empty(),
+            "an app that is gone has no count: {counts:?}"
+        );
+        assert_eq!(events, [Event::InstalledChanged]);
+    }
+
+    #[test]
+    fn a_batch_that_cannot_read_the_overrides_fails() {
+        let s = counted_store();
+        s.flatpak.set_override_fails(true);
+        assert_eq!(
+            s.withdrawn_counts(&mut none),
+            (Status::Failed, BTreeMap::new())
+        );
+    }
+
+    #[test]
+    fn the_overrides_are_read_from_their_directory_in_one_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written by Flatpak or `replace_file`; the half-written copy, a stray file and a folder
+        // are no app's override.
+        std::fs::write(
+            dir.path().join("org.ruya.Stream"),
+            "[Context]\nshared=!network;\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("org.ruya.Racer"), "").unwrap();
+        std::fs::write(dir.path().join(".org.ruya.Puzzle.tmp"), "[Context]\n").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+        std::fs::create_dir(dir.path().join("org.ruya.Folder")).unwrap();
+        assert_eq!(
+            read_overrides(dir.path()).unwrap(),
+            BTreeMap::from([
+                (
+                    "org.ruya.Stream".to_owned(),
+                    "[Context]\nshared=!network;\n".to_owned()
+                ),
+                ("org.ruya.Racer".to_owned(), String::new()),
+            ])
+        );
+        // No override was ever written: no directory yet.
+        assert_eq!(
+            read_overrides(&dir.path().join("none")).unwrap(),
+            BTreeMap::new()
+        );
     }
 
     #[test]

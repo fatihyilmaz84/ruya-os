@@ -2,6 +2,7 @@
 //! the AppStream refresh, the overrides and `AddRemote` run the `flatpak` command (its text is
 //! parsed in `flatpak.rs`); the transactions run through libflatpak (`transaction.rs`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -114,7 +115,7 @@ impl Flatpak for FlatpakCli {
             "list",
             "--system",
             "--app",
-            "--columns=application,branch,origin,size,version",
+            "--columns=application,branch,origin,size,version,active",
         ])
         .map(|text| parse_installed(&text))
     }
@@ -204,6 +205,10 @@ impl Flatpak for FlatpakCli {
             return Err("refused argument".to_owned());
         }
         output_of(&ruya_flatpak::show_command(id))
+    }
+
+    fn overrides(&self) -> Result<BTreeMap<String, String>, String> {
+        crate::service::read_overrides(&self.overrides_dir)
     }
 
     fn add_override(&self, id: &str, args: &[String]) -> Result<(), String> {

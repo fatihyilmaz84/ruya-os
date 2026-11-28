@@ -135,6 +135,27 @@ void MockStoreBackend::setApiLevel(int level)
     emit catalogChanged();
 }
 
+void MockStoreBackend::setMinApiLevel(const QString &id, int level)
+{
+    const int at = indexOf(id);
+    if (at < 0)
+        return;
+    m_apps[at].minApiLevel = level;
+    applyLevel();
+    emit installedChanged();
+    emit catalogChanged();
+}
+
+void MockStoreBackend::setUpdateAvailable(const QString &id, bool available)
+{
+    const int at = indexOf(id);
+    if (at < 0)
+        return;
+    m_apps[at].updateAvailable = available;
+    emit installedChanged();
+    emit catalogChanged();
+}
+
 void MockStoreBackend::setArtDir(const QString &dir)
 {
     for (int i = 0; i < m_apps.size(); ++i)
@@ -176,6 +197,15 @@ void MockStoreBackend::installOutside(const QString &id, const QString &name, co
     m_apps.append(a);
 }
 
+void MockStoreBackend::offer(const QString &id, const QString &name)
+{
+    AppInfo a = app("", "", "", "", "developer", "none", "all", {}, 9);
+    a.id = id;
+    a.name = name;
+    m_apps.append(a);
+    emit catalogChanged();
+}
+
 void MockStoreBackend::setAppText(const QString &id, const QString &name, const QString &summary,
                                   const QString &developer, const QStringList &permissions)
 {
@@ -209,6 +239,8 @@ void MockStoreBackend::reset()
     m_permissionsAdmin = true;
     m_permissionsDelayMs = 0;
     m_permissionReads = 0;
+    m_withdrawnCountsDelayMs = 0;
+    m_withdrawnCountReads = 0;
     initState();
     emit installedChanged();
 }
@@ -283,11 +315,9 @@ void MockStoreBackend::getPermissions(const QString &id)
     if (i < 0 || !m_apps.at(i).installed) {
         status = QStringLiteral("unknown-app");
     } else {
-        const QStringList taken = m_withdrawn.value(id);
+        withdrawn = withdrawnKeys(m_apps.at(i));
         for (const QString &key : m_apps.at(i).permissions) {
-            if (taken.contains(key))
-                withdrawn.append(key);
-            else
+            if (!withdrawn.contains(key))
                 effective.append(key);
             if (::withdrawable(key))
                 withdrawable.append(key);
@@ -302,6 +332,37 @@ void MockStoreBackend::getPermissions(const QString &id)
     QTimer::singleShot(delay, this, [=] {
         --m_pendingPermissions;
         deliverPermissions(id, request, status, effective, withdrawn, withdrawable);
+    });
+}
+
+QStringList MockStoreBackend::withdrawnKeys(const AppInfo &app) const
+{
+    const QStringList taken = m_withdrawn.value(app.id);
+    QStringList out;
+    for (const QString &key : app.permissions) {
+        if (taken.contains(key))
+            out.append(key);
+    }
+    return out;
+}
+
+void MockStoreBackend::getWithdrawnCounts()
+{
+    // Read now, delivered later, through the same guard as the D-Bus client's reply.
+    ++m_withdrawnCountReads;
+    const quint64 request = beginWithdrawnCountsRequest();
+    QVariantMap counts;
+    for (const AppInfo &a : std::as_const(m_apps)) {
+        const int withdrawn = a.installed ? int(withdrawnKeys(a).size()) : 0;
+        if (withdrawn > 0)
+            counts.insert(a.id, withdrawn);
+    }
+    const int delay = m_withdrawnCountsDelayMs;
+    m_withdrawnCountsDelayMs = 0;
+    ++m_pendingWithdrawnCounts;
+    QTimer::singleShot(delay, this, [=] {
+        --m_pendingWithdrawnCounts;
+        deliverWithdrawnCounts(request, counts);
     });
 }
 
@@ -480,13 +541,25 @@ void MockStoreBackend::pauseJobs(bool paused)
         m_timer.start();
 }
 
+// Store1's `play-managed` (RUY-1244): the service refuses every mutation of an app of the console's own `.play` remote, an
+// installed one (by its origin) and a removed one the remote still offers. The mock has no remotes: an app named play.<x>
+// is one of them.
+static bool playManaged(const QString &id)
+{
+    return id.startsWith(QLatin1String("play."));
+}
+
 void MockStoreBackend::install(const QString &id)
 {
     const int i = indexOf(id);
     if (i < 0)
         reject(id, QStringLiteral("unknown-app"));
+    else if (playManaged(id))
+        reject(id, QStringLiteral("play-managed"));
     else if (m_apps.at(i).installed)
         reject(id, QStringLiteral("already-installed"));
+    else if (!m_apps.at(i).compatible)
+        reject(id, QStringLiteral("incompatible"));
     else
         startJob(id, Job::Install);
 }
@@ -496,6 +569,8 @@ void MockStoreBackend::uninstall(const QString &id, bool deleteData)
     const int i = indexOf(id);
     if (i < 0) {
         reject(id, QStringLiteral("unknown-app"));
+    } else if (playManaged(id)) {
+        reject(id, QStringLiteral("play-managed"));
     } else if (!m_apps.at(i).installed) {
         reject(id, QStringLiteral("not-installed"));
     } else {
@@ -512,10 +587,14 @@ void MockStoreBackend::update(const QString &id)
     const int i = indexOf(id);
     if (i < 0)
         reject(id, QStringLiteral("unknown-app"));
+    else if (playManaged(id))
+        reject(id, QStringLiteral("play-managed"));
     else if (!m_apps.at(i).installed)
         reject(id, QStringLiteral("not-installed"));
     else if (!m_apps.at(i).updateAvailable)
         reject(id, QStringLiteral("no-update"));
+    else if (!m_apps.at(i).compatible)
+        reject(id, QStringLiteral("incompatible"));
     else
         startJob(id, Job::Update);
 }
@@ -700,11 +779,12 @@ void MockStoreBackend::getDownloadStats(uint days)
     if (days < 1 || days > 90) {
         status = QStringLiteral("invalid");
     } else {
+        // As the service (ruya_jobs::ledger): newest first, at most `days`, the 90 kept days only.
         const QDate today = QDate::currentDate();
-        for (auto it = m_stats.cend(); it != m_stats.cbegin();) {
+        for (auto it = m_stats.cend(); it != m_stats.cbegin() && out.size() < qsizetype(days);) {
             --it;
             const QDate day = QDate::fromString(it.key(), Qt::ISODate);
-            if (it.value().bytes == 0 || day > today || day.daysTo(today) >= qint64(days))
+            if (it.value().bytes == 0 || day > today || day.daysTo(today) >= 90)
                 continue;
             out.append(QVariantMap{{QStringLiteral("day"), it.key()},
                                    {QStringLiteral("bytes"), it.value().bytes},

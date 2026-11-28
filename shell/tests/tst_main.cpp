@@ -1,4 +1,5 @@
 #include "DeviceSettings.h"
+#include "ServicesChoice.h"
 
 #include <cstdlib>
 
@@ -198,7 +199,7 @@ private:
 // Pictures for the art glow (T-281): solid-ish 160 x 90 pictures in a temporary directory, so no
 // binary is committed. red, blue, green, white and dark are a gentle diagonal gradient of one
 // colour; redblue is red on the left half and blue on the right; grey and pastel exercise the
-// sampler's limits; brighttop, darktop, portraitdarktop, squaredarktop and darkpatch exercise the top band. Exposed to the tests as `artFixtures` (a path); the mock library and store take
+// sampler's limits; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band. Exposed to the tests as `artFixtures` (a path); the mock library and store take
 // the first six as card art (MockArt.h).
 static QString writeArtFixtures(const QTemporaryDir &dir)
 {
@@ -243,13 +244,34 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     band("darktop", 160, 90, 30, Qt::black, Qt::white);
     band("portraitdarktop", 300, 450, 112, Qt::black, Qt::white);
     band("squaredarktop", 300, 300, 90, Qt::black, Qt::white);
-    // Black with one small white patch at the top right, where the clock is (darkpatch): about 5 % of the top band.
-    QImage patch(160, 90, QImage::Format_RGB32);
-    patch.fill(Qt::black);
-    QPainter pp(&patch);
-    pp.fillRect(144, 0, 8, 18, Qt::white);
-    pp.end();
-    patch.save(dir.filePath(QStringLiteral("darkpatch.png")));
+    // Black with white in one rectangle, 16:9. Where the clock is (the sample column from 145 of 160, about 1740..1800
+    // of a 1080p screen, RUY-1136): a small patch, about 5 % of the top band (darkpatch); a strip down the whole
+    // height (clockstrip: the clock's own band is white, the rest of the bar's black); a strip over the top two of
+    // the band's four sample rows only (clockbusy: the clock's own band is busy, the rest of the bar's black).
+    auto blackWith = [&](const char *name, const QRect &white) {
+        QImage image(160, 90, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        QPainter wp(&image);
+        wp.fillRect(white, Qt::white);
+        wp.end();
+        image.save(dir.filePath(QString::fromLatin1(name) + QStringLiteral(".png")));
+    };
+    blackWith("darkpatch", QRect(144, 0, 8, 18));
+    blackWith("clockstrip", QRect(145, 0, 15, 90));
+    blackWith("clockbusy", QRect(145, 0, 15, 10));
+    // A patch edge through the clock (clockedge: white from sample column 30, x 0.9375, the clock lies over 0.898..0.95) and
+    // busy art under the nav's words (navbusy: the top two rows of the band's four, over the left half), RUY-1159.
+    blackWith("clockedge", QRect(150, 0, 10, 90));
+    blackWith("navbusy", QRect(0, 0, 80, 10));
+    // A strip under the bell tab only (sample columns 21 and 22 of 32, about 1260..1380 of a 1080p screen, left of the tray,
+    // RUY-1170; the bell's 1268..1344 touches both, ArtPalette's GlyphShare): the nav's words and the tray on black.
+    blackWith("bellstrip", QRect(105, 0, 10, 90));
+    // A strip where the bell sat before RUY-1170, inside the nav's pill (sample column 14 of 32): the bell is not there now.
+    blackWith("oldbellstrip", QRect(70, 0, 5, 90));
+    // One flat grey of relative luminance 0.31 (greyflat): dark ink reads (6.2:1), Daylight's warning brown does not (2.5:1).
+    QImage flat(160, 90, QImage::Format_RGB32);
+    flat.fill(QColor(150, 150, 150));
+    flat.save(dir.filePath(QStringLiteral("greyflat.png")));
     // Three pictures that cannot be mistaken for a dark failed load (RUY-856, the .play fixture's hero, card and cover): a teal
     // scene with a sun and stripes, an orange card with big circles, a portrait violet cover with a diamond.
     auto scene = [&](const char *name, int w, int h, const QColor &from, const QColor &to, const QColor &mark, int kind) {
@@ -294,6 +316,35 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     lp.end();
     logo.save(dir.filePath(QStringLiteral("logo.png")));
     return dir.path();
+}
+
+// ruya::useMockServices() (RUY-919): the choice for "mock", "dbus" and an unset RUYA_SERVICES on this
+// OS. On Linux only "mock" is the mock (the Linux branch cannot run on the Windows host; the image's
+// VM run covers it); elsewhere everything but "dbus" is. Restores the variable the suite runs with.
+// Returns "" or what went wrong; tst_services_choice.qml asserts it (`servicesChoice`).
+static QString checkServicesChoice()
+{
+    const QByteArray before = qgetenv("RUYA_SERVICES");
+    QString problem;
+    auto expect = [&problem](const char *value, bool wantMock) {
+        if (value)
+            qputenv("RUYA_SERVICES", value);
+        else
+            qunsetenv("RUYA_SERVICES");
+        if (ruya::useMockServices() != wantMock)
+            problem += QStringLiteral(" RUYA_SERVICES=%1 chose the wrong backend").arg(QLatin1String(value ? value : "(unset)"));
+    };
+#ifdef Q_OS_LINUX
+    expect("mock", true);
+    expect("dbus", false);
+    expect(nullptr, false);
+#else
+    expect("mock", true);
+    expect("dbus", false);
+    expect(nullptr, true);
+#endif
+    qputenv("RUYA_SERVICES", before);
+    return problem.trimmed();
 }
 
 // DeviceSettings.theme survives a restart (T-209): a second instance on the same store reads what
@@ -501,6 +552,8 @@ public slots:
         // Set RUYA_SHOTS_DIR to have the screenshot test save PNGs there.
         static const QString persistence = checkThemePersistence();
         engine->rootContext()->setContextProperty(QStringLiteral("themePersistence"), persistence);
+        static const QString servicesChoice = checkServicesChoice();
+        engine->rootContext()->setContextProperty(QStringLiteral("servicesChoice"), servicesChoice);
         static const QString wallpaperCheck = checkWallpaperPersistence();
         engine->rootContext()->setContextProperty(QStringLiteral("wallpaperPersistence"), wallpaperCheck);
         static const QString pauseCheck = checkPausePersistence();

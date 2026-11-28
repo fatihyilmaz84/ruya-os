@@ -359,6 +359,9 @@ struct Virtual {
     /// Held when the route entered `app`: not forwarded until let go.
     masked_buttons: Vec<PadButton>,
     masked_axes: Vec<PadAxis>,
+    /// The first input forwarded since the route entered `app` was journalled (`mask_held`
+    /// starts a route entry, so a new route and a Thaw reset it together with the mask).
+    first_input_logged: bool,
     /// The app's effect id -> the physical pad's.
     ff: BTreeMap<i16, i16>,
     /// The app's effects as it uploaded them: uploaded again to the pad it is bound to (RUY-627).
@@ -551,6 +554,7 @@ impl Virtual {
             .into_iter()
             .filter(|&a| axis_held(a, state.axis(a)))
             .collect();
+        self.first_input_logged = false;
     }
 
     fn unmask(&mut self, input: PadInput) {
@@ -566,6 +570,8 @@ pub struct Router<B: Backend> {
     backend: B,
     accounts: Box<dyn Accounts>,
     route: Route,
+    /// When the route last entered `app` (a new route or a Thaw), for the first-input journal line.
+    app_entered: Option<Instant>,
     instance: String,
     app_id: String,
     profile: String,
@@ -635,6 +641,7 @@ impl<B: Backend> Router<B> {
             backend,
             accounts,
             route: Route::Shell,
+            app_entered: None,
             instance: String::new(),
             app_id: String::new(),
             profile: String::new(),
@@ -1012,6 +1019,20 @@ impl<B: Backend> Router<B> {
             v.sent = target;
             if !events.is_empty() {
                 self.backend.write_virtual(v.id, &events);
+                // The first input that reaches the game per pad and route entry: when, never what
+                // (no button or axis: not a key logger).
+                if !v.first_input_logged {
+                    v.first_input_logged = true;
+                    let ms = self
+                        .app_entered
+                        .map_or(0, |t| now.saturating_duration_since(t).as_millis());
+                    let instance = self.owner.as_ref().map_or("", |o| o.instance.as_str());
+                    let line = format!(
+                        "first input forwarded to pad{} (instance {instance}, {ms} ms after the route)",
+                        v.n
+                    );
+                    self.notices.push(Notice::Journal(line));
+                }
             }
         }
     }
@@ -1060,6 +1081,7 @@ impl<B: Backend> Router<B> {
                     sent: PadState::default(),
                     masked_buttons: Vec::new(),
                     masked_axes: Vec::new(),
+                    first_input_logged: false,
                     ff: BTreeMap::new(),
                     effects: BTreeMap::new(),
                     playing: BTreeSet::new(),
@@ -1865,7 +1887,7 @@ impl<B: Backend> Router<B> {
         if !valid_profile_id(profile) {
             return Status::UnknownProfile;
         }
-        let Some(uid) = self.accounts.profile_uid(profile) else {
+        let Some(uid) = self.accounts.account(profile).map(|a| a.uid) else {
             return Status::UnknownProfile;
         };
         if matches!(self.route, Route::Locked | Route::App) || self.profile != profile {
@@ -1991,7 +2013,7 @@ impl<B: Backend> Router<B> {
             if !valid_profile_id(profile) {
                 return Status::UnknownProfile;
             }
-            match self.accounts.profile_uid(profile) {
+            match self.accounts.account(profile).map(|a| a.uid) {
                 Some(uid) => Some(uid),
                 None => return Status::UnknownProfile,
             }
@@ -2101,6 +2123,7 @@ impl<B: Backend> Router<B> {
         match r {
             Route::App if same_owner => {
                 if old != Route::App {
+                    self.app_entered = Some(now);
                     // Back from the overlay (the Hub, frozen or not: the same devices, RUY-541):
                     // what is held now waits for its release.
                     for pad in self.pads.values_mut() {
@@ -2113,6 +2136,7 @@ impl<B: Backend> Router<B> {
                 // A pad connected under the overlay gets its virtual pad now (`make_missing`).
             }
             Route::App => {
+                self.app_entered = Some(now);
                 self.destroy_all();
                 self.owner = uid.map(|uid| Owner {
                     instance: instance.to_owned(),
@@ -2391,7 +2415,7 @@ impl<B: Backend> Router<B> {
     fn owner_of(&self, pad: &str) -> String {
         self.owners
             .get(pad)
-            .filter(|who| self.accounts.profile_uid(who).is_some() && !self.accounts.is_guest(who))
+            .filter(|who| self.accounts.account(who).is_some_and(|a| !a.guest))
             .unwrap_or_default()
             .to_owned()
     }
@@ -2399,22 +2423,32 @@ impl<B: Backend> Router<B> {
     /// `profile` played on `pad` (a sign-in or a JoinPlayer): the pad's owner, unless it is a
     /// temporary guest or the player has no pad (RUY-124).
     fn remember_owner(&mut self, pad: &str, profile: &str) {
-        if pad.is_empty() || profile.is_empty() || self.accounts.is_guest(profile) {
+        if pad.is_empty() || profile.is_empty() {
+            return;
+        }
+        let Some(account) = self.accounts.account(profile) else {
+            return;
+        };
+        if account.guest {
             return;
         }
         let accounts = &self.accounts;
-        let live = |who: &str| accounts.profile_uid(who).is_some();
-        let changed = self.owners.record(pad, profile, &live);
-        self.drain_owners();
-        if changed {
-            let marked: Vec<PadKey> = self
-                .pads
-                .iter()
-                .filter(|(_, p)| p.info.id == pad)
-                .map(|(&k, _)| k)
-                .collect();
-            self.dirty.extend(marked);
+        let live = |who: &str| accounts.account(who).is_some();
+        if self.owners.record(pad, profile, &live) {
+            self.owner_changed(pad);
         }
+        self.drain_owners();
+    }
+
+    /// The owner of the pad with stable id `pad` changed: its record is announced.
+    fn owner_changed(&mut self, pad: &str) {
+        let marked: Vec<PadKey> = self
+            .pads
+            .iter()
+            .filter(|(_, p)| p.info.id == pad)
+            .map(|(&k, _)| k)
+            .collect();
+        self.dirty.extend(marked);
     }
 
     fn drain_owners(&mut self) {
@@ -2425,7 +2459,7 @@ impl<B: Backend> Router<B> {
 
     /// A console profile's controller profiles exist only for a profile account.
     fn console_ok(&self, profile: &str) -> bool {
-        valid_profile_id(profile) && self.accounts.profile_uid(profile).is_some()
+        valid_profile_id(profile) && self.accounts.account(profile).is_some()
     }
 
     /// The profiles of `profile` changed: the signal, and the owner's pads take the new mapping
@@ -2556,6 +2590,16 @@ impl<B: Backend> Router<B> {
         self.drain_book();
         if status == Status::Ok {
             self.journal(format!("controller profiles of ruya-{profile} removed"));
+        }
+        // A pad that remembered this profile now reads no owner: one `DeviceChanged` each.
+        let orphaned: Vec<String> = self
+            .pads
+            .values()
+            .map(|p| p.info.id.clone())
+            .filter(|id| self.owners.get(id) == Some(profile) && self.owner_of(id).is_empty())
+            .collect();
+        for id in orphaned {
+            self.owner_changed(&id);
         }
         self.profiles_changed(profile);
         status
@@ -4137,6 +4181,92 @@ mod tests {
             .into_iter()
             .filter(|l| l.contains(" created for ") || l.ends_with(" destroyed"))
             .collect()
+    }
+
+    /// The journal lines about the first input forwarded to a virtual pad (RUY-602).
+    fn first_input_lines(r: &mut Router<Fake>) -> Vec<String> {
+        journal(r)
+            .into_iter()
+            .filter(|l| l.starts_with("first input forwarded"))
+            .collect()
+    }
+
+    #[test]
+    fn the_first_forwarded_input_is_journalled_once_per_pad_and_route() {
+        let ms = Duration::from_millis;
+        let mut r = router();
+        let a = r.add_pad(pad("a"), t0());
+        let b = r.add_pad(pad("b"), t0());
+        sign_in(&mut r, a, "p1");
+        join(&mut r, b, "p2");
+        let t = t0();
+        r.set_route("app", "i1", STK, "p1", SHELL, t);
+        // Guide and a button held at the entry are not forwarded: no line for them.
+        r.input_at(
+            a,
+            &[press(PadButton::Guide), release(PadButton::Guide)],
+            t + ms(10),
+        );
+        assert!(first_input_lines(&mut r).is_empty());
+        r.input_at(a, &[press(PadButton::South)], t + ms(20));
+        r.input_at(
+            a,
+            &[release(PadButton::South), press(PadButton::East)],
+            t + ms(30),
+        );
+        r.input_at(a, &[release(PadButton::East)], t + ms(40));
+        // Pad b gets its own line; its later batches none.
+        r.input_at(b, &[PadInput::Axis(PadAxis::LeftX, 20000)], t + ms(250));
+        r.input_at(b, &[PadInput::Axis(PadAxis::LeftX, 0)], t + ms(260));
+        assert_eq!(
+            first_input_lines(&mut r),
+            vec![
+                "first input forwarded to pad1 (instance i1, 20 ms after the route)",
+                "first input forwarded to pad2 (instance i1, 250 ms after the route)",
+            ]
+        );
+        // A new route entry starts over.
+        let t2 = t + ms(1000);
+        r.set_route("app", "i2", STK, "p1", SHELL, t2);
+        r.input_at(a, &[press(PadButton::South)], t2 + ms(5));
+        r.input_at(a, &[release(PadButton::South)], t2 + ms(6));
+        assert_eq!(
+            first_input_lines(&mut r),
+            vec!["first input forwarded to pad1 (instance i2, 5 ms after the route)"]
+        );
+        // The Hub and back (a Thaw) starts over too; a button held at the Thaw does not count.
+        r.set_route("overlay", "i2", STK, "p1", SHELL, t2 + ms(100));
+        let t3 = t2 + ms(500);
+        r.input_at(a, &[press(PadButton::North)], t3 - ms(100));
+        r.set_route("app", "i2", STK, "p1", SHELL, t3);
+        r.input_at(a, &[release(PadButton::North)], t3 + ms(1));
+        assert!(first_input_lines(&mut r).is_empty());
+        r.input_at(a, &[press(PadButton::West)], t3 + ms(7));
+        assert_eq!(
+            first_input_lines(&mut r),
+            vec!["first input forwarded to pad1 (instance i2, 7 ms after the route)"]
+        );
+    }
+
+    #[test]
+    fn the_first_input_line_names_no_button_or_axis() {
+        let mut r = router();
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        let t = t0();
+        r.set_route("app", "i1", STK, "p1", SHELL, t);
+        r.input_at(
+            a,
+            &[
+                press(PadButton::South),
+                PadInput::Axis(PadAxis::RightX, 30000),
+            ],
+            t + Duration::from_millis(3),
+        );
+        assert_eq!(
+            first_input_lines(&mut r),
+            vec!["first input forwarded to pad1 (instance i1, 3 ms after the route)"]
+        );
     }
 
     #[test]
@@ -7455,35 +7585,48 @@ mod tests {
     struct Live {
         profiles: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
         guests: Vec<&'static str>,
+        /// How many times the router asked (each is one `/etc/passwd` read in production).
+        lookups: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl Accounts for Live {
-        fn profile_uid(&self, profile: &str) -> Option<u32> {
+        fn account(&self, profile: &str) -> Option<crate::accounts::Account> {
+            self.lookups
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.profiles
                 .lock()
                 .expect("lock")
                 .iter()
                 .position(|p| *p == profile)
-                .map(|i| 1001 + i as u32)
-        }
-        fn is_guest(&self, profile: &str) -> bool {
-            self.guests.contains(&profile)
+                .map(|i| crate::accounts::Account {
+                    uid: 1001 + i as u32,
+                    guest: self.guests.contains(&profile),
+                })
         }
     }
 
     type Profiles = std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>;
 
+    type Lookups = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+
     fn owner_router(guests: Vec<&'static str>) -> (Router<Fake>, Profiles) {
+        let (r, profiles, _) = counted_router(guests);
+        (r, profiles)
+    }
+
+    fn counted_router(guests: Vec<&'static str>) -> (Router<Fake>, Profiles, Lookups) {
         let profiles: Profiles =
             std::sync::Arc::new(std::sync::Mutex::new(vec!["p1", "p2", "p3", "g1"]));
+        let lookups = Lookups::default();
         let r = Router::new(
             Fake::default(),
             Box::new(Live {
                 profiles: profiles.clone(),
                 guests,
+                lookups: lookups.clone(),
             }),
         );
-        (r, profiles)
+        (r, profiles, lookups)
     }
 
     fn owner_of(r: &Router<Fake>, key: PadKey) -> String {
@@ -7535,13 +7678,19 @@ mod tests {
         assert_eq!(r.owners.get("a").map(str::to_owned), before);
     }
 
-    #[test]
-    fn an_owner_whose_account_is_gone_reads_empty_and_is_dropped_at_the_next_write() {
+    /// Pad a was signed in as p1 and pad b joined as p2: each remembers its player.
+    fn two_owned_pads() -> (Router<Fake>, Profiles, PadKey, PadKey) {
         let (mut r, profiles) = owner_router(vec![]);
         let a = r.add_pad(pad("a"), t0());
         let b = r.add_pad(pad("b"), t0());
         sign_in(&mut r, a, "p1");
         assert_eq!(join(&mut r, b, "p2"), 2);
+        (r, profiles, a, b)
+    }
+
+    #[test]
+    fn an_owner_whose_account_is_gone_reads_empty_and_is_dropped_at_the_next_write() {
+        let (mut r, profiles, a, b) = two_owned_pads();
         profiles.lock().expect("lock").retain(|p| *p != "p2");
         assert_eq!(owner_of(&r, b), "", "p2 was deleted");
         assert_eq!(
@@ -7552,6 +7701,57 @@ mod tests {
         assert_eq!(join(&mut r, a, "p3"), 3);
         assert_eq!(r.owners.get("b"), None, "dropped by that write");
         assert_eq!(owner_of(&r, a), "p3");
+    }
+
+    #[test]
+    fn forgetting_a_profile_announces_each_pad_that_remembered_it() {
+        let (mut r, profiles, _, b) = two_owned_pads();
+        r.take_notices();
+        // The account is deleted, then the shell forgets the profile (RUY-468).
+        profiles.lock().expect("lock").retain(|p| *p != "p1");
+        assert_eq!(r.forget_console_profile("p1"), Status::Ok);
+        let changed: Vec<(String, String)> = r
+            .take_notices()
+            .into_iter()
+            .filter_map(|n| match n {
+                Notice::DeviceChanged(d) => Some((d.id, d.owner)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            changed,
+            vec![("a".into(), "".into())],
+            "one for the pad p1 owned, owner empty; b (p2) is untouched"
+        );
+        assert_eq!(owner_of(&r, b), "p2");
+    }
+
+    #[test]
+    fn forgetting_a_profile_whose_account_is_still_there_changes_no_owner() {
+        let (mut r, _) = owner_router(vec![]);
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        r.take_notices();
+        assert_eq!(r.forget_console_profile("p1"), Status::Ok);
+        assert!(!r
+            .take_notices()
+            .iter()
+            .any(|n| matches!(n, Notice::DeviceChanged(_))));
+        assert_eq!(owner_of(&r, a), "p1");
+    }
+
+    #[test]
+    fn an_owner_is_read_from_the_accounts_once_per_record() {
+        let (mut r, _, lookups) = counted_router(vec![]);
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        let before = lookups.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = owner_of(&r, a);
+        assert_eq!(
+            lookups.load(std::sync::atomic::Ordering::SeqCst) - before,
+            1,
+            "uid and guest come from one lookup"
+        );
     }
 
     #[test]

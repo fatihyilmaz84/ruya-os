@@ -1,4 +1,5 @@
 #include "Update.h"
+#include "ServicesChoice.h"
 
 #include "DBusUpdateBackend.h"
 #include "MockUpdateBackend.h"
@@ -18,6 +19,12 @@ Update::Update(std::unique_ptr<UpdateBackend> backend, QObject *parent)
         if (becameStaged)
             emit stagedReady(status.staged);
     });
+    connect(m_backend.get(), &UpdateBackend::jobChanged, this, [this](const QVariantMap &job) {
+        if (job == m_job)
+            return;
+        m_job = job;
+        emit jobChanged();
+    });
     connect(m_backend.get(), &UpdateBackend::requestFinished, this, &Update::requestFinished);
     m_backend->refresh();
 }
@@ -27,13 +34,7 @@ Update::~Update() = default;
 Update *Update::create(QQmlEngine *, QJSEngine *)
 {
     std::unique_ptr<UpdateBackend> backend;
-    // Like Store and Profiles: D-Bus on Linux unless RUYA_SERVICES=mock, the mock elsewhere.
-    const QString choice = qEnvironmentVariable("RUYA_SERVICES");
-#ifdef Q_OS_LINUX
-    const bool mock = choice == QLatin1String("mock");
-#else
-    const bool mock = choice != QLatin1String("dbus");
-#endif
+    const bool mock = ruya::useMockServices();
     if (mock)
         backend = std::make_unique<MockUpdateBackend>();
     else
@@ -49,6 +50,21 @@ void Update::check()
 void Update::download()
 {
     m_backend->download();
+}
+
+void Update::pauseDownload()
+{
+    m_backend->pauseDownload();
+}
+
+void Update::resumeDownload()
+{
+    m_backend->resumeDownload();
+}
+
+void Update::cancelDownload()
+{
+    m_backend->cancelDownload();
 }
 
 void Update::rollback()

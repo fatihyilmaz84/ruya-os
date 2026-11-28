@@ -40,6 +40,7 @@ Item {
             DeviceSettings.language = "en"
             Input.mockFail(false)
             Input.mockResetDevices()
+            Input.mockActiveInput("", "")                // no last input yet: the capture hint is the pad's
             Input.mockResetProfiles()
             Input.mockClearProfileCalls()
             Storage.mockReset()
@@ -255,6 +256,26 @@ Item {
             keyClick(Qt.Key_Left)
             tryCompare(tc.shell, "currentPage", "settings")
             tryVerify(() => find("rowControlsInGames").activeFocus, 2000, "Left leaves the page too")
+        }
+
+        // RUY-502: what the virtual pad sends for an input, in Xbox names, after the layout and remaps.
+        function test_what_games_get_for_an_input_follows_the_layout_and_remaps() {
+            openControls()
+            compare(GameControls.gameInput("south"), "A")
+            compare(GameControls.gameInput("l1"), "LB")
+            compare(GameControls.gameInput("right_trigger"), "RT")
+            compare(GameControls.gameInput("start"), "Menu")
+            compare(GameControls.gameInput("left_y"), "Left stick")
+            compare(GameControls.gameInput("guide"), "", "Guide never reaches a game")
+            verify(GameControls.setTarget("north", "none"))
+            compare(GameControls.gameInput("north"), "Nothing")
+            verify(GameControls.setTarget("l3", "r3"))
+            compare(GameControls.gameInput("l3"), "Right stick click")
+            focusRow("controlsBody", "rowLayout")
+            keyClick(Qt.Key_Right)
+            tryCompare(GameControls, "layout", "nintendo")
+            compare(GameControls.gameInput("south"), "B", "the Nintendo layout swaps the face buttons")
+            compare(GameControls.gameInput("east"), "A")
         }
 
         function test_the_nintendo_layout_is_saved_and_shown() {
@@ -840,10 +861,12 @@ Item {
 
         function test_a_capture_sets_the_target_and_the_row_keeps_the_focus() {
             openRemap()
+            Input.mockKeyFrom("AT Translated Set 2 keyboard", Qt.Key_Down)     // a keyboard opened it
+            tryCompare(Input, "activeFamily", "keyboard")
             openCapture("south")
             const dialog = find("remapCapture")
             compare(findChild(dialog, "remapCaptureTitle").text, "Press the new button for Cross")
-            compare(findChild(dialog, "remapCaptureDetail").text, "Any button on the DualSense. Nothing for 5 seconds cancels.")
+            compare(findChild(dialog, "remapCaptureDetail").text, "Any button on the DualSense.")
             compare(findChild(dialog, "remapCaptureSource").height, 80, "the source glyph at 80 u")
             compare(hintVerbs(), "back Cancel")
             compare(tc.shell.hintList[0].family, "keyboard", "the keyboard's Esc: every pad button is captured")
@@ -863,6 +886,54 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "controls")
             tryCompare(find("rowRemap"), "value", "1 changed")
+        }
+
+        // RUY-480: a pad has no Esc: the hint bar says how to cancel, in words, with no glyph.
+        function test_capture_hint_follows_the_last_input() {
+            openRemap()
+            Input.mockActiveInput(ds, "playstation")
+            tryCompare(Input, "activeFamily", "playstation")
+            openCapture("south")
+            compare(hintVerbs(), " Any button counts. Wait 5 seconds to cancel.")
+            const sentence = findChild(find("hintBar"), "hint_text")
+            verify(sentence !== null && sentence.visible, "the sentence is in the hint bar")
+            compare(sentence.children.filter(c => c.kind !== undefined).length, 0, "no glyph")
+            DeviceSettings.language = "tr"
+            tryCompare(tc.shell.hintList[0], "text", "Her düğme sayılır. İptal için 5 saniye bekle.")
+            DeviceSettings.language = "en"
+            Input.mockKeyFrom("AT Translated Set 2 keyboard", Qt.Key_Down)
+            tryCompare(Input, "activeFamily", "keyboard")
+            tryVerify(() => hintVerbs() === "back Cancel", 2000, hintVerbs())
+            compare(tc.shell.hintList[0].family, "keyboard", "Esc after a keyboard key")
+            Input.mockActiveInput(ds, "playstation")
+            tryVerify(() => hintVerbs() === " Any button counts. Wait 5 seconds to cancel.", 2000, hintVerbs())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("remapCapture").shown, 2000, "Esc still cancels")
+        }
+
+        // RUY-480: the capture takes every key; Guide is captured and the overlay stays closed.
+        function test_the_capture_takes_every_key_including_guide() {
+            openRemap()
+            openCapture("south")
+            const dialog = find("remapCapture")
+            for (const key of [Qt.Key_HomePage, Qt.Key_Super_L, Qt.Key_Meta, Qt.Key_Down, Qt.Key_Return, Qt.Key_Menu,
+                               Qt.Key_Left, Qt.Key_Tab, Qt.Key_PageDown]) {
+                keyClick(key)
+                verify(dialog.shown && dialog.activeFocus, "key " + key + " is taken")
+            }
+            wait(100)
+            verify(!find("systemPanel").open, "the Guide overlay stays closed")
+            compare(tc.shell.currentPage, "controlsRemap", "no page change")
+            compare(calls("SaveProfile").length, 0)
+        }
+
+        // RUY-480: a page torn down with the capture open stops the pad's stream.
+        function test_a_destroyed_capture_stops_the_stream() {
+            openRemap()
+            openCapture("south")
+            verify(Input.mockTestRunning(ds))
+            tc.shell.destroy()
+            tryVerify(() => !Input.mockTestRunning(ds), 2000, "the stream stopped")
         }
 
         function test_a_trigger_can_be_the_target() {
@@ -965,6 +1036,104 @@ Item {
             tryVerify(() => hasToast("Connect a controller first. / "), 2000, toastTexts().join("; "))
             verify(find("remapCapture") === null || !find("remapCapture").shown, "no capture")
             verify(find("remap_south").activeFocus)
+        }
+
+        // ---- the shown pad leaves (RUY-701) ------------------------------------------------------------------------
+
+        function disconnectToasts() {
+            return toastTexts().filter(t => t.startsWith("Controller disconnected"))
+        }
+
+        // Settings > Controllers with the focus on Controls in games, then `name` opened for `ds` over it.
+        function openOverPane(name, params) {
+            openPaneOnControls()
+            tc.shell.openPage(name, params)
+            tryCompare(tc.shell, "currentPage", name === "controls" ? "controls" : name)
+            tryCompare(GameControls, "padId", ds)
+        }
+
+        function test_padFor_is_exact_and_empty_means_the_first_pad() {
+            compare(GameControls.padFor("").id, ControllerPads.controllers()[0].id, "the first connected one")
+            compare(GameControls.padFor(pro).id, pro)
+            verify(GameControls.padFor("bluetooth-dead-beef") === null, "a pad that is not there is not another pad")
+            Input.mockRemoveDevice(ds)
+            tryVerify(() => GameControls.padFor(ds) === null, 2000)
+            verify(GameControls.padFor("") !== null, "empty still gives the first pad that is left")
+        }
+
+        function test_the_pad_leaving_closes_controls_in_games_once() {
+            openOverPane("controls", { id: ds })
+            Input.mockRemoveDevice(ds)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => disconnectToasts().length === 1, 2000, toastTexts().join(";"))
+            compare(disconnectToasts()[0], "Controller disconnected / DualSense Wireless Controller")
+            wait(Theme.pageMs + 100)
+            compare(tc.shell.currentPage, "settings", "only the page of the pad closed")
+            compare(disconnectToasts().length, 1, "one toast")
+            verify(find("paneControllers").focusableRows().some(r => r.activeFocus), "the focus is on the pane again")
+        }
+
+        function test_the_pad_leaving_closes_remap_buttons_and_the_page_below_with_one_toast() {
+            openOverPane("controls", { id: ds })
+            tc.shell.openPage("controlsRemap", { id: ds })
+            tryCompare(tc.shell, "currentPage", "controlsRemap")
+            Input.mockRemoveDevice(ds)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => disconnectToasts().length === 1, 2000, toastTexts().join(";"))
+            wait(Theme.pageMs + 100)
+            compare(tc.shell.currentPage, "settings")
+            compare(disconnectToasts().length, 1, "one toast for two pages")
+        }
+
+        function test_the_pad_leaving_closes_the_stick_page() {
+            openOverPane("controlsStick", { id: ds, side: "left" })
+            Input.mockRemoveDevice(ds)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => disconnectToasts().length === 1, 2000, toastTexts().join(";"))
+            wait(Theme.pageMs + 100)
+            compare(tc.shell.currentPage, "settings")
+            compare(disconnectToasts().length, 1)
+        }
+
+        function test_a_page_without_a_pad_id_stays_when_a_pad_leaves() {
+            openControls()
+            Input.mockRemoveDevice(ds)
+            tryVerify(() => GameControls.pad === null || GameControls.pad.id !== ds, 2000)
+            wait(Theme.pageMs + 100)
+            compare(tc.shell.currentPage, "controls", "it follows the first connected pad")
+            compare(disconnectToasts().length, 0)
+        }
+
+        function test_nothing_is_saved_once_the_pad_is_gone() {
+            openOverPane("controls", { id: ds })
+            tryCompare(GameControls, "ready", true)
+            Input.mockRemoveDevice(ds)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryCompare(GameControls, "loadedKey", "")       // the lists are read again for no pad
+            verify(GameControls.padGone, "the shown pad is gone")
+            verify(!GameControls.ready, "not ready to edit")
+            const before = Input.mockProfileCalls().length
+            GameControls.setLayout("nintendo")
+            GameControls.setTarget("south", "east")
+            GameControls.setStick("left", "sensitivity", 1.5, false)
+            GameControls.resetAll()
+            GameControls.exportTo("vol-stick")
+            wait(300)
+            compare(Input.mockProfileCalls().length, before, "no call: nothing for another pad or controls-all")
+            compare(calls("SaveProfile").length, 0)
+        }
+
+        function test_an_edit_in_flight_when_the_pad_leaves_saves_only_its_own_profile() {
+            openOverPane("controls", { id: ds })
+            tryCompare(GameControls, "ready", true)
+            Input.mockHoldSaves(true)
+            GameControls.setLayout("nintendo")
+            Input.mockRemoveDevice(ds)
+            tryCompare(tc.shell, "currentPage", "settings")
+            Input.mockHoldSaves(false)
+            tryVerify(() => calls("SaveProfile").length >= 1, 2000)
+            for (const c of calls("SaveProfile"))
+                compare(JSON.parse(c.args.json).id, dsOwn, "the pad's own profile, nobody else's")
         }
 
         // ---- the stick editor ------------------------------------------------------------------------------------
@@ -1245,6 +1414,46 @@ Item {
             tryVerify(() => find("rowImport").activeFocus, 2000, "Back returns the focus to Import")
         }
 
+        // RUY-480: the sheet says that importing replaces the controls; it takes no focus.
+        function test_the_import_sheet_says_it_replaces_the_controls() {
+            Storage.mockSetFile("vol-stick", "mine.json", profileText("mine"), 1731456000)
+            const picker = openImport()
+            const note = findChild(picker, "controlsImportNote")
+            compare(note.text, "Importing replaces your controls in games.")
+            verify(note.visible)
+            tryVerify(() => find("controlsImportFile_0").activeFocus, 2000, "the focus is on the first file")
+            DeviceSettings.language = "tr"
+            tryCompare(note, "text", "İçe aktarmak oyunlardaki kontrollerini değiştirir.")
+            DeviceSettings.language = "en"
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !picker.shown, 2000)
+        }
+
+        // RUY-480: the drive goes while the sheet is open: it closes and the focus is back on Import.
+        function test_a_vanished_drive_closes_the_picker() {
+            Storage.mockSetFile("vol-stick", "mine.json", profileText("mine"), 1731456000)
+            const picker = openImport()
+            tryVerify(() => find("controlsImportFile_0").activeFocus, 2000)
+            Storage.eject("vol-stick")
+            tryVerify(() => !Storage.volumes.some(v => v.id === "vol-stick" && v.mounted), 2000, "the drive is gone")
+            tryVerify(() => !picker.shown, 2000, "the sheet closes")
+            tryVerify(() => find("controlsBody").focusableRows().some(r => r.activeFocus), 2000,
+                      "the Import row went with the drive: the pane settles the focus on a row")
+            verify(find("rowNoDrive").visible, "the page says to plug a drive in")
+            compare(calls("ImportProfile").length, 0, "nothing imported")
+        }
+
+        // RUY-480: with another drive left the Import row stays and takes the focus back.
+        function test_a_vanished_drive_with_another_one_left_returns_to_import() {
+            Storage.mockPlug(["vol-stick-2"])
+            Storage.mockSetFile("vol-stick", "mine.json", profileText("mine"), 1731456000)
+            const picker = openImport()
+            compare(picker.volumeId, "vol-stick")
+            Storage.eject("vol-stick")
+            tryVerify(() => !picker.shown, 2000, "the sheet closes")
+            tryVerify(() => find("rowImport").activeFocus, 2000, "back on the Import row")
+        }
+
         function test_a_drive_without_controls_files_says_so() {
             const picker = openImport()
             tryVerify(() => find("controlsImportNone").visible, 2000, "the unavailable line")
@@ -1260,6 +1469,71 @@ Item {
         }
 
         // ---- reset -------------------------------------------------------------------------------------------------
+
+        // RUY-480: a reset asked for during a save is not dropped: it runs when the save ends.
+        function test_a_reset_during_a_save_runs_after_it() {
+            openControls()
+            Input.mockHoldSaves(true)
+            GameControls.setStick("left", "inner_deadzone", 0.2, false)
+            tryCompare(GameControls, "phase", "save")
+            GameControls.resetAll()
+            compare(GameControls.pendingReset, GameControls.padKey, "the reset waits")
+            compare(calls("DeleteProfile").length, 0, "not yet")
+            Input.mockHoldSaves(false)
+            tryVerify(() => calls("DeleteProfile").length === 1, 3000, "the reset ran after the save")
+            tryVerify(() => !GameControls.busy, 3000)
+            compare(GameControls.pendingReset, "")
+            verify(!GameControls.changed, "back to the default")
+        }
+
+        // RUY-480: a refused save does not eat the reset either.
+        function test_a_reset_during_a_refused_save_still_runs() {
+            given(dsOwn, { match: { device: ds }, settings: { left_stick: { inner_deadzone: 0.2 } } }, "device:" + ds, ds)
+            openControls()
+            tryVerify(() => GameControls.stored !== null, 2000)
+            Input.mockHoldSaves(true)
+            Input.mockSetProfileStatus("SaveProfile", "failed")
+            GameControls.setStick("left", "outer_deadzone", 0.05, false)
+            tryCompare(GameControls, "phase", "save")
+            GameControls.resetAll()
+            Input.mockHoldSaves(false)
+            tryVerify(() => hasToast("Could not save the change / Try again."), 3000, toastTexts().join("; "))
+            tryVerify(() => calls("DeleteProfile").length === 1, 3000, "the reset ran after the refusal")
+            tryVerify(() => !GameControls.busy, 3000)
+            compare(GameControls.pendingReset, "")
+        }
+
+        // RUY-480: a reset queued on one pad is not lost when the page moved to another: the toast says so.
+        function test_a_reset_queued_on_another_pad_says_so() {
+            openControls()
+            Input.mockHoldSaves(true)
+            GameControls.setStick("left", "inner_deadzone", 0.2, false)
+            tryCompare(GameControls, "phase", "save")
+            GameControls.resetAll()
+            verify(GameControls.pendingReset !== "")
+            GameControls.show(pro)
+            Input.mockHoldSaves(false)
+            tryVerify(() => hasToast("Could not save the change for DualSense / Try again."), 3000, toastTexts().join("; "))
+            compare(GameControls.pendingReset, "")
+            compare(calls("DeleteProfile").length, 0, "not run on the other pad")
+        }
+
+        // RUY-480: an owner change takes the old owner's waiting export and reset with it.
+        function test_an_owner_change_clears_the_export_and_the_reset() {
+            plugStick()
+            openControls()
+            Input.mockHoldSaves(true)
+            GameControls.setStick("left", "inner_deadzone", 0.2, false)
+            tryCompare(GameControls, "phase", "save")
+            GameControls.exportTo("vol-stick")
+            GameControls.resetAll()
+            compare(GameControls.exportVolume, "vol-stick")
+            verify(GameControls.pendingReset !== "")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            compare(GameControls.exportVolume, "", "no export for the next owner")
+            compare(GameControls.pendingReset, "")
+        }
 
         function test_reset_asks_first_and_puts_everything_back() {
             openControls()
@@ -1387,6 +1661,10 @@ Item {
             Theme.motionFactor = 1.0                     // the bar mid-drain, as on the console
             wait(1500)
             grabImage(tc.shell).save(dir + "28-controls-capture-" + lang + suffix + ".png")
+            Input.mockKeyFrom("AT Translated Set 2 keyboard", Qt.Key_Down)     // RUY-480: after a key, Esc Cancel
+            tryCompare(Input, "activeFamily", "keyboard")
+            grabImage(tc.shell).save(dir + "28-controls-capture-keyboard-" + lang + suffix + ".png")
+            Input.mockActiveInput("", "")
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("remap_west").activeFocus, 2000)
             keyClick(Qt.Key_Escape)

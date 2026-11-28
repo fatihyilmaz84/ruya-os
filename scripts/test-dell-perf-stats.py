@@ -23,9 +23,9 @@ def check(name, ok, detail=""):
     failed += 0 if ok else 1
 
 
-def line(ts, fps, full, mean, p99):
+def line(ts, fps, full, mean, p99, lows=""):
     return (f"{ts:.6f} dell ruya-shell[1]: ruya-shell: perf-frames fps={fps} full={full} commits={fps} "
-            f"meanMs={mean} p99Ms={p99}")
+            f"meanMs={mean} p99Ms={p99}{lows}")
 
 
 # A launch at 100.0, the game's first frame at 100.5, full speed at 102, then 10 s at 60 FPS with one
@@ -61,6 +61,14 @@ check("frames: only the lines inside the window count", out.get("ft_lines") == 1
 old_image = stats.frames(chr(10).join(l for l in journal if "intervals" not in l), 110.0, 120.0, 100.0)
 check("frames: an image without the intervals line has fps but no frame times",
       old_image.get("fps") == 60.0 and "ft_p99_ms" not in old_image, old_image)
+check("frames: an old line has no lows", "fps_low1" not in out and "fps_low01" not in out, out)
+with_lows = [l.replace("p99Ms=17.0", "p99Ms=17.0 low1=-1 low01=-1") if i == 6 else l.replace("p99Ms=17.0", "p99Ms=17.0 low1=48 low01=40")
+             for i, l in enumerate(journal)]
+new_image = stats.frames("\n".join(with_lows), 110.0, 120.0, 100.0)
+check("frames: the lows are the lowest of the window, -1 (measuring) left out",
+      new_image.get("fps_low1") == 48 and new_image.get("fps_low01") == 40, new_image)
+check("frames: the new keys do not change the other numbers",
+      new_image.get("fps") == 60.0 and new_image.get("cold_start_s") == 0.4, new_image)
 check("rank: nearest rank on a short list", stats.rank([1.0, 2.0, 3.0, 4.0], 0.99) == 4.0 and stats.rank([1.0, 2.0, 3.0, 4.0], 0.5) == 2.0)
 check("frames: lines outside the window are ignored", stats.frames(text, 200.0, 210.0, 100.0).get("fps") is None)
 check("frames: lines of a window that is not full are ignored",
@@ -100,6 +108,7 @@ with tempfile.TemporaryDirectory() as tmp:
     summary = outs[0][1].splitlines()
     check("build: the summary is at most 15 lines", 0 < len(summary) <= 15, len(summary))
     check("build: the summary shows median and spread", any("FPS 60 (59-60)" in s for s in summary), summary)
+    check("build: runs without lows print - for them", any("1% low -, 0.1% low -" in s for s in summary), summary)
     check("build: a skipped item and a skipped relay say so",
           any("play: SKIPPED" in s for s in summary) and any("relay latency SKIPPED" in s for s in summary), summary)
 
@@ -116,5 +125,21 @@ with tempfile.TemporaryDirectory() as tmp:
     better = compare(outs[2][0], outs[0][0])
     check("compare: a rise is better for FPS", next(s for s in better.splitlines() if "FPS" in s).rstrip().endswith("better"))
     check("compare: an item that was skipped is named", "play: not in both" in worse, worse)
+
+    low_tsv = os.path.join(tmp, "low.tsv")
+    open(low_tsv, "w", encoding="utf-8").write(chr(10).join(
+        f"supertuxkart{chr(9)}fps=60.0{chr(9)}fps_low1={a}{chr(9)}fps_low01={b}" for a, b in ((50, 40), (48, 38), (52, 41))))
+    low_json = os.path.join(tmp, "low.json")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        stats.build([low_tsv, "new", "0.0.106", "dell", "2026-11-24", low_json])
+    low_sum = buf.getvalue().splitlines()
+    check("build: the lows are listed as median and min-max",
+          any("1% low 50 (48-52)" in s and "0.1% low 40 (38-41)" in s for s in low_sum), low_sum)
+    check("build: the summary with lows is at most 15 lines", len(low_sum) <= 15, low_sum)
+    mixed = compare(outs[0][0], low_json)
+    check("compare: an old JSON against a new one does not fail and skips the lows", "FPS" in mixed and "low" not in mixed, mixed)
+    both = compare(low_json, low_json)
+    check("compare: the lows are compared when both sides have them", "1% low" in both and "0.1% low" in both, both)
 
 sys.exit(1 if failed else 0)

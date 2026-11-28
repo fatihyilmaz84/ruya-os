@@ -16,7 +16,7 @@ use libflatpak::prelude::*;
 use libflatpak::{gio, glib};
 
 use crate::app::{valid_branch, valid_commit, valid_remote_name};
-use crate::flatpak::{classify_error, Cancel, FlatpakError, Operation, Phase, Progress};
+use crate::flatpak::{classify_error, Cancel, FlatpakError, Operation, Phase, Progress, Tally};
 use ruya_flatpak::valid_app_id;
 
 /// libflatpak's progress signals at most this often (milliseconds); the service samples once a
@@ -55,7 +55,7 @@ pub fn run(
         ))
     });
     // The token outlives this run in no one's hands, but keep it from holding the cancellable.
-    cancel.on_cancel(Box::new(|| {}));
+    cancel.clear();
     result
 }
 
@@ -85,46 +85,6 @@ fn in_own_context(
     context
         .with_thread_default(|| transact(op, cancellable, tx))
         .map_err(|e| FlatpakError::Other(format!("no main context: {e}")))?
-}
-
-/// The numbers of one transaction, kept by its signal handlers (all on this thread).
-#[derive(Default)]
-struct Tally {
-    /// The operations' download sizes added up (`ready`), 0 = unknown.
-    total: u64,
-    operations: u32,
-    /// Bytes of the operations that are done, and of the one running.
-    done_bytes: u64,
-    current_bytes: u64,
-    current_size: u64,
-    current_phase: Option<Phase>,
-    finished_operations: u32,
-    /// The first fatal error an operation reported (run() then only says it was aborted).
-    error: Option<glib::Error>,
-}
-
-impl Tally {
-    fn report(&self, op_percent: i32) -> Progress {
-        let operations = self.operations.max(1);
-        let op_percent = op_percent.clamp(0, 100) as u32;
-        let percent = (self.finished_operations.min(operations) * 100 + op_percent) / operations;
-        let phase = match self.current_phase {
-            // An install fetches first; once its bytes are in (or it needs none), it deploys.
-            Some(Phase::Download)
-                if self.current_size == 0 || self.current_bytes >= self.current_size =>
-            {
-                Phase::Install
-            }
-            Some(phase) => phase,
-            None => Phase::Download,
-        };
-        Progress {
-            percent: percent.min(100),
-            phase,
-            bytes: self.done_bytes + self.current_bytes,
-            total: self.total,
-        }
-    }
 }
 
 fn phase_of(kind: libflatpak::TransactionOperationType) -> Phase {
@@ -165,15 +125,17 @@ fn transact(
     }
     .map_err(|e| mapped(&e))?;
 
+    // All the handlers run on this thread (the transaction's main context).
     let tally = Rc::new(RefCell::new(Tally::default()));
+    // The first fatal error an operation reported (run() then only says it was aborted).
+    let first_error: Rc<RefCell<Option<glib::Error>>> = Rc::default();
     {
         let tally = tally.clone();
         let tx = tx.clone();
         transaction.connect_ready(move |t| {
-            let operations = t.operations();
+            let sizes: Vec<u64> = t.operations().iter().map(|o| o.download_size()).collect();
             let mut tally = tally.borrow_mut();
-            tally.operations = u32::try_from(operations.len()).unwrap_or(u32::MAX);
-            tally.total = operations.iter().map(|o| o.download_size()).sum();
+            tally.ready(&sizes);
             let _ = tx.send(tally.report(0));
             true
         });
@@ -182,18 +144,16 @@ fn transact(
         let tally = tally.clone();
         let tx = tx.clone();
         transaction.connect_new_operation(move |_, operation, progress| {
-            {
-                let mut tally = tally.borrow_mut();
-                tally.current_bytes = 0;
-                tally.current_size = operation.download_size();
-                tally.current_phase = Some(phase_of(operation.operation_type()));
-            }
+            tally.borrow_mut().start_operation(
+                operation.download_size(),
+                phase_of(operation.operation_type()),
+            );
             progress.set_update_frequency(UPDATE_MS);
             let tally = tally.clone();
             let tx = tx.clone();
             progress.connect_changed(move |p| {
                 let mut tally = tally.borrow_mut();
-                tally.current_bytes = p.bytes_transferred();
+                tally.transferred(p.bytes_transferred());
                 let _ = tx.send(tally.report(p.progress()));
             });
         });
@@ -201,21 +161,21 @@ fn transact(
     {
         let tally = tally.clone();
         transaction.connect_operation_done(move |_, _, _, _| {
-            let mut tally = tally.borrow_mut();
-            let bytes = std::mem::take(&mut tally.current_bytes);
-            tally.done_bytes += bytes;
-            tally.finished_operations += 1;
+            tally.borrow_mut().operation_done();
         });
     }
     {
-        let tally = tally.clone();
+        let first_error = first_error.clone();
         transaction.connect_operation_error(move |_, _, error, details| {
-            // The bindings call FLATPAK_TRANSACTION_ERROR_DETAILS_NON_FATAL `FATAL`.
-            let non_fatal = details.contains(libflatpak::TransactionErrorDetails::FATAL);
+            // libflatpak-sys 0.7 defines FLATPAK_TRANSACTION_ERROR_DETAILS_NON_FATAL = 1 (lib.rs),
+            // and the generated libflatpak 0.7 names that bit `TransactionErrorDetails::FATAL`
+            // (auto/flags.rs: `const FATAL = ffi::FLATPAK_TRANSACTION_ERROR_DETAILS_NON_FATAL`).
+            // The C constant is tested here, so the misleading name cannot invert the rule.
+            let non_fatal =
+                details.bits() & libflatpak::ffi::FLATPAK_TRANSACTION_ERROR_DETAILS_NON_FATAL != 0;
             if !non_fatal {
-                tally
+                first_error
                     .borrow_mut()
-                    .error
                     .get_or_insert_with(|| error.clone());
             }
             // Go on after a non-fatal error (a related ref), stop at a fatal one.
@@ -236,7 +196,7 @@ fn transact(
             Err(FlatpakError::Cancelled)
         }
         Err(err) => {
-            let first = tally.borrow_mut().error.take();
+            let first = first_error.borrow_mut().take();
             Err(mapped(first.as_ref().unwrap_or(&err)))
         }
     }

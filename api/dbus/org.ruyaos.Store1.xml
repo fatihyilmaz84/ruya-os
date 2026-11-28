@@ -13,6 +13,17 @@
     "already-installed" Install of an installed app
     "not-installed"     Uninstall/Update/Rollback of an app that is not installed
     "no-update"         Update of an app with no update available
+    "incompatible"      Install/Update of an app whose x-ruya-min-api-level is above this console's
+                        RUYA_API_LEVEL (checked after already-installed / not-installed / no-update;
+                        Uninstall and Rollback are not gated)
+    "play-managed"      Install/Update/Uninstall/Rollback of a .play app (RUY-1244): Play1 owns its
+                        install, update, rollback and removal; the Store only lists it. A .play app is
+                        an installed app whose Flatpak origin is the console's own remote
+                        "ruyaos-play-local", or an app that is not installed and is offered by that
+                        remote (Play1.Remove leaves the commit there, so a removed game is still
+                        listed, and Install of it is Play1's too). Answered before every other check
+                        (after "invalid" and "unknown-app"), runs no Flatpak command. An installed
+                        app whose origin could not be read is not treated as .play.
     "busy"              a job for that app is already queued or running
     "forbidden"         the caller is not allowed (AddRemote and the permission changes need an
                         admin; high-risk permissions need the admin PIN at install, which the shell
@@ -58,18 +69,23 @@
                      it) | "restarted" (paused in an earlier boot: the objects it fetched are gone,
                      Resume starts the download over)
     phase        s   "download" | "install" | "update" | "remove"
-    percent      u   0-100: libflatpak's own progress of the whole transaction (it counts objects
-                     this boot already has, so a resumed install starts above 0), never decreasing
-                     within a job, across its runs too; 100 for an "ok" job, 0 for one that never ran
-    bytes_done   t   bytes fetched over the network for this job, all its runs added up (what
-                     GetDownloadStats counts; after a resume it can exceed the completed share,
-                     because objects in flight at the pause are fetched again); never decreasing
+    percent      u   0-100: the whole transaction's completion, each operation's libflatpak progress
+                     weighted by its download size (by the count of operations when no size is
+                     known); libflatpak counts objects this boot already has, so a resumed install
+                     starts above 0. Never decreasing within a job, across its runs too; 100 for an
+                     "ok" job, 0 for one that never ran
+    bytes_done   t   the bytes libflatpak reports transferred for this job (bytes_transferred),
+                     all its runs added up (what GetDownloadStats counts); never decreasing. Not
+                     strictly network bytes: a resumed run also counts the objects it reuses from
+                     this boot's staging directory (RUY-28, the Dell: 120 MB reported, 104 MB
+                     pulled), and objects in flight at the pause are fetched again, so after a
+                     resume it can exceed bytes_total
     bytes_total  t   the sum of the transaction's operations' download sizes, known before the
                      first byte; 0 = unknown (the UI then shows no size)
     rate_bps     t   smoothed rate while running: byte counts sampled once a second, exponential
                      smoothing with a 5 s time constant; 0 after 10 s without a byte; 0 = unknown
-    eta_s        u   bytes_total * (100 - percent) / 100 / rate_bps rounded up while running;
-                     0 = unknown (the total or the rate is 0)
+    eta_s        u   while running, the bytes left (bytes_total * (100 - percent) / 100) at
+                     rate_bps, rounded up; 0 = unknown (the total or the rate is 0)
     position     u   1-based place among the queued jobs (MoveJob), 0 for running, paused and
                      finished jobs
     resumable    b   PauseJob is offered: true for install and update jobs (they download), false
@@ -79,7 +95,8 @@
 
   Day record (a{sv}), keys:
     day          s   the local day, "YYYY-MM-DD"
-    bytes        t   bytes this service fetched that day
+    bytes        t   bytes this service's jobs reported that day (bytes_done: after a resume it
+                     can count reused objects too, so it can overstate the network's count)
     jobs         u   jobs that finished that day, whatever their status
     failed       u   of those, the ones that failed (any status but "ok" and "cancelled")
 
@@ -127,9 +144,11 @@
                          the shell maps them to words; absent = none
     screenshots     aa{sv} GetApp only: absent from Search and ListInstalled. AppStream order, the
                          type="default" one first, at most 10. Each {image s, thumb s, caption s}:
-                         image = URL of the widest <image> at most 1920 px wide (the type="source"
-                         one if none has a width); thumb = the narrowest at least 400 px wide (else
-                         image); caption = <caption> or "".
+                         image = URL of the widest <image> with a width of at most 1920 px; if none
+                         has one, the type="source" image, whatever its size; if there is none of
+                         those, the first <image>. thumb = the narrowest <image> at least 400 px
+                         wide; if none is, the same URL as image. A screenshot with no <image> is
+                         left out. caption = <caption> or "".
     icon            s    URL (https: or file:) or "" - the shell draws a generated tile then
     tile            s    URL or ""
     hero            s    URL or ""
@@ -138,7 +157,10 @@
     compatible      b    false when the app's x-ruya-min-api-level is above this console's RUYA_API_LEVEL
                          (os-release): the shell hides it from the lists and its page cannot install
                          it. Absent from an older service: a client reads it as true. Installed apps
-                         that no longer fit stay installed.
+                         that no longer fit stay installed. Install and Update of such an app answer
+                         "incompatible" (the service refuses, whatever the client does).
+    min_api_level   u    the API level the app asks for (x-ruya-min-api-level), 0 = none; always
+                         present from this service, absent from an older one (a client reads 0)
 -->
 <node>
   <interface name="org.ruyaos.Store1">
@@ -260,10 +282,11 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- Per local day, newest first, the days of the last `days` (1..90, today included) that
-         have bytes, each a Day record (see the header); status "invalid" for any other `days`.
-         Kept in a root-only ledger beside the job table (download-stats in the state directory)
-         for 90 days, at most 90 entries. -->
+    <!-- Day records (see the header), one per local day, newest first, at most `days` (1..90),
+         days without bytes left out, as Update1's (the shell adds the two up per day). "invalid"
+         for days 0 or above 90, "failed" when the ledger cannot be read (it is then left as it
+         is and nothing more is counted). Kept in a root-only ledger beside the job table
+         (downloads.json in the state directory, ruya-jobs' format) for 90 days. -->
     <method name="GetDownloadStats">
       <arg name="days" type="u" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -321,6 +344,11 @@
       installed app with that id), "not-withdrawable", "forbidden", "failed" (the metadata or the
       override could not be read or written). Each reads Flatpak's installed set first, like
       Install (InstalledChanged).
+
+      Reads never wait for each other: GetPermissions and GetWithdrawnCounts take no lock against
+      one another. A read waits only for a change that is under way (a restore resets the override
+      and writes the rest back, two steps), so it answers from the override before the change or
+      after it, never from the step in between.
     -->
 
     <!-- effective: what the app gets now (its metadata with the override on top), in contract order.
@@ -333,6 +361,20 @@
       <arg name="effective" type="as" direction="out"/>
       <arg name="withdrawn" type="as" direction="out"/>
       <arg name="withdrawable" type="as" direction="out"/>
+    </method>
+
+    <!-- How many of its permissions the console withdraws, for every installed app at once (the
+         Settings list of apps shows it on each row, so it asks once instead of GetPermissions per
+         app). counts: app id -> the length of that app's `withdrawn` list in GetPermissions, from
+         the same rule. Only installed apps with at least one withdrawn key are listed; an app that
+         is not listed has none. Reads Flatpak's installed set once and every override in one
+         pass; only an app that has an override costs one more read (its metadata), the others
+         cost nothing. An app whose metadata cannot be read is left out (the service logs it).
+         Open to the shell for every profile, like GetPermissions. Statuses: "ok", "failed" (the
+         overrides could not be read; counts is empty then). -->
+    <method name="GetWithdrawnCounts">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="counts" type="a{su}" direction="out"/>
     </method>
 
     <!-- Adds the key's withdrawal to the app's override. "ok" also when it is withdrawn already. -->

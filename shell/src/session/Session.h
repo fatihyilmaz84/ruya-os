@@ -10,13 +10,14 @@
 #include <memory>
 
 // QML face of org.ruyaos.Session1: launch an installed app as a profile, stop it, and the list
-// of what runs. Backend: RUYA_SERVICES=mock|dbus; the default is D-Bus on Linux (ruya-session,
-// T-139) and the mock elsewhere, like Store and Profiles.
+// of what runs. Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
 // Running records are plain objects: { instance, appId, item, parent, profile, started, state, frozen }.
+// `frozen` follows FrozenChanged and `state` becomes "stopping" on AppStopping, both in place; a later
+// ListRunning reply replaces the whole list (one computed before a stop can say "running" again).
 // `item` is the Library1 item id ("flatpak:<appId>", or "steam:<appid>" for a Steam game) and `parent`
 // the instance of the Steam instance a game runs under ("" for every other record), ADR-041.
-class Session : public QObject
+class Session : public SessionSignals
 {
     Q_OBJECT
     QML_ELEMENT
@@ -69,6 +70,9 @@ public:
     Q_INVOKABLE void mockIgnoreStop(bool ignore);
     // Kill answers `status` and does nothing (RUY-736); "" is the normal answer again (and after mockReset).
     Q_INVOKABLE void mockKillAnswer(const QString &status);
+    // Stop answers `status` and does nothing (a refused Stop, RUY-1238); "" is the normal answer again (and
+    // after mockReset).
+    Q_INVOKABLE void mockStopAnswer(const QString &status);
     // The process id the mock gives a launched instance's window client (0 when unknown), T-459.
     Q_INVOKABLE int mockPidOf(const QString &instance) const;
     // A Steam game starts under the running instance `parentInstance` (ADR-041, for B6's tests): a child
@@ -80,27 +84,26 @@ public:
     // A Steam game LaunchItem starts from now on is "launch-failed" after `ms` without its scope
     // (ruya-session's 120 s, again after mockReset), RUY-1067.
     Q_INVOKABLE void mockChildLaunchWait(int ms);
+    // The system goes down (ruya-session's StopAll, RUY-888), replayed in the service's order (RUY-1235):
+    // AppStopping for every run (children first), then the FrozenChanged(false) of each frozen one's thaw;
+    // each run ends later with AppExited, as a Stop of it would (mockStopDelay, mockIgnoreStop).
+    Q_INVOKABLE void mockStopAll();
+    // A ListRunning reply computed now reaches this client after `ms` (RUY-1238): the race of a reply that
+    // crosses a stop, whose "running" overwrites the "stopping" AppStopping set until the next refresh.
+    Q_INVOKABLE void mockListRunningLate(int ms);
     // "freeze <instance>", "thaw <instance>", "stop <instance>", "kill <instance>" and "forward steam:<appid>"
     // (a Steam game handed to the running Steam) in the order they were asked.
     Q_INVOKABLE QStringList mockCalls() const;
 
 signals:
+    // The Session1 signals (launchFinished ... appExited) are SessionSignals', declared once for the backend
+    // and this facade (RUY-1242).
     void runningChanged();
-    // status: see api/dbus/org.ruyaos.Session1.xml; `instance` is set on "ok" only.
-    void launchFinished(const QString &appId, const QString &profile, const QString &status, const QString &instance);
-    void launchItemFinished(const QString &item, const QString &profile, const QString &status, const QString &instance);
-    void stopFinished(const QString &instance, const QString &status);
-    void killFinished(const QString &instance, const QString &status);
-    void freezeFinished(const QString &instance, const QString &status);
-    void thawFinished(const QString &instance, const QString &status);
-    void frozenChanged(const QString &instance, bool frozen);
-    // status: "ok" | "invalid" | "not-found" | "failed"; `instance` is set on "ok" only.
-    void instanceOfPidFinished(int pid, const QString &status, const QString &instance);
-    void appStarted(const QString &instance, const QString &appId);
-    // reason: "quit" | "crashed" | "killed" | "launch-failed"
-    void appExited(const QString &instance, const QString &appId, int exitCode, const QString &reason);
 
 private:
+    // Sets `key` of the running record of `instance` in place (runningChanged when it changed).
+    void setRecordValue(const QString &instance, const QString &key, const QVariant &value);
+
     std::unique_ptr<SessionBackend> m_backend;
     QVariantList m_running;
 };

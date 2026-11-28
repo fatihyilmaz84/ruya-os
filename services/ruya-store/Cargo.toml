@@ -10,13 +10,14 @@ rust-version.workspace = true
 quick-xml = "0.37"  # AppStream metadata (pure Rust, no libappstream to link)
 flate2 = "1"  # appstream.xml.gz written by flatpak (pure Rust backend)
 ruya-flatpak = { path = "../ruya-flatpak" }  # app ids, the override command lines (RUY-923) and the OARS age label (RUY-914)
+ruya-play-art = { path = "../ruya-play-art" }  # PLAY_REMOTE, the remote a .play app is installed from, shared with ruya-play and ruya-library (it pulls in image and moxcms, which ruya-store does not call; RUY-1244)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 futures-lite = "2"
 async-io = "2"  # timers; already in the tree through zbus
 blocking = "1"  # runs the blocking AddRemote off the executor; already in the tree through zbus
 async-channel = "2"  # job events from the runner thread to the signal emitter; already in the tree through zbus
 ruya-jobs = { path = "../ruya-jobs" }  # the job record's rate, ETA and the download stats ledger (ADR-026, shared with ruya-update)
-ruya-days = { path = "../ruya-days" }  # the ledger's local day
+ruya-calendar = { path = "../ruya-calendar" }  # the system zone's offset: the ledger's local day
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libflatpak = "0.7"  # transactions with bytes and a cancel (RUY-28: the CLI prints no bytes); MIT, over Fedora's flatpak-libs

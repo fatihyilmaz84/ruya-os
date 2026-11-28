@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# modes: check clean downloads security perms
+# modes: check clean downloads playmanaged security perms
 # Checks ruya-store (org.ruyaos.Store1, T-134) inside a running VM, as root. It builds a tiny signed
 # Flatpak repository (one runtime, one app, no download), adds it through the service and drives
 # install / uninstall over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-store-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|downloads|perms|security|clean]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|downloads|playmanaged|perms|security|clean]
 # Works with or without a saved profile: "AddRemote by the shell" is forbidden when no admin profile
 # is active, and allowed (then undone) when one is (the service asks Profiles1 for the active one).
 # RUY-679: it removes a leftover test runtime of another check (vm-session-check) first.
@@ -13,6 +13,8 @@ svc=org.ruyaos.Store1
 path=/org/ruyaos/Store1
 ifc=org.ruyaos.Store1
 app=org.ruyaos.TestApp
+# RUY-634: asks for API level 99, far above the console's: Install and Update refuse it, nothing is queued.
+fut=org.ruyaos.TestFuture
 rt=org.ruyaos.TestRuntime
 remote=ruyaos-test
 work=/var/lib/ruya-store-test
@@ -60,7 +62,6 @@ build_repo() {
   <categories><category>Game</category></categories>
   <screenshots><screenshot type="default"><image type="source" width="800" height="450">https://example.org/ruya-store-test.png</image></screenshot></screenshots>
   <releases><release version="1.2.3" date="2024-03-01"><description><p>Check release.</p></description></release></releases>
-  <custom><value key="x-ruya-min-api-level">99</value></custom>
 </component>
 EOF
     # build-update-repo reads the catalogue from files/share/app-info (flatpak-builder composes it;
@@ -72,6 +73,24 @@ EOF
     flatpak build-export --runtime $sign "$work/repo" "$work/rt" stable || return 1
     flatpak build-finish --command=hello --share=network --socket=pulseaudio "$work/app" || return 1
     flatpak build-export $sign "$work/repo" "$work/app" stable || return 1
+    # The future app: metadata and a catalogue entry, one tiny file (it is never installed).
+    mkdir -p "$work/fut/files/bin" "$work/fut/files/share/metainfo" "$work/fut/files/share/app-info/xmls" "$work/fut/var"
+    printf '#!/bin/sh\necho hello\n' > "$work/fut/files/bin/hello"; chmod 755 "$work/fut/files/bin/hello"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=hello\n' "$fut" "$rt" "$rt" > "$work/fut/metadata"
+    cat > "$work/fut/files/share/metainfo/$fut.metainfo.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>$fut</id>
+  <name>Test Future App</name>
+  <summary>Asks for a newer RuyaOS than this console has</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <custom><value key="x-ruya-min-api-level">99</value></custom>
+</component>
+EOF
+    { echo '<?xml version="1.0" encoding="UTF-8"?>'; echo '<components version="0.16" origin="flatpak">'
+      sed 1d "$work/fut/files/share/metainfo/$fut.metainfo.xml"; echo '</components>'; }         | gzip -9n > "$work/fut/files/share/app-info/xmls/$fut.xml.gz"
+    flatpak build-finish --command=hello "$work/fut" || return 1
+    flatpak build-export $sign "$work/repo" "$work/fut" stable || return 1
     flatpak build-update-repo $sign "$work/repo" || echo "(build-update-repo warned: appstream data may be missing, the store falls back to the id)"
     {
         printf '[Flatpak Repo]\nTitle=Store check\nUrl=file://%s/repo\n' "$work"
@@ -96,25 +115,31 @@ wait_job() { wait_job_in "$work/signals.log" "$1" "$2"; } # job-id, seconds
 # --- downloads (RUY-28): bytes, rate, pause, resume, cancel over a throttled local remote
 dapp=org.ruyaos.TestDownload
 dapp2=org.ruyaos.TestDownloadTwo
+# The SIGKILL step's app: a fresh one, so the objects it reuses can only be the ones the killed pull staged.
+dapp3=org.ruyaos.TestDownloadThree
 drt=org.ruyaos.TestDownloadRuntime
 dremote=ruyaos-dl-test
 dwork=/var/lib/ruya-store-dl-test
 dport=18086
 
-# serve_throttled <dir> <port> <bytes per second> <marker>: serves <dir> over HTTP on 127.0.0.1 at that rate
-# for all connections together (OSTree fetches objects in parallel), in the background; prints the PID. The
-# marker file appears once an object is asked for: then bytes are flowing.
+# serve_throttled <dir> <port> <bytes per second> <marker> [<counter>]: serves <dir> over HTTP on 127.0.0.1 at
+# that rate for all connections together (OSTree fetches objects in parallel), in the background; prints the
+# PID. The marker file appears once an object is asked for: then bytes are flowing. The counter file, when
+# given, holds the bytes of objects sent so far (what came over the network, whatever libflatpak reports).
 serve_throttled() {
     python3 - "$@" > /dev/null 2>&1 <<'PYEOF' &
 import http.server, os, sys, threading, time
 root, port, rate, marker = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+counter = sys.argv[5] if len(sys.argv) > 5 else None
 lock = threading.Lock()
 due = [time.monotonic()]
+sent = [0]
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=root, **k)
     def copyfile(self, src, dst):
-        if "/objects/" in self.path:
+        objects = "/objects/" in self.path
+        if objects:
             open(marker, "a").close()
         while True:
             chunk = src.read(65536)
@@ -125,6 +150,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 due[0] = at + len(chunk) / rate
             time.sleep(max(0.0, at - time.monotonic()))
             dst.write(chunk)
+            if objects and counter:
+                with lock:
+                    sent[0] += len(chunk)
+                    with open(counter + ".tmp", "w") as f:
+                        f.write(str(sent[0]))
+                    os.replace(counter + ".tmp", counter)
     def log_message(self, *a):
         pass
 http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
@@ -159,6 +190,35 @@ PYEOF
 # never_decreasing <field number>: whether that column of job_records output on stdin never goes down.
 never_decreasing() { awk -v f="$1" 'NR > 1 && $f + 0 < last + 0 {bad = 1} {last = $f} END {exit bad}'; }
 
+# listed_job <job>: "state status reason" of that job in a `busctl --json=short call ... ListJobs` answer on
+# stdin, "-" for an empty value; nothing when the job is not listed.
+listed_job() {
+    python3 -c '
+import json, sys
+job = sys.argv[1]
+try:
+    answer = json.loads(sys.stdin.read())
+except ValueError:
+    sys.exit(0)
+for jobs in answer.get("data") or []:
+    for rec in jobs if isinstance(jobs, list) else []:
+        if not isinstance(rec, dict):
+            continue
+        rec = {k: (v.get("data") if isinstance(v, dict) else v) for k, v in rec.items()}
+        if rec.get("id") == job:
+            print(" ".join(str(rec.get(k, "")) or "-" for k in ("state", "status", "reason")))
+' "$1"
+}
+
+# served_bytes: the bytes of objects the throttled server has sent so far.
+served_bytes() { cat "$dwork/sent" 2>/dev/null || echo 0; }
+
+# store_rss: ruya-store's resident memory in kB (0 when it does not run).
+store_rss() {
+    spid="$(systemctl show -p MainPID --value ruya-store)"
+    [ "${spid:-0}" -gt 0 ] && ps -o rss= -p "$spid" | tr -d ' ' || echo 0
+}
+
 # A signed repository with a runtime and two apps of many incompressible files each (OSTree keeps whole
 # objects in its staging directory over a pause: a few big files would leave nothing to resume).
 dl_repo() {
@@ -172,7 +232,7 @@ dl_repo() {
     dsign="--gpg-sign=$dkey --gpg-homedir=$dwork/gpg"
     # shellcheck disable=SC2086
     flatpak build-export --runtime $dsign "$dwork/repo" "$dwork/rt" stable >/dev/null 2>&1 || return 1
-    for spec in "$dapp:60" "$dapp2:40"; do
+    for spec in "$dapp:60" "$dapp2:40" "$dapp3:30"; do
         id="${spec%%:*}"; files="${spec##*:}"; dir="$dwork/app-$id"
         mkdir -p "$dir/files/bin" "$dir/files/share/payload" "$dir/var"
         i=0
@@ -193,7 +253,7 @@ dl_clean() {
     [ -n "${dserver:-}" ] && kill "$dserver" 2>/dev/null
     pkill -f "python3 - $dwork " 2>/dev/null
     [ -n "${dmon:-}" ] && kill "$dmon" 2>/dev/null
-    flatpak uninstall --system -y --noninteractive "$dapp" "$dapp2" "$drt" >/dev/null 2>&1
+    flatpak uninstall --system -y --noninteractive "$dapp" "$dapp2" "$dapp3" "$drt" >/dev/null 2>&1
     flatpak remote-delete --system --force "$dremote" >/dev/null 2>&1
     rm -rf "$dwork"
 }
@@ -268,10 +328,30 @@ perms_probe() { flatpak run --system "$papp" 2>/dev/null | tr '\n' ' '; }
 perms_devices_of() { sed -n 's/^devices=//p' | tr ';' '\n' | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
 perms_devices() { flatpak override --system --show "$papp" | perms_devices_of; }
 perms_call() { busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
+# The count GetWithdrawnCounts (busctl: `sa{su} "ok" 2 "<id>" 2 "<id>" 1`) gives the test app, on stdin; nothing when
+# the app is not listed.
+perms_count_of() { sed -n "s/^sa{su} \"ok\" [0-9][0-9]* .*\"$papp\" \([0-9][0-9]*\).*/\1/p"; }
+# Whole milliseconds a command takes, wall clock (RUY-1190: the cost of a read under load).
+perms_ms() { local t0 t1; t0="$(date +%s%N)"; "$@" >/dev/null 2>&1; t1="$(date +%s%N)"; echo $(( (t1 - t0) / 1000000 )); }
 perms_clean() {
     flatpak uninstall --system -y --noninteractive "$papp" "$prt" >/dev/null 2>&1
     flatpak override --system --reset "$papp" >/dev/null 2>&1
     flatpak remote-delete --system --force "$premote" >/dev/null 2>&1
+    rm -rf "$pwork"
+}
+
+# --- playmanaged (RUY-1244): the Store leaves a .play app to Play1
+# The console's own remote, where ruya-play installs every .play app from (`ruya_play_art::PLAY_REMOTE`).
+play_remote=ruyaos-play-local
+# The status of a Store1 job call (busctl: `ss "play-managed" ""`), on stdin.
+store_status_of() { sed -n 's/^ss "\([^"]*\)".*/\1/p'; }
+# Whether the system installation has the remote already (a .play app was installed on this VM).
+play_remote_exists() { flatpak remotes --system --columns=name 2>/dev/null | grep -qx "$play_remote"; }
+# Whether the remote is the stand-in this check added: its URL is the test repository under $pwork.
+playmanaged_remote_is_ours() { flatpak remotes --system --columns=name,url 2>/dev/null | grep -q "^$play_remote[[:space:]].*file://$pwork/repo"; }
+playmanaged_clean() {
+    flatpak uninstall --system -y --noninteractive "$papp" "$prt" >/dev/null 2>&1
+    flatpak remote-delete --system --force "$play_remote" >/dev/null 2>&1
     rm -rf "$pwork"
 }
 
@@ -289,18 +369,25 @@ clean)
     rm -rf "$work"
     perms_clean
     dl_clean
+    # The stand-in remote of `playmanaged`, only when it is the one this check made, by its URL (the real
+    # remote of a .play app is never removed here).
+    playmanaged_remote_is_ours && playmanaged_clean
     ;;
 downloads)
     # RUY-28: an install from a large local remote served at 3 MB/s shows bytes_done and rate_bps moving in
     # JobChanged; PauseJob stops it (paused, no JobFinished) and the queue goes on; a second install is
-    # cancelled (cancelled, nothing installed); a staged object is corrupted while paused, and ResumeJob still
-    # ends ok with every payload file as it was built; GetDownloadStats counts today's bytes.
+    # cancelled (cancelled, nothing installed); ResumeJob ends ok with every payload file as it was built. Then
+    # ruya-store is killed (SIGKILL) mid-pull: the job is failed/interrupted, the reinstall pulls less than the
+    # whole app (the staged objects survived and were reused), `ostree fsck` is clean and the installed commit
+    # is the one built. Staged objects are not checked again on resume (decision (c), ADR-026): the integrity
+    # boundary is OSTree's check at fetch. GetDownloadStats counts today's bytes; the service's RSS is printed
+    # before and after three transactions.
     echo "flatpak: $(flatpak --version)"
     dl_clean
-    dl_repo && ok "download test repository built (two apps, 120 and 80 MB)" || { bad "cannot build the download test repository"; dl_clean; exit 1; }
+    dl_repo && ok "download test repository built (three apps, 120, 80 and 60 MB)" || { bad "cannot build the download test repository"; dl_clean; exit 1; }
     trap dl_clean EXIT
     : > "$dwork/served"; rm -f "$dwork/served"
-    dserver="$(serve_throttled "$dwork" "$dport" 3000000 "$dwork/served")"
+    dserver="$(serve_throttled "$dwork" "$dport" 3000000 "$dwork/served" "$dwork/sent")"
     sleep 1
     # AddRemote takes https: and file: only; the throttled remote is plain http on localhost, added by root.
     flatpak remote-add --system --gpg-import="$dwork/key.gpg" "$dremote" "http://127.0.0.1:$dport/repo" \
@@ -314,6 +401,7 @@ downloads)
     busctl --system --json=short monitor "$svc" > "$dwork/signals.log" 2>&1 &
     dmon=$!
     sleep 2
+    rss_before="$(store_rss)"
 
     echo "--- bytes and rate"
     out="$(dl_call Install s "$dapp")"
@@ -333,16 +421,6 @@ downloads)
     dl_wait "$job" 20 '$1 == "paused"' && ok "JobChanged: paused" || bad "the job never reported paused"
     paused_bytes="$(job_records "$job" "$dwork/signals.log" | awk '$1 == "paused" {b = $3} END {print b + 0}')"
     paused_line="$(wc -l < "$dwork/signals.log")"
-    # Right after the pause: the objects fetched so far wait in OSTree's staging directory of this boot.
-    # One of them is overwritten; the resume must not deploy it (RUY-28 measured on the Dell that it
-    # does: OSTree does not check staged objects again).
-    staged="$(find /var/lib/flatpak/repo/tmp -path '*staging-*' -type f -size +1M 2>/dev/null | head -1)"
-    if [ -n "$staged" ]; then
-        dd if=/dev/zero of="$staged" bs=4096 count=1 conv=notrunc 2>/dev/null && ok "corrupted the staged object $staged" || bad "could not write $staged"
-    else
-        echo "UNVERIFIED: no staged object above 1 MB to corrupt; the staging directories hold:"
-        find /var/lib/flatpak/repo/tmp -path '*staging-*' -type f -printf '%s %p\n' 2>/dev/null | sort -n | tail -5
-    fi
     sleep 3
     grep -h '"member":"JobFinished"' "$dwork/signals.log" | grep -q "\"$job\"" && bad "a pause sent JobFinished" || ok "no JobFinished for the pause"
     flatpak list --system --app --columns=application | grep -qx "$dapp" && bad "the paused app is installed" || ok "the paused app is not installed"
@@ -376,19 +454,117 @@ downloads)
     tail -n +"$paused_line" "$dwork/signals.log" | grep -q '"member":"JobChanged"' && ok "JobChanged after the resume" || bad "no JobChanged after the resume"
     deployed="$(flatpak info --system --show-location "$dapp" 2>/dev/null)/files/share/payload"
     if ( cd "$deployed" 2>/dev/null && sha256sum -c --quiet "$dwork/$dapp.sha256" ); then
-        ok "every deployed payload file is the one built: the corrupted object was not used"
+        ok "every deployed payload file of the resumed install is the one built"
     else
-        bad "the deployed payload differs from the built one (a corrupted staged object reached the app)"
+        bad "the deployed payload of the resumed install differs from the built one"
     fi
+    # Three transactions ran in the service (the paused run, the cancelled one, the resumed one): the lead
+    # moves transactions to a bus-less helper if this grows from run to run.
+    echo "INFO: ruya-store RSS before and after three transactions: ${rss_before} kB -> $(store_rss) kB"
+
+    echo "--- SIGKILL mid-pull: the staged objects survive, nothing deployed is damaged"
+    sent_before="$(served_bytes)"
+    out="$(dl_call Install s "$dapp3")"
+    job3="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$job3" ] && ok "Install queued $job3" || bad "Install of the third app: $out"
+    dl_wait "$job3" 120 '$1 == "running" && $3 > 20000000' && ok "the third install is pulling (bytes_done above 20 MB)" || bad "the third install never pulled 20 MB"
+    pid="$(systemctl show -p MainPID --value ruya-store)"
+    kill -KILL "$pid" && ok "SIGKILL to ruya-store ($pid) while it pulls" || bad "could not kill ruya-store ($pid)"
+    sent_killed=$(( $(served_bytes) - sent_before ))
+    kill "$dmon" 2>/dev/null
+    # The unit restarts on failure; the job table says what happened to the killed job.
+    n=0
+    until listed="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListJobs 2>/dev/null | listed_job "$job3")" \
+        && [ -n "$listed" ] || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    [ "$(systemctl show -p MainPID --value ruya-store)" != "$pid" ] && ok "ruya-store came back with another PID" || bad "ruya-store did not restart"
+    [ "$listed" = "finished failed interrupted" ] && ok "the killed job is listed finished, failed, interrupted" || bad "the killed job is listed as: '${listed:-nothing}'"
+    flatpak list --system --app --columns=application | grep -qx "$dapp3" && bad "the killed install is installed" || ok "the killed install left nothing installed"
+    busctl --system --json=short monitor "$svc" >> "$dwork/signals.log" 2>&1 &
+    dmon=$!
+    sleep 2
+    sent_mark="$(served_bytes)"
+    out="$(dl_call Install s "$dapp3")"
+    job4="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$job4" ] && ok "Install queued $job4 again" || bad "the reinstall: $out"
+    fin4="$(wait_job_in "$dwork/signals.log" "$job4" 300)" || fin4=""
+    echo "$fin4" | grep -q '"ok"' && ok "the reinstall finished ok" || bad "the reinstall finished as: ${fin4:-nothing within 300 s}"
+    sent_again=$(( $(served_bytes) - sent_mark ))
+    total3="$(job_records "$job4" "$dwork/signals.log" | awk '$5 > 0 {t = $5} END {print t + 0}')"
+    echo "the killed pull was sent $sent_killed bytes; the reinstall $sent_again of $total3"
+    [ "$total3" -gt 0 ] && [ "$sent_again" -lt "$total3" ] \
+        && ok "the reinstall pulled less than the whole app: the objects staged before the SIGKILL were reused" \
+        || bad "the reinstall pulled $sent_again of $total3 bytes: nothing staged was reused"
+    ostree fsck --repo=/var/lib/flatpak/repo > "$dwork/fsck.log" 2>&1 \
+        && ok "ostree fsck --repo=/var/lib/flatpak/repo is clean" || bad "ostree fsck: $(tail -3 "$dwork/fsck.log" | tr '\n' ';')"
+    built="$(ostree --repo="$dwork/repo" rev-parse "app/$dapp3/x86_64/stable" 2>/dev/null)"
+    installed="$(flatpak info --system --show-commit "$dapp3" 2>/dev/null)"
+    [ -n "$built" ] && [ "$installed" = "$built" ] && ok "the installed commit is the one built ($built)" || bad "the installed commit '$installed' is not the built '$built'"
+    deployed="$(flatpak info --system --show-location "$dapp3" 2>/dev/null)/files/share/payload"
+    ( cd "$deployed" 2>/dev/null && sha256sum -c --quiet "$dwork/$dapp3.sha256" ) \
+        && ok "every deployed payload file of the reinstall is the one built" || bad "the deployed payload of the reinstall differs from the built one"
 
     echo "--- stats"
     stats="$(dl_call GetDownloadStats u 1)"
     echo "$stats" | head -c 300; echo
     case "$stats" in 'saa{sv} "ok" 1 '*) ok "GetDownloadStats: today has bytes";; *) bad "GetDownloadStats 1: $stats";; esac
     case "$(dl_call GetDownloadStats u 0)" in 'saa{sv} "invalid" 0') ok "GetDownloadStats 0: invalid";; *) bad "GetDownloadStats 0";; esac
-    [ -s /var/lib/ruya-store/download-stats ] && ok "the ledger is in the state directory" || bad "/var/lib/ruya-store/download-stats is missing"
+    [ -s /var/lib/ruya-store/downloads.json ] && ok "the ledger is in the state directory" || bad "/var/lib/ruya-store/downloads.json is missing"
     trap - EXIT
     dl_clean
+    ;;
+playmanaged)
+    # RUY-1244: Play1 owns a .play app's install, update, rollback and removal; Store1 answers play-managed to
+    # Install, Update, Uninstall and Rollback of an app installed from the console's own remote and runs no
+    # Flatpak command, so the app is still installed and still starts. The test app of the perms repository
+    # stands in for a .play app: the rule is the Flatpak origin, not the id (a real package is installed by
+    # vm-play-check.sh; the remote is the one thing the Store reads). The remote is added here, as ruya-play
+    # does on its first install; a VM that has it already (a .play app was installed) is not touched.
+    echo "flatpak: $(flatpak --version)"
+    playmanaged_remote_is_ours && playmanaged_clean      # a killed run's stand-in
+    if play_remote_exists; then
+        echo "UNVERIFIED: this VM already has the remote $play_remote (a .play app was installed); the stand-in cannot use it. Run on a VM without one."
+        exit 0
+    fi
+    perms_clean
+    # The stand-in remote and the app go on every path out of here, a kill included (the remote is not there yet:
+    # the check above ended otherwise).
+    trap playmanaged_clean EXIT
+    perms_repo && ok "test repository built" || { bad "cannot build the test repository"; exit 1; }
+    flatpak remote-add --system --noninteractive "$play_remote" "$pwork/perms.flatpakrepo" >/dev/null 2>&1 \
+        && ok "the stand-in remote $play_remote is added" || { bad "cannot add the remote $play_remote"; exit 1; }
+    flatpak install --system -y --noninteractive "$play_remote" "$papp" >/dev/null 2>&1 \
+        && ok "the test app is installed from $play_remote" || { bad "cannot install $papp from $play_remote"; exit 1; }
+    flatpak list --system --app --columns=application,origin | grep -q "^$papp.*$play_remote\$" \
+        && ok "flatpak says the app's origin is $play_remote" || bad "flatpak origin of $papp: $(flatpak list --system --app --columns=application,origin | grep "$papp")"
+    n=0
+    until perms_call ListInstalled | grep -q "$papp" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    perms_call ListInstalled | grep -q "$papp" && ok "the Store lists the app" || { bad "the Store does not list $papp"; exit 1; }
+    probe_before="$(perms_probe)"
+    case "$probe_before" in *"net="*) ok "the app starts before the calls: $probe_before";; *) bad "the app does not start: '$probe_before'";; esac
+
+    jobs_before="$(perms_call ListJobs | grep -o "$papp" | wc -l)"
+    for call in "Uninstall sb $papp true" "Uninstall sb $papp false" "Update s $papp" "Install s $papp" "Rollback ss $papp abcdef123456"; do
+        # shellcheck disable=SC2086
+        got="$(perms_call $call | store_status_of)"
+        [ "$got" = play-managed ] && ok "$call: play-managed" || bad "$call: '$got'"
+    done
+    sleep 2   # a job the refusal wrongly queued would be running by now
+    [ "$(perms_call ListJobs | grep -o "$papp" | wc -l)" = "$jobs_before" ] && ok "no job was queued for the app" || bad "a job for $papp was queued"
+    flatpak list --system --app --columns=application | grep -qx "$papp" && ok "the app is still installed" || bad "the app was removed"
+    probe_after="$(perms_probe)"
+    case "$probe_after" in *"net="*) ok "the app still starts: $probe_after";; *) bad "the app no longer starts: '$probe_after'";; esac
+    # The other answers are the Store's own still.
+    other="$(perms_call Update s "org.ruyaos.NoSuchApp" | store_status_of)"
+    [ "$other" = unknown-app ] && ok "an unknown app is still unknown-app" || bad "Update of an unknown app: '$other'"
+    # What Play1.Remove does: `flatpak uninstall`. The commit stays in the remote, so the catalogue still offers the
+    # app and Install of it is still Play1's.
+    flatpak uninstall --system -y --noninteractive "$papp" >/dev/null 2>&1
+    n=0
+    while perms_call ListInstalled | grep -q "$papp" && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+    perms_call ListInstalled | grep -q "$papp" && bad "the Store still lists the removed app" || ok "the Store no longer lists the removed app"
+    got="$(perms_call Install s "$papp" | store_status_of)"
+    [ "$got" = play-managed ] && ok "Install of the removed app: play-managed" || bad "Install of the removed app: '$got'"
+    flatpak list --system --app --columns=application | grep -qx "$papp" && bad "the Store installed the removed app" || ok "the removed app stays removed"
     ;;
 perms)
     # RUY-744: (a) a withdrawn network is gone inside the sandbox, (b) withdrawn devices keep /dev/input and
@@ -449,6 +625,29 @@ perms)
         echo "UNVERIFIED: (b) this VM has no /dev/bus/usb"
     fi
 
+    echo "--- GetWithdrawnCounts (RUY-1190): the count of GetPermissions' withdrawn list, in one call"
+    # a{su}: only apps with a withdrawn key are listed. The app has network and all-devices withdrawn now.
+    got="$(perms_call GetWithdrawnCounts)"
+    echo "GetWithdrawnCounts: $got"
+    [ "$(echo "$got" | perms_count_of)" = 2 ] && ok "GetWithdrawnCounts counts 2 withdrawn for the test app" || bad "GetWithdrawnCounts after two withdrawals: $got"
+
+    echo "--- cost (RUY-1190): reads do not queue behind each other"
+    # 36 GetPermissions at once (the Privacy pane used to ask for every app twice), and in the middle of them
+    # one more GetPermissions and the batch, each timed. Before the fix a read held the override lock across
+    # three flatpak starts: 37 in parallel took 1.15 s on the Dell, the last one waited for all the others.
+    # The limits are generous (a loaded VM starts processes slowly); they catch a queue, not a slow disk.
+    limit_one=1500; limit_all=6000
+    t0="$(date +%s%N)"
+    for _ in $(seq 36); do perms_call GetPermissions s "$papp" >/dev/null & done
+    t_get="$(perms_ms perms_call GetPermissions s "$papp")"
+    t_batch="$(perms_ms perms_call GetWithdrawnCounts)"
+    wait
+    t_all=$(( ($(date +%s%N) - t0) / 1000000 ))
+    echo "GetPermissions $t_get ms, GetWithdrawnCounts $t_batch ms among 36 more reads, all $t_all ms"
+    [ "$t_get" -lt "$limit_one" ] && ok "a GetPermissions among 36 others answers in $t_get ms (limit $limit_one)" || bad "a GetPermissions among 36 others took $t_get ms (limit $limit_one)"
+    [ "$t_batch" -lt "$limit_one" ] && ok "GetWithdrawnCounts among 36 reads answers in $t_batch ms (limit $limit_one)" || bad "GetWithdrawnCounts among 36 reads took $t_batch ms (limit $limit_one)"
+    [ "$t_all" -lt "$limit_all" ] && ok "38 reads at once are all answered in $t_all ms (limit $limit_all)" || bad "38 reads at once took $t_all ms (limit $limit_all)"
+
     echo "--- refused keys"
     case "$(perms_call WithdrawPermission ss "$papp" audio)" in 's "not-withdrawable"') ok "audio is not-withdrawable";; *) bad "WithdrawPermission audio";; esac
     case "$(perms_call WithdrawPermission ss "$papp" host-files)" in 's "invalid"') ok "a key the app does not ask for is invalid (an override never grants)";; *) bad "WithdrawPermission host-files";; esac
@@ -466,6 +665,8 @@ perms)
     echo "--- (c) reset"
     case "$(perms_call ResetPermissions s "$papp")" in 's "ok"') ok "ResetPermissions";; *) bad "ResetPermissions";; esac
     [ -z "$(flatpak override --system --show "$papp")" ] && ok "no override left" || bad "an override is left: $(flatpak override --system --show "$papp" | tr '\n' ' ')"
+    got="$(perms_call GetWithdrawnCounts)"
+    case "$got" in 'sa{su} "ok" '*) [ -z "$(echo "$got" | perms_count_of)" ] && ok "GetWithdrawnCounts no longer lists the test app after the reset" || bad "GetWithdrawnCounts still lists the test app after the reset: $got";; *) bad "GetWithdrawnCounts after the reset: $got";; esac
     now="$(perms_probe)"; echo "sandbox: $now"
     case "$now" in *"net=0 "*) bad "(c) the network did not come back: '$now'";; *) ok "(c) the network is back";; esac
     if [ "$host_usb" = yes ]; then
@@ -580,17 +781,25 @@ check)
     echo "$got" | grep -q 'ruya-store-test.png' && ok "the screenshot carries its image URL" || bad "GetApp screenshot url: $got"
     lists="$(as_shell busctl --system call "$svc" "$path" "$ifc" Search sa{sv} "" 0 | grep -Ec '"screenshots"|"release_notes"')"
     [ "$lists" = 0 ] && ok "Search records carry no screenshots or release_notes" || bad "Search carries $lists GetApp-only keys"
-    # RUY-156: the test app asks for API level 99 (x-ruya-min-api-level), far above the console's.
-    echo "$got" | grep -q '"compatible" b false' && ok "GetApp reports compatible=false for a minimum of 99" || bad "GetApp compatible: $got"
-    # Only the test app's own record: the list holds every app of the remotes (Flathub has thousands).
+    # RUY-156: the future app asks for API level 99 (x-ruya-min-api-level), far above the console's;
+    # the test app asks for none (RUY-634: Install refuses an app that does not fit).
+    echo "$got" | grep -q '"compatible" b true' && ok "GetApp reports compatible=true for the test app" || bad "GetApp compatible: $got"
+    echo "$got" | grep -q '"min_api_level" u 0' && ok "GetApp reports min_api_level 0 for the test app" || bad "GetApp min_api_level: $got"
+    fgot="$(busctl --system call "$svc" "$path" "$ifc" GetApp s "$fut")"
+    echo "$fgot" | grep -q '"compatible" b false' && ok "GetApp reports compatible=false for a minimum of 99" || bad "GetApp compatible of $fut: $fgot"
+    echo "$fgot" | grep -q '"min_api_level" u 99' && ok "GetApp reports min_api_level 99" || bad "GetApp min_api_level of $fut: $fgot"
+    # Only the future app's own record: the list holds every app of the remotes (Flathub has thousands).
     # (the dicts are sorted by key, so "compatible" precedes "id": read the JSON, pick the record by its id)
     rec="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" Search sa{sv} "" 0 | python3 -c '
 import json, sys
 for r in json.load(sys.stdin)["data"][0]:
     if r.get("id", {}).get("data") == sys.argv[1]:
         print("compatible=%s" % str(r.get("compatible", {}).get("data")).lower())
-' "$app")"
-    [ "$rec" = "compatible=false" ] && ok "Search carries compatible=false for $app" || bad "Search compatible of $app: '$rec'"
+' "$fut")"
+    [ "$rec" = "compatible=false" ] && ok "Search carries compatible=false for $fut" || bad "Search compatible of $fut: '$rec'"
+    # RUY-634: the service, not the shell's button, refuses it; no job appears.
+    case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$fut")" in 'ss "incompatible" ""'*) ok "Install of $fut: incompatible";; *) bad "Install of $fut was not refused as incompatible";; esac
+    as_shell busctl --system call "$svc" "$path" "$ifc" ListJobs | grep -q "$fut" && bad "the refused Install left a job" || ok "no job for the refused Install"
     case "$(busctl --system call "$svc" "$path" "$ifc" GetApp s org.nope.Missing)" in 'sa{sv} "unknown-app"'*) ok "GetApp of an unknown id";; *) bad "GetApp unknown";; esac
 
     echo "--- Install"
@@ -719,7 +928,8 @@ for r in json.load(sys.stdin)["data"][0]:
     : > "$work/probe2.log"; chmod 666 "$work/probe2.log"
     # The probe's own Store must start the install: the shell's D-Bus backend only tracks jobs it
     # started (an Install by busctl would leave its job list empty and the test vacuous).
-    sed "s/property string installApp: \"\"/property string installApp: \"$app\"/" "$work/probe.qml" > "$work/probe2.qml"
+    sed -e "s/property string installApp: \"\"/property string installApp: \"$app\"/" \
+        -e "s/property string futureApp: \"\"/property string futureApp: \"$fut\"/" "$work/probe.qml" > "$work/probe2.qml"
     chmod 644 "$work/probe2.qml"
     grep -q "installApp: \"$app\"" "$work/probe2.qml" || bad "could not set installApp in the probe copy"
     as_shell env XDG_RUNTIME_DIR="/run/user/$uid" QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 \
@@ -729,8 +939,8 @@ for r in json.load(sys.stdin)["data"][0]:
     n=0
     until grep -a -q "store-probe: jobsChanged {\"$app\"" "$work/probe2.log" || [ "$n" -ge 120 ]; do sleep 0.2; n=$((n + 1)); done
     grep -a -q "store-probe: install requested $app" "$work/probe2.log" && ok "the shell's Store requested the install" || bad "the probe never requested the install"
-    # RUY-156: the shell's Store, over D-Bus, sees the test app (minimum level 99) as incompatible.
-    grep -a -q "store-probe: compatible $app false" "$work/probe2.log" && ok "the shell's Store reads compatible=false over D-Bus" || bad "the shell's Store did not read compatible=false"
+    # RUY-156: the shell's Store, over D-Bus, sees the future app (minimum level 99) as incompatible.
+    grep -a -q "store-probe: compatible $fut false" "$work/probe2.log" && ok "the shell's Store reads compatible=false over D-Bus" || bad "the shell's Store did not read compatible=false"
     if grep -a -q "store-probe: jobsChanged {\"$app\"" "$work/probe2.log"; then
         ok "the job is in the shell's Store.jobs"
     else

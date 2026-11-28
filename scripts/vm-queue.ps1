@@ -7,7 +7,7 @@
 # SKIPPED (the reason is in the summary). The .play checks (vm-play-check.sh check|helper|verify|perms|remove|launch,
 # vm-library-check.sh play) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
 # when both exist (build them with `$script:PlayCommand in vm-queue-lib.ps1); otherwise they are SKIPPED with that command.
-# vm-play-check.sh launch-windows also needs output\play-vm\hello-play-wine.play.zip (same command).
+# vm-play-check.sh launch-windows and bundled also need output\play-vm\hello-play-wine.play.zip (same command).
 # Output: output\vm-queue\<script>-<mode>.log (full), output\vm-queue\summary.txt (at most 16 lines: every FAIL or SKIPPED line, passes counted when there are many).
 # Exits 0 when nothing FAILED. Run it only when no other QEMU is running; never builds an image.
 param(
@@ -91,17 +91,16 @@ if ($play.ready) { $files += $play.files }
 & scp @scp @files "root@127.0.0.1:/root/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy helper files to the guest (scp exit $LASTEXITCODE)"); $failed++ }
 
-# ---- a signed-in profile for the checks that need one (RUY-473): on a fresh disk nothing has made one
-# vm-runner-check.sh check and sample run a Windows program on an X display of the signed-in profile (RUY-980).
-# vm-library-check.sh steam signs that profile in and makes its second one itself (RUY-1102).
-$needsProfile = @($Checks | Where-Object { $_ -match "^vm-x11-check\.sh" -or $_ -match "^vm-runner-check\.sh (check|sample)" -or $_ -match "^vm-library-check\.sh steam" }).Count -gt 0
+# ---- a signed-in profile for the checks that need one (RUY-473): on a fresh disk nothing has made one.
+# A check says so itself, in its script's `# needs: profile <mode> ...` line (vm-queue-lib.ps1, RUY-1163).
+$needsProfile = @($Checks | Where-Object { Get-CheckNeedsProfile $_ $PSScriptRoot }).Count -gt 0
 if ($needsProfile) {
-    Write-Host "== vm-goto.ps1 home (a signed-in profile for the x11, runner and steam checks)"
+    Write-Host "== vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')"
     $gotoOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "vm-goto.ps1") home *>&1 | ForEach-Object { "$_" }
     $gotoCode = $LASTEXITCODE
     $gotoOut | Set-Content -Encoding UTF8 (Join-Path $outDir "vm-goto-home.log")
     if ($gotoCode -ne 0) { $lines.Add("FAIL vm-goto.ps1 home (exit $gotoCode): $(Keyline $gotoOut)"); $failed++ }
-    else { $lines.Add("PASS vm-goto.ps1 home (a signed-in profile for the x11, runner and steam checks)") }
+    else { $lines.Add("PASS vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')") }
 }
 
 # ---- run

@@ -462,6 +462,7 @@ FocusScope {
             optionsMenu.dismiss()
             uninstallConfirm.dismiss()
             endWindowGap()
+            stopPadHold = ""    // Lock and a switch take a stopping game's pads too (06 §5.2)
             endLaunch(false)    // nobody to start it for; the app, if it starts, waits hidden (T-164)
             dropCloseScreen()
             dropAllPages()       // the next sign-in starts at home
@@ -598,20 +599,47 @@ FocusScope {
         overlay: systemPanel.open || whosPlaying.pausing || modeConfirm.shown || IdleClock.covered
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
+        heldInFront: root.stopHeldInFront
         lookupPending: root.frontLookupPending
         runningInstances: Session.running.map(r => r.instance)
     }
 
-    // The game whose pads outlive the screen with no app in front (RUY-611, 06 §5.2): a game can still
-    // read its pads while it is frozen behind Home or the Hub, and while it is being closed (Close thaws
-    // it so it can quit), and games save their controller choice on quit (LibreQuake wrote joy_device -1
-    // after "Gamepad removed"). So the route stays "overlay" with its instance
+    // The game whose pads outlive the screen (RUY-611, RUY-1238, 06 §5.2): a game can still read its pads
+    // while it is frozen behind Home or the Hub, and while it is being stopped (a stop thaws it so it can
+    // quit), and games save their controller choice on quit (LibreQuake wrote joy_device -1 after
+    // "Gamepad removed"). So the route stays "overlay" with its instance
     //   - while the game that was in front last is frozen (Home or the Hub over it), and
-    //   - while an instance Close asked to stop, whose pads the route held when Close began, has not
-    //     ended (AppExited, a refused Stop or the kill check, which release `closePadHold`).
+    //   - from any stop of an instance whose pads the route held when the stop began (the stop hold:
+    //     Close, Force quit, the system going down; whoever asked) until it has exited, also while its own
+    //     window is still in front (`stopHeldInFront`).
     // Lock, a profile switch and a game that is not frozen behind Home keep the old rule (the pads go).
     property string lastFrontInstance: ""
-    property string closePadHold: ""
+    // The stop hold: the instance whose pads stay until it has exited. It is set on Session's appStopping
+    // (sent before the record says "stopping") and by Close itself before its Stop, and it holds by
+    // itself, not by the record's `state`: a ListRunning reply computed before the stop may say "running"
+    // again afterwards. Only AppExited, a refused Stop (or Kill), a sign-out and the record vanishing from the
+    // list release it.
+    property string stopPadHold: ""
+    function holdPadsOfStop(instance) {
+        if (inputRoute.routeInstance === instance)
+            stopPadHold = instance
+    }
+    function releaseStopHold(instance) {
+        if (stopPadHold === instance)
+            stopPadHold = ""
+    }
+    Connections {
+        target: Session
+        function onAppStopping(instance, appId) { root.holdPadsOfStop(instance) }
+    }
+    // The window in front is the stop-held game's own (it is still up while the game quits), by the window's
+    // instance as `instanceOfWindow` finds it, a stopping one included (`runningFor` leaves those out).
+    readonly property bool stopHeldInFront: {
+        if (stopPadHold === "" || !focusedApp)
+            return false
+        const run = instanceOfWindow(recordOf(focusedApp))
+        return run !== undefined && run.instance === stopPadHold
+    }
     // The window gap (RUY-814): the last window of a running instance closed and the next one has not
     // mapped yet (an installer, then the game). The instance's pads stay (route "overlay", the held game
     // path) for `windowGapMs` at most; the gap ends when any window is in front again, the instance is
@@ -637,6 +665,8 @@ FocusScope {
         function onRunningChanged() {
             if (root.gapInstance !== "" && !Session.running.some(r => r.instance === root.gapInstance))
                 root.endWindowGap()
+            if (root.stopPadHold !== "" && !Session.running.some(r => r.instance === root.stopPadHold))
+                root.stopPadHold = ""       // the record is gone without an AppExited: nothing is left to hold
         }
     }
     // The front window's instance lookup is pending (InputRoute holds the route meanwhile).
@@ -652,10 +682,9 @@ FocusScope {
         if (!signedIn)
             return null
         const mine = Session.running.filter(r => r.profile === Profiles.activeProfile)
-        const closing = closePadHold !== "" && closingInstances.includes(closePadHold)
-                        ? mine.find(r => r.instance === closePadHold) : undefined
-        if (closing)
-            return closing
+        const stopping = stopPadHold !== "" ? mine.find(r => r.instance === stopPadHold) : undefined
+        if (stopping)
+            return stopping
         const gap = gapInstance !== "" ? mine.find(r => r.instance === gapInstance && r.state !== "stopping") : undefined
         if (gap)
             return gap
@@ -824,7 +853,7 @@ FocusScope {
     Connections {
         target: Library
         function onLaunchRequested(id, launchSpec) {
-            const appId = Library.sessionAppId(id)
+            const appId = root.gameAppIn(id, root.runningAppIds.concat(root.closingAppIds)) || Library.sessionAppId(id)
             if (appId === "") {
                 console.warn("ruya-shell: no Session1 launch path for", id, "(" + launchSpec + ")")
                 return
@@ -896,10 +925,9 @@ FocusScope {
     }
 
     function titleOfApp(appId) {
-        for (const it of Library.items) {
-            if (Library.sessionAppId(it.id) === appId)
-                return it.title
-        }
+        const found = Library.itemForApp(appId)
+        if (found.id !== undefined)
+            return found.title
         return Store.app(appId).name || appId
     }
 
@@ -994,10 +1022,10 @@ FocusScope {
         const record = recordOf(focusedApp)
         const run = runningFor(record)
         const appId = (run ? run.appId : "") || (record ? record.appId : "")
-        const found = Library.items.find(i => appId !== "" && Library.sessionAppId(i.id) === appId)
+        const found = Library.items.length >= 0 ? Library.itemForApp(appId) : ({})   // reads items: follows the list
         return { appId: appId,
                  title: appId !== "" ? titleOfApp(appId) : qsTr("Running app"),
-                 picture: found ? ArtRoles.wide(found.art) : "",
+                 picture: found.id !== undefined ? ArtRoles.wide(found.art) : "",
                  started: run ? run.started : Date.now() / 1000,
                  instance: run ? run.instance : "",
                  frozen: run ? (run.frozen ?? false) : false }
@@ -1026,8 +1054,8 @@ FocusScope {
     // A running app's picture in the Hub's strip: its Library card's art (the tile role, ArtRoles), "" when
     // the Library does not know it (the strip shows the tint and the initial).
     function cardArtOfApp(appId) {
-        const found = Library.items.find(i => appId !== "" && Library.sessionAppId(i.id) === appId)
-        return found ? ArtRoles.tile(found.art) : ""
+        const found = Library.itemForApp(appId)
+        return found.id !== undefined ? ArtRoles.tile(found.art) : ""
     }
 
     // Home from the quick menu: the apps keep running behind it and lose the focus; Home shows the
@@ -1036,8 +1064,8 @@ FocusScope {
         const appId = quickMenuApp ? quickMenuApp.appId : ""
         while (pageOpen)
             closePage()
-        const found = Library.items.find(i => appId !== "" && Library.sessionAppId(i.id) === appId)
-        const at = found ? recentIds.indexOf(found.id) : -1
+        const found = Library.itemForApp(appId)
+        const at = found.id !== undefined ? recentIds.indexOf(found.id) : -1
         appsBehindHome = true
         focusedApp = null
         endWindowGap()
@@ -1120,9 +1148,10 @@ FocusScope {
     function startClose(instance, appId, title, picture) {
         closeState = { instance: instance, appId: appId, title: title, picture: picture, stuck: false, killing: false }
         closingInstances = closingInstances.includes(instance) ? closingInstances : closingInstances.concat([instance])
-        // The pads the route holds for this game stay until it has exited (RUY-611); a game whose pads
-        // are not held now (not frozen behind Home) has none to keep.
-        closePadHold = inputRoute.routeInstance === instance ? instance : closePadHold
+        // The pads the route holds for this game stay until it has exited (the stop hold, RUY-611); a game
+        // whose pads are not held now (not frozen behind Home) has none to keep. Held before the Stop: Home
+        // comes in front at once, before Session1's AppStopping arrives.
+        holdPadsOfStop(instance)
         closeStuckTimer.restart()
         Session.stop(instance)          // a frozen game: the service thaws it first, so it can quit (T-457)
     }
@@ -1236,8 +1265,7 @@ FocusScope {
     // The service refused or could not Stop `instance`: it is not closing.
     function stopRefused(instance) {
         closingInstances = closingInstances.filter(i => i !== instance)
-        if (closePadHold === instance)
-            closePadHold = ""
+        releaseStopHold(instance)       // nothing is stopping: the pads follow the screen again
         if (closeState && closeState.instance === instance)
             endClose()
     }
@@ -1245,8 +1273,7 @@ FocusScope {
     // AppExited for an instance Close asked to stop ends the screen; "killed" is checked once the list has
     // been refreshed (the kill itself needs no message, an instance still listed after it does).
     function closeEnded(instance, appId, reason) {
-        if (closePadHold === instance)
-            closePadHold = ""           // the game has exited: its pads may go
+        releaseStopHold(instance)       // the game has exited: its pads may go
         if (closeState && closeState.instance === instance)
             endClose()
         if (reason === "killed" && closingInstances.includes(instance)) {
@@ -1399,12 +1426,13 @@ FocusScope {
         value: Profiles.activeProfile
     }
 
-    // An action of a notification, picked in the centre (RUY-413). An app's action (source "app") only
-    // goes back to the app through the service (Invoke; the bridge of RUY-88 hands it over), whatever
-    // its id says: an app never runs a console action. The console's own actions run here: "restart"
-    // asks first (the centre closes, then the power confirmation with Cancel focused, like every
-    // other restart path) and is recorded only when confirmed; "settings:<category>" opens that
-    // Settings pane. Running an action clears the item (Invoke), a pinned one stays.
+    // An action of a notification, picked in the centre (RUY-413; its section page or the Hub's sheet,
+    // RUY-1136). An app's action (source "app") only goes back to the app through the service (Invoke;
+    // the bridge of RUY-88 hands it over), whatever its id says: an app never runs a console action.
+    // The console's own actions run here: "restart" asks first (the sheet closes, then the power
+    // confirmation with Cancel focused, like every other restart path; over the page the page stays) and
+    // is recorded only when confirmed; "settings:<category>" opens that Settings pane. Running an action
+    // clears the item (Invoke), a pinned one stays.
     property int pendingRestartItem: 0      // the item whose "Restart now" waits for the confirmation
     function runNotificationAction(item, action) {
         if (item.source === "app") {
@@ -1470,6 +1498,7 @@ FocusScope {
         store: storePage,
         appDetail: appDetailPage,
         settings: settingsPage,
+        notifications: notificationsPage,
         systemInfo: systemInfoPage,
         controller: controllerPage,
         managedProfile: managedProfilePage,
@@ -1583,8 +1612,8 @@ FocusScope {
         }
     }
 
-    // What lies behind the status tray (RUY-1117, 04 §5.5), the one place that decides it: on Home the picture of the
-    // hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
+    // What lies behind the top bar (RUY-1117, RUY-1136, 04 §5.5), the one place that decides it: on Home the picture of
+    // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
     // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect }
     // ("unknown": a hero item drawn as its placeholder colour field, never measured; `aspect`: the drawn width / height,
     // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the band of the visible crop).
@@ -1601,98 +1630,60 @@ FocusScope {
         return { kind: "backdrop", source: "", aspect: 0 }
     }
 
-    // The tray's shade (RUY-955, RUY-1117, 04 §5.5): the ground colour across the top of the page, solid to the tray's
-    // bottom, then fading to clear over 2 x `spaceXxl` along a smoothstep (`fade`), so the flat tray's text reads over any art. Its alpha is only as
-    // strong as what lies behind the tray needs (ThemeMath.trayShadeAlpha over the top band ArtPalette measures):
-    // over dark art it all but disappears; over art not measured yet (or unreadable, or a placeholder) it is the
-    // ceiling `trayShadeAlphaMax`. A change moves over `tintMs` (the hero's own cross-fade); under reduced motion
-    // it jumps. It is shown and faded with the tray (its opacity and visibility are the tray's own, no rule of its
-    // own), so it is never drawn behind an app.
-    Item {
-        id: trayShade
-        objectName: "trayShade"
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: statusTray.y + statusTray.height + 2 * Theme.spaceXxl * root.u
-        opacity: statusTray.opacity
-        visible: statusTray.visible
-
-        readonly property var behind: root.trayBackground()
-        property int measured: 0          // bumped when ArtPalette has measured the picture behind the tray
-        // The light behind the tray ({ high, low } relative luminances), or null while it is not known.
-        readonly property var band: {
-            void measured
-            if (behind.kind === "backdrop")
-                return ThemeMath.backdropBand(Themes.snapshot(Theme.shownSet), backdrop.tint)
-            if (behind.kind === "unknown")
-                return null
-            const b = ArtPalette.bandOf(behind.source, behind.aspect)
-            if (b.ok !== true)
-                return null
-            // The wallpaper lies under its dim layer (the theme's ground at its effective dim).
-            return behind.kind === "wallpaper" ? ThemeMath.bandUnder(b, Theme.background, wallpaperLayer.effectiveDim) : b
-        }
-        readonly property real targetAlpha: band ? ThemeMath.trayShadeAlpha(band, Theme) : Theme.trayShadeAlphaMax
-        property real alpha: targetAlpha
-        Behavior on alpha { NumberAnimation { duration: Theme.tintMs; easing.type: Easing.InOutQuad } }   // tintMs is 0 under reduced motion: a jump
-        readonly property color color: Theme.trayShade(alpha)
-        // The fade under the solid band (04 §5.5): [position, share of the shade's alpha] stops of the smoothstep
-        // 1 - 3t^2 + 2t^3, so it leaves the band without an edge and ends in `trayShade(0)`; the same RGB throughout.
-        readonly property var fade: [[0, 1], [0.125, 0.96], [0.25, 0.84], [0.5, 0.5], [0.75, 0.16], [0.875, 0.04], [1, 0]]
-
-        Connections {
-            target: ArtPalette
-            function onSampled(source) {
-                if (source === trayShade.behind.source)
-                    ++trayShade.measured
-            }
-        }
-
-        Rectangle {
-            id: trayShadeSolid
-            width: parent.width
-            height: statusTray.y + statusTray.height
-            color: trayShade.color
-        }
-        Rectangle {
-            objectName: "trayShadeFade"
-            y: trayShadeSolid.height
-            width: parent.width
-            height: 2 * Theme.spaceXxl * root.u
-            gradient: Gradient { id: trayShadeFade }
-            Component { id: trayShadeStop; GradientStop {} }
-            // The stops, built once from `fade`; each colour follows the shade's alpha.
-            Component.onCompleted: {
-                trayShadeFade.stops = trayShade.fade.map(f => trayShadeStop.createObject(trayShadeFade, {
-                    position: f[0], color: Qt.binding(() => Theme.trayShade(trayShade.alpha * f[1]))
-                }))
-            }
-        }
+    // The light behind the top bar (RUY-1136, 04 §5.5): what lies behind it, measured under each item's x range.
+    TopBarLight {
+        id: barLight
+        objectName: "barLight"
+        frame: root
+        behind: root.trayBackground()
+        wallpaperDim: wallpaperLayer.effectiveDim
+    }
+    // The tray's inks (RUY-1136, 04 §5.5): one per item, light or dark from the light under that item, each with its own
+    // glyph halo over busy art. The tray lies flat on the art; the nav's words and its bell take theirs in SectionNav.
+    TopBarInk {
+        id: batteryInk
+        objectName: "batteryInk"
+        light: barLight
+        under: batteryStatus
+        // A low chip's number is in the warning ink: it must read too (ThemeMath.trayInk's `warning`).
+        warning: statusTray.batteryDevices.slice(0, statusTray.chipCount).some(d => d.low === true)
+    }
+    TopBarInk {
+        id: profileInk
+        objectName: "profileInk"
+        light: barLight
+        under: profileGroup
+    }
+    TopBarInk {
+        id: clockInk
+        objectName: "clockInk"
+        light: barLight
+        under: clock
     }
 
     // The status tray (device batteries, profile, clock) top right, flat on the page like a console's status line
-    // (RUY-955, 04 §5.5): no container, one row centred on the nav, the clock's right edge on the safe area; the bell
-    // is its one glass item. Shown on Home and on pages.
+    // (RUY-955, 04 §5.5): no container and no shade, one row centred on the nav, the clock's right edge on the safe area,
+    // each item's words and glyphs in the ink of the art behind it (RUY-1136). Shown on Home and on pages. The download pill (RUY-30)
+    // goes before the battery chips; nothing is reserved for it until it exists.
     Item {
         id: statusTray
         objectName: "statusTray"
-        // Fades out when an app takes the screen and is not drawn once settled (T-376; the bell's glass would sample the hidden L0).
+        // Fades out when an app takes the screen and is not drawn once settled (T-376).
         opacity: root.appOpen ? 0 : 1
         visible: root.signedIn && (!root.appOpen || opacity > 0)
         Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         height: Theme.buttonHeight * root.u + 2 * Theme.spaceXs * root.u
-        // The bell's slot: the bell and `spaceL` before the rest. The download pill (RUY-30) goes between the bell and the
-        // battery chips; nothing is reserved for it until it exists.
-        readonly property real bellSlot: (Theme.buttonHeight + Theme.spaceL) * root.u
-        width: bellSlot + statusRow.width
+        width: statusRow.width
         x: root.width - root.marginX - width
         y: root.marginY
 
         // The tray is sized from the room between the nav and the right margin (T-223): the
         // profile name elides to what is left (never under about six characters) and the battery
         // chips are as many as fit (the rest collapse into "+N"), so the tray never reaches the
-        // nav (a Theme.spaceM gap stays) however long the name or many the devices.
+        // nav (a Theme.spaceM gap stays) however long the name or many the devices. The bell's pill sits at the tray's
+        // left edge (RUY-1170) and counts on the right: it and a Theme.spaceM gap come off the room.
         readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.width + Theme.spaceM * root.u)
-                                     - bellSlot
+                                     - (sectionNav.bellWidth + Theme.spaceM * root.u)
         // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
         // before mice, keyboards and the rest, each group lowest first (the service sorts that way), so
         // three full pads are not pushed out by a mouse at 5 % (that one shows in Settings and in its toast).
@@ -1775,45 +1766,10 @@ FocusScope {
             return { chips: 0, compact: batteryWidth(0, false) + fixedWidth + nameMin > room }
         }
 
-        // The notification centre's bell (RUY-413): Right from the Settings gear, Left back to it, Right on
-        // to the "N more" chip when there is one; Accept opens the centre.
-        NotificationBell {
-            id: bell
-            objectName: "notificationBell"
-            anchors.verticalCenter: parent.verticalCenter
-            u: root.u
-            source: l0
-            sourceX: statusTray.x + x
-            sourceY: statusTray.y + y
-            shade: trayShade.color
-            count: NotificationCentre.unreadCount
-            quiet: NotificationCentre.quiet
-            enabled: root.navShown && !systemPanel.open && !batteryList.shown && !notificationSheet.shown
-            onActivated: notificationSheet.open()
-            onLeftRequested: {
-                Sfx.navigate()
-                sectionNav.currentIndex = sectionNav.keys.length - 1
-                sectionNav.forceActiveFocus()
-            }
-            onRightRequested: {
-                if (batteryMore.visible && batteryMore.enabled) {
-                    Sfx.navigate()
-                    batteryMore.forceActiveFocus()
-                }
-            }
-            onDownRequested: { Sfx.navigate(); root.leaveNavDown() }
-            onBackRequested: {
-                if (root.pageOpen) {
-                    Sfx.back()
-                    root.closePage()
-                }
-            }
-            onStepRequested: direction => root.stepSection(direction)
-        }
-
+        // The tray's items, each in its own ink and its own layer for the glyph halo (busy art under it, 04 §5.5).
         Row {
             id: statusRow
-            x: statusTray.bellSlot
+            objectName: "statusRow"
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.spaceL * root.u
 
@@ -1825,6 +1781,11 @@ FocusScope {
                 visible: statusTray.batteryDevices.length > 0
                 spacing: Theme.spaceM * root.u
                 anchors.verticalCenter: parent.verticalCenter
+                layer.enabled: batteryInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: batteryInk.haloColor
+                }
                 // The ids, not the entries: the delegates are kept while a level changes.
                 readonly property var chipIds: statusTray.batteryDevices.slice(0, statusTray.chipCount).map(d => d.id)
                 readonly property var overflow: statusTray.batteryDevices.slice(statusTray.chipCount)
@@ -1835,6 +1796,8 @@ FocusScope {
                         objectName: "batteryChip_" + modelData
                         deviceId: modelData
                         u: root.u
+                        ink: batteryInk.color
+                        warningInk: batteryInk.warningColor
                     }
                 }
                 // The devices without a chip of their own: one chip the pad can reach (Right from the last
@@ -1849,10 +1812,12 @@ FocusScope {
                     count: batteryStatus.overflow.length
                     compact: statusTray.moreCompact
                     devices: batteryStatus.overflow
+                    ink: batteryInk.color
                     onActivated: batteryList.open()
-                    onLeftRequested: {
+                    onLeftRequested: {           // back to the bell, the nav's last pill, at the tray's left
                         Sfx.navigate()
-                        bell.forceActiveFocus()
+                        sectionNav.currentIndex = sectionNav.keys.length - 1
+                        sectionNav.forceActiveFocus()
                     }
                     onDownRequested: { Sfx.navigate(); root.leaveNavDown() }
                     onBackRequested: {
@@ -1867,9 +1832,17 @@ FocusScope {
                     onVisibleChanged: if (!visible) Qt.callLater(root.rescueFocus)
                 }
             }
+            // The profile: the first seat's avatar, its name and the other players' avatars, one item of the bar.
             Row {
+                id: profileGroup
+                objectName: "profileGroup"
                 spacing: Theme.spaceS * root.u
                 anchors.verticalCenter: parent.verticalCenter
+                layer.enabled: profileInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: profileInk.haloColor
+                }
                 PlayerChip {
                     objectName: "playerChip_1"
                     anchors.verticalCenter: parent.verticalCenter
@@ -1878,6 +1851,7 @@ FocusScope {
                     slot: 1
                     held: statusTray.firstSeat ? statusTray.firstSeat.held === true : false
                     showNumber: statusTray.manyPlayers
+                    ring: profileInk.color
                 }
                 Text {
                     id: profileName
@@ -1887,7 +1861,7 @@ FocusScope {
                     text: Profiles.active.name ?? ""
                     width: Math.min(implicitWidth, statusTray.nameWidth)   // the full name unless the room is short
                     elide: Text.ElideRight
-                    color: Theme.text
+                    color: profileInk.color
                     font.pixelSize: Theme.typeBody * root.u
                 }
                 Repeater {
@@ -1900,13 +1874,19 @@ FocusScope {
                         slot: modelData.slot
                         held: modelData.held === true
                         showNumber: statusTray.manyPlayers
+                        ring: profileInk.color
                     }
                 }
             }
             Text {
                 id: clock
                 anchors.verticalCenter: parent.verticalCenter
-                color: Theme.text
+                color: clockInk.color
+                layer.enabled: clockInk.halo
+                layer.effect: GlyphHalo {
+                    u: root.u
+                    haloColor: clockInk.haloColor
+                }
                 font.pixelSize: Theme.typeHeadline * root.u
                 font.weight: Theme.weightDemiBold
                 objectName: "statusClock"
@@ -1985,10 +1965,14 @@ FocusScope {
             title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.libraryEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
-            meta: root.libraryEmpty ? "" : root.sourceLabel(root.heroItem.source ?? "")
+            // The installation Play uses, the game page's word (.play, Flatpak, Steam; RUY-137).
+            meta: root.libraryEmpty ? "" : InstallationText.playName(root.heroItem)
             primaryText: root.libraryEmpty ? qsTr("Open Store") : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
                                                                        : root.heroItem.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"))
-            primaryShown: root.libraryEmpty || Library.sessionAppId(root.heroItem.id ?? "") !== ""
+            // Shown when Play can start the preferred installation, and whenever any installation runs or
+            // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
+            primaryShown: root.libraryEmpty || root.heroRunning || root.heroClosing
+                          || Library.sessionAppId(root.heroItem.id ?? "") !== ""
             primaryDimmed: root.heroClosing
             secondaryText: root.libraryEmpty ? "" : qsTr("Details")
             holdEnabled: !root.libraryEmpty
@@ -2046,9 +2030,9 @@ FocusScope {
                 anchored: ListView.isCurrentItem && root.optionsOn && root.optionsSurface === "recent"
                 holdShown: ListView.isCurrentItem && recentHold.ringShown
                 holdProgress: recentHold.ringProgress
-                running: root.runningAppIds.includes(Library.sessionAppId(modelData))
-                         && !root.closingAppIds.includes(Library.sessionAppId(modelData))
-                closing: root.closingAppIds.includes(Library.sessionAppId(modelData))
+                running: root.gameAppIn(modelData, root.runningAppIds) !== ""
+                         && root.gameAppIn(modelData, root.closingAppIds) === ""
+                closing: root.gameAppIn(modelData, root.closingAppIds) !== ""
             }
 
             onCurrentIndexChanged: {
@@ -2092,15 +2076,27 @@ FocusScope {
     // are (a string, so that the row is rebuilt only when this set changes, not on every Session1
     // state change). An app that is running but not among the recent ones comes first in the row.
     readonly property var runningAppIds: Session.running.filter(r => r.profile === Profiles.activeProfile).map(r => r.appId)
-    readonly property string runningItemKey: Library.items.filter(i => runningAppIds.includes(Library.sessionAppId(i.id)))
+    readonly property string runningItemKey: Library.items.filter(i => gameAppIn(i.id, runningAppIds) !== "")
                                                           .map(i => i.id).join("|")
+    // The app id of game `id` that is in `appIds`, whichever of its installations it is (RUY-137): the one
+    // answer for running, closing, Resume and Close, so a game started from an installation Play no longer
+    // uses still reads as running. "" when none. Reads `Library.items` so a binding follows the list.
+    function gameAppIn(id, appIds) {
+        if (Library.items.length === 0 || (appIds ?? []).length === 0)
+            return ""
+        return Library.sessionAppIds(id).find(a => appIds.includes(a)) ?? ""
+    }
+    // The game runs or closes for the signed-in profile (any installation).
+    function gameBusy(id) {
+        return gameAppIn(id, runningAppIds.concat(closingAppIds)) !== ""
+    }
     readonly property var recentIds: {
         const base = (recentIsFallback ? Library.items.slice(0, 8) : Library.recent).map(r => r.id)
         const extra = runningItemKey === "" ? [] : runningItemKey.split("|").filter(id => !base.includes(id))
         return extra.concat(base).slice(0, 8)
     }
-    readonly property bool heroClosing: !libraryEmpty && closingAppIds.includes(Library.sessionAppId(heroItem.id ?? ""))
-    readonly property bool heroRunning: !libraryEmpty && !heroClosing && runningAppIds.includes(Library.sessionAppId(heroItem.id ?? ""))
+    readonly property bool heroClosing: !libraryEmpty && gameAppIn(heroItem.id ?? "", closingAppIds) !== ""
+    readonly property bool heroRunning: !libraryEmpty && !heroClosing && gameAppIn(heroItem.id ?? "", runningAppIds) !== ""
     readonly property bool libraryEmpty: recentIds.length === 0
     readonly property var heroItem: libraryEmpty ? ({}) : Library.item(recentIds[Math.max(0, Math.min(recentRow.currentIndex, recentIds.length - 1))])
     onHeroItemChanged: heroArt.show(libraryEmpty ? null : heroItem)
@@ -2115,14 +2111,6 @@ FocusScope {
         while (p && p !== home && p !== sectionNav)
             p = p.parent
         homeSavedFocus = p ? f : null
-    }
-
-    function sourceLabel(source) {
-        switch (source) {
-        case "steam": return "Steam"
-        case "flatpak": return "Flatpak"
-        }
-        return source
     }
 
     function playHero() {
@@ -2162,6 +2150,11 @@ FocusScope {
     property string optionsSurface: ""
     property string optionsItemId: ""
     property Page optionsPage: null
+    // RUY-137: "installations" while the menu lists the item's installations (its "Choose installation" row),
+    // else "" (the item's rows). The list opens on the anchor the menu had.
+    property string optionsList: ""
+    property Item optionsAnchor: null
+    property string optionsKind: ""
     property bool optionsOn: false             // from the opening until it closes (not the fade-out)
     // The rows of a game or app card, in order; a false condition leaves its row out (never dimmed).
     function gameRows(id) {
@@ -2169,25 +2162,53 @@ FocusScope {
         if (!item)
             return []
         const appId = Library.sessionAppId(id)
-        const closing = appId !== "" && closingAppIds.includes(appId)
-        const running = appId !== "" && !closing && runningAppIds.includes(appId)
+        const closing = gameAppIn(id, closingAppIds) !== ""
+        const runApp = closing ? "" : gameAppIn(id, runningAppIds)
+        const running = runApp !== ""
         const rows = []
         if (appId !== "" && !running && !closing)
             rows.push({ id: "play", label: item.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"), icon: "play_arrow" })
-        if (running && windowOf(appId) !== undefined)
+        if (running && windowOf(runApp) !== undefined)
             rows.push({ id: "resume", label: qsTr("Resume"), icon: "play_arrow" })
         if (running)
             rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
         rows.push({ id: "details", label: qsTr("Details"), icon: "info" })
         if (Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest")
             rows.push({ id: "activity", label: qsTr("Your activity"), icon: "bar_chart" })
+        // One game, several installations (RUY-137): which one Play uses, the ones the player linked, and the
+        // games with the same title it may be (added after the rest, the first to go at the cap of 8).
+        // None while this game runs or closes: it must not change under a running instance.
+        const installs = running || closing ? [] : (item.installations ?? [])
+        if (installs.length > 1)
+            rows.push({ id: "installations", label: qsTr("Choose installation"), icon: "chevron_right" })
+        if (item.confidence === "confirmed" && !running && !closing) {
+            for (const inst of installs) {
+                if (inst.id !== id)
+                    rows.push({ id: "separate:" + inst.id, label: qsTr("Separate %1", "Options: make an installation a game of its own again").arg(InstallationText.name(inst)), icon: "close" })
+            }
+        }
+        const suggestions = []
+        const others = running || closing ? [] : (item.suggestions ?? []).map(s => Library.item(s)).filter(o => o.id !== undefined && !gameBusy(o.id))
+        for (const other of others.slice(0, 2)) {
+            suggestions.push({ id: "link:" + other.id, icon: "check_circle",
+                               label: qsTr("Same game as the %1 version?", "Options: link two installations; %1 the other one's source (.play, Flatpak, Steam)").arg(InstallationText.name(InstallationText.preferredOf(other.installations))) })
+        }
         // Uninstall…: an installed Flatpak app the Store knows, that does not run and has no Store job
         // on its card (a row that would start a job is hidden while one runs; one of ours counts from the moment
         // it was asked, the Store lists a job only once it has made progress).
         // Which service owns the app, and whether it answers now, is the dialog's rule (a .play app is Play's).
-        if (appId !== "" && item.source === "flatpak" && !running && !closing && uninstallConfirm.canUninstall(appId) && uninstallRuns[appId] === undefined)
+        const uninstall = appId !== "" && item.source === "flatpak" && !running && !closing && uninstallConfirm.canUninstall(appId) && uninstallRuns[appId] === undefined
+        rows.push(...suggestions.slice(0, Math.max(0, optionsMenu.maxRows - rows.length - (uninstall ? 1 : 0))))
+        if (uninstall)
             rows.push({ id: "uninstall", label: qsTr("Uninstall…"), icon: "delete", divider: rows.length > 0 })
         return rows
+    }
+
+    // The item's installations as rows (its "Choose installation" list, RUY-137): the one Play uses checked.
+    function installationRows(id) {
+        const item = Library.items.find(i => i.id === id)
+        return (item?.installations ?? []).map(inst => ({ id: "prefer:" + inst.id, label: InstallationText.label(inst),
+                                                         icon: inst.preferred ? "check_circle" : "" }))
     }
 
     // The note that ends a card's menu when the Store does not answer: its rows were left out.
@@ -2195,26 +2216,54 @@ FocusScope {
         return Library.sessionAppId(id) !== "" && !Play.isPlayApp(Library.sessionAppId(id)) && !Store.available ? qsTr("Store options are unavailable right now.") : ""
     }
 
+    // The page that owns the open menu's rows (Page.surfaceOptions), else null: the Library's items. While no
+    // menu is open the pages ask `optionRows` for their hints, and that is the Library's alone.
+    readonly property var ownedOptions: optionsOn ? (optionsPage?.surfaceOptions ?? null) : null
+
     function optionRows(surface, id) {
-        return gameRows(id)
+        if (ownedOptions)
+            return ownedOptions.rows(id)
+        return optionsList === "installations" ? installationRows(id) : gameRows(id)
     }
 
     function optionNote(surface, id) {
-        return gameNote(id)
+        if (ownedOptions)
+            return ownedOptions.note(id)
+        return optionsList === "installations" ? "" : gameNote(id)
     }
 
     function optionTitle(surface, id) {
+        if (ownedOptions)
+            return ownedOptions.title(id)
         return Library.items.find(i => i.id === id)?.title ?? ""
+    }
+
+    // Whether the item the menu was opened for is still there: a Library item, or the page's own (`exists`). It
+    // does not read `optionsOn`, which closing the menu changes.
+    readonly property bool optionsItemPresent: optionsPage?.surfaceOptions ? optionsPage.surfaceOptions.exists(optionsItemId)
+                                                                           : Library.items.some(i => i.id === optionsItemId)
+    // It went while the menu is open: close it; the surface moves its own focus. `dismiss()` returns the focus to
+    // the item only while it can take it; the menu still holding it means the item (or its row) is gone too, and
+    // the page it came from takes the focus back by its own rule (a Settings pane settles on the row now at that place).
+    onOptionsItemPresentChanged: {
+        if (optionsItemPresent || !optionsOn)
+            return
+        optionsMenu.dismiss()
+        if (optionsMenu.activeFocus && optionsPage)
+            optionsPage.forceActiveFocus()
     }
 
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
-    function openOptions(surface, id, anchor, kind, page) {
+    function openOptions(surface, id, anchor, kind, page, list) {
         if (!signedIn || !anchor || optionsMenu.shown || systemPanel.open || launching || closingScreen)
             return false
         optionsSurface = surface
         optionsItemId = id
         optionsPage = page ?? null
+        optionsList = list ?? ""
+        optionsAnchor = anchor
+        optionsKind = kind
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
         optionsMenu.overArt = surface === "hero" || surface === "recent" || surface === "games"
@@ -2231,10 +2280,16 @@ FocusScope {
 
     // A row was chosen (the menu has closed and the focus is on the item).
     function runOption(surface, id, action) {
+        // The menu has closed already (`optionsOn` is false): the page that opened it runs its row. A page's own
+        // call (`Page.runOption`, surface "page") never reaches a page that opened a menu earlier.
+        if (optionsPage?.surfaceOptions && surface === optionsSurface) {
+            optionsPage.surfaceOptions.run(id, action)
+            return
+        }
         const item = Library.items.find(i => i.id === id)
         if (!item)
             return
-        const appId = Library.sessionAppId(id)
+        const appId = gameAppIn(id, runningAppIds.concat(closingAppIds)) || Library.sessionAppId(id)
         switch (action) {
         case "play":
         case "resume":
@@ -2249,6 +2304,13 @@ FocusScope {
         case "activity":
             openPage("activityGame", { appId: appId !== "" ? appId : id })
             break
+        case "installations":
+            // The list opens where the menu was (the menu has closed and the focus is back on the item); a hero
+            // pill keeps its anchor look as for the first menu.
+            if (surface === "hero")
+                heroBlock.anchoredItem = optionsAnchor
+            openOptions(surface, id, optionsAnchor, optionsKind, optionsPage, "installations")
+            break
         case "uninstall":
             // The card's place in its list, kept for the focus after it has gone.
             uninstallConfirm.open(appId, item.title, {
@@ -2256,6 +2318,30 @@ FocusScope {
                 index: surface === "games" && optionsPage ? optionsPage.indexOfItem(id) : recentIds.indexOf(id)
             })
             break
+        default: {
+            // RUY-137: "prefer:<installation>", "link:<game>", "separate:<installation>". The item keeps its id,
+            // so the focus stays on its card; the list follows ItemsChanged.
+            const at = action.indexOf(":")
+            const verb = action.slice(0, at)
+            const target = action.slice(at + 1)
+            installationTitle = item.title
+            if (verb === "prefer")
+                Library.setPreferredInstallation(id, target)
+            else if (verb === "link")
+                Library.linkInstallations(id, target)
+            else if (verb === "separate")
+                Library.unlinkInstallation(target)
+        }
+        }
+    }
+
+    // A refused installation call says so (02 §1.7: an action that fails toasts and leaves the focus).
+    property string installationTitle: ""
+    Connections {
+        target: Library
+        function onInstallationCallFinished(call, status) {
+            if (status !== "ok")
+                Notifications.show(qsTr("Could not change %1. Try again.", "A refused installation change; %1 is the game").arg(Notifications.named(root.installationTitle)), "error")
         }
     }
 
@@ -2355,12 +2441,10 @@ FocusScope {
         uninstallGone = waiting
     }
 
-    // The item behind the open menu is gone: close it; the surface moves its own focus.
+    // The item behind the open menu is gone (`optionsItemGone` closes it); an uninstalled one settles the focus.
     Connections {
         target: Library
         function onItemsChanged() {
-            if (root.optionsOn && !Library.items.some(i => i.id === root.optionsItemId))
-                optionsMenu.dismiss()
             if (root.uninstallGone.length > 0)
                 Qt.callLater(root.settleUninstalled)
         }
@@ -2444,6 +2528,14 @@ FocusScope {
     Component { id: storePage; StorePage {} }
     Component { id: appDetailPage; AppDetailPage {} }
     Component { id: settingsPage; SettingsPage {} }
+    // The bell's section (RUY-1136): the notification centre as a page.
+    Component {
+        id: notificationsPage
+        NotificationsPage {
+            onActionRequested: (item, action) => root.runNotificationAction(item, action)
+            onAppRequested: item => root.openNotificationSource(item)
+        }
+    }
     Component { id: systemInfoPage; SystemInfoPage {} }
     Component { id: controllerPage; ControllerPage {} }
     Component { id: managedProfilePage; ManagedProfilePage {} }
@@ -2504,13 +2596,19 @@ FocusScope {
         opacity: root.navShown ? 1 : 0
         visible: root.navShown || opacity > 0     // visible at once, so focus can be given in the same step
         enabled: root.navShown && !systemPanel.open
+        light: barLight
+        // The bell's glass pill: Theme.spaceM left of the tray's first item, the one place that decides its x (RUY-1170).
+        bellX: statusTray.x - Theme.spaceM * root.u - bellWidth - x
+        notificationCount: NotificationCentre.unreadCount
+        quiet: NotificationCentre.quiet
         Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
         onActivated: key => root.openSection(key)
         onDownRequested: root.leaveNavDown()
+        // Right from the last pill (the bell): the tray's focusable item, "N more", when there is one.
         onEdgeRequested: {
-            if (bell.visible && bell.enabled) {
+            if (batteryMore.visible && batteryMore.enabled) {
                 Sfx.navigate()
-                bell.forceActiveFocus()
+                batteryMore.forceActiveFocus()
             }
         }
         onStepRequested: direction => root.stepSection(direction)
@@ -2715,8 +2813,8 @@ FocusScope {
         onClosed: Qt.callLater(root.rescueFocus)      // its return target may be gone (nothing is hidden any more)
     }
 
-    // The notification centre (RUY-413): a sheet in the modal layer, opened from the bell, or from the Hub's
-    // Notifications panel (RUY-414), where the layer is raised above the Hub (z 20) while the sheet shows.
+    // The notification centre as a sheet (RUY-413), opened from the Hub's Notifications panel (RUY-414), raised above
+    // the Hub (z 20) while it shows. The bell opens the centre as its section page instead (RUY-1136).
     NotificationSheet {
         id: notificationSheet
         objectName: "notificationSheet"
@@ -2855,7 +2953,7 @@ FocusScope {
             return pinPadInPicker.modalHints
         if (!signedIn)
             return setupActive ? setup.hints : [{ action: "accept", text: qsTr("Select") }]
-        if (bell.activeFocus || batteryMore.activeFocus)   // a tray item opens something (04 §5.5)
+        if (batteryMore.activeFocus)   // the tray's item opens something (04 §5.5)
             return [{ action: "accept", text: qsTr("Open") },
                     { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
         if (pageOpen) {     // slots and pageStack are updated one after the other
@@ -3028,7 +3126,7 @@ FocusScope {
         }
         // Cancelled: back to the choices. (The dialog's own restore would land on a list
         // delegate that may be gone, so name the list.) A cancelled Restart now from the centre
-        // leaves its item as it was; the focus goes back to the bell (the dialog's own restore).
+        // leaves its item as it was; the focus goes back to the centre's row on its page (the dialog's own restore).
         onClosed: {
             if (systemPanel.open)
                 systemPanel.actions.forceActiveFocus()

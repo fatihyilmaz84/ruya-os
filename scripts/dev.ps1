@@ -19,7 +19,8 @@ param(
     [string]$Command = "test",
     # qml only: test files of shell\tests by name (tst_themes, tst_themes.qml; several, or comma-separated).
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
-    [string[]]$Tests = @(),
+    # [object[]], not [string[]]: binding to strings would join an in-process `a,b` array with a space (RUY-725).
+    [object[]]$Tests = @(),
     # shots only, for the self-test of the sleeping-display stop: the probe window is never shown, as on
     # a display that is asleep, so the probe must see no frames and `shots` must stop with exit 1.
     [switch]$NoFramesProbe,
@@ -263,6 +264,7 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
     $queue = New-Object System.Collections.Queue
     foreach ($f in ($Files | Sort-Object { (Get-Item -LiteralPath $_).Length } -Descending)) { $queue.Enqueue($f) }
     $running = @()
+    $missing = @()
     $res = [pscustomobject]@{ Passed = 0; Failed = 0; Skipped = 0; Files = 0; Bad = @(); Lines = @() }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($queue.Count -gt 0 -or $running.Count -gt 0) {
@@ -271,6 +273,13 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
             $base = [IO.Path]::GetFileNameWithoutExtension($f)
             $log = Join-Path $LogDir "$base.txt"
             $cmd = & $MakeCommand $f $log
+            # RUY-994: a failed build leaves no program. Start-Process would only write an error and leave no process
+            # to wait for, so the file would sit until $TimeoutSec: fail it at once, naming the program (once).
+            if (-not (Test-Path -LiteralPath $cmd.Exe)) {
+                $res.Files++
+                if ($missing -notcontains $cmd.Exe) { $missing += $cmd.Exe; $res.Bad += "$($cmd.Exe) not found: the build failed" }
+                continue
+            }
             $p = Start-Process -FilePath $cmd.Exe -ArgumentList $cmd.Args -PassThru -WindowStyle Hidden `
                 -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
             $null = $p.Handle    # keeps the exit code readable after the process ended (Windows PowerShell 5.1)
@@ -334,6 +343,15 @@ function Test-QmlShardRunner {
     $names = "tst_ok1", "tst_ok2", "tst_fail", "tst_crash", "tst_hang"
     foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $fx "$n.qml") -Value "x" }
     $ps = (Get-Command powershell.exe).Source
+    # RUY-928: the hang limit is derived from how long one powershell.exe takes to start and exit right now (a
+    # stand-in file needs about that long), so a loaded machine gets a longer limit: 10x the measurement, never
+    # under 4 s. The hang stand-in sleeps three times the limit, so it is always still running when killed.
+    $probe = [Diagnostics.Stopwatch]::StartNew()
+    & $ps -NoProfile -Command exit | Out-Null
+    $startupSec = $probe.Elapsed.TotalSeconds
+    $hangLimit = [int][Math]::Max(4, [Math]::Ceiling(10 * $startupSec))
+    $hangSleep = 3 * $hangLimit
+    Write-Host ("    shard runner self-check: powershell.exe start-up {0:N2} s, hang limit {1} s" -f $startupSec, $hangLimit)
     $make = {
         param($file, $log)
         $base = [IO.Path]::GetFileNameWithoutExtension($file)
@@ -341,24 +359,36 @@ function Test-QmlShardRunner {
         $body = switch ($base) {
             "tst_fail"  { "Set-Content -LiteralPath '$log' 'FAIL!  : x::test_y() boom'; Add-Content -LiteralPath '$log' 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms'; exit 1" }
             "tst_crash" { "Set-Content -LiteralPath '$log' 'Start testing of x'; exit 3" }
-            "tst_hang"  { "Start-Sleep -Seconds 60" }
+            "tst_hang"  { "Start-Sleep -Seconds $hangSleep" }
             default     { "Set-Content -LiteralPath '$log' '$line'; exit 0" }
         }
         @{ Exe = $ps; Args = @("-NoProfile", "-Command", "`"$body`"") }
     }.GetNewClosure()
     $all = @($names | ForEach-Object { Join-Path $fx "$_.qml" })
-    $r = Invoke-QmlShards $all (Join-Path $fx "logs") 2 4 $make
+    $r = Invoke-QmlShards $all (Join-Path $fx "logs") 2 $hangLimit $make
     $bad = $r.Bad -join "`n"
     $ok = ($r.Files -eq 5) -and ($r.Bad.Count -eq 3) -and ($r.Passed -eq 8) -and ($r.Failed -eq 1) -and ($r.Skipped -eq 2) `
-        -and ($bad -match 'tst_fail: failed .*tst_fail\.txt') -and ($bad -match 'tst_crash: crashed .*tst_crash\.txt') -and ($bad -match 'tst_hang: hung .*tst_hang\.txt') `
+        -and ($bad -match 'tst_fail: failed .*tst_fail\.txt') -and ($bad -match 'tst_crash: crashed .*tst_crash\.txt') -and ($bad -match "tst_hang: hung \(killed after $hangLimit s\) .*tst_hang\.txt") `
         -and ($bad -notmatch 'tst_ok')
     if (-not $ok) { Write-Host "    got: files $($r.Files), passed $($r.Passed), failed $($r.Failed), skipped $($r.Skipped), bad:`n$bad" -ForegroundColor Yellow }
     Record "shard runner self-check (a failed, a crashed and a hung file are named by log; the totals add up)" $ok
 
+    # RUY-994: a program that is not there (the build failed) is a named failure at once, not a wait for the limit.
+    $gone = Join-Path $fx "build\tst_gone.exe"
+    $makeGone = { param($file, $log) @{ Exe = $gone; Args = @("-input", "`"$file`"") } }.GetNewClosure()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $g = Invoke-QmlShards $all (Join-Path $fx "logs-gone") 2 30 $makeGone
+    $goneSec = $clock.Elapsed.TotalSeconds
+    $goneOk = ($g.Files -eq 5) -and ($g.Bad.Count -eq 1) -and ($g.Bad[0] -eq "$gone not found: the build failed") -and ($g.Passed -eq 0) -and ($goneSec -lt 10)
+    if (-not $goneOk) { Write-Host ("    got: files $($g.Files), bad $($g.Bad.Count): $($g.Bad -join ' | '), {0:N1} s" -f $goneSec) -ForegroundColor Yellow }
+    Record "shard runner self-check (a missing test program is one FAILED naming the file, in seconds, not a wait for the limit)" $goneOk
+
     # The same for CI's twin, scripts/run-qml-tests.sh (Git's bash), with a stand-in test program.
-    $bash = "$env:ProgramFiles\Git\bin\bash.exe"
-    if (-not (Test-Path $bash)) {
-        Record "shard runner (sh) self-check: Git's bash.exe not found" $false
+    # RUY-1232: the bash is lib-bash.ps1's Find-Bash (never the WSL launcher); none is a failure, not a skip.
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $bash = Find-Bash
+    if (-not $bash) {
+        Record "shard runner (sh) self-check: no bash found (Git for Windows' bash.exe, or one on PATH that is not the WSL launcher)" $false
     } else {
         $fake = "#!/bin/bash`nlog=`"`${2%,txt}`"; base=`$(basename `"`$4`" .qml)`ncase `$base in`n" +
             "  tst_fail) echo 'FAIL!  : x::test_y() boom' > `"`$log`"; echo 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms' >> `"`$log`"; exit 1;;`n" +
@@ -376,6 +406,17 @@ function Test-QmlShardRunner {
             -and ($out -match 'Totals: 8 passed, 1 failed, 2 skipped in 4 files')
         if (-not $shOk) { Write-Host "    exit $shExit, output:`n$out" -ForegroundColor Yellow }
         Record "shard runner (sh) self-check (CI's script names a failed, a crashed and a hung file by log; the totals add up)" $shOk
+
+        # RUY-1202: the same script with a program that is not there: one named line, exit 1, at once, no per-file lines.
+        $goneSh = ((Join-Path $fx "build\tst_gone") -replace '\\', '/')
+        $clockSh = [Diagnostics.Stopwatch]::StartNew()
+        $outGone = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") $goneSh 2 ((Join-Path $fx "logs-sh-gone") -replace '\\', '/') ($fx -replace '\\', '/') 2>&1 | Out-String)
+        $goneShExit = $LASTEXITCODE
+        $goneShSec = $clockSh.Elapsed.TotalSeconds
+        $goneShLines = @($outGone -split "`r?`n" | Where-Object { $_ -ne '' })
+        $goneShOk = ($goneShExit -eq 1) -and ($goneShLines.Count -eq 1) -and ($goneShLines[0] -eq "SHARD FAILED: $goneSh not found: the build failed") -and ($goneShSec -lt 10)
+        if (-not $goneShOk) { Write-Host ("    exit $goneShExit, {0:N1} s, output:`n$outGone" -f $goneShSec) -ForegroundColor Yellow }
+        Record "shard runner (sh) self-check (CI's script names a missing test program once and exits 1 at once, no line per file)" $goneShOk
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
 }
@@ -391,18 +432,26 @@ function Test-RevertCheckPiping {
     $runner = { if ((Get-Content -Raw -LiteralPath $target) -match 'value=bad') { "FAIL!  : tst_fixture::test_value()"; "Totals: 0 passed, 1 failed" } else { "Totals: 1 passed, 0 failed" } }.GetNewClosure()
     $script = Join-Path $PSScriptRoot "revert-check.ps1"
     $ok = $true
+    # One case: run revert-check (output plain or piped through Select-Object -Last 3) with -File/-Old/-New and
+    # $Extra's parameters; the verdict is CAUGHT (exit 0, a CAUGHT line, plus $AlsoCaught when given) or NOT CAUGHT
+    # (exit 1), and the file is back to its original text. Returns $true when it holds; says what it saw when not.
+    function Test-RevertCase($Label, $Run, $File, $New, $Piped, $Caught, $Extra, $AlsoCaught = $null) {
+        $params = @{ File = $File; Old = "value=good"; New = $New } + $Extra
+        if ($Piped) { $lines = @(& $Run @params *>&1 | Select-Object -Last 3 | Out-String -Stream) }
+        else { $lines = @(& $Run @params *>&1 | Out-String -Stream) }
+        $code = $LASTEXITCODE
+        $text = $lines -join "`n"
+        $said = if ($Caught) { ($text -match '(?m)^CAUGHT') -and (-not $AlsoCaught -or $text -match $AlsoCaught) } else { $text -match 'NOT CAUGHT' }
+        $good = ($code -eq $(if ($Caught) { 0 } else { 1 })) -and $said -and ((Get-Content -Raw -LiteralPath $File) -eq "value=good`n")
+        if (-not $good) { Write-Host "    ${Label}: exit $code, output:`n$text" -ForegroundColor Yellow }
+        return [bool]$good
+    }
     $staleLog = Join-Path $fx "ruya-qmltest-tst_fixture.txt"
     # The third case: a failing log left by an earlier run must not make a no-op mutation look caught.
     foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false }, @{ New = "value=good"; Caught = $false; Stale = $true })) {
         foreach ($piped in @($false, $true)) {
             if ($case.Stale) { Set-Content -LiteralPath $staleLog -Value "FAIL!  : tst_fixture::test_old()" }
-            if ($piped) { $lines = @(& $script -File $target -Old "value=good" -New $case.New -Runner $runner -Test tst_fixture -LogDir $fx *>&1 | Select-Object -Last 3 | Out-String -Stream) }
-            else { $lines = @(& $script -File $target -Old "value=good" -New $case.New -Runner $runner -Test tst_fixture -LogDir $fx *>&1 | Out-String -Stream) }
-            $code = $LASTEXITCODE
-            $text = $lines -join "`n"
-            $said = if ($case.Caught) { $text -match '(?m)^CAUGHT' } else { $text -match 'NOT CAUGHT' }
-            $good = ($code -eq $(if ($case.Caught) { 0 } else { 1 })) -and $said -and ((Get-Content -Raw -LiteralPath $target) -eq "value=good`n")
-            if (-not $good) { $ok = $false; Write-Host "    piped=$piped caught=$($case.Caught): exit $code, output:`n$text" -ForegroundColor Yellow }
+            if (-not (Test-RevertCase "piped=$piped caught=$($case.Caught)" $script $target $case.New $piped $case.Caught @{ Runner = $runner; Test = "tst_fixture"; LogDir = $fx })) { $ok = $false }
         }
     }
     # RUY-659: default mode also takes the child's exit code: a stand-in that exits non-zero with no failing
@@ -410,29 +459,42 @@ function Test-RevertCheckPiping {
     $exitRunner = { if ((Get-Content -Raw -LiteralPath $target) -match 'value=bad') { $global:LASTEXITCODE = 3; "FAILED: fixture self-check" } else { $global:LASTEXITCODE = 0; "ALL GREEN" } }.GetNewClosure()
     foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false })) {
         foreach ($piped in @($false, $true)) {
-            if ($piped) { $lines = @(& $script -File $target -Old "value=good" -New $case.New -Runner $exitRunner -Test tst_fixture -LogDir $fx *>&1 | Select-Object -Last 3 | Out-String -Stream) }
-            else { $lines = @(& $script -File $target -Old "value=good" -New $case.New -Runner $exitRunner -Test tst_fixture -LogDir $fx *>&1 | Out-String -Stream) }
-            $code = $LASTEXITCODE
-            $text = $lines -join "`n"
-            $said = if ($case.Caught) { $text -match '(?m)^CAUGHT' } else { $text -match 'NOT CAUGHT' }
-            $good = ($code -eq $(if ($case.Caught) { 0 } else { 1 })) -and $said -and ((Get-Content -Raw -LiteralPath $target) -eq "value=good`n")
-            if (-not $good) { $ok = $false; Write-Host "    exit-code piped=$piped caught=$($case.Caught): exit $code, output:`n$text" -ForegroundColor Yellow }
+            if (-not (Test-RevertCase "exit-code piped=$piped caught=$($case.Caught)" $script $target $case.New $piped $case.Caught @{ Runner = $exitRunner; Test = "tst_fixture"; LogDir = $fx })) { $ok = $false }
         }
     }
-    # RUY-657: -Mode docs / vmchecks take the verdict from the child's failure ("FAILED: ..." from the stand-in).
+    # RUY-657: -Mode docs / vmchecks / vmlint take the verdict from the child's failure ("FAILED: ..." from the stand-in).
     $docsRunner = { if ((Get-Content -Raw -LiteralPath $target) -match 'value=bad') { "    FAILED: fixture lint"; "FAILED: fixture lint" } else { "ALL GREEN (docs)" } }.GetNewClosure()
-    foreach ($mode in @("docs", "vmchecks")) {
+    foreach ($mode in @("docs", "vmchecks", "vmlint")) {
         foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false })) {
             foreach ($piped in @($false, $true)) {
-                if ($piped) { $lines = @(& $script -File $target -Old "value=good" -New $case.New -Mode $mode -Runner $docsRunner *>&1 | Select-Object -Last 3 | Out-String -Stream) }
-                else { $lines = @(& $script -File $target -Old "value=good" -New $case.New -Mode $mode -Runner $docsRunner *>&1 | Out-String -Stream) }
-                $code = $LASTEXITCODE
-                $text = $lines -join "`n"
-                $said = if ($case.Caught) { $text -match '(?m)^CAUGHT' } else { $text -match 'NOT CAUGHT' }
-                $good = ($code -eq $(if ($case.Caught) { 0 } else { 1 })) -and $said -and ((Get-Content -Raw -LiteralPath $target) -eq "value=good`n")
-                if (-not $good) { $ok = $false; Write-Host "    mode=$mode piped=$piped caught=$($case.Caught): exit $code, output:`n$text" -ForegroundColor Yellow }
+                if (-not (Test-RevertCase "mode=$mode piped=$piped caught=$($case.Caught)" $script $target $case.New $piped $case.Caught @{ Mode = $mode; Runner = $docsRunner })) { $ok = $false }
             }
         }
+    }
+    # RUY-1203: a child that dies on a terminating error (the RUY-994 case) leaves no Totals or FAILED line and does
+    # not return; it is CAUGHT, says "child aborted" and exits 0, in every mode; the same child with nothing to
+    # throw about is NOT CAUGHT.
+    $throwRunner = { if ((Get-Content -Raw -LiteralPath $target) -match 'value=bad') { throw "fixture child died (FAILED: cmake)" } else { "ALL GREEN" } }.GetNewClosure()
+    foreach ($mode in @("default", "docs", "vmchecks", "vmlint")) {
+        foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false })) {
+            foreach ($piped in @($false, $true)) {
+                if (-not (Test-RevertCase "aborted child mode=$mode piped=$piped caught=$($case.Caught)" $script $target $case.New $piped $case.Caught @{ Mode = $mode; Runner = $throwRunner; Test = "tst_fixture"; LogDir = $fx } 'child aborted: fixture child died')) { $ok = $false }
+            }
+        }
+    }
+    # The Rust mode also judges an aborted child before its "no test matched" heuristic (no result lines, no
+    # "error:" in the text, which was exit 2): a copy of the script in a fixture checkout (its own .git and
+    # services\<crate>\) takes the stand-in runner through the Rust verdict path.
+    $rustRepo = Join-Path $fx "rust-checkout"
+    New-Item -ItemType Directory -Path (Join-Path $rustRepo "scripts"), (Join-Path $rustRepo "services\fixturecrate") -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $rustRepo ".git") -Value "gitdir: elsewhere"
+    Copy-Item -LiteralPath $script -Destination (Join-Path $rustRepo "scripts\revert-check.ps1")
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $rustRepo "scripts\lib-bash.ps1")
+    $rustTarget = Join-Path $rustRepo "services\fixturecrate\lib.rs"
+    [IO.File]::WriteAllText($rustTarget, "value=good`n")
+    $rustThrow = { if ((Get-Content -Raw -LiteralPath $rustTarget) -match 'value=bad') { throw "fixture cargo died" } else { "test result: ok. 1 passed; 0 failed" } }.GetNewClosure()
+    foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false })) {
+        if (-not (Test-RevertCase "aborted child, rust mode caught=$($case.Caught)" (Join-Path $rustRepo "scripts\revert-check.ps1") $rustTarget $case.New $false $case.Caught @{ Runner = $rustThrow; Test = "fixture_test" } 'child aborted: fixture cargo died')) { $ok = $false }
     }
     # RUY-765: a relative -File resolves against the current location; one that is not there is refused and
     # never created in this checkout; a file in another checkout (a worktree) is refused, unchanged.
@@ -456,6 +518,224 @@ function Test-RevertCheckPiping {
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     Record "revert-check self-check (CAUGHT / NOT CAUGHT is the same plain and piped through Select-Object -Last 3; paths resolve against the caller, RUY-765)" $ok
 }
+
+# RUY-752: a revert-check run that is killed cannot restore its mutation in a `finally`, so the next run applies
+# the pending record it left. With a stand-in -Runner the record lives beside the fixture file.
+function Test-RevertCheckRestore {
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-restore-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $fx | Out-Null
+    $target = Join-Path $fx "target.txt"
+    $record = Join-Path $fx "revert-check-pending.json"
+    $original = "value=good`n"
+    $script = Join-Path $PSScriptRoot "revert-check.ps1"
+    $ok = $true
+    $writeRecord = { [IO.File]::WriteAllText($record, (@{ path = $target; bytes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original)) } | ConvertTo-Json -Compress)) }.GetNewClosure()
+    $plain = { "Totals: 1 passed, 0 failed" }
+    # A normal run leaves no record behind, whatever the verdict; the record is there while the file is mutated
+    # (the stand-in "fails" a test named after what it saw, which the verdict lists).
+    $seen = { if (Test-Path -LiteralPath $record) { "FAIL!  : record_present_while_mutated" } else { "FAIL!  : no_record_while_mutated" } }.GetNewClosure()
+    [IO.File]::WriteAllText($target, $original)
+    $lines = @(& $script -File $target -Old "value=good" -New "value=good" -Runner $seen *>&1 | Out-String -Stream)
+    if (($lines -join "`n") -notmatch 'record_present_while_mutated') { $ok = $false; Write-Host "    no pending record while the file was mutated" -ForegroundColor Yellow }
+    $bad = { "FAIL!  : tst_fixture::test_value()" }
+    foreach ($case in @(@{ Name = "CAUGHT"; Runner = $bad; Old = "value=good" }, @{ Name = "NOT CAUGHT"; Runner = $plain; Old = "value=good" }, @{ Name = "exit 2"; Runner = $plain; Old = "value=absent" })) {
+        $null = & $script -File $target -Old $case.Old -New "value=bad" -Runner $case.Runner *>&1 | Out-String
+        if ((Test-Path -LiteralPath $record) -or [IO.File]::ReadAllText($target) -ne $original) { $ok = $false; Write-Host "    $($case.Name) run left a record or a changed file" -ForegroundColor Yellow }
+    }
+    Record "revert-check record self-check (a record is written before the mutation; CAUGHT, NOT CAUGHT and exit 2 runs leave none, RUY-752)" $ok
+    # A killed run: a record, and the file still mutated. The next run restores it (also before it looks for -Old)
+    # and says so.
+    $ok = $true
+    [IO.File]::WriteAllText($target, "value=bad`n")
+    & $writeRecord
+    $lines = @(& $script -File $target -Old "value=good" -New "value=bad" -Runner $bad *>&1 | Out-String -Stream)
+    $text = $lines -join "`n"
+    if ([IO.File]::ReadAllText($target) -ne $original -or (Test-Path -LiteralPath $record) -or $text -notmatch 'restored a mutation left by a killed revert-check run' -or $text -notmatch '(?m)^CAUGHT') {
+        $ok = $false; Write-Host "    killed run: the file or the record was not restored (output:`n$text)" -ForegroundColor Yellow
+    }
+    Record "revert-check restore self-check (the pending record of a killed run restores the mutated file at the next start, RUY-752)" $ok
+    # A record whose file is already original is only removed.
+    $ok = $true
+    & $writeRecord
+    $lines = @(& $script -File $target -Old "value=good" -New "value=good" -Runner $plain *>&1 | Out-String -Stream)
+    if ([IO.File]::ReadAllText($target) -ne $original -or (Test-Path -LiteralPath $record) -or ($lines -join "`n") -match 'restored a mutation left') {
+        $ok = $false; Write-Host "    stale record: not just removed (output:`n$($lines -join "`n"))" -ForegroundColor Yellow
+    }
+    Record "revert-check stale record self-check (a record whose file is already original is only removed, RUY-752)" $ok
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+}
+
+# RUY-1221: the command modes (vmchecks, vmlint) run their real $repoCommands rows, not a stand-in -Runner, in a
+# fixture checkout whose two child scripts are tiny fakes that print what the real ones print (an `ok` line that
+# mentions FAIL, then "    FAIL ..." lines or the lint's indented findings before "    VM check lint: N finding(s)").
+# So a wrong Label or Run in a row (another script, another directory) fails here, and the summary is asserted to
+# name the child's finding lines (capped at 10) when CAUGHT and to say it found none when NOT CAUGHT.
+function Test-RevertCheckCommandModes {
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-cmd-" + [guid]::NewGuid().ToString("N"))
+    $scripts = Join-Path $fx "scripts"
+    New-Item -ItemType Directory -Path $scripts | Out-Null
+    Set-Content -LiteralPath (Join-Path $fx ".git") -Value "gitdir: elsewhere"
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "revert-check.ps1") -Destination (Join-Path $scripts "revert-check.ps1")
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $scripts "lib-bash.ps1")
+    # RUY-1231: the vmchecks row runs the helper's bash, and says which one on a "runs with" line.
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $helperBash = Find-Bash
+    $target = Join-Path $scripts "target.txt"
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    # RUY-1217: the vmlint row passes the quick switch; a fixture lint run without it reports a finding, so the row that
+    # forgets it turns every case wrong (the value=good case then reads CAUGHT). Like the real one it prints SKIPPED
+    # when quick, and it reads vm-queue-lib.ps1, the file the vmlint row may mutate (any other file is refused).
+    $libTarget = Join-Path $scripts "vm-queue-lib.ps1"
+    [IO.File]::WriteAllText($libTarget, "value=good`n")
+    [IO.File]::WriteAllText((Join-Path $scripts "lint-vm-checks.ps1"), @'
+param([switch]$Quick)
+if (-not $Quick) { Write-Host "    fixture lint ran without the quick switch"; Write-Host "    VM check lint: 1 finding(s)"; exit 1 }
+Write-Host "    SKIPPED (-Quick): test-vm-checks.sh"
+$t = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "vm-queue-lib.ps1"))
+Write-Host "    ok   an assertion that FAILs when the thing is broken"
+if ($t -match 'value=bad') { Write-Host "    fixture finding 1"; Write-Host "    fixture finding 2"; Write-Host "    VM check lint: 2 finding(s)"; exit 1 }
+if ($t -match 'value=many') { 1..12 | ForEach-Object { Write-Host "    fixture finding $_" }; Write-Host "    VM check lint: 12 finding(s)"; exit 1 }
+Write-Host "    VM check lint: ok (fixture)"
+exit 0
+'@, $utf8)
+    [IO.File]::WriteAllText((Join-Path $scripts "test-vm-checks.sh"), "#!/bin/bash`necho `"    ok   a check that FAILs when the thing is broken`"`nif grep -q 'value=bad' scripts/target.txt; then echo `"    FAIL fixture assertion`"; echo `"vm-check tests: 1 failed`"; exit 1; fi`necho `"vm-check tests: all passed`"`n", $utf8)
+    $script = Join-Path $scripts "revert-check.ps1"
+    # A `bash` first on PATH that only complains: a row that ran `bash` from PATH (the WSL launcher's place) and not
+    # the helper's path prints this and fails (RUY-1231).
+    $shim = Join-Path $fx "shim"
+    New-Item -ItemType Directory -Path $shim | Out-Null
+    [IO.File]::WriteAllText((Join-Path $shim "bash.cmd"), "@echo WRONG BASH: ran bash from PATH`r`n@exit /b 1`r`n")
+    $oldPath = $env:PATH
+    $ok = $true
+    $cases = @(
+        @{ Mode = "vmchecks"; Label = 'bash scripts/test-vm-checks.sh'; New = "value=bad"; Caught = $true; Want = @('^\s+FAIL fixture assertion\s*$'); Lack = @() },
+        @{ Mode = "vmchecks"; Label = 'bash scripts/test-vm-checks.sh'; New = "value=good"; Caught = $false; Want = @('\(no finding lines'); Lack = @('fixture assertion') },
+        @{ Mode = "vmlint"; Label = 'scripts\\lint-vm-checks\.ps1\s-Quick'; New = "value=bad"; Caught = $true; Want = @('^\s+fixture finding 1\s*$', '^\s+fixture finding 2\s*$', '^\s+SKIPPED \(-Quick\): test-vm-checks\.sh\s*$'); Lack = @('more finding lines') },
+        @{ Mode = "vmlint"; Label = 'scripts\\lint-vm-checks\.ps1\s-Quick'; New = "value=many"; Caught = $true; Want = @('^\s+fixture finding 10\s*$', '\(and 2 more finding lines\)'); Lack = @('fixture finding 11') },
+        @{ Mode = "vmlint"; Label = 'scripts\\lint-vm-checks\.ps1\s-Quick'; New = "value=good"; Caught = $false; Want = @('\(no finding lines', '^\s+SKIPPED \(-Quick\): test-vm-checks\.sh\s*$', 'NOT CAUGHT: .*test-vm-checks\.sh was SKIPPED'); Lack = @('fixture finding') }
+    )
+    foreach ($case in $cases) {
+        $caseFile = if ($case.Mode -eq "vmlint") { $libTarget } else { $target }
+        [IO.File]::WriteAllText($caseFile, "value=good`n")
+        $env:PATH = "$shim;$oldPath"
+        try { $text = (& $script -File $caseFile -Old "value=good" -New $case.New -Mode $case.Mode *>&1 | Out-String -Width 4096) }
+        finally { $env:PATH = $oldPath }
+        $code = $LASTEXITCODE
+        $wantCode = if ($case.Caught) { 0 } else { 1 }
+        $verdict = if ($case.Caught) { '(?m)^CAUGHT' } else { '(?m)^NOT CAUGHT' }
+        $problems = @()
+        if ($code -ne $wantCode) { $problems += "exit $code, want $wantCode" }
+        if ($text -notmatch $verdict) { $problems += "no $verdict line" }
+        if ($text -notmatch "(?m)^== mutated .*$([regex]::Escape((Split-Path -Leaf $caseFile))); $($case.Label) ==") { $problems += "the header does not name the row's command" }
+        if ($text -match 'child aborted') { $problems += "the row's command did not run (child aborted)" }
+        foreach ($w in $case.Want) { if ($text -notmatch "(?m)$w") { $problems += "missing /$w/" } }
+        $wantRuns = '(?m)^\s+runs with ' + [regex]::Escape([string]$helperBash) + '\s*$'
+        if ($case.Mode -eq "vmchecks" -and (-not $helperBash -or $text -notmatch $wantRuns)) { $problems += "the vmchecks row does not run the helper's bash ($helperBash)" }
+        if ($case.Mode -ne "vmchecks" -and $text -match '(?m)^\s+runs with ') { $problems += "only a row that runs bash prints a 'runs with' line" }
+        foreach ($l in @($case.Lack) + 'an assertion that FAILs' + 'WRONG BASH') { if ($l -and $text -match $l) { $problems += "must not print /$l/" } }
+        if ([IO.File]::ReadAllText($caseFile) -ne "value=good`n") { $problems += "the file was not restored" }
+        if ($problems) { $ok = $false; Write-Host "    mode=$($case.Mode) $($case.New): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
+    }
+    # RUY-1217: the quick lint does not run test-vm-checks.sh, so vmlint refuses (exit 2, nothing mutated, no child run)
+    # a file that only that script, or a vm-*.sh helper, would see: the user wants -Mode vmchecks. The lint's own
+    # inputs (the lint, its libraries, the queue, vm-*.ps1) and every file in -Mode vmchecks are not refused.
+    $refuse = Join-Path $scripts "test-vm-checks.sh"
+    $refuseBefore = [IO.File]::ReadAllText($refuse)
+    foreach ($rf in @("test-vm-checks.sh", "vm-sample-check.sh", "play-vm-files.sh", "target.txt")) {
+        $rp = Join-Path $scripts $rf
+        if (-not (Test-Path -LiteralPath $rp)) { [IO.File]::WriteAllText($rp, "value=bad`n") }
+        $rBefore = [IO.File]::ReadAllText($rp)
+        $text = (& $script -File $rp -Old "value=bad" -New "value=worse" -Mode vmlint *>&1 | Out-String -Width 4096)
+        $code = $LASTEXITCODE
+        $problems = @()
+        if ($code -ne 2) { $problems += "exit $code, want 2" }
+        if ($text -notmatch 'use -Mode vmchecks: .* does not run test-vm-checks\.sh') { $problems += "no 'use -Mode vmchecks' message" }
+        if ($text -match '(?m)^== mutated|CAUGHT') { $problems += "the child ran or a verdict was printed" }
+        if ([IO.File]::ReadAllText($rp) -ne $rBefore) { $problems += "the file was changed" }
+        if ($problems) { $ok = $false; Write-Host "    vmlint refusal of ${rf}: $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
+    }
+    if ([IO.File]::ReadAllText($refuse) -ne $refuseBefore) { $ok = $false; Write-Host "    vmlint refusal changed test-vm-checks.sh" -ForegroundColor Yellow }
+    # the same files are fine for -Mode vmchecks (it runs test-vm-checks.sh): not refused, a verdict is printed
+    $text = (& $script -File $target -Old "value=good" -New "value=bad" -Mode vmchecks *>&1 | Out-String -Width 4096)
+    if ($text -match 'use -Mode vmchecks' -or $text -notmatch '(?m)^CAUGHT') { $ok = $false; Write-Host "    vmchecks must not be refused: $text" -ForegroundColor Yellow }
+    [IO.File]::WriteAllText($target, "value=good`n")
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "revert-check command modes self-check (each repoCommands row runs its own child; a CAUGHT names the child's finding lines, capped at 10; a NOT CAUGHT says it found none, RUY-1221)" $ok
+}
+
+# RUY-1231: the one Find-Bash (lib-bash.ps1) never returns the WSL launcher in System32 (a host script that ran in
+# WSL would break "builders run nothing in WSL"). Fake PATHs and a fake %ProgramFiles% (no Git in it): a PATH that
+# lists only System32\bash.exe finds nothing; one that lists it first and another bash second finds the second; and
+# with the real %ProgramFiles% a System32 bash first on PATH is still not what comes back.
+function Test-FindBash {
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-findbash-" + [guid]::NewGuid().ToString("N"))
+    $sys32 = Join-Path $fx "Windows\System32"
+    $good = Join-Path $fx "tools\bin"
+    $noGit = Join-Path $fx "ProgramFiles"
+    New-Item -ItemType Directory -Force -Path $sys32, $good, $noGit | Out-Null
+    foreach ($d in $sys32, $good) { [IO.File]::WriteAllBytes((Join-Path $d "bash.exe"), [byte[]]@()) }
+    $oldPath = $env:PATH; $oldPf = $env:ProgramFiles
+    $problems = @()
+    try {
+        $env:ProgramFiles = $noGit
+        $env:PATH = $sys32
+        $a = Find-Bash
+        if ($a) { $problems += "only System32\bash.exe on PATH: got '$a', want nothing" }
+        $env:PATH = "$sys32;$good"
+        $b = Find-Bash
+        if ($b -ne (Join-Path $good "bash.exe")) { $problems += "System32 first, another bash second: got '$b', want $(Join-Path $good 'bash.exe')" }
+        $env:ProgramFiles = $oldPf
+        $env:PATH = "$sys32;$oldPath"
+        $c = Find-Bash
+        if ($c -match 'System32') { $problems += "the real %ProgramFiles% with System32 first on PATH: got '$c'" }
+    } finally {
+        $env:PATH = $oldPath; $env:ProgramFiles = $oldPf
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "Find-Bash self-check (never the WSL launcher in System32, whatever the PATH order, RUY-1231)" (-not $problems)
+}
+
+# RUY-1217: the gate proves its own run. The lint's quick mode (it skips test-vm-checks.sh, the minutes) is for the
+# revert-check loop; whatever a call to the lint looks like (a parameter prefix, a splat, a variable), `test` accepts
+# only the output of a COMPLETE run: test-vm-checks.sh ran to its summary line, nothing was skipped and the full
+# summary line ends it. Returns what is wrong, nothing for a good run.
+function Get-VmLintProblem([string]$Text, [int]$Code) {
+    $problems = @()
+    if ($Code -ne 0) { $problems += "exit code $Code" }
+    if ($Text -match 'SKIPPED \(-Quick\)') { $problems += "the lint ran in its quick mode (SKIPPED), which skips test-vm-checks.sh: a gate runs the full lint" }
+    if ($Text -notmatch '(?m)^\s*vm-check tests: (all passed|\d+ failed)\s*$') { $problems += "test-vm-checks.sh did not run to its summary line" }
+    if ($Code -eq 0 -and $Text -notmatch '(?m)^\s*VM check lint: ok \(\d+ shell scripts, VM check host tests, ISO check refusals\)\s*$') { $problems += "the full 'VM check lint: ok (... VM check host tests ...)' line is missing" }
+    return $problems
+}
+
+function Test-VmLintVerdict {
+    $full = "    ok   a thing`n    vm-check tests: all passed`n    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"
+    $quick = "    SKIPPED (-Quick): test-vm-checks.sh`n    VM check lint: ok, QUICK (29 shell scripts, ISO check refusals; test-vm-checks.sh SKIPPED)`n"
+    $cases = @(
+        @{ Name = "a complete run"; Text = $full; Code = 0; Good = $true },
+        @{ Name = "a complete run that found problems (its own exit code speaks)"; Text = "    vm-check tests: 2 failed`n    scripts/test-vm-checks.sh failed (see above)`n    VM check lint: 1 finding(s)`n"; Code = 1; Good = $false },
+        @{ Name = "a quick run"; Text = $quick; Code = 0; Good = $false },
+        @{ Name = "a quick run beside a test-vm-checks.sh summary"; Text = $full + $quick; Code = 0; Good = $false },
+        @{ Name = "a run that stops before the summary line"; Text = "    ok   a thing`n"; Code = 0; Good = $false },
+        @{ Name = "a full ok line without the test-vm-checks.sh summary"; Text = "    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"; Code = 0; Good = $false },
+        @{ Name = "a run without the full ok line"; Text = "    vm-check tests: all passed`n    VM check lint: ok`n"; Code = 0; Good = $false }
+    )
+    $problems = @()
+    foreach ($c in $cases) {
+        $got = @(Get-VmLintProblem $c.Text $c.Code)
+        if ($c.Good -and $got) { $problems += "$($c.Name) was refused: $($got -join '; ')" }
+        if (-not $c.Good -and -not $got) { $problems += "$($c.Name) was accepted" }
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "VM check lint verdict self-check (test accepts only a complete run: a quick run, a run without the test-vm-checks.sh summary or without the full ok line fails, RUY-1217)" (-not $problems)
+    & (Join-Path $PSScriptRoot "lint-quick-callers.ps1")
+    Record "quick-switch lint (only revert-check.ps1 may pass the lint's quick switch; scripts, .github and .githooks, RUY-1217)" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-quick-callers.ps1") -SelfTest
+    Record "quick-switch lint self-test (a prefix, a variable, a splat and an array argument, in a script, the workflow and the hook, are found; the exempt files and a full call are not)" ($LASTEXITCODE -eq 0)
+}
+
 
 # -InputFile: one test file (the `qml` fast mode), through the runner's -input, offscreen, with its own log.
 function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFiles = @()) {
@@ -740,16 +1020,18 @@ function Test-Tokens {
 # The lupdate project (source list for lupdate) is written by the build's lupdate target, which
 # also rewrites the tracked .ts files, so `dev.ps1` makes the project itself: from the configure-time
 # <name>.Release.cmake, the same script that target runs. It is regenerated when missing (fresh
-# worktree) or older than shell\CMakeLists.txt (a merge added a source file). The configure that
+# worktree), empty (a full disk left 0 bytes) or older than shell\CMakeLists.txt (a merge added a
+# source file). The configure that
 # refreshes the Release.cmake happens first, explicitly, in the same case.
 function Update-LUpdateProject {
     $dir = Join-Path $ShellBuild ".lupdate"
     $json = Join-Path $dir "ruya-shell_lupdate_project.json"
     $in = Join-Path $dir "ruya-shell_lupdate_project.Release.cmake"
     $cml = Join-Path $Repo "shell\CMakeLists.txt"
-    $stale = (-not (Test-Path $json)) -or (-not (Test-Path $in)) -or ((Get-Item $cml).LastWriteTime -gt (Get-Item $json).LastWriteTime)
+    # RUY-994: a build that ran out of disk leaves a 0-byte json or .Release.cmake with a fresh time: empty is stale.
+    $stale = (-not (Test-Path $json)) -or (-not (Test-Path $in)) -or ((Get-Item $json).Length -eq 0) -or ((Get-Item $in).Length -eq 0) -or ((Get-Item $cml).LastWriteTime -gt (Get-Item $json).LastWriteTime)
     if (-not $stale) { return $json }
-    if ((Test-Path (Join-Path $ShellBuild "CMakeCache.txt")) -and ((-not (Test-Path $in)) -or (Get-Item $cml).LastWriteTime -gt (Get-Item $in).LastWriteTime)) {
+    if ((Test-Path (Join-Path $ShellBuild "CMakeCache.txt")) -and ((-not (Test-Path $in)) -or (Get-Item $in).Length -eq 0 -or (Get-Item $cml).LastWriteTime -gt (Get-Item $in).LastWriteTime)) {
         & $script:CMake -S (Join-Path $Repo "shell") -B $ShellBuild | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Host "    CMake reconfigure failed (exit $LASTEXITCODE)" -ForegroundColor Red; return $json }
     }
@@ -761,12 +1043,61 @@ function Update-LUpdateProject {
     return $json
 }
 
+# RUY-994: Update-LUpdateProject on a scratch build folder with a stand-in cmake (no Qt, no real build): a
+# 0-byte json is regenerated, a 0-byte .Release.cmake also triggers the reconfigure, a good pair is left alone.
+function Test-LUpdateProjectSelfCheck {
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lupdate-" + [guid]::NewGuid().ToString("N"))
+    $Repo = $fx; $ShellBuild = Join-Path $fx "shell\build-win"; $QtDir = Join-Path $fx "qt"    # the callee sees these (dynamic scope)
+    $dir = Join-Path $ShellBuild ".lupdate"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $fx "shell\CMakeLists.txt") -Value "x"
+    Set-Content -LiteralPath (Join-Path $ShellBuild "CMakeCache.txt") -Value "x"
+    $json = Join-Path $dir "ruya-shell_lupdate_project.json"
+    $in = Join-Path $dir "ruya-shell_lupdate_project.Release.cmake"
+    $calls = Join-Path $fx "calls.txt"
+    $saved = $script:CMake
+    # The stand-in writes what the real calls write: -B reconfigures the .Release.cmake, -P the json.
+    $script:CMake = {
+        if ($args -contains "-B") { Add-Content -LiteralPath $calls "configure"; Set-Content -LiteralPath $in -Value "cfg" }
+        else { Add-Content -LiteralPath $calls "generate"; Set-Content -LiteralPath $json -Value "{}" }
+        $global:LASTEXITCODE = 0
+    }.GetNewClosure()
+    try {
+        $later = (Get-Date).AddMinutes(10)
+        $cases = @(
+            @{ Name = "0-byte json"; Json = ""; In = "cfg"; Calls = "generate" },
+            @{ Name = "0-byte .Release.cmake"; Json = "{}"; In = ""; Calls = "configure,generate" },
+            @{ Name = "good pair"; Json = "{}"; In = "cfg"; Calls = "" })
+        $ok = $true
+        foreach ($c in $cases) {
+            Remove-Item -LiteralPath $calls -ErrorAction SilentlyContinue
+            [IO.File]::WriteAllText($json, $c.Json); [IO.File]::WriteAllText($in, $c.In)
+            foreach ($f in $json, $in) { (Get-Item $f).LastWriteTime = $later }    # newer than CMakeLists.txt: only the size says stale
+            $null = Update-LUpdateProject
+            $got = if (Test-Path $calls) { (Get-Content -LiteralPath $calls) -join "," } else { "" }
+            if ($got -ne $c.Calls) { $ok = $false; Write-Host "    $($c.Name): ran '$got', wanted '$($c.Calls)'" -ForegroundColor Yellow }
+            if ($c.Json -eq "" -and (Get-Item $json).Length -eq 0) { $ok = $false; Write-Host "    $($c.Name): json still empty" -ForegroundColor Yellow }
+        }
+    } finally {
+        $script:CMake = $saved
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    }
+    Record "lupdate project self-check (a 0-byte json is regenerated, a 0-byte .Release.cmake is reconfigured first, a good pair is left alone)" $ok
+}
+
 # The rules live in scripts\lint-translations.ps1 (shared with CI).
 function Test-Translations {
     Step "translation lint (shell\i18n is current with the sources and complete)"
     $project = Update-LUpdateProject
     & (Join-Path $PSScriptRoot "lint-translations.ps1") -LUpdateProject $project
     Record "translation lint" ($LASTEXITCODE -eq 0)
+}
+
+# RUY-1182: the self-check needs no lupdate, so it runs with the script self-checks (Test-ScriptSelfChecks).
+function Test-TranslationSelfCheck {
+    Step "translation lint self-check"
+    & (Join-Path $PSScriptRoot "lint-translations.ps1") -SelfCheck
+    Record "translation lint self-check (a translated pad button name is rejected)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-text.ps1 (shared with CI).
@@ -827,6 +1158,15 @@ function Test-Ids {
     Record "profile id lint self-test (a hit, a marked line, a test module, tests.rs, ruya-ids)" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-regex-anchors.ps1 (shared with CI): whole-string regexes use anchoredPattern (RUY-709).
+function Test-RegexAnchors {
+    Step "regex anchor lint (no bare ^...$ pattern in shell C++; anchoredPattern instead)"
+    & (Join-Path $PSScriptRoot "lint-regex-anchors.ps1")
+    Record "regex anchor lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-regex-anchors.ps1") -SelfTest
+    Record "regex anchor lint self-test (a hit, a marked line, one-sided anchors)" ($LASTEXITCODE -eq 0)
+}
+
 # The rules live in scripts\lint-app-table.ps1 (shared with CI): per-app launch behaviour is one table (RUY-1050, ADR-043).
 function Test-AppTable {
     Step "app table lint (the two retired per-app files stay gone: a per-app behaviour is a key in the apps table)"
@@ -836,11 +1176,24 @@ function Test-AppTable {
     Record "app table lint self-test" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-private-state.ps1 (shared with CI): the PIN store is hidden from every other root unit (RUY-1130),
+# and its owner runs as its own user without a capability and starts no program (ADR-049, RUY-1264).
+function Test-PrivateState {
+    Step "private state lint (every other root ruya-* unit hides /var/lib/ruyaos/profiles with InaccessiblePaths=; ruya-profiles runs as its own user and starts no program)"
+    & (Join-Path $PSScriptRoot "lint-private-state.ps1") -SelfTest
+    Record "private state lint (with its self-test)" ($LASTEXITCODE -eq 0)
+}
+
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
 function Test-VmChecks {
     Step "VM check lint (vm-*.sh syntax and exec bit, host tests on canned data, ISO check refusals)"
-    & (Join-Path $PSScriptRoot "lint-vm-checks.ps1")
-    Record "VM check lint" ($LASTEXITCODE -eq 0)
+    # RUY-1217: the output is read, not only the exit code: only a complete run of the lint counts (Get-VmLintProblem).
+    $lines = @(& (Join-Path $PSScriptRoot "lint-vm-checks.ps1") *>&1 | Out-String -Stream)
+    $code = $LASTEXITCODE
+    $lines | ForEach-Object { Write-Host $_ }
+    $problems = @(Get-VmLintProblem ($lines -join "`n") $code)
+    if ($problems) { Write-Host "    VM check lint is not a complete run: $($problems -join '; ')" -ForegroundColor Yellow }
+    Record "VM check lint" (-not $problems)
 }
 
 # The rules live in scripts\lint-dev-docs.ps1 (shared with CI): the developer guide (T-214).
@@ -1260,11 +1613,57 @@ function Test-ScriptSelfChecks {
     Test-QmlShardRunner
     Step "Revert check self-check (RUY-654)"
     Test-RevertCheckPiping
+    Step "Revert check restore self-check (RUY-752)"
+    Test-RevertCheckRestore
+    Step "Revert check command modes self-check (RUY-1221)"
+    Test-RevertCheckCommandModes
+    Step "Find-Bash self-check (RUY-1231)"
+    Test-FindBash
+    Step "VM check lint verdict and quick-switch lint (RUY-1217)"
+    Test-VmLintVerdict
     Step "Shots filter and retry self-check (RUY-511)"
     Test-ShotsFilterAndRetry
+    Test-QmlNameParsing
     Test-Duplicates
     Test-Ids
+    Test-RegexAnchors
     Test-AppTable
+    Test-PrivateState
+    Test-TranslationSelfCheck
+    Test-LUpdateProjectSelfCheck
+    Test-BusPolicies
+}
+
+# Runs qmllint on one target (a .qml file, or "@<response file>") and returns the exit code and the whole
+# report. --max-warnings 0: without it qmllint exits 0 even when it reports warnings.
+# RUY-582: no 2>&1 on the native exe, so PowerShell 5.1 never wraps stderr in NativeCommandError records.
+# RUY-1223: both streams go to files under output\ and come back as text, so the caller can print the
+# report into the log (qmllint's Info/Warning lines go to stderr, which a redirected run would lose).
+function Invoke-QmlLint([string]$Target) {
+    $dir = Join-Path $Repo "output"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $outFile = Join-Path $dir "qmllint.out.txt"
+    $errFile = Join-Path $dir "qmllint.err.txt"
+    $p = Start-Process (Get-Command qmllint).Source -ArgumentList @("--max-warnings", "0", "`"$Target`"") `
+        -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    $text = ([IO.File]::ReadAllText($outFile) + [IO.File]::ReadAllText($errFile)).TrimEnd()
+    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text }
+}
+
+# Self-check (RUY-1223): a file with an unqualified access gives a non-zero exit code and its warning text
+# comes back; a clean file gives exit code 0 and no text.
+function Test-QmlLintCapture {
+    $fx = Join-Path $Repo "output\qmllint-fixture"
+    New-Item -ItemType Directory -Force -Path $fx | Out-Null
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText((Join-Path $fx "Bad.qml"), "import QtQuick`nItem {`n    property int a: undefinedName`n}`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $fx "Good.qml"), "import QtQuick`nItem {`n    property int a: 1`n}`n", $utf8)
+    $bad = Invoke-QmlLint (Join-Path $fx "Bad.qml")
+    $good = Invoke-QmlLint (Join-Path $fx "Good.qml")
+    Remove-Item -Recurse -Force $fx
+    $ok = ($bad.ExitCode -ne 0) -and ($bad.Text -match "Unqualified access") -and ($good.ExitCode -eq 0) -and (-not $good.Text)
+    if (-not $ok) { Write-Host "    bad: exit $($bad.ExitCode), text '$($bad.Text)'; good: exit $($good.ExitCode), text '$($good.Text)'" -ForegroundColor Yellow }
+    Record "qmllint capture self-check (a warning comes back as text and a red exit code, a clean file as neither)" $ok
 }
 
 function Do-Shell {
@@ -1278,11 +1677,11 @@ function Do-Shell {
     Test-QmlTests
     Test-TestMembers
     Step "qmllint (module context)"
-    # --max-warnings 0: without it qmllint exits 0 even when it reports warnings.
-    # RUY-582: qmllint's Info/Warning lines go to stderr. Start-Process (no 2>&1) lets them print as they are,
-    # so PowerShell 5.1 never wraps them in NativeCommandError records; the verdict is the exit code only.
-    $lint = Start-Process (Get-Command qmllint).Source -ArgumentList @("--max-warnings", "0", "`"@$ShellBuild\.rcc\qmllint\ruyashell.rsp`"") -NoNewWindow -Wait -PassThru
+    $lint = Invoke-QmlLint "@$ShellBuild\.rcc\qmllint\ruyashell.rsp"
+    # The report goes through Write-Host (the information stream), so a run redirected to a file keeps it.
+    if ($lint.Text) { Write-Host $lint.Text }
     Record "qmllint" ($lint.ExitCode -eq 0)
+    Test-QmlLintCapture
     # T-462: the probe path of `shots` (a window that presents no frames stops it), without a display:
     # the window is never shown, so the probe must report "no frames" even though offscreen draws.
     Step "Display probe self-check (no frames -> asleep)"
@@ -1319,20 +1718,51 @@ function Write-GreenMarker($Before, $After) {
     Write-Host "    green marker: $($After.Head) ($GreenMarker)"
 }
 
+# RUY-725: the one place that turns the test names of `qml` and `shots` into a flat list. PowerShell passes
+# `a,b` as ONE array argument, so an element can itself be an array: flatten before splitting on commas.
+function ConvertTo-TestNames($Raw) {
+    $out = @()
+    foreach ($item in @($Raw)) {
+        if ($null -eq $item) { continue }
+        if ($item -is [System.Collections.IEnumerable] -and $item -isnot [string]) { $out += @(ConvertTo-TestNames @($item)) }
+        else { foreach ($p in ("$item" -split ',')) { if ($p.Trim()) { $out += $p.Trim() } } }
+    }
+    return $out
+}
+
 # shell\tests\<name>.qml for each name; an unknown name is a failure, not a silent skip.
-function Resolve-QmlTestFiles([string[]]$Names) {
+# -NoRecord (the self-check): an unknown name comes back as "unknown:<base>" and records nothing.
+function Resolve-QmlTestFiles([string[]]$Names, [string]$Dir = (Join-Path $Repo "shell\tests"), [switch]$NoRecord) {
     $files = @()
     foreach ($n in $Names) {
         $base = [IO.Path]::GetFileNameWithoutExtension($n.Trim())
-        $path = Join-Path $Repo "shell\tests\$base.qml"
+        $path = Join-Path $Dir "$base.qml"
         if ($base -and (Test-Path -LiteralPath $path)) { $files += $path }
+        elseif ($NoRecord) { $files += "unknown:$base" }
         else { Write-Host "    no such test file: shell\tests\$base.qml" -ForegroundColor Red; Record "test file $n" $false }
     }
     return $files
 }
 
+function Test-QmlNameParsing {
+    $dir = Join-Path $Repo "output\qml-names-fixture"
+    Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    foreach ($x in @("a", "b", "c")) { [IO.File]::WriteAllText((Join-Path $dir "tst_$x.qml"), "TestCase {}`n") }
+    $resolve = { param($raw) (@(Resolve-QmlTestFiles @(ConvertTo-TestNames $raw) $dir -NoRecord) | ForEach-Object { Split-Path $_ -Leaf }) -join "," }
+    $space = & $resolve @("tst_a", "tst_b", "tst_c")
+    $commaArray = & $resolve @(, @("tst_a", "tst_b"))
+    $commaString = & $resolve @("tst_a,tst_b.qml")
+    $suffix = & $resolve @("tst_a.qml", "tst_c.qml")
+    $unknown = & $resolve @("tst_a", "tst_zz")
+    $ok = $space -eq "tst_a.qml,tst_b.qml,tst_c.qml" -and $commaArray -eq "tst_a.qml,tst_b.qml" -and
+        $commaString -eq "tst_a.qml,tst_b.qml" -and $suffix -eq "tst_a.qml,tst_c.qml" -and $unknown -eq "tst_a.qml,unknown:tst_zz"
+    Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    Record "qml test names self-check (several names, a comma list passed as an array, a comma string, .qml suffixes, an unknown name)" $ok
+}
+
 $PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
-$TestNames = @($Tests | ForEach-Object { "$_" -split ',' } | Where-Object { $_.Trim() })
+$TestNames = @(ConvertTo-TestNames $Tests)
 if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots") {
     Write-Host "Only 'qml' and 'shots' take test file names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
@@ -1381,7 +1811,7 @@ switch ($Command) {
         # A stale marker must never outlive a run that did not finish green.
         Remove-Item $GreenMarker -ErrorAction SilentlyContinue
         $treeBefore = Get-TreeState
-        Test-Text; Test-Boot; Test-BusPolicies; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
+        Test-Text; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
         if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
     }
     "shots" {

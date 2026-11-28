@@ -92,11 +92,65 @@ impl DayRow {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Time zone and calendar: `ruya-days` (shared with the download stats of `ruya-store`).
-pub use ruya_days::{
-    civil_from_days, day_of, days_from_civil, format_day, parse_day, FixedZone, SystemZone,
-    TableZone, Zone,
-};
+// Time zone and calendar
+
+/// The device time zone: seconds east of UTC at a moment. Asked per moment, so a DST change is
+/// honoured and a zone change (T-213) affects only what is counted afterwards.
+pub trait Zone {
+    fn offset_secs(&self, unix: i64) -> i64;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FixedZone(pub i64);
+
+impl Zone for FixedZone {
+    fn offset_secs(&self, _unix: i64) -> i64 {
+        self.0
+    }
+}
+
+/// A zone given as a table of (from unix second, offset); the offset before the first entry is
+/// the first entry's. For tests (a DST day) and as an example of the rule.
+#[derive(Debug, Clone)]
+pub struct TableZone(pub Vec<(i64, i64)>);
+
+impl Zone for TableZone {
+    fn offset_secs(&self, unix: i64) -> i64 {
+        let mut offset = self.0.first().map_or(0, |e| e.1);
+        for (from, off) in &self.0 {
+            if unix >= *from {
+                offset = *off;
+            }
+        }
+        offset
+    }
+}
+
+/// The system's zone (`ruya_calendar::system_utc_offset_secs`: libc's zone on Linux, read again
+/// when T-213 changes it while we run; elsewhere UTC).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemZone;
+
+impl Zone for SystemZone {
+    fn offset_secs(&self, unix: i64) -> i64 {
+        ruya_calendar::system_utc_offset_secs(unix)
+    }
+}
+
+/// The local day number (days since 1970-01-01) of a moment.
+pub fn day_of(unix: i64, zone: &dyn Zone) -> i32 {
+    i32::try_from((unix + zone.offset_secs(unix)).div_euclid(86_400)).unwrap_or(0)
+}
+
+/// "YYYY-MM-DD" of a day number (ruya-calendar's, for the ledger's i32 days).
+pub fn format_day(day: i32) -> String {
+    ruya_calendar::format_day(i64::from(day))
+}
+
+/// "YYYY-MM-DD" to a day number; `None` for anything else (including 2026-02-31).
+pub fn parse_day(s: &str) -> Option<i32> {
+    ruya_calendar::parse_day(s).and_then(|day| i32::try_from(day).ok())
+}
 
 // ---------------------------------------------------------------------------------------------
 // The ledger of one profile
@@ -253,6 +307,60 @@ mod tests {
 
     const A: &str = "org.ruyaos.Racer";
     const B: &str = "org.ruyaos.Puzzle";
+
+    #[test]
+    fn calendar_round_trips() {
+        assert_eq!(format_day(0), "1970-01-01");
+        assert_eq!(parse_day("1970-01-01"), Some(0));
+        assert_eq!(
+            parse_day("2026-11-07"),
+            i32::try_from(ruya_calendar::days_from_civil(2026, 11, 7)).ok()
+        );
+        assert_eq!(
+            format_day(parse_day("2024-02-29").unwrap_or(0)),
+            "2024-02-29"
+        );
+        for day in [-800, 0, 59, 60, 19_000, 20_400, 40_000] {
+            assert_eq!(parse_day(&format_day(day)), Some(day));
+        }
+        for bad in [
+            "",
+            "2026-2-3",
+            "2026-02-30",
+            "2026-13-01",
+            "2026/02/03",
+            "20260203",
+            "2026-02-0x",
+        ] {
+            assert_eq!(parse_day(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_moment_belongs_to_the_local_day() {
+        let istanbul = FixedZone(3 * 3600);
+        let t = 20_400 * 86_400 + 22 * 3600; // 22:00 UTC
+        assert_eq!(day_of(t, &FixedZone(0)), 20_400);
+        assert_eq!(day_of(t, &istanbul), 20_401); // 01:00 the next day
+        assert_eq!(day_of(t, &FixedZone(-5 * 3600)), 20_400);
+        assert_eq!(day_of(-1, &FixedZone(0)), -1); // before 1970
+    }
+
+    #[test]
+    fn a_table_zone_follows_dst() {
+        // Berlin, 2026-03-29: 01:00 UTC the clocks go from +1 to +2.
+        let change = ruya_calendar::days_from_civil(2026, 3, 29) * 86_400 + 3600;
+        let berlin = TableZone(vec![(0, 3600), (change, 7200)]);
+        assert_eq!(berlin.offset_secs(change - 1), 3600);
+        assert_eq!(berlin.offset_secs(change), 7200);
+        assert_eq!(TableZone(vec![]).offset_secs(5), 0);
+    }
+
+    #[test]
+    fn the_system_zone_answers() {
+        // Whatever the host's zone is, the answer is a plausible offset.
+        assert!(SystemZone.offset_secs(1_700_000_000).abs() <= 15 * 3600);
+    }
 
     #[test]
     fn totals_merge_raw_rolled_and_open_sessions() {

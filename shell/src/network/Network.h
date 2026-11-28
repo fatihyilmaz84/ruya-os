@@ -10,8 +10,7 @@
 #include <memory>
 
 // QML face of org.ruyaos.Devices1.Network: connectivity, the primary connection and the Wi-Fi
-// networks. Backend: RUYA_SERVICES=mock|dbus; the default is D-Bus on Linux (ruya-devices,
-// T-132) and the mock elsewhere, like Audio and Profiles.
+// networks. Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 class Network : public QObject
 {
     Q_OBJECT
@@ -55,6 +54,7 @@ public:
     Q_INVOKABLE void mockWifiScript(const QString &status);
     Q_INVOKABLE void mockWifiSupported(bool supported);
     Q_INVOKABLE void mockReset();
+    Q_INVOKABLE void mockAddNetwork(const QString &id, const QString &ssid, int signal, bool known);   // signal 0: saved, out of range (Forget removes it)
     Q_INVOKABLE void mockClearNetworks();   // no Wi-Fi network in range (mockReset brings them back)
     Q_INVOKABLE void mockSetSsid(const QString &id, const QString &ssid);   // any text, as an access point could send it
     // Asks the backend for the state and the networks; the replies arrive after `ms` and show them

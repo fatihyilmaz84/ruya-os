@@ -18,7 +18,7 @@ Page {
         const items = Library.items
         if ((params.id ?? "") !== "")
             return items.find(i => i.id === params.id) ?? ({})
-        return paramAppId !== "" ? (items.find(i => Library.sessionAppId(i.id) === paramAppId) ?? ({})) : ({})
+        return paramAppId !== "" && items.length > 0 ? Library.itemForApp(paramAppId) : ({})   // any installation (RUY-137)
     }
     readonly property bool hasItem: item.id !== undefined
     readonly property string liveAppId: paramAppId !== "" ? paramAppId : (hasItem ? Library.sessionAppId(item.id) : "")
@@ -29,6 +29,8 @@ Page {
     readonly property var app: appId === "" ? ({}) : (Store.catalogue.find(a => a.id === appId) ?? ({}))
     readonly property bool hasRecord: app.id !== undefined
     readonly property bool isSteam: hasItem && item.source === "steam"
+    // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
+    readonly property var installations: hasItem ? (item.installations ?? []) : []
     readonly property bool isApp: hasItem && item.kind === "app"
     // A .play app is known by its id (Play's one rule), not by the Library item: a page whose item has left stays a .play
     // page. Its art, trust badge, signer and trailer come from the item, each only when the item has the data (none once it is gone).
@@ -47,7 +49,8 @@ Page {
     // The job of the service that owns the app (the Store, or Play for a .play app: the Uninstall dialog knows which).
     readonly property var job: appId === "" ? null : (uninstallConfirm?.jobOf(appId) ?? null)
     readonly property bool installed: hasRecord ? (app.installed ?? false) : hasItem
-    readonly property bool hasUpdate: hasRecord && installed && (app.updateAvailable ?? false)
+    // A .play app is updated by Play1, never offered the Store's update (the service answers play-managed, RUY-1244).
+    readonly property bool hasUpdate: hasRecord && installed && !isPlay && (app.updateAvailable ?? false)
     // False: the app needs a newer API level than this console has (RUY-156). An older service does not say.
     readonly property bool compatible: app.compatible ?? true
 
@@ -152,8 +155,10 @@ Page {
     readonly property string primaryKind: {
         if (working)
             return "busy"
+        // A .play app is installed by Play1 only; one it removed is still in the catalogue (the local remote keeps the
+        // commit) and the Store refuses to install it (play-managed, RUY-1244).
         if (!installed)
-            return hasRecord ? "install" : ""
+            return hasRecord && !isPlay ? "install" : ""
         if (noLaunch)
             return ""
         if (!hasItem)       // installed, but the Library does not list it (yet): nothing to start, an update is the verb
@@ -304,6 +309,8 @@ Page {
         case "missing-runtime": return qsTr("A part this app needs could not be found.")
         case "disk-full": return qsTr("There is not enough space on this device.")
         case "busy": return qsTr("Another change is running. Try again in a moment.")
+        case "incompatible": return qsTr("Needs a newer RuyaOS")
+        case "play-managed": return qsTr("This game is managed by the Play service, not the Store.")
         }
         return qsTr("Something went wrong. You can try again.")
     }
@@ -726,7 +733,9 @@ Page {
                         topPadding: Theme.spaceS * page.u
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        text: page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : ""
+                        // A game installed more than once says which installation Play uses (RUY-137).
+                        text: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : "",
+                               page.installations.length > 1 ? InstallationText.playUses(page.installations) : ""].filter(t => t !== "").join(" · ")
                         color: Theme.text
                         font.pixelSize: Theme.typeBody * page.u
                     }

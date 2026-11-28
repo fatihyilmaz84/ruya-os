@@ -48,7 +48,9 @@ FocusScope {
     readonly property real labelRight: labelText.x + labelText.width
     // Where the label starts and how wide it wants to be, whole (SettingRow gives the value what is left, RUY-609).
     readonly property real labelLeft: labelText.x
-    readonly property real labelWanted: labelText.implicitWidth
+    // From the metrics, not from `labelText.implicitWidth`: that is the width of the text after the tail cut, which is
+    // made from the room the value leaves, which is made from this (a binding loop on `labelText.text`).
+    readonly property real labelWanted: labelMetrics.advanceWidth + tailMetrics.advanceWidth
 
     // Optional second line under the label (RUY-39, 04 §5): `typeCaption` Regular in `text`, `spaceXxs`
     // under the label, both centred in the row together; one line, elided; appended to the accessible
@@ -72,19 +74,29 @@ FocusScope {
     property bool centered: false
     property bool primary: false
     property int labelWeight: Font.Normal
+    // Its Options menu is open (04 §5, anchor look): `selectedFill` while the menu holds the focus, the way a
+    // category list shows its selection without focus. The owner (SettingRow) also sets the label's weight.
+    property bool anchored: false
     // The label's colour (onPrimary on a primary action).
     property color labelColor: Theme.text
 
     // What the hint bar shows while this row has the focus (SettingsPane, 04 §5): a list of
     // { button, text }. `hintKind` picks the default; a row names its own verb with `hints:`.
     property string hintKind: "item"
+    // The row has an Options menu that Start opens beside its own verb on A (02 §1.7): the hint says so.
+    property bool optionsHint: false
+    // The verb on A of an item row ("Connect" for a network) when it is not "Select"; the Options hint is still added.
+    property string acceptVerb: ""
     property var hints: {
         const back = { action: "back", text: qsTr("Back") }
+        const options = { action: "options", text: qsTr("Options") }
         switch (hintKind) {
         case "info":
             return [back]
+        case "options":                    // A opens the menu: it is the row's verb (a device with several actions)
+            return [{ action: "accept", text: options.text }, back]
         case "page":
-            return [{ action: "accept", text: qsTr("Open") }, back]
+            return [{ action: "accept", text: qsTr("Open") }, ...(optionsHint ? [options] : []), back]
         case "toggle":
             return [{ action: "accept", text: qsTr("Toggle") }, back]
         case "choice":
@@ -92,7 +104,7 @@ FocusScope {
         case "slider":
             return [{ actions: ["left", "right"], text: qsTr("Adjust") }, back]
         default:
-            return [{ action: "accept", text: qsTr("Select") }, back]
+            return [{ action: "accept", text: acceptVerb !== "" ? acceptVerb : qsTr("Select") }, ...(optionsHint ? [options] : []), back]
         }
     }
 
@@ -122,6 +134,7 @@ FocusScope {
         // A flat row (a fact, a message) has no fill at rest: the clear colour is focusFill's own, at alpha 0,
         // so the focus fade does not pass through black. A primary action keeps its fill when focused.
         color: control.primary ? Theme.primaryFill
+               : control.anchored ? Theme.selectedFill
                : control.activeFocus ? Theme.focusFill
                : control.flat ? Qt.alpha(Theme.focusFill, 0)
                : (Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque)
@@ -217,7 +230,6 @@ FocusScope {
 
     // Not a TailText: its `implicitWidth` is the elided width, but `labelWanted` (SettingRow's room for the value,
     // RUY-609) needs the label's whole width. The same cut at the end of the name, tail kept (TailText's rule).
-    // So on a row with a tail `labelWanted` is also the width the label is cut to, not only what it asks for.
     TextMetrics {
         id: labelMetrics
         font: labelText.font

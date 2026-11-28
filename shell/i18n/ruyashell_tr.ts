@@ -302,18 +302,18 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+244"/>
+        <location filename="../qml/AppDetailPage.qml" line="+249"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+81"/>
+        <location line="+83"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
     <message>
-        <location line="-81"/>
+        <location line="-83"/>
         <source>Community</source>
         <translation>Topluluk</translation>
     </message>
@@ -484,6 +484,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>This game is managed by the Play service, not the Store.</source>
+        <translation>Bu oyunu Mağaza değil, Play hizmeti yönetir.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Something went wrong. You can try again.</source>
         <translation>Bir şeyler ters gitti. Tekrar deneyebilirsiniz.</translation>
     </message>
@@ -575,7 +580,7 @@ Bu geri alınamaz.</translation>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+412"/>
+        <location line="+414"/>
         <source>No special permissions.</source>
         <translation>Özel bir izni yok.</translation>
     </message>
@@ -625,7 +630,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-945"/>
+        <location line="-949"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -636,12 +641,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+683"/>
+        <location line="+687"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-587"/>
+        <location line="+587"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -662,7 +668,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-711"/>
+        <location line="-715"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -700,7 +706,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+402"/>
+        <location line="+404"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -717,17 +723,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+166"/>
+        <location line="+168"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
     <message>
-        <location line="-155"/>
+        <location line="-156"/>
         <source>Installed through Steam</source>
         <translation>Steam üzerinden kuruldu</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+95"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
     </message>
@@ -1017,7 +1023,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>BatteryChip</name>
     <message>
-        <location filename="../qml/BatteryChip.qml" line="+53"/>
+        <location filename="../qml/BatteryChip.qml" line="+56"/>
         <source>full</source>
         <translation>dolu</translation>
     </message>
@@ -1085,7 +1091,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>BatteryMore</name>
     <message numerus="yes">
-        <location filename="../qml/BatteryMore.qml" line="+35"/>
+        <location filename="../qml/BatteryMore.qml" line="+39"/>
         <source>%n more device(s) with a battery: %1</source>
         <translation>
             <numerusform>Pili olan %n cihaz daha: %1</numerusform>
@@ -1097,7 +1103,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 yüzde %2</translation>
     </message>
     <message numerus="yes">
-        <location line="+49"/>
+        <location line="+50"/>
         <source>%n more</source>
         <translation>
             <numerusform>%n tane daha</numerusform>
@@ -1135,7 +1141,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>BluetoothPane</name>
     <message>
-        <location filename="../qml/BluetoothPane.qml" line="+147"/>
+        <location filename="../qml/BluetoothPane.qml" line="+139"/>
         <source>Pairing…</source>
         <translation>Eşleştiriliyor…</translation>
     </message>
@@ -1155,27 +1161,12 @@ Bu geri alınamaz.</translation>
         <translation>Bağlı</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+123"/>
         <source>Pair a new controller</source>
         <translation>Yeni kontrolcü eşleştir</translation>
     </message>
     <message>
-        <location line="+91"/>
-        <source>Pair again %1</source>
-        <translation>%1 cihazını yeniden eşleştir</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Put it in pairing mode first</source>
-        <translation>Önce eşleştirme moduna alın</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Rename %1</source>
-        <translation>%1 adını değiştir</translation>
-    </message>
-    <message>
-        <location line="-241"/>
+        <location line="-124"/>
         <source>Paired</source>
         <translation>Eşleşti</translation>
     </message>
@@ -1210,7 +1201,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 cihazını eşleştir</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Could not start looking for controllers.</source>
         <translation>Kontrolcü aramaya başlanamadı.</translation>
     </message>
@@ -1240,9 +1231,39 @@ Bu geri alınamaz.</translation>
         <translation>Taranıyor…</translation>
     </message>
     <message>
-        <location line="+139"/>
-        <source>Forget %1</source>
-        <translation>%1 cihazını unut</translation>
+        <location line="+111"/>
+        <source>Pair again</source>
+        <translation>Yeniden eşleştir</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Disconnect</source>
+        <translation>Bağlantıyı kes</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Connect</source>
+        <translation>Bağlan</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Controller settings</source>
+        <translation>Kontrolcü ayarları</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Rename…</source>
+        <translation>Adı değiştir…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Forget…</source>
+        <translation>Unut…</translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>Pair again: put the device in pairing mode first.</source>
+        <translation>Yeniden eşleştir: önce cihazı eşleştirme moduna alın.</translation>
     </message>
 </context>
 <context>
@@ -1404,7 +1425,7 @@ Bu geri alınamaz.</translation>
         <translation>Çıkmak için iki kez bas ya da basılı tut</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+94"/>
         <source>Button test ended</source>
         <translation>Düğme testi sona erdi</translation>
     </message>
@@ -1415,12 +1436,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+107"/>
-        <location line="+87"/>
+        <location line="+108"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="-94"/>
+        <location line="-115"/>
         <source>x&#xa0;%1  y&#xa0;%2</source>
         <translation>x&#xa0;%1  y&#xa0;%2</translation>
     </message>
@@ -1436,22 +1457,22 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>%1 (south)</source>
+        <source>%1 (bottom)</source>
         <translation>%1 (alt)</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>%1 (east)</source>
+        <source>%1 (right)</source>
         <translation>%1 (sağ)</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>%1 (west)</source>
+        <source>%1 (left)</source>
         <translation>%1 (sol)</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>%1 (north)</source>
+        <source>%1 (top)</source>
         <translation>%1 (üst)</translation>
     </message>
     <message>
@@ -1466,28 +1487,29 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+61"/>
+        <location line="+82"/>
         <source>Left stick</source>
         <translation>Sol çubuk</translation>
     </message>
     <message>
-        <location line="-59"/>
-        <location line="+60"/>
+        <location line="-80"/>
+        <location line="+81"/>
         <source>Right stick</source>
         <translation>Sağ çubuk</translation>
     </message>
     <message>
-        <location line="-59"/>
+        <location line="-80"/>
         <source>Create</source>
         <translation>Create</translation>
     </message>
     <message>
         <location line="+0"/>
+        <location line="+17"/>
         <source>View</source>
         <translation>View</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-16"/>
         <source>Options</source>
         <translation>Options</translation>
     </message>
@@ -1522,7 +1544,52 @@ Bu geri alınamaz.</translation>
         <translation>Yön tuşu sağ</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+8"/>
+        <source>Confirm</source>
+        <translation>Onay</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Options menu</source>
+        <translation>Seçenekler menüsü</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Ruya Hub</source>
+        <translation>Ruya Hub</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Previous tab</source>
+        <translation>Önceki sekme</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Next tab</source>
+        <translation>Sonraki sekme</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Previous page</source>
+        <translation>Önceki sayfa</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Next page</source>
+        <translation>Sonraki sayfa</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Move</source>
+        <translation>Hareket</translation>
+    </message>
+    <message>
+        <location line="+45"/>
         <source> · </source>
         <translation> · </translation>
     </message>
@@ -1535,6 +1602,16 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Last input</source>
         <translation>Son giriş</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>In menus</source>
+        <translation>Menülerde</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>In games</source>
+        <translation>Oyunlarda</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -1816,7 +1893,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllerPads</name>
     <message>
-        <location filename="../qml/ControllerPads.qml" line="+19"/>
+        <location filename="../qml/ControllerPads.qml" line="+21"/>
         <source>Battery not reported</source>
         <translation>Pil düzeyi bildirilmiyor</translation>
     </message>
@@ -1859,6 +1936,11 @@ Bu geri alınamaz.</translation>
         <location line="+5"/>
         <source>Player %1</source>
         <translation>Oyuncu %1</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Controller disconnected</source>
+        <translation>Kontrolcü bağlantısı kesildi</translation>
     </message>
 </context>
 <context>
@@ -1944,7 +2026,7 @@ Bu geri alınamaz.</translation>
         <translation>Mikrofon</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+30"/>
         <source>Could not change the confirm button</source>
         <translation>Onay düğmesi değiştirilemedi</translation>
     </message>
@@ -1954,12 +2036,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden dene.</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <source>Controller disconnected</source>
-        <translation>Kontrolcü bağlantısı kesildi</translation>
-    </message>
-    <message>
-        <location line="+78"/>
+        <location line="+82"/>
         <source>Button test</source>
         <translation>Düğme testi</translation>
     </message>
@@ -2162,7 +2239,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControllersPane</name>
     <message>
-        <location filename="../qml/ControllersPane.qml" line="+131"/>
+        <location filename="../qml/ControllersPane.qml" line="+133"/>
         <source>No controllers connected.</source>
         <translation>Bağlı kontrolcü yok.</translation>
     </message>
@@ -2213,7 +2290,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControlsImportPicker</name>
     <message>
-        <location filename="../qml/ControlsImportPicker.qml" line="+28"/>
+        <location filename="../qml/ControlsImportPicker.qml" line="+29"/>
         <location line="+1"/>
         <source>Cancel</source>
         <translation>İptal</translation>
@@ -2224,13 +2301,18 @@ Bu geri alınamaz.</translation>
         <translation>Al</translation>
     </message>
     <message>
-        <location line="+93"/>
-        <location line="+31"/>
+        <location line="+98"/>
+        <location line="+40"/>
         <source>Import from USB drive</source>
         <translation>USB bellekten al</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="-22"/>
+        <source>Importing replaces your controls in games.</source>
+        <translation>İçe aktarmak oyunlardaki kontrollerini değiştirir.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>This drive can&apos;t be read right now.</source>
         <translation>Bu bellek şu an okunamıyor.</translation>
     </message>
@@ -2261,7 +2343,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlardaki kontroller</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>All controllers</source>
         <translation>Tüm kontrolcüler</translation>
     </message>
@@ -2617,7 +2699,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>DriveHealth</name>
     <message>
-        <location filename="../qml/DriveHealth.qml" line="+61"/>
+        <location filename="../qml/DriveHealth.qml" line="+63"/>
         <source>Good</source>
         <translation>İyi</translation>
     </message>
@@ -2632,7 +2714,7 @@ Bu geri alınamaz.</translation>
         <translation>Arızalı</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+12"/>
         <source>%1 %2</source>
         <translation>%1 %2</translation>
     </message>
@@ -2780,22 +2862,22 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+495"/>
+        <location filename="../qml/GameControls.qml" line="+544"/>
         <location line="+187"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
     </message>
     <message>
-        <location line="-187"/>
-        <location line="+6"/>
+        <location line="-217"/>
         <location line="+2"/>
-        <location line="+179"/>
+        <location line="+28"/>
+        <location line="+187"/>
         <location line="+36"/>
         <source>Try again.</source>
         <translation>Yeniden dene.</translation>
     </message>
     <message>
-        <location line="-215"/>
+        <location line="-251"/>
         <source>Could not save the change</source>
         <translation>Değişiklik kaydedilemedi</translation>
     </message>
@@ -2806,6 +2888,16 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-260"/>
+        <source>Left stick</source>
+        <translation>Sol çubuk</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Right stick</source>
+        <translation>Sağ çubuk</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Games see %1 as A and %2 as B, unlike menus.</source>
         <translation>Oyunlar %1 düğmesini A, %2 düğmesini B olarak görür; menülerden farklı.</translation>
     </message>
@@ -2815,7 +2907,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlar %1 düğmesini A, %2 düğmesini B olarak görür.</translation>
     </message>
     <message>
-        <location line="+439"/>
+        <location line="+467"/>
         <source>Saved to the USB drive</source>
         <translation>USB belleğe kaydedildi</translation>
     </message>
@@ -2840,7 +2932,7 @@ Bu geri alınamaz.</translation>
         <translation>Bir RuyaOS kontrol dosyası değil.</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>PlayStation controllers</source>
         <translation>PlayStation kontrolcüleri</translation>
     </message>
@@ -3002,30 +3094,30 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+71"/>
+        <location line="+96"/>
         <source>Up</source>
         <translation>Yukarı</translation>
     </message>
     <message>
-        <location line="-70"/>
-        <location line="+71"/>
+        <location line="-95"/>
+        <location line="+96"/>
         <source>Down</source>
         <translation>Aşağı</translation>
     </message>
     <message>
-        <location line="-70"/>
-        <location line="+71"/>
+        <location line="-95"/>
+        <location line="+96"/>
         <source>Left</source>
         <translation>Sol</translation>
     </message>
     <message>
-        <location line="-70"/>
-        <location line="+71"/>
+        <location line="-95"/>
+        <location line="+96"/>
         <source>Right</source>
         <translation>Sağ</translation>
     </message>
     <message>
-        <location line="-69"/>
+        <location line="-94"/>
         <location line="+38"/>
         <source>Create</source>
         <translation>Create</translation>
@@ -3116,7 +3208,7 @@ Bu geri alınamaz.</translation>
         <translation>Yön tuşları</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+39"/>
         <source>Page Up</source>
         <translation>Sayfa yukarı</translation>
     </message>
@@ -3369,6 +3461,23 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>InstallationText</name>
+    <message>
+        <location filename="../qml/InstallationText.qml" line="+41"/>
+        <source>%1 · %2</source>
+        <comment>An installation: its source, then its version or runner</comment>
+        <translation>%1 · %2</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+14"/>
+        <source>%n installations, Play uses %1</source>
+        <comment>The game page: a game installed more than once</comment>
+        <translation>
+            <numerusform>%n kurulum, Oyna: %1</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>LaunchSplash</name>
     <message>
         <location filename="../qml/LaunchSplash.qml" line="+41"/>
@@ -3515,7 +3624,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManagedProfilePage</name>
     <message>
-        <location filename="../qml/ManagedProfilePage.qml" line="+82"/>
+        <location filename="../qml/ManagedProfilePage.qml" line="+85"/>
         <source>Profile renamed.</source>
         <translation>Profil yeniden adlandırıldı.</translation>
     </message>
@@ -3531,8 +3640,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <source>PIN</source>
-        <translation>PIN</translation>
+        <source>PIN set</source>
+        <translation>PIN ayarlı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>No PIN</source>
+        <translation>PIN yok</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -3660,7 +3774,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NetworkPane</name>
     <message>
-        <location filename="../qml/NetworkPane.qml" line="+64"/>
+        <location filename="../qml/NetworkPane.qml" line="+67"/>
         <source>Wrong password.</source>
         <translation>Yanlış parola.</translation>
     </message>
@@ -3756,71 +3870,32 @@ Bu geri alınamaz.</translation>
         <translation>Wi-Fi ağları</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+19"/>
+        <location line="+30"/>
         <source>Connect</source>
         <translation>Bağlan</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <source>Back</source>
-        <translation>Geri</translation>
+        <location line="+1"/>
+        <source>Forget…</source>
+        <translation>Unut…</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="-17"/>
         <source>Scan for networks</source>
         <translation>Ağları tara</translation>
     </message>
-    <message>
-        <location line="+14"/>
-        <source>Forget %1</source>
-        <translation>%1 ağını unut</translation>
-    </message>
 </context>
 <context>
-    <name>NotificationBell</name>
-    <message numerus="yes">
-        <location filename="../qml/NotificationBell.qml" line="+37"/>
-        <source>Notifications, %n unread, quiet mode on</source>
-        <translation>
-            <numerusform>Bildirimler, %n okunmamış, sessiz mod açık</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+1"/>
-        <source>Notifications, %n unread</source>
-        <translation>
-            <numerusform>Bildirimler, %n okunmamış</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
-    <name>NotificationRow</name>
+    <name>NotificationCentreView</name>
     <message>
-        <location filename="../qml/NotificationRow.qml" line="+38"/>
-        <source>Pinned</source>
-        <translation>Sabitlendi</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>New</source>
-        <translation>Yeni</translation>
-    </message>
-</context>
-<context>
-    <name>NotificationSheet</name>
-    <message>
-        <location filename="../qml/NotificationSheet.qml" line="+70"/>
-        <source>Close</source>
-        <translation>Kapat</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <location line="+318"/>
+        <location filename="../qml/NotificationCentreView.qml" line="+74"/>
+        <location line="+257"/>
         <source>Clear all</source>
         <translation>Tümünü temizle</translation>
     </message>
     <message>
-        <location line="-316"/>
+        <location line="-255"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
@@ -3845,7 +3920,7 @@ Bu geri alınamaz.</translation>
         <translation>Temizle</translation>
     </message>
     <message>
-        <location line="+277"/>
+        <location line="+216"/>
         <location line="+57"/>
         <source>Notifications</source>
         <translation>Bildirimler</translation>
@@ -3863,7 +3938,7 @@ Bu geri alınamaz.</translation>
         <translation>Sessiz mod</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+89"/>
         <source>Pinned until resolved</source>
         <translation>Çözülene kadar sabit</translation>
     </message>
@@ -3886,6 +3961,27 @@ Bu geri alınamaz.</translation>
         <location line="+9"/>
         <source>New ones show up here.</source>
         <translation>Yenileri burada görünür.</translation>
+    </message>
+</context>
+<context>
+    <name>NotificationRow</name>
+    <message>
+        <location filename="../qml/NotificationRow.qml" line="+38"/>
+        <source>Pinned</source>
+        <translation>Sabitlendi</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>New</source>
+        <translation>Yeni</translation>
+    </message>
+</context>
+<context>
+    <name>NotificationSheet</name>
+    <message>
+        <location filename="../qml/NotificationSheet.qml" line="+111"/>
+        <source>Close</source>
+        <translation>Kapat</translation>
     </message>
 </context>
 <context>
@@ -3921,6 +4017,24 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>NotificationsPage</name>
+    <message>
+        <location filename="../qml/NotificationsPage.qml" line="+16"/>
+        <source>Notifications</source>
+        <translation>Bildirimler</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sections</source>
+        <translation>Bölümler</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+</context>
+<context>
     <name>NotificationsPane</name>
     <message>
         <location filename="../qml/NotificationsPane.qml" line="+21"/>
@@ -3943,7 +4057,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza ve indirmeler</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+27"/>
         <source>%1 s</source>
         <translation>%1 sn</translation>
     </message>
@@ -4027,7 +4141,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+48"/>
+        <location filename="../qml/OptionsMenu.qml" line="+53"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4043,7 +4157,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 seçenekleri</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+221"/>
         <source>No options for this yet.</source>
         <translation>Bunun için henüz seçenek yok.</translation>
     </message>
@@ -4059,22 +4173,22 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-1"/>
         <source>Create</source>
-        <translation>Oluştur</translation>
+        <translation>Create</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Options</source>
-        <translation>Seçenekler</translation>
+        <translation>Options</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>View</source>
-        <translation>Görünüm</translation>
+        <translation>View</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Menu</source>
-        <translation>Menü</translation>
+        <translation>Menu</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4612,17 +4726,12 @@ Bu geri alınamaz.</translation>
         <translation>%1 imzalı · anahtar %2</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>Signed by key %1</source>
         <translation>anahtar %1 imzalı</translation>
     </message>
     <message>
-        <location line="-1"/>
-        <source>Signed by %1</source>
-        <translation>%1 tarafından imzalandı</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+2"/>
         <source>Changed since signed</source>
         <translation>İmzadan sonra değişmiş</translation>
     </message>
@@ -4741,7 +4850,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayerChip</name>
     <message>
-        <location filename="../qml/PlayerChip.qml" line="+38"/>
+        <location filename="../qml/PlayerChip.qml" line="+41"/>
         <source>Guest %1</source>
         <translation>Misafir %1</translation>
     </message>
@@ -4972,7 +5081,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PrivacyPane</name>
     <message>
-        <location filename="../qml/PrivacyPane.qml" line="+54"/>
+        <location filename="../qml/PrivacyPane.qml" line="+51"/>
         <source>App permissions</source>
         <translation>Uygulama izinleri</translation>
     </message>
@@ -5147,7 +5256,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+186"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+182"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
@@ -5483,12 +5592,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RemapCapture</name>
     <message>
-        <location filename="../qml/RemapCapture.qml" line="+42"/>
+        <location filename="../qml/RemapCapture.qml" line="+45"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="+1"/>
+        <source>Any button counts. Wait 5 seconds to cancel.</source>
+        <translation>Her düğme sayılır. İptal için 5 saniye bekle.</translation>
+    </message>
+    <message>
+        <location line="+121"/>
         <source>Controllers can&apos;t be read right now.</source>
         <translation>Kontrolcüler şu an okunamıyor.</translation>
     </message>
@@ -5499,8 +5613,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+59"/>
-        <source>Any button on the %1. Nothing for 5 seconds cancels.</source>
-        <translation>%1 üzerindeki herhangi bir düğme. 5 saniye basmazsan iptal olur.</translation>
+        <source>Any button on the %1.</source>
+        <translation>%1 üzerindeki herhangi bir düğme.</translation>
     </message>
 </context>
 <context>
@@ -5521,7 +5635,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Connect a controller first.</source>
         <translation>Önce bir kontrolcü bağla.</translation>
     </message>
@@ -5704,7 +5818,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+35"/>
+        <location filename="../qml/SectionNav.qml" line="+54"/>
         <source>Home</source>
         <translation>Ana sayfa</translation>
     </message>
@@ -5728,16 +5842,40 @@ Bu geri alınamaz.</translation>
         <source>Settings</source>
         <translation>Ayarlar</translation>
     </message>
+    <message>
+        <location line="+1"/>
+        <source>Notifications</source>
+        <translation>Bildirimler</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+8"/>
+        <source>Notifications, %n unread, quiet mode on</source>
+        <translation>
+            <numerusform>Bildirimler, %n okunmamış, sessiz mod açık</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Notifications, %n unread</source>
+        <translation>
+            <numerusform>Bildirimler, %n okunmamış</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+82"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+91"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+1"/>
+        <source>Options</source>
+        <translation>Seçenekler</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -5771,12 +5909,12 @@ Bu geri alınamaz.</translation>
     <name>SettingsPage</name>
     <message>
         <location filename="../qml/SettingsPage.qml" line="+13"/>
-        <location line="+125"/>
+        <location line="+132"/>
         <source>Settings</source>
         <translation>Ayarlar</translation>
     </message>
     <message>
-        <location line="-89"/>
+        <location line="-96"/>
         <source>My profile</source>
         <translation>Profilim</translation>
     </message>
@@ -5846,7 +5984,7 @@ Bu geri alınamaz.</translation>
         <translation>Hakkında</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+27"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5856,7 +5994,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+327"/>
+        <location line="+332"/>
         <source>Coming soon</source>
         <translation>Yakında</translation>
     </message>
@@ -6046,7 +6184,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+770"/>
+        <location filename="../qml/Shell.qml" line="+799"/>
         <source>Could not %1.</source>
         <translation>%1 işlemi yapılamadı.</translation>
     </message>
@@ -6087,7 +6225,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 hâlâ kapanıyor.</translation>
     </message>
     <message>
-        <location line="+88"/>
+        <location line="+87"/>
         <location line="+30"/>
         <source>%1 could not start</source>
         <translation>%1 başlatılamadı</translation>
@@ -6105,17 +6243,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+150"/>
-        <location line="+29"/>
+        <location line="+30"/>
         <source>Could not close %1.</source>
         <translation>%1 kapatılamadı.</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-29"/>
         <source>Could not close the running app.</source>
         <translation>Çalışan uygulama kapatılamadı.</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+93"/>
         <source>Could not force quit %1.</source>
         <translation>%1 zorla kapatılamadı.</translation>
     </message>
@@ -6130,78 +6268,78 @@ Bu geri alınamaz.</translation>
         <translation>%1 kapanmadı. Çalışmaya devam ederse konsolu yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+153"/>
+        <location line="+151"/>
         <source>%1 has no window yet.</source>
         <translation>%1 henüz bir pencere açmadı.</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+88"/>
         <source>The screen did not answer, so the previous resolution is back.</source>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi.</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+67"/>
         <source>Wallpaper could not be loaded</source>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+401"/>
+        <location line="+412"/>
         <source>Continue playing</source>
         <translation>Oynamaya devam et</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+28"/>
+        <location line="+32"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-27"/>
+        <location line="-31"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Open Store</source>
         <translation>Mağazayı aç</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+186"/>
+        <location line="+199"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-187"/>
-        <location line="+189"/>
+        <location line="-200"/>
+        <location line="+202"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-189"/>
+        <location line="-202"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+186"/>
+        <location line="+199"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-183"/>
-        <location line="+188"/>
+        <location line="-193"/>
+        <location line="+198"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-179"/>
         <source>Recent</source>
         <translation>Son oynananlar</translation>
     </message>
     <message>
-        <location line="+168"/>
+        <location line="+178"/>
         <source>Close game</source>
         <translation>Oyunu kapat</translation>
     </message>
@@ -6217,16 +6355,33 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+6"/>
+        <source>Choose installation</source>
+        <translation>Kurulumu seç</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Separate %1</source>
+        <comment>Options: make an installation a game of its own again</comment>
+        <translation>%1 kurulumunu ayır</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Uninstall…</source>
         <translation>Kaldır…</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+13"/>
         <source>Store options are unavailable right now.</source>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+128"/>
+        <source>Could not change %1. Try again.</source>
+        <comment>A refused installation change; %1 is the game</comment>
+        <translation>%1 değiştirilemedi. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+66"/>
         <source>Could not uninstall %1. Try again.</source>
         <translation>%1 kaldırılamadı. Yeniden deneyin.</translation>
     </message>
@@ -6236,7 +6391,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırıldı.</translation>
     </message>
     <message>
-        <location line="+530"/>
+        <location line="+542"/>
         <location line="+14"/>
         <location line="+4"/>
         <source>Select</source>
@@ -6263,7 +6418,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-1973"/>
+        <location line="-2102"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6278,7 +6433,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+124"/>
+        <location line="+123"/>
         <source>%1 is already running</source>
         <translation>%1 zaten çalışıyor</translation>
     </message>
@@ -6294,7 +6449,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1693"/>
+        <location line="+1059"/>
+        <source>Same game as the %1 version?</source>
+        <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
+        <translation>%1 sürümüyle aynı oyun mu?</translation>
+    </message>
+    <message>
+        <location line="+764"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -6580,7 +6741,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+342"/>
+        <location filename="../qml/StoragePane.qml" line="+317"/>
         <source>%1 is still in use. Close what uses it and try again.</source>
         <translation>%1 hâlâ kullanımda. Kullanan uygulamayı kapatıp tekrar deneyin.</translation>
     </message>
@@ -6605,13 +6766,13 @@ Bu geri alınamaz.</translation>
         <translation>Desteklenmiyor</translation>
     </message>
     <message>
-        <location line="-293"/>
-        <location line="+294"/>
+        <location line="-268"/>
+        <location line="+269"/>
         <source>%1 free of %2</source>
         <translation>%2 içinde %1 boş</translation>
     </message>
     <message>
-        <location line="-245"/>
+        <location line="-220"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
@@ -6656,22 +6817,37 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunamadı</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+223"/>
         <source>Packages on this drive</source>
         <translation>Bu bellekteki paketler</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Rescan %1</source>
-        <translation>%1 yeniden tara</translation>
+        <location line="+155"/>
+        <source>Why</source>
+        <translation>Neden</translation>
     </message>
     <message>
-        <location line="+191"/>
+        <location line="-182"/>
         <source>Read-only</source>
         <translation>Salt okunur</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+28"/>
+        <source>Rescan</source>
+        <translation>Yeniden tara</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Eject</source>
+        <translation>Çıkar</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Rescan is not available while this drive is being read.</source>
+        <translation>Bu sürücü okunurken yeniden tarama kullanılamaz.</translation>
+    </message>
+    <message>
+        <location line="+50"/>
         <source>This console</source>
         <translation>Bu konsol</translation>
     </message>
@@ -6696,13 +6872,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-311"/>
-        <location line="+311"/>
+        <location line="-323"/>
+        <location line="+323"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-322"/>
+        <location line="-334"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -6717,14 +6893,9 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+315"/>
+        <location line="+327"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
-    </message>
-    <message>
-        <location line="-296"/>
-        <source>Eject %1</source>
-        <translation>%1 sürücüsünü çıkar</translation>
     </message>
 </context>
 <context>
@@ -6751,13 +6922,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+176"/>
+        <location line="+179"/>
         <location line="+70"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-192"/>
+        <location line="-195"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -6772,7 +6943,7 @@ Bu geri alınamaz.</translation>
         <translation>Topluluk</translation>
     </message>
     <message>
-        <location line="+121"/>
+        <location line="+124"/>
         <location line="+70"/>
         <source>Update available</source>
         <translation>Güncelleme var</translation>
@@ -6856,7 +7027,7 @@ Bu geri alınamaz.</translation>
         <translation>Rapor kaydedilemedi.</translation>
     </message>
     <message>
-        <location line="+162"/>
+        <location line="+153"/>
         <source>Save report to USB drive</source>
         <translation>Raporu USB sürücüye kaydet</translation>
     </message>
@@ -7148,22 +7319,7 @@ Bu geri alınamaz.</translation>
         <translation>Sürücü</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Healthy</source>
-        <translation>Sağlıklı</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Failing</source>
-        <translation>Arızalı</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Check soon</source>
-        <translation>Yakında kontrol edin</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+10"/>
         <source>Drive %1 health</source>
         <translation>Sürücü %1 sağlığı</translation>
     </message>
@@ -7323,7 +7479,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>SystemPane</name>
     <message>
-        <location filename="../qml/SystemPane.qml" line="+178"/>
+        <location filename="../qml/SystemPane.qml" line="+168"/>
         <location line="+342"/>
         <source>Beta</source>
         <translation>Beta</translation>
@@ -7768,13 +7924,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>%1 · Back up your saves</source>
-        <translation>%1 · Kayıtlarınızı yedekleyin</translation>
+        <source>Back up your saves</source>
+        <translation>Kayıtlarınızı yedekleyin</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Back up your saves</source>
-        <translation>Kayıtlarınızı yedekleyin</translation>
+        <source>Back up your saves · %1</source>
+        <translation>Kayıtlarınızı yedekleyin · %1</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -7877,17 +8033,22 @@ Bu geri alınamaz.</translation>
 <context>
     <name>WallpaperPicker</name>
     <message>
-        <location filename="../qml/WallpaperPicker.qml" line="+24"/>
+        <location filename="../qml/WallpaperPicker.qml" line="+28"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-1"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="+102"/>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+104"/>
         <source>Wallpaper deleted</source>
         <translation>Duvar kağıdı silindi</translation>
     </message>

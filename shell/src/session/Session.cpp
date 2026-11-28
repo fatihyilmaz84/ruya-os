@@ -1,11 +1,12 @@
 #include "Session.h"
+#include "ServicesChoice.h"
 
 #include "DBusSessionBackend.h"
 #include "MockSessionBackend.h"
 #include "Profiles.h"
 
 Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
-    : QObject(parent)
+    : SessionSignals(parent)
     , m_backend(std::move(backend))
 {
     connect(m_backend.get(), &SessionBackend::runningListed, this, [this](const QList<RunningApp> &apps) {
@@ -27,29 +28,27 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
                     m_backend->refresh();
                 emit launchItemFinished(item, profile, status, instance);
             });
-    connect(m_backend.get(), &SessionBackend::stopFinished, this, &Session::stopFinished);
+    // The pure forwards: the backend's signal is Session's own (SessionSignals).
+    connect(m_backend.get(), &SessionSignals::stopFinished, this, &SessionSignals::stopFinished);
     connect(m_backend.get(), &SessionBackend::killFinished, this, [this](const QString &instance, const QString &status) {
         if (status == QLatin1String("ok"))
             m_backend->refresh();       // the record is "stopping" now
         emit killFinished(instance, status);
     });
-    connect(m_backend.get(), &SessionBackend::freezeFinished, this, &Session::freezeFinished);
-    connect(m_backend.get(), &SessionBackend::thawFinished, this, &Session::thawFinished);
-    connect(m_backend.get(), &SessionBackend::instanceOfPidFinished, this, &Session::instanceOfPidFinished);
+    connect(m_backend.get(), &SessionSignals::freezeFinished, this, &SessionSignals::freezeFinished);
+    connect(m_backend.get(), &SessionSignals::thawFinished, this, &SessionSignals::thawFinished);
+    connect(m_backend.get(), &SessionSignals::instanceOfPidFinished, this, &SessionSignals::instanceOfPidFinished);
     // The record changes in place, so a binding on `running` sees the new `frozen` at once.
     connect(m_backend.get(), &SessionBackend::frozenChanged, this, [this](const QString &instance, bool frozen) {
-        for (QVariant &v : m_running) {
-            QVariantMap m = v.toMap();
-            if (m.value(QStringLiteral("instance")).toString() != instance)
-                continue;
-            if (m.value(QStringLiteral("frozen")).toBool() != frozen) {
-                m.insert(QStringLiteral("frozen"), frozen);
-                v = m;
-                emit runningChanged();
-            }
-            break;
-        }
+        setRecordValue(instance, QStringLiteral("frozen"), frozen);
         emit frozenChanged(instance, frozen);
+    });
+    // AppStopping (RUY-1235): the record is "stopping" at once, before the thaw of the same stop arrives,
+    // whoever asked for the stop. The signal goes out first (RUY-1238), so a handler still sees what held
+    // when the stop began (Shell.qml's stop hold: whether the route held the game's pads).
+    connect(m_backend.get(), &SessionBackend::appStopping, this, [this](const QString &instance, const QString &appId) {
+        emit appStopping(instance, appId);
+        setRecordValue(instance, QStringLiteral("state"), QStringLiteral("stopping"));
     });
     connect(m_backend.get(), &SessionBackend::appStarted, this, [this](const QString &instance, const QString &appId) {
         m_backend->refresh();
@@ -65,16 +64,25 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
 
 Session::~Session() = default;
 
+void Session::setRecordValue(const QString &instance, const QString &key, const QVariant &value)
+{
+    for (QVariant &v : m_running) {
+        QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("instance")).toString() != instance)
+            continue;
+        if (m.value(key) != value) {
+            m.insert(key, value);
+            v = m;
+            emit runningChanged();
+        }
+        return;
+    }
+}
+
 Session *Session::create(QQmlEngine *qmlEngine, QJSEngine *)
 {
     std::unique_ptr<SessionBackend> backend;
-    // Like Store and Profiles: D-Bus on Linux unless RUYA_SERVICES=mock, the mock elsewhere.
-    const QString choice = qEnvironmentVariable("RUYA_SERVICES");
-#ifdef Q_OS_LINUX
-    const bool mock = choice == QLatin1String("mock");
-#else
-    const bool mock = choice != QLatin1String("dbus");
-#endif
+    const bool mock = ruya::useMockServices();
     if (mock) {
         // The mock knows the profiles of the mock Profiles service, and who is signed in (Freeze).
         backend = std::make_unique<MockSessionBackend>(
@@ -171,6 +179,12 @@ void Session::mockKillAnswer(const QString &status)
         mock->setKillAnswer(status);
 }
 
+void Session::mockStopAnswer(const QString &status)
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->setStopAnswer(status);
+}
+
 int Session::mockPidOf(const QString &instance) const
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
@@ -223,6 +237,18 @@ void Session::mockChildLaunchWait(int ms)
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
         mock->setChildLaunchWait(ms);
+}
+
+void Session::mockStopAll()
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->stopAll();
+}
+
+void Session::mockListRunningLate(int ms)
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->listRunningLate(ms);
 }
 
 QStringList Session::mockCalls() const

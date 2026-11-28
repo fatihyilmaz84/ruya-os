@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "LiveRows.js" as LiveRows
 import "SettingsNav.js" as SettingsNav
 
 // The internal drives' SMART state (RUY-737; DriveHealth, System information's storage.drives) against
@@ -151,10 +152,11 @@ Item {
             openSystemPane()
             goTo("healthDrive_0")
             const row = find("healthDrive_0")
+            const tracked = LiveRows.track(row)
             setDrives([drive("Disk A", "warning")])
             tryCompare(row, "markText", "Check soon")
             compare(row.value, "")
-            verify(find("healthDrive_0") === row, "the same row, not a new one")
+            LiveRows.verifySame(tc, tracked, "a new state")
             verify(row.activeFocus, "focus stays")
         }
 
@@ -165,6 +167,24 @@ Item {
             setDrives([drive("Disk A", "unsupported")])
             tryVerify(() => find("healthDrive_0") === null, 2000, "its row is gone")
             tryVerify(() => find("paneSystem").activeFocus, 2000, "focus is still in the pane")
+        }
+
+        function test_the_focused_drive_going_away_hands_the_focus_to_the_row_now_at_its_place() {
+            setDrives([drive("Disk A", "ok"), drive("Disk B", "ok"), drive("Disk C", "ok")])
+            openSystemPane()
+            goTo("healthDrive_1")
+            setDrives([drive("Disk A", "ok"), drive("Disk C", "ok")])
+            tryVerify(() => find("healthDrive_2") === null, 2000, "the middle row is gone")
+            tryVerify(() => find("healthDrive_1").activeFocus, 2000, "Disk C, now at its place, not the first row")
+            compare(find("healthDrive_1").detail, "Disk C")
+        }
+
+        function test_the_focused_sensor_going_away_hands_the_focus_to_the_row_now_at_its_place() {
+            openSystemPane()
+            goTo("health_mock:ssd")
+            Thermal.mockRemove("mock:ssd")
+            tryVerify(() => find("health_mock:ssd") === null, 2000, "the sensor row is gone")
+            tryVerify(() => find("health_mock:fan").activeFocus, 2000, "the fan, now at its place, not the first row")
         }
 
         // ---- the category mark
@@ -199,7 +219,7 @@ Item {
             tryVerify(() => driveToasts().length === 1, 2000)
             const toast = driveToasts()[0]
             compare(toast.kind, "warning")
-            compare(toast.detail, "Fail Disk · Back up your saves")
+            compare(toast.detail, "Back up your saves · Fail Disk")
             // The same drive again, after other changes: not a second time.
             setDrives([drive("Fail Disk", "failing", { power_on_hours: 5 })])
             setDrives([drive("Fail Disk", "ok")])
@@ -209,6 +229,14 @@ Item {
             // Another drive failing is its own news.
             setDrives([drive("Fail Disk", "failing"), drive("Other Disk", "failing", { size_bytes: 1000 })])
             tryVerify(() => driveToasts().length === 2, 2000)
+        }
+
+        function test_the_failing_notice_is_in_the_language_the_shell_runs_in() {
+            DeviceSettings.language = "tr"
+            setDrives([drive("Fail Disk", "failing")])
+            tryVerify(() => Notifications.model.count === 1, 2000)
+            compare(Notifications.model.get(0).text, "Bir sürücü arızalanıyor")
+            compare(Notifications.model.get(0).detail, "Kayıtlarınızı yedekleyin · Fail Disk")
         }
 
         function test_the_failing_notice_offers_settings_system() {
@@ -247,7 +275,8 @@ Item {
             compare(rows.byUid["storage/drive0wear"].value, "4 %")
             compare(rows.byUid["storage/drive1hours"].value, "1 hour")
             compare(rows.byUid["storage/drive1wear"], undefined, "no wear for a drive that does not say")
-            compare(rows.byUid["storage/drive0health"].value, "Healthy")
+            compare(rows.byUid["storage/drive0health"].value, "Good")
+            compare(rows.byUid["storage/drive0health"].value, DriveHealth.stateText("ok"), "one word for a good drive on both surfaces")
             setDrives([drive("Nvme Disk", "warning")])
             tryVerify(() => rows.byUid["storage/drive0health"].value === "Check soon", 2000)
             compare(rows.byUid["storage/drive0hours"], undefined, "unknown stays absent")
@@ -273,8 +302,9 @@ Item {
         function test_zz_screenshots_turkish() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            setDrives([drive("Samsung SSD 860 EVO 500GB", "warning"), drive("WD_BLACK SN770 1TB", "failing", { type: "nvme" })])
+            // The language first, as at boot: the notice is raised in the language the shell runs in.
             DeviceSettings.language = "tr"
+            setDrives([drive("Samsung SSD 860 EVO 500GB", "warning"), drive("WD_BLACK SN770 1TB", "failing", { type: "nvme" })])
             showDrives()
             grabImage(tc.shell).save(shotsDir + "/31-settings-drive-health-tr.png")
         }

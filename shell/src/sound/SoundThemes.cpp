@@ -1,4 +1,5 @@
 #include "SoundThemes.h"
+#include "ServicesChoice.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -22,19 +23,9 @@ const QString UserPrefix = QStringLiteral("user:");
 
 enum class CopyFail { None, Io, TooManyFiles, TooLarge };
 
-bool useMock()
-{
-    const QString choice = qEnvironmentVariable("RUYA_SERVICES");
-#ifdef Q_OS_LINUX
-    return choice == QLatin1String("mock");
-#else
-    return choice != QLatin1String("dbus");
-#endif
-}
-
 bool isFolderName(const QString &name)
 {
-    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"));
+    static const QRegularExpression re(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")));
     return re.match(name).hasMatch();
 }
 
@@ -106,7 +97,7 @@ bool renameTheme(const QString &folder, const QString &name)
 
 SoundThemes::SoundThemes(QObject *parent)
     : QObject(parent)
-    , m_mock(useMock())
+    , m_mock(ruya::useMockServices())
 {
     const QString fixed = qEnvironmentVariable("RUYA_SOUND_DIR");
     if (!fixed.isEmpty()) {
@@ -472,12 +463,14 @@ QVariantList SoundThemes::fixtureCases()
     return list;
 }
 
-QVariantMap SoundThemes::fuzz(int timeoutMs)
+QVariantMap SoundThemes::fuzz(int perCaseMs, int totalMs)
 {
     QString problem;
     int cases = 0;
-    const bool ok = SoundTheme::fuzz(&problem, &cases, timeoutMs);
-    return {{QStringLiteral("ok"), ok}, {QStringLiteral("cases"), cases}, {QStringLiteral("problem"), problem}};
+    SoundTheme::FuzzReport report;
+    const bool ok = SoundTheme::fuzz(&problem, &cases, &report, perCaseMs, totalMs);
+    return {{QStringLiteral("ok"), ok}, {QStringLiteral("cases"), cases}, {QStringLiteral("problem"), problem},
+            {QStringLiteral("slowestMs"), report.slowestMs}, {QStringLiteral("slowestCase"), report.slowestCase}};
 }
 
 QString SoundThemes::mockPrepareDrive()

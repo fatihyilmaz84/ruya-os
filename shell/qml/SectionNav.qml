@@ -2,32 +2,51 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Section nav (04 §5): a glass pill of section pills (Home, Games, Media, Store, Settings).
-// The current section is filled with `primaryFill`; the focused pill carries the white ring.
-// Left/Right move between pills, Accept emits `activated(key)`, Down leaves downwards, LB/RB
+// Section nav (04 §5, §5.5): a glass pill of section pills (Home, Games, Media, Store, Settings) and the notification
+// bell, the last section (RUY-1136) but drawn apart, on its own glass pill at `bellX`, which Shell sets to the left edge
+// of the status tray (RUY-1170). `keys` stays the one list and `stepSection` the one order. The current section is
+// filled with `primaryFill`; the focused pill carries the
+// white ring. Left/Right move between pills, Accept emits `activated(key)`, Down leaves downwards, LB/RB
 // ask for the next/previous section (`stepRequested`), Back asks to go back (`backRequested`).
 // One instance lives in the shell's top layer and is shown on Home and the section pages.
 // One FocusGlide highlight glides under the pills to the focused one (04 §3.8).
 // The glass blurs a crop of `blurSource` (the shared backdrop layer); with no blur (the
-// Performance tier) it is `glassOpaque`.
+// Performance tier) it is `glassOpaque`. The words and glyphs of the pills at rest are drawn in the top bar's adaptive
+// ink (TopBarInk, RUY-1136, 04 §5.5) of the art behind them through the glass (`light`, Shell's barLight): the words as
+// one group (`navInk`), the bell on its own (`bellInk`), each pill with the glyph halo while its ink's art is busy;
+// the current and the focused pill keep their own text colours (`onPrimary`, `text`): they are surfaces of their own.
 FocusScope {
     id: nav
 
     property real u: 1
-    property var keys: ["home", "games", "media", "store", "settings"]   // keys only: labels follow the language
+    // Keys only: labels follow the language. The last two are icons: the Settings gear and the bell.
+    property var keys: ["home", "games", "media", "store", "settings", "notifications"]
     property string section: "home"      // the section on screen
     property int currentIndex: 0         // the pill that has (or last had) focus
+    // The bell is the last key. Its own glass pill lies at `bellX` (the pill's left edge in this item's coordinates; Shell
+    // puts it left of the status tray, the one place that decides it), so `width` is the words' pill only.
+    readonly property string bellKey: "notifications"
+    readonly property var wordKeys: keys.filter(k => k !== bellKey)
+    property real bellX: 0
+    readonly property real bellWidth: implicitHeight
     property Item blurSource
     property real blurX: 0               // position of this item in `blurSource` coordinates
     property real blurY: 0
+    // What lies behind the top bar (Shell's barLight), for the inks of the pills at rest.
+    property TopBarLight light: null
+    // The bell's badge and glyph (NotificationCentre): the unread count, and whether quiet mode is on.
+    property int notificationCount: 0
+    property bool quiet: false
 
     readonly property string currentKey: keys[currentIndex]
+    readonly property Item bellPill: bellRepeater.count === 1 ? bellRepeater.itemAt(0) : null
+    readonly property string badgeText: notificationCount > 9 ? "9+" : String(notificationCount)
 
     signal activated(string key)
     signal downRequested()
     signal stepRequested(int direction)
     signal backRequested()
-    // Right at the last pill (Left at the first under a mirrored layout): the status cluster is there (T-301).
+    // Right at the last pill, the bell (Left at the first under a mirrored layout): the status tray is there (T-301).
     signal edgeRequested()
 
     function label(key) {
@@ -37,10 +56,30 @@ FocusScope {
         case "media": return qsTr("Media")
         case "store": return qsTr("Store")
         case "settings": return qsTr("Settings")
+        case "notifications": return qsTr("Notifications")
         }
         return key
     }
+    // What a screen reader says for a pill: its label; the bell adds the unread count and quiet mode.
+    function accessibleLabel(key) {
+        if (key !== "notifications")
+            return label(key)
+        return quiet ? qsTr("Notifications, %n unread, quiet mode on", "", notificationCount)
+                     : qsTr("Notifications, %n unread", "", notificationCount)
+    }
+    // The glyph of an icon pill, "" for a word pill.
+    function iconOf(key) {
+        if (key === "settings")
+            return "settings"
+        if (key === "notifications")
+            return quiet ? "notifications_paused" : "notifications"
+        return ""
+    }
 
+    // The pill of a key (the words' Row or the bell), or null while it is not built.
+    function pillOf(key) {
+        return key === bellKey ? bellPill : (repeater.count === wordKeys.length ? repeater.itemAt(wordKeys.indexOf(key)) : null)
+    }
     implicitWidth: pills.width + 2 * Theme.spaceXs * u
     implicitHeight: Theme.buttonHeight * u + 2 * Theme.spaceXs * u
     width: implicitWidth
@@ -48,7 +87,7 @@ FocusScope {
 
     Accessible.role: Accessible.PageTabList
     // The nav holds focus, not its pills: the name follows the current pill.
-    Accessible.name: label(currentKey)
+    Accessible.name: accessibleLabel(currentKey)
 
     GlassPill {
         objectName: "sectionNavGlass"
@@ -59,6 +98,19 @@ FocusScope {
         sourceY: nav.blurY
     }
 
+    // The bell's own glass pill: icon-only, the nav pill's height, at the left of the tray (RUY-1170).
+    GlassPill {
+        id: bellGlass
+        objectName: "bellGlass"
+        x: nav.bellX
+        width: nav.bellWidth
+        height: nav.height
+        u: nav.u
+        source: nav.blurSource
+        sourceX: nav.blurX + nav.bellX
+        sourceY: nav.blurY
+    }
+
     // One highlight glides to the focused pill (04 §3.8, T-205). It is a picture under the pills:
     // focus, keys and names stay on the nav and the pills, and each pill keeps its own ring. When
     // the highlight is not drawn (the nav has no focus) a pill shows its own focus fill.
@@ -66,10 +118,77 @@ FocusScope {
         id: glide
         objectName: "navGlide"
         u: nav.u
-        target: repeater.count > 0 ? repeater.itemAt(nav.currentIndex) : null
-        shown: nav.activeFocus
+        target: nav.currentKey === nav.bellKey ? null : nav.pillOf(nav.currentKey)
+        shown: nav.activeFocus && nav.currentKey !== nav.bellKey
+    }
+    // The words: the pills of the nav's glass, measured as one item of the bar.
+    Item {
+        id: words
+        x: pills.x
+        y: pills.y
+        width: pills.width
+        height: pills.height
+    }
+    TopBarInk {
+        id: navInk
+        objectName: "navInk"
+        light: nav.light
+        under: words
+        onGlass: true
+    }
+    TopBarInk {
+        id: bellInk
+        objectName: "bellInk"
+        light: nav.light
+        under: nav.bellPill
+        onGlass: true
     }
 
+    // The pills' fills and rings, each under its pill of `pills` (which owns the geometry), so the halo of the words
+    // and glyphs (on each pill's own layer) never draws around a pill.
+    Repeater {
+        id: fills
+        model: nav.keys
+
+        delegate: Item {
+            id: under
+
+            required property int index
+            required property string modelData
+            readonly property Item pill: nav.pillOf(modelData)
+            readonly property bool glided: modelData !== nav.bellKey && glide.active
+            readonly property bool isSection: modelData === nav.section
+            readonly property bool focused: nav.activeFocus && modelData === nav.currentKey
+
+            readonly property var at: ItemOffset.of(pill, nav)
+            x: at ? at.x : 0
+            y: at ? at.y : 0
+            width: pill ? pill.width : 0
+            height: pill ? pill.height : 0
+
+            Rectangle {
+                objectName: "navPillFill_" + under.modelData
+                anchors.fill: parent
+                radius: height / 2
+                color: under.isSection ? Theme.primaryFill : (under.focused && !under.glided ? Theme.focusFill : "transparent")
+                border.width: under.focused && !under.isSection ? Theme.focusRingWidth * nav.u : 0
+                border.color: Theme.focusRing
+            }
+            // The current pill is white, so its ring sits outside with a gap (PrimaryButton).
+            Rectangle {
+                objectName: "navPillRing_" + under.modelData
+                anchors.fill: parent
+                anchors.margins: -Theme.focusRingOffset * nav.u
+                radius: height / 2
+                color: "transparent"
+                border.width: Theme.focusRingWidth * nav.u
+                border.color: Theme.focusRing
+                visible: under.focused && under.isSection
+            }
+        }
+    }
+
+    // The words and glyphs, each pill its own layer for the glyph halo (busy art under its ink, 04 §5.5).
     Row {
         id: pills
         objectName: "navPills"
@@ -78,63 +197,101 @@ FocusScope {
 
         Repeater {
             id: repeater
-            model: nav.keys
+            model: nav.wordKeys
+            delegate: pillDelegate
+        }
+    }
 
-            delegate: Item {
-                id: pill
+    // The bell's pill, inside its glass (padded as the nav's pills are).
+    Item {
+        x: nav.bellX + Theme.spaceXs * nav.u
+        y: Theme.spaceXs * nav.u
+        width: nav.bellWidth - 2 * Theme.spaceXs * nav.u
+        height: Theme.buttonHeight * nav.u
+        Repeater {
+            id: bellRepeater
+            model: [nav.bellKey]
+            delegate: pillDelegate
+        }
+    }
 
-                required property int index
-                required property string modelData
-                readonly property bool isSection: modelData === nav.section
-                readonly property bool focused: nav.activeFocus && index === nav.currentIndex
+    Component {
+        id: pillDelegate
 
-                objectName: "navPill_" + modelData
-                width: Math.max(height, text.implicitWidth + 2 * Theme.spaceL * nav.u)
-                height: Theme.buttonHeight * nav.u
+        Item {
+            id: pill
 
-                Accessible.role: Accessible.PageTab
-                Accessible.name: nav.label(modelData)
-                Accessible.selected: isSection
-
-                Rectangle {
-                    objectName: "navPillFill_" + pill.modelData
-                    anchors.fill: parent
-                    radius: height / 2
-                    color: pill.isSection ? Theme.primaryFill : (pill.focused && !glide.active ? Theme.focusFill : "transparent")
-                    border.width: pill.focused && !pill.isSection ? Theme.focusRingWidth * nav.u : 0
-                    border.color: Theme.focusRing
-                }
-                // The current pill is white, so its ring sits outside with a gap (PrimaryButton).
-                Rectangle {
-                    objectName: "navPillRing_" + pill.modelData
-                    anchors.fill: parent
-                    anchors.margins: -Theme.focusRingOffset * nav.u
-                    radius: height / 2
-                    color: "transparent"
-                    border.width: Theme.focusRingWidth * nav.u
-                    border.color: Theme.focusRing
-                    visible: pill.focused && pill.isSection
-                }
-                Text {
-                    id: text
-                    anchors.centerIn: parent
-                    text: pill.modelData === "settings" ? "" : nav.label(pill.modelData)
-                    color: pill.isSection ? Theme.onPrimary : Theme.text
-                    font.pixelSize: Theme.typeBody * nav.u
-                    font.weight: pill.isSection ? Theme.weightDemiBold : Theme.weightRegular
-                }
-                // The Settings pill is an icon, filled while Settings is the section on screen; its
-                // name is the accessible name of the pill.
-                Icon {
-                    objectName: "navIcon_" + pill.modelData
-                    anchors.centerIn: parent
-                    visible: pill.modelData === "settings"
-                    name: pill.modelData === "settings" ? "settings" : ""
-                    u: nav.u
-                    filled: pill.isSection
-                    color: pill.isSection ? Theme.onPrimary : Theme.text
-                }
+            required property string modelData
+            readonly property bool isSection: modelData === nav.section
+            readonly property bool focused: nav.activeFocus && modelData === nav.currentKey
+            readonly property string icon: nav.iconOf(modelData)
+            // At rest the ink of the art behind it (the bell's own, the words' group); on its own surface (current
+            // or focused) that surface's text colour, without the halo.
+            readonly property TopBarInk rest: modelData === "notifications" ? bellInk : navInk
+            readonly property bool atRest: !isSection && !focused
+            readonly property color ink: isSection ? Theme.onPrimary : focused ? Theme.text : rest.color
+            layer.enabled: atRest && rest.halo
+            layer.effect: GlyphHalo {
+                u: nav.u
+                haloColor: pill.rest.haloColor
             }
+
+            objectName: "navPill_" + modelData
+            width: Math.max(height, text.implicitWidth + 2 * Theme.spaceL * nav.u)
+            height: Theme.buttonHeight * nav.u
+
+            Accessible.role: Accessible.PageTab
+            Accessible.name: nav.accessibleLabel(modelData)
+            Accessible.selected: isSection
+
+            Text {
+                id: text
+                objectName: "navLabel_" + pill.modelData
+                anchors.centerIn: parent
+                text: pill.icon !== "" ? "" : nav.label(pill.modelData)
+                color: pill.ink
+                font.pixelSize: Theme.typeBody * nav.u
+                font.weight: pill.isSection ? Theme.weightDemiBold : Theme.weightRegular
+            }
+            // The icon pills (the Settings gear, the bell): filled while their section is on screen (the bell also
+            // while quiet mode is on); their name is the accessible name of the pill.
+            Icon {
+                objectName: "navIcon_" + pill.modelData
+                anchors.centerIn: parent
+                visible: pill.icon !== ""
+                name: pill.icon
+                u: nav.u
+                filled: pill.isSection || (pill.modelData === "notifications" && nav.quiet)
+                color: pill.ink
+            }
+        }
+    }
+
+    // The bell's unread count (RUY-413): a 32 u pill over the bell pill's top right corner (three quarters of its width
+    // inside the pill, a quarter of its height above it), `typeMicro` DemiBold `onPrimary` on `primaryFill`, "9+" above
+    // nine, none at 0; its outline in the bar's ink keeps it apart from the art. Above the words' layer, outside its halo.
+    Rectangle {
+        id: badge
+        objectName: "bellBadge"
+        readonly property Item bell: nav.bellPill
+        visible: bell !== null && nav.notificationCount > 0
+        height: 32 * nav.u // token-ok: the badge's size, 04 §5 "Bell"
+        width: Math.max(height, badgeLabel.implicitWidth + 2 * Theme.spaceXs * nav.u)
+        radius: height / 2
+        readonly property var at: ItemOffset.of(bell, nav)
+        x: at ? at.x + bell.width - width * 0.75 : 0
+        y: at ? at.y - height * 0.25 : 0
+        color: Theme.primaryFill
+        border.width: Theme.hairlineAt(nav.u)
+        border.color: bellInk.color
+        Text {
+            id: badgeLabel
+            objectName: "bellBadgeText"
+            anchors.centerIn: parent
+            text: nav.badgeText
+            color: Theme.onPrimary
+            font.pixelSize: Theme.typeMicro * nav.u
+            font.weight: Theme.weightDemiBold
         }
     }
 

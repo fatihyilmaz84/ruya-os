@@ -30,7 +30,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 # Everything except main() is a static QML module, so the app and the tests share it.
 qt_add_library(ruyashell STATIC)
 
-set_source_files_properties(qml/Theme.qml qml/Sfx.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/Glyphs.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/CapsText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/BackKey.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/RunnerText.qml qml/PermissionText.qml qml/AppName.qml qml/GlareGate.qml qml/LiquidGate.qml qml/IdleClock.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Sfx.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/Glyphs.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/CapsText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/BackKey.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/RunnerText.qml qml/InstallationText.qml qml/PermissionText.qml qml/AppName.qml qml/GlareGate.qml qml/LiquidGate.qml qml/IdleClock.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/ItemOffset.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyashell
     URI RuyaShell
@@ -38,6 +38,7 @@ qt_add_qml_module(ruyashell
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RuyaShell   # lets qmllint resolve the module
     SOURCES
         src/backend/RequestSequence.h
+        src/backend/ServicesChoice.h
         src/profiles/ProfilesBackend.h
         src/profiles/MockProfilesBackend.h src/profiles/MockProfilesBackend.cpp
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
@@ -101,6 +102,7 @@ qt_add_qml_module(ruyashell
         src/update/MockUpdateBackend.h src/update/MockUpdateBackend.cpp
         src/update/DBusUpdateBackend.h src/update/DBusUpdateBackend.cpp
         src/update/Update.h src/update/Update.cpp
+        src/session/SessionSignals.h
         src/session/SessionBackend.h
         src/session/MockSessionBackend.h src/session/MockSessionBackend.cpp
         src/session/DBusSessionBackend.h src/session/DBusSessionBackend.cpp
@@ -154,6 +156,7 @@ qt_add_qml_module(ruyashell
         qml/Sfx.qml
         qml/AmbientLoop.qml
         qml/BackKey.qml
+        qml/ItemOffset.qml
         qml/ThermalText.qml
         qml/DriveHealth.qml
         qml/Notifications.qml
@@ -175,6 +178,7 @@ qt_add_qml_module(ruyashell
         qml/PlayTrust.qml
         qml/PlayCopy.qml
         qml/RunnerText.qml
+        qml/InstallationText.qml
         qml/PermissionText.qml
         qml/AppName.qml
         qml/InstallSourcesPage.qml
@@ -235,6 +239,9 @@ qt_add_qml_module(ruyashell
         qml/ScreenSaver.qml
         qml/PowerSavingPane.qml
         qml/GlassPill.qml
+        qml/GlyphHalo.qml
+        qml/TopBarInk.qml
+        qml/TopBarLight.qml
         qml/GlassLayers.qml
         qml/GlassRim.qml
         qml/GlassShadow.qml
@@ -258,9 +265,10 @@ qt_add_qml_module(ruyashell
         qml/HubGameCard.qml
         qml/RunningStrip.qml
         qml/HubIconRow.qml
-        qml/NotificationBell.qml
         qml/NotificationRow.qml
+        qml/NotificationCentreView.qml
         qml/NotificationSheet.qml
+        qml/NotificationsPage.qml
         qml/NotificationsPane.qml
         qml/PrivacyPane.qml
         qml/LaunchSplash.qml
@@ -283,6 +291,7 @@ qt_add_qml_module(ruyashell
         qml/BluetoothPane.qml
         qml/ControllersPane.qml
         qml/ControllerPage.qml
+        qml/PadGone.qml
         qml/StoragePane.qml
         qml/SystemPane.qml
         qml/ZoneChooser.qml
@@ -441,7 +450,7 @@ if(RUYA_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Quick Qt6::QuickTest ruyashellplugin)
-    target_include_directories(tst_ruyashell PRIVATE src/settings)   # the theme-persistence check in tst_main.cpp
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/backend)   # the theme-persistence check in tst_main.cpp
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

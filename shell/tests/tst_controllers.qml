@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "LiveRows.js" as LiveRows
 
 // Settings -> Controllers, the controller page and the Button test (RUY-39 / T-368) against the
 // Input mock's three pads (a DualSense over Bluetooth, an Xbox pad over USB, a Pro Controller over
@@ -250,10 +251,10 @@ Item {
             openPane()
             keyClick(Qt.Key_Down)
             verify(padRow(pro).activeFocus)
-            const before = padRow(pro)
+            const before = LiveRows.track(padRow(pro))
             Input.mockAddDevice({ id: pro, name: "Pro Controller", family: "nintendo", connection: "bluetooth", battery: 50 })
             tryCompare(padRow(pro), "detail", "Bluetooth · Battery 50 %")
-            verify(padRow(pro) === before, "the same row")
+            LiveRows.verifySame(tc, before, "a battery change")
             verify(padRow(pro).activeFocus, "the focus did not move")
         }
 
@@ -268,6 +269,16 @@ Item {
             Input.mockRemoveDevice(ds)
             tryVerify(() => padRow(ds) === null, 2000)
             tryVerify(() => padRow(xbox).activeFocus, 2000, "the row now at its place")
+        }
+
+        function test_a_focused_last_pad_that_goes_hands_the_focus_to_the_pad_before_not_the_first() {
+            openPane()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(padRow(xbox).activeFocus, "the last pad row")
+            Input.mockRemoveDevice(xbox)
+            tryVerify(() => padRow(xbox) === null, 2000)
+            tryVerify(() => padRow(pro).activeFocus, 2000, "the row before it, not the first row")
         }
 
         function test_no_pad_says_so_and_offers_pairing() {
@@ -493,7 +504,7 @@ Item {
             Input.mockTestInput(ds, "south", 1, "raw:pad:1:304")
             tryCompare(south, "look", "held")
             compare(south.color, Theme.primaryFill)
-            compare(find("raw_last").text, "Cross (south)")
+            compare(find("raw_last").text, "Cross (bottom)")
             compare(find("raw_source").text, "raw:pad:1:304")
             Input.mockTestInput(ds, "south", 0, "raw:pad:1:304")
             tryCompare(south, "look", "tried")
@@ -549,12 +560,77 @@ Item {
             compare(letter("east"), "A")
             compare(letter("south"), "B")
             compare(letter("west"), "Y")
-            const last = [["south", "B (south)"], ["east", "A (east)"], ["west", "Y (west)"], ["north", "X (north)"],
+            const last = [["south", "B (bottom)"], ["east", "A (right)"], ["west", "Y (left)"], ["north", "X (top)"],
                           ["l1", "L"], ["r1", "R"], ["left_trigger", "ZL"], ["right_trigger", "ZR"]]
             for (const [input, text] of last) {
                 Input.mockTestInput(wiiu, input, input.endsWith("trigger") ? 32767 : 1, "raw:pad:1:0")
                 tryCompare(find("raw_last"), "text", text)
             }
+        }
+
+        // RUY-502: In menus (the Confirm rule) and In games (layout and remaps) for the newest press.
+        function test_the_button_test_says_what_a_press_does_in_menus_and_games() {
+            openTest(ds)
+            compare(find("raw_menus").text, "—", "nothing pressed yet")
+            compare(find("raw_games").text, "—")
+            compare(find("raw_menus").parent.children[0].text, "In menus")
+            compare(find("raw_games").parent.children[0].text, "In games")
+            // A DualSense: Cross confirms, Circle goes back.
+            Input.mockTestInput(ds, "south", 1, "raw:pad:1:304")
+            tryCompare(find("raw_menus"), "text", "Confirm")
+            compare(find("raw_games").text, "A")
+            Input.mockTestInput(ds, "east", 1, "raw:pad:1:305")
+            tryCompare(find("raw_menus"), "text", "Back")
+            compare(find("raw_games").text, "B")
+            const table = [["start", "Options menu", "Menu"], ["select", "View", "View"], ["guide", "Ruya Hub", "—"],
+                           ["l1", "Previous tab", "LB"], ["r1", "Next tab", "RB"], ["dpad_up", "Move", "D-pad up"],
+                           ["l3", "—", "Left stick click"], ["west", "—", "X"], ["north", "—", "Y"]]
+            for (const [input, menus, games] of table) {
+                Input.mockTestInput(ds, input, 1, "raw:pad:1:0")
+                tryCompare(find("raw_menus"), "text", menus, 2000, input)
+                compare(find("raw_games").text, games, input)
+            }
+            Input.mockTestInput(ds, "left_trigger", 32767, "raw:pad:1:0")
+            tryCompare(find("raw_menus"), "text", "Previous page")
+            compare(find("raw_games").text, "LT")
+            Input.mockTestInput(ds, "right_x", 32767, "raw:pad:1:0")
+            tryCompare(find("raw_menus"), "text", "—")
+            compare(find("raw_games").text, "Right stick")
+            Input.mockTestInput(ds, "left_y", 32767, "raw:pad:1:0")
+            tryCompare(find("raw_menus"), "text", "Move")
+            compare(find("raw_games").text, "Left stick")
+        }
+
+        function test_the_button_test_follows_the_confirm_choice_the_layout_and_remaps() {
+            const wiiu = "bluetooth-057e-0330-c1d2e3f4a5b6"
+            Input.mockAddDevice({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
+                                  layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
+            tryVerify(() => Input.devices.length === 4)
+            openTest(wiiu)
+            // As on the controller, By position: the right button (A) confirms; games see it as B.
+            Input.mockTestInput(wiiu, "east", 1, "raw:pad:1:0")
+            tryCompare(find("raw_last"), "text", "A (right)")
+            compare(find("raw_menus").text, "Confirm")
+            compare(find("raw_games").text, "B")
+            Input.mockTestInput(wiiu, "south", 1, "raw:pad:1:0")
+            tryCompare(find("raw_last"), "text", "B (bottom)")
+            compare(find("raw_menus").text, "Back")
+            compare(find("raw_games").text, "A")
+            // A remap to none is "Nothing".
+            verify(GameControls.setTarget("west", "none"))
+            Input.mockTestInput(wiiu, "west", 1, "raw:pad:1:0")
+            tryCompare(find("raw_last"), "text", "Y (left)")
+            compare(find("raw_games").text, "Nothing")
+        }
+
+        function test_the_button_test_in_menus_follows_the_confirm_row() {
+            openTest(ds)
+            Input.setConfirmButton(ds, "east")
+            tryCompare(Input.confirmButtons, ds, "east")
+            Input.mockTestInput(ds, "east", 1, "raw:pad:1:0")
+            tryCompare(find("raw_menus"), "text", "Confirm")
+            Input.mockTestInput(ds, "south", 1, "raw:pad:1:0")
+            tryCompare(find("raw_menus"), "text", "Back")
         }
 
         function test_a_switch_pro_takes_the_nintendo_drawing() {
@@ -620,6 +696,19 @@ Item {
             tryCompare(tc.shell, "currentPage", "settings")
             tryVerify(() => padRow(ds).activeFocus, 2000, "focus on the nearest pad row")
             tryVerify(() => toastTexts().includes("Controller disconnected / Pro Controller"), 2000, toastTexts().join(";"))
+            compare(toastTexts().filter(t => t.startsWith("Controller disconnected")).length, 1, "one toast")
+        }
+
+        // RUY-701: the controller page and its Controls in games share one rule and one toast.
+        function test_the_pad_going_closes_the_controller_page_and_its_controls_in_games_with_one_toast() {
+            openController(pro)
+            tc.shell.openPage("controls", { id: pro })
+            tryCompare(tc.shell, "currentPage", "controls")
+            Input.mockRemoveDevice(pro)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => toastTexts().includes("Controller disconnected / Pro Controller"), 2000, toastTexts().join(";"))
+            wait(Theme.pageMs + 100)
+            compare(tc.shell.currentPage, "settings", "both pages closed, not Settings")
             compare(toastTexts().filter(t => t.startsWith("Controller disconnected")).length, 1, "one toast")
         }
 
@@ -1113,9 +1202,10 @@ Item {
         function test_zz_screenshots_games_layout_720p_tr() { gamesLayoutShots(shotsDir + "/", "tr", 1280, 720) }
 
         // The Button test of one pad with a few inputs pressed, for the layout shots (RUY-486).
-        function layoutShot(dir, device, name, inputs) {
+        function layoutShot(dir, device, name, inputs, lang) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = lang || "en"
             if (device.id !== ds && device.id !== xbox && device.id !== pro) {
                 Input.mockAddDevice(device)
                 tryVerify(() => Input.devices.length === 4)
@@ -1132,11 +1222,14 @@ Item {
             for (const i of inputs.slice(0, 3))
                 Input.mockTestInput(device.id, i, 1, "raw:pad:1:0")
             settle()
-            grabImage(tc.shell).save(dir + "27-button-test-layout-" + name + "-en.png")
+            grabImage(tc.shell).save(dir + "27-button-test-layout-" + name + "-" + (lang || "en") + ".png")
         }
 
         function test_zz_screenshots_layout_playstation() { layoutShot(shotsDir + "/", { id: ds }, "playstation", ["select", "dpad_left", "l3", "guide"]) }
         function test_zz_screenshots_layout_xbox() { layoutShot(shotsDir + "/", { id: xbox }, "xbox", ["start", "dpad_down", "r3", "guide"]) }
+        // RUY-1165: the printed names (Create, Options, View, Menu) stay as printed in Turkish.
+        function test_zz_screenshots_layout_playstation_tr() { layoutShot(shotsDir + "/", { id: ds }, "playstation", ["select", "dpad_left", "l3", "guide"], "tr") }
+        function test_zz_screenshots_layout_xbox_tr() { layoutShot(shotsDir + "/", { id: xbox }, "xbox", ["start", "dpad_down", "r3", "guide"], "tr") }
         function test_zz_screenshots_layout_nintendo() { layoutShot(shotsDir + "/", { id: pro }, "nintendo", ["select", "dpad_right", "l3", "guide"]) }
         function test_zz_screenshots_layout_wiiu() {
             layoutShot(shotsDir + "/", { id: "bluetooth-057e-0330-c1d2e3f4a5b6", name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
@@ -1159,6 +1252,21 @@ Item {
             settle()
             grabImage(tc.shell).save(shotsDir + "/27-button-test-720p-en.png")
             openPaneShot720(shotsDir + "/")
+        }
+
+        // RUY-502: the Button test's readings (In menus, In games) in Turkish at 720p, the tightest fit.
+        function test_zz_screenshots_720p_tr() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1280
+            host.height = 720
+            DeviceSettings.language = "tr"
+            openController(ds)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "buttonTest")
+            Input.mockTestInput(ds, "start", 1, "raw:pad:1:307")
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/27-button-test-720p-tr.png")
         }
 
         // RUY-512: the pane's rows in the light theme (the facts, the page rows and the choice arrows read against it).

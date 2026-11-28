@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "LiveRows.js" as LiveRows
 import "SettingsNav.js" as SettingsNav
 
 // Settings -> About -> System information (T-226) against the mock backends: the sections and rows
@@ -251,7 +252,7 @@ Item {
             compare(row("graphics/nvidia").value, "550.54.14")
             verify(row("graphics/mesa") === null, "Mesa is not shown with the NVIDIA driver")
             compare(row("storage/drive0").value, "WD_BLACK SN770 1TB · NVMe · " + Storage.formatBytes(1000204886016))
-            compare(row("storage/drive0health").value, "Healthy", "health only for NVMe")
+            compare(row("storage/drive0health").value, "Good", "health only for NVMe")
             compare(row("storage/drive1").value, "ST2000DM008-2FR102 · Hard disk · " + Storage.formatBytes(2000398934016))
             verify(row("storage/drive1health") === null, "no health for a hard disk")
             compare(find("sysRow_storage/drive0").label, "Drive 1")
@@ -291,17 +292,27 @@ Item {
             openSystemInfo()
             goToRow("memory/used")
             const used = row("memory/used")
+            const usedRow = LiveRows.track(used)
             const before = used.value
             const fillBefore = findChild(used, "usageFill").width
             SystemDetails.mockSet("memory.used_bytes", 6500000000)
             tryVerify(() => used.value !== before, 2000, "the value changed")
             compare(used.value, Storage.formatBytes(6500000000))
-            verify(row("memory/used") === used, "the same row, not a new one")
+            LiveRows.verifySame(tc, usedRow, "a live value")
             tryVerify(() => findChild(used, "usageFill").width !== fillBefore, 2000, "the bar follows")
             verify(used.activeFocus, "focus stays on the row")
             SystemDetails.mockSet("cpu.freq_mhz", 3777)
             tryVerify(() => row("cpu/clock").value === "3777 MHz (up to 3800 MHz)", 2000)
             verify(used.activeFocus, "focus stays after another live value")
+        }
+
+        function test_the_focused_row_going_away_hands_the_focus_to_the_row_now_at_its_place() {
+            openSystemInfo()
+            verify(row("memory/available"), "the mock lists Available after In use")
+            goToRow("memory/used")
+            SystemDetails.mockRemove("memory.used_bytes")
+            tryVerify(() => row("memory/used") === null, 2000, "the row is gone")
+            tryVerify(() => row("memory/available").activeFocus, 2000, "Available, now at its place, not the first row")
         }
 
         function test_the_page_asks_for_live_values_only_while_it_is_visible() {
@@ -376,6 +387,21 @@ Item {
             compare(find("sysSaveMessage").text, "No USB drive found. Plug one in and try again.")
             compare(Storage.mockSaveCalls(), 0)
             verify(find("sysSave").activeFocus)
+        }
+
+        // RUY-1234: the texts the page makes in functions (the save message, the note) follow the language of the open
+        // page too; the heading, label and value rows are in test_turkish_rows_update_in_place.
+        function test_the_message_and_the_note_follow_the_language_while_the_page_is_open() {
+            openSystemInfo()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("sysSaveMessage").visible, 2000)
+            compare(find("sysSaveMessage").text, "No USB drive found. Plug one in and try again.")
+            verify(find("sysNote").text.indexOf("nothing is sent anywhere") > 0)
+            DeviceSettings.language = "tr"
+            tryCompare(find("sysSaveMessage"), "text", "USB sürücü bulunamadı. Bir tane takıp yeniden deneyin.")
+            verify(find("sysNote").text.indexOf("hiçbir yere gönderilmez") > 0)
+            compare(find("sysAddresses").label, "Ağ adreslerini ekle")
+            verify(find("sysSave").activeFocus, "focus stays on its row")
         }
 
         function test_the_report_is_saved_without_addresses_by_default() {
@@ -485,10 +511,11 @@ Item {
             openSystemInfo()
             goToRow("cpu/model")
             const model = row("cpu/model")
+            const modelRow = LiveRows.track(model)
             DeviceSettings.language = "tr"
             tryCompare(find("sysHeading_cpu"), "text", "İşlemci")
             compare(model.label, "Model")
-            verify(row("cpu/model") === model, "the row is the same object: the model is keys only")
+            LiveRows.verifySame(tc, modelRow, "the language switch (the model is keys only)")
             verify(model.activeFocus, "focus survives the language switch")
             compare(row("cpu/cores").label, "Çekirdek sayısı")
             compare(find("sysSave").label, "Raporu USB sürücüye kaydet")

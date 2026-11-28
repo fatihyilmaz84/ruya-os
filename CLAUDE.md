@@ -58,7 +58,8 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
   - Nothing auto-runs from removable media.
   - Third-party apps run only in Flatpak sandboxes, never as root or as `ruya-shell`.
   - Services keep their systemd hardening.
-  - D-Bus policies stay restrictive: the shell and root only, plus `ruya-link` under its per-method allow-list (ADR-029, owner 2026-11-10) and every user to the public interfaces of `Platform1` only (ADR-022; the `public_bus_doors` list, enforced by `lint-bus-policies.ps1`).
+  - Services reachable from a sandbox (Platform1) hold no capabilities; a privileged read for them goes through a bus-less helper that returns data, never a path (ADR-022 decision 4).
+  - D-Bus policies stay restrictive: the shell and root only, plus `ruya-link` under its per-method allow-list (ADR-029, owner 2026-11-10) and every user to the public interfaces of `Platform1` only (ADR-022; the `public_bus_doors` list, enforced by `lint-bus-policies.ps1`), plus signal-only allows a service user needs to notify another service, each listed in `security-baseline.json` `service_signals` with its exact interface and member (ADR-045 amendment, owner 2026-11-25).
 - **Honesty in the log.** Tickets, comments and handoffs report what actually happened, failures and undone work included.
 
 ## Working style
@@ -86,7 +87,5 @@ Areas: `shell`, `services`, `image`, `api`, `docs`, `scripts`, `ci`. Add the att
 
 - **Shells.** The PowerShell tool is **5.1** (no `&&`, no ternary); Git Bash is also available. `scripts\dev.ps1` already works around the quirks: use it. Commit messages: write a file, `git commit -F <file>` (5.1 can't pipe a here-string into `-F -`).
 - **Host tools corrupt files** (reached `main` four times). Backslashes sent through Bash heredocs, `sed` or Python literals become control characters: **write text with backslashes (Windows paths, regex) with Write/Edit.** Python defaults to **cp1252**: pass `encoding="utf-8"`. `scripts/lint-text.ps1` (in `test`, CI and the `.githooks/pre-commit` hook) fails on invalid UTF-8, control characters and tabs in tracked files; run it before every commit.
-- **Qt** 6.10.3 (MSVC) at `D:\dev\Qt\6.10.3\msvc2022_64`; the image uses Fedora's Qt (≥ 6.8), so use no newer APIs. MSVC compiles C++17 (no `[=, this]`).
-- **Rendering.** Offscreen (tests, CI) is the software renderer, where `MultiEffect` draws nothing: assert properties (`visible`, `blurMax`, focus), never pixels. Only `shots` renders on the GPU.
 - **Line endings.** Files that reach the Linux image stay LF (`.gitattributes`). Shell scripts need the exec bit: `git update-index --chmod=+x <file>`.
 - **Mock services.** Off Linux the shell uses mocks. Mock profiles: Player One (admin, PIN 1234), Ada (no PIN), Sam (guest role).

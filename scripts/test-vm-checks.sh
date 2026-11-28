@@ -14,7 +14,11 @@
 #                          mode and owner, Xwayland's -auth, -nolisten local and SELinux domain)
 #   - vm-security-check.sh the busrecv step (a service's signals go to root and ruya-shell only: RUY-594) and the
 #                          `signals` mode; vm-input-probe.py's signal listener (test-vm-input-probe.py)
-#   - vm-profiles-check.sh the `guests` mode (RUY-125) against a fake Profiles1: each assertion can FAIL
+#   - vm-profiles-check.sh the `guests` mode (RUY-125) and the guest role of `create` (RUY-728) against a fake Profiles1: each assertion can FAIL;
+#                          `private` (RUY-1130, ADR-049): an unhidden root unit or alias, an unlisted exception, a
+#                          unit that sees the store or its /sysroot copy, a dumpable ruya-profiles (also to its own uid taken
+#                          with CAP_SETUID), vacuous probes, the modes and owner; `helper` (ADR-049): ruya-profiles' uids and
+#                          capability sets, the helper socket's mode, each refusal of the helper, ruya-shell kept, its journal
 #   - vm-input-check.sh    the `players` mode (RUY-121): no probe or a refused CreateProfile fails, the probe gets the
 #                          second profile, which is removed afterwards (also after a FAIL); the probe's JoinPlayer
 #                          reply and ListPlayers parsing (test-vm-input-probe.py); the `seathold` mode (RUY-627): the
@@ -34,6 +38,10 @@
 #                          up on exit and mounts its drive nosuid,nodev,noexec; `parse perms` (RUY-851) reads
 #                          Flatpak permission sections in any order as the perms mode compares them, and an
 #                          extra filesystem or bus name makes them differ from the mapped set
+#   - vm-platform-check.sh (RUY-1129) the `identity` and `deputy` modes against fakes: the door's capability sets,
+#                          the helper's socket (active, 0600 root), its configured and live bounding set, its answer
+#                          to root, a profile user's refused connect, and the confused deputy's three verdicts each
+#                          can FAIL
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -731,6 +739,14 @@ expect_contains "wait_fstate: thawing, then running returns 0" "$out" "rc=0"
 out="$(rundrop 'fstate() { echo frozen; }; wait_fstate u unit running 1; echo "rc=$?"')"
 expect_contains "wait_fstate: a stuck frozen unit fails, naming the value tested" "$out" "FAIL: unit: FreezerState frozen, not running"
 expect_contains "wait_fstate: a stuck frozen unit returns 1" "$out" "rc=1"
+# RUY-711: assert_fstate reads once. The fake answers `frozen` the first time and `running` after, so a
+# FAIL that re-read for its message would print `running`, a value the test never judged.
+out="$(rundrop 'reads="$work/fstate-reads"; : > "$reads"; fstate() { echo x >> "$reads"; [ "$(wc -l < "$reads")" -ge 2 ] && echo running || echo frozen; }; assert_fstate u unit running "unit runs" "after Thaw"; echo "rc=$? reads=$(wc -l < "$reads")"')"
+expect_contains "assert_fstate: a FAIL names the value it judged" "$out" "FAIL: unit: FreezerState frozen after Thaw"
+expect_contains "assert_fstate: a FAIL returns 1 after one read" "$out" "rc=1 reads=1"
+out="$(rundrop 'reads="$work/fstate-reads"; : > "$reads"; fstate() { echo x >> "$reads"; [ "$(wc -l < "$reads")" -ge 2 ] && echo thawing || echo frozen; }; assert_fstate u unit frozen "unit stays frozen" "after Thaw"; echo "rc=$? reads=$(wc -l < "$reads")"')"
+expect_contains "assert_fstate: a PASS prints the ok text" "$out" "PASS: unit stays frozen"
+expect_contains "assert_fstate: a PASS returns 0 after one read" "$out" "rc=0 reads=1"
 # restart/check/kill clean up the display check's app too: it needs the runtime they remove. RUY-736:
 # and the stubborn app of `kill` (installed from the same remote). RUY-888: and the saver of `shutdown`.
 for c in 'vm-session-check.sh'; do
@@ -764,9 +780,50 @@ grep -q 'printf .%s\\n. "$prev" | judge_clean_end "the shutdown" "$puid"' "$here
     && pass "vm-session-check.sh shutdown-verify judges the previous boot's journal" || fail "vm-session-check.sh shutdown-verify: the journal is not judged"
 grep -q 'prev="$(journalctl -b -1 ' "$here/vm-session-check.sh" \
     && pass "vm-session-check.sh shutdown-verify reads the boot that went down" || fail "vm-session-check.sh shutdown-verify: not the previous boot"
-grep -q 'bash /root/vm-session-check.sh shutdown"' "$here/vm-reboot-check.ps1" \
-    && grep -q 'bash /root/vm-session-check.sh shutdown-verify"' "$here/vm-reboot-check.ps1" \
+grep -q 'bash /root/$($halves.script) shutdown"' "$here/vm-reboot-check.ps1" \
+    && grep -q 'bash /root/$($halves.script) shutdown-verify"' "$here/vm-reboot-check.ps1" \
+    && grep -q 'if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"' "$here/vm-reboot-check.ps1" \
     && pass "vm-reboot-check.ps1 -Shutdown runs both halves around the reboot" || fail "vm-reboot-check.ps1: the shutdown halves are not run"
+
+# --- vm-input-check.sh shutdown: a frozen game keeps its pads while the system goes down (RUY-1238) ------------
+# The verdict on the previous boot's journal: after "the system goes down", no pad destroyed and no route shell or
+# locked before the game's unit ended; what came before the shutdown or after the end does not count.
+padsrc="$tmp/shutdownpads.sh"
+sed -n '/^# --- judge_shutdown_pads begin/,/^# --- judge_shutdown_pads end/p' "$here/vm-input-check.sh" > "$padsrc"
+[ -s "$padsrc" ] && pass "vm-input-check.sh has the judge_shutdown_pads block" || fail "no judge_shutdown_pads block in vm-input-check.sh"
+runpads() { # <journal text, -o short-unix> <unit end>
+    printf '%s\n' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$padsrc'; judge_shutdown_pads '$2'; echo \"rc=\$?\"" 2>&1
+}
+pads_down='100.000000 ruya ruya-session[9]: ruya-session: the system goes down, stopping every app first: 1 running'
+out="$(runpads "90.000000 ruya ruya-inputd[7]: ruya-inputd: virtual pad ruya-input/pad1 destroyed
+$pads_down
+101.000000 ruya ruya-inputd[7]: ruya-inputd: route overlay instance 'ruya-app-x.service' app 'org.ruyaos.TestWaylandClient' profile 'p1'
+105.500000 ruya ruya-inputd[7]: ruya-inputd: route shell instance '' app '' profile 'p1'
+105.600000 ruya ruya-inputd[7]: ruya-inputd: virtual pad ruya-input/pad1 destroyed" 104.250000)"
+expect_contains "judge_shutdown_pads: the pads going after the unit's end pass" "$out" "PASS: journal: no virtual pad destroyed and no route away from the game"
+expect_contains "judge_shutdown_pads: a pass returns 0 (a destroy before the shutdown does not count)" "$out" "rc=0"
+out="$(runpads "$pads_down
+102.000000 ruya ruya-inputd[7]: ruya-inputd: virtual pad ruya-input/pad1 destroyed" 104.250000)"
+expect_contains "judge_shutdown_pads: a pad destroyed before the unit's end fails" "$out" "FAIL: journal: the game lost its pads while it quit"
+expect_contains "judge_shutdown_pads: that FAIL returns 1" "$out" "rc=1"
+out="$(runpads "$pads_down
+100.500000 ruya ruya-inputd[7]: ruya-inputd: route shell instance '' app '' profile 'p1'" 104.250000)"
+expect_contains "judge_shutdown_pads: the route shell before the unit's end fails" "$out" "FAIL: journal: the game lost its pads while it quit"
+out="$(runpads "$pads_down
+100.500000 ruya ruya-inputd[7]: ruya-inputd: route locked instance '' app '' profile ''" 104.250000)"
+expect_contains "judge_shutdown_pads: the route locked before the unit's end fails" "$out" "FAIL: journal: the game lost its pads while it quit"
+out="$(runpads "103.000000 ruya ruya-inputd[7]: ruya-inputd: virtual pad ruya-input/pad1 destroyed" 104.250000)"
+expect_contains "judge_shutdown_pads: no 'the system goes down' line fails" "$out" "FAIL: journal: no 'the system goes down' line"
+expect_contains "judge_shutdown_pads: that FAIL returns 1" "$out" "rc=1"
+out="$(runpads "$pads_down" "")"
+expect_contains "judge_shutdown_pads: no line of the game's unit fails" "$out" "FAIL: journal: no line of the game's unit"
+out="$(runpads "$pads_down" 99.000000)"
+expect_contains "judge_shutdown_pads: a unit that ended before the shutdown fails" "$out" "FAIL: journal: the game's unit ended at 99.000000, before the system went down"
+grep -q 'journalctl -b -1 --no-pager -o short-unix 2>/dev/null | judge_shutdown_pads "$unit_ts"' "$here/vm-input-check.sh" \
+    && grep -q 'unit_ts="$(journalctl -b -1 _SYSTEMD_USER_UNIT="$inst" + USER_UNIT="$inst" ' "$here/vm-input-check.sh" \
+    && pass "vm-input-check.sh shutdown-verify judges the previous boot's journal against the game's unit" || fail "vm-input-check.sh shutdown-verify: not the previous boot or not the game's unit"
+grep -q 'if ($PadShutdown) {' "$here/vm-reboot-check.ps1" && grep -q 'script = "vm-input-check.sh"; files = @("vm-input-check.sh", "vm-input-probe.py"' "$here/vm-reboot-check.ps1" \
+    && pass "vm-reboot-check.ps1 -PadShutdown runs vm-input-check.sh's halves with the probe" || fail "vm-reboot-check.ps1: -PadShutdown does not run vm-input-check.sh's halves"
 
 # --- vm-session-check.sh check: the app unit's limits (RUY-855) ------------------------------------
 limsrc="$tmp/limits.sh"
@@ -799,6 +856,37 @@ out="$(runlimits "$(showfor 15461882265 8192 gone)" 16777216 "$cgroot")"
 expect_contains "judge_limits: no cgroup directory fails" "$out" "FAIL: limits: no cgroup directory"
 grep -q '| judge_limits "the app unit' "$here/vm-session-check.sh"     && pass "vm-session-check.sh check judges the running unit's limits" || fail "vm-session-check.sh: limits not judged"
 
+# --- vm-session-check.sh check / steam-pause: an idle app starts nothing in its manager (RUY-1250) -----
+quietsrc="$tmp/quiet.sh"
+sed -n '/^# --- judge_quiet_link begin/,/^# --- judge_quiet_link end/p' "$here/vm-session-check.sh" > "$quietsrc"
+[ -s "$quietsrc" ] && pass "vm-session-check.sh has the judge_quiet_link block" || fail "no judge_quiet_link block in vm-session-check.sh"
+runquiet() { # <journal text> <user>
+    printf '%s\n' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$quietsrc'; judge_quiet_link 'idle' '$2'; echo \"rc=\$?\"" 2>&1
+}
+q_pam='pam_unix(systemd-user:session): session opened for user ruya-p1(uid=1001) by ruya-p1(uid=0)'
+q_pam10='pam_unix(systemd-user:session): session opened for user ruya-p10(uid=1010) by ruya-p10(uid=0)'
+q_run='Started run-p48211-i48512.service - [systemd-run] /usr/bin/systemd-stdio-bridge --user.'
+q_runu='Started run-u77.service - /usr/bin/systemctl --user show.'
+q_idle='ruya-session: ruya-app-ruya-p1-org.ruyaos.Test-Sleeper.service: attached app-flatpak-org.ruyaos.Test\x2dSleeper-12.scope'
+out="$(runquiet "$q_idle" ruya-p1)"
+expect_contains "judge_quiet_link: an idle journal passes" "$out" "PASS: idle: no PAM session of ruya-p1 and no run-p unit started"
+expect_contains "judge_quiet_link: an idle journal returns 0" "$out" "rc=0"
+out="$(runquiet "$q_idle"$'\n'"$q_pam"$'\n'"$q_run" ruya-p1)"
+expect_contains "judge_quiet_link: the old poll's PAM session and run-p unit fail" "$out" "FAIL: idle: 2 PAM sessions of ruya-p1 or run-p units started"
+expect_contains "judge_quiet_link: a poll returns 1" "$out" "rc=1"
+out="$(runquiet "$q_runu" ruya-p1)"
+expect_contains "judge_quiet_link: a run-u unit (older systemd-run) fails too" "$out" "FAIL: idle: 1 PAM sessions"
+out="$(runquiet "$q_pam10" ruya-p1)"
+expect_contains "judge_quiet_link: another profile's session (ruya-p10) is not ruya-p1's" "$out" "PASS: idle"
+out="$(runquiet "" ruya-p1)"
+expect_contains "judge_quiet_link: an empty window passes" "$out" "rc=0"
+grep -q 'quiet_window "$user" "30 s with the app idle"' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh check judges an idle window" || fail "vm-session-check.sh check: no idle window judged"
+grep -q 'quiet_window "$user" "30 s with Steam and its game idle"' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh steam-pause judges an idle window" || fail "vm-session-check.sh steam-pause: no idle window judged"
+grep -q 'following the manager of {} over one connection' "$here/../services/ruya-session/src/follow.rs" \
+    && pass "the connection's journal line quiet_window waits for is the service's" || fail "follow.rs no longer logs 'following the manager of ... over one connection'"
+
 # --- vm-session-check.sh kill: the timing windows (RUY-736) ---------------------------------------
 # Kill must end the app within 2 s, the backstop 29-33 s after the Stop; judge_secs is the verdict.
 judgesrc="$tmp/judge.sh"
@@ -818,6 +906,28 @@ expect_contains "judge_secs: 31 s passes the backstop" "$out" "PASS: the backsto
 out="$(runjudge 'judge_secs "the kill" "" 0 2')"
 expect_contains "judge_secs: no AppExited at all fails" "$out" "FAIL: the kill: no time measured"
 expect_contains "judge_secs: no AppExited at all returns 1" "$out" "rc=1"
+# RUY-1235: the Stop of a frozen app sends AppStopping, then FrozenChanged(false), then AppExited.
+ordersrc="$tmp/stop-order.sh"
+sed -n '/^# --- judge_stop_order begin/,/^# --- judge_stop_order end/p' "$here/vm-session-check.sh" > "$ordersrc"
+[ -s "$ordersrc" ] && pass "vm-session-check.sh has the judge_stop_order block" || fail "no judge_stop_order block in vm-session-check.sh"
+runorder() { bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$ordersrc'; judge_stop_order '$tmp/stop-order.log' ruya-app-ruya-p1-a.service; echo \"rc=\$?\"" 2>&1; }
+o_stop='{"type":"signal","interface":"org.ruyaos.Session1","member":"AppStopping","payload":{"signature":"ss","data":["ruya-app-ruya-p1-a.service","a"]}}'
+o_thaw='{"type":"signal","interface":"org.ruyaos.Session1","member":"FrozenChanged","payload":{"signature":"sb","data":["ruya-app-ruya-p1-a.service",false]}}'
+o_exit='{"type":"signal","interface":"org.ruyaos.Session1","member":"AppExited","payload":{"signature":"ssis","data":["ruya-app-ruya-p1-a.service","a",0,"quit"]}}'
+o_other='{"type":"signal","interface":"org.ruyaos.Session1","member":"AppStopping","payload":{"signature":"ss","data":["ruya-app-ruya-p1-b.service","b"]}}'
+printf '%s\n' "$o_other" "$o_stop" "$o_thaw" "$o_exit" > "$tmp/stop-order.log"
+out="$(runorder)"
+expect_contains "judge_stop_order: AppStopping, thaw, exit passes" "$out" "PASS: the Stop of ruya-app-ruya-p1-a.service sent AppStopping, then FrozenChanged(false), then AppExited"
+expect_contains "judge_stop_order: the right order returns 0" "$out" "rc=0"
+printf '%s\n' "$o_thaw" "$o_stop" "$o_exit" > "$tmp/stop-order.log"
+out="$(runorder)"
+expect_contains "judge_stop_order: the thaw before AppStopping fails" "$out" "FAIL: the Stop of ruya-app-ruya-p1-a.service sent its signals out of order (lines: AppStopping 2, FrozenChanged(false) 1, AppExited 3)"
+expect_contains "judge_stop_order: the wrong order returns 1" "$out" "rc=1"
+printf '%s\n' "$o_other" "$o_thaw" "$o_exit" > "$tmp/stop-order.log"
+out="$(runorder)"
+expect_contains "judge_stop_order: another instance's AppStopping does not count" "$out" "FAIL: no AppStopping for ruya-app-ruya-p1-a.service after its Stop"
+grep -q 'judge_stop_order "$work/signals.log" "$inst"' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh check judges the Stop's signal order (RUY-1235)" || fail "vm-session-check.sh check: the Stop's signal order is not judged"
 # The kill mode is wired: a Kill call, the stubborn app in the repository, both windows judged.
 grep -q 'kill_app() { as_shell busctl --system call "$svc" "$path" "$ifc" Kill s "$1"; }' "$here/vm-session-check.sh" \
     && pass "vm-session-check.sh calls Session1.Kill (RUY-736)" || fail "vm-session-check.sh: no Kill call"
@@ -836,7 +946,7 @@ grep -q 'trap unhold EXIT' "$here/vm-store-check.sh" \
     && sed -n '/^    unhold() {$/,/^    }$/p' "$here/vm-store-check.sh" | grep -q 'remote-modify --system --url="file://$work/repo"' \
     && pass "vm-store-check.sh: an EXIT trap puts the remote back on its file: URL (RUY-708)" || fail "vm-store-check.sh: a FAIL leaves the slow remote"
 # RUY-28 downloads: the helpers run here on canned data and a real local server.
-eval "$(sed -n '/^job_records() {$/,/^}$/p; /^never_decreasing() /p; /^serve_throttled() {$/,/^}$/p' "$here/vm-store-check.sh")"
+eval "$(sed -n '/^job_records() {$/,/^}$/p; /^never_decreasing() /p; /^serve_throttled() {$/,/^}$/p; /^listed_job() {$/,/^}$/p' "$here/vm-store-check.sh")"
 cat > "$tmp/monitor.log" <<'LOGEOF'
 {"type":"signal","member":"JobChanged","payload":{"type":"a{sv}","data":[{"state":{"type":"s","data":"queued"},"id":{"type":"s","data":"job-4"},"percent":{"type":"u","data":0},"bytes_done":{"type":"t","data":0},"rate_bps":{"type":"t","data":0},"bytes_total":{"type":"t","data":0},"status":{"type":"s","data":""},"reason":{"type":"s","data":""}}]}}
 not json at all
@@ -853,7 +963,7 @@ printf '1\n5\n5\n9\n' | never_decreasing 1 && pass "vm-store-check.sh: never_dec
 printf '1\n5\n4\n9\n' | never_decreasing 1 && fail "vm-store-check.sh: never_decreasing passed a drop" || pass "vm-store-check.sh: never_decreasing fails a drop"
 mkdir -p "$tmp/served/repo/objects/ab"
 head -c 600000 /dev/zero > "$tmp/served/repo/objects/ab/cd.file"
-srv="$(serve_throttled "$tmp/served" 18197 1000000 "$tmp/served-marker")"
+srv="$(serve_throttled "$tmp/served" 18197 1000000 "$tmp/served-marker" "$tmp/served-count")"
 sleep 1
 got="$(python3 -c '
 import sys, time, urllib.request
@@ -869,9 +979,19 @@ case "$got" in
     *) fail "vm-store-check.sh: serve_throttled did not serve the file: $got" ;;
 esac
 [ -e "$tmp/served-marker" ] && pass "vm-store-check.sh: serve_throttled marks the first object asked for" || fail "vm-store-check.sh: serve_throttled left no marker"
+[ "$(cat "$tmp/served-count" 2>/dev/null)" = 600000 ] && pass "vm-store-check.sh: serve_throttled counts the object bytes it sent" \
+    || fail "vm-store-check.sh: serve_throttled counted '$(cat "$tmp/served-count" 2>/dev/null)' bytes, not 600000"
+# listed_job reads one job of a `busctl --json=short` ListJobs answer, by key name.
+answer='{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"job-2"},"state":{"type":"s","data":"running"}},{"reason":{"type":"s","data":"interrupted"},"status":{"type":"s","data":"failed"},"state":{"type":"s","data":"finished"},"id":{"type":"s","data":"job-3"}}]]}'
+out="$(printf '%s' "$answer" | listed_job job-3 | tr -d '\r')"
+[ "$out" = "finished failed interrupted" ] && pass "vm-store-check.sh: listed_job reads a job of ListJobs by key name" || fail "vm-store-check.sh: listed_job gave '$out'"
+out="$(printf '%s' "$answer" | listed_job job-9; printf 'garbage' | listed_job job-3)"
+[ -z "$out" ] && pass "vm-store-check.sh: listed_job prints nothing for a job not listed or an answer that is not JSON" || fail "vm-store-check.sh: listed_job gave '$out' for nothing"
 # The downloads mode: each step it claims, and a FAIL path for each.
 for want in 'case "$(dl_call PauseJob s "$job")"' 'case "$(dl_call ResumeJob s "$job")"' 'case "$(dl_call CancelJob s "$job2")"' \
-    'dd if=/dev/zero of="$staged"' 'sha256sum -c --quiet "$dwork/$dapp.sha256"' 'never_decreasing 3' 'GetDownloadStats u 1'; do
+    'kill -KILL "$pid"' '[ "$listed" = "finished failed interrupted" ]' '[ "$sent_again" -lt "$total3" ]' \
+    'ostree fsck --repo=/var/lib/flatpak/repo' 'flatpak info --system --show-commit "$dapp3"' 'echo "INFO: ruya-store RSS' \
+    'sha256sum -c --quiet "$dwork/$dapp.sha256"' 'never_decreasing 3' 'GetDownloadStats u 1'; do
     grep -qF "$want" "$here/vm-store-check.sh" && pass "vm-store-check.sh downloads: $want" || fail "vm-store-check.sh downloads lacks: $want"
 done
 # RUY-744 perms: the sandbox probe counts the interfaces other than lo in /proc/net/dev. It runs here on a
@@ -893,6 +1013,59 @@ grep -q 'usb=yes' "$tmp/perms-probe.sh" && pass "vm-store-check.sh perms: the pr
 eval "$(grep '^perms_devices_of()' "$here/vm-store-check.sh")"
 expect_contains "vm-store-check.sh perms: Flatpak's order of the devices entries does not matter" \
     "[$(printf '[Context]\nshared=!network;\ndevices=dri;!all;input;\n' | perms_devices_of)]" '[!all dri input]'
+# RUY-1190: GetWithdrawnCounts. The check reads the test app's count out of busctl's `sa{su}` line (the app among
+# others, alone, absent, or the call failed), and times reads with the wall clock.
+papp=org.ruyaos.TestPerms
+eval "$(grep '^perms_count_of()' "$here/vm-store-check.sh")"
+eval "$(grep '^perms_ms()' "$here/vm-store-check.sh")"
+expect_contains "vm-store-check.sh perms: the test app's count among others" \
+    "[$(echo 'sa{su} "ok" 3 "org.a.B" 1 "org.ruyaos.TestPerms" 2 "org.c.D" 7' | perms_count_of)]" '[2]'
+expect_contains "vm-store-check.sh perms: the test app's count alone" \
+    "[$(echo 'sa{su} "ok" 1 "org.ruyaos.TestPerms" 1' | perms_count_of)]" '[1]'
+expect_contains "vm-store-check.sh perms: an app that is not listed has no count" \
+    "[$(echo 'sa{su} "ok" 1 "org.a.B" 4' | perms_count_of)]" '[]'
+expect_contains "vm-store-check.sh perms: a failed call has no count" \
+    "[$(echo 'sa{su} "failed" 0' | perms_count_of)]" '[]'
+# (the real sleep: the section's shim `sleep` does not wait)
+ms="$(perms_ms /usr/bin/sleep 0.3)"
+{ [ "$ms" -ge 250 ] && [ "$ms" -lt 1500 ]; } && pass "vm-store-check.sh perms: perms_ms measures the wall clock of a command ($ms ms for 0.3 s)" || fail "vm-store-check.sh perms: perms_ms says $ms ms for a 0.3 s command"
+# RUY-1244 playmanaged: the status out of a job call's busctl line, and the remote the check stands in for is the
+# one ruya-play installs from.
+eval "$(grep '^store_status_of()' "$here/vm-store-check.sh")"
+expect_contains "vm-store-check.sh playmanaged: the refusal is read from busctl's reply" \
+    "[$(echo 'ss "play-managed" ""' | store_status_of)]" '[play-managed]'
+expect_contains "vm-store-check.sh playmanaged: a queued job is not a refusal" \
+    "[$(echo 'ss "ok" "job-3"' | store_status_of)]" '[ok]'
+expect_contains "vm-store-check.sh playmanaged: a failed call has no status" \
+    "[$(echo 'Call failed: Access denied' | store_status_of)]" '[]'
+grep -q '^play_remote=ruyaos-play-local$' "$here/vm-store-check.sh" \
+    && grep -q 'pub const PLAY_REMOTE: &str = "ruyaos-play-local";' "$here/../services/ruya-play-art/src/lib.rs" \
+    && pass "vm-store-check.sh playmanaged: the stand-in remote is ruya_play_art::PLAY_REMOTE" \
+    || fail "vm-store-check.sh playmanaged: play_remote differs from ruya_play_art::PLAY_REMOTE"
+# The clean-up removes only the stand-in this check made (by its URL), never the console's real remote, and the
+# check traps EXIT so a killed run leaves none.
+play_remote=ruyaos-play-local; pwork=/var/lib/ruya-store-perms-test
+eval "$(grep '^playmanaged_remote_is_ours()' "$here/vm-store-check.sh")"
+flatpak() { printf 'flathub\thttps://dl.flathub.org/repo/\nruyaos-play-local\t%s\n' "$FAKE_PLAY_URL"; }
+FAKE_PLAY_URL="file://$pwork/repo"
+playmanaged_remote_is_ours && pass "vm-store-check.sh playmanaged: the stand-in remote is recognised by its URL" || fail "vm-store-check.sh playmanaged: the stand-in is not recognised"
+FAKE_PLAY_URL="file:///var/lib/ruya-play/repo"
+playmanaged_remote_is_ours && fail "vm-store-check.sh playmanaged: the console's real remote would be removed" || pass "vm-store-check.sh playmanaged: the console's real remote is not the stand-in"
+unset -f flatpak
+grep -q '^    trap playmanaged_clean EXIT$' "$here/vm-store-check.sh" \
+    && pass "vm-store-check.sh playmanaged: an EXIT trap removes the stand-in remote and the app" || fail "vm-store-check.sh playmanaged: no EXIT trap"
+storexml1190="$here/../api/dbus/org.ruyaos.Store1.xml"
+grep -A3 'name="GetWithdrawnCounts"' "$storexml1190" | grep -q 'name="status" type="s" direction="out"' \
+    && grep -A3 'name="GetWithdrawnCounts"' "$storexml1190" | grep -q 'name="counts" type="a{su}" direction="out"' \
+    && grep -q 'perms_call GetWithdrawnCounts)' "$here/vm-store-check.sh" \
+    && pass "vm-store-check.sh perms calls GetWithdrawnCounts as Store1.xml declares it (no argument, status and a{su})" \
+    || fail "vm-store-check.sh perms: GetWithdrawnCounts is not the contract's"
+grep -q 'for _ in \$(seq 36); do perms_call GetPermissions s "\$papp" >/dev/null & done' "$here/vm-store-check.sh" \
+    && grep -q 'perms_ms perms_call GetWithdrawnCounts' "$here/vm-store-check.sh" \
+    && grep -q 'perms_ms perms_call GetPermissions s "\$papp"' "$here/vm-store-check.sh" \
+    && grep -q '\[ "\$t_all" -lt "\$limit_all" \]' "$here/vm-store-check.sh" \
+    && pass "vm-store-check.sh perms times a GetPermissions and the batch among 36 parallel reads, and all of them (RUY-1190)" \
+    || fail "vm-store-check.sh perms: the timing assertion of the reads is gone"
 
 # --- vm-profiles-check.sh guests (RUY-125): each assertion can fail ---------------------------------
 # A fake Profiles1 (busctl --json=short) and getent over one JSON state file; FAKE_BUG breaks one rule.
@@ -907,7 +1080,8 @@ try:
     with open(state_path) as f:
         st = json.load(f)
 except FileNotFoundError:
-    st = {"active": "", "next_id": 2, "next_uid": 50000, "guests": [], "users": {}}
+    st = {"active": "", "next_id": 2, "next_uid": 50000, "guests": [], "users": {},
+          "profiles": [["p1", "Check Admin", "#3a5bd9", "admin", True]], "profile_users": {}}
 
 def save():
     with open(state_path, "w") as f:
@@ -932,7 +1106,11 @@ def wipe():
         remove(g["id"])
 
 if tool == "getent":
-    db, key = args[0], args[1]
+    db, key = args[0], (args[1] if len(args) > 1 else "")
+    if db == "passwd" and not key:  # every user, as `getent passwd` does
+        for n in list(st["users"]) + list(st["profile_users"]):
+            print("ruya-%s:x:1:1::/var/home/ruya-%s:/usr/sbin/nologin" % (n, n))
+        sys.exit(0)
     name = key[5:] if key.startswith("ruya-") else ""
     if db == "passwd" and name in st["users"]:
         uid = st["users"][name]
@@ -988,8 +1166,24 @@ elif method == "RemoveGuest":
         reply("s", "ok")
     else:
         reply("s", "unknown-profile")
+elif method == "CreateProfile":
+    # rest = admin_id, admin_pin, name, role, pin. A guest role is refused; the bugs make it
+    # answer ok (guest_ok) or make the Unix user while still answering not-allowed (guest_user).
+    role = rest[3]
+    if role == "guest" and bug not in ("guest_ok", "guest_user"):
+        reply("ssuu", "not-allowed", "", 0, 0)
+    else:
+        st["next_id"] += 1
+        pid = "p%d" % st["next_id"]
+        if role == "guest" and bug == "guest_user":
+            st["profile_users"][pid] = 1000 + st["next_id"]
+            reply("ssuu", "not-allowed", "", 0, 0)
+        else:
+            st["profile_users"][pid] = 1000 + st["next_id"]
+            st["profiles"].append([pid, rest[2], "#3a5bd9", role, False])
+            reply("ssuu", "ok", pid, 0, 0)
 elif method == "ListProfiles":
-    rows = [["p1", "Check Admin", "#3a5bd9", "admin", True]]
+    rows = list(st["profiles"])
     if bug == "listed":
         rows += [[g["id"], "Guest", "#d9483a", "guest", False] for g in st["guests"]]
     reply("a(ssssb)", rows)
@@ -1002,10 +1196,10 @@ for t in busctl getent; do
     printf '#!/bin/sh\nexec python3 "$PROF_PY" "$PROF_STATE" "$PROF_HOMES" %s "$@"\n' "$t" > "$tmp/prof-bin/$t"
     chmod +x "$tmp/prof-bin/$t"
 done
-runprof() { # FAKE_BUG comes from the caller's prefix
+runprof() { # [mode, default guests]; FAKE_BUG comes from the caller's prefix
     rm -rf "$tmp/prof"; mkdir -p "$tmp/prof/home"
     PROF_PY="$tmp/fake-profiles.py" PROF_STATE="$tmp/prof/state.json" PROF_HOMES="$tmp/prof/home" \
-        RUYA_HOME_ROOT="$tmp/prof/home" RUYA_ETC_ROOT="$tmp/prof/etc" PATH="$tmp/prof-bin:$PATH" bash "$here/vm-profiles-check.sh" guests 2>&1
+        RUYA_HOME_ROOT="$tmp/prof/home" RUYA_ETC_ROOT="$tmp/prof/etc" PATH="$tmp/prof-bin:$PATH" bash "$here/vm-profiles-check.sh" "${1:-guests}" 2>&1
 }
 out="$(runprof)"; rc=$?
 expect_contains "a good service passes" "$out" "ALL CHECKS PASSED"
@@ -1023,6 +1217,232 @@ for case in \
     out="$(FAKE_BUG="$bug" runprof)"; rc=$?
     expect_contains "guests, bug $bug: caught" "$out" "$needle"
     [ "$rc" = 1 ] && pass "guests, bug $bug: exit 1" || fail "guests, bug $bug: exit $rc"
+done
+# create (RUY-728): a profile with role guest must answer not-allowed and make no user
+echo "vm-profiles-check.sh create: the guest role is refused and makes no user"
+out="$(runprof create)"; rc=$?
+expect_contains "create, a good service: the guest is not-allowed" "$out" "PASS: CreateProfile role guest: not-allowed"
+expect_contains "create, a good service: no user made" "$out" "PASS: CreateProfile role guest made no user"
+expect_lacks "create, a good service: no FAIL" "$out" "FAIL"
+[ "$rc" = 0 ] && pass "create, a good service: exit 0" || fail "create, a good service: exit $rc"
+for case in \
+    "guest_ok|FAIL: CreateProfile role guest answered 'ok'" \
+    "guest_user|FAIL: CreateProfile role guest made the user(s)"; do
+    bug="${case%%|*}"; needle="${case#*|}"
+    out="$(FAKE_BUG="$bug" runprof create)"; rc=$?
+    expect_contains "create, bug $bug: caught" "$out" "$needle"
+    [ "$rc" = 1 ] && pass "create, bug $bug: exit 1" || fail "create, bug $bug: exit $rc"
+done
+# private (RUY-1130, ADR-049): fake systemctl (units from a table: unit|User|InaccessiblePaths|MainPID|
+# CapabilityBoundingSet|SystemCallFilter), nsenter (a pid sees the store when $PRIV_NS/<pid> exists, its
+# /sysroot copy when $PRIV_NS/<pid>.sysroot does), systemd-run (the /proc/<pid>/root probe: answers DENIED
+# with ruya-play's capabilities, READ for FAKE_BUG=dumpable, SELFCHECK-FAILED for selfcheck, and fails to
+# start without them or for runfails; the setpriv probe as ruya-profiles with ruya-store's capabilities the
+# same for setuid_read, setuid_selfcheck and setuid_runfails), stat (a path's "<mode> <owner>" from
+# <path>.mode).
+echo "vm-profiles-check.sh private: each assertion can fail"
+mkdir -p "$tmp/priv-bin"
+cat > "$tmp/priv-bin/systemctl" <<'SHIMEOF'
+#!/bin/sh
+case "$1" in
+list-unit-files) cut -d'|' -f1 "$PRIV_UNITS" | sed 's/$/ enabled enabled/' ;;
+show)
+    unit="$(echo "$2" | sed 's/@[^.]*\.service$/@.service/')"
+    grep "^$unit|" "$PRIV_UNITS" | awk -F'|' '{ print "User=" $2; print "DynamicUser=no"; print "InaccessiblePaths=" $3; print "MainPID=" $4; print "CapabilityBoundingSet=" $5; print "SystemCallFilter=" $6 }'
+    ;;
+esac
+exit 0
+SHIMEOF
+cat > "$tmp/priv-bin/nsenter" <<'SHIMEOF'
+#!/bin/sh
+case "$*" in
+*sysroot*) [ -e "$PRIV_NS/$3.sysroot" ] ;;
+*) [ -e "$PRIV_NS/$3" ] ;;
+esac
+SHIMEOF
+cat > "$tmp/priv-bin/systemd-run" <<'SHIMEOF'
+#!/bin/sh
+case "$*" in
+*"CapabilityBoundingSet=cap_chown cap_setgid cap_setuid "*"setpriv --reuid=ruya-profiles "*)
+    case "${FAKE_BUG:-}" in
+    setuid_runfails) echo "Failed to start transient service unit: Invalid argument" >&2; exit 1 ;;
+    setuid_selfcheck) echo SELFCHECK-FAILED ;;
+    setuid_read) echo READ ;;
+    *) echo DENIED ;;
+    esac ;;
+*"CapabilityBoundingSet=cap_chown cap_dac_override "*)
+    case "${FAKE_BUG:-}" in
+    runfails) echo "Failed to start transient service unit: Invalid argument" >&2; exit 1 ;;
+    selfcheck) echo SELFCHECK-FAILED ;;
+    dumpable) echo READ ;;
+    *) echo DENIED ;;
+    esac ;;
+*) echo "fake systemd-run: not ruya-play's capabilities: $*" >&2; exit 1 ;;
+esac
+SHIMEOF
+cat > "$tmp/priv-bin/stat" <<'SHIMEOF'
+#!/bin/sh
+for last in "$@"; do :; done
+if [ -e "$last.mode" ] && [ -e "$last" ]; then cat "$last.mode"; else exec /usr/bin/stat "$@"; fi
+SHIMEOF
+chmod +x "$tmp/priv-bin"/*
+runpriv() { # <mode>; FAKE_BUG picks the broken fixture
+    local p="$tmp/priv" bug="${FAKE_BUG:-}"
+    rm -rf "$p" "$tmp/prof"; mkdir -p "$p/state/profiles" "$p/ns" "$tmp/prof/home"
+    echo 'next_id = 1' > "$p/state/profiles/profiles.toml"
+    echo "700 ruya-profiles:ruya-profiles" > "$p/state/profiles.mode"
+    echo "600 ruya-profiles:ruya-profiles" > "$p/state/profiles/profiles.toml.mode"
+    [ "$bug" = no_alias_copy ] || mkdir -p "$p/sysroot/ostree/deploy/default/var/lib/ruyaos/profiles"
+    [ "$bug" = proc_blind ] || { mkdir -p "$p/proc/100/root/var/lib/ruyaos/profiles"; touch "$p/proc/100/root/var/lib/ruyaos/profiles/profiles.toml"; }
+    [ "$bug" = dirmode ] && echo "755 ruya-profiles:ruya-profiles" > "$p/state/profiles.mode"
+    [ "$bug" = rootowned ] && echo "600 root:root" > "$p/state/profiles/profiles.toml.mode"
+    [ "$bug" = owner_blind ] || touch "$p/ns/100"
+    [ "$bug" = sees ] && touch "$p/ns/200"
+    [ "$bug" = alias_sees ] && touch "$p/ns/200.sysroot"
+    local session_hides="/run/x /var/lib/ruyaos/profiles /sysroot" thing_hides="/var/lib/ruyaos/profiles /sysroot" exceptions='[{"unit": "ruya-update.service", "reason": "fixture"}]'
+    [ "$bug" = unhidden ] && session_hides="/run/x /sysroot"
+    [ "$bug" = alias_unhidden ] && session_hides="/run/x /var/lib/ruyaos/profiles"
+    [ "$bug" = template ] && thing_hides="/sysroot"
+    [ "$bug" = noexception ] && exceptions='[]'
+    local play_filter="accept openat read write"
+    [ "$bug" = obh ] && play_filter="accept open_by_handle_at openat read"
+    [ "$bug" = denylist ] && play_filter="~@privileged"
+    printf '{"private_state": [{"path": "/var/lib/ruyaos/profiles", "aliases": ["/sysroot"], "owner": "ruya-profiles.service", "exceptions": %s}]}\n' "$exceptions" > "$p/baseline.json"
+    printf '%s\n' "ruya-profiles.service|||100|cap_chown cap_dac_override cap_dac_read_search|" \
+        "ruya-session.service||$session_hides|200||" \
+        "ruya-play.service||/var/lib/ruyaos/profiles /sysroot|400|cap_chown cap_dac_override cap_dac_read_search|$play_filter" \
+        "ruya-store.service||/var/lib/ruyaos/profiles /sysroot|0|cap_chown cap_setgid cap_setuid|" \
+        "ruya-thing@.service||$thing_hides|0||" "ruya-update.service||/run/x|0|cap_sys_admin|" \
+        "ruya-library.service|ruya-library||300||" > "$p/units"
+    PRIV_UNITS="$p/units" PRIV_NS="$p/ns" RUYA_STATE_ROOT="$p/state" RUYA_PROC_ROOT="$p/proc" RUYA_SYSROOT="$p/sysroot" \
+        PROFILES_BASELINE="$p/baseline.json" \
+        PROF_PY="$tmp/fake-profiles.py" PROF_STATE="$tmp/prof/state.json" PROF_HOMES="$tmp/prof/home" \
+        PATH="$tmp/priv-bin:$tmp/prof-bin:$PATH" bash "$here/vm-profiles-check.sh" "$1" 2>&1
+}
+out="$(runpriv private)"; rc=$?
+expect_contains "private, a good image passes" "$out" "ALL CHECKS PASSED"
+expect_contains "private: the template unit is checked" "$out" "PASS: ruya-thing@.service hides /var/lib/ruyaos/profiles"
+expect_contains "private: the alias is checked" "$out" "PASS: ruya-session.service hides /sysroot"
+expect_contains "private: a running unit is looked into" "$out" "PASS: ruya-session.service (pid 200) cannot see"
+expect_contains "private: and through /sysroot" "$out" "PASS: ruya-session.service (pid 200) cannot see it under /sysroot"
+expect_contains "private: the /proc/<pid>/root probe" "$out" "PASS: a root process with ruya-play's capabilities: DENIED"
+expect_contains "private: the CAP_SETUID probe as ruya-profiles (ADR-049)" "$out" "PASS: a process with ruya-store's capabilities that took the ruya-profiles uid: DENIED"
+expect_contains "private: the filter of a cap_dac_read_search unit" "$out" "PASS: ruya-play.service holds cap_dac_read_search; its SystemCallFilter has no open_by_handle_at"
+expect_contains "private: a unit of its own user is skipped" "$out" "skip: ruya-library.service runs as ruya-library"
+expect_contains "private: a listed exception is skipped" "$out" "skip: ruya-update.service is a private_state exception"
+expect_lacks "private, a good image: no FAIL" "$out" "FAIL"
+[ "$rc" = 0 ] && pass "private, a good image: exit 0" || fail "private, a good image: exit $rc"
+for case in \
+    "unhidden|FAIL: ruya-session.service runs as root and does not hide /var/lib/ruyaos/profiles" \
+    "alias_unhidden|FAIL: ruya-session.service runs as root and does not hide /sysroot" \
+    "template|FAIL: ruya-thing@.service runs as root and does not hide /var/lib/ruyaos/profiles" \
+    "noexception|FAIL: ruya-update.service runs as root and does not hide" \
+    "sees|FAIL: ruya-session.service (pid 200) sees" \
+    "alias_sees|FAIL: ruya-session.service (pid 200) sees the store's directory under /sysroot" \
+    "dumpable|FAIL: a root process with ruya-play's capabilities (cap_chown cap_dac_override cap_dac_read_search): READ" \
+    "runfails|FAIL: the /proc/100/root probe with ruya-play's capabilities did not answer DENIED or READ (exit 1)" \
+    "selfcheck|did not answer DENIED or READ (exit 0): 'SELFCHECK-FAILED'" \
+    "obh|FAIL: ruya-play.service holds cap_dac_read_search and its SystemCallFilter allows open_by_handle_at" \
+    "denylist|FAIL: ruya-play.service holds cap_dac_read_search and its SystemCallFilter is no allow list" \
+    "no_alias_copy|the alias probe below would prove nothing" \
+    "proc_blind|the ruya-play probe would prove nothing" \
+    "dirmode|profiles is '755 ruya-profiles:ruya-profiles', want 700 ruya-profiles:ruya-profiles" \
+    "rootowned|profiles.toml is '600 root:root', want 600 ruya-profiles:ruya-profiles" \
+    "setuid_read|FAIL: a process with ruya-store's capabilities (cap_chown cap_setgid cap_setuid) as ruya-profiles READ the store" \
+    "setuid_runfails|FAIL: the /proc/100/root probe as ruya-profiles with ruya-store's capabilities did not answer DENIED or READ (exit 1)" \
+    "setuid_selfcheck|as ruya-profiles with ruya-store's capabilities did not answer DENIED or READ (exit 0): 'SELFCHECK-FAILED'" \
+    "owner_blind|FAIL: ruya-profiles (pid 100) does not see"; do
+    bug="${case%%|*}"; needle="${case#*|}"
+    out="$(FAKE_BUG="$bug" runpriv private)"; rc=$?
+    expect_contains "private, bug $bug: caught" "$out" "$needle"
+    [ "$rc" = 1 ] && pass "private, bug $bug: exit 1" || fail "private, bug $bug: exit $rc"
+done
+# helper (ADR-049, RUY-1264): fake getent (ruya-profiles and ruya-shell), systemctl (MainPID 100 or 0), stat (the
+# .mode files), journalctl (the helper's create line) and setpriv (the helper's reply per user and request line, as
+# the real helper answers; FAKE_BUG makes one answer wrong); /proc/100/status is a file of the fixture.
+echo "vm-profiles-check.sh helper: each assertion can fail"
+hb="$tmp/helper-bin"; mkdir -p "$hb"
+cat > "$hb/getent" <<'SHIMEOF'
+#!/bin/sh
+case "$2|${FAKE_BUG:-}" in
+"ruya-profiles|no_user" | "ruya-shell|shell_gone") exit 2 ;;
+"ruya-profiles|"*) echo "ruya-profiles:x:977:977:RuyaOS profiles service:/:/usr/sbin/nologin" ;;
+"ruya-shell|"*) echo "ruya-shell:x:989:989:RuyaOS shell:/var/lib/ruya-shell:/usr/sbin/nologin" ;;
+*) exit 2 ;;
+esac
+SHIMEOF
+cat > "$hb/systemctl" <<'SHIMEOF'
+#!/bin/sh
+if [ "${FAKE_BUG:-}" = not_running ]; then echo MainPID=0; else echo MainPID=100; fi
+SHIMEOF
+cat > "$hb/journalctl" <<'SHIMEOF'
+#!/bin/sh
+echo "ruya-accounts: refused the peer uid 0: not-allowed"
+[ "${FAKE_BUG:-}" = no_journal ] || echo "ruya-accounts: create p1 regular: ok"
+SHIMEOF
+cat > "$hb/setpriv" <<'SHIMEOF'
+#!/bin/sh
+for a in "$@"; do case "$a" in --reuid=*) user="${a#--reuid=}" ;; esac; line="$a"; done
+bug="${FAKE_BUG:-}"
+case "$user" in
+root) if [ "$bug" = root_ok ]; then echo ok; else echo "error not-allowed"; fi ;;
+nobody) if [ "$bug" = nobody_connects ]; then echo "error not-allowed"; else echo CONNECT-DENIED; fi ;;
+ruya-profiles)
+    case "$line|$bug" in
+    "delete ../../etc|path_ok" | "delete p1 --force|extra_ok" | "delete shell|shell_ok") echo ok ;;
+    "delete p99999|peer_refused") echo "error not-allowed" ;;
+    "delete ../../etc|"* | "delete p1 --force|"*) echo "error bad-request" ;;
+    "delete shell|"*) echo "error not-a-profile-user" ;;
+    "delete p99999|"*) echo ok ;;
+    *) echo "fake setpriv: unexpected line '$line'" >&2; exit 1 ;;
+    esac ;;
+*) echo "fake setpriv: unexpected user '$user'" >&2; exit 1 ;;
+esac
+SHIMEOF
+cp "$tmp/priv-bin/stat" "$hb/stat"
+chmod +x "$hb"/*
+runhelper() { # FAKE_BUG picks the broken fixture
+    local h="$tmp/helper" bug="${FAKE_BUG:-}" uids="977 977 977 977" bnd=0000000000000000
+    rm -rf "$h"; mkdir -p "$h/proc/100"
+    [ "$bug" = root_uid ] && uids="0 0 0 0"
+    [ "$bug" = caps ] && bnd=000001ffffffffff
+    {
+        echo "Name: ruya-profiles"
+        echo "Uid: $uids"
+        for set in CapInh CapPrm CapEff; do echo "$set: 0000000000000000"; done
+        echo "CapBnd: $bnd"
+        echo "CapAmb: 0000000000000000"
+    } > "$h/proc/100/status"
+    touch "$h/ruya-accounts.sock"
+    if [ "$bug" = sockmode ]; then echo "666 root:root" > "$h/ruya-accounts.sock.mode"; else echo "660 root:ruya-profiles" > "$h/ruya-accounts.sock.mode"; fi
+    ACCOUNTS_SOCKET="$h/ruya-accounts.sock" RUYA_PROC_ROOT="$h/proc" PATH="$hb:$PATH" bash "$here/vm-profiles-check.sh" helper 2>&1
+}
+out="$(runhelper)"; rc=$?
+expect_contains "helper, a good image passes" "$out" "ALL CHECKS PASSED"
+expect_contains "helper: the uids are read" "$out" "PASS: ruya-profiles (pid 100) runs as uid 977"
+expect_contains "helper: the bounding set is read" "$out" "PASS: ruya-profiles CapBnd is 0"
+expect_contains "helper: root is refused" "$out" "PASS: 'delete p99999' as root: error not-allowed"
+expect_contains "helper: the ruya-profiles uid gets through" "$out" "PASS: 'delete p99999' as ruya-profiles: ok"
+expect_lacks "helper, a good image: no FAIL" "$out" "FAIL"
+[ "$rc" = 0 ] && pass "helper, a good image: exit 0" || fail "helper, a good image: exit $rc"
+for case in \
+    "no_user|FAIL: no user ruya-profiles" \
+    "root_uid|runs as the uids '0 0 0 0', want 977" \
+    "caps|FAIL: ruya-profiles CapBnd is '000001ffffffffff'" \
+    "not_running|FAIL: ruya-profiles is not running (MainPID '0')" \
+    "sockmode|ruya-accounts.sock is '666 root:root', want 660 root:ruya-profiles" \
+    "root_ok|FAIL: 'delete p99999' as root answered 'ok'" \
+    "nobody_connects|FAIL: 'delete p99999' as nobody answered 'error not-allowed'" \
+    "path_ok|FAIL: 'delete ../../etc' as ruya-profiles answered 'ok'" \
+    "extra_ok|FAIL: 'delete p1 --force' as ruya-profiles answered 'ok'" \
+    "shell_ok|FAIL: 'delete shell' as ruya-profiles answered 'ok'" \
+    "shell_gone|FAIL: ruya-shell is gone" \
+    "peer_refused|FAIL: 'delete p99999' as ruya-profiles answered 'error not-allowed'" \
+    "no_journal|FAIL: no 'ruya-accounts: create p<n> regular: ok' line"; do
+    bug="${case%%|*}"; needle="${case#*|}"
+    out="$(FAKE_BUG="$bug" runhelper)"; rc=$?
+    expect_contains "helper, bug $bug: caught" "$out" "$needle"
+    [ "$rc" = 1 ] && pass "helper, bug $bug: exit 1" || fail "helper, bug $bug: exit $rc"
 done
 # --- vm-input-check.sh uinput (RUY-1063): the probe and its module, the two profiles, a probe FAIL fails ----------
 echo "vm-input-check.sh uinput: the probe gets both profiles and vm_uinput_trust.py next to it"
@@ -1548,221 +1968,231 @@ out="$(RUYA_WD_START_S=1 FAKE_NO_START2=1 runwd)"
 expect_contains "watchdog: no start line from the new shell: FAIL" "$out" "FAIL: the new shell (pid 2002) did not log"
 
 # --- vm-notifications-check.sh (RUY-730): each assertion can fail -------------------------------
-# A fake Notifications1 and Profiles1 behind busctl, systemctl, systemd-analyze, journalctl, runuser and id,
-# over one JSON state file; the signals and calls a real busctl monitor would see go to a bus log that the
-# fake monitor follows with tail. FAKE_BUG breaks one rule.
+# A fake Notifications1 and Profiles1 behind busctl, systemctl, systemd-analyze, journalctl, runuser, id,
+# stdbuf and sleep, over a few state files; the signals and calls a real busctl monitor would see go to a
+# bus log that the fake monitor follows. FAKE_BUG breaks one rule.
+# The fakes are bash functions exported into the check's bash (export -f), not PATH shims: a shim is a
+# process per call (two with python behind it, ~90 ms on a Windows host) and the check makes hundreds.
 echo "vm-notifications-check.sh: each assertion can fail"
-nt="$tmp/notif"; mkdir -p "$nt/bin"
-cat > "$nt/fake.py" <<'PYEOF'
-import json, os, sys
-state_path, buslog, tool = sys.argv[1], sys.argv[2], sys.argv[3]
-args = sys.argv[4:]
-bugs = set(os.environ.get("FAKE_BUG", "").split(","))
-caller = os.environ.get("FAKE_CALLER", "root")
-try:
-    with open(state_path) as f:
-        st = json.load(f)
-except FileNotFoundError:
-    st = {"next": 1, "items": {}, "toast": 4, "sources": {}, "active": "", "journal": []}
-
-def save():
-    with open(state_path, "w") as f:
-        json.dump(st, f)
-
-def out(sig, *data):
-    print(json.dumps({"type": sig, "data": list(data)}))
-
-def bus(member, data, sender=":1.9"):
-    with open(buslog, "a", newline="\n") as f:
-        f.write(json.dumps({"type": "signal", "sender": sender, "member": member, "payload": {"data": data}}) + "\n")
-
-def restart():
-    if "no_persist" in bugs:
-        st["items"] = {}
-    if "id_reuse" in bugs:
-        st["next"] = 1
-    if "setting_lost" in bugs:
-        st["toast"] = 4
-    if "shell_silent" not in bugs:
-        st["journal"].append("ruya-shell: Notifications1 is not on the bus; notifications are not kept")
-    if "no_reread" not in bugs:
-        bus("GetAll", ["org.ruyaos.Notifications1"], sender=":1.7")
-
-if tool == "systemctl":
-    if args[0] == "is-active":
-        print("inactive" if "inactive" in bugs else "active")
-    elif args[0] == "restart":
-        restart()
-    save()
-    sys.exit(0)
-if tool == "systemd-analyze":
-    print("-> Overall exposure level for ruya-notifications.service: %s OK" % ("5.0" if "exposure" in bugs else "1.1"))
-    sys.exit(0)
-if tool == "journalctl":
-    print("\n".join(st["journal"]))
-    sys.exit(0)
-
-# busctl
-a = [x for x in args if not x.startswith("--")]
-verb = a[0]
-if verb == "status":
-    sys.exit(0)
-if verb == "list":
-    print(":1.7 1200 ruya-shell ruya-shell :1.7 ruya-compositor@tty1.service - -")
-    print(":1.9 1300 ruya-notifica root :1.9 ruya-notifications.service - -")
-    sys.exit(0)
-svc, rest = a[1], a[4:]
-if verb == "get-property":  # busctl --json: "data" is the value itself
-    name = rest[0]
-    value = {"ActiveProfile": ("s", st["active"]), "ToastSeconds": ("u", st["toast"]),
-             "SourcesEnabled": ("a{sb}", st["sources"])}[name]
-    print(json.dumps({"type": value[0], "data": value[1]}))
-    sys.exit(0)
-if verb == "set-property":
-    name, vals = rest[0], rest[2:]
-    if name == "ToastSeconds":
-        st["toast"] = int(vals[0])
-    elif name == "SourcesEnabled":
-        n = int(vals[0])
-        st["sources"] = {vals[1 + 2 * i]: vals[2 + 2 * i] == "true" for i in range(n)}
-    save()
-    sys.exit(0)
-method, vals = rest[0], rest[2:]
-if svc == "org.ruyaos.Profiles1":
-    if method == "ListProfiles":
-        out("a(ssssb)", [["p1", "Check Admin", "#3a5bd9", "admin", True]])
-    elif method == "SwitchTo":
-        st["active"] = vals[0]
-        out("suu", "ok", 0, 0)
-    elif method == "Lock":
-        st["active"] = ""
-    save()
-    sys.exit(0)
-items = st["items"]
-if method == "Post":
-    # Like busctl: the signature must be the contract's (8 strings, a(ss), s, b).
-    if rest[1] != "ssssssssa(ss)sb" or len(vals) != 11:
-        print("Failed to parse '' number of array entries: Invalid argument", file=sys.stderr)
-        sys.exit(1)
-    profile, key, source, title = vals[0], vals[1], vals[2], vals[5]
-    if caller == "nobody" and "nobody_allowed" not in bugs:
-        print("Call failed: Access denied", file=sys.stderr)
-        sys.exit(1)
-    if caller == "ruya-shell" and "shell_forbidden" in bugs:
-        out("su", "forbidden", 0)
-        sys.exit(0)
-    if st["sources"].get(source) is False and "source_kept" not in bugs:
-        out("su", "ok", 0)
-        sys.exit(0)
-    lst = items.setdefault(profile, [])
-    if key and "no_replace" not in bugs:
-        for it in [i for i in lst if i["key"] == key]:
-            lst.remove(it)
-            bus("Removed", [profile, [it["id"]], "replaced"])
-    iid = st["next"]
-    st["next"] += 1
-    lst.append({"id": iid, "key": key, "source": source, "title": title, "unread": True})
-    if "no_added" not in bugs:
-        bus("Added", [profile, [iid, source, "", "info", title, "", "", [], "normal", False, True, 0]])
-    out("su", "ok", iid)
-elif method == "List":
-    out("a(ussssssa(ss)sbbx)", [[i["id"], i["source"], "", "info", i["title"], "", "", [], "normal", False, i["unread"], 0] for i in items.get(vals[0], [])])
-elif method == "MarkRead":
-    if "unread_stays" not in bugs:
-        for i in items.get(vals[0], []):
-            i["unread"] = False
-    bus("Changed", [vals[0]])
-    out("s", "ok")
-elif method == "Withdraw":
-    for p, lst in items.items():
-        for it in [i for i in lst if i["key"] == vals[0]]:
-            if "no_withdraw" not in bugs:
-                lst.remove(it)
-                bus("Removed", [p, [it["id"]], "withdrawn"])
-    out("s", "ok")
-elif method == "Dismiss":
-    for lst in items.values():
-        for it in [i for i in lst if i["id"] == int(vals[0])]:
-            lst.remove(it)
-    out("s", "ok")
-save()
-PYEOF
-cat > "$nt/bin/busctl" <<'SHIMEOF'
-#!/bin/sh
-# monitor: prints what is added to the bus log from now on, until it is killed or its parent is gone
-# (a loop of the shell, not tail -f: a leftover native tail would hold the test's output pipe open).
-case " $* " in *" monitor "*)
-    n="$(wc -l < "$NOTIF_BUSLOG")"; i=0
-    while kill -0 "$PPID" 2>/dev/null && [ "$i" -lt 600 ]; do
-        m="$(wc -l < "$NOTIF_BUSLOG")"
-        if [ "$m" -gt "$n" ]; then tail -n "+$((n + 1))" "$NOTIF_BUSLOG" | head -n "$((m - n))"; n="$m"; fi
-        i=$((i + 1)); sleep 0.1
+nt="$tmp/notif"; mkdir -p "$nt"
+cat > "$nt/fake.sh" <<'FAKEEOF'
+# State, under $NOTIF_ST (a missing file is a fresh service): next (the next id), toast, active (the signed-in
+# profile), journal, sources ("name true|false" lines) and items.<profile> ("id|key|source|title|unread" lines).
+fk_bug() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+fk_rd() { # <file> <default>: REPLY is the file's first line
+    REPLY="$2"; [ -f "$NOTIF_ST/$1" ] && IFS= read -r REPLY < "$NOTIF_ST/$1"; return 0
+}
+fk_wr() { printf '%s\n' "$2" > "$NOTIF_ST/$1"; }
+fk_out() { printf '{"type":"%s","data":%s}\n' "$1" "$2"; }
+fk_bus() { # <member> <data as JSON> [sender]: a signal on the bus log
+    printf '{"type":"signal","sender":"%s","member":"%s","payload":{"data":%s}}\n' "${3:-:1.9}" "$1" "$2" >> "$NOTIF_BUSLOG"
+}
+# fk_drop <id|key> <value> <reason> [profile]: takes the matching items out of the profile (of all when none is
+# named); a reason also puts Removed on the bus.
+fk_drop() {
+    local f name id key rest keep m
+    for f in "$NOTIF_ST"/items.*; do
+        [ -f "$f" ] || continue
+        name="${f##*/items.}"
+        [ -z "${4:-}" ] || [ "$name" = "$4" ] || continue
+        keep=""
+        while IFS='|' read -r id key rest; do
+            [ -n "$id" ] || continue
+            if [ "$1" = id ]; then m="$id"; else m="$key"; fi
+            if [ "$m" = "$2" ]; then
+                [ -z "$3" ] || fk_bus Removed "[\"$name\",[$id],\"$3\"]"
+            else
+                keep="$keep$id|$key|$rest"$'\n'
+            fi
+        done < "$f"
+        printf '%s' "$keep" > "$f"
     done
-    exit 0 ;;
-esac
-exec python3 "$NOTIF_PY" "$NOTIF_STATE" "$NOTIF_BUSLOG" busctl "$@"
-SHIMEOF
-for t in systemctl systemd-analyze journalctl; do
-    printf '#!/bin/sh\nexec python3 "$NOTIF_PY" "$NOTIF_STATE" "$NOTIF_BUSLOG" %s "$@"\n' "$t" > "$nt/bin/$t"
-done
-cat > "$nt/bin/runuser" <<'SHIMEOF'
-#!/bin/sh
-# runuser -u <user> -- <command...>
-user="$2"; shift 3
-FAKE_CALLER="$user" exec "$@"
-SHIMEOF
-cat > "$nt/bin/id" <<'SHIMEOF'
-#!/bin/sh
-echo 990
-SHIMEOF
-cat > "$nt/bin/stdbuf" <<'SHIMEOF'
-#!/bin/sh
-shift
-exec "$@"
-SHIMEOF
-chmod +x "$nt/bin/"*
+}
+fk_off() { # <source>: is it switched off?
+    local k v
+    [ -f "$NOTIF_ST/sources" ] || return 1
+    while read -r k v; do [ "$k" = "$1" ] && [ "$v" = false ] && return 0; done < "$NOTIF_ST/sources"
+    return 1
+}
+fk_restart() {
+    fk_bug no_persist && rm -f "$NOTIF_ST"/items.*
+    fk_bug id_reuse && fk_wr next 1
+    fk_bug setting_lost && fk_wr toast 4
+    fk_bug shell_silent || echo "ruya-shell: Notifications1 is not on the bus; notifications are not kept" >> "$NOTIF_ST/journal"
+    fk_bug no_reread || fk_bus GetAll '["org.ruyaos.Notifications1"]' :1.7
+    return 0
+}
+systemctl() {
+    case "$1" in
+        is-active) if fk_bug inactive; then echo inactive; else echo active; fi ;;
+        restart) fk_restart ;;
+    esac
+    return 0
+}
+systemd-analyze() {
+    local level=1.1
+    fk_bug exposure && level=5.0
+    echo "-> Overall exposure level for ruya-notifications.service: $level OK"
+}
+journalctl() { [ -f "$NOTIF_ST/journal" ] && while IFS= read -r line; do echo "$line"; done < "$NOTIF_ST/journal"; return 0; }
+runuser() { local user="$2"; shift 3; FAKE_CALLER="$user" "$@"; } # runuser -u <user> -- <command...>
+id() { echo 990; }
+stdbuf() { shift; "$@"; }
+sleep() { return 0; }
+# monitor: prints what is added to the bus log from now on, until it is killed or the check is gone.
+fk_monitor() {
+    local line i=0
+    exec 8< "$NOTIF_BUSLOG"
+    while IFS= read -r line <&8; do :; done
+    while kill -0 $$ 2>/dev/null && [ "$i" -lt 600 ]; do
+        while IFS= read -r line <&8; do printf '%s\n' "$line"; done
+        i=$((i + 1)); "$NOTIF_SLEEP" 0.1 > /dev/null 2>&1
+    done
+}
+# the call of a Notifications1 method: post, list and the rest; $1 is the method, the others its values
+fk_notif() {
+    local profile key source title f id k s t u keep j sep
+    case "$1" in
+    Post)
+        shift; profile="$1"; key="$2"; source="$3"; title="$6"
+        if [ "${FAKE_CALLER:-root}" = nobody ] && ! fk_bug nobody_allowed; then echo "Call failed: Access denied" >&2; return 1; fi
+        if [ "${FAKE_CALLER:-root}" = ruya-shell ] && fk_bug shell_forbidden; then fk_out su '["forbidden",0]'; return 0; fi
+        if fk_off "$source" && ! fk_bug source_kept; then fk_out su '["ok",0]'; return 0; fi
+        [ -n "$key" ] && ! fk_bug no_replace && fk_drop key "$key" replaced "$profile"
+        fk_rd next 1; id="$REPLY"; fk_wr next $((id + 1))
+        echo "$id|$key|$source|$title|true" >> "$NOTIF_ST/items.$profile"
+        fk_bug no_added || fk_bus Added "[\"$profile\",[$id,\"$source\",\"\",\"info\",\"$title\",\"\",\"\",[],\"normal\",false,true,0]]"
+        fk_out su "[\"ok\",$id]" ;;
+    List)
+        f="$NOTIF_ST/items.$2"; j=""; sep=""
+        if [ -f "$f" ]; then
+            while IFS='|' read -r id k s t u; do
+                [ -n "$id" ] || continue
+                j="$j$sep[$id,\"$s\",\"\",\"info\",\"$t\",\"\",\"\",[],\"normal\",false,$u,0]"; sep=,
+            done < "$f"
+        fi
+        fk_out 'a(ussssssa(ss)sbbx)' "[[$j]]" ;;
+    MarkRead)
+        f="$NOTIF_ST/items.$2"
+        if ! fk_bug unread_stays && [ -f "$f" ]; then
+            keep=""
+            while IFS='|' read -r id k s t u; do [ -n "$id" ] && keep="$keep$id|$k|$s|$t|false"$'\n'; done < "$f"
+            printf '%s' "$keep" > "$f"
+        fi
+        fk_bus Changed "[\"$2\"]"
+        fk_out s '["ok"]' ;;
+    Withdraw)
+        fk_bug no_withdraw || fk_drop key "$2" withdrawn
+        fk_out s '["ok"]' ;;
+    Dismiss)
+        fk_drop id "$2" ""
+        fk_out s '["ok"]' ;;
+    esac
+}
+# busctl: the verbs and shapes the check uses, as the real busctl takes and prints them (--json=short)
+busctl() {
+    local a=() x k v i n
+    case " $* " in *" monitor "*) fk_monitor; return 0 ;; esac
+    for x in "$@"; do case "$x" in --*) ;; *) a+=("$x") ;; esac; done
+    case "${a[0]}" in
+    status) return 0 ;;
+    list)
+        echo ":1.7 1200 ruya-shell ruya-shell :1.7 ruya-compositor@tty1.service - -"
+        echo ":1.9 1300 ruya-notifica root :1.9 ruya-notifications.service - -"
+        return 0 ;;
+    get-property)  # "data" is the value itself
+        case "${a[4]}" in
+            ActiveProfile) fk_rd active ""; fk_out s "\"$REPLY\"" ;;
+            ToastSeconds) fk_rd toast 4; fk_out u "$REPLY" ;;
+            SourcesEnabled)
+                v=""; i=""
+                if [ -f "$NOTIF_ST/sources" ]; then
+                    while read -r k x; do v="$v$i\"$k\":$x"; i=,; done < "$NOTIF_ST/sources"
+                fi
+                fk_out 'a{sb}' "{$v}" ;;
+        esac
+        return 0 ;;
+    set-property)  # name, signature, then the values
+        case "${a[4]}" in
+            ToastSeconds) fk_wr toast "${a[6]}" ;;
+            SourcesEnabled)
+                n="${a[6]}"; v=""
+                for ((i = 0; i < n; i++)); do v="$v${a[7 + 2 * i]} ${a[8 + 2 * i]}"$'\n'; done
+                printf '%s' "$v" > "$NOTIF_ST/sources" ;;
+        esac
+        return 0 ;;
+    esac
+    # call <service> <path> <interface> <method> <signature> <values...>
+    if [ "${a[1]}" = org.ruyaos.Profiles1 ]; then
+        case "${a[4]}" in
+            ListProfiles) fk_out 'a(ssssb)' '[[["p1","Check Admin","#3a5bd9","admin",true]]]' ;;
+            SwitchTo) fk_wr active "${a[6]}"; fk_out suu '["ok",0,0]' ;;
+            Lock) fk_wr active "" ;;
+        esac
+        return 0
+    fi
+    if [ "${a[4]}" = Post ]; then
+        # Like busctl: the signature must be the contract's (8 strings, a(ss), s, b).
+        if [ "${a[5]:-}" != 'ssssssssa(ss)sb' ] || [ "${#a[@]}" -ne 17 ]; then
+            echo "Failed to parse '' number of array entries: Invalid argument" >&2
+            return 1
+        fi
+    fi
+    fk_notif "${a[4]}" "${a[@]:6}"
+}
+FAKEEOF
+# The fake monitor's pause is the real sleep; the section's `sleep` is the no-op of $shims.
+real_sleep="$(PATH="${PATH//"$shims:"/}" command -v sleep)"
 # FAKE_BUG comes from the caller's prefix. $1 = the wait_seen bound in 0.2 s tries: the good run
 # gets the real check's 5 s (it returns as soon as the line shows, so a busy host costs nothing);
-# the bug runs are expected to FAIL and wait the whole bound, so they keep a short one.
+# the bug run is expected to FAIL and waits the whole bound, so it keeps a short one.
 runnotif() {
-    rm -f "$nt/state.json"; : > "$nt/bus.log"
-    NOTIF_PY="$nt/fake.py" NOTIF_STATE="$nt/state.json" NOTIF_BUSLOG="$nt/bus.log" \
-        NOTIF_BASELINE="$here/../image/security-baseline.json" NOTIF_WAIT="${1:-3}" PATH="$nt/bin:$shims:$PATH" \
-        bash "$here/vm-notifications-check.sh" check 2>&1
+    rm -rf "$nt/st"; mkdir -p "$nt/st"; : > "$nt/bus.log"
+    NOTIF_ST="$nt/st" NOTIF_BUSLOG="$nt/bus.log" NOTIF_SLEEP="$real_sleep" \
+        NOTIF_BASELINE="$here/../image/security-baseline.json" NOTIF_WAIT="${1:-3}" \
+        bash -c '. "$1"; export -f $(compgen -A function); exec bash "$2" check' \
+        _ "$nt/fake.sh" "$here/vm-notifications-check.sh" 2>&1
+}
+# What the fake service holds after a run, one line: the signed-in profile, ToastSeconds, the source switches.
+notif_state() {
+    local active="" toast=4 sources="" k v
+    [ -f "$nt/st/active" ] && read -r active < "$nt/st/active"
+    [ -f "$nt/st/toast" ] && read -r toast < "$nt/st/toast"
+    [ -f "$nt/st/sources" ] && while read -r k v; do sources="$sources$k=$v;"; done < "$nt/st/sources"
+    echo "active=[$active] toast=[$toast] sources=[$sources]"
 }
 out="$(runnotif 25)"; rc=$?
 expect_contains "notifications: a good service passes" "$out" "ALL CHECKS PASSED"
 expect_lacks "notifications: a good service: no FAIL" "$out" "FAIL"
 expect_contains "notifications: it signs a profile in when nobody is" "$out" "PASS: signed p1 in for the check"
 [ "$rc" = 0 ] && pass "notifications: a good service: exit 0" || fail "notifications: a good service: exit $rc"
-expect_lacks "notifications: the exit trap locks again" "$(cat "$nt/state.json")" '"active": "p1"'
-expect_contains "notifications: the exit trap puts ToastSeconds back" "$(cat "$nt/state.json")" '"toast": 4'
-expect_contains "notifications: the exit trap puts the sources back" "$(cat "$nt/state.json")" '"sources": {}'
-# Bugs that do not get in each other's way share a run (each run costs seconds of fake busctl calls).
-for group in \
-    "inactive,no_added,unread_stays,shell_silent,no_replace,source_kept,setting_lost" \
-    "exposure,no_persist,no_reread,shell_forbidden,no_withdraw,nobody_allowed" \
-    "id_reuse"; do
-    out="$(FAKE_BUG="$group" runnotif)"; rc=$?
-    [ "$rc" = 1 ] && pass "notifications, bugs $group: exit 1" || fail "notifications, bugs $group: exit $rc"
-    for case in \
-        "inactive|FAIL: ruya-notifications.service is not active" \
-        "exposure|FAIL: exposure 5.0 is above the baseline" \
-        "no_added|FAIL: no Added for item" \
-        "unread_stays|FAIL: MarkRead left item" \
-        "no_persist|FAIL: item 1 is gone after the restart" \
-        "id_reuse|is not above 1" \
-        "shell_silent|FAIL: no 'Notifications1 is not on the bus; notifications are not kept'" \
-        "no_reread|FAIL: no GetAll from the shell" \
-        "shell_forbidden|FAIL: a Post from ruya-shell" \
-        "no_replace|FAIL: the keyed Post did not replace" \
-        "no_withdraw|FAIL: Withdraw" \
-        "source_kept|FAIL: a switched-off source" \
-        "nobody_allowed|FAIL: a Post as nobody was not refused" \
-        "setting_lost|FAIL: ToastSeconds is '4' after the restart"; do
-        bug="${case%%|*}"; needle="${case#*|}"
-        case ",$group," in *",$bug,"*) expect_contains "notifications, bug $bug: caught" "$out" "$needle" ;; esac
-    done
+expect_lacks "notifications: the exit trap locks again" "$(notif_state)" 'active=[p1]'
+expect_contains "notifications: the exit trap puts ToastSeconds back" "$(notif_state)" 'toast=[4]'
+expect_contains "notifications: the exit trap puts the sources back" "$(notif_state)" 'sources=[]'
+# Every bug at once: none gets in another's way (each case's FAIL line is its own), and a run costs seconds.
+# The bugs to switch on are the cases' own names.
+bugcases=(
+    "inactive|FAIL: ruya-notifications.service is not active"
+    "exposure|FAIL: exposure 5.0 is above the baseline"
+    "no_added|FAIL: no Added for item"
+    "unread_stays|FAIL: MarkRead left item"
+    "no_persist|FAIL: item 1 is gone after the restart"
+    "id_reuse|is not above 1"
+    "shell_silent|FAIL: no 'Notifications1 is not on the bus; notifications are not kept'"
+    "no_reread|FAIL: no GetAll from the shell"
+    "shell_forbidden|FAIL: a Post from ruya-shell"
+    "no_replace|FAIL: the keyed Post did not replace"
+    "no_withdraw|FAIL: Withdraw"
+    "source_kept|FAIL: a switched-off source"
+    "nobody_allowed|FAIL: a Post as nobody was not refused"
+    "setting_lost|FAIL: ToastSeconds is '4' after the restart"
+)
+bugs=""
+for c in "${bugcases[@]}"; do bugs="$bugs${bugs:+,}${c%%|*}"; done
+out="$(FAKE_BUG="$bugs" runnotif)"; rc=$?
+[ "$rc" = 1 ] && pass "notifications, every bug: exit 1" || fail "notifications, every bug: exit $rc"
+for c in "${bugcases[@]}"; do
+    expect_contains "notifications, bug ${c%%|*}: caught" "$out" "${c#*|}"
 done
 
 echo "== vm-play-check.sh: JSON by key (RUY-829) =="
@@ -1848,6 +2278,34 @@ sids="$(printf '%s\n' 'aa{sv} 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "fl
 [ "$sids" = "steam:220 steam:70 " ] && pass "vm-library-check.sh steamids: the two steam: ids, once each" || fail "vm-library-check.sh steamids: '$sids'"
 sids="$(printf '%s\n' 'aa{sv} 1 7 "id" s "flatpak:org.x.A" "launch" s "flatpak:org.x.A"' | bash "$here/vm-library-check.sh" steamids 2>&1)"
 [ -z "$sids" ] && pass "vm-library-check.sh steamids: none in a Flatpak-only list" || fail "vm-library-check.sh steamids: '$sids'"
+# RUY-137: a game's installations are nested in its record; steamids still reads each id once.
+sids="$(printf '%s\n' 'aa{sv} 1 9 "id" s "steam:220" "installations" aa{sv} 1 5 "id" s "steam:220" "launch" s "steam://rungameid/220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
+[ "$sids" = "steam:220 " ] && pass "vm-library-check.sh steamids: a nested installation's id once" || fail "vm-library-check.sh steamids nested: '$sids'"
+# RUY-137: installjudge reads ListItems (busctl --json=short): one game of two installations, or two games.
+ij_inst() { # <id> <preferred true|false>
+    printf '{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"flatpak"},"launch":{"type":"s","data":"flatpak:%s"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":%s}}' "$1" "${1#flatpak:}" "$2"
+}
+ij_rec() { # <id> <launch id> <confidence> <installation json>...
+    local id="$1" launch="$2" conf="$3"; shift 3
+    local IFS=,
+    printf '{"id":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"confidence":{"type":"s","data":"%s"},"installations":{"type":"aa{sv}","data":[%s]}}' "$id" "$launch" "$conf" "$*"
+}
+ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
+ij() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" installjudge "${@:2}" 2>&1; }
+A=flatpak:org.ruyaos.TestGame; B=flatpak:play.org.example.hello_library
+linked="$(ij_list "$(ij_rec "$A" "$A" confirmed "$(ij_inst "$B" false)" "$(ij_inst "$A" true)")")"
+apart="$(ij_list "$(ij_rec "$A" "$A" single "$(ij_inst "$A" true)")" "$(ij_rec "$B" "$B" single "$(ij_inst "$B" true)")")"
+expect_contains "vm-library-check.sh installjudge linked: one game, the Flatpak preferred and launched" "$(ij "$linked" linked "$A" "$B" "$A")" "PASS: install_judge linked"
+expect_contains "vm-library-check.sh installjudge linked: another preferred installation fails" "$(ij "$linked" linked "$A" "$B" "$B")" "FAIL: install_judge linked: preferred"
+expect_contains "vm-library-check.sh installjudge linked: the game under the other id fails" "$(ij "$linked" linked "$B" "$A" "$A")" "the game is $A, not $B"
+wrong_launch="$(ij_list "$(ij_rec "$A" "$B" confirmed "$(ij_inst "$B" false)" "$(ij_inst "$A" true)")")"
+expect_contains "vm-library-check.sh installjudge linked: a launch that is not the preferred one's fails" "$(ij "$wrong_launch" linked "$A" "$B" "$A")" "is not the launch of $A"
+unsure="$(ij_list "$(ij_rec "$A" "$A" id "$(ij_inst "$B" false)" "$(ij_inst "$A" true)")")"
+expect_contains "vm-library-check.sh installjudge linked: confidence id is not the player's link" "$(ij "$unsure" linked "$A" "$B" "$A")" "confidence id"
+expect_contains "vm-library-check.sh installjudge linked: two games are not linked" "$(ij "$apart" linked "$A" "$B" "$A")" "0 records hold both"
+expect_contains "vm-library-check.sh installjudge apart: two games pass" "$(ij "$apart" apart "$A" "$B")" "PASS: install_judge apart"
+expect_contains "vm-library-check.sh installjudge apart: one game fails" "$(ij "$linked" apart "$A" "$B")" "$B is not a game of its own"
+expect_contains "vm-library-check.sh installjudge: no reply fails" "$(ij "" apart "$A" "$B")" "no ListItems reply"
 # The steam mode's unit properties are the reader's (spawner::PROFILE_SCAN_PROPERTIES), in order.
 code_props="$(sed -n '/^pub const PROFILE_SCAN_PROPERTIES/,/^];/p' "$here/../services/ruya-session/src/spawner.rs" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
 check_props="$(sed -n 's/^scan_properties="\(.*\)"$/\1/p' "$here/vm-library-check.sh") "
@@ -1896,6 +2354,20 @@ grep -q 'call Verify s' "$here/vm-play-check.sh" && pass "vm-play-check.sh calls
 grep -q 'if \[ "\$mode" = remove \]' "$here/vm-play-check.sh" && pass "vm-play-check.sh has a remove mode" || fail "vm-play-check.sh: no remove mode"
 grep -c "call Remove 'sa{sv}'" "$here/vm-play-check.sh" | grep -qx 3 && grep -A4 'name="Remove"' "$here/../api/dbus/org.ruyaos.Play1.xml" | grep -q 'name="options" type="a{sv}"' && pass "vm-play-check.sh calls Play1.Remove as (s, a{sv}), the signature of Play1.xml" || fail "vm-play-check.sh: its Remove calls do not match Play1.xml"
 grep -q '"remove", "removing", "ok"' "$here/vm-play-check.sh" && pass "vm-play-check.sh expects kind remove, phase removing in the job table" || fail "vm-play-check.sh: the remove job is not checked in state/jobs"
+# RUY-1245: the rollback mode calls Play1 as the XML declares and looks for the refs the commit makes.
+grep -q 'if \[ "\$mode" = rollback \]' "$here/vm-play-check.sh" && pass "vm-play-check.sh has a rollback mode" || fail "vm-play-check.sh: no rollback mode"
+grep -q "call Rollback 'sa{sv}'" "$here/vm-play-check.sh" && grep -A4 'name="Rollback"' "$here/../api/dbus/org.ruyaos.Play1.xml" | grep -q 'name="options" type="a{sv}"' && pass "vm-play-check.sh calls Play1.Rollback as (s, a{sv}), the signature of Play1.xml" || fail "vm-play-check.sh: its Rollback calls do not match Play1.xml"
+grep -q 'call GetPrevious s ' "$here/vm-play-check.sh" && grep -A6 'name="GetPrevious"' "$here/../api/dbus/org.ruyaos.Play1.xml" | sed -n '5p' | grep -q 'name="build" type="u"' && pass "vm-play-check.sh calls Play1.GetPrevious (s) and reads its build as the third answer, as Play1.xml has it" || fail "vm-play-check.sh: GetPrevious does not match Play1.xml"
+got="$(echo '{"type":"ssua(sss)a(sss)","data":["ok","1.0.0",3,[],[]]}' | pc nth 2)"
+[ "$got" = 3 ] && pass "play: parse nth reads a reply's argument by position" || fail "play: nth 2 read as '$got'"
+commit_rs="$here/../services/ruya-play/src/service/commit.rs"
+grep -q 'pub const PREVIOUS_REFS: &str = "ruyaos/previous";' "$commit_rs" && grep -q 'format!("{PREVIOUS_REFS}/{}", app_id(id))' "$commit_rs" && grep -q 'x86_64/stable ruyaos/previous/play.\$appid"' "$here/vm-play-check.sh" && grep -q 'rev-parse --repo="\$repo" "ruyaos/previous/play.\$appid"' "$here/vm-play-check.sh" && pass "play: the rollback check looks for the kept-build ref commit.rs makes (ruyaos/previous/play.<id>)" || fail "play: vm-play-check.sh and commit.rs disagree on the kept-build ref"
+# The refs_of filter keeps the app's own app/ refs and its kept build only (another app's never).
+rrun() { printf '%s\n' app/play.a.b/x86_64/stable ruyaos/previous/play.a.b ruyaos/previous/play.a.bc app/play.a.bc/x86_64/stable appstream/x86_64 > "$tmp/refs.txt"; PATH="$tmp/refshim:$PATH" bash -c "$(sed -n '/^refs_of() {/p' "$here/vm-play-check.sh"); repo=x; refs_of a.b"; }
+mkdir -p "$tmp/refshim"; printf '#!/bin/sh\ncat "%s"\n' "$tmp/refs.txt" > "$tmp/refshim/ostree"; chmod +x "$tmp/refshim/ostree"
+got="$(rrun)"
+[ "$got" = "app/play.a.b/x86_64/stable ruyaos/previous/play.a.b" ] && pass "play: refs_of lists one app's stable and kept refs" || fail "play: refs_of read '$got'"
+grep -q '("rollback", "ok")' "$here/vm-play-check.sh" && grep -q 'JobKind::Rollback => "rollback"' "$here/../services/ruya-play/src/core/jobs.rs" && pass "vm-play-check.sh expects kind rollback in the job table, the word jobs.rs writes" || fail "vm-play-check.sh: the rollback job is not checked in state/jobs"
 grep -q 'printf x >> "\$app/\$victim"' "$here/vm-play-check.sh" && pass "vm-play-check.sh damages a deployed file as root" || fail "vm-play-check.sh: no damaged file"
 grep -q '"ok invalid-package"' "$here/vm-play-check.sh" && grep -q 'package.hash_mismatch' "$here/vm-play-check.sh" && pass "vm-play-check.sh expects invalid-package with package.hash_mismatch" || fail "vm-play-check.sh: the damaged file is not expected to be reported"
 grep -q 'truncate -s "\$size"' "$here/vm-play-check.sh" && pass "vm-play-check.sh undoes the damage" || fail "vm-play-check.sh leaves the damaged file"
@@ -1967,7 +2439,7 @@ m = json.loads(b.read("play.json"))
 print(m["id"], m["permissions"]["network"], m["permissions"]["multiarch"], m["permissions"]["gamemode"], a.read("art/icon.png") == b.read("art/icon.png"), a.namelist() == b.namelist())
 ' "$an/in.zip" "$an/out.zip")"
 [ "$got" = "org.example.hello True True True True True" ] && pass "vm-play-check.sh asknet asks for network, multiarch and gamemode and changes nothing else" || fail "vm-play-check.sh asknet: '$got'"
-grep -c 'asks_network "\$work/id.play.zip"' "$here/vm-play-check.sh" | grep -qx 2 && pass "vm-play-check.sh: perms and remove build the network-asking package with one function" || fail "vm-play-check.sh: perms and remove do not both use asks_network"
+grep -c 'asks_network "\$work/id.play.zip"' "$here/vm-play-check.sh" | grep -qx 3 && pass "vm-play-check.sh: perms, remove and rollback build the network-asking package with one function" || fail "vm-play-check.sh: perms, remove and rollback do not all use asks_network"
 rm_block="$(sed -n '/^remove_checks() {/,/^}/p' "$here/vm-play-check.sh")"
 echo "$rm_block" | grep -q 'WithdrawPermission ss "play.\$appid" network' && echo "$rm_block" | grep -q 'the removal left no override' && echo "$rm_block" | grep -q 'flatpak override --system --show "play.\$appid"' && echo "$rm_block" | grep -q 'the reinstall starts with nothing withdrawn' && pass "vm-play-check.sh remove withdraws the network, expects no override after Play1.Remove and nothing withdrawn after the reinstall (RUY-923)" || fail "vm-play-check.sh remove: the override is not checked after Play1.Remove"
 grep -A5 '^permission_list_checks() {' "$here/vm-play-check.sh" | grep -q 'override --system --reset' && fail "vm-play-check.sh perms resets an earlier run's override at the start again" || pass "vm-play-check.sh perms needs no reset of an earlier run's override (Play1.Remove drops it)"
@@ -2008,7 +2480,7 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "${#out}" -le "$rust_max" ] && pass "vm-play-check.sh runid: an id that fits the limit passes" || fail "vm-play-check.sh runid: '$out' (rc $rc)"
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
-[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887)" || fail "vm-play-check.sh: mode ids '$ids'"
+[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245)" || fail "vm-play-check.sh: mode ids '$ids'"
 ! grep -Eq 'appid="\$appid\.|run_id\(\) \{ echo' "$here/vm-play-check.sh" && pass "vm-play-check.sh: no id is made by appending a dotted part (RUY-887)" || fail "vm-play-check.sh: an id with an appended dotted part"
 # RUY-887: every mode's id keeps a last part with '-' valid (verify, perms, the library check, check).
 for part in verify perms library; do
@@ -2092,7 +2564,7 @@ expect_contains "library play: a missing vm-play-check.sh FAIL names its path" "
 ! grep -q 'm\["id"\] = ' "$here/vm-library-check.sh" && grep -q '"\$playcheck" withid' "$here/vm-library-check.sh" && pass "vm-library-check.sh has no copy of the id rewrite, it calls vm-play-check.sh withid (RUY-878)" || fail "vm-library-check.sh: its own id rewrite"
 grep -q 'play_pkg_id "\$play_id"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play installs under the id playid prints" || fail "vm-library-check.sh play does not use play_pkg_id"
 n="$(grep -c 'with_id "\$zip"' "$here/vm-play-check.sh")"; m="$(grep 'with_id "\$zip"' "$here/vm-play-check.sh" | grep -c 'bad "with_id.*exit 1')"
-[ "$n" = 4 ] && [ "$m" = 4 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
+[ "$n" = 5 ] && [ "$m" = 5 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
 grep -q 'play_clean$' "$here/vm-library-check.sh" && grep -q 'rm -f "$play_state/incoming/vm-library-check.play.zip"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play removes the sample and the incoming file" || fail "vm-library-check.sh play: no clean-up"
 
 echo "== vm-play-check.sh: launch and launch-windows (RUY-902) =="
@@ -2288,6 +2760,101 @@ mkdir -p "$lp/alone"; cp "$here/vm-play-check.sh" "$lp/alone/"
 out="$(bash "$lp/alone/vm-play-check.sh" sysrunner "$lp/runners" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && expect_contains "vm-play-check.sh sysrunner without vm-runner-check.sh next to it says so" "$out" "copy vm-runner-check.sh next to this script" || fail "sysrunner alone: exit $rc, $out"
 
+# bundled (RUY-1248): the version of the bundled copy, the package it is in, the script it runs and the modes.
+got="$(bash "$here/vm-play-check.sh" bundledver "$lp/runners" | tr -d '\r')"
+[ "$got" = "GE-Proton11-14" ] && pass "vm-play-check.sh bundledver: the newest proton-ge's version with its last number raised (GE-Proton11-13 is GE-Proton11-14, above the image's)" || fail "bundledver: '$got'"
+bash "$here/vm-play-check.sh" bundledver "$lp/none" >/dev/null 2>&1 && fail "bundledver: a tree without proton-ge passed" || pass "vm-play-check.sh bundledver: no proton-ge runner is a failure"
+# A package as the Windows sample's build leaves it: one folder around it, play.files sorted and without play.json.
+python3 - "$lp/bw-in.zip" <<'PY'
+import hashlib, json, sys, zipfile
+m = {"id": "org.example.helloplaywine", "name": {"en": "Hello"}, "build": 3,
+     "components": [{"id": "proton", "type": "proton", "source": "system", "min": "GE-Proton11-1", "tested": "GE-Proton11-13"}],
+     "run": {"runner": "proton", "component": "proton", "command": ["${game}/Program/hello.exe"], "cwd": "${game}/Program", "writable": ["Program"]},
+     "permissions": {"network": False}}
+files = {"art/icon.png": b"png", "payload/Program/check.exe": b"MZ"}
+table = "".join(json.dumps({"h": hashlib.sha256(d).hexdigest(), "p": p, "s": len(d), "t": "f"}, separators=(",", ":")) + "\n" for p, d in sorted(files.items()))
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("hello/play.json", json.dumps(m))
+    z.writestr("hello/play.files", table)
+    for p, d in files.items():
+        z.writestr("hello/" + p, d)
+PY
+bash "$here/vm-play-check.sh" bundledpkg "$lp/bw-in.zip" "$lp/bw-out.zip" org.example.helloplaywine_bundled newest 0 "$lp/runners"; rc=$?
+got="$(python3 -c '
+import hashlib, json, sys, zipfile
+a, b = zipfile.ZipFile(sys.argv[1]), zipfile.ZipFile(sys.argv[2])
+m = json.loads(b.read("hello/play.json"))
+c = m["components"][0]
+print(m["id"], m["build"], c["source"], c["min"], c["bundled"]["path"], c["bundled"]["version"], c["bundled"]["licence"], m["run"]["command"], m["permissions"].get("multiarch"))
+' "$lp/bw-in.zip" "$lp/bw-out.zip")"
+[ "$rc" = 0 ] && [ "$got" = "org.example.helloplaywine_bundled 3 newest GE-Proton11-1 components/proton GE-Proton11-14 CC0-1.0 ['\${game}/Program/check.exe'] True" ] \
+    && pass "vm-play-check.sh bundledpkg: source newest with a bundled copy of GE-Proton11-14 under components/proton, the id, the command and multiarch of winpkg, the same build" || fail "bundledpkg manifest: rc $rc, '$got'"
+got="$(python3 -c '
+import hashlib, json, sys, zipfile
+a, b = zipfile.ZipFile(sys.argv[1]), zipfile.ZipFile(sys.argv[2])
+lines = [json.loads(l) for l in b.read("hello/play.files").decode("utf-8").splitlines()]
+paths = [e["p"] for e in lines]
+by = {e["p"]: e for e in lines}
+r = json.loads(b.read("hello/components/proton/runner.json"))
+new = ["components/proton/proton", "components/proton/runner.json", "licences/proton-CC0-1.0.txt"]
+ok = all(by[p]["s"] == len(b.read("hello/" + p)) and by[p]["h"] == hashlib.sha256(b.read("hello/" + p)).hexdigest() and by[p]["t"] == "f" for p in new)
+same = all(a.read(n) == b.read(n) for n in a.namelist() if not n.endswith(("play.json", "play.files")))
+print(paths == sorted(paths, key=lambda p: p.encode()), len(paths), ok, by[new[0]].get("x"), by[new[1]].get("x"), same, sorted(set(b.namelist()) - set(a.namelist())) == sorted("hello/" + p for p in new),
+      r["format"], r["family"], r["kind"], r["version"], r["arch"], r["entry"], by["components/proton/proton"]["p"] in paths)
+' "$lp/bw-in.zip" "$lp/bw-out.zip")"
+[ "$got" = "True 5 True 1 None True True 1 proton-ge proton GE-Proton11-14 x86_64 {'proton': 'proton'} True" ] \
+    && pass "vm-play-check.sh bundledpkg: runner.json (the OS's family and kind, version above it), the proton script and the licence text (ruya-pack validate wants one) are in play.files (sorted, size and SHA-256 right, the script executable), the other files untouched" || fail "bundledpkg files: '$got'"
+[ ! -e "$lp/bw-out.zip.win" ] && pass "vm-play-check.sh bundledpkg leaves no temporary copy" || fail "bundledpkg left $lp/bw-out.zip.win"
+bash "$here/vm-play-check.sh" bundledpkg "$lp/bw-in.zip" "$lp/bw-only.zip" org.example.x bundled 1 "$lp/runners" >/dev/null; rc=$?
+got="$(python3 -c '
+import json, sys, zipfile
+m = json.loads(zipfile.ZipFile(sys.argv[1]).read("hello/play.json"))
+print(m["build"], m["components"][0]["source"], m["components"][0]["bundled"]["version"])
+' "$lp/bw-only.zip")"
+[ "$rc" = 0 ] && [ "$got" = "4 bundled GE-Proton11-14" ] && pass "vm-play-check.sh bundledpkg: bump 1 and source bundled make the next build that ignores the System choice" || fail "bundledpkg bundled: rc $rc, '$got'"
+bash "$here/vm-play-check.sh" bundledpkg "$lp/bw-in.zip" "$lp/bw-none.zip" org.example.x newest 0 "$lp/none" >/dev/null 2>&1 && fail "bundledpkg: a tree without proton-ge passed" || pass "vm-play-check.sh bundledpkg: no proton-ge runner is a failure"
+[ ! -e "$lp/bw-none.zip" ] && pass "vm-play-check.sh bundledpkg: no package when the image has no GE-Proton" || fail "bundledpkg wrote a package without a runner"
+# The script of the bundled copy, run: it records its version and first argument in the data folder, then
+# runs the image's GE-Proton (here absent: exit 127 at the exec) with its arguments; without a data folder it stops before.
+python3 -c '
+import sys, zipfile
+open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("hello/components/proton/proton"))
+' "$lp/bw-out.zip" "$lp/bw-proton.sh"
+mkdir -p "$lp/xdg"
+XDG_DATA_HOME="$lp/xdg" sh "$lp/bw-proton.sh" waitforexitandrun /x.exe >/dev/null 2>&1; rc=$?
+[ "$rc" = 127 ] && [ "$(cat "$lp/xdg/bundled-runner-ran")" = "GE-Proton11-14 waitforexitandrun" ] && pass "the bundled proton script writes '<version> <verb>' to \$XDG_DATA_HOME/bundled-runner-ran, then execs the image's runner (127: none here)" || fail "bundled proton script: rc $rc, marker '$(cat "$lp/xdg/bundled-runner-ran" 2>&1)'"
+grep -qx 'exec /app/runners/ProtonGE11/proton "\$@"' "$lp/bw-proton.sh" && pass "the bundled proton script runs /app/runners/<the image's newest proton-ge folder>/proton with all its arguments" || fail "bundled proton script: $(grep exec "$lp/bw-proton.sh")"
+( unset XDG_DATA_HOME; sh "$lp/bw-proton.sh" run >/dev/null 2>&1 ); rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 127 ] && pass "the bundled proton script stops (not at the exec) without a data folder" || fail "bundled proton script without XDG_DATA_HOME: rc $rc"
+# The marker the checks count, and what the launcher passes to a proton runner's entry (plan.rs: [proton, "waitforexitandrun", ...]).
+grep -q '"waitforexitandrun"' "$here/../services/ruya-play-launch/src/plan.rs" && grep -q "' waitforexitandrun\$'" "$here/vm-play-check.sh" && grep -q 'marker="\$data/bundled-runner-ran"' "$here/vm-play-check.sh" && grep -q '>> "\${XDG_DATA_HOME:?}/bundled-runner-ran"' "$here/vm-play-check.sh" \
+    && pass "the checks count the launcher's waitforexitandrun calls in the marker file the script writes" || fail "bundled: the marker or the verb differs between plan.rs, the script and the check"
+
+# parse resolution: Library1 ResolveRunner as the check reads it.
+pr() { printf '%s' "$1" | bash "$here/vm-play-check.sh" parse resolution | tr -d '\r'; }
+rec='"play_runner":{"type":"s","data":"proton-ge GE-Proton11-14"},"play_runner_source":{"type":"s","data":"bundled"}'
+[ "$(pr '{"type":"sa{sv}","data":["ok",{'"$rec"'}]}')" = "bundled/proton-ge/GE-Proton11-14" ] && pass "parse resolution: <source>/<family>/<version>, as the launcher's status file names a runner" || fail "parse resolution (bundled): '$(pr '{"type":"sa{sv}","data":["ok",{'"$rec"'}]}')'"
+[ "$(pr '{"type":"sa{sv}","data":["ok",{'"$rec"',"play_fallback":{"type":"b","data":true}}]}')" = "bundled/proton-ge/GE-Proton11-14 fallback" ] && pass "parse resolution: a choice that could not be honoured ends in ' fallback'" || fail "parse resolution (fallback)"
+[ "$(pr '{"type":"sa{sv}","data":["ok",{"play_runner":{"type":"s","data":"proton-ge GE-Proton11-13"},"play_runner_source":{"type":"s","data":"system"},"play_fallback":{"type":"b","data":false}}]}')" = "system/proton-ge/GE-Proton11-13" ] && pass "parse resolution: play_fallback false is no fallback" || fail "parse resolution (system)"
+[ "$(pr '{"type":"sa{sv}","data":["ok",{"play_resolve_error":{"type":"s","data":"x"},"play_resolve_code":{"type":"s","data":"resolve.no_system_runner"}}]}')" = "refused resolve.no_system_runner" ] && pass "parse resolution: a refusal is 'refused <code>'" || fail "parse resolution (refused)"
+[ "$(pr '{"type":"sa{sv}","data":["unknown",{}]}')" = "unknown" ] && [ "$(pr '{"type":"sa{sv}","data":["ok",{}]}')" = "no runner" ] && pass "parse resolution: a status that is not ok is the answer; ok with no runner (a native game) is 'no runner'" || fail "parse resolution (unknown, native)"
+unset -f pr
+
+# The mode: its own id, the contract it calls, what the cleanup puts back.
+grep -q '^    launch_run bundled bundled_newest_pkg bundled_checks$' "$here/vm-play-check.sh" && pass "vm-play-check.sh bundled is its own mode, installed under the id part 'bundled'" || fail "vm-play-check.sh: no bundled mode"
+lib="$here/../api/dbus/org.ruyaos.Library1.xml"
+ins() { sed -n "/<method name=\"$1\">/,/<\/method>/p" "$lib" | grep -c 'direction="in"'; }
+[ "$(ins SetRunnerChoice)" = 3 ] && [ "$(ins ResolveRunner)" = 2 ] && [ "$(ins GetRunnerChoice)" = 2 ] \
+    && grep -q 'SetRunnerChoice sss "\$lprof" "flatpak:\$1" "\$2"' "$here/vm-play-check.sh" && grep -q 'ResolveRunner ss "flatpak:\$1" "\$2"' "$here/vm-play-check.sh" && grep -q 'GetRunnerChoice ss "\$lprof" "flatpak:\$app"' "$here/vm-play-check.sh" \
+    && pass "vm-play-check.sh bundled calls SetRunnerChoice (sss), ResolveRunner (ss) and GetRunnerChoice (ss) as Library1.xml has them" || fail "vm-play-check.sh bundled: its Library1 calls differ from Library1.xml"
+grep -q '^lsvc=org.ruyaos.Library1$' "$here/vm-play-check.sh" && grep -q '^lpath=/org/ruyaos/Library1$' "$here/vm-play-check.sh" && grep -q '^svc=org.ruyaos.Library1$' "$here/vm-library-check.sh" && grep -q '^path=/org/ruyaos/Library1$' "$here/vm-library-check.sh" && pass "vm-play-check.sh bundled talks to the service and object path vm-library-check.sh does" || fail "vm-play-check.sh: Library1's name or path differs from vm-library-check.sh's"
+lc="$(sed -n '/^launch_cleanup() {/,/^}/p' "$here/vm-play-check.sh")"
+echo "$lc" | grep -q 'SetRunnerChoice sss "\$lprof" "flatpak:\$lchoice" package' && pass "vm-play-check.sh: the cleanup puts the profile's runner choice back to package (a real profile's file otherwise keeps System)" || fail "vm-play-check.sh: the cleanup leaves the runner choice"
+[ "$(grep -c 'lchoice="\$app"$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^set_choice() {/,/^}/p' "$here/vm-play-check.sh" | grep -c lchoice)" = 0 ] && pass "vm-play-check.sh bundled sets lchoice in the shell it runs in, not in the command substitution of set_choice (a subshell would lose it)" || fail "vm-play-check.sh: lchoice is set in a subshell"
+bc="$(sed -n '/^bundled_checks() {/,/^}/p' "$here/vm-play-check.sh")"
+[ "$(echo "$bc" | grep -c '^    expect_runner ')" = 3 ] && echo "$bc" | grep -q 'expect_runner "system/\$sys"' && [ "$(echo "$bc" | grep -c '^    expect_runner "\$bundled"')" = 2 ] && pass "vm-play-check.sh bundled names the runner of each of the three launches: bundled, system, bundled" || fail "vm-play-check.sh bundled: the launches do not each name their runner"
+[ "$(echo "$bc" | grep -c '^    sigsys_checks$')" = 1 ] && [ "$(echo "$bc" | grep -c '^    avc_checks$')" = 1 ] && pass "vm-play-check.sh bundled ends with the init_t AVC and the SIGSYS journal checks" || fail "vm-play-check.sh bundled skips the journal checks"
+
 # offline: a fake `ip` with a route table per family. on takes every default route away and keeps it; off puts
 # the same routes back. The fake fails on request: FAKE_DEL_FAIL="<families>" refuses `route del` for them,
 # FAKE_REPLACE_FAIL=<text> refuses a `route replace` whose route contains the text. replace is idempotent.
@@ -2340,7 +2907,7 @@ rm -f "$lp/off"/routes-*
 # The modes in the script: own ids through pkg_id (they differ from every other mode's), the cleanup, the calls
 # against Session1.xml and the profile code the other checks use.
 ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | sort | tr '\n' ',')"
-[ "$ids" = "launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch and launch-windows install under their own ids (launch, launchwindows)" || fail "vm-play-check.sh launch ids: '$ids'"
+[ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch, launch-windows and bundled install under their own ids (launch, launchwindows, bundled)" || fail "vm-play-check.sh launch ids: '$ids'"
 grep -q 'appid="\$(pkg_id "\$appid" "\$part")"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: launch_run takes its id through pkg_id (RUY-887)" || fail "vm-play-check.sh: launch_run builds its id without pkg_id"
 [ "$(grep -c '^    launch_cleanup$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^cleanup() {/{n;p}' "$here/vm-play-check.sh")" = "    launch_cleanup" ] && pass "vm-play-check.sh: the cleanup stops the launch and gives the routes back before it uninstalls" || fail "vm-play-check.sh: cleanup does not start with launch_cleanup"
 grep -A4 'name="Launch"' "$here/../api/dbus/org.ruyaos.Session1.xml" | grep -c 'type="s" direction="in"' | grep -qx 2 && grep -q 'Launch ss "\$1" "\$lprof"' "$here/vm-play-check.sh" && grep -q 'Stop s "\$linst"' "$here/vm-play-check.sh" && pass "vm-play-check.sh calls Session1.Launch as (ss) and Stop as (s), the signatures of Session1.xml" || fail "vm-play-check.sh: its Launch/Stop calls do not match Session1.xml"
@@ -2798,6 +3365,23 @@ for f in "$pins"/*.pin; do
     esac
 done
 [ "$npins" -ge 12 ] || fail "install-runners: only $npins pin fixtures"
+# RUY-1045: a pin is LF only; Pin::parse refuses any CR (Rust test a_crlf_pin_is_refused) and so does
+# check_pin, counting the CR with tr (Git Bash drops it in grep, sed and $(...)). A CR byte cannot be a
+# tracked fixture (lint-text.ps1), so the copies of good.pin with a CR are built here: on every line
+# (CRLF), and on the url= or the root= line only (those pass the https:// and root tests, so only the CR refusal sees them).
+for cr_on in '' 'url=' 'root='; do
+    crlf="$ir/crlf.pin"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+        "$cr_on"*) printf '%s\r\n' "$line" ;;
+        *) printf '%s\n' "$line" ;;
+        esac
+    done < "$pins/good.pin" > "$crlf"
+    want="$(wc -l < "$pins/good.pin")"; [ -z "$cr_on" ] || want=1
+    [ "$(tr -cd '\r' < "$crlf" | wc -c)" = "$want" ] || fail "install-runners: the CR fixture (${cr_on:-every line}) has $(tr -cd '\r' < "$crlf" | wc -c) CR, want $want"
+    out="$(bash "$here/../image/play/install-runners.sh" check-pin "$crlf" 2>&1)"; rc=$?
+    [ "$rc" != 0 ] && expect_contains "install-runners: check_pin refuses a pin with a CR (${cr_on:-every line})" "$out" "carriage return: the pin file is LF only" || fail "install-runners: check_pin accepted a pin with a CR (${cr_on:-every line}): $out"
+done
 # RUY-37: the pin folder's own files (licence texts) are laid over the release; none replaces a release
 # file; a tree without a licence text fails the build.
 nsha="$(sha256sum "$ir/release-nolicence.tar.gz" | cut -d' ' -f1)"
@@ -2937,6 +3521,167 @@ out="$(FAKE_JOURNAL='' webp_run "$wp/missing.so")"
 expect_contains "webp: a missing plugin fails" "$out" "FAIL: the Qt WebP image plugin is missing"
 [ "$(grep -c '^webp_checks$' "$here/vm-play-check.sh")" = 1 ] && pass "vm-play-check.sh check mode runs webp_checks" || fail "vm-play-check.sh check mode does not run webp_checks"
 grep -q 'qt6-qtimageformats' "$here/../image/build/20-base.sh" && pass "20-base.sh installs qt6-qtimageformats" || fail "20-base.sh lacks qt6-qtimageformats"
+
+# RUY-29: vm-update-check.sh `download` reads GetDownloadJob's record by key and the cached layers of each run
+# from ruya-update's journal line, which must still be the line the service writes.
+echo "== vm-update-check.sh: the download job's record and journal lines (RUY-29) =="
+uc() { bash "$here/vm-update-check.sh" parse "$@" | tr -d '\r'; }
+rec='{"type":"sa{sv}","data":["ok",{"resumable":{"type":"b","data":false},"state":{"type":"s","data":"paused"},"bytes_done":{"type":"t","data":209715200},"id":{"type":"s","data":"os-1795435200"}}]}'
+[ "$(echo "$rec" | uc job state)" = paused ] && pass "update parse: a key in any order" || fail "update parse: state is '$(echo "$rec" | uc job state)'"
+[ "$(echo "$rec" | uc job resumable)" = false ] && pass "update parse: a boolean reads true/false" || fail "update parse: resumable is '$(echo "$rec" | uc job resumable)'"
+[ "$(echo "$rec" | uc job bytes_done)" = 209715200 ] && pass "update parse: a number" || fail "update parse: bytes_done"
+[ -z "$(echo '{"type":"sa{sv}","data":["ok",{}]}' | uc job state)" ] && pass "update parse: no job reads empty" || fail "update parse: an empty record gave a state"
+journal='ruya-update: download os-1795435200: 59 layers (1067414334 bytes) here, 19 layers (2581035309 bytes) to fetch
+ruya-update: download os-1795435100: 50 layers (1 bytes) here, 1 layers (1 bytes) to fetch
+ruya-update: ignoring a progress line: bootc progress: EOF
+ruya-update: download os-1795435200: 68 layers (1267414334 bytes) here, 10 layers (2381035309 bytes) to fetch'
+[ "$(echo "$journal" | uc cached os-1795435200 | tr '\n' ' ')" = "59 68 " ] && pass "update parse: the cached layers of each run of one job" || fail "update parse: cached is '$(echo "$journal" | uc cached os-1795435200 | tr '\n' ' ')'"
+grep -q '"ruya-update: download {}: {steps_cached} layers ({bytes_cached} bytes) here, {steps_total} layers ({bytes_total} bytes) to fetch"' "$here/../services/ruya-update/src/service.rs" \
+    && pass "ruya-update still writes the journal line the download mode reads" || fail "ruya-update's download journal line changed: update cached_layers in vm-update-check.sh"
+
+# RUY-1129: vm-platform-check.sh identity and deputy (ADR-022 decision 4): the door's capabilities, the
+# helper's socket and bounding set (configured and live), its answer to root and its refusal of a profile
+# user, and the confused deputy's verdicts; each can FAIL. One fake over systemctl, stat, journalctl,
+# systemd-run, runuser and the probe's helper command; FAKE_BUG breaks one fact.
+echo "== vm-platform-check.sh identity and deputy: the identity helper (RUY-1129) =="
+pt="$tmp/platform"; mkdir -p "$pt/bin" "$pt/proc/100" "$pt/proc/200" "$pt/work"
+realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
+cat > "$pt/fake.py" <<'PYEOF'
+import os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+line = " ".join(args)
+if tool == "systemctl":
+    if args[0] == "is-active":
+        print("inactive" if "socket_down" in bugs else "active")
+    elif args[0] == "list-units":
+        if "no_live" not in bugs:
+            print("ruya-platform-identify@0-1-9011_41661-0.service loaded active running RuyaOS platform identity helper")
+    elif "CapabilityBoundingSet" in line:
+        print("cap_dac_read_search cap_sys_ptrace" + (" cap_sys_admin" if "config_caps" in bugs else ""))
+    elif "MainPID" in line:
+        print("200" if "ruya-platform-identify@" in line else "100")
+    sys.exit(0)
+if tool == "stat":
+    print("666 root socket" if "socket_mode" in bugs else "600 root socket")
+    sys.exit(0)
+if tool == "busctl":
+    print('s "p1"')
+    sys.exit(0)
+if tool == "getent":
+    print("ruya-p1:x:1001:1001:RuyaOS profile:/var/home/ruya-p1:/usr/sbin/nologin")
+    sys.exit(0)
+if tool == "systemd-run":
+    print("register ok" if "deputy_ok" in bugs else "register not-an-app")
+    sys.exit(0)
+if tool == "journalctl":
+    if "ruya-platform-identify" in args:
+        if "helper_read" in bugs:
+            print("ruya-platform-identify: pid 4711: .flatpak-info 1200 bytes; cgroup 110 bytes")
+        else:
+            print("ruya-platform-identify: pid 4711: .flatpak-info not-owned, nothing read; cgroup 110 bytes")
+    else:
+        if "door_bytes" in bugs:
+            print("ruya-platform: :1.532 is not an app: bad flatpak-info")
+        elif "door_silent" not in bugs:
+            print("ruya-platform: :1.532 is not an app: flatpak-info not-owned")
+    sys.exit(0)
+if tool == "helper":
+    # The probe's helper command: root gets an answer, a profile user (runuser) cannot connect.
+    if os.environ.get("FAKE_AS_USER"):
+        print("helper files pid 1 info missing" if "user_connects" in bugs else "helper error PermissionError")
+    elif args[-1] == "0":
+        print("helper files pid 1 info missing" if "root_uid" in bugs else "helper refused bad-request")
+    else:
+        print("helper files pid %s info %s" % (args[0], "bytes" if "root_info" in bugs else "missing"))
+    sys.exit(0)
+PYEOF
+for t in systemctl stat busctl getent systemd-run journalctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$pt/fake.py" "$t" > "$pt/bin/$t"; chmod +x "$pt/bin/$t"
+done
+# python3: the probe's helper command is faked (with the pid the check holds, $$ of the backgrounded
+# shim), anything else runs the real one.
+cat > "$pt/bin/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *vm-platform-probe.py\ helper*) exec "$realpy" "$pt/fake.py" helper "\$\$" "\$@" ;; esac
+exec "$realpy" "\$@"
+SHIMEOF
+chmod +x "$pt/bin/python3"
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS_USER=1 exec "$@"\n' > "$pt/bin/runuser"; chmod +x "$pt/bin/runuser"
+status() { printf 'Name:\tx\nCapInh:\t0000000000000000\nCapPrm:\t%s\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' "$1" "$2" "$3"; }
+# readlink of a fake /proc/<pid>/exe (a file holding the link's target; MSYS cannot make a dangling symlink).
+# A link with a .late file (the exec still to come) becomes right, caps included, on its third read.
+cat > "$pt/bin/readlink" <<SHIMEOF
+#!/bin/sh
+case "\$1" in
+"$pt/proc/"*)
+    if [ -f "\$1.late" ]; then
+        n=\$(( \$(cat "\$1.n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$1.n"
+        if [ "\$n" -ge 3 ]; then cp "\$1.late" "\$1"; cp "\$(dirname "\$1")/status.late" "\$(dirname "\$1")/status"; fi
+    fi
+    cat "\$1" 2>/dev/null ;;
+*) exec "$(command -v readlink)" "\$@" ;;
+esac
+SHIMEOF
+chmod +x "$pt/bin/readlink"
+plat() { # <mode>; FAKE_BUG in the environment
+    local rc
+    status 0000000000000000 0000000000000000 "${DOOR_BND:-0000000000000000}" > "$pt/proc/100/status"
+    # The helper right after systemd's fork (exe is systemd, caps still systemd's), and at its exec: exe_late
+    # at the third look at exe, no_exec never. Its caps are final only at exec.
+    rm -f "$pt/proc/200/exe.late" "$pt/proc/200/exe.n"
+    if [ "${FAKE_BUG:-}" = exe_late ] || [ "${FAKE_BUG:-}" = no_exec ]; then
+        status 000001ffffffffff 000001ffffffffff 000001ffffffffff > "$pt/proc/200/status"
+        echo /usr/lib/systemd/systemd > "$pt/proc/200/exe"
+        if [ "$FAKE_BUG" = exe_late ]; then
+            status 0000000000080004 0000000000080004 0000000000080004 > "$pt/proc/200/status.late"
+            echo /usr/libexec/ruya-platform-identify > "$pt/proc/200/exe.late"
+        fi
+    else
+        status 0000000000080004 0000000000080004 "${HELPER_BND:-0000000000080004}" > "$pt/proc/200/status"
+        echo /usr/libexec/ruya-platform-identify > "$pt/proc/200/exe"
+    fi
+    PLAT_PROC="$pt/proc" PLAT_SOCK="$pt/sock" PLAT_WORK="$pt/work" PATH="$pt/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" "$1" 2>&1
+    return $?
+}
+out="$(plat identity)"
+for want in "the door's CapBnd is 0" "the door's CapEff is 0" "ruya-platform-identify.socket is active" "is 0600 root" \
+    "bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" "a live helper's CapBnd is exactly the two" "a root request is answered" \
+    "ruya-p1 cannot connect to the helper" "a request for uid 0 is refused" "ALL CHECKS PASSED"; do
+    expect_contains "platform identity: $want" "$out" "$want"
+done
+expect_lacks "platform identity: no FAIL when all is well" "$out" "FAIL"
+[ -r "$pt/work/helpers/vm-platform-probe.py" ] && [ -r "$pt/work/helpers/vm_dbus.py" ] && pass "platform identity: the helpers are copied to the work folder" \
+    || fail "platform identity: the helpers are not in $pt/work/helpers"
+out="$(DOOR_BND=0000000000080000 plat identity)"
+expect_contains "platform identity: a door with CAP_SYS_PTRACE FAILs" "$out" "FAIL: the door's CapBnd is '0000000000080000'"
+out="$(HELPER_BND=00000000002c0004 plat identity)"
+expect_contains "platform identity: a live helper with more caps FAILs" "$out" "FAIL: a live helper's CapBnd is '00000000002c0004'"
+for case in "socket_down:FAIL: ruya-platform-identify.socket is not active" "socket_mode:want '600 root socket'" \
+    "config_caps:FAIL: the helper's configured bounding set is" "no_live:FAIL: no live ruya-platform-identify@ instance" \
+    "root_info:FAIL: the helper's answer to root" "root_uid:FAIL: a request for uid 0" "user_connects:FAIL: ruya-p1 and the helper's socket"; do
+    out="$(FAKE_BUG="${case%%:*}" plat identity)"
+    expect_contains "platform identity: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform identity: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# RUY-1164: the helper's caps are read once its exe is the helper, not at the fork.
+out="$(FAKE_BUG=exe_late plat identity)"
+expect_contains "platform identity: caps are read after the helper execs (late exec)" "$out" "PASS: a live helper's CapBnd is exactly the two"
+expect_lacks "platform identity: a late exec is no FAIL" "$out" "FAIL"
+out="$(FAKE_BUG=no_exec plat identity)"
+expect_contains "platform identity: a helper that never execs FAILs" "$out" "FAIL: the helper ruya-platform-identify@0-1-9011_41661-0.service (pid 200) did not exec"
+expect_lacks "platform identity: a helper that never execs is not judged on its caps from before the exec" "$out" "a live helper's CapBnd is '"
+out="$(plat deputy)"
+for want in ": not-an-app" "the helper read nothing of it (not-owned)" "the door logged flatpak-info not-owned" "the door was given no bytes of it" "ALL CHECKS PASSED"; do
+    expect_contains "platform deputy: $want" "$out" "$want"
+done
+expect_lacks "platform deputy: no FAIL when all is well" "$out" "FAIL"
+for case in "deputy_ok:FAIL: Register with /etc/shadow on /.flatpak-info: 'register ok'" "helper_read:FAIL: no 'not-owned, nothing read'" \
+    "door_silent:FAIL: no 'flatpak-info not-owned' in the door's journal" "door_bytes:FAIL: the door was given bytes of the bound file"; do
+    out="$(FAKE_BUG="${case%%:*}" plat deputy)"
+    expect_contains "platform deputy: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
 
 echo
 if [ "$fails" = 0 ]; then echo "vm-check tests: all passed"; else echo "vm-check tests: $fails failed"; fi

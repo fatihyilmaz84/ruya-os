@@ -81,8 +81,8 @@ Item {
             return found
         }
 
-        // The tray is laid out when it is as wide as the row inside it plus the bell's slot on the left
-        // (RUY-413); the clock's right edge is the tray's (no padding, RUY-1109). The budget
+        // The tray is laid out when it is as wide as the row inside it (the bell is the nav's last pill since
+        // RUY-1136); the clock's right edge is the tray's (no padding, RUY-1109). The budget
         // that picks the chips is computed at once from the fonts, but the Row (and so the pill) follows
         // one frame later, and the clock text changes width (HH:mm in a proportional font) every
         // minute: right after either, the pill's edge is still the old one (the gap read 23 or 25 px
@@ -90,7 +90,7 @@ Item {
         function pillIsLaidOut() {
             const pill = find("statusTray")
             const inner = find("batteryStatus").parent
-            return Math.abs(pill.width - (inner.width + pill.bellSlot)) < 0.5
+            return Math.abs(pill.width - inner.width) < 0.5
         }
         // "" when the cluster clears the nav and sits in the safe area, else what is wrong.
         function clusterProblem(size, what) {
@@ -98,11 +98,17 @@ Item {
             const pill = find("statusTray")
             const u = tc.shell.u
             const navRight = nav.mapToItem(tc.shell, nav.width, 0).x
-            if (navRight + 24 * u > pill.x + 0.5)
-                return what + " at " + size[1] + "p: the cluster starts at " + pill.x + ", the nav ends at " + navRight
+            // The bell's glass pill sits between them (RUY-1170): the nav, a gap, the bell, a gap, the tray.
+            const bell = find("bellGlass")
+            const bellLeft = bell.mapToItem(tc.shell, 0, 0).x
+            const bellRight = bellLeft + bell.width
+            if (navRight + Theme.spaceM * u > bellLeft + 0.5)
+                return what + " at " + size[1] + "p: the bell starts at " + bellLeft + ", the nav ends at " + navRight + " (a gap of spaceM at least)"
+            if (Math.abs(bellRight + Theme.spaceM * u - pill.x) > 0.5)
+                return what + " at " + size[1] + "p: the bell ends at " + bellRight + ", the cluster starts at " + pill.x
             if (pill.x + pill.width > tc.shell.width - tc.shell.marginX + 1)
                 return what + " at " + size[1] + "p: inside the safe area, right edge " + (pill.x + pill.width)
-            if (find("batteryStatus").width + pill.bellSlot > pill.width)
+            if (find("batteryStatus").width > pill.width)
                 return what + ": the chips sit inside the tray"
             return ""
         }
@@ -170,9 +176,8 @@ Item {
                     tryCompare(find("activeProfileName"), "text", name)
                     checkCluster(size, "'" + name + "'", devices)
                     const chipsShown = chipIds().length
-                    // The bell (RUY-413) takes 64 u of the room: four full pads ("100%", three digits) now leave Ada
-                    // one or two chips and the rest in "N more", by a few pixels of the clock's width (two chips need
-                    // 11 px more at 720p with "07:59"); before the bell two always fitted.
+                    // The bell (RUY-413, the nav's last pill since RUY-1136) takes room: four full pads ("100%", three
+                    // digits) leave Ada one or two chips and the rest in "N more", by a few pixels of the clock's width.
                     if (name === "Ada")
                         verify(chipsShown >= 1, "a short name leaves room for a chip at " + size[1] + "p: " + chipsShown)
                     if (name === names[4] && size[1] === 720) {
@@ -215,6 +220,7 @@ Item {
             DeviceSettings.language = "en"
             tryCompare(Theme, "uiScale", 1)
             Bluetooth.mockReset()               // the two pads a test added are listed, connected and have batteries of their own
+            NotificationCentre.mockReset()      // a bell shot's posted row must not reach the next function (RUY-1175)
         }
 
         // T-301: the three slots go to pads and headsets before mice and keyboards, each group lowest first;
@@ -448,11 +454,9 @@ Item {
         function openMore() {
             keyClick(Qt.Key_Up)                                    // the nav, on Home
             tryVerify(() => find("sectionNav").activeFocus, 2000, "the nav has focus")
-            for (let i = 0; i < 4; ++i)
-                keyClick(Qt.Key_Right)                             // ... to the last pill
-            tryCompare(find("sectionNav"), "currentIndex", 4)
-            keyClick(Qt.Key_Right)                                 // ... on to the cluster's bell (RUY-413)
-            tryVerify(() => find("notificationBell").activeFocus, 2000, "Right from the last pill reaches the bell")
+            for (let i = 0; i < 5; ++i)
+                keyClick(Qt.Key_Right)                             // ... to the last pill, the bell (RUY-1136)
+            tryCompare(find("sectionNav"), "currentKey", "notifications")
             keyClick(Qt.Key_Right)                                 // ... and on to the chip
             tryVerify(() => find("batteryMore").activeFocus, 2000, "Right from the bell reaches the +N chip")
         }
@@ -486,14 +490,14 @@ Item {
             tryVerify(() => list.shown)
             keyClick(Qt.Key_Return)
             tryVerify(() => !list.shown && more.activeFocus, 2000, "Accept on Close closes too, focus on the chip")
-            // The chip leads back: Left to the bell, Left to the last pill, and Right twice again; Down into the
-            // page; Back leaves Home alone.
+            // The chip leads back: Left to the nav's last pill (the bell), Left to the gear, and Right twice again;
+            // Down into the page; Back leaves Home alone.
             keyClick(Qt.Key_Left)
-            tryVerify(() => find("notificationBell").activeFocus, 2000, "Left: the bell")
+            tryVerify(() => find("sectionNav").activeFocus && find("sectionNav").currentKey === "notifications", 2000, "Left: the bell")
             keyClick(Qt.Key_Left)
-            tryVerify(() => find("sectionNav").activeFocus && find("sectionNav").currentIndex === 4, 2000, "Left: the last pill")
+            tryVerify(() => find("sectionNav").activeFocus && find("sectionNav").currentKey === "settings", 2000, "Left: the gear")
             keyClick(Qt.Key_Right)
-            tryVerify(() => find("notificationBell").activeFocus)
+            tryVerify(() => find("sectionNav").currentKey === "notifications")
             keyClick(Qt.Key_Right)
             tryVerify(() => more.activeFocus)
             keyClick(Qt.Key_Down)
@@ -513,29 +517,122 @@ Item {
             return out
         }
 
-        // The flat tray (RUY-1109, 04 §5.5): no glass container; the bell is the one glass item; the clock's right edge
-        // is the safe area; the line is centred on the nav; the shade lies under it and goes with it.
-        function test_the_tray_is_flat_with_one_glass_bell() {
+        // The flat tray (RUY-1109, RUY-1136, 04 §5.5): no glass and no shade; the bell is the nav's last pill; the clock's
+        // right edge is the safe area; the line is centred on the nav (its ink: tst_tray_ink).
+        function test_the_tray_is_flat_without_a_shade() {
             Batteries.mockPopulate()
             openShell(1920, 1080)
             const tray = find("statusTray")
-            compare(descendants(tray, "glassBlur").length + descendants(tray, "glassFill").length, 2,
-                    "one glass pill in the tray (blur and fill): the bell's")
-            verify(descendants(find("notificationBell"), "glassFill").length === 1, "and it is the bell's")
+            compare(descendants(tray, "glassBlur").length + descendants(tray, "glassFill").length, 0, "no glass in the tray")
             verify(find("statusGlass") === null, "no glass container")
+            verify(find("trayShade") === null, "no shade")
             const clock = find("statusClock")
             const right = clock.mapToItem(tc.shell, clock.width, 0).x
             verify(Math.abs(right - (tc.shell.width - tc.shell.marginX)) < 1, "the clock's right edge is the safe area: " + right)
             const nav = find("sectionNav")
             const navMid = nav.mapToItem(tc.shell, 0, nav.height / 2).y
-            const bell = find("notificationBell")
-            compare(bell.width, Theme.buttonHeight * tc.shell.u)
+            const bell = find("navPill_notifications")
+            compare(bell.width, Theme.buttonHeight * tc.shell.u, "the bell is an icon pill, round like the gear")
+            compare(bell.width, find("navPill_settings").width)
             verify(Math.abs(bell.mapToItem(tc.shell, 0, bell.height / 2).y - navMid) < 1, "the bell is centred on the nav")
             verify(Math.abs(clock.mapToItem(tc.shell, 0, clock.height / 2).y - navMid) < 2, "the clock is on the line")
-            const shade = find("trayShade")
-            compare(shade.visible, tray.visible)
-            compare(shade.height, tray.y + tray.height + 2 * Theme.spaceXxl * tc.shell.u, "solid to the tray's bottom, then the fade")
-            compare(find("bellGlass").shade, shade.color, "the bell's glass takes the tray's shade as it is")
+            tc.shell.destroy()
+            wait(50)
+        }
+
+        // The bell's own glass pill (RUY-1170, 04 §5.5): right of the nav's pill, at the tray's left edge a gap (spaceM)
+        // before its first item, the nav pill's height and line, the bell inside it; it follows the tray as it grows.
+        function test_the_bell_has_its_own_pill_at_the_trays_left() {
+            openShell(1920, 1080)
+            const u = tc.shell.u
+            const nav = find("sectionNav")
+            const glass = find("sectionNavGlass")
+            const bell = find("bellGlass")
+            const tray = find("statusTray")
+            const pos = item => item.mapToItem(tc.shell, 0, 0)
+            compare(bell.height, glass.height, "the nav pill's height")
+            compare(bell.width, bell.height, "icon-only: round")
+            compare(pos(bell).y, pos(glass).y, "on the nav's line")
+            verify(pos(bell).x >= pos(glass).x + glass.width + Theme.spaceM * u, "right of the nav's pill, spaceM at least")
+            verify(pos(bell).x + bell.width < pos(tray).x, "left of the tray")
+            compare(pos(bell).x + bell.width + Theme.spaceM * u, pos(tray).x, "a gap before the tray's first item")
+            const pill = find("navPill_notifications")
+            verify(pos(pill).x > pos(bell).x && pos(pill).x + pill.width < pos(bell).x + bell.width, "the bell sits inside its glass")
+            verify(nav.width < pos(bell).x - pos(nav).x, "the nav's own pill does not hold the bell")
+            const before = pos(bell).x
+            const trayBefore = pos(tray).x
+            Batteries.mockPopulate()
+            tryVerify(() => find("batteryStatus").visible, 2000, "the batteries show")
+            tryVerify(() => pos(tray).x < trayBefore, 2000, "the tray grows to the left")
+            tryVerify(() => Math.abs(pos(bell).x + bell.width + Theme.spaceM * u - pos(tray).x) < 0.5, 2000, "the bell follows")
+            verify(pos(bell).x < before)
+            tc.shell.destroy()
+            wait(50)
+        }
+
+        // `item` lies inside the bell's glass (both in the shell's coordinates).
+        function inBellGlass(item, size, what) {
+            const glass = find("bellGlass")
+            const a = item.mapToItem(tc.shell, 0, 0)
+            const g = glass.mapToItem(tc.shell, 0, 0)
+            verify(a.x >= g.x - 0.5 && a.x + item.width <= g.x + glass.width + 0.5 && a.y >= g.y - 0.5 && a.y + item.height <= g.y + glass.height + 0.5,
+                   size + "p: " + what + " lies in the bell's glass: " + a.x + "," + a.y + " " + item.width + "x" + item.height)
+        }
+        // The names of the items of the nav that belong to the bell (and each one's check that it is inside the glass).
+        function bellItems(item, size, names) {
+            for (const child of item.children) {
+                if (child.objectName.indexOf("bell") === 0 || child.objectName.indexOf("_notifications") > 0) {
+                    names.push(child.objectName)
+                    if (child.visible && child.width > 0 && child.objectName !== "bellBadge" && child.objectName !== "bellBadgeText")
+                        inBellGlass(child, size, child.objectName)
+                }
+                bellItems(child, size, names)
+            }
+        }
+
+        // One bell pill only (RUY-1170 round 2): after focus goes Home, Settings, bell, nothing bell-shaped lies outside the
+        // bell's own glass: its fill and ring, its pill, its glyph; the nav's pill has no ghost of the highlight at the bell
+        // (a glide left at an old x showed as a stray disc beside the gear). At 1080p and 720p.
+        function test_only_one_bell_pill_after_the_focus_travels() {
+            Batteries.mockPopulate()
+            for (const size of [[1920, 1080], [1280, 720]]) {
+                openShell(size[0], size[1])
+                const nav = find("sectionNav")
+                keyClick(Qt.Key_Up)
+                tryVerify(() => nav.activeFocus, 2000)
+                for (let i = 0; i < nav.keys.length && nav.currentKey !== "notifications"; ++i)
+                    keyClick(Qt.Key_Right)                    // Home, Games, Media, Store, Settings, the bell
+                compare(nav.currentKey, "notifications", "the focus travelled to the bell")
+                tryVerify(() => !find("navGlide").visible, 2000, size[1] + "p: the nav's highlight is gone from the nav's pill")
+                const names = []
+                bellItems(nav, size[1], names)
+                verify(names.length >= 4, size[1] + "p: the bell's items were found: " + names)
+                compare(names.filter(n => n === "bellGlass").length, 1, "one bell glass")
+                compare(names.filter(n => n === "navPill_notifications").length, 1, "one bell pill")
+                tc.shell.destroy()
+                wait(50)
+            }
+        }
+
+        // D-pad around the bell (RUY-1170): the nav's order is unchanged, the tray's first item is next to it.
+        function test_dpad_goes_settings_bell_more_and_back() {
+            Batteries.mockPopulate()
+            openShell(1920, 1080)
+            const nav = find("sectionNav")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => nav.activeFocus, 2000, "up reaches the nav")
+            nav.currentIndex = nav.keys.indexOf("settings")
+            keyClick(Qt.Key_Right)
+            compare(nav.currentKey, "notifications", "Right from Settings is the bell")
+            keyClick(Qt.Key_Left)
+            compare(nav.currentKey, "settings", "Left from the bell is Settings")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("batteryMore").activeFocus, 2000, "Right from the bell is the tray's first item")
+            keyClick(Qt.Key_Left)
+            tryVerify(() => nav.activeFocus && nav.currentKey === "notifications", 2000, "Left comes back to the bell")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => !nav.activeFocus, 2000, "Down leaves the nav as from any pill")
             tc.shell.destroy()
             wait(50)
         }
@@ -550,7 +647,9 @@ Item {
             waitForRendering(tc.shell)
             tryVerify(() => settled() && pillIsLaidOut(), 2000, "the tray is laid out")
             const clock = find("statusClock")
-            const where = () => [more.mapToItem(tc.shell, 0, 0).x, more.width, clock.mapToItem(tc.shell, 0, 0).x]
+            // The chip's place relative to the clock: the clock text changes width every minute (HH:mm in a proportional
+            // font) and the right-anchored tray moves with it, so absolute x would read that as a shift.
+            const where = () => [more.mapToItem(tc.shell, 0, 0).x - clock.mapToItem(tc.shell, 0, 0).x, more.width]
             const before = where()
             openMore()
             compare(focus.visible, true)
@@ -561,10 +660,10 @@ Item {
             compare(focus.width, more.width + 2 * Theme.spaceS * u, "the content and spaceS each side")
             compare(focus.border.width, Theme.focusRingWidth * u)
             compare(where(), before, "nothing shifts")
-            compare(findChild(find("notificationBell"), "bellSurface").visible, false, "the bell's focus fill is off while it is not focused")
+            compare(find("navPillFill_notifications").border.width, 0, "the bell's ring is off while it is not focused")
             keyClick(Qt.Key_Left)
-            tryVerify(() => find("notificationBell").activeFocus, 2000)
-            compare(findChild(find("notificationBell"), "bellSurface").visible, true, "the bell's focus fill and ring")
+            tryVerify(() => find("sectionNav").activeFocus && find("sectionNav").currentKey === "notifications", 2000)
+            compare(find("navPillFill_notifications").border.width, Theme.focusRingWidth * u, "the bell's ring, as every pill's")
             compare(focus.visible, false)
             tc.shell.destroy()
             wait(50)
@@ -716,6 +815,45 @@ Item {
 
         // T-301: the "N more" chip with its focus ring and the list it opens, in English and Turkish, and
         // the cluster at larger UI sizes.
+        // The bell on its own pill at the tray's left (RUY-1170): focused on Home, then current on its page and focused again
+        // from the page's top stop, English and Turkish, at 1080p and 720p.
+        function test_zz_bell_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Batteries.mockPopulate()
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
+                    openShell(size[0], size[1])
+                    const nav = find("sectionNav")
+                    keyClick(Qt.Key_Up)
+                    tryVerify(() => nav.activeFocus, 2000)
+                    nav.currentIndex = nav.keys.indexOf("notifications")
+                    tryVerify(() => !find("navGlide").visible, 2000, "the nav's highlight has left the nav's pill")
+                    waitForRendering(tc.shell)
+                    grabImage(tc.shell).save(shotsDir + "/bell-place-" + lang + "-" + size[2] + "-focused.png")
+                    if ((lang === "en" && size[2] === "1080") || (lang === "tr" && size[2] === "720")) {
+                        // The unread badge on the moved bell.
+                        NotificationCentre.post({ title: "Badge", kind: "info", source: "system" })
+                        tryVerify(() => find("bellBadge").visible, 2000, "the badge shows")
+                        waitForRendering(tc.shell)
+                        grabImage(tc.shell).save(shotsDir + "/bell-place-" + lang + "-" + size[2] + "-badge.png")
+                    }
+                    keyClick(Qt.Key_Return)                          // its page: the bell is current
+                    tryVerify(() => tc.shell.navSection === "notifications", 2000)
+                    tryVerify(() => tc.shell.topSettled(), 3000, "the page has settled")
+                    for (let i = 0; i < 4 && !nav.activeFocus; ++i)       // from the first row up to the top stop, then the nav
+                        keyClick(Qt.Key_Up)
+                    tryVerify(() => nav.activeFocus, 2000, "Up from the page's top stop reaches the nav")
+                    waitForRendering(tc.shell)
+                    grabImage(tc.shell).save(shotsDir + "/bell-place-" + lang + "-" + size[2] + "-current.png")
+                    tc.shell.destroy()
+                    wait(50)
+                }
+            }
+            DeviceSettings.language = "en"
+        }
+
         function test_zz_more_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -727,8 +865,8 @@ Item {
                 openMore()
                 wait(500)
                 grabImage(tc.shell).save(shotsDir + "/battery-more-" + lang + ".png")
-                keyClick(Qt.Key_Left)                              // the bell, focused (RUY-1109)
-                tryVerify(() => find("notificationBell").activeFocus, 2000)
+                keyClick(Qt.Key_Left)                              // the bell, focused (the nav's last pill, RUY-1136)
+                tryVerify(() => find("sectionNav").activeFocus && find("sectionNav").currentKey === "notifications", 2000)
                 wait(300)
                 grabImage(tc.shell).save(shotsDir + "/battery-bell-focus-" + lang + ".png")
                 keyClick(Qt.Key_Right)

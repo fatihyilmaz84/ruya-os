@@ -13,21 +13,17 @@
 # Exit code 0 = fine, 1 = findings.
 #
 #   .\scripts\lint-vm-checks.ps1
+#   .\scripts\lint-vm-checks.ps1 -Quick     # skips only section 2 (test-vm-checks.sh, the minutes); prints a SKIPPED line
+# -Quick (RUY-1217) is for the loop that edits this lint or vm-queue-lib.ps1 (revert-check.ps1 -Mode vmlint passes it).
+# It is never a gate: dev.ps1 (test) and CI run the full lint. dev.ps1's Test-VmChecks fails unless the output is that
+# of a complete run (no SKIPPED line, the test-vm-checks.sh summary, the full ok line), and lint-quick-callers.ps1
+# fails if any script, workflow or hook but revert-check.ps1 passes the switch.
+param([switch]$Quick)
 $Repo = Split-Path -Parent $PSScriptRoot
 $Scripts = Join-Path $Repo "scripts"
 $problems = New-Object System.Collections.Generic.List[string]
 . (Join-Path $Scripts "vm-queue-lib.ps1")
-
-function Find-Bash {
-    foreach ($p in "$env:ProgramFiles\Git\bin\bash.exe", "$env:ProgramFiles\Git\usr\bin\bash.exe") {
-        if ($p -and (Test-Path $p)) { return $p }
-    }
-    # Not the WSL launcher in System32: it would run the script in another distribution.
-    $c = Get-Command bash -ErrorAction SilentlyContinue |
-        Where-Object { $_.Source -notmatch 'System32|WindowsApps' } | Select-Object -First 1
-    if ($c) { return $c.Source }
-    return $null
-}
+. (Join-Path $Scripts "lib-bash.ps1")
 
 # A native tool's complaint on stderr must not end the script (Windows PowerShell 5.1 turns it into an
 # error record).
@@ -85,6 +81,8 @@ foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
     $extra = @($listed | Where-Object { $_ -notin $dispatched })
     if ($missing) { $problems.Add("scripts/$($f.Name): dispatches but does not list in '# modes:': $($missing -join ' ')") }
     if ($extra) { $problems.Add("scripts/$($f.Name): lists in '# modes:' but does not dispatch: $($extra -join ' ')") }
+    # the `# needs:` lines (RUY-1163): readable, a known keyword, every mode named is one the script lists
+    foreach ($p in @(Get-VmNeedsProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
 }
 
 # 1d. The queue's skip rules on a temporary tree: a mode not listed, no modes line, a missing script,
@@ -95,8 +93,56 @@ try {
     New-Item -ItemType Directory -Force $qs | Out-Null
     [IO.File]::WriteAllText((Join-Path $qs "vm-a-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-b-check.sh"), "#!/usr/bin/env bash`n")
-    [IO.File]::WriteAllText((Join-Path $qs "vm-play-check.sh"), "#!/usr/bin/env bash`n# modes: check helper verify perms remove launch launch-windows parse`n")
+    [IO.File]::WriteAllText((Join-Path $qs "vm-play-check.sh"), "#!/usr/bin/env bash`n# modes: check helper verify perms remove launch launch-windows bundled parse`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-library-check.sh"), "#!/usr/bin/env bash`n# modes: check play`n")
+    # The `# needs:` reader (RUY-1163): a listed mode, a mode not listed, `all`, no line, the default mode of
+    # a bare call, and the lines that cannot be read (each must carry an error; the 1c loop fails on it).
+    $needsHead = "#!/usr/bin/env bash`n"
+    $needFixtures = @(
+        @{ name = "needs-listed"; head = "# modes: check other`n# needs: profile check`n"; check = "vm-n-check.sh check"; want = $true },
+        @{ name = "needs-other-mode"; head = "# modes: check other`n# needs: profile check`n"; check = "vm-n-check.sh other"; want = $false },
+        @{ name = "needs-bare-default"; head = "# modes: other check`n# needs: profile check`nmode=`"`${1:-check}`"`n"; check = "vm-n-check.sh"; want = $true },
+        @{ name = "needs-bare-not-default"; head = "# modes: other check`n# needs: profile other`nmode=`"`${1:-check}`"`n"; check = "vm-n-check.sh"; want = $false },
+        @{ name = "needs-bare-after-function-default"; head = "# modes: check other`n# needs: profile check`nwho() { local u=`"`${1:-root}`"; }`nmode=`"`${1:-check}`"`n"; check = "vm-n-check.sh"; want = $true },
+        @{ name = "needs-all"; head = "# modes: check other`n# needs: profile all`n"; check = "vm-n-check.sh other"; want = $true },
+        @{ name = "needs-none"; head = "# modes: check other`n"; check = "vm-n-check.sh check"; want = $false },
+        @{ name = "needs-prose-comment"; head = "# modes: check`n# needs the shell running`n"; check = "vm-n-check.sh check"; want = $false },
+        @{ name = "needs-unlisted-mode"; head = "# modes: check`n# needs: profile check ghost`n"; check = "vm-n-check.sh ghost"; want = $true; bad = "does not list: ghost" },
+        @{ name = "needs-unknown-keyword"; head = "# modes: check`n# needs: pad check`n"; check = "vm-n-check.sh check"; want = $false; bad = "unknown need 'pad'" },
+        @{ name = "needs-empty"; head = "# modes: check`n# needs:`n"; check = "vm-n-check.sh check"; want = $false; bad = "no keyword" },
+        @{ name = "needs-no-mode"; head = "# modes: check`n# needs: profile`n"; check = "vm-n-check.sh check"; want = $false; bad = "lists no mode" },
+        @{ name = "needs-all-and-mode"; head = "# modes: check`n# needs: profile all check`n"; check = "vm-n-check.sh check"; want = $false; bad = "cannot be combined" },
+        @{ name = "needs-twice"; head = "# modes: check other`n# needs: profile check`n# needs: profile other`n"; check = "vm-n-check.sh check"; want = $true; bad = "declared twice" }
+    )
+    foreach ($nf in $needFixtures) {
+        [IO.File]::WriteAllText((Join-Path $qs "vm-n-check.sh"), $needsHead + $nf.head)
+        $got = Get-CheckNeedsProfile $nf.check $qs
+        if ($got -ne $nf.want) { $problems.Add("needs fixture '$($nf.name)': '$($nf.check)' needs a profile = $got, want $($nf.want)") }
+        $bad = @(Get-VmNeedsProblems (Join-Path $qs "vm-n-check.sh"))
+        if ($nf.bad) {
+            if (-not ($bad | Where-Object { $_ -like "*$($nf.bad)*" })) { $problems.Add("needs fixture '$($nf.name)': the lint would not report '$($nf.bad)', got: $($bad -join ' | ')") }
+        } elseif ($bad) { $problems.Add("needs fixture '$($nf.name)': reported a problem on a good line: $($bad -join ' | ')") }
+    }
+    # the real scripts, the answers the hard-coded list of vm-queue.ps1 gave (the default queue and the
+    # modes around it); a bare vm-platform-check.sh and vm-runner-check.sh run `check`, which needs it
+    foreach ($e in @(
+        @("vm-x11-check.sh", $true), @("vm-x11-check.sh check", $true), @("vm-x11-check.sh clean", $true),
+        @("vm-runner-check.sh check", $true), @("vm-runner-check.sh sample", $true), @("vm-runner-check.sh newest", $false), @("vm-runner-check.sh steam", $false),
+        @("vm-library-check.sh steam", $true), @("vm-library-check.sh installations", $true), @("vm-library-check.sh check", $false), @("vm-library-check.sh play", $false), @("vm-library-check.sh seed", $false),
+        @("vm-platform-check.sh check", $true), @("vm-platform-check.sh identity", $true), @("vm-platform-check.sh deputy", $true), @("vm-platform-check.sh clean", $false), @("vm-platform-check.sh", $true),
+        @("vm-session-check.sh check", $false), @("vm-notifications-check.sh check", $false), @("vm-sounds-check.sh", $false), @("vm-storage-check.ps1 scan", $false), @("vm-reboot-check.ps1 -SavedOutput", $false)
+    )) {
+        $got = Get-CheckNeedsProfile $e[0] $Scripts
+        if ($got -ne $e[1]) { $problems.Add("vm-queue needs: '$($e[0])' needs a profile = $got, want $($e[1]) (its '# needs:' line)") }
+    }
+    # The real default queue of vm-queue.ps1 (read with the parser, not a pattern): exactly these checks
+    # sign a profile in, the ones the old hard-coded list matched plus the bare vm-platform-check.sh
+    $qa = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Scripts "vm-queue.ps1"), [ref]$null, [ref]$null)
+    $checksParam = $qa.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq "Checks" }
+    $defaultChecks = @(& ([scriptblock]::Create($checksParam.DefaultValue.Extent.Text)))
+    $needing = @($defaultChecks | Where-Object { Get-CheckNeedsProfile $_ $Scripts })
+    $wantNeeding = @("vm-x11-check.sh", "vm-library-check.sh steam", "vm-platform-check.sh")
+    if ($defaultChecks.Count -lt 10 -or ($needing -join "|") -ne ($wantNeeding -join "|")) { $problems.Add("vm-queue.ps1 default checks ($($defaultChecks.Count)): those that sign a profile in are '$($needing -join ' | ')', want '$($wantNeeding -join ' | ')'") }
     # The dispatch reader on one fixture per shape (RUY-890): the canonical forms are read, every other
     # top-level mention of $1 (or of a name assigned from it) fails, never counts as single-mode.
     # Lines are single-quoted PowerShell strings, so the shell text needs no escaping.
@@ -104,6 +150,9 @@ try {
         # PASS: the canonical forms, and function bodies
         @{ name = "canonical-assigned"; modes = "check extra"; unreadable = 0; lines = @('mode="${1:-check}"', 'case "$mode" in', '    check) ;;', '    extra) ;;', 'esac') },
         @{ name = "canonical-assigned-no-colon"; modes = "check extra"; unreadable = 0; lines = @('mode="${1-check}"', 'case "$mode" in', '    check) ;;', '    extra) ;;', 'esac') },
+        @{ name = "default-after-function-body"; modes = "check"; default = "check"; unreadable = 0; lines = @('who() { local u="${1:-root}"; }', 'g() {', '    local v="${1:-other}"', '}', 'mode="${1:-check}"', 'case "$mode" in', '    check) ;;', 'esac') },
+        @{ name = "default-after-heredoc"; modes = "check"; default = "check"; unreadable = 0; lines = @('cat <<EOF', 'x="${1:-root}"', 'EOF', 'case "${1:-check}" in', '    check) ;;', 'esac') },
+        @{ name = "default-of-none"; modes = ""; default = $null; unreadable = 0; lines = @('# modes: none', 'echo hi') },
         @{ name = "canonical-case"; modes = "check other"; unreadable = 0; lines = @('case "${1:-check}" in', '    check) ;;', '    other) ;;', 'esac') },
         @{ name = "canonical-test"; modes = "check extra"; unreadable = 0; lines = @('if [ "${1:-check}" = extra ]; then :; fi') },
         @{ name = "canonical-assigned-test"; modes = "check extra"; unreadable = 0; lines = @('mode="${1:-check}"', 'if [ "$mode" == extra ]; then :; fi', 'run_it "$mode"', 'echo "the mode is $mode"') },
@@ -140,6 +189,7 @@ try {
         [IO.File]::WriteAllText($sp, "#!/usr/bin/env bash`n" + ($s.lines -join "`n") + "`n")
         $d = Get-VmDispatchedModes $sp
         if ($s.unreadable -eq 0 -and ($d.modes -join " ") -ne $s.modes) { $problems.Add("mode dispatch fixture '$($s.name)': read modes '$($d.modes -join ' ')', want '$($s.modes)'") }
+        if ($s.ContainsKey("default") -and $d.default -ne $s.default) { $problems.Add("mode dispatch fixture '$($s.name)': default mode '$($d.default)', want '$($s.default)'") }
         if ($d.unreadable.Count -ne $s.unreadable) { $problems.Add("mode dispatch fixture '$($s.name)': $($d.unreadable.Count) unreadable lines, want $($s.unreadable)") }
     }
     $rules = @(
@@ -151,7 +201,7 @@ try {
         @{ check = "vm-play-check.sh parse"; skip = $false },
         @{ check = "vm-library-check.sh check"; skip = $false }
     )
-    foreach ($c in @("vm-play-check.sh", "vm-play-check.sh check", "vm-play-check.sh helper", "vm-play-check.sh verify", "vm-play-check.sh perms", "vm-play-check.sh remove", "vm-play-check.sh launch", "vm-play-check.sh launch-windows", "vm-library-check.sh play")) {
+    foreach ($c in @("vm-play-check.sh", "vm-play-check.sh check", "vm-play-check.sh helper", "vm-play-check.sh verify", "vm-play-check.sh perms", "vm-play-check.sh remove", "vm-play-check.sh launch", "vm-play-check.sh launch-windows", "vm-play-check.sh bundled", "vm-library-check.sh play")) {
         $rules += @{ check = $c; skip = $true; why = "scripts/play-vm-files.sh" }
     }
     foreach ($r in $rules) {
@@ -170,12 +220,16 @@ try {
         if ($got) { $problems.Add("vm-queue rules: '$c' should run with both files, got: $got") }
     }
     if ((Get-PlayVmFiles $qt).files.Count -ne 2) { $problems.Add("vm-queue rules: Get-PlayVmFiles does not list both files") }
-    # launch-windows also needs the Windows sample (RUY-902), and only it: the other checks run without it
-    $got = Get-CheckSkip "vm-play-check.sh launch-windows" $qs $qt
-    if (-not $got -or $got -notlike "*hello-play-wine.play.zip*") { $problems.Add("vm-queue rules: 'vm-play-check.sh launch-windows' should be SKIPPED without the Windows sample, got: $got") }
+    # launch-windows (RUY-902) and bundled (RUY-1248) also need the Windows sample, and only they: the other checks run without it
+    foreach ($m in @("launch-windows", "bundled")) {
+        $got = Get-CheckSkip "vm-play-check.sh $m" $qs $qt
+        if (-not $got -or $got -notlike "*hello-play-wine.play.zip*") { $problems.Add("vm-queue rules: 'vm-play-check.sh $m' should be SKIPPED without the Windows sample, got: $got") }
+    }
     [IO.File]::WriteAllText((Join-Path $pd "hello-play-wine.play.zip"), "x")
-    $got = Get-CheckSkip "vm-play-check.sh launch-windows" $qs $qt
-    if ($got) { $problems.Add("vm-queue rules: 'vm-play-check.sh launch-windows' should run with the Windows sample, got: $got") }
+    foreach ($m in @("launch-windows", "bundled")) {
+        $got = Get-CheckSkip "vm-play-check.sh $m" $qs $qt
+        if ($got) { $problems.Add("vm-queue rules: 'vm-play-check.sh $m' should run with the Windows sample, got: $got") }
+    }
     if ((Get-PlayVmFiles $qt).files.Count -ne 3) { $problems.Add("vm-queue rules: Get-PlayVmFiles does not list the Windows sample") }
 } finally { Remove-Item -Recurse -Force $qt -ErrorAction SilentlyContinue }
 
@@ -186,9 +240,13 @@ if (-not $devSetup.Contains($script:PlayCommand)) { $problems.Add("docs/dev-setu
 if (@([regex]::Matches($devSetup, 'wsl -d FedoraLinux-44[^\r\n`]*play-vm-files\.sh') | ForEach-Object { $_.Value } | Sort-Object -Unique).Count -gt 1) { $problems.Add("docs/dev-setup.md gives more than one WSL command for play-vm-files.sh") }
 
 # 2. the host tests on canned data
-$r = Run-Native $bash @((Join-Path $Scripts "test-vm-checks.sh") -replace '\\', '/')
-$r.out -split "`n" | ForEach-Object { Write-Host "    $_" }
-if ($r.code -ne 0) { $problems.Add("scripts/test-vm-checks.sh failed (see above)") }
+if ($Quick) {
+    Write-Host "    SKIPPED (-Quick): test-vm-checks.sh" -ForegroundColor Yellow
+} else {
+    $r = Run-Native $bash @((Join-Path $Scripts "test-vm-checks.sh") -replace '\\', '/')
+    $r.out -split "`n" | ForEach-Object { Write-Host "    $_" }
+    if ($r.code -ne 0) { $problems.Add("scripts/test-vm-checks.sh failed (see above)") }
+}
 
 # 3. vm-iso-check.ps1 refuses the development disks (it erases its -Disk). The throw happens before
 # anything else, so no QEMU is started; the control runs use a QemuDir that does not exist, so a disk
@@ -220,5 +278,6 @@ if ($problems.Count -gt 0) {
     Write-Host "    VM check lint: $($problems.Count) finding(s)" -ForegroundColor Red
     exit 1
 }
-Write-Host "    VM check lint: ok ($($bashScripts.Count) shell scripts, VM check host tests, ISO check refusals)"
+if ($Quick) { Write-Host "    VM check lint: ok, QUICK ($($bashScripts.Count) shell scripts, ISO check refusals; test-vm-checks.sh SKIPPED)" }
+else { Write-Host "    VM check lint: ok ($($bashScripts.Count) shell scripts, VM check host tests, ISO check refusals)" }
 exit 0
