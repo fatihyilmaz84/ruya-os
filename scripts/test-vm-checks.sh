@@ -2888,6 +2888,47 @@ lr="$(sed -n '/^launch_checks() {/,/^launch_run() {/p' "$here/vm-play-check.sh")
 [ "$(grep -c 'offline on "\$work"' "$here/vm-play-check.sh")" = 1 ] && [ "$(grep -B2 'offline on "\$work"' "$here/vm-play-check.sh" | grep -c '^    lrouted=1$')" = 1 ] && [ "$(grep -c 'offline off "\$work"' "$here/vm-play-check.sh")" = 2 ] && pass "vm-play-check.sh launch-windows sets its routes flag before it takes the routes away, once, and gives them back (after the launches and in the cleanup)" || fail "vm-play-check.sh: the offline calls changed"
 out="$(sed -n '/^if \[ "\$mode" = launch-windows \]/,/^fi$/p' "$here/vm-play-check.sh")"; expect_contains "vm-play-check.sh launch-windows is its own mode" "$out" "launch_run launchwindows windows_pkg launch_windows_checks"
 grep -q 'zip=/root/hello-play-wine.play.zip' "$here/vm-play-check.sh" && pass "vm-play-check.sh launch-windows defaults to the Windows sample's zip" || fail "vm-play-check.sh: launch-windows has no default zip"
+# RUY-1247: the rollback step of launch-windows, run against a stubbed world (build 5 deployed, the game
+# tree and the prefix save at launch 3): the rolled-back launch is edition=1 and counts on, the reinstalled
+# build is edition=2 and counts on. A rollback that changes nothing, or a save that restarts, FAILs.
+# The step is called once, after the update's checks and before the routes come back, as a function of its own.
+lwr_run() { # <good|norollback|lostsave>: the step's output, then its exit code
+    local w="$tmp/lwr" m="$1"
+    rm -rf "$w"; mkdir -p "$w/data/.ruya-play" "$w/game/Program" "$w/state/incoming"
+    echo 5 > "$w/build"; printf 'launches=3\nedition=2\nbeside=3\n' > "$w/report"; printf 'launches=3\n' > "$w/game/Program/beside.txt"
+    (
+        fail=0; state="$w/state"; report="$w/report"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        parse() { pc "$@"; }
+        call() { printf '{"type":"ssua(sss)a(sss)","data":["ok","1.0.0",4,[],[]]}\n'; }
+        rollback_wait() { echo "rollback" >> "$w/log"; [ "$m" = norollback ] || echo 4 > "$w/build"; [ "$m" = lostsave ] && : > "$w/reset"; echo "ok ok job1"; }
+        install_wait() { echo "install" >> "$w/log"; echo 5 > "$w/build"; echo ok; }
+        build_in() { cat "$w/build"; }
+        launcher_state() { echo "epoch=1 setup_done=first-run runner=system/r1 game=$(cat "$w/build")"; }
+        expect_exit() { echo "exit $2" >> "$w/log"; }
+        start_app() {
+            local n=$(( $(kv "$report" launches) + 1 )) e=1
+            [ -e "$w/reset" ] && { n=1; rm -f "$w/reset"; }
+            [ "$(cat "$w/build")" = 5 ] && e=2
+            printf 'launches=%s\nedition=%s\nbeside=%s\n' "$n" "$e" "$n" > "$report"; printf 'launches=%s\n' "$n" > "$w/game/Program/beside.txt"
+            echo "start $2" >> "$w/log"
+        }
+        eval "$(sed -n '/^kv() {/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^launch_windows_rollback() {/,/^}/p' "$here/vm-play-check.sh")"
+        launch_windows_rollback play.x "$report" "$w/game" "$w/data" 5 r1
+        echo "rc=$? fail=$fail"
+    ) 2>&1
+}
+got="$(lwr_run good)"
+if echo "$got" | grep -q '^FAIL'; then fail "launch-windows rollback step: a good world FAILs: $(echo "$got" | grep '^FAIL' | head -2)"; else pass "launch-windows rollback step: a good world has no FAIL line"; fi
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ' ' < "$tmp/lwr/log")" = "rollback start 4 exit 4 install start 5 exit 5 " ] && pass "launch-windows rollback step: Rollback, a launch (4), the reinstall, a launch (5), in that order" || fail "launch-windows rollback step: '$(echo "$got" | tail -1)', calls '$(tr '\n' ' ' < "$tmp/lwr/log")'"
+echo "$got" | grep -q 'PASS: edition=1: ' && echo "$got" | grep -q 'PASS: beside.txt and the prefix save kept counting (launches=5)' && pass "launch-windows rollback step: the first build's edition after the rollback, the counters at 5 after the reinstall" || fail "launch-windows rollback step: the proofs are missing: $got"
+got="$(lwr_run norollback)"
+echo "$got" | grep -q 'FAIL: check.txt says edition=2 after the rollback, want 1' && pass "launch-windows rollback step: a rollback that left build 5 in place FAILs" || fail "launch-windows rollback step: a no-op rollback was not caught: $got"
+got="$(lwr_run lostsave)"
+echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$got" | grep -q 'FAIL: beside.txt after the rollback' && pass "launch-windows rollback step: a save that restarted at 1 FAILs (prefix and game tree)" || fail "launch-windows rollback step: a lost save was not caught: $got"
+grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
+head -2 "$here/vm-play-check.sh" | grep -q '^# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid signals sysrunner verify winpkg withid$' && pass "vm-play-check.sh: the mode list is unchanged by the rollback step" || fail "vm-play-check.sh: the header's mode list changed"
 
 echo "== vm-library-check.sh runners: Library1 ListRunners and the runner choice (RUY-959) =="
 rj() { printf '%s' "$1" | bash "$here/vm-library-check.sh" runnersjudge 2>&1; }

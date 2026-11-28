@@ -80,6 +80,10 @@
 #          its check.ini changed: bumpbuild) is installed over it and launched a third time: check.exe
 #          reads the new check.ini (edition=2: the file it never changed was replaced), beside.txt
 #          says launches=3 (what it wrote was kept) and game_build is the new build
+#          RUY-1247 (the rollback clause): then Play1 GetPrevious names the first build and Rollback (admin) puts
+#          it back; a fourth launch reads the first build's check.ini (edition=1), beside.txt and the prefix
+#          save keep counting (4) and game_build is the first build again; the next build installs again over
+#          it and a fifth launch is edition=2, counting on (5). (The native rollback mode has the rest.)
 #          RUY-1039: in the app's sandbox, with the runner's files/lib/x86_64-linux-gnu first in
 #          LD_LIBRARY_PATH as the proton script has it, libSDL2, libSDL3, libudev, libvulkan, libfreetype,
 #          libgnutls and libpulse each load (a child process per library: an abort is a FAIL line); and
@@ -1278,6 +1282,42 @@ launch_checks() {
     sigsys_checks
 }
 
+# launch_windows_rollback <app> <check.txt> <game tree> <data> <next build> <runner> (RUY-1247): after the
+# update to build <next> has launched (launch 3), Play1 rolls back to the first build: the next launch
+# (4) is the first build's (its check.ini, edition=1) on the game tree and the prefix it already had; then
+# build <next> installs again over it and launches (5). Returns 1 when a step the rest needs failed.
+launch_windows_rollback() {
+    local app="$1" report="$2" game="$3" data="$4" next="$5" runner="$6" first out st job want got
+    first=$((next - 1))
+    echo "--- a rollback to build $first, then build $next again"
+    out="$(call GetPrevious s "$app")"
+    [ "$(echo "$out" | parse status) $(echo "$out" | parse nth 2)" = "ok $first" ] && ok "GetPrevious names build $first" || { bad "GetPrevious after the update: $out"; return 1; }
+    read -r st job _ <<< "$(rollback_wait "$app")"
+    [ "$st $job" = "ok ok" ] && ok "Rollback finishes ok" || { bad "Rollback: $st $job"; return 1; }
+    [ "$(build_in "/var/lib/flatpak/app/$app/current/active/files/play.json")" = "$first" ] && ok "the deployment is build $first again" || bad "the deployed build after the rollback: $(build_in "/var/lib/flatpak/app/$app/current/active/files/play.json")"
+    start_app "$app" 4 || return 1
+    expect_exit "$app" 4 300 '0 quit' "check.exe ends by itself after the rollback" || return 1
+    [ "$(kv "$report" edition)" = 1 ] && ok "edition=1: the rolled-back build's check.ini replaced build $next's" || bad "check.txt says edition=$(kv "$report" edition) after the rollback, want 1"
+    [ "$(kv "$report" beside)" = 4 ] && [ "$(kv "$game/Program/beside.txt" launches)" = 4 ] && ok "beside.txt survived the rollback (launches=4): the game tree is the profile's own" \
+        || bad "beside.txt after the rollback: check.txt says beside=$(kv "$report" beside), the file says launches=$(kv "$game/Program/beside.txt" launches)"
+    [ "$(kv "$report" launches)" = 4 ] && ok "the save in the prefix survived the rollback (launches=4)" || bad "launches is $(kv "$report" launches) after the rollback, not 4"
+    want="epoch=1 setup_done=first-run runner=system/$runner game=$first"
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "$want" ] && ok "the status file records the first build's tree again: $got" || bad "the launcher's status file after the rollback says '$got', want '$want'"
+    [ ! -e "$data/.ruya-play/game.new" ] && ok "no rebuild is left half-done after the rollback (no game.new)" || bad "$data/.ruya-play/game.new is still there after the rollback"
+    # The package of build <next> is still in incoming/: above the rolled-back build, it is an update again.
+    got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
+    [ "$got" = ok ] && ok "build $next installs again over the rolled-back one" || { bad "build $next after the rollback: $got"; return 1; }
+    start_app "$app" 5 || return 1
+    expect_exit "$app" 5 300 '0 quit' "check.exe ends by itself after the second update" || return 1
+    [ "$(kv "$report" edition)" = 2 ] && ok "edition=2 again: build $next's check.ini" || bad "check.txt says edition=$(kv "$report" edition) after the second update, want 2"
+    [ "$(kv "$report" beside)" = 5 ] && [ "$(kv "$game/Program/beside.txt" launches)" = 5 ] && [ "$(kv "$report" launches)" = 5 ] && ok "beside.txt and the prefix save kept counting (launches=5)" \
+        || bad "after the second update: beside=$(kv "$report" beside), beside.txt launches=$(kv "$game/Program/beside.txt" launches), launches=$(kv "$report" launches), want 5"
+    want="epoch=1 setup_done=first-run runner=system/$runner game=$next"
+    got="$(launcher_state "$data/.ruya-play/state.json")"
+    [ "$got" = "$want" ] && ok "the status file records build $next's tree again: $got" || bad "the launcher's status file after the second update says '$got', want '$want'"
+}
+
 # launch-windows: the Windows sample, offline, with a 32-bit command-line program.
 launch_windows_checks() {
     local app="play.$appid" user="ruya-$lprof" data pdir report runner perms want got ref game module next
@@ -1369,6 +1409,7 @@ launch_windows_checks() {
     got="$(launcher_state "$data/.ruya-play/state.json")"
     [ "$got" = "$want" ] && ok "the status file records the new build's tree: $got" || bad "the launcher's status file after the update says '$got', want '$want'"
     [ ! -e "$data/.ruya-play/game.new" ] && ok "no rebuild is left half-done (no game.new)" || bad "$data/.ruya-play/game.new is still there after the update"
+    launch_windows_rollback "$app" "$report" "$game" "$data" "$next" "$runner" || return
     offline off "$work" && lrouted=0 || bad "the default routes could not be restored"
     avc_checks
     sigsys_checks
