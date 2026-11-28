@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# modes: create guests introspect lifecycle security state private helper
+# modes: create guests introspect lifecycle security state private helper follow
 # Looks at the Profiles service inside a running VM (T-120). Copy it over and run it as root:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-profiles-check.sh image/security-baseline.json root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-profiles-check.sh [introspect|state|security|create|lifecycle|guests|private|helper]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-profiles-check.sh [introspect|state|security|create|lifecycle|guests|private|helper|follow]
+# follow (RUY-1275, ADR-045 amendment 2026-11-28, after create; ADMIN_ID/ADMIN_PIN/KID_ID override p1/1234 and
+# the second profile without a PIN): PASS/FAIL, exit 1 on a failure: ruya-notifications and ruya-platform saw
+# each switch of the active profile (Lock, kid, Lock, admin, kid, admin: PropertiesChanged alone) and a guest
+# made and removed while the admin is signed in (ProfilesChanged alone), each within 5 s
+# (FOLLOW_TRIES, 0.2 s apart): Notifications1 refuses a settings write while it sees nobody, its Quiet is the
+# active profile's (kid false, admin true; both put back afterwards), a removed guest's items are gone;
+# Platform1's ListPermissions answers ok for the new guest and invalid-argument once it is removed, and
+# ruya-platform logs each active profile and the dropped permissions. Ends locked.
 # security: the unit is active, and systemd-analyze security of ruya-profiles and of the accounts
 # helper (ADR-049), recorded for image/security-baseline.json.
 # No argument = state: what the service lists and what is on disk.
@@ -400,6 +408,133 @@ print(s.recv(128).decode(errors="replace").strip() or "NO-REPLY")' "$socket" "$2
     if [ "${made:-0}" -ge 1 ]; then pass "the helper's journal has $made 'create ... regular: ok' line(s)"; else fail "no 'ruya-accounts: create p<n> regular: ok' line in the helper's journal (run create first)"; fi
     if [ "$fails" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "$fails CHECK(S) FAILED"; exit 1; fi
     ;;
+follow)
+    # RUY-1275 (ADR-045 amendment 2026-11-28): Profiles1's broadcasts reach the services that follow
+    # them. Each step changes one thing, so it sends one signal: a switch between kept profiles with no
+    # guest is PropertiesChanged alone, a guest made or removed while someone else is signed in is
+    # ProfilesChanged alone. Notifications1 shows what it followed on the bus (a settings write is
+    # refused while it sees nobody; Quiet is the active profile's; a removed guest's items are gone);
+    # Platform1 shows the guests it knows (ListPermissions answers invalid-argument for one it does not
+    # know) and logs each active profile it takes over (nothing on the bus shows that).
+    admin="${ADMIN_ID:-p1}"
+    admin_pin="${ADMIN_PIN:-1234}"
+    nsvc=org.ruyaos.Notifications1
+    npath=/org/ruyaos/Notifications1
+    psvc=org.ruyaos.Platform1
+    ppath=/org/ruyaos/Platform1
+    pman=org.ruyaos.Platform1.Manage
+    tries="${FOLLOW_TRIES:-25}"   # 0.2 s apart: 5 s (the host fixtures set 1)
+    cursor=""
+    # until_ok <what> <cmd...>: runs cmd every 0.2 s until it succeeds, at most `tries` times; PASS or FAIL <what>
+    until_ok() {
+        local what="$1" n=0
+        shift
+        while ! "$@"; do
+            n=$((n + 1))
+            if [ "$n" -ge "$tries" ]; then fail "$what (not after $tries tries 0.2 s apart)"; return 1; fi
+            sleep 0.2
+        done
+        pass "$what"
+    }
+    quiet() {
+        busctl --system --json=short get-property "$nsvc" "$npath" "$nsvc" Quiet 2>/dev/null | python3 -c 'import json, sys
+try: print("true" if json.load(sys.stdin)["data"] else "false")
+except Exception: print("?")' | tr -d '\r'
+    }
+    set_quiet() { busctl --system set-property "$nsvc" "$npath" "$nsvc" Quiet b "$1" 2>&1; }
+    # sees_nobody: Notifications1 refuses a settings write because it sees nobody signed in
+    sees_nobody() {
+        local out
+        out="$(set_quiet false)" && return 1
+        case "$out" in *"nobody is signed in"*) return 0 ;; esac
+        return 1
+    }
+    # sees_someone: a write of Quiet's own value is taken (it sees someone signed in)
+    sees_someone() {
+        local q
+        q="$(quiet)"
+        { [ "$q" = true ] || [ "$q" = false ]; } && set_quiet "$q" >/dev/null
+    }
+    quiet_is() { [ "$(quiet)" = "$1" ]; }
+    # items_are <profile> <n>: Notifications1 List of the profile has n items
+    items_are() {
+        local got
+        got="$(busctl --system --json=short call "$nsvc" "$npath" "$nsvc" List s "$1" 2>/dev/null | python3 -c 'import json, sys
+try: print(len(json.load(sys.stdin)["data"][0]))
+except Exception: print("?")' | tr -d '\r')"
+        [ "$got" = "$2" ]
+    }
+    # perms_say <profile> <status>: Platform1 ListPermissions of the profile answers status
+    perms_say() { [ "$(busctl --system --json=short call "$psvc" "$ppath" "$pman" ListPermissions s "$1" 2>/dev/null | field 0)" = "$2" ]; }
+    # mark: remember the journal's cursor; logged <text>: ruya-platform logged text after the mark
+    mark() { cursor="$(journalctl -n 0 --show-cursor --no-pager 2>/dev/null | tr -d '\r' | sed -n 's/^-- cursor: //p')"; }
+    logged() { [ -n "$cursor" ] && journalctl -u ruya-platform --after-cursor="$cursor" --no-pager -o cat 2>/dev/null | tr -d '\r' | grep -qF "$1"; }
+    switch() { # <id> <pin>: SwitchTo, PASS or FAIL
+        local out
+        out="$(call SwitchTo ss "$1" "$2")"
+        if [ "$(echo "$out" | field 0)" = ok ]; then pass "SwitchTo $1"; else fail "SwitchTo $1: $out"; fi
+    }
+    is_bool() { [ "$1" = true ] || [ "$1" = false ]; }
+
+    for u in ruya-notifications ruya-platform; do
+        if [ "$(systemctl is-active "$u" 2>/dev/null | tr -d '\r')" = active ]; then pass "$u is active"; else fail "$u is not active"; fi
+    done
+    # The second kept profile without a PIN (after `create`: Check Kid); KID_ID overrides it.
+    kid="${KID_ID:-$(call ListProfiles | python3 -c 'import json, sys
+try:
+    for row in json.load(sys.stdin)["data"][0]:
+        if row[0] != sys.argv[1] and not row[4]:
+            print(row[0]); break
+except Exception: pass' "$admin" | tr -d '\r')}"
+    if [ -z "$kid" ]; then fail "no second profile without a PIN (run create first)"; echo "$fails CHECK(S) FAILED"; exit 1; fi
+
+    echo "--- a switch between kept profiles, no guest: PropertiesChanged alone"
+    call Lock >/dev/null
+    until_ok "Notifications1 sees nobody after Lock" sees_nobody
+    mark; switch "$kid" ""
+    until_ok "Notifications1 saw the switch to $kid" sees_someone
+    kid_quiet="$(quiet)"
+    set_quiet false >/dev/null || fail "cannot set Quiet of $kid"
+    until_ok "ruya-platform saw the switch to $kid" logged "ruya-platform: the active profile is now \"$kid\""
+    mark; call Lock >/dev/null
+    until_ok "Notifications1 saw the Lock" sees_nobody
+    until_ok "ruya-platform saw the Lock" logged 'ruya-platform: the active profile is now ""'
+    mark; switch "$admin" "$admin_pin"
+    until_ok "Notifications1 saw the switch to $admin" sees_someone
+    admin_quiet="$(quiet)"
+    set_quiet true >/dev/null || fail "cannot set Quiet of $admin"
+    until_ok "ruya-platform saw the switch to $admin" logged "ruya-platform: the active profile is now \"$admin\""
+    mark; switch "$kid" ""
+    until_ok "Notifications1 followed $admin -> $kid: Quiet is $kid's (false)" quiet_is false
+    until_ok "ruya-platform followed $admin -> $kid" logged "ruya-platform: the active profile is now \"$kid\""
+    mark; switch "$admin" "$admin_pin"
+    until_ok "Notifications1 followed $kid -> $admin: Quiet is $admin's (true)" quiet_is true
+    until_ok "ruya-platform followed $kid -> $admin" logged "ruya-platform: the active profile is now \"$admin\""
+    if is_bool "$admin_quiet"; then set_quiet "$admin_quiet" >/dev/null; fi
+
+    echo "--- a guest made and removed while $admin is signed in: ProfilesChanged alone"
+    out="$(call CreateGuest)"
+    guest="$(echo "$out" | field 1)"
+    if [ "$(echo "$out" | field 0)" = ok ] && [ -n "$guest" ]; then pass "CreateGuest: $guest"; else fail "CreateGuest: $out"; fi
+    until_ok "ruya-platform saw the new guest $guest (ListPermissions ok)" perms_say "$guest" ok
+    out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$guest" org.ruyaos.FollowCheck lifecycle false 2>&1)"
+    if [ "$(echo "$out" | field 0)" = ok ]; then pass "SetPermission for $guest"; else fail "SetPermission for $guest: $out"; fi
+    out="$(busctl --system --json=short call "$nsvc" "$npath" "$nsvc" Post 'ssssssssa(ss)sb' "$guest" follow-check system "" info "Follow check" "" "" 0 normal false 2>&1)"
+    if [ "$(echo "$out" | field 0)" = ok ]; then pass "Post to $guest"; else fail "Post to $guest: $out"; fi
+    if items_are "$guest" 1; then pass "List $guest shows the item"; else fail "List $guest does not show the item"; fi
+    mark
+    out="$(call RemoveGuest s "$guest")"
+    if [ "$(echo "$out" | field 0)" = ok ]; then pass "RemoveGuest $guest"; else fail "RemoveGuest $guest: $out"; fi
+    until_ok "Notifications1 saw $guest removed: its items are gone" items_are "$guest" 0
+    until_ok "ruya-platform saw $guest removed (ListPermissions invalid-argument)" perms_say "$guest" invalid-argument
+    until_ok "ruya-platform dropped $guest's permissions" logged "ruya-platform: permissions of $guest removed with the profile"
+
+    # The kid's Quiet as it was, then the picker again.
+    switch "$kid" ""
+    if until_ok "Notifications1 is on $kid again" quiet_is false && is_bool "$kid_quiet"; then set_quiet "$kid_quiet" >/dev/null; fi
+    call Lock >/dev/null
+    if [ "$fails" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "$fails CHECK(S) FAILED"; exit 1; fi
+    ;;
 state)
     echo "--- ListProfiles"
     busctl --system call "$svc" "$path" "$svc" ListProfiles
@@ -418,7 +553,7 @@ state)
     ls -ld /var/home/ruya-p* 2>/dev/null || echo "(no /var/home/ruya-p*)"
     ;;
 *)
-    echo "usage: $0 [introspect|state|security|create|lifecycle|guests|private|helper]" >&2
+    echo "usage: $0 [introspect|state|security|create|lifecycle|guests|private|helper|follow]" >&2
     exit 2
     ;;
 esac

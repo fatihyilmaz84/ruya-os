@@ -407,7 +407,8 @@ pub async fn watch_names(connection: Connection, core: Shared) {
 
 /// Follows Profiles1 for as long as the bus is up (`ruya_profiles_client::follow`): every answer
 /// goes to the core, which drops what a removed profile had. Until it first answered nobody is a
-/// profile (every caller is refused).
+/// profile (every caller is refused). A change of the active profile is logged, as
+/// ruya-notifications does (`vm-profiles-check.sh follow` reads it: nothing on the bus shows it).
 pub async fn watch_profiles(connection: Connection, core: Shared) {
     ruya_profiles_client::follow(
         &connection,
@@ -415,10 +416,15 @@ pub async fn watch_profiles(connection: Connection, core: Shared) {
         PROFILES_RETRY,
         true,
         |active, ids| {
-            let removed = with(&core, |door| {
-                door.follow_profiles(ids, &active, Instant::now())
-            });
-            for profile in removed.unwrap_or_default() {
+            let (removed, switched) = with(&core, |door| {
+                let switched = door.active() != active;
+                (door.follow_profiles(ids, &active, Instant::now()), switched)
+            })
+            .unwrap_or_default();
+            if switched {
+                eprintln!("ruya-platform: the active profile is now \"{active}\"");
+            }
+            for profile in removed {
                 eprintln!("ruya-platform: permissions of {profile} removed with the profile");
             }
             std::future::ready(())

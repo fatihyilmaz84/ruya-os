@@ -73,9 +73,64 @@
       "path": "/org/ruyaos/Library1",
       "interface": "org.ruyaos.Library1",
       "member": "ProfileScanWanted",
-      "reason": "Library1.Rescan asks root ruya-session for a profile's Steam scan (ADR-045 amendment, owner 2026-11-25). dbus-broker checks a broadcast's send rules against each receiver's names, so without this allow Session1's default deny drops the signal. The only signal a service user may send to another service; read by scripts/lint-bus-policies.ps1 (rule 2)."
+      "reason": "Library1.Rescan asks root ruya-session for a profile's Steam scan (ADR-045 amendment, owner 2026-11-25). dbus-broker checks a broadcast's send rules against each receiver's names, so without this allow Session1's default deny drops the signal. Read by scripts/lint-bus-policies.ps1 (rule 2)."
+    },
+    {
+      "user": "ruya-profiles",
+      "destination": "org.ruyaos.Notifications1",
+      "path": "/org/ruyaos/Profiles1",
+      "interface": "org.ruyaos.Profiles1",
+      "member": "ProfilesChanged",
+      "reason": "ruya-notifications follows Profiles1 through ruya_profiles_client::follow and wipes a removed profile's or guest's items and settings on ProfilesChanged. ruya-profiles is not root since ADR-049, so Notifications1's default deny dropped the broadcast (ADR-045 amendment 'the profile broadcasts of ruya-profiles reach their followers', architect 2026-11-28, RUY-1275). A hint only: the service re-reads ListProfiles and ListGuests by method call. Follower root: no receive allow needed (Profiles1's root policy has it)."
+    },
+    {
+      "user": "ruya-profiles",
+      "destination": "org.ruyaos.Notifications1",
+      "path": "/org/ruyaos/Profiles1",
+      "interface": "org.freedesktop.DBus.Properties",
+      "member": "PropertiesChanged",
+      "reason": "ruya-notifications follows Profiles1.ActiveProfile (its settings properties are the active profile's) through ruya_profiles_client::follow; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads ActiveProfile by Get. Follower root."
+    },
+    {
+      "user": "ruya-profiles",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/Profiles1",
+      "interface": "org.ruyaos.Profiles1",
+      "member": "ProfilesChanged",
+      "reason": "ruya-platform follows Profiles1 through ruya_profiles_client::follow and drops a removed profile's permissions and registrations (profile_gone) on ProfilesChanged; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads by method call. Follower root."
+    },
+    {
+      "user": "ruya-profiles",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/Profiles1",
+      "interface": "org.freedesktop.DBus.Properties",
+      "member": "PropertiesChanged",
+      "reason": "ruya-platform follows Profiles1.ActiveProfile (the Lifecycle gate of the active profile) through ruya_profiles_client::follow; the same ADR-045 amendment (2026-11-28, RUY-1275). A hint only: the service re-reads ActiveProfile by Get. Follower root."
+    },
+    {
+      "user": "ruya-profiles",
+      "destination": "org.ruyaos.Session1",
+      "path": "/org/ruyaos/Profiles1",
+      "interface": "org.freedesktop.DBus.Properties",
+      "member": "PropertiesChanged",
+      "reason": "ruya-session follows Profiles1.ActiveProfile (watch_active_profile: it freezes the apps of a profile that left and plans the Steam scan of the new one). The third follower the ADR-045 amendment of 2026-11-28 did not name; found by the signal_followers scan (RUY-1275), same reason and shape. A hint only: the service re-reads ActiveProfile by Get. Follower root."
     }
   ],
+  "signal_followers": {
+    "_comment": "Every service that follows an org.ruyaos.* service's broadcasts (a zbus MatchRule on that sender, in its own source or in a path dependency such as ruya-profiles-client), one entry per signal: the sender's unit and bus name, the signal (path, interface, member) and the follower crate (its unit is services/<follower> -> <follower>.service, system or user) and the bus name it owns. dbus-broker checks a broadcast's send rules against each receiver's names and its receive rules against the receiver's user, so scripts/lint-bus-policies.ps1 (rule 6, RUY-1275, ADR-045 amendment 2026-11-28) requires: the sender's user (the unit's User=, root without one; a user unit's ConditionUser=) may send that signal to the follower's name in <follower_name>.conf (for a service user the exact signal-only allow of a service_signals entry), and the follower's user may receive it in <name>.conf; and the scan of services/*/src finds no follower missing here and no entry without one. not_followers: source folders the scan skips, each with its reason.",
+    "followers": [
+      { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-notifications", "follower_name": "org.ruyaos.Notifications1", "reason": "ruya_profiles_client::follow: a removed profile's items and settings go (RUY-1098)" },
+      { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-notifications", "follower_name": "org.ruyaos.Notifications1", "reason": "ruya_profiles_client::follow: the settings properties follow ActiveProfile (RUY-730)" },
+      { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "ruya_profiles_client::follow: a removed profile's permissions and registrations go (RUY-1098)" },
+      { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "ruya_profiles_client::follow: the Lifecycle gate of the active profile (Gate::ActiveProfile) follows ActiveProfile" },
+      { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "watch_active_profile: the apps of a profile that left are frozen (T-165), the Steam scan follows the new one (RUY-1056)" },
+      { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "ProfileScanWanted", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "library_feed: Library1.Rescan asks for a profile's Steam scan (RUY-1196)" },
+      { "sender": "ruya-store.service", "name": "org.ruyaos.Store1", "path": "/org/ruyaos/Store1", "interface": "org.ruyaos.Store1", "member": "InstalledChanged", "follower": "ruya-devices", "follower_name": "org.ruyaos.Devices1", "reason": "watch_installed: the app sizes are measured again; a user unit of ruya-shell, which receives Store1's signals like the shell" }
+    ],
+    "not_followers": [
+      { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow Platform1.Lifecycle as apps do, through the public door (public_bus_doors)" }
+    ]
+  },
   "private_state": [
     {
       "path": "/var/lib/ruyaos/profiles",

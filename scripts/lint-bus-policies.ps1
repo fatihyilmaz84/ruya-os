@@ -19,7 +19,8 @@
 #        image/security-baseline.json "service_signals" (ADR-045 amendment, owner 2026-11-25, RUY-1196): exactly the
 #        attributes send_destination, send_type="signal", send_path, send_interface, send_member, all exact (no
 #        wildcard, none empty), equal to an entry of that user, and the member is a <signal> of that interface in
-#        api/dbus/<interface>.xml. Nothing else, never a method_call.
+#        api/dbus/<interface>.xml or the standard org.freedesktop.DBus.Properties.PropertiesChanged (RUY-1275).
+#        Nothing else, never a method_call.
 #   3. No other policy kind (group, at_console, mandatory, other users).
 #   4. Signals (RUY-594): a service's signals are broadcasts, so for every bus name the file allows, the default
 #      context has `deny receive_sender="<name>" receive_type="signal"` and BOTH `user="root"` and `user="ruya-shell"`
@@ -34,6 +35,18 @@
 #      last `allow send_destination="<name>"` (in dbus policy the last matching rule wins).
 #      The annotation value is exactly "root" or an error naming the interface and member (RUY-1206): `Root`, `admin`
 #      or an empty value would otherwise drop the required deny silently.
+#   6. Signal followers (RUY-1275, ADR-045 amendment 2026-11-28): image/security-baseline.json "signal_followers"
+#      lists every service that follows an org.ruyaos.* service's broadcasts, one entry per signal (sender unit and
+#      bus name, path, interface, member, follower crate and the bus name it owns). For each entry: the sender's
+#      user (its unit's User=, drop-ins included, root without one; a user unit's ConditionUser=; DynamicUser is
+#      refused) owns the sender's name and may send that signal to the follower's name (the last matching rule
+#      of its policies is an allow naming that destination; a service user also needs the service_signals entry),
+#      and the follower's user owns its name and may receive the signal from the sender's name. A scan of
+#      services/*/src (every zbus `MatchRule::builder()` chain, its `.sender(...)` a literal or a const, carried
+#      to every crate that has the follower as a path dependency, as ruya-profiles-client is) fails when a service
+#      crate follows an org.ruyaos.* name the table does not list for it, when an entry has no such MatchRule
+#      (stale), when the follower's source never names the member, or when a sender cannot be read. The
+#      "not_followers" paths (each with a reason) are skipped and must still skip something.
 #   Every compare of a policy value (user, context, names, interface, member, send_type, receive_type) is
 #   case-sensitive (-c*), as dbus-broker's: `user="Root"` is not root. A rule element is exactly `allow` or `deny`
 #   (RUY-1199). The table of public doors is ordinal too: two doors differing only in case are two doors (RUY-1206).
@@ -180,15 +193,30 @@ function Test-ServiceSignalAllow($Rule, [string]$User, $Signals, [string]$ApiDir
     $iface = $Rule.GetAttribute("send_interface"); $member = $Rule.GetAttribute("send_member")
     $declared = @($Signals | Where-Object { $_.user -ceq $User -and $_.destination -ceq $dest -and $_.path -ceq $path -and $_.interface -ceq $iface -and $_.member -ceq $member })
     if ($declared.Count -eq 0) { return "is not declared in security-baseline.json service_signals" }
-    $xml = Join-Path $ApiDir "$iface.xml"
-    if (-not (Test-Path $xml)) { return "sends $iface.$member, but there is no $xml" }
+    return (Test-ContractSignal $ApiDir $iface $member)
+}
+
+# The signals of the D-Bus standard interfaces a service emits without a contract of ours (the D-Bus
+# specification): a property change. Nothing else of org.freedesktop.DBus.* is a signal a service sends.
+$standardSignals = @{ "org.freedesktop.DBus.Properties" = @("PropertiesChanged") }
+
+# Why `<interface>.<member>` is not a signal a service may be allowed to send or followed by, or nothing:
+# a <signal> of that interface in api/dbus/<interface>.xml, or a standard signal ($standardSignals).
+function Test-ContractSignal([string]$ApiDir, [string]$Interface, [string]$Member) {
+    if ($standardSignals.Keys -ccontains $Interface) {
+        if (@($standardSignals[$Interface]) -cnotcontains $Member) { return "sends $Interface.$Member, which is not a signal of that standard interface (only $(@($standardSignals[$Interface]) -join ', '))" }
+        return $null
+    }
+    if ($Interface -cnotmatch '^[A-Za-z0-9_.]+$' -or $Member -cnotmatch '^[A-Za-z0-9_]+$') { return "sends `"$Interface.$Member`", which is not an exact interface and member name" }
+    $xml = Join-Path $ApiDir "$Interface.xml"
+    if (-not (Test-Path $xml)) { return "sends $Interface.$Member, but there is no $xml" }
     $settings = New-Object System.Xml.XmlReaderSettings
     $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
     $settings.XmlResolver = $null
     $doc = New-Object System.Xml.XmlDocument
     $reader = [System.Xml.XmlReader]::Create($xml, $settings)
     try { $doc.Load($reader) } finally { $reader.Dispose() }
-    if ($null -eq $doc.SelectSingleNode("//interface[@name='$iface']/signal[@name='$member']")) { return "sends $member, which is not a <signal> of $iface in $xml" }
+    if ($null -eq $doc.SelectSingleNode("//interface[@name='$Interface']/signal[@name='$Member']")) { return "sends $Member, which is not a <signal> of $Interface in $xml" }
     return $null
 }
 
@@ -329,6 +357,265 @@ function Test-BusPolicies([string]$Dir, [string]$ApiDir, $Doors, $Signals) {
     return $bad
 }
 
+# ---- Rule 6: signal followers (RUY-1275, ADR-045 amendment 2026-11-28) ----
+
+# The followers table (image/security-baseline.json "signal_followers"): { Followers; NotFollowers; Problem }.
+# A baseline without the table is a Problem: the scan below would then refuse every follower anyway, but says why once.
+function Get-SignalFollowers([string]$BaselinePath) {
+    $out = @{ Followers = @(); NotFollowers = @(); Problem = $null }
+    $json = (Read-Baseline $BaselinePath).Json   # an unreadable baseline is already Get-PublicDoors's FAIL line
+    if ($null -eq $json) { return $out }
+    if ($null -eq $json.signal_followers) { $out.Problem = "security-baseline.json has no signal_followers table"; return $out }
+    foreach ($f in @($json.signal_followers.followers)) {
+        if ($null -eq $f) { continue }
+        $e = @{}
+        foreach ($k in "sender", "name", "path", "interface", "member", "follower", "follower_name", "reason") { $e[$k] = [string]$f.$k }
+        $out.Followers += $e
+    }
+    foreach ($n in @($json.signal_followers.not_followers)) {
+        if ($null -ne $n) { $out.NotFollowers += @{ path = [string]$n.path; reason = [string]$n.reason } }
+    }
+    return $out
+}
+
+# The user a unit runs as: @{ User; Problem }. A system unit: the last User= of its [Service] (the unit, then its
+# <unit>.d/*.conf drop-ins in name order), root without one; DynamicUser= is refused (no fixed name a policy could
+# list). A user unit runs as the user of its manager: its [Unit] ConditionUser=, which must name one user.
+function Get-UnitUser([string]$Rootfs, [string]$Unit) {
+    $sys = Join-Path $Rootfs "usr/lib/systemd/system/$Unit"; $usr = Join-Path $Rootfs "usr/lib/systemd/user/$Unit"
+    $hasSys = Test-Path -LiteralPath $sys -PathType Leaf; $hasUsr = Test-Path -LiteralPath $usr -PathType Leaf
+    if ($hasSys -and $hasUsr) { return @{ User = $null; Problem = "$Unit is both a system and a user unit" } }
+    if (-not ($hasSys -or $hasUsr)) { return @{ User = $null; Problem = "there is no unit $Unit (usr/lib/systemd/system or user)" } }
+    $file = if ($hasSys) { $sys } else { $usr }
+    $files = @($file) + @(Get-ChildItem -LiteralPath "$file.d" -Filter "*.conf" -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
+    $user = ""; $cond = ""; $dynamic = $false
+    foreach ($f in $files) {
+        $section = ""
+        foreach ($line in [IO.File]::ReadAllLines($f)) {
+            $t = $line.Trim()
+            if ($t -cmatch '^\[(.+)\]$') { $section = $Matches[1]; continue }
+            if ($section -ceq "Service" -and $t -cmatch '^User=(.*)$') { $user = $Matches[1].Trim() }
+            elseif ($section -ceq "Service" -and $t -cmatch '^DynamicUser=(.*)$') { $dynamic = ($Matches[1].Trim() -in @("yes", "true", "on", "1")) }
+            elseif ($section -ceq "Unit" -and $t -cmatch '^ConditionUser=(.*)$') { $cond = $Matches[1].Trim() }
+        }
+    }
+    if ($hasUsr) {
+        if ($cond -cnotmatch '^[a-z_][a-z0-9_-]*$') { return @{ User = $null; Problem = "the user unit $Unit names no one user in ConditionUser= (`"$cond`")" } }
+        return @{ User = $cond; Problem = $null }
+    }
+    if ($dynamic) { return @{ User = $null; Problem = "$Unit has DynamicUser=: no fixed user a bus policy could name" } }
+    if ($user -ceq "") { return @{ User = "root"; Problem = $null } }
+    return @{ User = $user; Problem = $null }
+}
+
+# The bus policy files of a directory, parsed, in the order dbus-broker reads them (by name).
+function Read-PolicyDocs([string]$Dir) {
+    $docs = @()
+    foreach ($f in @(Get-ChildItem -Path $Dir -Filter "*.conf" -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $settings = New-Object System.Xml.XmlReaderSettings
+        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+        $settings.XmlResolver = $null
+        $doc = New-Object System.Xml.XmlDocument
+        try {
+            $reader = [System.Xml.XmlReader]::Create($f.FullName, $settings)
+            try { $doc.Load($reader) } finally { $reader.Dispose() }
+        } catch { continue }   # rules 1-5 already report an unreadable file
+        $docs += @{ Name = $f.Name; Doc = $doc }
+    }
+    return $docs
+}
+
+# Every rule of the `user="<User>"` policies of all files, in order (dbus-broker merges them; the last match wins).
+# A list, returned whole (`,`): assign it and loop over it.
+function Get-UserRules($Docs, [string]$User) {
+    $list = New-Object System.Collections.Generic.List[System.Xml.XmlElement]
+    foreach ($d in $Docs) {
+        foreach ($p in $d.Doc.SelectNodes("//policy")) {
+            if ($p.HasAttribute("context") -or $p.GetAttribute("user") -cne $User) { continue }
+            foreach ($r in $p.ChildNodes) { if ($r.NodeType -eq "Element") { $list.Add($r) } }
+        }
+    }
+    return , $list
+}
+
+# Whether one policy rule matches a message with the given attribute values ($Want: name -> value) of one kind
+# (send_ or receive_). An allow matches only with attributes of that kind it fully knows, each equal to the
+# message's (an unknown one narrows it in a way this lint cannot vouch for); a deny matches whenever none of
+# its attributes of that kind differs (an unknown one counts as matching: the strict direction). A rule of the
+# other kind, or an own rule, never matches.
+function Test-RuleMatches($Rule, [string]$Kind, $Want) {
+    $mine = @($Rule.Attributes | Where-Object { $_.Name -clike "$Kind*" })
+    if ($mine.Count -eq 0 -or $mine.Count -ne @($Rule.Attributes).Count) { return $false }
+    foreach ($a in $mine) {
+        if ($Want.Contains($a.Name)) { if ($a.Value -cne $Want[$a.Name]) { return $false } }
+        elseif ($Rule.LocalName -ceq "allow") { return $false }
+    }
+    return $true
+}
+
+# Why `<User>` may not do what $Want describes (the last matching rule of its policies is not an allow), or nothing.
+# An allow must name the bus name ($Key: send_destination or receive_sender), never stand for every name.
+function Test-UserMay($Docs, [string]$User, [string]$Kind, [string]$Key, $Want) {
+    $last = $null
+    $rules = Get-UserRules $Docs $User
+    foreach ($r in $rules) {
+        if (-not (Test-RuleMatches $r $Kind $Want)) { continue }
+        if ($r.LocalName -ceq "allow" -and -not $r.HasAttribute($Key)) { continue }
+        $last = $r
+    }
+    if ($null -eq $last) { return "has no allow" }
+    if ($last.LocalName -cne "allow") { return "is denied by $($last.OuterXml)" }
+    return $null
+}
+
+# The org.ruyaos.* bus names each crate of services/ follows by a zbus MatchRule (`.sender(...)` of a
+# `MatchRule::builder()` chain): @{ Crates = name -> @{ Own; Deps; Text; HasUnit }; Problems }. A sender is a
+# string literal or a `const NAME: &str = "...";` of the crate or a path dependency; anything else is a Problem
+# (the scan fails closed), and so is a chain without a sender. Source under a not_followers path is skipped.
+function Get-FollowedSenders([string]$Root, $NotFollowers) {
+    $services = Join-Path $Root "services"; $rootfs = Join-Path $Root "image/rootfs"
+    $crates = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal); $problems = @()
+    $skip = @($NotFollowers | Where-Object { $null -ne $_ -and $_.path } | ForEach-Object { $_.path.TrimEnd('/') + "/" })
+    $used = @{}
+    foreach ($dir in @(Get-ChildItem -Path $services -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $toml = Join-Path $dir.FullName "Cargo.toml"
+        if (-not (Test-Path -LiteralPath $toml)) { continue }
+        $deps = @(); $section = ""
+        foreach ($line in [IO.File]::ReadAllLines($toml)) {
+            $t = $line.Trim()
+            if ($t -cmatch '^\[(.+)\]$') { $section = $Matches[1]; continue }
+            if ($section -cmatch '^(target\..+\.)?dependencies$' -and $t -cmatch '^[A-Za-z0-9_-]+\s*=\s*\{.*\bpath\s*=\s*"([^"]+)"') {
+                $deps += (Split-Path -Leaf ($Matches[1].TrimEnd('/')))
+            }
+        }
+        $text = New-Object System.Text.StringBuilder
+        $chains = @()
+        $src = Join-Path $dir.FullName "src"
+        foreach ($f in @(Get-ChildItem -Path $src -Recurse -Filter "*.rs" -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+            $rel = "services/" + $dir.Name + "/" + $f.FullName.Substring($dir.FullName.Length + 1).Replace('\', '/')
+            $hit = @($skip | Where-Object { $rel.StartsWith($_, [StringComparison]::Ordinal) })
+            if ($hit.Count -gt 0) { foreach ($h in $hit) { $used[$h] = $true }; continue }
+            $body = [IO.File]::ReadAllText($f.FullName)
+            [void]$text.Append($body).Append("`n")
+            foreach ($m in [regex]::Matches($body, 'MatchRule::builder\(\)(.*?)\.build\(\)', [Text.RegularExpressions.RegexOptions]::Singleline)) {
+                $s = [regex]::Match($m.Groups[1].Value, '\.sender\(\s*(.*?)\s*\)(?=\s*[?.;)])', [Text.RegularExpressions.RegexOptions]::Singleline)
+                if (-not $s.Success) { $problems += "${rel}: a MatchRule without a .sender(...): the scan cannot tell whom it follows"; continue }
+                $chains += @{ File = $rel; Arg = $s.Groups[1].Value }
+            }
+        }
+        $unit = "$($dir.Name).service"
+        $hasUnit = (Test-Path -LiteralPath (Join-Path $rootfs "usr/lib/systemd/system/$unit")) -or (Test-Path -LiteralPath (Join-Path $rootfs "usr/lib/systemd/user/$unit"))
+        $crates[$dir.Name] = @{ Own = @(); Deps = $deps; Text = $text.ToString(); Chains = $chains; HasUnit = $hasUnit }
+    }
+    foreach ($s in $skip) { if (-not $used.Contains($s)) { $problems += "signal_followers not_followers $($s.TrimEnd('/')) skips no source: remove it" } }
+    # The crates a crate reaches through its path dependencies, itself first.
+    $reach = {
+        param($name)
+        $seen = New-Object System.Collections.Generic.List[string]; $todo = @($name)
+        while ($todo.Count -gt 0) {
+            $c = $todo[0]; $todo = @($todo | Select-Object -Skip 1)
+            if ($seen.Contains($c) -or -not $crates.Contains($c)) { continue }
+            $seen.Add($c); $todo += @($crates[$c].Deps)
+        }
+        return , $seen
+    }.GetNewClosure()
+    foreach ($name in @($crates.Keys)) {
+        $consts = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+        foreach ($c in (& $reach $name)) {
+            foreach ($m in [regex]::Matches($crates[$c].Text, '\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&(?:''static\s+)?str\s*=\s*"([^"]*)"\s*;')) {
+                $k = $m.Groups[1].Value
+                if (-not $consts.Contains($k)) { $consts[$k] = @() }
+                if ($consts[$k] -cnotcontains $m.Groups[2].Value) { $consts[$k] += $m.Groups[2].Value }
+            }
+        }
+        foreach ($ch in $crates[$name].Chains) {
+            $arg = $ch.Arg
+            if ($arg -cmatch '^"([^"]*)"$') { $sender = $Matches[1] }
+            elseif ($arg -cmatch '^(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)$') {
+                $ident = $Matches[1]
+                $values = @(if ($consts.Contains($ident)) { $consts[$ident] })
+                if ($values.Count -ne 1) { $problems += "$($ch.File): MatchRule sender $arg is not one const &str of the crate or its path dependencies ($($values.Count) found)"; continue }
+                $sender = $values[0]
+            } else { $problems += "$($ch.File): MatchRule sender $arg is neither a string literal nor a const name"; continue }
+            if ($sender -clike "org.ruyaos.*" -and $crates[$name].Own -cnotcontains $sender) { $crates[$name].Own += $sender }
+        }
+    }
+    return @{ Crates = $crates; Problems = $problems; Reach = $reach }
+}
+
+# Rule 6: every follower in the table may receive its signal, and the table holds every follower the scan finds.
+function Test-SignalFollowers([string]$Root, $Table, $Signals, [string]$ApiDir) {
+    $errs = New-Object System.Collections.Generic.List[string]
+    if ($Table.Problem) { $errs.Add($Table.Problem); return $errs }
+    $rootfs = Join-Path $Root "image/rootfs"
+    $docs = @(Read-PolicyDocs (Join-Path $rootfs "usr/share/dbus-1/system.d"))
+    foreach ($n in $Table.NotFollowers) {
+        if ([string]::IsNullOrWhiteSpace($n.path) -or $n.path.Contains("*") -or [string]::IsNullOrWhiteSpace($n.reason)) { $errs.Add("signal_followers not_followers `"$($n.path)`" needs an exact path and a reason") }
+    }
+    $scan = Get-FollowedSenders $Root $Table.NotFollowers
+    foreach ($p in $scan.Problems) { $errs.Add($p) }
+    $crates = $scan.Crates
+    # What each crate follows, its own and its path dependencies', and the source text that does it.
+    $follows = @{}; $texts = @{}
+    foreach ($name in @($crates.Keys)) {
+        $set = @(); $text = ""
+        foreach ($c in (& $scan.Reach $name)) {
+            foreach ($s in $crates[$c].Own) { if ($set -cnotcontains $s) { $set += $s } }
+            $text += $crates[$c].Text
+        }
+        $follows[$name] = $set; $texts[$name] = $text
+    }
+    foreach ($e in $Table.Followers) {
+        $who = "signal_followers $($e.follower) <- $($e.name) $($e.interface).$($e.member)"
+        $exact = $true
+        foreach ($k in "sender", "name", "path", "interface", "member", "follower", "follower_name") {
+            if ([string]::IsNullOrWhiteSpace($e[$k]) -or $e[$k].Contains("*")) { $errs.Add("${who}: $k must be exact, not empty or a wildcard"); $exact = $false }
+        }
+        if ([string]::IsNullOrWhiteSpace($e.reason)) { $errs.Add("${who}: no reason") }
+        if (-not $exact) { continue }
+        $why = Test-ContractSignal $ApiDir $e.interface $e.member
+        if ($why) { $errs.Add("${who}: $why") }
+        $su = Get-UnitUser $rootfs $e.sender
+        $fu = Get-UnitUser $rootfs "$($e.follower).service"
+        if ($su.Problem) { $errs.Add("${who}: $($su.Problem)") }
+        if ($fu.Problem) { $errs.Add("${who}: $($fu.Problem)") }
+        if (-not $crates.Contains($e.follower)) { $errs.Add("${who}: there is no crate services/$($e.follower)") }
+        elseif ($follows[$e.follower] -cnotcontains $e.name) { $errs.Add("${who}: services/$($e.follower) has no MatchRule on $($e.name) (nor a path dependency with one): a stale entry") }
+        elseif (-not $texts[$e.follower].Contains("`"$($e.member)`"")) { $errs.Add("${who}: the source of services/$($e.follower) and its path dependencies never names `"$($e.member)`"") }
+        if ($su.Problem -or $fu.Problem) { continue }
+        foreach ($own in @(@{ User = $su.User; Name = $e.name; Role = "sender" }, @{ User = $fu.User; Name = $e.follower_name; Role = "follower" })) {
+            $owns = 0
+            $rules = Get-UserRules $docs $own.User
+            foreach ($r in $rules) { if ($r.LocalName -ceq "allow" -and @($r.Attributes).Count -eq 1 -and $r.GetAttribute("own") -ceq $own.Name) { $owns++ } }
+            if ($owns -eq 0) { $errs.Add("${who}: the $($own.Role)'s user $($own.User) is not allowed to own $($own.Name)") }
+        }
+        $send = @{ send_destination = $e.follower_name; send_type = "signal"; send_path = $e.path; send_interface = $e.interface; send_member = $e.member }
+        $why = Test-UserMay $docs $su.User "send_" "send_destination" $send
+        if ($why) { $errs.Add("${who}: the sender's user $($su.User) $why to send it to $($e.follower_name) (dbus-broker checks a broadcast's send rules against each receiver's names)") }
+        if ($su.User -cne "root") {
+            $listed = @($Signals | Where-Object { $_.user -ceq $su.User -and $_.destination -ceq $e.follower_name -and $_.path -ceq $e.path -and $_.interface -ceq $e.interface -and $_.member -ceq $e.member })
+            if ($listed.Count -eq 0) { $errs.Add("${who}: the sender's user $($su.User) is not root and service_signals has no entry for it") }
+        }
+        $recv = @{ receive_sender = $e.name; receive_type = "signal"; receive_path = $e.path; receive_interface = $e.interface; receive_member = $e.member }
+        $why = Test-UserMay $docs $fu.User "receive_" "receive_sender" $recv
+        if ($why) { $errs.Add("${who}: the follower's user $($fu.User) $why to receive it from $($e.name)") }
+    }
+    # Every follower the scan finds is in the table; a crate that follows without a unit is a library a service uses.
+    foreach ($name in @($crates.Keys | Sort-Object)) {
+        foreach ($s in $follows[$name]) {
+            if ($crates[$name].HasUnit) {
+                if (@($Table.Followers | Where-Object { $_.follower -ceq $name -and $_.name -ceq $s }).Count -eq 0) {
+                    $errs.Add("services/$name follows $s (a MatchRule, its own or a path dependency's) but signal_followers lists no signal of it")
+                }
+            } elseif ($crates[$name].Own -ccontains $s) {
+                $users = @($crates.Keys | Where-Object { $_ -cne $name -and $crates[$_].HasUnit -and (& $scan.Reach $_).Contains($name) })
+                if ($users.Count -eq 0) { $errs.Add("services/$name follows $s but has no unit and no service depends on it: the scan cannot tell who follows") }
+            }
+        }
+    }
+    return $errs
+}
+
 $policyDir = Join-Path $Root "image/rootfs/usr/share/dbus-1/system.d"
 $apiDir = Join-Path $Root "api/dbus"
 $publicDoors = Get-PublicDoors (Join-Path $Root "image/security-baseline.json") $apiDir
@@ -337,7 +624,9 @@ $bad = 0
 foreach ($m in $publicDoors.Problems) { Write-Host "FAIL: $m"; $bad++ }
 foreach ($m in @(Test-ServiceSignalList $serviceSignals)) { Write-Host "FAIL: $m"; $bad++ }
 $bad += Test-BusPolicies $policyDir $apiDir $publicDoors.Doors $serviceSignals
-if ($bad -eq 0) { Write-Host "ok: bus policies are deny-by-default (public doors: $(@($publicDoors.Doors.Keys) -join ', '); service signals: $($serviceSignals.Count))" }
+$followers = Get-SignalFollowers (Join-Path $Root "image/security-baseline.json")
+foreach ($m in @(Test-SignalFollowers $Root $followers $serviceSignals $apiDir)) { Write-Host "FAIL: $m"; $bad++ }
+if ($bad -eq 0) { Write-Host "ok: bus policies are deny-by-default (public doors: $(@($publicDoors.Doors.Keys) -join ', '); service signals: $($serviceSignals.Count); signal followers: $(@($followers.Followers).Count))" }
 
 if ($SelfTest) {
     $good = @'
@@ -345,7 +634,7 @@ if ($SelfTest) {
   <policy user="root"><allow own="org.x.A1"/><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/></policy>
   <policy user="ruya-shell"><allow send_destination="org.x.A1"/><allow receive_sender="org.x.A1" receive_type="signal"/><deny send_destination="org.x.A1" send_member="Put"/></policy>
   <policy user="ruya-link"><allow send_destination="org.x.A1" send_member="Ping"/></policy>
-  <policy user="ruya-library"><allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.x.B1" send_member="Wanted"/></policy>
+  <policy user="ruya-library"><allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.x.B1" send_member="Wanted"/><allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.freedesktop.DBus.Properties" send_member="PropertiesChanged"/></policy>
   <policy context="default"><deny own="org.x.A1"/><deny send_destination="org.x.A1"/><deny receive_sender="org.x.A1" receive_type="signal"/><allow send_destination="org.x.A1" send_interface="org.x.A1.Pub" send_type="method_call"/><allow receive_sender="org.x.A1" receive_interface="org.x.A1.Pub" receive_type="signal"/></policy>
 </busconfig>
 '@
@@ -359,6 +648,8 @@ if ($SelfTest) {
     $apiB = '<node><interface name="org.x.B1"><signal name="Wanted"/><signal name="Other"/><method name="Call"/></interface></node>'
     $apiB2 = '<node><interface name="org.x.B2"><signal name="Wanted"/></interface></node>'
     $sigAllow = '<allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.x.B1" send_member="Wanted"/>'
+    # A service user's PropertiesChanged (RUY-1275): the standard signal of a property change, which no api/dbus XML declares.
+    $propAllow = '<allow send_destination="org.x.A1" send_type="signal" send_path="/org/x/B1" send_interface="org.freedesktop.DBus.Properties" send_member="PropertiesChanged"/>'
     $doorAllow = '<allow send_destination="org.x.A1" send_interface="org.x.A1.Pub" send_type="method_call"/>'
     $doorRecv = '<allow receive_sender="org.x.A1" receive_interface="org.x.A1.Pub" receive_type="signal"/>'
     $cases = @(
@@ -411,6 +702,11 @@ if ($SelfTest) {
         @{ Name = "a service signal of another interface than the baseline entry's"; From = $sigAllow; To = $sigAllow.Replace('send_interface="org.x.B1"', 'send_interface="org.x.B2"'); Expect = 1 },
         @{ Name = "a service signal of another member than the baseline entry's"; From = $sigAllow; To = $sigAllow.Replace('send_member="Wanted"', 'send_member="Other"'); Expect = 1 },
         @{ Name = "a service signal on another path than the baseline's"; From = $sigAllow; To = $sigAllow.Replace('/org/x/B1', '/org/x/Other'); Expect = 1 },
+        @{ Name = "a service PropertiesChanged widened to the whole Properties interface (no send_member)"; From = $propAllow; To = $propAllow.Replace(' send_member="PropertiesChanged"', ''); Expect = 1 },
+        @{ Name = "a service PropertiesChanged widened to every path (no send_path)"; From = $propAllow; To = $propAllow.Replace(' send_path="/org/x/B1"', ''); Expect = 1 },
+        @{ Name = "a service allow of Properties.Set, declared the same in the baseline (not a signal of the interface)"; From = $propAllow; To = $propAllow.Replace('PropertiesChanged', 'Set'); PropMember = "Set"; Expect = 1 },
+        @{ Name = "a service PropertiesChanged with a wildcard interface, declared the same in the baseline"; From = $propAllow; To = $propAllow.Replace('org.freedesktop.DBus.Properties', 'org.freedesktop.DBus.*'); PropIface = "org.freedesktop.DBus.*"; Expect = 1 },
+        @{ Name = "a service PropertiesChanged the baseline does not declare"; From = ""; To = ""; NoProp = $true; Expect = 1 },
         # RUY-1199: dbus-broker matches every value exactly, so a value in another case is another value. Each fixture
         # below is accepted if its compare ignores case; the others of the same family would still refuse it, so each
         # adds the odd policy beside the good ones.
@@ -457,7 +753,10 @@ if ($SelfTest) {
         $sigPath = if ($c.SigPath) { $c.SigPath } else { "/org/x/B1" }
         $sigUser = if ($c.SigUser) { $c.SigUser } else { "ruya-library" }
         $sigDest = if ($c.SigDest) { $c.SigDest } else { "org.x.A1" }
-        $signals = if ($c.NoSignals) { @() } else { @(@{ user = $sigUser; destination = $sigDest; path = $sigPath; interface = "org.x.B1"; member = $member; reason = "fixture" }) }
+        $signals = @(if (-not $c.NoSignals) { @{ user = $sigUser; destination = $sigDest; path = $sigPath; interface = "org.x.B1"; member = $member; reason = "fixture" } })
+        if (-not $c.NoSignals -and -not $c.NoProp) {
+            $signals += @{ user = "ruya-library"; destination = "org.x.A1"; path = "/org/x/B1"; interface = $(if ($c.PropIface) { $c.PropIface } else { "org.freedesktop.DBus.Properties" }); member = $(if ($c.PropMember) { $c.PropMember } else { "PropertiesChanged" }); reason = "fixture" }
+        }
         $n = Test-BusPolicies $pd $ad $doors $signals 6>&1 | Where-Object { $_ -is [int] } | Select-Object -Last 1
         $failed = [bool]($n -gt 0)
         $want = ($c.Expect -gt 0)
@@ -508,6 +807,89 @@ if ($SelfTest) {
         @{ Name = "a service_signals entry with an empty user"; S = @{ user = ""; destination = "d"; path = "/p"; interface = "i"; member = "m"; reason = "r" }; Expect = 1 })) {
         $got = @(Test-ServiceSignalList @($t.S)).Count
         if (($got -gt 0) -ne ($t.Expect -gt 0)) { Write-Host "FAIL: self-test: signal list $(if ($t.Expect) {'accepted'} else {'refused'}) $($t.Name)"; $bad++ }
+    }
+    # Rule 6 (RUY-1275): a small tree. svc-s (a service user, like ruya-profiles) sends org.ruyaos.S1.Changed, which
+    # fol-a (root) follows through its path dependency lib-c (like ruya-profiles-client); root's snd2 sends
+    # org.ruyaos.S2.Done, which fol-b (a user unit of ruya-shell, like ruya-devices) follows itself; tool's probe
+    # (like the conformance runner) follows S1 too and is a not_followers path.
+    $tree = @{
+        "services/lib-c/Cargo.toml" = "[package]`nname = `"lib-c`"`n"
+        "services/lib-c/src/lib.rs" = "pub const NAME: &str = `"org.ruyaos.S1`";`nfn rule() { MatchRule::builder().sender(NAME).and_then(|b| b.member(`"Changed`")).map(|b| b.build()); }`n"
+        "services/fol-a/Cargo.toml" = "[package]`nname = `"fol-a`"`n`n[dependencies]`nlib-c = { path = `"../lib-c`" }`n"
+        "services/fol-a/src/main.rs" = "fn main() {}`n"
+        "services/fol-b/Cargo.toml" = "[package]`nname = `"fol-b`"`n"
+        "services/fol-b/src/main.rs" = "const STORE: &str = `"org.ruyaos.S2`";`nfn main() { MatchRule::builder().sender(STORE).and_then(|b| b.member(`"Done`")).map(|b| b.build()); }`n"
+        "services/fol-b/src/other.rs" = "fn other() {}`n"
+        "services/tool/Cargo.toml" = "[package]`nname = `"tool`"`n"
+        "services/tool/src/bin/probe/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S1`").map(|b| b.build()); }`n"
+        "image/rootfs/usr/lib/systemd/system/snd.service" = "[Unit]`nDescription=s`n`n[Service]`nUser=svc-s`nExecStart=/x`n"
+        "image/rootfs/usr/lib/systemd/system/snd2.service" = "[Service]`nExecStart=/x`n"
+        "image/rootfs/usr/lib/systemd/system/fol-a.service" = "[Service]`nExecStart=/x`n"
+        "image/rootfs/usr/lib/systemd/user/fol-b.service" = "[Unit]`nConditionUser=ruya-shell`n`n[Service]`nExecStart=/x`n"
+        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S1.conf" = '<busconfig><policy user="svc-s"><allow own="org.ruyaos.S1"/></policy><policy user="root"><allow send_destination="org.ruyaos.S1"/><allow receive_sender="org.ruyaos.S1" receive_type="signal"/></policy><policy context="default"><deny own="org.ruyaos.S1"/><deny send_destination="org.ruyaos.S1"/><deny receive_sender="org.ruyaos.S1" receive_type="signal"/></policy></busconfig>'
+        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F1.conf" = '<busconfig><policy user="root"><allow own="org.ruyaos.F1"/></policy><policy user="svc-s"><allow send_destination="org.ruyaos.F1" send_type="signal" send_path="/org/ruyaos/S1" send_interface="org.ruyaos.S1" send_member="Changed"/></policy><policy context="default"><deny own="org.ruyaos.F1"/><deny send_destination="org.ruyaos.F1"/></policy></busconfig>'
+        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S2.conf" = '<busconfig><policy user="root"><allow own="org.ruyaos.S2"/></policy><policy user="ruya-shell"><allow receive_sender="org.ruyaos.S2" receive_type="signal"/></policy><policy context="default"><deny own="org.ruyaos.S2"/><deny receive_sender="org.ruyaos.S2" receive_type="signal"/></policy></busconfig>'
+        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F2.conf" = '<busconfig><policy user="ruya-shell"><allow own="org.ruyaos.F2"/></policy><policy user="root"><allow send_destination="org.ruyaos.F2"/></policy><policy context="default"><deny own="org.ruyaos.F2"/><deny send_destination="org.ruyaos.F2"/></policy></busconfig>'
+        "api/dbus/org.ruyaos.S1.xml" = '<node><interface name="org.ruyaos.S1"><signal name="Changed"/><signal name="Other"/><method name="Get"/></interface></node>'
+        "api/dbus/org.ruyaos.S2.xml" = '<node><interface name="org.ruyaos.S2"><signal name="Done"/></interface></node>'
+    }
+    $f1 = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F1.conf"; $s1 = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S1.conf"
+    $s2 = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S2.conf"
+    $f1Allow = '<allow send_destination="org.ruyaos.F1" send_type="signal" send_path="/org/ruyaos/S1" send_interface="org.ruyaos.S1" send_member="Changed"/>'
+    $s2Recv = '<allow receive_sender="org.ruyaos.S2" receive_type="signal"/>'
+    foreach ($c in @(
+        @{ Name = "followers: the good tree (control)"; Expect = 0 },
+        @{ Name = "followers: a service-user sender without the follower's signal allow"; File = $f1; From = $f1Allow; To = ""; Expect = 1 },
+        @{ Name = "followers: a service-user sender whose allow names another member"; File = $f1; From = 'send_member="Changed"'; To = 'send_member="Other"'; Expect = 1 },
+        @{ Name = "followers: a service-user sender whose allow names another path"; File = $f1; From = 'send_path="/org/ruyaos/S1"'; To = 'send_path="/org/ruyaos/S9"'; Expect = 1 },
+        @{ Name = "followers: a service-user sender's allow undone by a later deny"; File = $f1; From = "$f1Allow</policy>"; To = "$f1Allow<deny send_destination=`"org.ruyaos.F1`"/></policy>"; Expect = 1 },
+        @{ Name = "followers: a service-user sender without a service_signals entry"; NoSignals = $true; Expect = 1 },
+        @{ Name = "followers: a sender a drop-in makes a service user, with no allow"; Add = @{ "image/rootfs/usr/lib/systemd/system/snd2.service.d/10-user.conf" = "[Service]`nUser=svc-t`n" }; Expect = 1 },
+        @{ Name = "followers: a sender with DynamicUser"; File = "image/rootfs/usr/lib/systemd/system/snd.service"; From = "User=svc-s"; To = "User=svc-s`nDynamicUser=yes"; Expect = 1 },
+        @{ Name = "followers: the sender's user does not own its name"; File = $s1; From = '<policy user="svc-s"><allow own="org.ruyaos.S1"/>'; To = '<policy user="svc-x"><allow own="org.ruyaos.S1"/>'; Expect = 1 },
+        @{ Name = "followers: a non-root follower without the receive allow"; File = $s2; From = $s2Recv; To = ""; Expect = 1 },
+        @{ Name = "followers: a non-root follower whose receive allow is for another member"; File = $s2; From = $s2Recv; To = $s2Recv.Replace('/>', ' receive_member="Other"/>'); Expect = 1 },
+        @{ Name = "followers: a non-root follower whose receive allow a later deny undoes"; File = $s2; From = $s2Recv; To = "$s2Recv<deny receive_sender=`"org.ruyaos.S2`" receive_type=`"signal`"/>"; Expect = 1 },
+        @{ Name = "followers: a system follower given a User= (no receive allow, no own)"; File = "image/rootfs/usr/lib/systemd/system/fol-a.service"; From = "[Service]"; To = "[Service]`nUser=svc-f"; Expect = 1 },
+        @{ Name = "followers: a user-unit follower without ConditionUser"; File = "image/rootfs/usr/lib/systemd/user/fol-b.service"; From = "ConditionUser=ruya-shell"; To = ""; Expect = 1 },
+        @{ Name = "followers: a crate that follows through a path dependency, missing from the table"; Drop = 0; Expect = 1 },
+        @{ Name = "followers: a crate that follows by its own MatchRule, missing from the table"; Drop = 1; Expect = 1 },
+        @{ Name = "followers: a crate that no longer depends on the follower library (its entry stale, the library unused)"; File = "services/fol-a/Cargo.toml"; From = "lib-c = { path = `"../lib-c`" }"; To = ""; Expect = 1 },
+        @{ Name = "followers: a stale entry (the crate no longer has the MatchRule, the member still named)"; File = "services/fol-b/src/main.rs"; From = "MatchRule::builder()"; To = "Other::builder()"; Expect = 1 },
+        @{ Name = "followers: a MatchRule sender that is a call, not a const"; File = "services/fol-b/src/main.rs"; From = ".sender(STORE)"; To = ".sender(store())"; Expect = 1 },
+        @{ Name = "followers: a MatchRule sender const with two values in the crate"; File = "services/fol-b/src/other.rs"; From = "fn other() {}"; To = "const STORE: &str = `"org.ruyaos.S3`";"; Expect = 1 },
+        @{ Name = "followers: a MatchRule without a sender"; File = "services/lib-c/src/lib.rs"; From = ".sender(NAME)"; To = ""; Expect = 1 },
+        @{ Name = "followers: a not_followers path that skips nothing"; ExemptPath = "services/tool/src/bin/gone"; Expect = 1 },
+        @{ Name = "followers: no not_followers (a follower crate without a unit or a service using it)"; NoExempt = $true; Expect = 1 },
+        @{ Name = "followers: an entry with a wildcard member"; Set = @{ i = 0; k = "member"; v = "*" }; Expect = 1 },
+        @{ Name = "followers: an entry whose member the contract does not declare (allowed alike)"; Set = @{ i = 0; k = "member"; v = "Gone" }; File = $f1; From = 'send_member="Changed"'; To = 'send_member="Gone"'; SigMember = "Gone"; Expect = 1 },
+        @{ Name = "followers: an entry whose member the follower's source never names"; Set = @{ i = 0; k = "member"; v = "Other" }; File = $f1; From = 'send_member="Changed"'; To = 'send_member="Other"'; SigMember = "Other"; Expect = 1 },
+        @{ Name = "followers: an entry without a reason"; Set = @{ i = 1; k = "reason"; v = "" }; Expect = 1 },
+        @{ Name = "followers: no signal_followers table"; NoTable = $true; Expect = 1 })) {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-followers-" + [guid]::NewGuid().ToString("N"))
+        $files = @{}; foreach ($k in $tree.Keys) { $files[$k] = $tree[$k] }
+        if ($c.Add) { foreach ($k in $c.Add.Keys) { $files[$k] = $c.Add[$k] } }
+        if ($c.File) {
+            $changed = $files[$c.File].Replace($c.From, $c.To)
+            if ($changed -ceq $files[$c.File]) { Write-Host "FAIL: self-test fixture for $($c.Name) did not change"; $bad++ }
+            $files[$c.File] = $changed
+        }
+        foreach ($k in $files.Keys) {
+            $p = Join-Path $dir $k
+            New-Item -ItemType Directory -Force (Split-Path -Parent $p) | Out-Null
+            [IO.File]::WriteAllText($p, $files[$k])
+        }
+        $entries = @(
+            @{ sender = "snd.service"; name = "org.ruyaos.S1"; path = "/org/ruyaos/S1"; interface = "org.ruyaos.S1"; member = "Changed"; follower = "fol-a"; follower_name = "org.ruyaos.F1"; reason = "fixture" },
+            @{ sender = "snd2.service"; name = "org.ruyaos.S2"; path = "/org/ruyaos/S2"; interface = "org.ruyaos.S2"; member = "Done"; follower = "fol-b"; follower_name = "org.ruyaos.F2"; reason = "fixture" })
+        if ($c.Set) { $entries[$c.Set.i][$c.Set.k] = $c.Set.v }
+        if ($null -ne $c.Drop) { $entries = @($entries | Select-Object -Index @(@(0, 1) | Where-Object { $_ -ne $c.Drop })) }
+        $exempt = @(if (-not $c.NoExempt) { @{ path = $(if ($c.ExemptPath) { $c.ExemptPath } else { "services/tool/src/bin/probe" }); reason = "fixture" } })
+        $table = @{ Followers = $entries; NotFollowers = $exempt; Problem = $(if ($c.NoTable) { "no signal_followers table" } else { $null }) }
+        $sigs = @(if (-not $c.NoSignals) { @{ user = "svc-s"; destination = "org.ruyaos.F1"; path = "/org/ruyaos/S1"; interface = "org.ruyaos.S1"; member = $(if ($c.SigMember) { $c.SigMember } else { "Changed" }); reason = "fixture" } })
+        $got = @(Test-SignalFollowers $dir $table $sigs (Join-Path $dir "api/dbus"))
+        if (($got.Count -gt 0) -ne ($c.Expect -gt 0)) { Write-Host "FAIL: self-test: signal followers $(if ($c.Expect) {'accepted'} else {'refused'}) $($c.Name)$(if ($got.Count) { ': ' + ($got -join ' | ') })"; $bad++ }
+        Remove-Item -Recurse -Force $dir
     }
     if ($bad -eq 0) { Write-Host "ok: each bus policy rule refuses its fixture" }
 }
