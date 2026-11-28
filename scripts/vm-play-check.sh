@@ -1272,10 +1272,10 @@ stop_app() {
 }
 
 # stop_wait <app id> <n>: Session1.Stop of the running instance, then the n-th AppExited of the app (the instance
-# is gone, so Play1.Remove is not met by the running guard, RUY-1265). Returns 1 when either failed.
+# is gone, so Play1.Remove is not met by the running guard, RUY-1265). Returns expect_exit's status.
 stop_wait() {
     stop_app
-    expect_exit "$1" "$2" 60 '*quit' "Stop ends $1" || return 1
+    expect_exit "$1" "$2" 60 '*quit' "Stop ends $1"
 }
 
 # expect_exit <app id> <n> <seconds> <pattern> <what>: the n-th AppExited of the app comes within

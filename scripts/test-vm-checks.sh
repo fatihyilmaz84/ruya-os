@@ -4107,7 +4107,7 @@ echo "$run_block" | grep -q 'bad "Freeze of $linst: $out"' && pass "play: a refu
 # -PadShutdown's precondition: the Wayland test app that `display` installs and `display-clean` removes (RUY-1318)
 echo "== vm-reboot-check.ps1 -PadShutdown preconditions (RUY-1318) =="
 rb="$here/vm-reboot-check.ps1"
-grep -q 'flatpak info --system org.ruyaos.TestWaylandClient' "$rb" && grep -q "FAIL: -PadShutdown needs the Wayland test app" "$rb" && grep -q "not 'display-clean'" "$rb" \
+grep -q 'flatpak info --system org.ruyaos.TestWaylandClient >/dev/null 2>&1 && echo installed' "$rb" && grep -q 'if (($hasApp | Out-String) -notmatch "installed") {' "$rb" && grep -q "FAIL: -PadShutdown needs the Wayland test app" "$rb" && grep -q "not 'display-clean'" "$rb" \
     && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'bash /root/$($halves.script) shutdown"' "$rb" | head -1 | cut -d: -f1)" ] \
     && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'systemctl reboot' "$rb" | head -1 | cut -d: -f1)" ] \
     && pass "vm-reboot-check.ps1 -PadShutdown asks the guest for the Wayland test app before the first half and the reboot" || fail "vm-reboot-check.ps1 -PadShutdown has no precondition check before the reboot"
