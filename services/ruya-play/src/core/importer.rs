@@ -17,7 +17,9 @@
 //!    verified table (kinds, sizes, modes, link targets), re-hash every file, check revocation
 //!    with the `runner` hashes of that copy, hold `art/` to what the helper named, and write the
 //!    verified root files into `meta/` itself;
-//! 7. `record_install` in the trust store, then the installed build, **before** the commit, so a
+//! 7. the point of no return, the one place Install, Remove and Rollback pass it
+//!    (`Importer::pass_no_return`: the last cancel check, then the running-app guard), then
+//!    `record_install` in the trust store, then the installed build, **before** the commit, so a
 //!    failure fails closed (both are rolled back when the commit fails; a failed rollback is
 //!    journalled);
 //! 8. the [`Commit`] step (past the point of no return: `Cancel` answers `too-late`).
@@ -28,8 +30,8 @@
 use crate::core::art::{self, VettedArt};
 use crate::core::codes;
 use crate::core::deps::{
-    Blocklists, Clock, Commit, CommitError, CommitRequest, Deps, FreeSpace, Helper, Hooks,
-    InstalledBuilds, RecommitRequest, Step,
+    running_instance, Blocklists, Clock, Commit, CommitError, CommitRequest, Deps, FreeSpace,
+    Helper, Hooks, InstalledBuilds, RecommitRequest, RunningApps, Step,
 };
 use crate::core::helper::{ArtLine, Ending, Mode, Progress, Request, Session};
 use crate::core::jobs::{self, JobKind, JobRecord, JobState, MAX_PATH_BYTES};
@@ -281,6 +283,8 @@ pub struct Importer {
     store_keys: StoreKeys,
     trust: Mutex<Box<dyn TrustStore + Send>>,
     installed: Mutex<Box<dyn InstalledBuilds + Send>>,
+    /// Asked at each job's point of no return ([`Importer::pass_no_return`]).
+    running_apps: Box<dyn RunningApps>,
     hooks: Box<dyn Hooks>,
     /// Ids whose committed app could not be reconciled (lower case), with why.
     held: Mutex<BTreeMap<String, String>>,
@@ -717,6 +721,7 @@ impl Importer {
             store_keys: deps.store_keys,
             trust: Mutex::new(deps.trust),
             installed: Mutex::new(deps.installed),
+            running_apps: deps.running,
             hooks: deps.hooks,
             held: Mutex::new(BTreeMap::new()),
             held_all: Mutex::new(None),
@@ -1450,6 +1455,57 @@ impl Importer {
         Ok(())
     }
 
+    /// The point of no return of a job that changes the app `play.<id>` (an Install, a Remove, a
+    /// Rollback; 05 §7.3 and §11, RUY-1265), the one place each of them passes it, before any
+    /// record or the app is written: a cancel asked by now ends the job `cancelled`; then the app
+    /// must not run (`Session1.ListRunning` lists no instance of it, any profile, any state, frozen
+    /// too), else `app-running` (`app.running`), and an answer that cannot be had fails closed
+    /// (`failed`, `session.unavailable`). Both change nothing. Then, under the job table's lock,
+    /// the job is marked: from here `Cancel` answers `too-late`. A cancel that arrives while
+    /// Session1 is asked still wins (it answered `ok`). Left open: a launch between this check and
+    /// the end of the commit (the launch path does not ask Play1). `None`: passed; else how the job
+    /// ends.
+    fn pass_no_return(
+        &self,
+        job: &str,
+        id: &str,
+        cancel: &AtomicBool,
+        inspection: Option<&Inspection>,
+    ) -> Option<JobResult> {
+        let inspection = || inspection.cloned();
+        if cancel.load(Ordering::SeqCst) {
+            return Some(cancelled(job, inspection()));
+        }
+        let refusal = match self.running_apps.list() {
+            Ok(apps) => running_instance(&apps, id).map(|a| {
+                Problem::new(
+                    codes::APP_RUNNING,
+                    "",
+                    format!(
+                        "play.{id} is running ({}): close it, then try again.",
+                        a.instance
+                    ),
+                )
+            }),
+            Err(e) => Some(Problem::new(
+                codes::SESSION_UNAVAILABLE,
+                "",
+                format!("Whether play.{id} is running could not be learnt ({e}); nothing changed."),
+            )),
+        };
+        let mut st = self.shared.lock();
+        if cancel.load(Ordering::SeqCst) {
+            drop(st);
+            return Some(cancelled(job, inspection()));
+        }
+        if let Some(problem) = refusal {
+            drop(st);
+            return Some(refused(job, vec![problem], inspection()));
+        }
+        st.no_return.insert(job.to_string());
+        None
+    }
+
     /// The pipeline of one remove job: Flatpak uninstalls the app, then the uninstall is recorded
     /// (`record_uninstall`: the key record stays, the player's data is kept) and the installed
     /// build is forgotten. A failed uninstall leaves every record as it was; a failed record after
@@ -1466,11 +1522,10 @@ impl Importer {
                 "The app is not one this service installed any more.",
             ));
         }
-        if cancel.load(Ordering::SeqCst) {
-            return cancelled(job, None);
-        }
         // Flatpak cannot be stopped half way.
-        self.shared.lock().no_return.insert(job.to_string());
+        if let Some(result) = self.pass_no_return(job, id, cancel, None) {
+            return result;
+        }
         if let Err(e) = self.commit.uninstall(id) {
             let (CommitError::NoSpace(m) | CommitError::NoNetwork(m) | CommitError::Failed(m)) = e;
             return fail(Problem::new(codes::UNINSTALL_FAILED, "", m));
@@ -1659,14 +1714,8 @@ impl Importer {
                 Err(p) => return fail(vec![p]),
             };
         reporter.at(Phase::Verifying, VERIFIED);
-        // Past this point Cancel answers too-late.
-        {
-            let mut st = self.shared.lock();
-            if cancel.load(Ordering::SeqCst) {
-                drop(st);
-                return cancelled(job, None);
-            }
-            st.no_return.insert(job.to_string());
+        if let Some(result) = self.pass_no_return(job, id, cancel, None) {
+            return result;
         }
         // The build is recorded before the commit, as an install records it: a crash then leaves
         // a record the reconcile corrects from what is deployed.
@@ -2128,14 +2177,11 @@ impl Importer {
             }
         }
 
-        // 7 and 8. Past this point Cancel answers too-late.
+        // 7 and 8.
+        if let Some(result) =
+            self.pass_no_return(job, &insp.package.manifest.id, cancel, Some(insp))
         {
-            let mut st = self.shared.lock();
-            if cancel.load(Ordering::SeqCst) {
-                drop(st);
-                return cancelled(job, Some(insp.clone()));
-            }
-            st.no_return.insert(job.to_string());
+            return result;
         }
         // The key record and the installed build are written before the commit, so a failure
         // leaves at worst a record that refuses another key (fail closed), never a committed app

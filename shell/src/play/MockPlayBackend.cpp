@@ -212,6 +212,7 @@ void MockPlayBackend::reset()
     m_installed = {{QStringLiteral("com.example.pixelforest"), 2u}};
     m_previous.clear();
     m_corrupt.clear();
+    m_running.clear();
     m_mounted = true;
     m_developerMode = false;
     m_paused = false;
@@ -356,6 +357,14 @@ void MockPlayBackend::requestDeveloperMode(bool on, bool adminApproved)
         emit answered(op, QString(), QStringLiteral("ok"));
         setDeveloperMode(on);
     });
+}
+
+void MockPlayBackend::setRunning(const QString &appId, bool running)
+{
+    if (running)
+        m_running.insert(manifestIdOf(appId));
+    else
+        m_running.remove(manifestIdOf(appId));
 }
 
 void MockPlayBackend::corruptInstalled(const QString &appId)
@@ -577,6 +586,15 @@ QString MockPlayBackend::phaseOf(const Job &job)
     return phaseAt(job.percent);
 }
 
+int MockPlayBackend::noReturnPercent(const Job &job)
+{
+    if (job.kind == QLatin1String("remove"))
+        return 5;
+    if (job.kind == QLatin1String("install") || job.kind == QLatin1String("rollback"))
+        return 50;
+    return -1;
+}
+
 QString MockPlayBackend::phaseAt(int percent)
 {
     if (percent < 20)
@@ -600,6 +618,14 @@ void MockPlayBackend::step()
     job.percent = std::min(100, job.percent + 5);
     jobBook().onChanged({job.jobId, job.key, job.kind, QStringLiteral("running"), QString(), QString(),
                          uint(job.percent), phaseOf(job), job.name, QStringLiteral("play")});
+    // The running-app guard asks at the point of no return, before anything is written.
+    if (job.percent == noReturnPercent(job) && m_running.contains(manifestIdOf(job.app))) {
+        const Job done = m_jobs.takeFirst();
+        finish(done, QStringLiteral("app-running"));
+        if (m_jobs.isEmpty())
+            m_timer.stop();
+        return;
+    }
     if (m_pauseAt > 0 && job.percent >= m_pauseAt && job.percent < job.failAt && job.percent < 100) {
         m_pauseAt = 0;
         m_paused = true;

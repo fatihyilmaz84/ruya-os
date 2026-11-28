@@ -1308,30 +1308,26 @@ impl<F: Flatpak> Store<F> {
         let result = self
             .flatpak
             .run(&job.op, &cancel, &mut |p| self.note_progress(&job.id, p));
-        let stop = self.state().run.as_ref().and_then(|r| r.stop);
-        let ending = match &result {
-            Ok(()) => Ending::Finished(JobStatus::Ok),
+        // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
+        // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
+        let done = match &result {
+            Ok(()) => Some(JobStatus::Ok),
             // What Flatpak left decides, read back as after a restart: a deploy that happened
             // before the cancel took effect is a finished job.
             Err(FlatpakError::Cancelled) => {
                 let installed = self.flatpak.installed().ok();
                 let before = commit_before.as_deref();
-                if done_in_flatpak(kind, job.op.app(), installed.as_deref(), before) {
-                    Ending::Finished(JobStatus::Ok)
-                } else if stop == Some(Stop::Pause) {
-                    Ending::Paused
-                } else {
-                    Ending::Finished(JobStatus::Cancelled)
-                }
+                done_in_flatpak(kind, job.op.app(), installed.as_deref(), before)
+                    .then_some(JobStatus::Ok)
             }
             Err(err) => {
                 if let FlatpakError::Other(line) = err {
                     eprintln!("ruya-store: {} failed: {line}", job.id);
                 }
-                Ending::Finished(err.job_status())
+                Some(err.job_status())
             }
         };
-        if matches!(ending, Ending::Finished(JobStatus::Ok)) {
+        if done == Some(JobStatus::Ok) {
             if let Operation::Uninstall { id, .. } = &job.op {
                 self.drop_override(id);
             }
@@ -1342,9 +1338,16 @@ impl<F: Flatpak> Store<F> {
         // events go to an unbounded channel), as every other state change is: a ResumeJob right
         // after a pause can then never be overtaken by the "paused" record.
         let now = self.clock.unix();
-        {
+        let ending = {
             let mut state = self.state();
-            let counted = state.run.take().map_or(0, |r| r.counted);
+            let run = state.run.take();
+            let counted = run.as_ref().map_or(0, |r| r.counted);
+            // The last stop asked for counts: a CancelJob after a PauseJob makes it a cancel.
+            let ending = match (done, run.and_then(|r| r.stop)) {
+                (Some(status), _) => Ending::Finished(status),
+                (None, Some(Stop::Pause)) => Ending::Paused,
+                (None, _) => Ending::Finished(JobStatus::Cancelled),
+            };
             let boot = self.boot.clone();
             let mut fetched = 0;
             match ending {
@@ -1374,7 +1377,8 @@ impl<F: Flatpak> Store<F> {
             self.changed_jobs(&mut state);
             self.write_ledger(&mut state, None);
             send_jobs(&state, std::slice::from_ref(&job.id), emit);
-        }
+            ending
+        };
         // A finished job is final: nothing can follow its record, so the catalogue is read (and
         // InstalledChanged sent before JobFinished) without the lock.
         if let Ending::Finished(JobStatus::Ok) = ending {
@@ -2739,9 +2743,6 @@ mod tests {
         }
     }
 
-    /// libflatpak runs the cancellable's handlers inside the cancel, and its transaction thread
-    /// may wait for them: PauseJob and CancelJob stop a running transaction with the store's lock
-    /// released.
     /// PauseJob and CancelJob, the two ways to stop a running transaction.
     fn stops() -> [(&'static str, Action); 2] {
         [("pause", Store::pause_job), ("cancel", Store::cancel_job)]
@@ -2755,6 +2756,9 @@ mod tests {
         (s, a)
     }
 
+    /// libflatpak runs the cancellable's handlers inside the cancel, and its transaction thread
+    /// may wait for them: PauseJob and CancelJob stop a running transaction with the store's lock
+    /// released.
     #[test]
     fn a_pause_or_a_cancel_stops_the_transaction_outside_the_stores_lock() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -2771,6 +2775,26 @@ mod tests {
             drain(&s);
             assert!(free.load(Ordering::SeqCst), "{what}");
         }
+    }
+
+    /// A CancelJob that comes after a PauseJob while the stopped transaction is read back (Flatpak's
+    /// installed list) answers ok, so the job ends cancelled, not paused.
+    #[test]
+    fn a_cancel_after_a_pause_while_the_run_ends_cancels_the_job() {
+        let (s, a) = transferring();
+        let (weak, job) = (Arc::downgrade(&s), a.clone());
+        let answer = Arc::new(Mutex::new(None));
+        let got = answer.clone();
+        act_at_step(&s, 0, &a, Store::pause_job);
+        s.flatpak.after_next_installed(move || {
+            let s = weak.upgrade().expect("the store outlives its run");
+            *got.lock().unwrap() = Some(s.cancel_job(&job, &mut |_| {}));
+        });
+        let events = drain(&s);
+        assert_eq!(*answer.lock().unwrap(), Some(Status::Ok));
+        assert_eq!(finished(&events), [(a.clone(), JobStatus::Cancelled)]);
+        assert_eq!(job_of(&s, &a).state, JobState::Finished);
+        assert!(s.state().queue.is_idle());
     }
 
     /// The last record of a run (paused, or finished) is sent while the store's lock is held, as

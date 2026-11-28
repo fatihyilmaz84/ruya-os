@@ -148,7 +148,8 @@ private:
     int indexOf(const QString &id) const;
     void startJob(const QString &id, Job::Kind kind);
     void step();
-    void finish(const Job &job, const QString &status, const QString &reason = QString());
+    // `installedChanged`: the job changed the installed set (sent between its last record and JobFinished).
+    void finish(const Job &job, const QString &status, const QString &reason = QString(), bool installedChanged = false);
     // The job's record v2 in a state; position: its place among the queued jobs.
     StoreJob recordOf(const Job &job, const QString &state, uint position) const;
     // JobChanged of every queued job (their positions after a change of the queue).

@@ -990,3 +990,106 @@ fn the_flatpak_commit_keeps_the_deployed_commit_and_prunes() {
         None
     );
 }
+
+// RUY-1265: the one running-app guard, at the point of no return of each job.
+
+#[test]
+fn a_rollback_of_a_running_game_changes_nothing() {
+    let u = updated(&build(1), &build(2));
+    u.h.running.start(&format!("play.{ID}"));
+    refused(u, ID, JobStatus::AppRunning, "app.running");
+}
+
+#[test]
+fn a_rollback_fails_closed_when_session1_cannot_say_what_runs() {
+    let u = updated(&build(1), &build(2));
+    u.h.running
+        .fail(Some("a ListRunning record has no string app_id"));
+    refused(u, ID, JobStatus::Failed, "session.unavailable");
+}
+
+/// An updated game (build 1 deployed and recorded) and build 2 on the drive at `b2.play`.
+fn update_ready() -> (Harness, SharedTrust, SharedInstalled) {
+    let (trust, installed) = (SharedTrust::default(), SharedInstalled::default());
+    installed.inner.lock().unwrap().record(ID, 1).unwrap();
+    let h = Setup {
+        packages: packages(&[2]),
+        stores: Some((trust.clone(), installed.clone())),
+        rollbacks: true,
+        developer_mode: true,
+        ..Setup::default()
+    }
+    .build();
+    deploy_as(&h, ID, &build(1), None);
+    (h, trust, installed)
+}
+
+#[test]
+fn an_update_of_a_game_that_started_after_the_install_was_queued_changes_nothing() {
+    let (mut h, trust, installed) = update_ready();
+    let before = (
+        installed.inner.lock().unwrap().get(ID).unwrap(),
+        trust.inner.lock().unwrap().get(ID).unwrap(),
+        deployed_json(&h, ID),
+    );
+    // Install answered ok while nothing ran; the game starts before the job reaches its point of
+    // no return (the check is the job's, never the queue's).
+    let (status, _) = h.importer.queue_install(&pkg_path("b2.play"), true);
+    assert_eq!(status, MethodStatus::Ok);
+    h.running.start(&format!("play.{ID}"));
+    let r = h.importer.run_next(&mut |_| {}).unwrap();
+    assert_eq!(
+        (r.status, codes(&r)),
+        (JobStatus::AppRunning, vec!["app.running".to_string()])
+    );
+    assert!(h.commit.calls().is_empty(), "nothing was committed");
+    assert!(
+        h.commit.repo_calls().is_empty(),
+        "keep_previous never ran: {:?}",
+        h.commit.repo_calls()
+    );
+    let after = (
+        installed.inner.lock().unwrap().get(ID).unwrap(),
+        trust.inner.lock().unwrap().get(ID).unwrap(),
+        deployed_json(&h, ID),
+    );
+    assert_eq!(
+        after, before,
+        "installed.json, trust.json and the app as they were"
+    );
+    assert!(h.staging().is_empty(), "{:?}", h.staging());
+    // Once it stopped the same package updates.
+    h.running.stop_all();
+    assert_eq!(h.install_at(&pkg_path("b2.play")).status, JobStatus::Ok);
+    assert_eq!(h.commit.calls().len(), 1);
+}
+
+#[test]
+fn an_update_fails_closed_when_session1_cannot_say_what_runs() {
+    let (mut h, _, installed) = update_ready();
+    h.running.fail(Some("Session1 is not on the bus"));
+    let r = h.install_at(&pkg_path("b2.play"));
+    assert_eq!(
+        (r.status, codes(&r)),
+        (JobStatus::Failed, vec!["session.unavailable".to_string()])
+    );
+    assert!(h.commit.calls().is_empty());
+    assert!(h.commit.repo_calls().is_empty());
+    let rec = installed.inner.lock().unwrap().get(ID).unwrap().unwrap();
+    assert_eq!((rec.build, rec.previous), (1, None));
+    assert!(h.staging().is_empty(), "{:?}", h.staging());
+}
+
+#[test]
+fn another_game_running_does_not_stop_a_rollback() {
+    let mut u = updated(&build(1), &build(2));
+    u.h.running.start(&format!("play.{ID}2"));
+    u.h.running.start("com.valvesoftware.Steam");
+    let r = roll_back(&mut u.h, ID);
+    assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
+    assert_eq!(
+        u.h.running.calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "one question per job"
+    );
+}

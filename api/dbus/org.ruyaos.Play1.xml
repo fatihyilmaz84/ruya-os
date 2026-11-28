@@ -63,9 +63,17 @@
     "offline"           the package needs the internet once, to install its platform from Flathub
                         (problem platform.offline); connect and try again. Everything else about the
                         job was fine: nothing is left half installed
-    "cancelled"         Cancel reached the job in time
+    "app-running"       the app runs (problem app.running, RUY-1265, 05 §11): an Install over an
+                        installed app (an update), a Remove or a Rollback reached its point of no
+                        return while Session1.ListRunning listed an instance of play.<id> (any
+                        profile, any state, frozen too) and changed nothing; close the game and try
+                        again. Asked at that point, never when the job is queued. Transient: never
+                        an Inspect verdict
+    "cancelled"         Cancel reached the job in time (a cancel that arrived while the service was
+                        asking whether the app runs still wins)
     "failed"            internal error (Remove: Flatpak could not uninstall the app; every record is
-                        then left as it was)
+                        then left as it was; session.unavailable: whether the app runs could not be
+                        learnt from Session1, so the job failed closed and changed nothing)
 
   Jobs are named by an opaque string returned from Install/Verify. The shell sees ONE job from
   import to installed. The Flatpak transaction itself runs in ruya-store's one queue (05 §18 item 2)
@@ -79,6 +87,10 @@
   "verifying" (its checks), "committing" and "installing"; Cancel answers "too-late" from
   "committing" on.
   percent is 0-100 for the whole job and never decreases.
+  The running-app guard (RUY-1265): an Install, Remove or Rollback asks Session1.ListRunning once,
+  at its point of no return (after the last cancel check, before any record or the app is written),
+  and ends "app-running" when the app runs. Left open: a launch between that answer and the end of
+  the commit (the launch path does not ask Play1).
 
   Every list is a plain array and every record an a{sv} dictionary, so fields can be added later
   without breaking clients (unknown keys are ignored). Optional keys are absent when unknown: a

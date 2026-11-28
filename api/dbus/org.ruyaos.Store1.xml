@@ -409,8 +409,9 @@
       <arg name="job" type="a{sv}"/>
     </signal>
 
-    <!-- Always sent once per finished job (not for a pause); InstalledChanged for a successful
-         job comes first, then the job's last JobChanged. -->
+    <!-- Always sent once per finished job (not for a pause), after the job's last JobChanged
+         (state "finished") and, for a job that changed the installed set, after InstalledChanged:
+         JobChanged, InstalledChanged, JobFinished. -->
     <signal name="JobFinished">
       <arg name="job" type="s"/>
       <arg name="status" type="s"/>

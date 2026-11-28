@@ -2,7 +2,7 @@
 
 use crate::core::deps::{
     Blocklists, Clock, Commit, CommitError, CommitRequest, FreeSpace, Hooks, OpenError, Opener,
-    RecommitRequest, Step,
+    RecommitRequest, RunningApp, RunningApps, Step,
 };
 use crate::core::staging::{Dir, Kind};
 use crate::core::status::Phase;
@@ -116,6 +116,60 @@ impl Blocklists for StaticBlocklists {
     }
     fn downloaded(&self) -> Option<(Vec<u8>, Vec<u8>)> {
         None
+    }
+}
+
+/// The running apps, held in memory: nothing runs until a test says so (also the `--session`
+/// development mode's, whose commit only logs, so no app of it can run). Counts the questions.
+#[derive(Default)]
+pub struct FakeRunning {
+    apps: Mutex<Vec<RunningApp>>,
+    /// The error every question answers while set (Session1 away, a malformed answer).
+    error: Mutex<Option<String>>,
+    /// Runs while a question is answered (a test acts in the middle of it: a cancel).
+    during: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Questions so far.
+    pub calls: AtomicU64,
+}
+
+impl FakeRunning {
+    /// Run `f` inside every question, before it is answered.
+    pub fn during_question(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.during.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+    }
+
+    /// `app_id` runs, as the instance `<app_id>-instance`.
+    pub fn start(&self, app_id: &str) {
+        self.apps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(RunningApp {
+                instance: format!("{app_id}-instance"),
+                app_id: app_id.to_string(),
+            });
+    }
+
+    /// Nothing runs any more.
+    pub fn stop_all(&self) {
+        self.apps.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// Every question answers `Err(message)` (`None`: answers again).
+    pub fn fail(&self, message: Option<&str>) {
+        *self.error.lock().unwrap_or_else(|e| e.into_inner()) = message.map(str::to_string);
+    }
+}
+
+impl RunningApps for FakeRunning {
+    fn list(&self) -> Result<Vec<RunningApp>, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(f) = &*self.during.lock().unwrap_or_else(|e| e.into_inner()) {
+            f();
+        }
+        if let Some(e) = self.error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Err(e);
+        }
+        Ok(self.apps.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 }
 

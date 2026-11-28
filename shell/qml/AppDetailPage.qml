@@ -311,6 +311,8 @@ Page {
         case "busy": return qsTr("Another change is running. Try again in a moment.")
         case "incompatible": return qsTr("Needs a newer RuyaOS")
         case "play-managed": return qsTr("This game is managed by the Play service, not the Store.")
+        // Play refused the removal at its point of no return: the game runs (05 §7.3, RUY-1265).
+        case "app-running": return PlayCopy.jobStatusText(status, "", "remove")
         }
         return qsTr("Something went wrong. You can try again.")
     }

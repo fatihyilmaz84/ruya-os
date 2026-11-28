@@ -634,6 +634,25 @@ Item {
             tryVerify(() => !page().working, 15000)
         }
 
+        // RUY-1265: Play refuses the removal of a game that started (its running-app guard): the page stays and says why;
+        // Uninstall comes back, and the focus is where the page put it while the job hid the row (its first stop, Play),
+        // as after any removal that did not finish.
+        function test_a_play_removal_of_a_running_game_says_close_it_first() {
+            installedHopper()
+            openPage({ id: tc.hopper })
+            Play.mockSetRunning("play.com.example.starhopper", true)
+            find("detailUninstall").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("uninstallCancel").activeFocus, 2000)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 15000)
+            compare(find("detailError").text, "Close the game to uninstall it.")
+            compare(tc.shell.currentPage, "appDetail", "the page stays: the game is still installed")
+            tryVerify(() => find("detailUninstall").visible, 3000, "Uninstall is offered again")
+            tryVerify(() => find("detailPrimary").activeFocus, 3000, "the focus is on the page's first stop")
+        }
+
         // ---- screenshots (dev.ps1 shots; English and Turkish, 1080p and 720p) ----
 
         // ---- Your activity (RUY-532) ----

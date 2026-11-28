@@ -633,15 +633,14 @@ void MockStoreBackend::step()
             MockLibraryBackend::flatpakUninstalled(done.id);
             m_withdrawn.remove(done.id); // as the service: the override goes with the app
         }
-        emit installedChanged();
-        finish(done, QStringLiteral("ok"));
+        finish(done, QStringLiteral("ok"), QString(), true);
         announceQueue();
     }
     if (m_jobs.isEmpty())
         m_timer.stop();
 }
 
-void MockStoreBackend::finish(const Job &job, const QString &status, const QString &reason)
+void MockStoreBackend::finish(const Job &job, const QString &status, const QString &reason, bool installedChanged)
 {
     StoreJob r = recordOf(job, QStringLiteral("finished"), 0);
     r.status = status;
@@ -657,7 +656,10 @@ void MockStoreBackend::finish(const Job &job, const QString &status, const QStri
     ++day.jobs;
     if (status != QLatin1String("ok") && status != QLatin1String("cancelled"))
         ++day.failed;
+    // As the service: the job's last record, then InstalledChanged, then JobFinished.
     jobBook().onChanged(r);
+    if (installedChanged)
+        emit this->installedChanged();
     jobBook().onFinished(job.jobId, status);
 }
 

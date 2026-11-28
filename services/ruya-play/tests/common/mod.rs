@@ -10,7 +10,8 @@ pub use fx::{write_zip, Fx, ZE};
 
 use ruya_play::core::deps::{ArtVetter, NoHooks, RuyaPlayArt};
 use ruya_play::core::fakes::{
-    CommitHook, FixedClock, FixedFreeSpace, FnOpener, RecordingCommit, StaticBlocklists,
+    CommitHook, FakeRunning, FixedClock, FixedFreeSpace, FnOpener, RecordingCommit,
+    StaticBlocklists,
 };
 use ruya_play::core::installed::{Installed, MemoryInstalled};
 use ruya_play::service::commit::Runner;
@@ -288,6 +289,8 @@ pub struct Harness {
     pub commit: Arc<RecordingCommit>,
     pub free: Arc<FixedFreeSpace>,
     pub clock: Arc<FixedClock>,
+    /// The apps that run (nothing, until a test starts one).
+    pub running: Arc<FakeRunning>,
     pub events: Vec<Event>,
 }
 
@@ -309,6 +312,7 @@ impl Harness {
         let commit = Arc::new(commit);
         let free = Arc::new(FixedFreeSpace::new(setup.free));
         let clock = Arc::new(FixedClock::at(setup.now));
+        let running = Arc::new(FakeRunning::default());
         let packages: BTreeMap<PathBuf, Pkg> = setup.packages.into_iter().collect();
         let opener = FnOpener(move |p: &Path| match packages.get(p) {
             Some(pkg) => pkg.open(),
@@ -351,6 +355,7 @@ impl Harness {
             store_keys: setup.store_keys,
             trust,
             installed,
+            running: Box::new(Arc::clone(&running)),
             hooks: Box::new(hooks),
         };
         let importer = Importer::open(cfg.clone(), deps).expect("the importer opens");
@@ -363,6 +368,7 @@ impl Harness {
             commit,
             free,
             clock,
+            running,
             events: Vec::new(),
         }
     }

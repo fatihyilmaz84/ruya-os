@@ -511,7 +511,10 @@ impl StoreIface {
     }
 
     async fn get_download_stats(&self, days: u32) -> (String, Vec<Dict>) {
-        let (status, list) = self.store.download_stats(days);
+        // The store's lock can be held by a writer that syncs a file: wait for it off the executor.
+        let (status, list) = self
+            .off_executor(move |store, _| store.download_stats(days))
+            .await;
         (
             status.as_str().to_owned(),
             list.iter().map(day_record).collect(),

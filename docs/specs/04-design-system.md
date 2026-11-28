@@ -397,7 +397,10 @@ One focused `SecondaryButton` "Close" / "Kapat"; B closes too; focus returns to 
 | `unsupported` | This game needs a newer RuyaOS. Update the system, then try again. | Bu oyun daha yeni bir RuyaOS gerektiriyor. Sistemi güncelleyip yeniden deneyin. |
 | `disk-full` | There isn't enough space. Free %1, then try again. | Yeterli alan yok. %1 yer açıp yeniden deneyin. |
 | `offline` | You need the internet once to install this game. Connect, then try again. | Bu oyunu kurmak için bir kez internet gerekir. Bağlanıp yeniden deneyin. |
+| `app-running` (RUY-1265: an install over the running game, an update) | Close the game to update it. | Güncellemek için önce oyunu kapatın. |
 | `failed` | The install didn't finish. Try again. | Kurulum tamamlanmadı. Yeniden deneyin. |
+
+`app-running` is the service's running-app guard (05 §7.3) and its sentence follows the job's kind (`PlayCopy.jobStatusText(status, toFree, kind)`): a Rollback says "Close the game to roll it back." / "Geri almak için önce oyunu kapatın.", a Remove the app page's "Close the game to uninstall it." / "Kaldırmak için önce oyunu kapatın." (the app page's status line, and the detail of the "Could not uninstall %1. Try again." toast of an uninstall started from a card).
 
 `offline` (RUY-1004: the platform of the game is fetched from Flathub once) is the one status the player can fix: its dialog has "Try again" / "Yeniden dene" (`PrimaryButton`, focused) in place of OK, hints [A Try again] [B Back], and Try again starts the job again exactly as Install does (a Standard profile enters an admin's PIN again); Back closes the dialog and no job runs.
 

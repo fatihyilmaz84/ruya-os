@@ -308,12 +308,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+83"/>
+        <location line="+85"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-85"/>
         <source>Community</source>
         <translation>Topluluk</translation>
     </message>
@@ -488,7 +488,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu oyunu Mağaza değil, Play hizmeti yönetir.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Something went wrong. You can try again.</source>
         <translation>Bir şeyler ters gitti. Tekrar deneyebilirsiniz.</translation>
     </message>
@@ -630,7 +630,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-949"/>
+        <location line="-951"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -641,13 +641,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+687"/>
+        <location line="+689"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-587"/>
-        <location line="+587"/>
+        <location line="-589"/>
+        <location line="+589"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -668,7 +668,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-715"/>
+        <location line="-717"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -706,7 +706,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+404"/>
+        <location line="+406"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4601,7 +4601,22 @@ Bu geri alınamaz.</translation>
         <translation>%1 · %%2</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
+        <source>Close the game to roll it back.</source>
+        <translation>Geri almak için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close the game to uninstall it.</source>
+        <translation>Kaldırmak için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close the game to update it.</source>
+        <translation>Güncellemek için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>This package is damaged or incomplete. Copy it to the USB drive again.</source>
         <translation>Bu paket bozuk ya da eksik. USB belleğe yeniden kopyalayın.</translation>
     </message>
@@ -6381,12 +6396,12 @@ Bu geri alınamaz.</translation>
         <translation>%1 değiştirilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+67"/>
         <source>Could not uninstall %1. Try again.</source>
         <translation>%1 kaldırılamadı. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>%1 was uninstalled.</source>
         <translation>%1 kaldırıldı.</translation>
     </message>
@@ -6418,7 +6433,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2102"/>
+        <location line="-2104"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6455,7 +6470,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+764"/>
+        <location line="+766"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>

@@ -227,6 +227,16 @@ fn commit_for(session: bool, root: &Path) -> Box<dyn Commit> {
     ))
 }
 
+/// The running apps the guard asks at each job's point of no return (05 §11, RUY-1265):
+/// `Session1.ListRunning` on the system bus. The development mode's commit only logs, so none of
+/// its apps can run: nothing runs there.
+fn running_for(session: bool) -> Box<dyn ruya_play::RunningApps> {
+    if session {
+        return Box::new(ruya_play::core::fakes::FakeRunning::default());
+    }
+    Box::new(ruya_play::service::session::Session1Running)
+}
+
 fn free_space() -> Box<dyn ruya_play::FreeSpace> {
     #[cfg(unix)]
     {
@@ -353,6 +363,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         store_keys: store_keys(),
         trust: Box::new(trust),
         installed: Box::new(installed),
+        running: running_for(session),
         hooks: Box::new(NoHooks),
     };
     let importer = Importer::open(cfg.clone(), deps).map_err(|p| p.message)?;
