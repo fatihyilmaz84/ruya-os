@@ -65,7 +65,7 @@ fn play1_inspect_records_have_the_documented_keys() {
 }
 
 /// RUY-816: the keys of the ListJobs record are the ones the contract documents, for an install
-/// (with its name once the manifest was read) and for a remove.
+/// (with its name once the manifest was read) and for a remove; since RUY-28 the job record v2.
 #[test]
 fn play1_job_records_have_the_documented_keys() {
     let mut h = Setup::with(Pkg::signed(&game())).build();
@@ -78,7 +78,7 @@ fn play1_job_records_have_the_documented_keys() {
         .importer
         .list_jobs()
         .iter()
-        .map(|j| (j.kind.as_str(), record_signatures(&job_record(j))))
+        .map(|j| (j.kind.as_str(), record_signatures(&job_record(j, 0))))
         .collect();
     assert_eq!(samples.len(), 2);
     assert_record_served("org.ruyaos.Play1.xml", "Job", &samples);

@@ -1,11 +1,15 @@
 //! The per-day download totals of `GetDownloadStats` (ADR-026 "Stats"): the bytes a service
 //! fetched each local day, and the jobs that finished. The service keeps it in a root-only file of
-//! its own (its path and how many days are kept are the caller's); pure apart from `load`.
+//! its own (its path is the caller's; ADR-026 keeps `KEEP_DAYS` days); pure apart from `load`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use ruya_calendar::{day_of, format_day, parse_day};
+
+/// How many local days the ledger keeps, today included (ADR-026), and the most
+/// `GetDownloadStats` answers.
+pub const KEEP_DAYS: i64 = 90;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Day {

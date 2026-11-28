@@ -7,8 +7,9 @@ use ruya_contract_test::{
 };
 use ruya_store::app::App;
 use ruya_store::appstream::Screenshot;
-use ruya_store::dbus::{record, DynFlatpak, StoreIface};
-use ruya_store::flatpak::FakeFlatpak;
+use ruya_store::dbus::{day_record, job_record, record, DynFlatpak, StoreIface};
+use ruya_store::flatpak::{FakeFlatpak, Operation};
+use ruya_store::jobs::{JobInfo, JobState};
 use ruya_store::service::Store;
 
 #[test]
@@ -70,5 +71,48 @@ fn store1_app_records_have_the_documented_keys() {
             ("a bare app", record_signatures(&record(&bare, false))),
             ("a known app", record_signatures(&record(&full, true))),
         ],
+    );
+}
+
+/// RUY-28: the job record v2 (ListJobs, JobChanged) and the day record (GetDownloadStats) have the
+/// documented keys, through the functions the service serves them with.
+#[test]
+fn store1_job_and_day_records_have_the_documented_keys() {
+    let queued = JobInfo::queued(
+        "job-1",
+        &Operation::Install {
+            id: "org.example.Racer".into(),
+            remote: "ruyaos".into(),
+            branch: "stable".into(),
+        },
+        "Racer",
+    );
+    let mut paused = JobInfo::queued(
+        "job-2",
+        &Operation::Update {
+            id: "org.example.Racer".into(),
+        },
+        "Racer",
+    );
+    paused.state = JobState::Paused;
+    paused.bytes_done = 1 << 20;
+    assert_record_served(
+        "org.ruyaos.Store1.xml",
+        "Job",
+        &[
+            ("a queued install", record_signatures(&job_record(&queued))),
+            ("a paused update", record_signatures(&job_record(&paused))),
+        ],
+    );
+    let day = ruya_jobs::ledger::Day {
+        day: "2026-11-23".to_owned(),
+        bytes: 1_000,
+        jobs: 2,
+        failed: 1,
+    };
+    assert_record_served(
+        "org.ruyaos.Store1.xml",
+        "Day",
+        &[("a day", record_signatures(&day_record(&day)))],
     );
 }

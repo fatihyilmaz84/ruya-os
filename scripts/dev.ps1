@@ -166,7 +166,21 @@ function Do-Rust {
     Step "Rust: clippy (Windows)"
     Invoke-Native "clippy windows" { cargo clippy --all-targets --features ruya-platform/dev-mock --locked -q -- -D warnings }
     Step "Rust: clippy (Linux target, type-checks Linux-only code)"
-    Invoke-Native "clippy linux" { cargo clippy --all-targets --features ruya-platform/dev-mock --locked -q --target x86_64-unknown-linux-gnu -- -D warnings }
+    # ruya-store links libflatpak (RUY-28), whose -sys crates ask pkg-config for glib and flatpak.
+    # This host has no Linux sysroot: system-deps is told the library names instead (clippy only
+    # type-checks, nothing is linked). The image build and CI find the real ones with pkg-config.
+    $sysDeps = @{ GLIB_2_0 = "glib-2.0"; GOBJECT_2_0 = "gobject-2.0"; GIO_2_0 = "gio-2.0"; FLATPAK = "flatpak" }
+    foreach ($dep in $sysDeps.Keys) {
+        Set-Item "env:SYSTEM_DEPS_${dep}_NO_PKG_CONFIG" "1"
+        Set-Item "env:SYSTEM_DEPS_${dep}_LIB" $sysDeps[$dep]
+    }
+    try {
+        Invoke-Native "clippy linux" { cargo clippy --all-targets --features ruya-platform/dev-mock --locked -q --target x86_64-unknown-linux-gnu -- -D warnings }
+    } finally {
+        foreach ($dep in $sysDeps.Keys) {
+            Remove-Item "env:SYSTEM_DEPS_${dep}_NO_PKG_CONFIG", "env:SYSTEM_DEPS_${dep}_LIB" -ErrorAction SilentlyContinue
+        }
+    }
     Step "Rust: tests"
     Invoke-Native "cargo test" { cargo test --features ruya-platform/dev-mock --locked -q }
     Pop-Location

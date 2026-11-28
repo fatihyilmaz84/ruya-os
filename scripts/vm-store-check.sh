@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# modes: check clean playmanaged security perms
+# modes: check clean downloads playmanaged security perms
 # Checks ruya-store (org.ruyaos.Store1, T-134) inside a running VM, as root. It builds a tiny signed
 # Flatpak repository (one runtime, one app, no download), adds it through the service and drives
 # install / uninstall over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-store-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|security|clean]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-store-check.sh [check|downloads|playmanaged|perms|security|clean]
 # Works with or without a saved profile: "AddRemote by the shell" is forbidden when no admin profile
 # is active, and allowed (then undone) when one is (the service asks Profiles1 for the active one).
 # RUY-679: it removes a leftover test runtime of another check (vm-session-check) first.
@@ -101,11 +101,171 @@ EOF
     printf '[Flatpak Repo]\nTitle=Unsigned\nUrl=file://%s/repo-unsigned\n' "$work" > "$work/unsigned.flatpakrepo"
 }
 
-wait_job() { # job-id, seconds -> prints the JobFinished status or nothing
+wait_job_in() { # signals log, job-id, seconds -> prints the JobFinished line or nothing
+    n=0
+    while [ "$n" -lt "$3" ]; do
+        st="$(grep -h "\"member\":\"JobFinished\"" "$1" 2>/dev/null | grep "\"$2\"" | head -1)"
+        [ -n "$st" ] && { echo "$st"; return 0; }
+        sleep 1; n=$((n + 1))
+    done
+    return 1
+}
+wait_job() { wait_job_in "$work/signals.log" "$1" "$2"; } # job-id, seconds
+
+# --- downloads (RUY-28): bytes, rate, pause, resume, cancel over a throttled local remote
+dapp=org.ruyaos.TestDownload
+dapp2=org.ruyaos.TestDownloadTwo
+# The SIGKILL step's app: a fresh one, so the objects it reuses can only be the ones the killed pull staged.
+dapp3=org.ruyaos.TestDownloadThree
+drt=org.ruyaos.TestDownloadRuntime
+dremote=ruyaos-dl-test
+dwork=/var/lib/ruya-store-dl-test
+dport=18086
+
+# serve_throttled <dir> <port> <bytes per second> <marker> [<counter>]: serves <dir> over HTTP on 127.0.0.1 at
+# that rate for all connections together (OSTree fetches objects in parallel), in the background; prints the
+# PID. The marker file appears once an object is asked for: then bytes are flowing. The counter file, when
+# given, holds the bytes of objects sent so far (what came over the network, whatever libflatpak reports).
+serve_throttled() {
+    python3 - "$@" > /dev/null 2>&1 <<'PYEOF' &
+import http.server, os, sys, threading, time
+root, port, rate, marker = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+counter = sys.argv[5] if len(sys.argv) > 5 else None
+lock = threading.Lock()
+due = [time.monotonic()]
+sent = [0]
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=root, **k)
+    def copyfile(self, src, dst):
+        objects = "/objects/" in self.path
+        if objects:
+            open(marker, "a").close()
+        while True:
+            chunk = src.read(65536)
+            if not chunk:
+                return
+            with lock:
+                at = max(due[0], time.monotonic())
+                due[0] = at + len(chunk) / rate
+            time.sleep(max(0.0, at - time.monotonic()))
+            dst.write(chunk)
+            if objects and counter:
+                with lock:
+                    sent[0] += len(chunk)
+                    with open(counter + ".tmp", "w") as f:
+                        f.write(str(sent[0]))
+                    os.replace(counter + ".tmp", counter)
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+PYEOF
+    echo $!
+}
+
+# job_records <job> <signals log>: one line per JobChanged of that job in a `busctl --json=short monitor`
+# log, "state percent bytes_done rate_bps bytes_total status reason" (keys picked by name: a{sv} has no order).
+job_records() {
+    python3 - "$@" <<'PYEOF'
+import json, sys
+job, log = sys.argv[1], sys.argv[2]
+for line in open(log, encoding="utf-8", errors="replace"):
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if not isinstance(msg, dict) or msg.get("member") != "JobChanged":
+        continue
+    data = (msg.get("payload") or {}).get("data") or []
+    if not data or not isinstance(data[0], dict):
+        continue
+    rec = {k: (v.get("data") if isinstance(v, dict) else v) for k, v in data[0].items()}
+    if rec.get("id") != job:
+        continue
+    print(" ".join(str(rec.get(k, "")) or "-" for k in
+                   ("state", "percent", "bytes_done", "rate_bps", "bytes_total", "status", "reason")))
+PYEOF
+}
+
+# never_decreasing <field number>: whether that column of job_records output on stdin never goes down.
+never_decreasing() { awk -v f="$1" 'NR > 1 && $f + 0 < last + 0 {bad = 1} {last = $f} END {exit bad}'; }
+
+# listed_job <job>: "state status reason" of that job in a `busctl --json=short call ... ListJobs` answer on
+# stdin, "-" for an empty value; nothing when the job is not listed.
+listed_job() {
+    python3 -c '
+import json, sys
+job = sys.argv[1]
+try:
+    answer = json.loads(sys.stdin.read())
+except ValueError:
+    sys.exit(0)
+for jobs in answer.get("data") or []:
+    for rec in jobs if isinstance(jobs, list) else []:
+        if not isinstance(rec, dict):
+            continue
+        rec = {k: (v.get("data") if isinstance(v, dict) else v) for k, v in rec.items()}
+        if rec.get("id") == job:
+            print(" ".join(str(rec.get(k, "")) or "-" for k in ("state", "status", "reason")))
+' "$1"
+}
+
+# served_bytes: the bytes of objects the throttled server has sent so far.
+served_bytes() { cat "$dwork/sent" 2>/dev/null || echo 0; }
+
+# store_rss: ruya-store's resident memory in kB (0 when it does not run).
+store_rss() {
+    spid="$(systemctl show -p MainPID --value ruya-store)"
+    [ "${spid:-0}" -gt 0 ] && ps -o rss= -p "$spid" | tr -d ' ' || echo 0
+}
+
+# A signed repository with a runtime and two apps of many incompressible files each (OSTree keeps whole
+# objects in its staging directory over a pause: a few big files would leave nothing to resume).
+dl_repo() {
+    rm -rf "$dwork"; mkdir -p "$dwork/gpg" "$dwork/rt/files" "$dwork/rt/var" "$dwork/rt/usr/share"
+    chmod 700 "$dwork/gpg"
+    gpg --homedir "$dwork/gpg" --batch --pinentry-mode loopback --passphrase '' \
+        --quick-generate-key "ruya-store-dl-test <test@example.org>" default default never >/dev/null 2>&1 || return 1
+    dkey="$(gpg --homedir "$dwork/gpg" --list-keys --with-colons | awk -F: '/^pub/ {k=$5} END {print k}')"
+    echo hello > "$dwork/rt/usr/share/hello"
+    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$drt" "$drt" "$drt" > "$dwork/rt/metadata"
+    dsign="--gpg-sign=$dkey --gpg-homedir=$dwork/gpg"
+    # shellcheck disable=SC2086
+    flatpak build-export --runtime $dsign "$dwork/repo" "$dwork/rt" stable >/dev/null 2>&1 || return 1
+    for spec in "$dapp:60" "$dapp2:40" "$dapp3:30"; do
+        id="${spec%%:*}"; files="${spec##*:}"; dir="$dwork/app-$id"
+        mkdir -p "$dir/files/bin" "$dir/files/share/payload" "$dir/var"
+        i=0
+        while [ "$i" -lt "$files" ]; do head -c 2000000 /dev/urandom > "$dir/files/share/payload/part$i.bin"; i=$((i + 1)); done
+        ( cd "$dir/files/share/payload" && sha256sum part*.bin ) > "$dwork/$id.sha256"
+        printf '#!/bin/sh\necho hello\n' > "$dir/files/bin/hello"; chmod 755 "$dir/files/bin/hello"
+        printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=hello\n' "$id" "$drt" "$drt" > "$dir/metadata"
+        flatpak build-finish --command=hello "$dir" >/dev/null 2>&1 || return 1
+        # shellcheck disable=SC2086
+        flatpak build-export $dsign "$dwork/repo" "$dir" stable >/dev/null 2>&1 || return 1
+    done
+    # shellcheck disable=SC2086
+    flatpak build-update-repo $dsign "$dwork/repo" >/dev/null 2>&1 || true
+    gpg --homedir "$dwork/gpg" --export "$dkey" > "$dwork/key.gpg"
+}
+
+dl_clean() {
+    [ -n "${dserver:-}" ] && kill "$dserver" 2>/dev/null
+    pkill -f "python3 - $dwork " 2>/dev/null
+    [ -n "${dmon:-}" ] && kill "$dmon" 2>/dev/null
+    flatpak uninstall --system -y --noninteractive "$dapp" "$dapp2" "$dapp3" "$drt" >/dev/null 2>&1
+    flatpak remote-delete --system --force "$dremote" >/dev/null 2>&1
+    rm -rf "$dwork"
+}
+
+dl_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
+
+# dl_wait <job> <seconds> <awk condition on the job_records columns>: waits until a JobChanged of the job
+# matches ($1 state, $2 percent, $3 bytes_done, $4 rate_bps, $5 bytes_total, $6 status).
+dl_wait() {
     n=0
     while [ "$n" -lt "$2" ]; do
-        st="$(grep -h "\"member\":\"JobFinished\"" "$work/signals.log" 2>/dev/null | grep "\"$1\"" | head -1)"
-        [ -n "$st" ] && { echo "$st"; return 0; }
+        job_records "$1" "$dwork/signals.log" | awk "$3 {found = 1} END {exit !found}" && return 0
         sleep 1; n=$((n + 1))
     done
     return 1
@@ -201,15 +361,156 @@ security)
     ;;
 clean)
     # RUY-708: a check that died while the install was held leaves the drop-in and the shim.
-    rm -rf /run/ruya-store-shim /run/systemd/system/ruya-store.service.d/zz-hold-install.conf
-    systemctl daemon-reload
+    # RUY-28: a check that died while the install was held leaves the test remote on the throttled URL.
+    pkill -f "python3 - $work " 2>/dev/null
+    flatpak remote-modify --system --url="file://$work/repo" "$remote" >/dev/null 2>&1
     flatpak uninstall --system -y "$app" "$rt" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work"
     perms_clean
+    dl_clean
     # The stand-in remote of `playmanaged`, only when it is the one this check made, by its URL (the real
     # remote of a .play app is never removed here).
     playmanaged_remote_is_ours && playmanaged_clean
+    ;;
+downloads)
+    # RUY-28: an install from a large local remote served at 3 MB/s shows bytes_done and rate_bps moving in
+    # JobChanged; PauseJob stops it (paused, no JobFinished) and the queue goes on; a second install is
+    # cancelled (cancelled, nothing installed); ResumeJob ends ok with every payload file as it was built. Then
+    # ruya-store is killed (SIGKILL) mid-pull: the job is failed/interrupted, the reinstall pulls less than the
+    # whole app (the staged objects survived and were reused), `ostree fsck` is clean and the installed commit
+    # is the one built. Staged objects are not checked again on resume (decision (c), ADR-026): the integrity
+    # boundary is OSTree's check at fetch. GetDownloadStats counts today's bytes; the service's RSS is printed
+    # before and after three transactions.
+    echo "flatpak: $(flatpak --version)"
+    dl_clean
+    dl_repo && ok "download test repository built (three apps, 120, 80 and 60 MB)" || { bad "cannot build the download test repository"; dl_clean; exit 1; }
+    trap dl_clean EXIT
+    : > "$dwork/served"; rm -f "$dwork/served"
+    dserver="$(serve_throttled "$dwork" "$dport" 3000000 "$dwork/served" "$dwork/sent")"
+    sleep 1
+    # AddRemote takes https: and file: only; the throttled remote is plain http on localhost, added by root.
+    flatpak remote-add --system --gpg-import="$dwork/key.gpg" "$dremote" "http://127.0.0.1:$dport/repo" \
+        && ok "the throttled remote is added" || { bad "flatpak remote-add of the throttled remote"; exit 1; }
+    # The Store reads the remotes' apps at start: restart it so its catalogue has the test apps.
+    systemctl restart ruya-store
+    n=0
+    until dl_call Search sa{sv} "TestDownload" 0 | grep -q "$dapp2" || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
+    dl_call Search sa{sv} "TestDownload" 0 | grep -q "$dapp2" && ok "the Store lists the test apps" || { bad "the Store never listed the test apps"; exit 1; }
+    : > "$dwork/signals.log"
+    busctl --system --json=short monitor "$svc" > "$dwork/signals.log" 2>&1 &
+    dmon=$!
+    sleep 2
+    rss_before="$(store_rss)"
+
+    echo "--- bytes and rate"
+    out="$(dl_call Install s "$dapp")"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$job" ] && ok "Install queued $job" || { bad "Install: $out"; exit 1; }
+    dl_wait "$job" 60 '$1 == "running" && $3 > 4000000 && $4 > 0 && $5 > 100000000' \
+        && ok "JobChanged: running, bytes_done above 4 MB, rate_bps above 0, bytes_total known" \
+        || bad "no running JobChanged with bytes and a rate: $(job_records "$job" "$dwork/signals.log" | tail -3 | tr '\n' ';')"
+    job_records "$job" "$dwork/signals.log" | tail -4
+    rate="$(job_records "$job" "$dwork/signals.log" | awk '$1 == "running" {r = $4} END {print r + 0}')"
+    [ "$rate" -gt 1000000 ] && [ "$rate" -lt 6000000 ] && ok "the rate is about the server's 3 MB/s ($rate B/s)" || bad "the rate is $rate B/s, the server sends 3 MB/s"
+    [ "$(job_records "$job" "$dwork/signals.log" | awk '$1 == "running"' | wc -l)" -ge 3 ] \
+        && ok "JobChanged comes again while the bytes move" || bad "fewer than three JobChanged while running"
+
+    echo "--- pause"
+    case "$(dl_call PauseJob s "$job")" in 's "ok"') ok "PauseJob";; *) bad "PauseJob";; esac
+    dl_wait "$job" 20 '$1 == "paused"' && ok "JobChanged: paused" || bad "the job never reported paused"
+    paused_bytes="$(job_records "$job" "$dwork/signals.log" | awk '$1 == "paused" {b = $3} END {print b + 0}')"
+    paused_line="$(wc -l < "$dwork/signals.log")"
+    sleep 3
+    grep -h '"member":"JobFinished"' "$dwork/signals.log" | grep -q "\"$job\"" && bad "a pause sent JobFinished" || ok "no JobFinished for the pause"
+    flatpak list --system --app --columns=application | grep -qx "$dapp" && bad "the paused app is installed" || ok "the paused app is not installed"
+    case "$(dl_call PauseJob s "$job")" in 's "wrong-state"') ok "PauseJob of a paused job: wrong-state";; *) bad "PauseJob again";; esac
+    case "$(dl_call ResumeJob s job-999999)" in 's "unknown-job"') ok "ResumeJob of an unknown job: unknown-job";; *) bad "ResumeJob unknown";; esac
+    case "$(dl_call MoveJob su "$job" 1)" in 's "wrong-state"') ok "MoveJob of a paused job: wrong-state";; *) bad "MoveJob paused";; esac
+
+
+    echo "--- a paused job does not hold the queue; cancel another"
+    out="$(dl_call Install s "$dapp2")"
+    job2="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$job2" ] && ok "Install queued $job2" || bad "Install of the second app: $out"
+    dl_wait "$job2" 60 '$1 == "running" && $3 > 0' && ok "the second job runs while the first is paused" || bad "the second job never ran"
+    case "$(dl_call CancelJob s "$job2")" in 's "ok"') ok "CancelJob";; *) bad "CancelJob";; esac
+    fin2="$(wait_job_in "$dwork/signals.log" "$job2" 30)" || fin2=""
+    echo "$fin2" | grep -q '"cancelled"' && ok "JobFinished: cancelled" || bad "the cancelled job finished as: ${fin2:-nothing}"
+    flatpak list --system --app --columns=application | grep -qx "$dapp2" && bad "the cancelled app is installed" || ok "nothing installed"
+    case "$(dl_call CancelJob s "$job2")" in 's "wrong-state"') ok "CancelJob of a finished job: wrong-state";; *) bad "CancelJob again";; esac
+
+    echo "--- resume to the end"
+    case "$(dl_call ResumeJob s "$job")" in 's "ok"') ok "ResumeJob";; *) bad "ResumeJob";; esac
+    fin="$(wait_job_in "$dwork/signals.log" "$job" 300)" || fin=""
+    echo "$fin" | grep -q '"ok"' && ok "the resumed install finished ok" || bad "the resumed install finished as: ${fin:-nothing within 300 s}"
+    job_records "$job" "$dwork/signals.log" | never_decreasing 2 && ok "percent never decreased" || bad "percent went down: $(job_records "$job" "$dwork/signals.log" | awk '{print $2}' | tr '\n' ' ')"
+    job_records "$job" "$dwork/signals.log" | never_decreasing 3 && ok "bytes_done never decreased" || bad "bytes_done went down"
+    last="$(job_records "$job" "$dwork/signals.log" | tail -1)"
+    echo "last record: $last"
+    case "$last" in "finished 100 "*" ok "*|"finished 100 "*" ok") ok "the last JobChanged is finished, 100, ok";; *) bad "the last JobChanged: $last";; esac
+    total_bytes="$(echo "$last" | awk '{print $3}')"
+    [ "$total_bytes" -gt "$paused_bytes" ] 2>/dev/null && ok "bytes_done grew after the resume ($paused_bytes -> $total_bytes)" || bad "bytes_done after the resume: $total_bytes (paused at $paused_bytes)"
+    tail -n +"$paused_line" "$dwork/signals.log" | grep -q '"member":"JobChanged"' && ok "JobChanged after the resume" || bad "no JobChanged after the resume"
+    deployed="$(flatpak info --system --show-location "$dapp" 2>/dev/null)/files/share/payload"
+    if ( cd "$deployed" 2>/dev/null && sha256sum -c --quiet "$dwork/$dapp.sha256" ); then
+        ok "every deployed payload file of the resumed install is the one built"
+    else
+        bad "the deployed payload of the resumed install differs from the built one"
+    fi
+    # Three transactions ran in the service (the paused run, the cancelled one, the resumed one): the lead
+    # moves transactions to a bus-less helper if this grows from run to run.
+    echo "INFO: ruya-store RSS before and after three transactions: ${rss_before} kB -> $(store_rss) kB"
+
+    echo "--- SIGKILL mid-pull: the staged objects survive, nothing deployed is damaged"
+    sent_before="$(served_bytes)"
+    out="$(dl_call Install s "$dapp3")"
+    job3="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$job3" ] && ok "Install queued $job3" || bad "Install of the third app: $out"
+    dl_wait "$job3" 120 '$1 == "running" && $3 > 20000000' && ok "the third install is pulling (bytes_done above 20 MB)" || bad "the third install never pulled 20 MB"
+    pid="$(systemctl show -p MainPID --value ruya-store)"
+    kill -KILL "$pid" && ok "SIGKILL to ruya-store ($pid) while it pulls" || bad "could not kill ruya-store ($pid)"
+    sent_killed=$(( $(served_bytes) - sent_before ))
+    kill "$dmon" 2>/dev/null
+    # The unit restarts on failure; the job table says what happened to the killed job.
+    n=0
+    until listed="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListJobs 2>/dev/null | listed_job "$job3")" \
+        && [ -n "$listed" ] || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    [ "$(systemctl show -p MainPID --value ruya-store)" != "$pid" ] && ok "ruya-store came back with another PID" || bad "ruya-store did not restart"
+    [ "$listed" = "finished failed interrupted" ] && ok "the killed job is listed finished, failed, interrupted" || bad "the killed job is listed as: '${listed:-nothing}'"
+    flatpak list --system --app --columns=application | grep -qx "$dapp3" && bad "the killed install is installed" || ok "the killed install left nothing installed"
+    busctl --system --json=short monitor "$svc" >> "$dwork/signals.log" 2>&1 &
+    dmon=$!
+    sleep 2
+    sent_mark="$(served_bytes)"
+    out="$(dl_call Install s "$dapp3")"
+    job4="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$job4" ] && ok "Install queued $job4 again" || bad "the reinstall: $out"
+    fin4="$(wait_job_in "$dwork/signals.log" "$job4" 300)" || fin4=""
+    echo "$fin4" | grep -q '"ok"' && ok "the reinstall finished ok" || bad "the reinstall finished as: ${fin4:-nothing within 300 s}"
+    sent_again=$(( $(served_bytes) - sent_mark ))
+    total3="$(job_records "$job4" "$dwork/signals.log" | awk '$5 > 0 {t = $5} END {print t + 0}')"
+    echo "the killed pull was sent $sent_killed bytes; the reinstall $sent_again of $total3"
+    [ "$total3" -gt 0 ] && [ "$sent_again" -lt "$total3" ] \
+        && ok "the reinstall pulled less than the whole app: the objects staged before the SIGKILL were reused" \
+        || bad "the reinstall pulled $sent_again of $total3 bytes: nothing staged was reused"
+    ostree fsck --repo=/var/lib/flatpak/repo > "$dwork/fsck.log" 2>&1 \
+        && ok "ostree fsck --repo=/var/lib/flatpak/repo is clean" || bad "ostree fsck: $(tail -3 "$dwork/fsck.log" | tr '\n' ';')"
+    built="$(ostree --repo="$dwork/repo" rev-parse "app/$dapp3/x86_64/stable" 2>/dev/null)"
+    installed="$(flatpak info --system --show-commit "$dapp3" 2>/dev/null)"
+    [ -n "$built" ] && [ "$installed" = "$built" ] && ok "the installed commit is the one built ($built)" || bad "the installed commit '$installed' is not the built '$built'"
+    deployed="$(flatpak info --system --show-location "$dapp3" 2>/dev/null)/files/share/payload"
+    ( cd "$deployed" 2>/dev/null && sha256sum -c --quiet "$dwork/$dapp3.sha256" ) \
+        && ok "every deployed payload file of the reinstall is the one built" || bad "the deployed payload of the reinstall differs from the built one"
+
+    echo "--- stats"
+    stats="$(dl_call GetDownloadStats u 1)"
+    echo "$stats" | head -c 300; echo
+    case "$stats" in 'saa{sv} "ok" 1 '*) ok "GetDownloadStats: today has bytes";; *) bad "GetDownloadStats 1: $stats";; esac
+    case "$(dl_call GetDownloadStats u 0)" in 'saa{sv} "invalid" 0') ok "GetDownloadStats 0: invalid";; *) bad "GetDownloadStats 0";; esac
+    [ -s /var/lib/ruya-store/downloads.json ] && ok "the ledger is in the state directory" || bad "/var/lib/ruya-store/downloads.json is missing"
+    trap - EXIT
+    dl_clean
     ;;
 playmanaged)
     # RUY-1244: Play1 owns a .play app's install, update, rollback and removal; Store1 answers play-managed to
@@ -533,9 +834,12 @@ for r in json.load(sys.stdin)["data"][0]:
     fin="$(wait_job "$job" 180)" && ok "JobFinished arrived" || bad "no JobFinished within 180 s"
     echo "$fin" | head -c 400; echo
     echo "$fin" | grep -q '"ok"' && ok "JobFinished is ok" || bad "JobFinished is not ok"
-    grep -h '"member":"JobProgress"' "$work/signals.log" | grep "\"$job\"" | head -8
-    grep -h '"member":"JobProgress"' "$work/signals.log" | grep "\"$job\"" | sed -n 's/.*"data":\["[^"]*",\([0-9]*\),.*/\1/p' | awk '$1 > 0 && $1 < 100 {f=1} END {exit !f}' && ok "a JobProgress strictly between 0 and 100" || bad "no intermediate JobProgress"
-    grep -h '"member":"JobProgress"' "$work/signals.log" | grep "\"$job\"" | grep -q '100' && ok "JobProgress reached 100" || bad "no JobProgress 100"
+    # The record v2 (RUY-28); the bytes and the rate of a slow download are `downloads`' to check.
+    job_records "$job" "$work/signals.log" | head -8
+    job_records "$job" "$work/signals.log" | grep -q '^queued ' && ok "JobChanged: queued" || bad "no queued JobChanged"
+    job_records "$job" "$work/signals.log" | grep -q '^running ' && ok "JobChanged: running" || bad "no running JobChanged"
+    job_records "$job" "$work/signals.log" | tail -1 | grep -q '^finished 100 .* ok ' && ok "the last JobChanged is finished, 100, ok" || bad "the last JobChanged: $(job_records "$job" "$work/signals.log" | tail -1)"
+    job_records "$job" "$work/signals.log" | never_decreasing 2 && ok "percent never decreased" || bad "percent went down"
     grep -q '"member":"InstalledChanged"' "$work/signals.log" && ok "InstalledChanged sent" || bad "no InstalledChanged"
     if tail -n +"$((sig_before + 1))" "$work/signals.log" | grep -q '"member":"CatalogChanged"'; then
         bad "the Install sent CatalogChanged"
@@ -599,28 +903,24 @@ for r in json.load(sys.stdin)["data"][0]:
     grep -a "installed=1" "$work/probe.log" | head -1 | grep -q "$app(installed)" && ok "and its catalogue flag changed" || bad "catalogue flag did not change"
     grep -a "installed=" "$work/probe.log" | tail -1 | grep -q "installed=0" && ok "the shell saw it uninstalled again" || bad "the shell still shows it installed"
     echo "--- the service restarts during an install (T-171): the shell ends the job as failed"
-    # RUY-708: hold the install deterministically. The local install ends in under 100 ms, faster than
-    # a restart can be planned, so the service gets a PATH whose `flatpak install` waits (a shim that
-    # touches "started" and then waits for "release", which never comes) while every other flatpak
-    # call passes through. The restart below always lands mid-install and takes the shim with it.
-    shim=/run/ruya-store-shim
-    dropin=/run/systemd/system/ruya-store.service.d/zz-hold-install.conf
-    rm -rf "$shim"; mkdir -p "$shim" "$(dirname "$dropin")"
-    cat > "$shim/flatpak" <<'SHIMEOF'
-#!/bin/sh
-if [ "$1" = install ]; then
-    : > /run/ruya-store-shim/started
-    while [ ! -e /run/ruya-store-shim/release ]; do sleep 0.2; done
-fi
-exec /usr/bin/flatpak "$@"
-SHIMEOF
-    chmod 755 "$shim/flatpak"
-    # ProtectSystem=strict makes /run read-only for the service: the marker needs a ReadWritePaths.
-    printf '[Service]\nEnvironment=PATH=%s:/usr/local/bin:/usr/bin:/usr/sbin\nReadWritePaths=%s\n' "$shim" "$shim" > "$dropin"
-    # A FAIL or Ctrl-C must not leave the service with the blocking PATH.
-    unhold() { [ -e "$dropin" ] || return 0; rm -f "$dropin"; rm -rf "$shim"; systemctl daemon-reload; systemctl restart ruya-store; }
+    # RUY-708, RUY-28: hold the install deterministically. The local install ends in about a second,
+    # faster than a restart can be planned, so the test remote is served over HTTP at 1 MB/s for this
+    # install (the transaction runs in libflatpak inside the service: no command to hold). The 50 MB
+    # payload then takes about a minute; the restart below lands mid-install. The marker appears
+    # once an object is asked for.
+    hold="$work/hold"
+    rm -rf "$hold"; mkdir -p "$hold"
+    hold_server="$(serve_throttled "$work" "$dport" 1000000 "$hold/served")"
+    sleep 1
+    flatpak remote-modify --system --url="http://127.0.0.1:$dport/repo" "$remote"
+    # The restart that cuts the install short; a FAIL or Ctrl-C must not leave the remote on the slow URL.
+    unhold() {
+        [ -n "${hold_server:-}" ] || return 0
+        systemctl restart ruya-store
+        kill "$hold_server" 2>/dev/null; hold_server=""
+        flatpak remote-modify --system --url="file://$work/repo" "$remote"
+    }
     trap unhold EXIT
-    systemctl daemon-reload && systemctl restart ruya-store
     n=0
     until as_shell busctl --system call "$svc" "$path" "$ifc" Search sa{sv} "TestApp" 0 | grep -q "$app" || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
     # A fresh probe: the first one has used up its timeout by now.
@@ -634,7 +934,7 @@ SHIMEOF
     grep -q "installApp: \"$app\"" "$work/probe2.qml" || bad "could not set installApp in the probe copy"
     as_shell env XDG_RUNTIME_DIR="/run/user/$uid" QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 \
         timeout 240 ruya-shell --load "$work/probe2.qml" > "$work/probe2.log" 2>&1 &
-    # Restart only once the job is in the shell's Store.jobs (from its own JobProgress): then a
+    # Restart only once the job is in the shell's Store.jobs (from its own JobChanged): then a
     # cut-short install can end only through the service-lost path, not the Install error reply.
     n=0
     until grep -a -q "store-probe: jobsChanged {\"$app\"" "$work/probe2.log" || [ "$n" -ge 120 ]; do sleep 0.2; n=$((n + 1)); done
@@ -646,12 +946,12 @@ SHIMEOF
     else
         bad "the job never reached the shell's Store.jobs"; grep -a "store-probe" "$work/probe2.log" | tail -5
     fi
-    # The held install (the shim above) is cut short by the restart; the drop-in goes first, so the
-    # restarted service has its normal PATH.
+    # The slow install (the throttled remote above) is cut short by the restart; the remote goes back
+    # to its file: URL after it.
     n=0
-    until [ -e "$shim/started" ] || [ "$n" -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
-    [ -e "$shim/started" ] && ok "the install is held in flatpak (the restart lands mid-install)" || bad "the install never reached flatpak"
-    unhold; rmdir "$(dirname "$dropin")" 2>/dev/null
+    until [ -e "$hold/served" ] || [ "$n" -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
+    [ -e "$hold/served" ] && ok "the install is fetching objects (the restart lands mid-install)" || bad "the install never asked the remote for an object"
+    unhold
     n=0
     until grep -a -q "store-probe: jobFinished $app failed" "$work/probe2.log" || [ "$n" -ge 40 ]; do sleep 1; n=$((n + 1)); done
     grep -a -q "store-probe: jobFinished $app failed" "$work/probe2.log" && ok "the shell ended the cut-short install as failed" || bad "the shell never ended the job of the old service"

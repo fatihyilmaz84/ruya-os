@@ -12,7 +12,7 @@ use crate::job::{
     Job, JobRecord, JobState, REASON_PLAYING, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
 };
 use crate::schedule::{parse_seconds, Clock, Reboot, Schedule};
-use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger};
+use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
 
 /// Statuses of the method replies (stable API, `api/dbus/org.ruyaos.Update1.xml`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,9 +92,8 @@ const AUTO_RESTART_FILE: &str = "auto_restart";
 const LAST_CHECK_FILE: &str = "last_check";
 /// The image job while it is paused or runs (so a restart finds it paused).
 const JOB_FILE: &str = "download_job";
-/// The download ledger (GetDownloadStats), and how many days it keeps.
+/// The download ledger (GetDownloadStats; `ruya_jobs::ledger::KEEP_DAYS` days).
 const LEDGER_FILE: &str = "downloads.json";
-const KEEP_DAYS: i64 = 90;
 /// While a download runs, its changes are sent at most this often (a phase change at once).
 pub const JOB_EMIT_MS: u64 = 1000;
 

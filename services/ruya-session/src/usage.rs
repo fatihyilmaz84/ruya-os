@@ -126,40 +126,14 @@ impl Zone for TableZone {
     }
 }
 
-#[cfg(target_os = "linux")]
-extern "C" {
-    /// POSIX `tzset`, which the `libc` crate does not declare (as in `ruya-update`).
-    fn tzset();
-}
-
-/// The system's zone through libc (Linux). `tzset` first: `localtime_r` alone reads the zone
-/// once, and T-213 changes it while we run. Elsewhere it is UTC.
+/// The system's zone (`ruya_calendar::system_utc_offset_secs`: libc's zone on Linux, read again
+/// when T-213 changes it while we run; elsewhere UTC).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemZone;
 
 impl Zone for SystemZone {
-    #[cfg(target_os = "linux")]
     fn offset_secs(&self, unix: i64) -> i64 {
-        let t: libc::time_t = unix;
-        // SAFETY: `tm` is plain data that localtime_r fills in; both pointers are valid for the
-        // call and localtime_r keeps no static buffer. `tzset` takes no pointer.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let filled = unsafe {
-            tzset();
-            libc::localtime_r(&t, &mut tm)
-        };
-        if filled.is_null() {
-            0
-        } else {
-            // `tm_gmtoff` is a `c_long`: already an i64 on x86_64, narrower elsewhere.
-            #[allow(clippy::useless_conversion)]
-            i64::from(tm.tm_gmtoff)
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn offset_secs(&self, _unix: i64) -> i64 {
-        0
+        ruya_calendar::system_utc_offset_secs(unix)
     }
 }
 

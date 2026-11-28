@@ -41,6 +41,40 @@ pub fn day_of(unix: i64, utc_offset_secs: i64) -> i64 {
     (unix + utc_offset_secs).div_euclid(86_400)
 }
 
+#[cfg(target_os = "linux")]
+extern "C" {
+    /// POSIX `tzset`, which the `libc` crate does not declare.
+    fn tzset();
+}
+
+/// The system's local zone offset east of UTC at `unix` seconds (Linux: libc's zone; elsewhere 0,
+/// UTC). The one place the services ask the system for its zone (RUY-28: ruya-update, ruya-session
+/// and ruya-store call it). `tzset` first: `localtime_r` alone reads the zone once and never again,
+/// so without it a zone chosen while the service runs (T-213: timedated relinks /etc/localtime)
+/// would not count until the next start; tzset reads /etc/localtime again only when it changed.
+#[cfg(target_os = "linux")]
+pub fn system_utc_offset_secs(unix: i64) -> i64 {
+    let t: libc::time_t = unix;
+    // SAFETY: `tm` is plain data that localtime_r fills in; both pointers are valid for the call,
+    // and localtime_r (unlike localtime) keeps no static buffer. `tzset` takes no pointer.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let filled = unsafe {
+        tzset();
+        libc::localtime_r(&t, &mut tm)
+    };
+    if filled.is_null() {
+        return 0;
+    }
+    // `tm_gmtoff` is a `c_long`: already an i64 on x86_64, narrower elsewhere.
+    #[allow(clippy::useless_conversion)]
+    i64::from(tm.tm_gmtoff)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn system_utc_offset_secs(_unix: i64) -> i64 {
+    0
+}
+
 /// `YYYY-MM-DD` of a day number.
 pub fn format_day(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
@@ -129,5 +163,23 @@ mod tests {
         assert_eq!(days_in_month(1900, 2), 28);
         assert_eq!(days_in_month(2024, 2), 29);
         assert_eq!(days_in_month(2026, 2), 28);
+    }
+
+    /// A POSIX TZ string needs no zoneinfo files, so this runs on any Linux; the zone is read
+    /// again on every call (tzset). It changes the process's TZ: the only test here that reads it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_system_offset_follows_a_zone_change() {
+        let now = 1_795_435_200;
+        for (tz, offset) in [("JST-9", 9 * 3600), ("HST10", -10 * 3600), ("UTC0", 0)] {
+            std::env::set_var("TZ", tz);
+            assert_eq!(system_utc_offset_secs(now), offset, "TZ={tz}");
+        }
+        std::env::remove_var("TZ");
+    }
+
+    #[test]
+    fn the_system_offset_is_a_real_zone() {
+        assert!(system_utc_offset_secs(1_795_435_200).abs() <= 15 * 3600);
     }
 }

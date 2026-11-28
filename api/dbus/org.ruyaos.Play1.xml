@@ -78,7 +78,7 @@
   Jobs are named by an opaque string returned from Install/Verify. The shell sees ONE job from
   import to installed. The Flatpak transaction itself runs in ruya-store's one queue (05 §18 item 2)
   inside the "installing" phase; the shell never sees it as a second job.
-  JobProgress phases, in this order (a phase may be skipped, never repeated): "staging" (copy into
+  Job phases (the record's phase), in this order (a phase may be skipped, never repeated): "staging" (copy into
   the staging directory, hashing as it goes), "verifying" (signature, key continuity, file table),
   "vetting-art" (decode and re-encode art and video), "committing" (the root part builds the OSTree
   commit), "installing" (the Store's Flatpak transaction). A Verify job only reports "verifying"; a Remove job only
@@ -313,30 +313,43 @@
       recent), oldest first. The shell calls it when it (re)connects and replaces what it shows by
       the answer (same rules as Store1.ListJobs).
 
+      Store1's job record v2 (ADR-026, RUY-28: org.ruyaos.Store1.xml, "Job record") with source
+      "play", plus the package path. A .play job cannot be paused and measures no rate.
+
       Job record (a{sv}), keys:
-        id       s   the job name returned by Install/Verify/Remove/Rollback
-        kind     s   "install" | "verify" | "remove" | "rollback"
-        path     s   install: the package path; verify, remove, rollback: ""
-        app      s   the Flatpak id play.<id>, the key Verify, Remove and Rollback take (install:
-                     once the manifest is read, else "")
-        name     s   the app's display name in English (else its first language), so a toast after
-                     a shell restart can say what it is about; "" until known (install: once the
-                     manifest is read; verify, remove, rollback: from the installed app)
-        state    s   "queued" | "running" | "finished"
-        status   s   "" unless state is "finished", then the JobFinished status
-        reason   s   "" or "interrupted" (the service died while the job ran; status "failed")
-        percent  u   0-100 (100 for an "ok" job, 0 for a queued one)
-        phase    s   as JobProgress, "" while queued
+        id          s   the job name returned by Install/Verify/Remove/Rollback
+        source      s   "play"
+        kind        s   "install" | "verify" | "remove" | "rollback"
+        path        s   install: the package path; verify, remove, rollback: ""
+        app         s   the Flatpak id play.<id>, the key Verify, Remove and Rollback take (install:
+                        once the manifest is read, else "")
+        title       s   the app's display name in English (else its first language), so a toast
+                        after a shell restart can say what it is about; "" until known (install:
+                        once the manifest is read; verify, remove, rollback: from the installed app)
+        state       s   "queued" | "running" | "finished"
+        status      s   "" unless state is "finished", then the JobFinished status
+        reason      s   "" or "interrupted" (the service died while the job ran; status "failed")
+        percent     u   0-100 (100 for an "ok" job, 0 for a queued one)
+        phase       s   see the header, "" while queued
+        bytes_done  t   payload bytes staged so far (a .play is read from a drive: nothing comes over
+                        the network; the installing phase's own transaction is not counted)
+        bytes_total t   payload bytes in all, 0 until known
+        rate_bps    t   0 (not measured)
+        eta_s       u   0 (not measured)
+        position    u   1-based place among the queued jobs, in the order they run; 0 otherwise
+        resumable   b   false: a .play job is not paused (Cancel stops it)
+        started     x   unix seconds it started running, 0 while it never ran
+        finished    x   unix seconds it finished, 0 while not finished
     -->
     <method name="ListJobs">
       <arg name="jobs" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- phase: see the header; percent 0-100, never decreasing within a job. -->
-    <signal name="JobProgress">
-      <arg name="job" type="s"/>
-      <arg name="percent" type="u"/>
-      <arg name="phase" type="s"/>
+    <!-- The job's whole record (Job record above): when it is queued, and whenever its phase or
+         percent moves (never decreasing within a job), up to its end, before JobFinished.
+         Replaces JobProgress (RUY-28). -->
+    <signal name="JobChanged">
+      <arg name="job" type="a{sv}"/>
     </signal>
 
     <!-- Always sent once per job. For an "ok" install the app is in the system installation when

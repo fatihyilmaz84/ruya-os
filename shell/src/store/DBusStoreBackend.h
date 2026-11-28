@@ -29,14 +29,21 @@ public:
     void withdrawPermission(const QString &id, const QString &key) override;
     void restorePermission(const QString &id, const QString &key) override;
     void resetPermissions(const QString &id) override;
+    void pauseJob(const QString &job) override;
+    void resumeJob(const QString &job) override;
+    void cancelJob(const QString &job) override;
+    void moveJob(const QString &job, uint position) override;
+    void getDownloadStats(uint days) override;
 
 private slots:
-    void onJobProgress(const QString &job, uint percent, const QString &phase);
+    void onJobChanged(const QVariantMap &job);
     void onJobFinished(const QString &job, const QString &status);
 
 private:
     // Install, Uninstall and Update all answer (status, job).
     void startJob(const QString &method, const QString &id, const QVariantList &args);
+    // PauseJob, ResumeJob, CancelJob and MoveJob all answer (status).
+    void jobAction(const QString &method, const QString &action, const QString &job, const QVariantList &args);
     // WithdrawPermission, RestorePermission and ResetPermissions all answer (status).
     void changePermission(const QString &method, const QString &id, const QString &key, const QVariantList &args);
 

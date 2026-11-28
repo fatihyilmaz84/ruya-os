@@ -18,8 +18,8 @@ RUN cmake -S /src/shell -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_IN
 # ---- Rust services ------------------------------------------------------------------
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS services-build
 # glibc-static for the static .play launcher below (Fedora ships no musl Rust std); binutils for
-# its check.
-RUN dnf -y install --setopt=install_weak_deps=False cargo rust glibc-static binutils \
+# its check; flatpak-devel for ruya-store's libflatpak transactions (RUY-28).
+RUN dnf -y install --setopt=install_weak_deps=False cargo rust glibc-static binutils flatpak-devel \
     && dnf clean all
 COPY services /src/services
 # ruya-pack is not shipped (/tools is not copied into the image): the play-runners-check stage

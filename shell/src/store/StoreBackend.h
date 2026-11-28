@@ -89,7 +89,8 @@ public:
     {
         // The job book maps the service's job ids to app ids (and keeps the races of the job table
         // apart, JobBook.h); what it reports is what the backend reports.
-        connect(&m_jobs, &JobBook::jobProgress, this, &StoreBackend::jobProgress);
+        connect(&m_jobs, &JobBook::jobChanged, this, &StoreBackend::jobChanged);
+        connect(&m_jobs, &JobBook::recordChanged, this, &StoreBackend::recordChanged);
         connect(&m_jobs, &JobBook::jobFinished, this, &StoreBackend::jobFinished);
         connect(&m_jobs, &JobBook::jobsListed, this, &StoreBackend::jobsListed);
     }
@@ -120,6 +121,16 @@ public:
     virtual void withdrawPermission(const QString &id, const QString &key) = 0;
     virtual void restorePermission(const QString &id, const QString &key) = 0;
     virtual void resetPermissions(const QString &id) = 0;
+    // The job actions of the job record v2 (RUY-28), by the service's job id. Each answers with
+    // jobActionDone(action, job, status), action "pause" | "resume" | "cancel" | "move"; status as the XML
+    // ("ok", "unknown-job", "wrong-state", "unsupported", "invalid"; a failed call is "failed"). What became
+    // of the job arrives as JobChanged / JobFinished.
+    virtual void pauseJob(const QString &job) = 0;
+    virtual void resumeJob(const QString &job) = 0;
+    virtual void cancelJob(const QString &job) = 0;
+    virtual void moveJob(const QString &job, uint position) = 0;
+    // The last `days` (1..90) local days with bytes, newest first; answers with downloadStatsLoaded.
+    virtual void getDownloadStats(uint days) = 0;
 
 signals:
     void appLoaded(const AppInfo &app);
@@ -131,7 +142,14 @@ signals:
     void installedChanged();
     // The catalogue was (re)read by the service: the facade searches again.
     void catalogChanged();
-    void jobProgress(const QString &appId, int percent, const QString &phase);
+    // A job the backend tracks (it started it, or the job table listed it) that is not finished changed:
+    // queued, running or paused, or its numbers moved (JobBook::jobChanged).
+    void jobChanged(const QString &appId, const StoreJob &record);
+    // Every job record the service sends, whoever started the job (JobBook::recordChanged).
+    void recordChanged(const StoreJob &record);
+    void jobActionDone(const QString &action, const QString &job, const QString &status);
+    // days: { day "YYYY-MM-DD", bytes, jobs, failed } newest first; empty unless status is "ok".
+    void downloadStatsLoaded(const QString &status, const QVariantList &days);
     // status: see the XML ("ok", "failed", "network", ...). A request the service refused
     // ("unknown-app", "busy", ...) is reported the same way, without any progress before it.
     void jobFinished(const QString &appId, const QString &status);

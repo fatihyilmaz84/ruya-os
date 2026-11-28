@@ -6,25 +6,86 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QVariantMap>
 
-// One record of ListJobs (api/dbus/org.ruyaos.Store1.xml, "ListJobs").
+// One job record v2 of ListJobs and JobChanged (api/dbus/org.ruyaos.Store1.xml, "Job record";
+// Play1 has the same record with source "play"). Unknown numbers are 0.
 struct StoreJob
 {
     QString id;     // the service's name for the job
-    QString appId;
-    QString kind;   // "install" | "remove" | "update" | "rollback"
-    QString state;  // "queued" | "running" | "finished"
-    QString status; // "" unless finished: "ok", "failed", ...
-    QString reason; // "" or "interrupted" (the service died while it ran)
+    QString appId;  // Store: the app id; Play: the facade's key (an install's package path)
+    QString kind;   // "install" | "remove" | "update" | "rollback" (Play: "install" | "verify" | "remove")
+    QString state;  // "queued" | "running" | "paused" | "finished"
+    QString status; // "" unless finished: "ok", "failed", "cancelled", ...
+    QString reason; // "" | "interrupted" | "playing" | "restarted"
     uint percent = 0;
     QString phase;
-    QString name;   // Play1 only: the app's display name ("" = not known)
+    QString title;  // the app's name ("" = not known)
+    QString source; // "store" | "play"
+    qulonglong bytesDone = 0;
+    qulonglong bytesTotal = 0; // 0 = unknown
+    qulonglong rateBps = 0;    // 0 = unknown
+    uint etaS = 0;             // 0 = unknown
+    uint position = 0;         // 1-based among the queued jobs, 0 otherwise
+    bool resumable = false;    // PauseJob is offered
+    qint64 started = 0;
+    qint64 finished = 0;
+
+    // The record as QML sees it (camelCase keys).
+    QVariantMap toVariant() const
+    {
+        return {
+            {QStringLiteral("id"), id},
+            {QStringLiteral("appId"), appId},
+            {QStringLiteral("kind"), kind},
+            {QStringLiteral("state"), state},
+            {QStringLiteral("status"), status},
+            {QStringLiteral("reason"), reason},
+            {QStringLiteral("percent"), int(percent)},
+            {QStringLiteral("phase"), phase},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("source"), source},
+            {QStringLiteral("bytesDone"), bytesDone},
+            {QStringLiteral("bytesTotal"), bytesTotal},
+            {QStringLiteral("rateBps"), rateBps},
+            {QStringLiteral("etaS"), etaS},
+            {QStringLiteral("position"), position},
+            {QStringLiteral("resumable"), resumable},
+            {QStringLiteral("started"), started},
+            {QStringLiteral("finished"), finished},
+        };
+    }
+
+    // A record from the service's a{sv} (the keys of the XML); `key` is what appId becomes.
+    static StoreJob fromDict(const QVariantMap &d, const QString &key)
+    {
+        StoreJob j;
+        j.id = d.value(QStringLiteral("id")).toString();
+        j.appId = key;
+        j.kind = d.value(QStringLiteral("kind")).toString();
+        j.state = d.value(QStringLiteral("state")).toString();
+        j.status = d.value(QStringLiteral("status")).toString();
+        j.reason = d.value(QStringLiteral("reason")).toString();
+        j.percent = d.value(QStringLiteral("percent")).toUInt();
+        j.phase = d.value(QStringLiteral("phase")).toString();
+        j.title = d.value(QStringLiteral("title")).toString();
+        j.source = d.value(QStringLiteral("source")).toString();
+        j.bytesDone = d.value(QStringLiteral("bytes_done")).toULongLong();
+        j.bytesTotal = d.value(QStringLiteral("bytes_total")).toULongLong();
+        j.rateBps = d.value(QStringLiteral("rate_bps")).toULongLong();
+        j.etaS = d.value(QStringLiteral("eta_s")).toUInt();
+        j.position = d.value(QStringLiteral("position")).toUInt();
+        j.resumable = d.value(QStringLiteral("resumable")).toBool();
+        j.started = d.value(QStringLiteral("started")).toLongLong();
+        j.finished = d.value(QStringLiteral("finished")).toLongLong();
+        return j;
+    }
 };
 
 // The shell's bookkeeping of the service's jobs, shared by the D-Bus client and the mock so that a
 // test with the mock runs the same logic (T-191). The service names its jobs; this maps them to
 // app ids for the facade and keeps three kinds of race apart:
-//  - A JobProgress/JobFinished can overtake the reply of the Install/Uninstall/Update call that
+//  - A JobChanged/JobFinished can overtake the reply of the Install/Uninstall/Update call that
 //    names its job: while such a call is unanswered, signals of unknown jobs are kept and replayed
 //    once the reply maps the id.
 //  - A ListJobs reply is a snapshot from before some signals that reached the shell first: while a
@@ -55,8 +116,9 @@ public:
     // Forget all jobs without saying anything (test hook).
     void forgetAll();
 
-    // JobProgress / JobFinished of the service.
-    void onProgress(const QString &job, uint percent, const QString &phase);
+    // JobChanged / JobFinished of the service. A finished record changes nothing by itself: its
+    // JobFinished ends the job.
+    void onChanged(const StoreJob &record);
     void onFinished(const QString &job, const QString &status);
 
     // ListJobs: sent / failed / answered. Only the newest outcome so far is applied (jobsListed).
@@ -65,7 +127,10 @@ public:
     void listAnswered(quint64 request, QList<StoreJob> jobs);
 
 signals:
-    void jobProgress(const QString &appId, int percent, const QString &phase);
+    // A tracked job that is not finished changed (queued, running, paused; its numbers moved).
+    void jobChanged(const QString &appId, const StoreJob &record);
+    // Every record the service sends, tracked or not (a Downloads view shows other clients' jobs too).
+    void recordChanged(const StoreJob &record);
     void jobFinished(const QString &appId, const QString &status);
     void jobsListed(const QList<StoreJob> &jobs);
 
@@ -74,10 +139,9 @@ private:
     {
         QString job;
         bool finished = false;
-        uint percent = 0;
-        QString phase;
-        QString status;
-        quint64 n = 0; // the order in which signals arrived
+        StoreJob record; // JobChanged
+        QString status;  // JobFinished
+        quint64 n = 0;   // the order in which signals arrived
     };
 
     void replay(const QString &job, const QString &app);

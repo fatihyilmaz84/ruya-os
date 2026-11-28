@@ -1,5 +1,6 @@
-//! Store service. Everything here is platform-independent and unit-tested on any host, except the
-//! `flatpak` command itself (`flatpak_cli.rs`, Linux); the D-Bus front end is `dbus.rs`.
+//! Store service. Everything here is platform-independent and unit-tested on any host, except
+//! Flatpak itself (Linux: the `flatpak` command in `flatpak_cli.rs`, libflatpak's transactions in
+//! `transaction.rs`); the D-Bus front end is `dbus.rs`.
 
 pub mod app;
 pub mod appstream;
@@ -12,3 +13,5 @@ pub mod level;
 pub mod overrides;
 pub mod queue;
 pub mod service;
+#[cfg(target_os = "linux")]
+pub mod transaction;

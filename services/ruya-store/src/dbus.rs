@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use zbus::message::Header;
@@ -13,7 +13,8 @@ use zbus::{fdo, interface, Connection};
 
 use crate::app::{App, Screenshot};
 use crate::flatpak::{
-    Appstream, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteApp, RemoteInfo,
+    Appstream, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteApp,
+    RemoteInfo,
 };
 use crate::jobs::JobInfo;
 use crate::service::{Event, SearchOptions, Store};
@@ -46,8 +47,13 @@ impl Flatpak for DynFlatpak {
     fn installed_metadata(&self, id: &str) -> Option<String> {
         (**self).installed_metadata(id)
     }
-    fn run(&self, op: &Operation, progress: &mut dyn FnMut(Progress)) -> Result<(), FlatpakError> {
-        (**self).run(op, progress)
+    fn run(
+        &self,
+        op: &Operation,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), FlatpakError> {
+        (**self).run(op, cancel, progress)
     }
     fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError> {
         (**self).add_remote(name, url)
@@ -82,8 +88,25 @@ type KeyChange =
     fn(&Store<DynFlatpak>, &str, &str, bool, &mut dyn FnMut(Event)) -> crate::app::Status;
 
 /// A job starts this long after its method returned, so the reply is on the wire before the
-/// first `JobProgress` (a client maps job ids to apps from the reply).
+/// job's first `JobChanged` as running (a client maps job ids to apps from the reply).
 const START_DELAY: Duration = Duration::from_millis(100);
+
+/// How often the running job's rate is sampled and its record sent (`Store::tick`).
+const TICK: Duration = Duration::from_secs(1);
+
+/// Samples the running job once a second for as long as the service runs (`JobChanged` at most
+/// once a second per running job, the rate's sampling, the ledger's bytes).
+pub fn spawn_ticker(store: Shared, events: Sender<Event>) {
+    // The tick's clock: milliseconds since the ticker started, never going back.
+    let start = Instant::now();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(TICK);
+        let now_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        store.tick(now_ms, &mut |event| {
+            let _ = events.send_blocking(event);
+        });
+    });
+}
 
 /// Reads the catalogue, tells the clients, then fetches the remotes' AppStream data (names,
 /// summaries, icons) and tells them again. On its own thread: every step can wait for the network.
@@ -180,6 +203,22 @@ impl StoreIface {
             self.kick();
         }
         (status.as_str().to_owned(), job)
+    }
+
+    /// A job action (PauseJob, ResumeJob, CancelJob, MoveJob) on the blocking pool; its reply is
+    /// the status. `kick`: the queue may have a job to run now.
+    async fn job_action(
+        &self,
+        kick: bool,
+        action: impl FnOnce(&Store<DynFlatpak>, &mut dyn FnMut(Event)) -> crate::app::Status
+            + Send
+            + 'static,
+    ) -> String {
+        let status = self.off_executor(action).await;
+        if kick && status == crate::app::Status::Ok {
+            self.kick();
+        }
+        status.as_str().to_owned()
     }
 
     /// root, or the shell while the active profile is an admin (spec 03 §4.2: adding a source is
@@ -323,16 +362,37 @@ fn screenshots(list: &[Screenshot]) -> Value<'static> {
     Value::Array(out)
 }
 
-fn job_record(job: &JobInfo) -> Dict {
+/// The job record v2 (ListJobs, JobChanged): every key, always.
+pub fn job_record(job: &JobInfo) -> Dict {
     dict(vec![
         ("id", Value::from(job.id.clone())),
-        ("app", Value::from(job.app.clone())),
+        ("source", Value::from("store")),
         ("kind", Value::from(job.kind.as_str())),
+        ("app", Value::from(job.app.clone())),
+        ("title", Value::from(job.title.clone())),
         ("state", Value::from(job.state.as_str())),
         ("status", Value::from(job.status.map_or("", |s| s.as_str()))),
-        ("reason", Value::from(job.reason())),
-        ("percent", Value::from(job.percent)),
+        ("reason", Value::from(job.reason.as_str())),
         ("phase", Value::from(job.phase.as_str())),
+        ("percent", Value::from(job.percent)),
+        ("bytes_done", Value::from(job.bytes_done)),
+        ("bytes_total", Value::from(job.bytes_total)),
+        ("rate_bps", Value::from(job.rate_bps)),
+        ("eta_s", Value::from(job.eta_s)),
+        ("position", Value::from(job.position)),
+        ("resumable", Value::from(job.resumable())),
+        ("started", Value::from(job.started)),
+        ("finished", Value::from(job.finished)),
+    ])
+}
+
+/// One day of GetDownloadStats.
+pub fn day_record(day: &ruya_jobs::ledger::Day) -> Dict {
+    dict(vec![
+        ("day", Value::from(day.day.clone())),
+        ("bytes", Value::from(day.bytes)),
+        ("jobs", Value::from(day.jobs)),
+        ("failed", Value::from(day.failed)),
     ])
 }
 
@@ -421,6 +481,44 @@ impl StoreIface {
             .off_executor(move |store, emit| store.rollback(&id, &commit, emit))
             .await;
         self.started(started)
+    }
+
+    async fn pause_job(&self, job: &str) -> String {
+        let job = job.to_owned();
+        // A paused job gives the queue back: the next one may start.
+        self.job_action(true, move |store, emit| store.pause_job(&job, emit))
+            .await
+    }
+
+    async fn resume_job(&self, job: &str) -> String {
+        let job = job.to_owned();
+        self.job_action(true, move |store, emit| store.resume_job(&job, emit))
+            .await
+    }
+
+    async fn cancel_job(&self, job: &str) -> String {
+        let job = job.to_owned();
+        self.job_action(false, move |store, emit| store.cancel_job(&job, emit))
+            .await
+    }
+
+    async fn move_job(&self, job: &str, position: u32) -> String {
+        let job = job.to_owned();
+        self.job_action(false, move |store, emit| {
+            store.move_job(&job, position, emit)
+        })
+        .await
+    }
+
+    async fn get_download_stats(&self, days: u32) -> (String, Vec<Dict>) {
+        // The store's lock can be held by a writer that syncs a file: wait for it off the executor.
+        let (status, list) = self
+            .off_executor(move |store, _| store.download_stats(days))
+            .await;
+        (
+            status.as_str().to_owned(),
+            list.iter().map(day_record).collect(),
+        )
     }
 
     async fn list_remotes(&self) -> Vec<Dict> {
@@ -519,12 +617,7 @@ impl StoreIface {
     }
 
     #[zbus(signal)]
-    async fn job_progress(
-        emitter: &SignalEmitter<'_>,
-        job: String,
-        percent: u32,
-        phase: String,
-    ) -> zbus::Result<()>;
+    async fn job_changed(emitter: &SignalEmitter<'_>, job: Dict) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn job_finished(
@@ -550,13 +643,7 @@ pub async fn forward(connection: Connection, events: Receiver<Event>) {
                 .await?;
             let emitter = iface.signal_emitter();
             match event {
-                Event::Progress {
-                    job,
-                    percent,
-                    phase,
-                } => {
-                    StoreIface::job_progress(emitter, job, percent, phase.as_str().to_owned()).await
-                }
+                Event::JobChanged(job) => StoreIface::job_changed(emitter, job_record(&job)).await,
                 Event::InstalledChanged => StoreIface::installed_changed(emitter).await,
                 Event::CatalogChanged => StoreIface::catalog_changed(emitter).await,
                 Event::Finished { job, status } => {
@@ -607,9 +694,10 @@ mod tests {
         fn run(
             &self,
             op: &Operation,
+            cancel: &Cancel,
             progress: &mut dyn FnMut(Progress),
         ) -> Result<(), FlatpakError> {
-            self.0.run(op, progress)
+            self.0.run(op, cancel, progress)
         }
         fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError> {
             self.0.add_remote(name, url)

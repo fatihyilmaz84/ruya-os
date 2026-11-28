@@ -33,13 +33,18 @@ class Store : public QObject
     Q_PROPERTY(QVariantList installed READ installed NOTIFY installedChanged)
     // Result of the last search(); search("") also fills the catalogue.
     Q_PROPERTY(QVariantList results READ results NOTIFY resultsChanged)
-    // App id -> { percent, phase } for every job that has reported progress and not finished.
+    // App id -> the record of its running job (StoreJob::toVariant: percent, phase, bytesDone, bytesTotal,
+    // rateBps, etaS, ...). A queued or paused job is not in it (`queue` has every job).
     // When the service loses its bus name (crash, restart) the jobs are dropped and every job it
     // ran or queued ends with jobFinished(id, "failed"); resuming is not attempted. When the
     // service is back, its job table (ListJobs) replaces this map and corrects the apps whose job
     // ended differently than "failed": a job Flatpak completed after all ends with jobFinished(id,
     // "ok"). The same read happens when the shell starts, so a job running then is shown at once.
     Q_PROPERTY(QVariantMap jobs READ jobs NOTIFY jobsChanged)
+    // Every job the service has queued, running or paused (job record v2, StoreJob::toVariant), whoever
+    // started it: the running one first, then the queued ones by position, then the paused ones (RUY-28).
+    // Replaced by the job table when the service is (re)connected; emptied when it is lost.
+    Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     // True once the service has answered a list, false again when it is lost (until it answers once
     // more); the mock answers at start.
     Q_PROPERTY(bool available READ isAvailable NOTIFY availableChanged)
@@ -59,6 +64,7 @@ public:
     QVariantList installed() const { return m_installed; }
     QVariantList results() const { return m_results; }
     QVariantMap jobs() const { return m_jobs; }
+    QVariantList queue() const;
     bool isAvailable() const { return m_available; }
     bool isMock() const { return m_backend->isMock(); }
     QString controllerFilter() const { return m_gamepadOnly ? QStringLiteral("gamepad") : QStringLiteral("any"); }
@@ -83,6 +89,17 @@ public:
     // cut to controller "full" or "partial" first, the rule of Search's "gamepad" filter: the page
     // calls it while the results are still those of the other filter.
     Q_INVOKABLE QVariantMap rowIds(bool gamepadOnly) const;
+
+    // ---- Job actions (RUY-28), by the service's job id (`queue[i].id`) ----
+    // Each ends with jobActionDone(action, jobId, status): action "pause" | "resume" | "cancel" | "move",
+    // status "ok", "unknown-job", "wrong-state", "unsupported", "invalid" or "failed". What happens to the
+    // job arrives through `queue`, `jobs` and jobFinished.
+    Q_INVOKABLE void pauseJob(const QString &jobId);
+    Q_INVOKABLE void resumeJob(const QString &jobId);
+    Q_INVOKABLE void cancelJob(const QString &jobId);
+    Q_INVOKABLE void moveJob(const QString &jobId, int position);
+    // The download stats of the last `days` (1..90) days; answers with downloadStatsLoaded.
+    Q_INVOKABLE void loadDownloadStats(int days);
 
     // Reads the installed list from the service again (ListInstalled). The service lists an app installed behind
     // the Store's back (a .play app, `flatpak install`) when it is asked; installedChanged follows if it differs.
@@ -178,6 +195,10 @@ signals:
     void installedChanged();
     void resultsChanged();
     void jobsChanged();
+    void queueChanged();
+    void jobActionDone(const QString &action, const QString &jobId, const QString &status);
+    // days: [{ day "YYYY-MM-DD", bytes, jobs, failed }], newest first, empty unless status is "ok".
+    void downloadStatsLoaded(const QString &status, const QVariantList &days);
     void availableChanged();
     void controllerFilterChanged();
     void searchFinished(const QString &query, const QVariantList &apps);
@@ -210,6 +231,7 @@ private:
     QVariantList m_installed;
     QVariantList m_results;
     QVariantMap m_jobs;
+    QHash<QString, StoreJob> m_queue; // job id -> record, every job not finished (`queue`)
     // Apps whose job was given up as failed when the service was lost -> the service's name for
     // that job ("" if unknown). An app leaves it once a later job of it is reported.
     QHash<QString, QString> m_lost;

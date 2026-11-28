@@ -8,7 +8,7 @@ dnf -y install --setopt=install_weak_deps=False \
     pipewire pipewire-pulseaudio pipewire-alsa pipewire-utils wireplumber \
     NetworkManager-wifi bluez upower \
     udisks2 exfatprogs ntfs-3g \
-    flatpak fedora-flathub-remote \
+    flatpak flatpak-libs fedora-flathub-remote \
     greenboot greenboot-default-health-checks \
     plymouth plymouth-theme-spinner plymouth-plugin-script \
     google-noto-sans-fonts

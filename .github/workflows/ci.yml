@@ -97,6 +97,8 @@ jobs:
       # Same toolchain as the dev host (dev-setup.md), so clippy here and in dev.ps1 knows the
       # same lints. Bump both together.
       - run: rustup toolchain install 1.92.0 --profile minimal -c clippy,rustfmt && rustup default 1.92.0
+      # ruya-store's transactions link libflatpak (RUY-28); pkg-config finds it and glib.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev
       - run: cargo fmt --check
       # dev-mock: the Platform developer harness (RUY-158), never in the image build.
       - run: cargo clippy --all-targets --features ruya-platform/dev-mock --locked -- -D warnings

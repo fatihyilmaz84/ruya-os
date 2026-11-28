@@ -837,6 +837,8 @@ mod tests {
                 "Session1.xml Running",
                 "Session1.xml Session",
                 "Store1.xml App",
+                "Store1.xml Day",
+                "Store1.xml Job",
                 "Update1.xml Day",
                 "Update1.xml Job",
                 "Update1.xml Status"

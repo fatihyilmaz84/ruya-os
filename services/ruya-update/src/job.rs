@@ -4,7 +4,7 @@
 //! for the rate).
 
 use crate::bootc::Progress;
-use ruya_jobs::rate::Rate;
+use ruya_jobs::rate::{eta_s, Rate};
 
 /// `percent` when every byte has arrived; the import and the deploy take it to `INSTALL_END`.
 pub const DOWNLOAD_END: u32 = 90;
@@ -239,9 +239,8 @@ impl Job {
         let running = self.state == JobState::Running;
         let rate_bps = if running { self.rate.bps(now_ms) } else { 0 };
         let total = self.bytes_total.unwrap_or(0);
-        let eta_s = if running && self.phase == Phase::Download && rate_bps > 0 && total > 0 {
-            let left = total.saturating_sub(self.bytes_done());
-            u32::try_from(left.div_ceil(rate_bps)).unwrap_or(u32::MAX)
+        let eta_s = if running && self.phase == Phase::Download {
+            eta_s(total.saturating_sub(self.bytes_done()), rate_bps)
         } else {
             0
         };

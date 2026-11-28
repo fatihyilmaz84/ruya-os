@@ -141,18 +141,8 @@ PlaySource toSource(const QVariantMap &d)
 // The job record: the facade's key is the package path of an install and the app id of a verify or a remove.
 StoreJob toJob(const QVariantMap &d)
 {
-    StoreJob j;
-    j.id = d.value(QStringLiteral("id")).toString();
-    j.kind = d.value(QStringLiteral("kind")).toString();
-    j.appId = j.kind == QLatin1String("install") ? d.value(QStringLiteral("path")).toString()
-                                                  : d.value(QStringLiteral("app")).toString();
-    j.state = d.value(QStringLiteral("state")).toString();
-    j.status = d.value(QStringLiteral("status")).toString();
-    j.reason = d.value(QStringLiteral("reason")).toString();
-    j.percent = d.value(QStringLiteral("percent")).toUInt();
-    j.phase = d.value(QStringLiteral("phase")).toString();
-    j.name = d.value(QStringLiteral("name")).toString();
-    return j;
+    const bool install = d.value(QStringLiteral("kind")).toString() == QLatin1String("install");
+    return StoreJob::fromDict(d, d.value(install ? QStringLiteral("path") : QStringLiteral("app")).toString());
 }
 
 // aa{sv}
@@ -186,8 +176,7 @@ DBusPlayBackend::DBusPlayBackend(QObject *parent)
         listJobs(); // what became of the jobs the old owner took with it
     });
     m_bus.connect(Service, Path, Interface, QStringLiteral("SourcesChanged"), this, SIGNAL(sourcesChanged()));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("JobProgress"), this,
-                  SLOT(onJobProgress(QString, uint, QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("JobChanged"), this, SLOT(onJobChanged(QVariantMap)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("JobFinished"), this, SLOT(onJobFinished(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("DeveloperModeChanged"), this, SLOT(onDeveloperModeChanged(bool)));
 }
@@ -379,9 +368,9 @@ void DBusPlayBackend::listJobs()
     });
 }
 
-void DBusPlayBackend::onJobProgress(const QString &job, uint percent, const QString &phase)
+void DBusPlayBackend::onJobChanged(const QVariantMap &job)
 {
-    jobBook().onProgress(job, percent, phase);
+    jobBook().onChanged(toJob(job));
 }
 
 void DBusPlayBackend::onJobFinished(const QString &job, const QString &status)

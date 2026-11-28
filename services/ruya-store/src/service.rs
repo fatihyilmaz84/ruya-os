@@ -4,24 +4,32 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::app::{valid_commit, valid_remote_name, App, JobStatus, Status};
 use crate::appstream::{self, Component};
-use crate::flatpak::{Flatpak, FlatpakError, InstalledApp, Operation, Phase, Progress, RemoteInfo};
-use crate::jobs::{self, JobInfo, JobKind, JobState};
+use crate::flatpak::{
+    Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteInfo,
+};
+use crate::jobs::{self, JobInfo, JobKind, JobState, Reason};
 use crate::overrides::{self, Context, Permissions, Refusal};
-use crate::queue::{Monotone, Queue};
+use crate::queue::{self as jobqueue, Monotone, MoveRefused, Queue};
 use ruya_flatpak::valid_app_id;
+use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
+use ruya_jobs::rate::{eta_s, Rate};
+
+/// The download stats are written at most this often while bytes come in (and at every job
+/// that ends or pauses), in milliseconds of the ticker's monotonic clock.
+const LEDGER_WRITE_MS: u64 = 60_000;
+/// The download stats' file, beside the job table (the format is `ruya_jobs::ledger`'s).
+const LEDGER_FILE: &str = "downloads.json";
 
 /// What a running job tells the outside world, in the order it must be sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    Progress {
-        job: String,
-        percent: u32,
-        phase: Phase,
-    },
+    /// A job's whole record: on every state change, and at most once a second while it runs
+    /// (`Store::tick`).
+    JobChanged(Box<JobInfo>),
     /// The installed set or an update flag changed.
     InstalledChanged,
     /// The catalogue was (re)read: clients search again.
@@ -86,6 +94,67 @@ struct State {
     jobs: Vec<JobInfo>,
     /// Jobs a previous run of the service left queued or running; `recover` settles them.
     stale: Vec<String>,
+    /// The running job's controls (`run_next`).
+    run: Option<RunCtl>,
+    /// Bytes and finished jobs per day (`GetDownloadStats`).
+    ledger: Ledger,
+    /// Why the kept ledger could not be read ("" when it could): it is then neither counted into
+    /// nor written over, and `GetDownloadStats` answers `failed`.
+    ledger_problem: String,
+    /// The ledger has changes not written yet, and when `tick` wrote it last (monotonic ms).
+    ledger_dirty: bool,
+    ledger_written: Option<u64>,
+}
+
+/// What a pause or a cancel asked of the running transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Pause,
+    Cancel,
+}
+
+/// The running job, besides its record: how to stop it and how its numbers are kept.
+struct RunCtl {
+    id: String,
+    cancel: Arc<Cancel>,
+    stop: Option<Stop>,
+    rate: Rate,
+    /// `bytes_done` when this run started: the run's own bytes are counted from it.
+    bytes_before: u64,
+    /// `bytes_done` already added to the ledger.
+    counted: u64,
+    monotone: Monotone,
+    /// The record last sent by `tick`, so an unchanged one is not sent again.
+    last_sent: Option<JobInfo>,
+}
+
+/// How a run of a job ended.
+enum Ending {
+    Finished(JobStatus),
+    Paused,
+}
+
+/// The wall clock of the job records and the ledger's local day. Injected so the tests can set it.
+pub trait Clock: Send + Sync {
+    /// Unix seconds now.
+    fn unix(&self) -> i64;
+    /// The local zone's offset east of UTC now, in seconds (the ledger's days).
+    fn utc_offset_secs(&self) -> i64;
+}
+
+/// The system's clock and time zone.
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn unix(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+    }
+
+    fn utc_offset_secs(&self) -> i64 {
+        ruya_calendar::system_utc_offset_secs(self.unix())
+    }
 }
 
 pub struct Store<F: Flatpak> {
@@ -97,6 +166,11 @@ pub struct Store<F: Flatpak> {
     api_level: u32,
     /// Whether this console's Flatpak has `--device=input` (read once, `flatpak --version`).
     device_input: OnceLock<bool>,
+    /// Where the download stats are kept (beside the job table); `None` keeps them in memory.
+    stats_file: Option<PathBuf>,
+    clock: Box<dyn Clock>,
+    /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
+    boot: String,
     /// Written (held exclusively) across every read-modify-write of an override (withdraw,
     /// restore, reset, the drop after an uninstall), from the installed check to the last write:
     /// the calls run on separate threads, and a restore resets the override before it writes the
@@ -131,7 +205,37 @@ impl<F: Flatpak> Store<F> {
             api_level: crate::level::api_level(),
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
+            stats_file: None,
+            clock: Box::new(SystemClock),
+            boot: String::new(),
         }
+    }
+
+    /// Sets the clock (tests; the service uses the system's).
+    pub fn with_clock(mut self, clock: Box<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Sets this boot's id (`/proc/sys/kernel/random/boot_id`). A job a previous run left paused
+    /// in another boot reports `restarted` from now on: OSTree's staging directory, which held the
+    /// objects it fetched, is named by the boot id.
+    pub fn with_boot(mut self, boot: &str) -> Self {
+        self.boot = boot.to_owned();
+        let mut state = self.state();
+        let mut changed = false;
+        for job in state.jobs.iter_mut() {
+            if job.state == JobState::Paused && job.boot != boot && job.reason != Reason::Restarted
+            {
+                job.reason = Reason::Restarted;
+                changed = true;
+            }
+        }
+        if changed {
+            self.changed_jobs(&mut state);
+        }
+        drop(state);
+        self
     }
 
     /// Sets the console's API level (tests; the service reads os-release).
@@ -142,26 +246,51 @@ impl<F: Flatpak> Store<F> {
 
     /// Like `new`, with the job table kept in `path`: what a previous run wrote is loaded (its
     /// unfinished jobs are settled by `recover`) and job names continue after its last one.
+    /// The download stats are kept beside it (`downloads.json`, `ruya_jobs::ledger`). A job left
+    /// paused waits for its ResumeJob, as before the restart (`with_boot` says whether its objects
+    /// survived).
     pub fn with_jobs_file(flatpak: F, path: PathBuf) -> Self {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let (counter, jobs) = jobs::decode(&text);
         let stale = jobs
             .iter()
-            .filter(|j| j.is_active())
+            .filter(|j| matches!(j.state, JobState::Queued | JobState::Running))
             .map(|j| j.id.clone())
             .collect();
+        let mut queue = Queue::starting_at(counter);
+        for job in jobs.iter().filter(|j| j.state == JobState::Paused) {
+            if let Some(op) = job.operation() {
+                queue.restore_paused(jobqueue::Job {
+                    id: job.id.clone(),
+                    op,
+                });
+            }
+        }
+        let stats_file = path.with_file_name(LEDGER_FILE);
+        let (ledger, ledger_problem) = match ledger::load(&stats_file) {
+            Ok(ledger) => (ledger, String::new()),
+            Err(problem) => {
+                eprintln!("ruya-store: the download stats are left as they are: {problem}");
+                (Ledger::default(), problem)
+            }
+        };
         Store {
             flatpak,
             state: Mutex::new(State {
-                queue: Queue::starting_at(counter),
+                queue,
                 jobs,
                 stale,
+                ledger,
+                ledger_problem,
                 ..State::default()
             }),
             jobs_file: Some(path),
             api_level: crate::level::api_level(),
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
+            stats_file: Some(stats_file),
+            clock: Box::new(SystemClock),
+            boot: String::new(),
         }
     }
 
@@ -226,6 +355,7 @@ impl<F: Flatpak> Store<F> {
                 .unwrap_or_default();
             let mut app = app_from(entry.id.as_str(), component, self.api_level);
             app.remote = entry.remote.clone();
+            app.branch = entry.branch.clone();
             app.source = trust_of(&entry.remote).to_owned();
             app.installed_size = entry.installed_size;
             app.download_size = entry.download_size;
@@ -448,8 +578,11 @@ impl<F: Flatpak> Store<F> {
         let record = op.clone();
         match state.queue.enqueue(op) {
             Some(job) => {
-                state.jobs.push(JobInfo::queued(&job, &record));
+                state.jobs.push(JobInfo::queued(&job, &record, &app.name));
+                let mut changed = renumber(&mut state);
+                changed.insert(0, job.clone());
                 self.changed_jobs(&mut state);
+                send_jobs(&state, &changed, emit);
                 (Status::Ok, job)
             }
             None => (Status::Busy, String::new()),
@@ -470,6 +603,7 @@ impl<F: Flatpak> Store<F> {
             |app| Operation::Install {
                 id: app.id.clone(),
                 remote: app.remote.clone(),
+                branch: app.branch.clone(),
             },
         )
     }
@@ -849,49 +983,255 @@ impl<F: Flatpak> Store<F> {
 
     /// Settles the jobs a previous run of the service left queued or running (once). The service
     /// cannot resume Flatpak's transaction, so each becomes `failed` with the reason `interrupted`,
-    /// except a running install whose app is installed now and a running remove whose app is gone:
-    /// Flatpak finished those, they are `ok`. If Flatpak cannot be read, nothing is assumed done.
+    /// except a running job whose result Flatpak shows (`done_in_flatpak`): that is `ok`. If
+    /// Flatpak cannot be read, nothing is assumed done. A paused job is left paused.
     pub fn recover(&self) {
         if self.state().stale.is_empty() {
             return;
         }
         let installed = self.flatpak.installed().ok();
+        let now = self.clock.unix();
         let mut state = self.state();
         let stale = std::mem::take(&mut state.stale);
         for job in state.jobs.iter_mut().filter(|j| stale.contains(&j.id)) {
-            let present = installed
-                .as_ref()
-                .map(|list| list.iter().any(|a| a.id == job.app));
             let done = job.state == JobState::Running
-                && match (job.kind, present) {
-                    (JobKind::Install, Some(present)) => present,
-                    (JobKind::Remove, Some(present)) => !present,
-                    _ => false,
-                };
+                && done_in_flatpak(job.kind, &job.app, installed.as_deref(), None);
             if done {
-                job.finish(JobStatus::Ok);
+                job.finish(JobStatus::Ok, now);
             } else {
-                job.interrupted = true;
-                job.finish(JobStatus::Failed);
+                job.reason = Reason::Interrupted;
+                job.finish(JobStatus::Failed, now);
             }
         }
         self.changed_jobs(&mut state);
     }
 
-    fn set_running(&self, id: &str) {
+    /// PauseJob: a queued job is paused at once; a running one is asked to stop and becomes
+    /// paused when its transaction has (`run_next`; the objects fetched so far stay in the system
+    /// repository for this boot).
+    pub fn pause_job(&self, id: &str, emit: &mut dyn FnMut(Event)) -> Status {
         let mut state = self.state();
-        if let Some(info) = state.jobs.iter_mut().find(|j| j.id == id) {
-            info.state = JobState::Running;
+        let Some(job) = state.jobs.iter().find(|j| j.id == id) else {
+            return Status::UnknownJob;
+        };
+        if !matches!(job.state, JobState::Queued | JobState::Running) {
+            return Status::WrongState;
         }
+        if !job.resumable() {
+            return Status::Unsupported;
+        }
+        if job.state == JobState::Running {
+            let cancel = state.run.as_mut().filter(|r| r.id == id).map(|run| {
+                // A cancel asked for first stays a cancel.
+                run.stop.get_or_insert(Stop::Pause);
+                run.cancel.clone()
+            });
+            // Outside the lock: libflatpak runs the cancellable's handlers in this call, and the
+            // transaction thread may wait in `g_cancellable_disconnect` for them meanwhile.
+            drop(state);
+            if let Some(cancel) = cancel {
+                cancel.cancel();
+            }
+            return Status::Ok;
+        }
+        state.queue.pause_queued(id);
+        let boot = self.boot.clone();
+        if let Some(job) = state.jobs.iter_mut().find(|j| j.id == id) {
+            job.state = JobState::Paused;
+            job.reason = Reason::None;
+            job.boot = boot;
+        }
+        let mut changed = renumber(&mut state);
+        changed.insert(0, id.to_owned());
         self.changed_jobs(&mut state);
+        send_jobs(&state, &changed, emit);
+        Status::Ok
     }
 
-    /// Progress is kept for `ListJobs` but not written: a job that was running when the service
-    /// died is settled by `recover`, whatever its percentage was.
-    fn note_progress(&self, id: &str, percent: u32, phase: Phase) {
-        if let Some(info) = self.state().jobs.iter_mut().find(|j| j.id == id) {
-            info.percent = percent;
-            info.phase = phase;
+    /// ResumeJob: the paused job is queued first; the caller starts the queue (`run_next`).
+    pub fn resume_job(&self, id: &str, emit: &mut dyn FnMut(Event)) -> Status {
+        let mut state = self.state();
+        let Some(job) = state.jobs.iter().find(|j| j.id == id) else {
+            return Status::UnknownJob;
+        };
+        if job.state != JobState::Paused {
+            return Status::WrongState;
+        }
+        if !state.queue.resume(id) {
+            // The table and the queue disagree: never happens, the two change together.
+            return Status::Failed;
+        }
+        if let Some(job) = state.jobs.iter_mut().find(|j| j.id == id) {
+            job.state = JobState::Queued;
+            job.reason = Reason::None;
+            job.boot.clear();
+        }
+        let mut changed = renumber(&mut state);
+        if !changed.iter().any(|c| c == id) {
+            changed.insert(0, id.to_owned());
+        }
+        self.changed_jobs(&mut state);
+        send_jobs(&state, &changed, emit);
+        Status::Ok
+    }
+
+    /// CancelJob: a queued or paused job finishes `cancelled` at once; a running one is asked to
+    /// stop and finishes with what Flatpak left (`run_next`).
+    pub fn cancel_job(&self, id: &str, emit: &mut dyn FnMut(Event)) -> Status {
+        let now = self.clock.unix();
+        let mut state = self.state();
+        let Some(job) = state.jobs.iter().find(|j| j.id == id) else {
+            return Status::UnknownJob;
+        };
+        match job.state {
+            JobState::Finished => return Status::WrongState,
+            JobState::Running => {
+                let cancel = state.run.as_mut().filter(|r| r.id == id).map(|run| {
+                    run.stop = Some(Stop::Cancel);
+                    run.cancel.clone()
+                });
+                // Outside the lock, as in `pause_job`.
+                drop(state);
+                if let Some(cancel) = cancel {
+                    cancel.cancel();
+                }
+                return Status::Ok;
+            }
+            JobState::Queued | JobState::Paused => {}
+        }
+        state.queue.remove(id);
+        if let Some(job) = state.jobs.iter_mut().find(|j| j.id == id) {
+            job.finish(JobStatus::Cancelled, now);
+        }
+        self.count(&mut state, 0, Some(false));
+        let mut changed = renumber(&mut state);
+        changed.insert(0, id.to_owned());
+        self.changed_jobs(&mut state);
+        self.write_ledger(&mut state, None);
+        send_jobs(&state, &changed, emit);
+        drop(state);
+        emit(Event::Finished {
+            job: id.to_owned(),
+            status: JobStatus::Cancelled,
+        });
+        Status::Ok
+    }
+
+    /// MoveJob: a queued job moves to `position` (1-based among the queued jobs).
+    pub fn move_job(&self, id: &str, position: u32, emit: &mut dyn FnMut(Event)) -> Status {
+        let mut state = self.state();
+        if !state.jobs.iter().any(|j| j.id == id) {
+            return Status::UnknownJob;
+        }
+        match state.queue.move_to(id, position) {
+            Err(MoveRefused::NotQueued) => Status::WrongState,
+            Err(MoveRefused::Invalid) => Status::Invalid,
+            Ok(()) => {
+                let changed = renumber(&mut state);
+                self.changed_jobs(&mut state);
+                send_jobs(&state, &changed, emit);
+                Status::Ok
+            }
+        }
+    }
+
+    /// GetDownloadStats: the local days of the last `days` (1..=90) with bytes, newest first;
+    /// `failed` when the kept ledger could not be read.
+    pub fn download_stats(&self, days: u32) -> (Status, Vec<Day>) {
+        if days == 0 || i64::from(days) > KEEP_DAYS {
+            return (Status::Invalid, Vec::new());
+        }
+        let state = self.state();
+        if !state.ledger_problem.is_empty() {
+            return (Status::Failed, Vec::new());
+        }
+        let oldest = oldest_kept(self.clock.unix(), self.clock.utc_offset_secs(), KEEP_DAYS);
+        (Status::Ok, state.ledger.stats(days, &oldest))
+    }
+
+    /// Once a second while the service runs: the running job's rate and ETA from its bytes, its
+    /// bytes into the ledger, and its record sent when it changed (`JobChanged` at most once a
+    /// second per running job). `now_ms`: milliseconds on a clock that never goes back.
+    pub fn tick(&self, now_ms: u64, emit: &mut dyn FnMut(Event)) {
+        let mut state = self.state();
+        let State { run, jobs, .. } = &mut *state;
+        let Some(run) = run.as_mut() else {
+            return;
+        };
+        let Some(job) = jobs.iter_mut().find(|j| j.id == run.id) else {
+            return;
+        };
+        run.rate
+            .sample(now_ms, job.bytes_done.saturating_sub(run.bytes_before));
+        job.rate_bps = run.rate.bps(now_ms);
+        job.eta_s = eta_s(bytes_left(job.bytes_total, job.percent), job.rate_bps);
+        let fetched = job.bytes_done.saturating_sub(run.counted);
+        run.counted = job.bytes_done;
+        if run.last_sent.as_ref() != Some(job) {
+            run.last_sent = Some(job.clone());
+            emit(Event::JobChanged(Box::new(job.clone())));
+        }
+        self.count(&mut state, fetched, None);
+        self.write_ledger(&mut state, Some(now_ms));
+    }
+
+    /// What a running transaction reports: kept in its record, sent by the next `tick`. Neither
+    /// `percent` nor `bytes_done` ever decreases within a job.
+    fn note_progress(&self, id: &str, progress: Progress) {
+        let mut state = self.state();
+        let State { run, jobs, .. } = &mut *state;
+        let Some(run) = run.as_mut().filter(|r| r.id == id) else {
+            return;
+        };
+        let Some(job) = jobs.iter_mut().find(|j| j.id == id) else {
+            return;
+        };
+        if let Some(percent) = run.monotone.next(progress.percent) {
+            job.percent = percent;
+        }
+        job.phase = progress.phase;
+        job.bytes_done = job
+            .bytes_done
+            .max(run.bytes_before.saturating_add(progress.bytes));
+        if progress.total > 0 {
+            job.bytes_total = progress.total;
+        }
+    }
+
+    /// Counts `bytes` and a finished job (`Some(failed)`) on today's local day, dropping the days
+    /// no longer kept; written by `write_ledger`. Nothing is counted into a ledger that could not be
+    /// read (it stays as it is).
+    fn count(&self, state: &mut State, bytes: u64, finished: Option<bool>) {
+        if !state.ledger_problem.is_empty() || (bytes == 0 && finished.is_none()) {
+            return;
+        }
+        let (now, offset) = (self.clock.unix(), self.clock.utc_offset_secs());
+        state.ledger.add(&local_day(now, offset), bytes, finished);
+        state.ledger.prune(&oldest_kept(now, offset, KEEP_DAYS));
+        state.ledger_dirty = true;
+    }
+
+    /// Writes the ledger when it changed: at once without `now_ms` (a job ended or paused), else
+    /// at most every `LEDGER_WRITE_MS` (`tick`). A failing write is logged.
+    fn write_ledger(&self, state: &mut State, now_ms: Option<u64>) {
+        if !state.ledger_dirty {
+            return;
+        }
+        if let Some(now) = now_ms {
+            if state
+                .ledger_written
+                .is_some_and(|at| now.saturating_sub(at) < LEDGER_WRITE_MS)
+            {
+                return;
+            }
+            state.ledger_written = Some(now);
+        }
+        state.ledger_dirty = false;
+        let Some(path) = &self.stats_file else {
+            return;
+        };
+        if let Err(err) = replace_file(path, &state.ledger.to_json()) {
+            eprintln!("ruya-store: writing {} failed: {err}", path.display());
         }
     }
 
@@ -908,65 +1248,213 @@ impl<F: Flatpak> Store<F> {
         }
     }
 
-    /// Runs the oldest queued job to its end (blocking) unless one is already running, sending
-    /// its events in order. Returns whether a job ran.
+    /// The commit Flatpak has deployed for `app`; `None` when it is not installed, its commit is
+    /// not known, or Flatpak cannot be read.
+    fn deployed_commit(&self, app: &str) -> Option<String> {
+        let installed = self.flatpak.installed().ok()?;
+        installed
+            .into_iter()
+            .find(|a| a.id == app)
+            .map(|a| a.commit)
+            .filter(|c| !c.is_empty())
+    }
+
+    /// Runs the first queued job until its transaction stops (blocking) unless one is already
+    /// running, sending its events in order. A paused job gives the queue back; a finished one
+    /// sends `JobFinished`. Returns whether a job ran.
     pub fn run_next(&self, emit: &mut dyn FnMut(Event)) -> bool {
-        let Some(job) = self.state().queue.take_next() else {
-            return false;
+        let now = self.clock.unix();
+        let (job, cancel) = {
+            let mut state = self.state();
+            let Some(job) = state.queue.take_next() else {
+                return false;
+            };
+            let cancel = Cancel::new();
+            let (before, reached) = match state.jobs.iter_mut().find(|j| j.id == job.id) {
+                Some(info) => {
+                    info.state = JobState::Running;
+                    info.phase = job.op.phase();
+                    if info.started == 0 {
+                        info.started = now;
+                    }
+                    (info.bytes_done, info.percent)
+                }
+                None => (0, 0),
+            };
+            state.run = Some(RunCtl {
+                id: job.id.clone(),
+                cancel: cancel.clone(),
+                stop: None,
+                rate: Rate::default(),
+                bytes_before: before,
+                counted: before,
+                monotone: Monotone::from_reached(reached),
+                last_sent: None,
+            });
+            let mut changed = renumber(&mut state);
+            changed.insert(0, job.id.clone());
+            self.changed_jobs(&mut state);
+            send_jobs(&state, &changed, emit);
+            (job, cancel)
         };
-        self.set_running(&job.id);
-        let mut monotone = Monotone::default();
-        let mut report = |percent: u32, phase: Phase, emit: &mut dyn FnMut(Event)| {
-            if let Some(percent) = monotone.next(percent, phase) {
-                self.note_progress(&job.id, percent, phase);
-                emit(Event::Progress {
-                    job: job.id.clone(),
-                    percent,
-                    phase,
-                });
-            }
+
+        let kind = JobKind::of(&job.op);
+        // An update or a rollback shows in the installation only as another deployed commit: the
+        // one before the run is what a cancel that came late is compared with.
+        let commit_before = match kind {
+            JobKind::Update | JobKind::Rollback => self.deployed_commit(job.op.app()),
+            JobKind::Install | JobKind::Remove => None,
         };
-        report(0, job.op.phase(), emit);
         let result = self
             .flatpak
-            .run(&job.op, &mut |p: Progress| report(p.percent, p.phase, emit));
-        let status = match &result {
-            Ok(()) => {
-                if let Operation::Uninstall { id, .. } = &job.op {
-                    self.drop_override(id);
-                }
-                report(100, job.op.phase(), emit);
-                JobStatus::Ok
+            .run(&job.op, &cancel, &mut |p| self.note_progress(&job.id, p));
+        // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
+        // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
+        let done = match &result {
+            Ok(()) => Some(JobStatus::Ok),
+            // What Flatpak left decides, read back as after a restart: a deploy that happened
+            // before the cancel took effect is a finished job.
+            Err(FlatpakError::Cancelled) => {
+                let installed = self.flatpak.installed().ok();
+                let before = commit_before.as_deref();
+                done_in_flatpak(kind, job.op.app(), installed.as_deref(), before)
+                    .then_some(JobStatus::Ok)
             }
             Err(err) => {
                 if let FlatpakError::Other(line) = err {
                     eprintln!("ruya-store: {} failed: {line}", job.id);
                 }
-                err.job_status()
+                Some(err.job_status())
             }
         };
-        // Free the app before the catalogue is rebuilt, so a client reacting to the signals can
-        // queue the next job for it at once.
-        {
-            let mut state = self.state();
-            state.queue.finish(&job.id);
-            if let Some(info) = state.jobs.iter_mut().find(|j| j.id == job.id) {
-                info.finish(status);
+        if done == Some(JobStatus::Ok) {
+            if let Operation::Uninstall { id, .. } = &job.op {
+                self.drop_override(id);
             }
-            self.changed_jobs(&mut state);
         }
-        if status == JobStatus::Ok {
+
+        // Free the app before the catalogue is rebuilt, so a client reacting to the signals can
+        // queue the next job for it at once. The job's last record is sent under the lock (the
+        // events go to an unbounded channel), as every other state change is: a ResumeJob right
+        // after a pause can then never be overtaken by the "paused" record.
+        let now = self.clock.unix();
+        let ending = {
+            let mut state = self.state();
+            let run = state.run.take();
+            let counted = run.as_ref().map_or(0, |r| r.counted);
+            // The last stop asked for counts: a CancelJob after a PauseJob makes it a cancel.
+            let ending = match (done, run.and_then(|r| r.stop)) {
+                (Some(status), _) => Ending::Finished(status),
+                (None, Some(Stop::Pause)) => Ending::Paused,
+                (None, _) => Ending::Finished(JobStatus::Cancelled),
+            };
+            let boot = self.boot.clone();
+            let mut fetched = 0;
+            match ending {
+                Ending::Paused => state.queue.park(&job.id),
+                Ending::Finished(_) => state.queue.finish(&job.id),
+            }
+            if let Some(info) = state.jobs.iter_mut().find(|j| j.id == job.id) {
+                fetched = info.bytes_done.saturating_sub(counted);
+                match ending {
+                    Ending::Paused => {
+                        info.state = JobState::Paused;
+                        info.rate_bps = 0;
+                        info.eta_s = 0;
+                        info.boot = boot;
+                    }
+                    Ending::Finished(status) => info.finish(status, now),
+                }
+            }
+            // A cancelled job is a finished job that did not fail.
+            let finished = match ending {
+                Ending::Paused => None,
+                Ending::Finished(status) => {
+                    Some(!matches!(status, JobStatus::Ok | JobStatus::Cancelled))
+                }
+            };
+            self.count(&mut state, fetched, finished);
+            self.changed_jobs(&mut state);
+            self.write_ledger(&mut state, None);
+            send_jobs(&state, std::slice::from_ref(&job.id), emit);
+            ending
+        };
+        // A finished job is final: nothing can follow its record, so the catalogue is read (and
+        // InstalledChanged sent before JobFinished) without the lock.
+        if let Ending::Finished(JobStatus::Ok) = ending {
             match self.refresh() {
                 Ok(true) => emit(Event::InstalledChanged),
                 Ok(false) => {}
                 Err(err) => eprintln!("ruya-store: reading Flatpak failed: {err}"),
             }
         }
-        emit(Event::Finished {
-            job: job.id,
-            status,
-        });
+        if let Ending::Finished(status) = ending {
+            emit(Event::Finished {
+                job: job.id,
+                status,
+            });
+        }
         true
+    }
+}
+
+/// The bytes a job still has to fetch: the share of its total its percent has not reached (the
+/// percent is weighted by download size, `flatpak::Tally`); 0 when the total is unknown.
+fn bytes_left(total: u64, percent: u32) -> u64 {
+    let left = u128::from(total) * u128::from(100 - percent.min(100)) / 100;
+    u64::try_from(left).unwrap_or(u64::MAX)
+}
+
+/// Whether Flatpak shows the result of a job of this kind for `app`: an install whose app is
+/// installed, a remove whose app is gone, an update or a rollback whose app now runs another
+/// commit than `commit_before` (the one deployed when the job started; without it, as after a
+/// restart, nothing is assumed). Nothing either when Flatpak could not be read. The one rule of
+/// `recover` and of a cancel that came late.
+fn done_in_flatpak(
+    kind: JobKind,
+    app: &str,
+    installed: Option<&[InstalledApp]>,
+    commit_before: Option<&str>,
+) -> bool {
+    let Some(installed) = installed else {
+        return false;
+    };
+    let now = installed.iter().find(|a| a.id == app);
+    match kind {
+        JobKind::Install => now.is_some(),
+        JobKind::Remove => now.is_none(),
+        JobKind::Update | JobKind::Rollback => match (now, commit_before) {
+            (Some(now), Some(before)) => !now.commit.is_empty() && now.commit != before,
+            _ => false,
+        },
+    }
+}
+
+/// Sets every active job's `position` from the queue; returns the ids whose position changed.
+fn renumber(state: &mut State) -> Vec<String> {
+    let State { queue, jobs, .. } = state;
+    let mut changed = Vec::new();
+    for job in jobs.iter_mut().filter(|j| j.is_active()) {
+        let position = queue.position(&job.id);
+        if job.position != position {
+            job.position = position;
+            changed.push(job.id.clone());
+        }
+    }
+    changed
+}
+
+/// `JobChanged` for each of these jobs, in this order (each once).
+fn send_jobs(state: &State, ids: &[String], emit: &mut dyn FnMut(Event)) {
+    let mut sent: Vec<&str> = Vec::new();
+    for id in ids {
+        if sent.contains(&id.as_str()) {
+            continue;
+        }
+        sent.push(id);
+        if let Some(job) = state.jobs.iter().find(|j| j.id == *id) {
+            emit(Event::JobChanged(Box::new(job.clone())));
+        }
     }
 }
 
@@ -1201,19 +1689,29 @@ mod tests {
         assert_eq!((status, job.as_str()), (Status::Ok, "job-1"));
         assert_eq!(s.install("org.ruya.Racer", &mut |_| {}).0, Status::Busy);
         let events = drain(&s);
-        let last_two = &events[events.len() - 2..];
-        assert_eq!(last_two[0], Event::InstalledChanged, "before JobFinished");
+        let last_three = &events[events.len() - 3..];
+        assert_eq!(last_three[1], Event::InstalledChanged, "before JobFinished");
         assert_eq!(
-            last_two[1],
+            last_three[2],
             Event::Finished {
                 job: "job-1".into(),
                 status: JobStatus::Ok
             }
         );
-        assert!(matches!(&events[0], Event::Progress { percent: 0, .. }));
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, Event::Progress { percent: 100, .. })));
+        let changed = |e: &Event| match e {
+            Event::JobChanged(job) => Some((job.state, job.percent)),
+            _ => None,
+        };
+        assert_eq!(
+            changed(&events[0]),
+            Some((JobState::Running, 0)),
+            "it starts"
+        );
+        assert_eq!(
+            changed(&last_three[0]),
+            Some((JobState::Finished, 100)),
+            "its record ends finished, sent with the change (under the lock), then the catalogue"
+        );
         assert!(s.get_app("org.ruya.Racer").1.installed);
         assert_eq!(s.list_installed(&mut |_| {}).len(), 1);
         assert_eq!(
@@ -1266,7 +1764,9 @@ mod tests {
                 &Operation::Install {
                     id: "org.ruya.Racer".into(),
                     remote: "ruyaos".into(),
+                    branch: "stable".into(),
                 },
+                &Cancel::default(),
                 &mut |_| {},
             )
             .unwrap();
@@ -1304,6 +1804,8 @@ mod tests {
             s.flatpak.remove_installed("org.ruya.Racer");
             let mut events = Vec::new();
             call(&s, &mut |e| events.push(e));
+            // A job that was queued is announced too (JobChanged): not what this is about.
+            events.retain(|e| !matches!(e, Event::JobChanged(_)));
             events
         }
         let once = [Event::InstalledChanged];
@@ -1414,17 +1916,35 @@ mod tests {
     }
 
     #[test]
-    fn progress_never_decreases_whatever_flatpak_prints() {
-        let s = store(fake().with_progress(&[10, 60, 30, 60, 100, 90]));
+    fn progress_and_bytes_never_decrease_whatever_flatpak_reports() {
+        let f = fake().with_transfer(
+            1000,
+            &[
+                (10, 100),
+                (60, 600),
+                (30, 300),
+                (60, 650),
+                (100, 900),
+                (90, 800),
+            ],
+        );
+        let s = Arc::new(store(f));
         s.install("org.ruya.Racer", &mut |_| {});
-        let seen: Vec<u32> = drain(&s)
-            .into_iter()
-            .filter_map(|e| match e {
-                Event::Progress { percent, .. } => Some(percent),
-                _ => None,
-            })
+        let seen = tick_at_steps(&s, 6);
+        drain(&s);
+        let mut numbers: Vec<(u32, u64)> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|j| (j.percent, j.bytes_done))
             .collect();
-        assert_eq!(seen, [0, 10, 60, 100]);
+        // A record is sent again when only its rate moved: the numbers repeat, never go back.
+        numbers.dedup();
+        assert_eq!(
+            numbers,
+            [(10, 100), (60, 600), (60, 650), (100, 900)],
+            "a step back is never reported"
+        );
     }
 
     #[test]
@@ -1897,6 +2417,666 @@ mod tests {
         s.sync(&mut |e| events.push(e));
         assert_eq!(events, [Event::CatalogChanged, Event::CatalogChanged]);
     }
+    // --- Job record v2: pause, resume, cancel, move, rate, stats (RUY-28) ---
+
+    const RACER: &str = "org.ruya.Racer";
+    const PUZZLE: &str = "org.ruya.Puzzle";
+    const BOOT: &str = "1f2e3d4c-0000-4000-8000-00000000000a";
+
+    /// A wall clock the test sets, in UTC.
+    struct FakeClock(Arc<std::sync::atomic::AtomicI64>);
+
+    impl Clock for FakeClock {
+        fn unix(&self) -> i64 {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn utc_offset_secs(&self) -> i64 {
+            0
+        }
+    }
+
+    /// 2026-11-23 12:00 UTC.
+    const NOON: i64 = 1_795_435_200;
+
+    fn clocked(s: Store<FakeFlatpak>) -> (Store<FakeFlatpak>, Arc<std::sync::atomic::AtomicI64>) {
+        let now = Arc::new(std::sync::atomic::AtomicI64::new(NOON));
+        (s.with_clock(Box::new(FakeClock(now.clone()))), now)
+    }
+
+    fn job_of(s: &Store<FakeFlatpak>, id: &str) -> JobInfo {
+        s.list_jobs()
+            .into_iter()
+            .find(|j| j.id == id)
+            .expect("the job is in the table")
+    }
+
+    /// The JobChanged records `tick` sends when it runs right after each of the next transaction's
+    /// first `steps` steps, one second apart.
+    fn tick_at_steps(s: &Arc<Store<FakeFlatpak>>, steps: usize) -> Arc<Mutex<Vec<JobInfo>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..steps {
+            let (store, seen) = (s.clone(), seen.clone());
+            s.flatpak.at_step(i, move || {
+                store.tick((i as u64 + 1) * 1000, &mut |e| {
+                    if let Event::JobChanged(job) = e {
+                        seen.lock().unwrap().push(*job);
+                    }
+                })
+            });
+        }
+        seen
+    }
+
+    fn changed_ids(events: &[Event]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::JobChanged(job) => Some(job.id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn finished(events: &[Event]) -> Vec<(String, JobStatus)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Finished { job, status } => Some((job.clone(), *status)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_job_is_announced_queued_with_its_place_and_title() {
+        let s = store(fake());
+        let mut events = Vec::new();
+        let (_, a) = s.install(RACER, &mut |e| events.push(e));
+        let (_, b) = s.install(PUZZLE, &mut |e| events.push(e));
+        assert_eq!(changed_ids(&events), [a.clone(), b.clone()]);
+        let Event::JobChanged(record) = &events[1] else {
+            panic!("{events:?}")
+        };
+        assert_eq!(
+            (record.state, record.position, record.title.as_str()),
+            (JobState::Queued, 2, "Block Puzzle")
+        );
+        assert!(record.resumable());
+        assert_eq!((record.started, record.finished), (0, 0));
+    }
+
+    #[test]
+    fn a_queued_job_pauses_where_it_is_and_resumes_first() {
+        let s = store(fake());
+        let (_, a) = s.install(RACER, &mut |_| {});
+        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let mut events = Vec::new();
+        assert_eq!(s.pause_job(&b, &mut |e| events.push(e)), Status::Ok);
+        assert_eq!(changed_ids(&events), std::slice::from_ref(&b));
+        let paused = job_of(&s, &b);
+        assert_eq!((paused.state, paused.position), (JobState::Paused, 0));
+        assert_eq!(
+            s.install(PUZZLE, &mut |_| {}).0,
+            Status::Busy,
+            "a paused job holds its app"
+        );
+
+        events.clear();
+        assert_eq!(s.resume_job(&b, &mut |e| events.push(e)), Status::Ok);
+        let mut moved = changed_ids(&events);
+        moved.sort();
+        assert_eq!(
+            moved,
+            [a.clone(), b.clone()],
+            "the resumed job and the one it moved down"
+        );
+        assert_eq!(job_of(&s, &b).position, 1);
+        assert_eq!(job_of(&s, &a).position, 2);
+        let order: Vec<String> = finished(&drain(&s)).into_iter().map(|f| f.0).collect();
+        assert_eq!(order, [b, a]);
+    }
+
+    #[test]
+    fn every_refusal_has_its_status() {
+        let s = store(fake().with_installed("ruyaos", PUZZLE, 1));
+        let none = &mut |_: Event| {};
+        assert_eq!(s.pause_job("job-9", none), Status::UnknownJob);
+        assert_eq!(s.resume_job("job-9", none), Status::UnknownJob);
+        assert_eq!(s.cancel_job("job-9", none), Status::UnknownJob);
+        assert_eq!(s.move_job("job-9", 1, none), Status::UnknownJob);
+
+        let (_, install) = s.install(RACER, none);
+        let (_, remove) = s.uninstall(PUZZLE, false, none);
+        assert_eq!(
+            s.resume_job(&install, none),
+            Status::WrongState,
+            "not paused"
+        );
+        assert_eq!(
+            s.pause_job(&remove, none),
+            Status::Unsupported,
+            "a remove downloads nothing"
+        );
+        assert_eq!(s.move_job(&install, 0, none), Status::Invalid);
+        assert_eq!(
+            s.move_job(&install, 3, none),
+            Status::Invalid,
+            "two are queued"
+        );
+        assert_eq!(s.pause_job(&install, none), Status::Ok);
+        assert_eq!(
+            s.pause_job(&install, none),
+            Status::WrongState,
+            "paused already"
+        );
+        assert_eq!(
+            s.move_job(&install, 1, none),
+            Status::WrongState,
+            "a paused job is not queued"
+        );
+        drain(&s);
+        assert_eq!(s.cancel_job(&remove, none), Status::WrongState, "finished");
+        assert_eq!(s.pause_job(&remove, none), Status::WrongState, "finished");
+        assert_eq!(s.move_job(&remove, 1, none), Status::WrongState, "finished");
+        assert_eq!(s.resume_job(&remove, none), Status::WrongState, "finished");
+
+        let s = store(fake().with_installed("ruyaos", RACER, 1));
+        let (_, rollback) = s.rollback(RACER, "abcdef1", none);
+        assert_eq!(
+            s.pause_job(&rollback, none),
+            Status::Unsupported,
+            "a rollback downloads nothing"
+        );
+    }
+
+    #[test]
+    fn a_running_job_pauses_when_its_transaction_stops_and_the_queue_goes_on() {
+        let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (70, 700), (100, 1000)]);
+        let s = Arc::new(store(f).with_boot(BOOT));
+        let (_, a) = s.install(RACER, &mut |_| {});
+        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let during = Arc::new(Mutex::new(None));
+        {
+            let (store, a, during) = (s.clone(), a.clone(), during.clone());
+            s.flatpak.at_step(1, move || {
+                let status = store.pause_job(&a, &mut |_| {});
+                *during.lock().unwrap() = Some((status, job_of(&store, &a).state));
+            });
+        }
+        let events = drain(&s);
+        assert_eq!(
+            *during.lock().unwrap(),
+            Some((Status::Ok, JobState::Running)),
+            "paused once the transaction has stopped, not before"
+        );
+        let paused = job_of(&s, &a);
+        assert_eq!(
+            (
+                paused.state,
+                paused.status,
+                paused.percent,
+                paused.bytes_done
+            ),
+            (JobState::Paused, None, 40, 400)
+        );
+        assert_eq!(
+            (paused.rate_bps, paused.eta_s, paused.boot.as_str()),
+            (0, 0, BOOT)
+        );
+        assert!(!s.get_app(RACER).1.installed);
+        assert_eq!(
+            finished(&events),
+            [(b.clone(), JobStatus::Ok)],
+            "no JobFinished for a pause; the next job ran"
+        );
+
+        // Resumed, it runs again: its bytes add up over both runs, its percent never goes back.
+        let seen = tick_at_steps(&s, 1);
+        assert_eq!(s.resume_job(&a, &mut |_| {}), Status::Ok);
+        let events = drain(&s);
+        assert_eq!(finished(&events), [(a.clone(), JobStatus::Ok)]);
+        assert_eq!(
+            seen.lock()
+                .unwrap()
+                .first()
+                .map(|j| (j.percent, j.bytes_done)),
+            Some((40, 500)),
+            "the second run starts at 10 %: the job stays at 40"
+        );
+        let done = job_of(&s, &a);
+        assert_eq!(
+            (done.percent, done.bytes_done, done.reason),
+            (100, 1400, Reason::None)
+        );
+        assert!(done.finished >= done.started && done.started > 0);
+        assert!(s.get_app(RACER).1.installed);
+    }
+
+    /// A job action of the Store (`pause_job`, `cancel_job`).
+    type Action = fn(&Store<FakeFlatpak>, &str, &mut dyn FnMut(Event)) -> Status;
+
+    /// Runs `action` on `job` right after the next transaction reported step `step`, as a client
+    /// would while it runs; the action must be accepted.
+    fn act_at_step(s: &Arc<Store<FakeFlatpak>>, step: usize, job: &str, action: Action) {
+        let (store, job) = (Arc::downgrade(s), job.to_owned());
+        s.flatpak.at_step(step, move || {
+            let store = store.upgrade().expect("the store outlives its transaction");
+            assert_eq!(action(&store, &job, &mut |_| {}), Status::Ok);
+        });
+    }
+
+    #[test]
+    fn a_cancel_while_downloading_installs_nothing_and_frees_the_queue() {
+        let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+        let s = Arc::new(store(f));
+        let (_, a) = s.install(RACER, &mut |_| {});
+        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        act_at_step(&s, 0, &a, Store::cancel_job);
+        let events = drain(&s);
+        assert_eq!(
+            finished(&events),
+            [(a.clone(), JobStatus::Cancelled), (b, JobStatus::Ok)]
+        );
+        assert_eq!(job_of(&s, &a).status, Some(JobStatus::Cancelled));
+        assert!(!s.get_app(RACER).1.installed, "nothing installed");
+    }
+
+    #[test]
+    fn a_cancel_during_the_install_phase_reports_what_flatpak_left() {
+        // The download is done and Flatpak deploys: the cancel, or a pause, comes too late. What
+        // Flatpak left is read back: a finished job, not a cancelled or a paused one.
+        let late: [(&str, Action); 2] =
+            [("cancel", Store::cancel_job), ("pause", Store::pause_job)];
+        for (what, action) in late {
+            let f = fake().with_transfer(1000, &[(50, 1000), (100, 1000)]);
+            f.deploys_before_cancel();
+            let s = Arc::new(store(f));
+            let (_, a) = s.install(RACER, &mut |_| {});
+            act_at_step(&s, 1, &a, action);
+            let events = drain(&s);
+            assert_eq!(finished(&events), [(a.clone(), JobStatus::Ok)], "{what}");
+            assert!(events.contains(&Event::InstalledChanged), "{what}");
+            assert!(s.get_app(RACER).1.installed, "{what}");
+            assert_eq!(job_of(&s, &a).state, JobState::Finished, "{what}");
+        }
+    }
+
+    /// An update or a rollback shows in Flatpak as another deployed commit: one deployed before
+    /// the cancel took effect is a finished job, one cancelled while downloading is cancelled and
+    /// leaves the commit as it was (round 2: they were always "cancelled").
+    #[test]
+    fn a_late_cancel_of_an_update_or_a_rollback_is_read_back_from_the_deployed_commit() {
+        for deployed in [true, false] {
+            for kind in ["update", "rollback"] {
+                let f = fake()
+                    .with_installed("ruyaos", PUZZLE, 1)
+                    .with_update(PUZZLE)
+                    .with_transfer(1000, &[(50, 1000), (100, 1000)]);
+                if deployed {
+                    f.deploys_before_cancel();
+                }
+                let s = Arc::new(store(f));
+                let (status, a) = if kind == "update" {
+                    s.update(PUZZLE, &mut |_| {})
+                } else {
+                    s.rollback(PUZZLE, "abcdef123456", &mut |_| {})
+                };
+                assert_eq!(status, Status::Ok, "{kind}");
+                act_at_step(&s, usize::from(deployed), &a, Store::cancel_job);
+                let events = drain(&s);
+                let want = if deployed {
+                    JobStatus::Ok
+                } else {
+                    JobStatus::Cancelled
+                };
+                assert_eq!(
+                    finished(&events),
+                    [(a.clone(), want)],
+                    "{kind}, deployed: {deployed}"
+                );
+                assert_eq!(
+                    s.flatpak.commit_of(PUZZLE) != "c1",
+                    deployed,
+                    "{kind}, deployed: {deployed}"
+                );
+            }
+        }
+    }
+
+    /// PauseJob and CancelJob, the two ways to stop a running transaction.
+    fn stops() -> [(&'static str, Action); 2] {
+        [("pause", Store::pause_job), ("cancel", Store::cancel_job)]
+    }
+
+    /// A store with an install queued whose transaction reports three steps, and the job's id.
+    fn transferring() -> (Arc<Store<FakeFlatpak>>, String) {
+        let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+        let s = Arc::new(store(f));
+        let (_, a) = s.install(RACER, &mut |_| {});
+        (s, a)
+    }
+
+    /// libflatpak runs the cancellable's handlers inside the cancel, and its transaction thread
+    /// may wait for them: PauseJob and CancelJob stop a running transaction with the store's lock
+    /// released.
+    #[test]
+    fn a_pause_or_a_cancel_stops_the_transaction_outside_the_stores_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for (what, action) in stops() {
+            let (s, a) = transferring();
+            let free = Arc::new(AtomicBool::new(false));
+            let (weak, flag) = (Arc::downgrade(&s), free.clone());
+            s.flatpak.on_cancel(move || {
+                if let Some(s) = weak.upgrade() {
+                    flag.store(s.state.try_lock().is_ok(), Ordering::SeqCst);
+                }
+            });
+            act_at_step(&s, 0, &a, action);
+            drain(&s);
+            assert!(free.load(Ordering::SeqCst), "{what}");
+        }
+    }
+
+    /// A CancelJob that comes after a PauseJob while the stopped transaction is read back (Flatpak's
+    /// installed list) answers ok, so the job ends cancelled, not paused.
+    #[test]
+    fn a_cancel_after_a_pause_while_the_run_ends_cancels_the_job() {
+        let (s, a) = transferring();
+        let (weak, job) = (Arc::downgrade(&s), a.clone());
+        let answer = Arc::new(Mutex::new(None));
+        let got = answer.clone();
+        act_at_step(&s, 0, &a, Store::pause_job);
+        s.flatpak.after_next_installed(move || {
+            let s = weak.upgrade().expect("the store outlives its run");
+            *got.lock().unwrap() = Some(s.cancel_job(&job, &mut |_| {}));
+        });
+        let events = drain(&s);
+        assert_eq!(*answer.lock().unwrap(), Some(Status::Ok));
+        assert_eq!(finished(&events), [(a.clone(), JobStatus::Cancelled)]);
+        assert_eq!(job_of(&s, &a).state, JobState::Finished);
+        assert!(s.state().queue.is_idle());
+    }
+
+    /// The last record of a run (paused, or finished) is sent while the store's lock is held, as
+    /// every other change: a ResumeJob right after a pause can never be overtaken by it.
+    #[test]
+    fn the_last_record_of_a_run_is_sent_under_the_lock() {
+        for (what, action) in stops() {
+            let (s, a) = transferring();
+            act_at_step(&s, 0, &a, action);
+            let mut held = Vec::new();
+            s.run_next(&mut |e| {
+                if let Event::JobChanged(job) = &e {
+                    if matches!(job.state, JobState::Paused | JobState::Finished) {
+                        held.push(s.state.try_lock().is_err());
+                    }
+                }
+            });
+            assert_eq!(held, [true], "{what}");
+        }
+    }
+
+    #[test]
+    fn a_queued_or_paused_job_is_cancelled_at_once_and_never_runs() {
+        let s = store(fake());
+        let (_, a) = s.install(RACER, &mut |_| {});
+        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        assert_eq!(s.pause_job(&b, &mut |_| {}), Status::Ok);
+        for id in [&a, &b] {
+            let mut events = Vec::new();
+            assert_eq!(s.cancel_job(id, &mut |e| events.push(e)), Status::Ok);
+            assert_eq!(finished(&events), [(id.clone(), JobStatus::Cancelled)]);
+            let job = job_of(&s, id);
+            assert_eq!((job.state, job.position), (JobState::Finished, 0));
+        }
+        assert!(drain(&s).is_empty(), "nothing left to run");
+        assert!(s.flatpak.ran().is_empty());
+        assert_eq!(
+            s.install(RACER, &mut |_| {}).0,
+            Status::Ok,
+            "the app is free again"
+        );
+    }
+
+    #[test]
+    fn move_job_sets_the_order_the_queue_runs_in() {
+        let s = store(fake().with_app("ruyaos", "org.ruya.Third", 1));
+        let (_, a) = s.install(RACER, &mut |_| {});
+        let (_, b) = s.install(PUZZLE, &mut |_| {});
+        let (_, c) = s.install("org.ruya.Third", &mut |_| {});
+        let mut events = Vec::new();
+        assert_eq!(s.move_job(&c, 1, &mut |e| events.push(e)), Status::Ok);
+        let mut moved = changed_ids(&events);
+        moved.sort();
+        assert_eq!(
+            moved,
+            [a.clone(), b.clone(), c.clone()],
+            "every place changed"
+        );
+        let places: Vec<u32> = [&c, &a, &b]
+            .iter()
+            .map(|id| job_of(&s, id).position)
+            .collect();
+        assert_eq!(places, [1, 2, 3]);
+        assert_eq!(s.move_job(&a, 3, &mut |_| {}), Status::Ok);
+        let order: Vec<String> = finished(&drain(&s)).into_iter().map(|f| f.0).collect();
+        assert_eq!(order, [c, b, a]);
+    }
+
+    #[test]
+    fn the_rate_is_smoothed_and_zero_after_ten_seconds_without_a_byte() {
+        let f = fake().with_transfer(
+            10_000_000,
+            &[
+                (10, 1_000_000),
+                (20, 2_000_000),
+                (30, 3_000_000),
+                (30, 3_000_000),
+                (100, 10_000_000),
+            ],
+        );
+        let s = Arc::new(store(f));
+        s.install(RACER, &mut |_| {});
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for (step, secs) in [(0, 1), (1, 2), (2, 3), (3, 14)] {
+            let (store, seen) = (s.clone(), seen.clone());
+            s.flatpak.at_step(step, move || {
+                store.tick(secs * 1000, &mut |e| {
+                    if let Event::JobChanged(job) = e {
+                        seen.lock().unwrap().push((job.rate_bps, job.eta_s));
+                    }
+                })
+            });
+        }
+        drain(&s);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (0, 0),         // one sample: no rate yet
+                (1_000_000, 8), // 8 MB left at 1 MB/s
+                (1_000_000, 7),
+                (0, 0), // 11 s without a byte
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_total_the_eta_is_unknown() {
+        let f = fake().with_transfer(0, &[(10, 1_000_000), (20, 2_000_000)]);
+        let s = Arc::new(store(f));
+        s.install(RACER, &mut |_| {});
+        let seen = tick_at_steps(&s, 2);
+        drain(&s);
+        let last = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            (last.rate_bps, last.eta_s, last.bytes_total),
+            (1_000_000, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_paused_job_is_still_paused_after_a_restart_and_restarted_after_a_reboot() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+        let first = Arc::new(file_store(f, &file).with_boot(BOOT));
+        let (_, a) = first.install(RACER, &mut |_| {});
+        act_at_step(&first, 1, &a, Store::pause_job);
+        drain(&first);
+        drop(first);
+
+        // The service restarts in the same boot: paused, not interrupted, and it still holds the app.
+        let again = file_store(fake(), &file).with_boot(BOOT);
+        let job = job_of(&again, &a);
+        assert_eq!(
+            (job.state, job.reason, job.bytes_done, job.percent),
+            (JobState::Paused, Reason::None, 400, 40)
+        );
+        assert_eq!(again.install(RACER, &mut |_| {}).0, Status::Busy);
+        drop(again);
+
+        // After a reboot its objects are gone: it says so, and Resume runs it from the start.
+        let rebooted = file_store(fake(), &file).with_boot("2a2a2a2a-0000-4000-8000-00000000000b");
+        let job = job_of(&rebooted, &a);
+        assert_eq!(
+            (job.state, job.reason),
+            (JobState::Paused, Reason::Restarted)
+        );
+        assert_eq!(rebooted.resume_job(&a, &mut |_| {}), Status::Ok);
+        assert_eq!(
+            job_of(&rebooted, &a).reason,
+            Reason::None,
+            "Resume clears it"
+        );
+        assert_eq!(finished(&drain(&rebooted)), [(a.clone(), JobStatus::Ok)]);
+        assert_eq!(
+            rebooted.flatpak.ran(),
+            [Operation::Install {
+                id: RACER.into(),
+                remote: "ruyaos".into(),
+                branch: "stable".into(),
+            }],
+            "the same transaction, from the file"
+        );
+    }
+
+    #[test]
+    fn a_job_whose_app_went_away_while_paused_fails_on_resume_and_frees_the_queue() {
+        let s = store(
+            fake()
+                .with_installed("ruyaos", PUZZLE, 1)
+                .with_update(PUZZLE),
+        );
+        let (_, install) = s.install(RACER, &mut |_| {});
+        let (_, update) = s.update(PUZZLE, &mut |_| {});
+        assert_eq!(s.pause_job(&install, &mut |_| {}), Status::Ok);
+        assert_eq!(s.pause_job(&update, &mut |_| {}), Status::Ok);
+        // The remote dropped the app; the other was uninstalled by hand.
+        s.flatpak.remove_available(RACER);
+        s.flatpak.remove_installed(PUZZLE);
+        assert_eq!(s.resume_job(&install, &mut |_| {}), Status::Ok);
+        assert_eq!(s.resume_job(&update, &mut |_| {}), Status::Ok);
+        assert_eq!(
+            finished(&drain(&s)),
+            [(update, JobStatus::Failed), (install, JobStatus::Failed)]
+        );
+        assert!(s.state().queue.is_idle());
+    }
+
+    #[test]
+    fn the_stats_count_bytes_and_jobs_per_day_and_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let f = fake().with_transfer(1000, &[(50, 600), (100, 1000)]);
+        let (s, _) = clocked(file_store(f, &file));
+        s.install(RACER, &mut |_| {});
+        drain(&s);
+        s.flatpak.fail_next(FlatpakError::Network);
+        s.install(PUZZLE, &mut |_| {});
+        drain(&s);
+        let (_, queued) = s.install(PUZZLE, &mut |_| {});
+        s.cancel_job(&queued, &mut |_| {});
+        // Two jobs fetched 1000 bytes each; the cancelled one fetched nothing and did not fail.
+        let want = vec![Day {
+            day: "2026-11-23".into(),
+            bytes: 2000,
+            jobs: 3,
+            failed: 1,
+        }];
+        assert_eq!(s.download_stats(1), (Status::Ok, want.clone()));
+        assert_eq!(s.download_stats(0).0, Status::Invalid);
+        assert_eq!(s.download_stats(91).0, Status::Invalid);
+        drop(s);
+
+        let (again, later) = clocked(file_store(fake(), &file));
+        later.store(NOON + 86_400, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            again.download_stats(90),
+            (Status::Ok, want.clone()),
+            "read back from the ledger file the next day"
+        );
+        later.store(NOON + 90 * 86_400, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            again.download_stats(90),
+            (Status::Ok, vec![]),
+            "90 days later the day is no longer kept"
+        );
+    }
+
+    /// A ledger file that cannot be read is left as it is: GetDownloadStats says so, and nothing
+    /// is counted into it or written over it (as Update1's).
+    #[test]
+    fn a_corrupt_ledger_is_left_alone_and_the_stats_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let ledger_file = dir.path().join(LEDGER_FILE);
+        std::fs::write(&ledger_file, "garbage").unwrap();
+        let f = fake().with_transfer(1000, &[(100, 1000)]);
+        let (s, _) = clocked(file_store(f, &file));
+        s.install(RACER, &mut |_| {});
+        assert_eq!(finished(&drain(&s)).len(), 1, "the job itself runs");
+        assert_eq!(s.download_stats(1), (Status::Failed, vec![]));
+        assert_eq!(std::fs::read_to_string(&ledger_file).unwrap(), "garbage");
+    }
+
+    #[test]
+    fn the_ledger_is_written_once_a_minute_while_bytes_come_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("jobs");
+        let stats = dir.path().join(LEDGER_FILE);
+        let f = fake().with_transfer(10_000, &[(10, 1000), (20, 2000), (30, 3000), (100, 10_000)]);
+        let (s, _) = clocked(file_store(f, &file));
+        let s = Arc::new(s);
+        s.install(RACER, &mut |_| {});
+        // The bytes and finished jobs of the one day the file holds (0, 0 without a file).
+        let kept = |path: &std::path::Path| {
+            ledger::load(path)
+                .expect("a readable ledger")
+                .stats(90, "0000-01-01")
+                .first()
+                .map_or((0, 0), |d| (d.bytes, d.jobs))
+        };
+        let written = Arc::new(Mutex::new(Vec::new()));
+        for (step, secs) in [(0, 1), (1, 2), (2, 70)] {
+            let (store, written, stats) = (s.clone(), written.clone(), stats.clone());
+            s.flatpak.at_step(step, move || {
+                store.tick(secs * 1000, &mut |_| {});
+                written.lock().unwrap().push(kept(&stats).0);
+            });
+        }
+        drain(&s);
+        assert_eq!(
+            *written.lock().unwrap(),
+            [1000, 1000, 3000],
+            "first bytes, a second later nothing new, a minute later"
+        );
+        assert_eq!(
+            kept(&stats),
+            (10_000, 1),
+            "the end of the job is written at once"
+        );
+    }
+
     // --- ListJobs and the restart (T-188) ---
 
     fn file_store(f: FakeFlatpak, file: &std::path::Path) -> Store<FakeFlatpak> {
@@ -1907,16 +3087,25 @@ mod tests {
 
     /// A jobs file as a service that died mid-job leaves it.
     fn left_behind(file: &std::path::Path, kind: JobKind, state: JobState, app: &str) {
-        let job = JobInfo {
-            id: "job-7".into(),
-            app: app.into(),
-            kind,
-            state,
-            status: None,
-            interrupted: false,
-            percent: 40,
-            phase: kind.phase(),
+        let op = match kind {
+            JobKind::Install => Operation::Install {
+                id: app.into(),
+                remote: "ruyaos".into(),
+                branch: "stable".into(),
+            },
+            JobKind::Remove => Operation::Uninstall {
+                id: app.into(),
+                delete_data: false,
+            },
+            JobKind::Update => Operation::Update { id: app.into() },
+            JobKind::Rollback => Operation::Rollback {
+                id: app.into(),
+                commit: "abcdef".into(),
+            },
         };
+        let mut job = JobInfo::queued("job-7", &op, "");
+        job.state = state;
+        job.percent = 40;
         std::fs::write(file, jobs::encode(7, &[job])).unwrap();
     }
 
@@ -1944,7 +3133,7 @@ mod tests {
         assert_eq!(done.len(), 1, "a finished job stays listed");
         assert_eq!(done[0].state, JobState::Finished);
         assert_eq!(done[0].status, Some(JobStatus::Ok));
-        assert_eq!((done[0].percent, done[0].interrupted), (100, false));
+        assert_eq!((done[0].percent, done[0].reason), (100, Reason::None));
         s.uninstall("org.ruya.Racer", false, &mut |_| {});
         drain(&s);
         let kinds: Vec<_> = s.list_jobs().iter().map(|j| j.kind).collect();
@@ -1960,7 +3149,11 @@ mod tests {
         drain(&s);
         let jobs = s.list_jobs();
         assert_eq!(jobs[0].status, Some(JobStatus::DiskFull));
-        assert!(!jobs[0].interrupted, "it failed, it was not interrupted");
+        assert_eq!(
+            jobs[0].reason,
+            Reason::None,
+            "it failed, it was not interrupted"
+        );
     }
 
     #[test]
@@ -1999,7 +3192,7 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].state, JobState::Finished);
         assert_eq!(jobs[0].status, Some(JobStatus::Failed));
-        assert!(jobs[0].interrupted);
+        assert_eq!(jobs[0].reason, Reason::Interrupted);
     }
 
     #[test]
@@ -2030,10 +3223,10 @@ mod tests {
             assert_eq!(jobs.len(), 1, "{what}");
             assert_eq!(jobs[0].state, JobState::Finished, "{what}");
             assert_eq!(jobs[0].status, Some(status), "{what}");
-            assert_eq!(jobs[0].interrupted, interrupted, "{what}");
             assert_eq!(
-                jobs[0].reason(),
-                if interrupted { "interrupted" } else { "" }
+                jobs[0].reason.as_str(),
+                if interrupted { "interrupted" } else { "" },
+                "{what}"
             );
         }
     }
@@ -2048,7 +3241,7 @@ mod tests {
         let s = Store::with_jobs_file(f, file.clone());
         let jobs = s.list_jobs();
         assert_eq!(jobs[0].status, Some(JobStatus::Failed));
-        assert!(jobs[0].interrupted);
+        assert_eq!(jobs[0].reason, Reason::Interrupted);
     }
 
     #[test]
@@ -2090,7 +3283,7 @@ mod tests {
             JobState::Queued,
             "the new one is still ahead"
         );
-        assert!(!jobs[1].interrupted);
+        assert_eq!(jobs[1].reason, Reason::None);
         drain(&s);
         assert_eq!(s.list_jobs()[1].status, Some(JobStatus::Ok));
     }

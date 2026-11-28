@@ -616,7 +616,8 @@ void MockPlayBackend::step()
     }
     Job &job = m_jobs.first();
     job.percent = std::min(100, job.percent + 5);
-    jobBook().onProgress(job.jobId, uint(job.percent), phaseOf(job));
+    jobBook().onChanged({job.jobId, job.key, job.kind, QStringLiteral("running"), QString(), QString(),
+                         uint(job.percent), phaseOf(job), job.name, QStringLiteral("play")});
     // The running-app guard asks at the point of no return, before anything is written.
     if (job.percent == noReturnPercent(job) && m_running.contains(manifestIdOf(job.app))) {
         const Job done = m_jobs.takeFirst();
@@ -661,9 +662,11 @@ void MockPlayBackend::step()
 void MockPlayBackend::finish(const Job &job, const QString &status, const QString &reason)
 {
     m_finishedJobs.append({job.jobId, job.key, job.kind, QStringLiteral("finished"), status, reason,
-                           status == QLatin1String("ok") ? 100u : uint(job.percent), QString(), job.name});
+                           status == QLatin1String("ok") ? 100u : uint(job.percent), QString(), job.name,
+                           QStringLiteral("play")});
     while (m_finishedJobs.size() > 20)
         m_finishedJobs.removeFirst();
+    jobBook().onChanged(m_finishedJobs.last());
     jobBook().onFinished(job.jobId, status);
 }
 
@@ -675,7 +678,8 @@ QList<StoreJob> MockPlayBackend::jobTable() const
         const bool running = i == 0 && !m_paused;
         const bool started = j.percent > 0;
         out.append({j.jobId, j.key, j.kind, running || started ? QStringLiteral("running") : QStringLiteral("queued"),
-                    QString(), QString(), uint(j.percent), started ? phaseOf(j) : QString(), j.name});
+                    QString(), QString(), uint(j.percent), started ? phaseOf(j) : QString(), j.name,
+                    QStringLiteral("play")});
     }
     return out;
 }
@@ -701,7 +705,8 @@ void MockPlayBackend::loseService()
     for (const Job &j : std::as_const(m_jobs)) {
         // The service cannot resume: the job ends as failed, interrupted.
         m_finishedJobs.append({j.jobId, j.key, j.kind, QStringLiteral("finished"), QStringLiteral("failed"),
-                               QStringLiteral("interrupted"), uint(j.percent), QString(), j.name});
+                               QStringLiteral("interrupted"), uint(j.percent), QString(), j.name,
+                               QStringLiteral("play")});
     }
     m_timer.stop();
     m_jobs.clear();

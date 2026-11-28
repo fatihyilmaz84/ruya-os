@@ -1,4 +1,5 @@
-//! ruya-store: serves org.ruyaos.Store1 on the system bus (root, over the `flatpak` command).
+//! ruya-store: serves org.ruyaos.Store1 on the system bus (root, over Flatpak: the `flatpak`
+//! command for the listings, libflatpak for the transactions).
 //! With `--session` (development) it serves on the session bus over a fake Flatpak with a few
 //! apps.
 
@@ -6,7 +7,9 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ruya_store::dbus::{forward, spawn_sync, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH};
+use ruya_store::dbus::{
+    forward, spawn_sync, spawn_ticker, DynFlatpak, StoreIface, BUS_NAME, OBJECT_PATH,
+};
 use ruya_store::flatpak::FakeFlatpak;
 use ruya_store::service::Store;
 
@@ -37,7 +40,10 @@ fn flatpak(session: bool) -> DynFlatpak {
             .with_app("ruyaos", "org.ruyaos.Racer", 40_000_000)
             .with_app("ruyaos", "org.ruyaos.Puzzle", 8_000_000)
             .with_appstream("ruyaos", DEMO_APPSTREAM)
-            .with_progress(&[20, 60, 100]),
+            .with_transfer(
+                40_000_000,
+                &[(20, 8_000_000), (60, 24_000_000), (100, 40_000_000)],
+            ),
     )
 }
 
@@ -52,13 +58,22 @@ fn jobs_file() -> Option<PathBuf> {
     Some(dir.join("jobs"))
 }
 
+/// This boot's id ("" where there is none): a job paused in another boot lost its fetched objects.
+fn boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|id| id.trim().to_owned())
+        .unwrap_or_default()
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let session = std::env::args().any(|a| a == "--session");
-    let store: Arc<Store<DynFlatpak>> = Arc::new(match jobs_file() {
+    let store = match jobs_file() {
         Some(path) => Store::with_jobs_file(flatpak(session), path),
         None => Store::new(flatpak(session)),
-    });
+    };
+    let store: Arc<Store<DynFlatpak>> = Arc::new(store.with_boot(&boot_id()));
     let (events, receiver) = async_channel::unbounded();
+    spawn_ticker(store.clone(), events.clone());
     // The first read of the catalogue can take a while (remotes are asked over the network):
     // the name is taken first and clients are told when the lists are ready. A failing flatpak
     // leaves an empty store, not a dead service.

@@ -3,6 +3,7 @@
 #include "StoreBackend.h"
 
 #include <QHash>
+#include <QMap>
 #include <QSet>
 #include <QTimer>
 
@@ -101,6 +102,16 @@ public:
     void restorePermission(const QString &id, const QString &key) override;
     void resetPermissions(const QString &id) override;
 
+    // The job actions (RUY-28), as the service: a running or queued install or update pauses (a remove is
+    // "unsupported") and keeps what it fetched, the next job runs; Resume queues it right after the running one;
+    // Cancel ends a queued, paused or running job "cancelled"; Move reorders the queued jobs. Each answers on the
+    // next turn of the event loop. The download stats count each finished job's bytes on today's date.
+    void pauseJob(const QString &job) override;
+    void resumeJob(const QString &job) override;
+    void cancelJob(const QString &job) override;
+    void moveJob(const QString &job, uint position) override;
+    void getDownloadStats(uint days) override;
+
     // Tests only: whether the caller of the permission changes is an admin (true until reset());
     // otherwise they answer "forbidden", as the service does for a Standard profile.
     void setPermissionsCallerAdmin(bool admin) { m_permissionsAdmin = admin; }
@@ -120,6 +131,16 @@ private:
         enum Kind { Install, Update, Uninstall } kind = Install;
         int percent = 0;
         QString jobId;
+        QString title;
+        qulonglong bytes = 0; // fetched so far (the download is 0-49 %)
+        qulonglong total = 0; // the app's download size; 0 for a remove
+        qint64 started = 0;
+    };
+    struct DayStat
+    {
+        qulonglong bytes = 0;
+        uint jobs = 0;
+        uint failed = 0;
     };
 
     void initState();
@@ -127,7 +148,16 @@ private:
     int indexOf(const QString &id) const;
     void startJob(const QString &id, Job::Kind kind);
     void step();
-    void finish(const Job &job, const QString &status);
+    // `installedChanged`: the job changed the installed set (sent between its last record and JobFinished).
+    void finish(const Job &job, const QString &status, const QString &reason = QString(), bool installedChanged = false);
+    // The job's record v2 in a state; position: its place among the queued jobs.
+    StoreJob recordOf(const Job &job, const QString &state, uint position) const;
+    // JobChanged of every queued job (their positions after a change of the queue).
+    void announceQueue();
+    void replyJobAction(const QString &action, const QString &job, const QString &status);
+    bool finishedJob(const QString &jobId) const;
+    static int jobIndex(const QList<Job> &jobs, const QString &jobId);
+    static QString phaseOf(const Job &job);
     void refreshAfter(int ms);
     void searchAfter(const QString &query, bool gamepadOnly, uint limit, int ms);
     void reject(const QString &id, const QString &status);
@@ -141,6 +171,8 @@ private:
 
     QList<AppInfo> m_apps;
     QList<Job> m_jobs; // one transaction queue: only the first runs
+    QList<Job> m_pausedJobs; // paused: in the table, not in the queue
+    QMap<QString, DayStat> m_stats; // "YYYY-MM-DD" -> that day's download stats
     QList<StoreJob> m_finishedJobs; // the service's record of jobs that ended
     int m_jobCounter = 0;
     int m_pendingJobLists = 0;

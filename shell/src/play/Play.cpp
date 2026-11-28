@@ -48,9 +48,11 @@ Play::Play(std::unique_ptr<PlayBackend> backend, QObject *parent)
         }
         emit answered(op, key, status);
     });
-    connect(m_backend.get(), &PlayBackend::jobProgress, this, [this](const QString &key, int percent, const QString &phase) {
+    connect(m_backend.get(), &PlayBackend::jobChanged, this, [this](const QString &key, const StoreJob &record) {
+        if (record.state != QLatin1String("running"))
+            return; // queued: shown once it runs
         m_lost.remove(key); // a job after the lost one: the lost one is history
-        m_jobs.insert(key, QVariantMap{{QStringLiteral("percent"), percent}, {QStringLiteral("phase"), phase}});
+        m_jobs.insert(key, QVariantMap{{QStringLiteral("percent"), int(record.percent)}, {QStringLiteral("phase"), record.phase}});
         emit jobsChanged();
     });
     connect(m_backend.get(), &PlayBackend::jobFinished, this, [this](const QString &key, const QString &status) {
@@ -83,7 +85,7 @@ Play::Play(std::unique_ptr<PlayBackend> backend, QObject *parent)
         QVariantMap running;
         m_listed.clear();
         for (const StoreJob &j : jobs) {
-            m_listed.insert(j.appId, {j.kind, j.name});
+            m_listed.insert(j.appId, {j.kind, j.title});
             if (j.state == QLatin1String("running"))
                 running.insert(j.appId, QVariantMap{{QStringLiteral("percent"), int(j.percent)}, {QStringLiteral("phase"), j.phase}});
         }

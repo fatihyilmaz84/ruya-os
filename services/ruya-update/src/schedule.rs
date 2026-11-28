@@ -19,12 +19,6 @@ pub const GRACE_SECS: i64 = 120;
 /// How often the service looks at the schedule.
 pub const TICK_SECS: u64 = 60;
 
-#[cfg(target_os = "linux")]
-extern "C" {
-    /// POSIX `tzset`, which the `libc` crate does not declare.
-    fn tzset();
-}
-
 pub trait Clock: Send + Sync {
     /// Unix seconds.
     fn now(&self) -> i64;
@@ -55,28 +49,9 @@ impl Clock for SystemClock {
         local_minute_of_day(self.now(), self.utc_offset_secs())
     }
 
-    #[cfg(target_os = "linux")]
+    /// libc's zone, read again when it changes while the service runs (`ruya_calendar`, T-213).
     fn utc_offset_secs(&self) -> i64 {
-        let now: libc::time_t = self.now();
-        // SAFETY: `tm` is plain data that localtime_r fills in; both pointers are valid for the
-        // call, and localtime_r (unlike localtime) keeps no static buffer. `tzset` (libc, POSIX)
-        // takes no pointer: localtime_r alone reads the zone once and never again, so without it a zone
-        // chosen while the service runs (T-213: timedated relinks /etc/localtime) would not count
-        // until the next start. tzset reads /etc/localtime again only when it has changed.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let filled = unsafe {
-            tzset();
-            libc::localtime_r(&now, &mut tm)
-        };
-        if filled.is_null() {
-            return 0;
-        }
-        tm.tm_gmtoff
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn utc_offset_secs(&self) -> i64 {
-        0
+        ruya_calendar::system_utc_offset_secs(self.now())
     }
 
     fn monotonic_ms(&self) -> u64 {

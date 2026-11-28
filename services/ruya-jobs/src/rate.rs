@@ -1,5 +1,6 @@
 //! The download rate of a job (ADR-026 job record v2, `rate_bps`): byte deltas sampled at most
-//! once a second, exponential smoothing with a 5 s time constant, 0 after 10 s without a byte.
+//! once a second, exponential smoothing with a 5 s time constant, 0 after 10 s without a byte;
+//! and the ETA it gives (`eta_s`).
 //! Pure: the time is passed in as monotonic milliseconds.
 
 /// Samples closer together than this are not taken (the record's "sampled once a second").
@@ -53,9 +54,27 @@ impl Rate {
     }
 }
 
+/// The record's `eta_s`: seconds until `left` bytes are in at `rate_bps`, rounded up; 0 (unknown)
+/// when the rate is unknown or nothing is known to be left.
+pub fn eta_s(left: u64, rate_bps: u64) -> u32 {
+    if rate_bps == 0 {
+        return 0;
+    }
+    u32::try_from(left.div_ceil(rate_bps)).unwrap_or(u32::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_eta_is_what_is_left_at_the_rate_and_unknown_without_either() {
+        assert_eq!(eta_s(10_000_000, 1_000_000), 10);
+        assert_eq!(eta_s(10_000_001, 1_000_000), 11, "rounded up");
+        assert_eq!(eta_s(10_000_000, 0), 0, "no rate: unknown");
+        assert_eq!(eta_s(0, 1_000_000), 0, "nothing left (or no total)");
+        assert_eq!(eta_s(u64::MAX, 1), u32::MAX);
+    }
 
     #[test]
     fn unknown_until_the_first_delta() {

@@ -7,7 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ruya-jobs = { path = "../ruya-jobs" }  # the job rate and the per-day download ledger (RUY-29)
+ruya-jobs = { path = "../ruya-jobs" }  # the job rate, its ETA and the per-day download ledger (RUY-29)
+ruya-calendar = { path = "../ruya-calendar" }  # the system zone's offset for the restart window and the ledger's days (RUY-28)
 serde_json = "1"  # `bootc status --json` (already in the tree)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 futures-lite = "2"
@@ -15,7 +16,7 @@ blocking = "1"  # runs Rollback (which waits for `bootc`) off the executor; alre
 async-channel = "2"  # change events from the job thread to the signal emitter; already in the tree through zbus
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"  # localtime_r: the local hour for the restart window (already in the tree)
+libc = "0.2"  # kill and pipe for bootc (already in the tree)
 
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)

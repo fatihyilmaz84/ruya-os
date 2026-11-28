@@ -1,9 +1,12 @@
 [package]
 name = "ruya-calendar"
-description = "RuyaOS calendar arithmetic the services share: day numbers and civil dates, YYYY-MM-DD"
+description = "RuyaOS calendar arithmetic the services share: day numbers and civil dates, YYYY-MM-DD, and the system zone's offset"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-# No dependencies: pure arithmetic, so every service can link it.
+# Pure arithmetic, so every service can link it; the one exception is the system zone's offset
+# (`system_utc_offset_secs`), which reads libc on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"  # tzset + localtime_r, the one place the services ask the system for its zone (RUY-28; already in the tree)

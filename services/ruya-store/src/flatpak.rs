@@ -1,6 +1,9 @@
-//! The `flatpak` command line as the store sees it: a trait the core is written against (tests use
-//! the fake), the parsers for the command's output, and the mapping of its failures to the
-//! contract's job statuses. Running the real command is Linux-only (`flatpak_cli.rs`).
+//! Flatpak as the store sees it: a trait the core is written against (tests use the fake), the
+//! parsers for the listing commands' output, the cancel token of a transaction, and the mapping of
+//! failures to the contract's job statuses. The real thing is Linux-only: the listings run the
+//! `flatpak` command (`flatpak_cli.rs`), the transactions run through libflatpak
+//! (`transaction.rs`, RUY-28: the command prints no bytes, and with `--noninteractive` no
+//! progress at all).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
@@ -28,6 +31,9 @@ pub struct InstalledApp {
     pub installed_size: u64,
     /// flatpak's version column; "" when the app names none.
     pub version: String,
+    /// The deployed commit (the `active` column, as flatpak prints it); "" unknown. An update or
+    /// a rollback that went through changes it.
+    pub commit: String,
 }
 
 /// A software source (`flatpak remotes`).
@@ -51,10 +57,23 @@ pub struct Appstream {
 /// One transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
-    Install { id: String, remote: String },
-    Uninstall { id: String, delete_data: bool },
-    Update { id: String },
-    Rollback { id: String, commit: String },
+    /// `branch`: the catalogue's (stable first); libflatpak takes a full ref.
+    Install {
+        id: String,
+        remote: String,
+        branch: String,
+    },
+    Uninstall {
+        id: String,
+        delete_data: bool,
+    },
+    Update {
+        id: String,
+    },
+    Rollback {
+        id: String,
+        commit: String,
+    },
 }
 
 impl Operation {
@@ -96,10 +115,161 @@ impl Phase {
     }
 }
 
+/// What a running transaction reports, as often as it likes (the service samples it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
+    /// Completion of the whole transaction as the source counts it (`Tally`: weighted by the
+    /// operations' download sizes; libflatpak counts objects this boot already has, so a resumed
+    /// run starts above 0).
     pub percent: u32,
     pub phase: Phase,
+    /// The bytes libflatpak reports this run transferred so far (a resumed run counts the
+    /// objects it reuses from this boot's staging directory too).
+    pub bytes: u64,
+    /// The sum of the operations' download sizes; 0 = unknown.
+    pub total: u64,
+}
+
+/// The numbers of one transaction as libflatpak's signals report them (`transaction.rs` feeds it
+/// from its handlers; pure, so the host tests run it): the operations' download sizes, the bytes
+/// of the finished operations and of the running one, and its progress.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// The operations' download sizes added up (`ready`), 0 = unknown.
+    total: u64,
+    operations: u32,
+    finished_operations: u32,
+    /// The download sizes of the finished operations, added up.
+    finished_size: u64,
+    /// The bytes of the finished operations, and of the running one.
+    done_bytes: u64,
+    current_bytes: u64,
+    current_size: u64,
+    current_phase: Option<Phase>,
+}
+
+impl Tally {
+    /// The transaction is resolved (`ready`): the download size of each of its operations.
+    pub fn ready(&mut self, sizes: &[u64]) {
+        self.operations = u32::try_from(sizes.len()).unwrap_or(u32::MAX);
+        self.total = sizes.iter().sum();
+    }
+
+    /// The next operation starts (`new-operation`).
+    pub fn start_operation(&mut self, download_size: u64, phase: Phase) {
+        self.current_bytes = 0;
+        self.current_size = download_size;
+        self.current_phase = Some(phase);
+    }
+
+    /// The running operation's `bytes_transferred`.
+    pub fn transferred(&mut self, bytes: u64) {
+        self.current_bytes = bytes;
+    }
+
+    /// The running operation is done (`operation-done`).
+    pub fn operation_done(&mut self) {
+        self.done_bytes += std::mem::take(&mut self.current_bytes);
+        self.finished_size += std::mem::take(&mut self.current_size);
+        self.finished_operations += 1;
+    }
+
+    /// The report with the running operation at `op_percent` (libflatpak's 0-100 for it). The
+    /// whole transaction's percent weights each operation by its download size, so a 300 MB
+    /// runtime counts thirty times a 10 MB app; by the count of operations when no size is known.
+    pub fn report(&self, op_percent: i32) -> Progress {
+        let op_percent = u64::from(op_percent.clamp(0, 100).unsigned_abs());
+        let percent = if self.total > 0 {
+            let done = u128::from(self.finished_size) * 100
+                + u128::from(self.current_size) * u128::from(op_percent);
+            u32::try_from(done / u128::from(self.total)).unwrap_or(100)
+        } else {
+            let operations = u64::from(self.operations.max(1));
+            let done = u64::from(self.finished_operations).min(operations) * 100 + op_percent;
+            u32::try_from(done / operations).unwrap_or(100)
+        };
+        let phase = match self.current_phase {
+            // An install fetches first; once its bytes are in (or it needs none), it deploys.
+            Some(Phase::Download)
+                if self.current_size == 0 || self.current_bytes >= self.current_size =>
+            {
+                Phase::Install
+            }
+            Some(phase) => phase,
+            None => Phase::Download,
+        };
+        Progress {
+            percent: percent.min(100),
+            phase,
+            bytes: self.done_bytes + self.current_bytes,
+            total: self.total,
+        }
+    }
+}
+
+/// The cancel of one running transaction: PauseJob and CancelJob call `cancel` from another
+/// thread; the transaction registers how to stop (libflatpak's `GCancellable`) or polls.
+#[derive(Default)]
+pub struct Cancel {
+    inner: Mutex<CancelState>,
+}
+
+#[derive(Default)]
+struct CancelState {
+    requested: bool,
+    hook: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Cancel {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Cancel::default())
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, CancelState> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Asks the transaction to stop; again is a no-op. The hook runs once, outside the lock
+    /// (`g_cancellable_cancel` runs its handlers in this call).
+    pub fn cancel(&self) {
+        let hook = {
+            let mut state = self.state();
+            if state.requested {
+                return;
+            }
+            state.requested = true;
+            state.hook.take()
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.state().requested
+    }
+
+    /// What `cancel` runs, once; at once (outside the lock) when the cancel came first. A later
+    /// hook replaces one that has not run.
+    pub fn on_cancel(&self, hook: Box<dyn FnOnce() + Send>) {
+        let now = {
+            let mut state = self.state();
+            if state.requested {
+                Some(hook)
+            } else {
+                state.hook = Some(hook);
+                None
+            }
+        };
+        if let Some(hook) = now {
+            hook();
+        }
+    }
+
+    /// Forgets the hook that has not run (the transaction it would stop is over).
+    pub fn clear(&self) {
+        self.state().hook = None;
+    }
 }
 
 /// Why a transaction failed, as far as the user can act on it.
@@ -109,12 +279,15 @@ pub enum FlatpakError {
     Signature,
     MissingRuntime,
     DiskFull,
+    /// The transaction stopped because `Cancel::cancel` was called (a pause or a cancel).
+    Cancelled,
     Other(String),
 }
 
 impl FlatpakError {
     pub fn job_status(&self) -> JobStatus {
         match self {
+            FlatpakError::Cancelled => JobStatus::Cancelled,
             FlatpakError::Network => JobStatus::Network,
             FlatpakError::Signature => JobStatus::Signature,
             FlatpakError::MissingRuntime => JobStatus::MissingRuntime,
@@ -137,8 +310,14 @@ pub trait Flatpak: Send + Sync {
     fn metadata(&self, remote: &str, id: &str) -> Option<String>;
     /// The `metadata` file of the installed version of an app.
     fn installed_metadata(&self, id: &str) -> Option<String>;
-    /// Runs a transaction, reporting progress as the command prints it.
-    fn run(&self, op: &Operation, progress: &mut dyn FnMut(Progress)) -> Result<(), FlatpakError>;
+    /// Runs a transaction to its end, reporting its progress. `cancel` stops it early
+    /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed.
+    fn run(
+        &self,
+        op: &Operation,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), FlatpakError>;
     /// Adds a system-wide remote. Never without signature verification.
     fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError>;
     /// Fetches the remote's AppStream data again (names, summaries, icons). A failure (no
@@ -263,7 +442,7 @@ pub fn parse_remote_ls(output: &str) -> Vec<RemoteApp> {
     apps
 }
 
-/// `flatpak list --app --columns=application,branch,origin,size,version`.
+/// `flatpak list --app --columns=application,branch,origin,size,version,active`.
 pub fn parse_installed(output: &str) -> Vec<InstalledApp> {
     rows(output)
         .filter_map(|row| match row[..] {
@@ -273,6 +452,7 @@ pub fn parse_installed(output: &str) -> Vec<InstalledApp> {
                 remote: remote.to_owned(),
                 installed_size: parse_size(size),
                 version: row.get(4).copied().unwrap_or("").to_owned(),
+                commit: row.get(5).copied().unwrap_or("").to_owned(),
             }),
             _ => None,
         })
@@ -306,138 +486,6 @@ pub fn parse_remotes(output: &str) -> Vec<RemoteInfo> {
         .collect()
 }
 
-/// `text` without terminal escape sequences (colours, cursor movement, window titles), which
-/// flatpak writes when it believes it talks to a terminal.
-pub fn strip_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c != '\u{1b}' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            // CSI: parameters and intermediates, then one final byte in 0x40..=0x7e.
-            Some('[') => {
-                for c in chars.by_ref() {
-                    if ('\u{40}'..='\u{7e}').contains(&c) {
-                        break;
-                    }
-                }
-            }
-            // OSC: up to BEL or ESC plus one more character.
-            Some(']') => {
-                while let Some(c) = chars.next() {
-                    if c == '\u{7}' {
-                        break;
-                    }
-                    if c == '\u{1b}' {
-                        chars.next();
-                        break;
-                    }
-                }
-            }
-            // Any other two-character sequence.
-            _ => {}
-        }
-    }
-    out
-}
-
-/// The `n/m` of "Installing 2/3" (the n-th of m refs), when the text before the percentage
-/// has one.
-fn step_of(before_percent: &str) -> Option<(u32, u32)> {
-    before_percent.split_whitespace().find_map(|word| {
-        let word = word.trim_matches(|c: char| !c.is_ascii_digit() && c != '/');
-        let (n, m) = word.split_once('/')?;
-        let (n, m): (u32, u32) = (n.parse().ok()?, m.parse().ok()?);
-        (m >= 1 && (1..=m).contains(&n)).then_some((n, m))
-    })
-}
-
-/// The percentage in a line of `flatpak install` output ("Installing... 45%"), and the phase
-/// when the line names one. Lines without a percentage give `None`. flatpak counts every ref
-/// (the app and its runtimes) from 0 to 100 on its own; with an "n/m" in the line the result
-/// is the share of the whole transaction.
-pub fn parse_progress(line: &str) -> Option<(u32, Option<Phase>)> {
-    let line = strip_escapes(line);
-    let end = line.find('%')?;
-    let digits: String = line[..end]
-        .chars()
-        .rev()
-        .take_while(char::is_ascii_digit)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let mut percent: u32 = digits.parse::<u32>().ok()?.min(100);
-    if let Some((n, m)) = step_of(&line[..end - digits.len()]) {
-        percent = ((n - 1) * 100 + percent) / m;
-    }
-    let lower = line.to_lowercase();
-    let phase = if lower.contains("download") || lower.contains("fetch") {
-        Some(Phase::Download)
-    } else if lower.contains("uninstall") {
-        Some(Phase::Remove)
-    } else if lower.contains("updating") {
-        Some(Phase::Update)
-    } else if lower.contains("install") {
-        Some(Phase::Install)
-    } else {
-        None
-    };
-    Some((percent, phase))
-}
-
-/// Reads what a flatpak transaction prints on a terminal: lines end in a newline or, for a
-/// redrawn progress bar, a carriage return. Reports every percentage and keeps the last lines
-/// (without escape sequences) for `classify_error`, since a terminal merges stdout and stderr.
-#[derive(Default)]
-pub struct ProgressScanner {
-    line: Vec<u8>,
-    tail: std::collections::VecDeque<String>,
-}
-
-const TAIL_LINES: usize = 20;
-const MAX_LINE: usize = 4096;
-
-impl ProgressScanner {
-    pub fn feed(&mut self, bytes: &[u8], on_progress: &mut dyn FnMut(u32, Option<Phase>)) {
-        for &byte in bytes {
-            if byte == b'\r' || byte == b'\n' {
-                self.end_line(on_progress);
-            } else if self.line.len() < MAX_LINE {
-                self.line.push(byte);
-            }
-        }
-    }
-
-    /// The output has ended: a last line without a terminator counts too.
-    pub fn finish(&mut self, on_progress: &mut dyn FnMut(u32, Option<Phase>)) {
-        self.end_line(on_progress);
-    }
-
-    fn end_line(&mut self, on_progress: &mut dyn FnMut(u32, Option<Phase>)) {
-        let raw = String::from_utf8_lossy(&self.line).into_owned();
-        self.line.clear();
-        if let Some((percent, phase)) = parse_progress(&raw) {
-            on_progress(percent, phase);
-        }
-        let text = strip_escapes(&raw);
-        if !text.trim().is_empty() {
-            if self.tail.len() == TAIL_LINES {
-                self.tail.pop_front();
-            }
-            self.tail.push_back(text);
-        }
-    }
-
-    /// The last lines of output, for classifying a failure.
-    pub fn tail(&self) -> String {
-        self.tail.iter().cloned().collect::<Vec<_>>().join("\n")
-    }
-}
-
 /// Scripted Flatpak for tests and `--session`: remotes with apps, installed apps, pending
 /// updates, and an error to fail the next transaction with.
 pub struct FakeFlatpak {
@@ -463,7 +511,16 @@ struct FakeState {
     installed_reads: usize,
     /// Runs once, right after the next `installed()` read, with the state unlocked.
     after_installed: Option<Box<dyn FnOnce() + Send>>,
-    progress: Vec<u32>,
+    /// What the next transactions report, step by step, and the download size they know.
+    steps: Vec<Step>,
+    total: u64,
+    /// Each runs once, right after the step with its index was reported, with the state
+    /// unlocked: lets a test pause or cancel the job, or sample it, while it runs.
+    at_step: Vec<(usize, Box<dyn FnOnce() + Send>)>,
+    /// A cancel that arrives after the last step finds the app deployed (the install phase).
+    deploys_before_cancel: bool,
+    /// What the next transaction registers as its cancel hook (libflatpak's `GCancellable`).
+    cancel_hook: Option<Box<dyn FnOnce() + Send>>,
     ran: Vec<Operation>,
     added: Vec<(String, String)>,
     /// `flatpak --version`; `None`: the command cannot be run.
@@ -518,6 +575,13 @@ impl Meeting {
     }
 }
 
+/// One progress report of the fake's transactions.
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    percent: u32,
+    bytes: u64,
+}
+
 impl Default for FakeFlatpak {
     fn default() -> Self {
         FakeFlatpak {
@@ -556,13 +620,9 @@ impl FakeFlatpak {
     }
 
     pub fn with_installed(self, remote: &str, id: &str, size: u64) -> Self {
-        self.state().installed.push(InstalledApp {
-            id: id.to_owned(),
-            branch: "stable".to_owned(),
-            remote: remote.to_owned(),
-            installed_size: size,
-            version: String::new(),
-        });
+        self.state()
+            .installed
+            .push(fake_installed(remote, id, size));
         self
     }
 
@@ -648,10 +708,51 @@ impl FakeFlatpak {
             .insert(id.to_owned(), metadata.to_owned());
     }
 
-    /// The percentages the next transactions report (a download that goes 10, 60, 100).
+    /// The percentages the next transactions report (a download that goes 10, 60, 100), with no
+    /// byte counts.
     pub fn with_progress(self, steps: &[u32]) -> Self {
-        self.state().progress = steps.to_vec();
+        self.state().steps = steps
+            .iter()
+            .map(|&percent| Step { percent, bytes: 0 })
+            .collect();
         self
+    }
+
+    /// The next transactions download `total` bytes in these steps of (percent, bytes so far).
+    pub fn with_transfer(self, total: u64, steps: &[(u32, u64)]) -> Self {
+        {
+            let mut state = self.state();
+            state.total = total;
+            state.steps = steps
+                .iter()
+                .map(|&(percent, bytes)| Step { percent, bytes })
+                .collect();
+        }
+        self
+    }
+
+    /// Runs `hook` once, right after the next transaction reported step `index` (0-based); hooks
+    /// of the same step run in the order they were given. The transaction then stops if it was
+    /// cancelled meanwhile.
+    pub fn at_step(&self, index: usize, hook: impl FnOnce() + Send + 'static) {
+        self.state().at_step.push((index, Box::new(hook)));
+    }
+
+    /// A cancel that comes after the last step reported finds the transaction deployed already
+    /// (Flatpak was past the download): the app is installed and the run still ends cancelled.
+    pub fn deploys_before_cancel(&self) {
+        self.state().deploys_before_cancel = true;
+    }
+
+    /// The next transaction registers `hook` with its cancel token, as `transaction.rs` registers
+    /// the cancel of libflatpak's `GCancellable`: it runs when the job is paused or cancelled.
+    pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state().cancel_hook = Some(Box::new(hook));
+    }
+
+    /// The remote no longer offers the app (it was removed from the source).
+    pub fn remove_available(&self, id: &str) {
+        self.state().available.retain(|a| a.id != id);
     }
 
     /// The next transaction fails with this error (once).
@@ -672,13 +773,19 @@ impl FakeFlatpak {
 
     /// An app installed behind the Store's back (`flatpak install` by hand).
     pub fn add_installed(&self, remote: &str, id: &str, size: u64) {
-        self.state().installed.push(InstalledApp {
-            id: id.to_owned(),
-            branch: "stable".to_owned(),
-            remote: remote.to_owned(),
-            installed_size: size,
-            version: String::new(),
-        });
+        self.state()
+            .installed
+            .push(fake_installed(remote, id, size));
+    }
+
+    /// The deployed commit of an installed app ("" when it is not installed).
+    pub fn commit_of(&self, id: &str) -> String {
+        self.state()
+            .installed
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.commit.clone())
+            .unwrap_or_default()
     }
 
     /// An app removed behind the Store's back (`flatpak uninstall` by hand).
@@ -737,6 +844,39 @@ impl FakeFlatpak {
         self.state().after_show_override = Some(Box::new(hook));
     }
 
+    /// What a transaction that went through leaves in the installation.
+    fn apply(&self, op: &Operation) {
+        let mut state = self.state();
+        match op {
+            Operation::Install { id, remote, .. } => {
+                let size = state
+                    .available
+                    .iter()
+                    .find(|a| a.id == *id)
+                    .map_or(0, |a| a.installed_size);
+                if !state.installed.iter().any(|a| a.id == *id) {
+                    state.installed.push(fake_installed(remote, id, size));
+                }
+            }
+            Operation::Uninstall { id, .. } => {
+                state.installed.retain(|a| a.id != *id);
+                state.updates.retain(|u| u != id);
+            }
+            Operation::Update { id } => {
+                state.updates.retain(|u| u != id);
+                for app in state.installed.iter_mut().filter(|a| a.id == *id) {
+                    app.commit = format!("{}u", app.commit);
+                }
+            }
+            Operation::Rollback { id, commit } => {
+                state.updates.retain(|u| u != id);
+                for app in state.installed.iter_mut().filter(|a| a.id == *id) {
+                    app.commit.clone_from(commit);
+                }
+            }
+        }
+    }
+
     /// Runs `hook` once after the next `reset_override`: a restore has reset the override and has
     /// not written the rest back yet.
     pub fn after_next_reset_override(&self, hook: impl FnOnce() + Send + 'static) {
@@ -766,6 +906,18 @@ impl FakeFlatpak {
     /// The apps `installed_metadata` was asked for, in order (one `flatpak info` each).
     pub fn installed_metadata_reads(&self) -> Vec<String> {
         self.state().installed_metadata_reads.clone()
+    }
+}
+
+/// An app as the fake installs it: branch `stable`, its first commit `c1`.
+fn fake_installed(remote: &str, id: &str, size: u64) -> InstalledApp {
+    InstalledApp {
+        id: id.to_owned(),
+        branch: "stable".to_owned(),
+        remote: remote.to_owned(),
+        installed_size: size,
+        version: String::new(),
+        commit: "c1".to_owned(),
     }
 }
 
@@ -889,45 +1041,60 @@ impl Flatpak for FakeFlatpak {
         Ok(())
     }
 
-    fn run(&self, op: &Operation, progress: &mut dyn FnMut(Progress)) -> Result<(), FlatpakError> {
-        let (steps, failure) = {
+    fn run(
+        &self,
+        op: &Operation,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), FlatpakError> {
+        let (steps, total, failure, hook) = {
             let mut state = self.state();
             state.ran.push(op.clone());
-            (state.progress.clone(), state.fail_next.take())
-        };
-        for percent in steps {
-            progress(Progress {
-                percent,
-                phase: op.phase(),
+            // As libflatpak: an install needs the ref in the remote, an update an installed app.
+            let missing = match op {
+                Operation::Install { id, .. } => !state.available.iter().any(|a| a.id == *id),
+                Operation::Update { id } => !state.installed.iter().any(|a| a.id == *id),
+                _ => false,
+            };
+            let failure = state.fail_next.take().or_else(|| {
+                missing.then(|| FlatpakError::Other(format!("error: {} not found", op.app())))
             });
+            let hook = state.cancel_hook.take();
+            (state.steps.clone(), state.total, failure, hook)
+        };
+        if let Some(hook) = hook {
+            cancel.on_cancel(hook);
+        }
+        let last = steps.len().saturating_sub(1);
+        for (index, step) in steps.iter().enumerate() {
+            progress(Progress {
+                percent: step.percent,
+                phase: op.phase(),
+                bytes: step.bytes,
+                total,
+            });
+            let hooks: Vec<_> = {
+                let mut state = self.state();
+                let (now, later) = std::mem::take(&mut state.at_step)
+                    .into_iter()
+                    .partition(|(at, _)| *at == index);
+                state.at_step = later;
+                now
+            };
+            for (_, hook) in hooks {
+                hook();
+            }
+            if cancel.is_cancelled() {
+                if index == last && self.state().deploys_before_cancel {
+                    self.apply(op);
+                }
+                return Err(FlatpakError::Cancelled);
+            }
         }
         if let Some(error) = failure {
             return Err(error);
         }
-        let mut state = self.state();
-        match op {
-            Operation::Install { id, remote } => {
-                let size = state
-                    .available
-                    .iter()
-                    .find(|a| a.id == *id)
-                    .map_or(0, |a| a.installed_size);
-                state.installed.push(InstalledApp {
-                    id: id.clone(),
-                    branch: "stable".to_owned(),
-                    remote: remote.clone(),
-                    installed_size: size,
-                    version: String::new(),
-                });
-            }
-            Operation::Uninstall { id, .. } => {
-                state.installed.retain(|a| a.id != *id);
-                state.updates.retain(|u| u != id);
-            }
-            Operation::Update { id } | Operation::Rollback { id, .. } => {
-                state.updates.retain(|u| u != id);
-            }
-        }
+        self.apply(op);
         Ok(())
     }
 
@@ -1033,6 +1200,104 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cancel_reaches_a_hook_registered_before_or_after_it() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let hits = Arc::new(AtomicU32::new(0));
+        let cancel = Cancel::new();
+        let h = hits.clone();
+        cancel.on_cancel(Box::new(move || {
+            h.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(!cancel.is_cancelled());
+        cancel.cancel();
+        cancel.cancel();
+        assert!(cancel.is_cancelled());
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "once, however often it is asked"
+        );
+        // A transaction that registers after the cancel stops at once.
+        let late = Arc::new(AtomicU32::new(0));
+        let l = late.clone();
+        cancel.on_cancel(Box::new(move || {
+            l.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(late.load(Ordering::SeqCst), 1);
+        assert_eq!(FlatpakError::Cancelled.job_status(), JobStatus::Cancelled);
+    }
+
+    /// A 300 MB runtime then a 10 MB app: the runtime's end is 96 %, not half (RUY-28 round 2).
+    #[test]
+    fn the_percent_is_weighted_by_download_size() {
+        let mut t = Tally::default();
+        t.ready(&[300_000_000, 10_000_000]);
+        t.start_operation(300_000_000, Phase::Download);
+        t.transferred(150_000_000);
+        let half = t.report(50);
+        assert_eq!(
+            (half.percent, half.bytes, half.total),
+            (48, 150_000_000, 310_000_000)
+        );
+        assert_eq!(half.phase, Phase::Download);
+        t.transferred(300_000_000);
+        assert_eq!(
+            t.report(90).phase,
+            Phase::Install,
+            "its bytes are in: it deploys"
+        );
+        t.operation_done();
+        t.start_operation(10_000_000, Phase::Download);
+        let next = t.report(0);
+        assert_eq!((next.percent, next.bytes), (96, 300_000_000));
+        t.transferred(10_000_000);
+        t.operation_done();
+        assert_eq!(t.report(100).percent, 100);
+    }
+
+    #[test]
+    fn without_sizes_the_percent_counts_operations() {
+        let mut t = Tally::default();
+        t.ready(&[0, 0]);
+        t.start_operation(0, Phase::Remove);
+        assert_eq!(t.report(50).percent, 25);
+        t.operation_done();
+        t.start_operation(0, Phase::Remove);
+        assert_eq!(
+            (t.report(0).percent, t.report(0).phase),
+            (50, Phase::Remove)
+        );
+        assert_eq!(
+            Tally::default().report(150).percent,
+            100,
+            "clamped, before ready too"
+        );
+    }
+
+    /// libflatpak runs the cancellable's handlers inside `g_cancellable_cancel`, and the
+    /// transaction thread can wait for them in `g_cancellable_disconnect`: the hook never runs
+    /// with the token's lock held, whether the cancel comes before or after it is registered.
+    #[test]
+    fn the_hook_runs_outside_the_tokens_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for cancel_first in [false, true] {
+            let cancel = Cancel::new();
+            let free = Arc::new(AtomicBool::new(false));
+            if cancel_first {
+                cancel.cancel();
+            }
+            let (c, f) = (cancel.clone(), free.clone());
+            cancel.on_cancel(Box::new(move || {
+                f.store(c.inner.try_lock().is_ok(), Ordering::SeqCst);
+            }));
+            if !cancel_first {
+                cancel.cancel();
+            }
+            assert!(free.load(Ordering::SeqCst), "cancel first: {cancel_first}");
+        }
+    }
+
+    #[test]
     fn every_error_kind_maps_to_its_job_status() {
         let cases = [
             ("error: No space left on device", JobStatus::DiskFull),
@@ -1110,11 +1375,20 @@ mod tests {
     #[test]
     fn installed_reads_the_version_column() {
         let apps = parse_installed(
-            "org.a.One\tstable\truya\t3 MB\t1.4.2\norg.a.Two\tstable\truya\t3 MB\t\norg.a.Three\tstable\truya\t3 MB\n",
+            "org.a.One\tstable\truya\t3 MB\t1.4.2\t5a3c9e0b7d21\norg.a.Two\tstable\truya\t3 MB\t\t8e1f\norg.a.Three\tstable\truya\t3 MB\n",
         );
         assert_eq!(apps[0].version, "1.4.2");
         assert_eq!(apps[1].version, "");
         assert_eq!(apps[2].version, "");
+        assert_eq!(
+            (
+                apps[0].commit.as_str(),
+                apps[1].commit.as_str(),
+                apps[2].commit.as_str()
+            ),
+            ("5a3c9e0b7d21", "8e1f", ""),
+            "the active commit after the version, whether or not there is one"
+        );
     }
 
     #[test]
@@ -1140,100 +1414,5 @@ mod tests {
         assert_eq!(remotes[1].title, "flathub", "no title: the name");
         assert!(!remotes[1].enabled);
         assert!(!remotes[2].signed);
-    }
-
-    #[test]
-    fn progress_lines() {
-        assert_eq!(
-            parse_progress("Installing... 45%"),
-            Some((45, Some(Phase::Install)))
-        );
-        assert_eq!(
-            parse_progress("Downloading 100%"),
-            Some((100, Some(Phase::Download)))
-        );
-        assert_eq!(
-            parse_progress("Updating  7% 1.2 MB/s"),
-            Some((7, Some(Phase::Update)))
-        );
-        assert_eq!(
-            parse_progress("Uninstalling 50%"),
-            Some((50, Some(Phase::Remove)))
-        );
-        assert_eq!(parse_progress("  12%"), Some((12, None)));
-        assert_eq!(
-            parse_progress("Installing 2/4...  50%"),
-            Some((37, Some(Phase::Install)))
-        );
-        assert_eq!(
-            parse_progress("Installing 4/4...  100%"),
-            Some((100, Some(Phase::Install)))
-        );
-        assert_eq!(
-            parse_progress("Installing 5/4  50%"),
-            Some((50, Some(Phase::Install)))
-        );
-        assert_eq!(parse_progress("Installing org.a.One"), None);
-        assert_eq!(
-            parse_progress("% done"),
-            None,
-            "no digits before the percent sign"
-        );
-    }
-
-    #[test]
-    fn escape_codes_are_stripped() {
-        assert_eq!(
-            strip_escapes("\x1b[?25l\x1b[1mHello\x1b[0m \x1b[2K"),
-            "Hello "
-        );
-        assert_eq!(strip_escapes("a\x1b]0;title\x07b"), "ab");
-        assert_eq!(
-            parse_progress("\x1b[1mInstalling\x1b[0m 1/1... \x1b[32m####\x1b[0m 45%\x1b[K"),
-            Some((45, Some(Phase::Install)))
-        );
-    }
-
-    /// Output as a terminal gets it: redrawn lines end in `\r`, colours around, a failure at the end.
-    const CAPTURE: &str = "\x1b[?25lInstalling 1/2...  \u{2588}        0%\r\
-        Installing 1/2... \u{2588}\u{2588}\u{2588}\u{2588}    50%\r\
-        Installing 1/2... \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588} 100%\r\n\
-        Installing 2/2...  \u{2588}        0%\r\
-        Installing 2/2... \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}   60%\r\
-        Installing 2/2... \u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588} 100%\r\n\x1b[?25h";
-
-    #[test]
-    fn scanner_reads_redraws_and_never_decreases_once_filtered() {
-        let mut scanner = ProgressScanner::default();
-        let mut seen = Vec::new();
-        // Fed in awkward pieces: a sequence split in the middle must not matter.
-        for chunk in CAPTURE.as_bytes().chunks(7) {
-            scanner.feed(chunk, &mut |p, _| seen.push(p));
-        }
-        scanner.finish(&mut |p, _| seen.push(p));
-        assert_eq!(seen, [0, 25, 50, 50, 80, 100]);
-        let mut monotone = crate::queue::Monotone::default();
-        let shown: Vec<_> = seen
-            .iter()
-            .filter_map(|&p| monotone.next(p, Phase::Install))
-            .collect();
-        assert_eq!(shown, [0, 25, 50, 80, 100]);
-    }
-
-    #[test]
-    fn scanner_keeps_the_last_lines_for_the_error() {
-        let mut scanner = ProgressScanner::default();
-        scanner.feed(
-            b"Installing 1/1...  10%\rerror: Unable to connect to dl.flathub.org\r\n",
-            &mut |_, _| {},
-        );
-        scanner.finish(&mut |_, _| {});
-        assert_eq!(classify_error(&scanner.tail()), FlatpakError::Network);
-        let mut long = ProgressScanner::default();
-        for i in 0..100 {
-            long.feed(format!("line {i}\n").as_bytes(), &mut |_, _| {});
-        }
-        assert_eq!(long.tail().lines().count(), TAIL_LINES);
-        assert!(long.tail().ends_with("line 99"));
     }
 }
