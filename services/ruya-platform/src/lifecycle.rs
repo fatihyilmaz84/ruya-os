@@ -37,8 +37,15 @@ pub const MAX_STOPPING_MS: u64 = 60_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Background,
-    Resume { frozen_ms: u64 },
-    Stopping { deadline_ms: u32 },
+    Resume {
+        frozen_ms: u64,
+    },
+    Stopping {
+        deadline_ms: u32,
+    },
+    /// The instance's scope has gone (ruya-session, once the run ended): no signal, the door
+    /// forgets what the instance held (`Platform::instance_ended`).
+    Ended,
 }
 
 impl Event {
@@ -52,6 +59,7 @@ impl Event {
             "stopping" if value_ms <= MAX_STOPPING_MS => u32::try_from(value_ms)
                 .map(|deadline_ms| Event::Stopping { deadline_ms })
                 .map_err(|_| Status::InvalidArgument),
+            "ended" if value_ms == 0 => Ok(Event::Ended),
             _ => Err(Status::InvalidArgument),
         }
     }
@@ -263,8 +271,16 @@ impl Handler for Lifecycle {
         self.end_where(|(p, _), _| p == profile);
     }
 
-    fn withdrawn(&mut self, profile: &str, app_id: &str) {
-        self.end_where(|(p, _), i| p == profile && i.app_id == app_id);
+    /// The instance's scope has gone: its registration ends (a waiting Stopping is answered
+    /// `not-registered`).
+    fn instance_ended(&mut self, profile: &str, scope: &str) {
+        self.end_where(|(p, s), _| p == profile && s == scope);
+    }
+
+    fn withdrawn(&mut self, profile: &str, app_id: &str, key: &str) {
+        if key == KEY {
+            self.end_where(|(p, _), i| p == profile && i.app_id == app_id);
+        }
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -317,6 +333,14 @@ pub fn notify(
     let scope_form = scope.starts_with("app-flatpak-") && scope.ends_with(".scope");
     if !valid_profile_id(profile) || !scope_form {
         return Err(Status::InvalidArgument);
+    }
+    if event == Event::Ended {
+        door.instance_ended(profile, scope);
+        return Ok(Notice {
+            event,
+            names: Vec::new(),
+            wait: None,
+        });
     }
     handler(door)?.notify(profile, scope, event, now)
 }
@@ -406,7 +430,9 @@ mod tests {
                 "{over}"
             );
         }
-        for bad in ["", "Stopping", "suspend", "freeze"] {
+        assert_eq!(Event::parse("ended", 0), Ok(Event::Ended));
+        assert_eq!(Event::parse("ended", 1), Err(Status::InvalidArgument));
+        for bad in ["", "Stopping", "suspend", "freeze", "Ended"] {
             assert_eq!(Event::parse(bad, 0), Err(Status::InvalidArgument), "{bad}");
         }
     }
@@ -561,7 +587,7 @@ mod tests {
             Ok(Status::NotRegistered),
             "its last name left"
         );
-        l.withdrawn("p1", B);
+        l.withdrawn("p1", B, KEY);
         assert_eq!(
             wb.answer.try_recv(),
             Ok(Status::NotRegistered),
@@ -586,7 +612,13 @@ mod tests {
             Err(Status::NotRegistered),
             "its last name left"
         );
-        l.withdrawn("p1", B);
+        l.withdrawn("p1", B, "roms.all");
+        assert_eq!(
+            l.names("p1", &b.scope),
+            [":1.20"],
+            "another key's withdrawal is not lifecycle's"
+        );
+        l.withdrawn("p1", B, KEY);
         assert_eq!(
             sent(&mut l, &b, Event::Background),
             Err(Status::NotRegistered),
@@ -600,9 +632,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_ended_instance_is_forgotten_and_its_wait_answered() {
+        let (mut l, a, b, c) = three_instances();
+        let (_, wa) = stop(&mut l, &a, Instant::now());
+        l.instance_ended("p1", &a.scope);
+        assert_eq!(wa.answer.try_recv(), Ok(Status::NotRegistered));
+        assert_eq!(
+            sent(&mut l, &a, Event::Background),
+            Err(Status::NotRegistered)
+        );
+        assert_eq!(l.names("p1", &b.scope), [":1.20"], "another instance");
+        assert_eq!(
+            l.names("p2", &c.scope),
+            [":1.30"],
+            "the same scope in another profile"
+        );
+    }
+
     mod through_the_door {
         use super::super::{notify, register, save_done, Event};
         use crate::door::tests::{known, App, Fixture, World, APP, OTHER};
+        use crate::door::{Gate, Manager};
         use crate::Status;
         use ruya_flatpak::scope::instance_scope;
 
@@ -622,12 +673,12 @@ mod tests {
             let mut f = w.door();
             let (door, now) = (&mut f.door, f.now);
             assert_eq!(
-                door.set_permission("p1", APP, "lifecycle", false),
+                door.set_permission("p1", APP, "lifecycle", false, Manager::Shell),
                 Status::Ok
             );
             assert_eq!(register(door, &a.caller(), now), Status::NotAllowed);
             assert_eq!(
-                door.set_permission("p1", APP, "lifecycle", true),
+                door.set_permission("p1", APP, "lifecycle", true, Manager::Shell),
                 Status::Ok
             );
             assert_eq!(register(door, &a.caller(), now), Status::Ok);
@@ -640,7 +691,7 @@ mod tests {
             let n = notify(door, "p1", &scope, "stopping", 5000, now).expect("registered");
             let wait = n.wait.expect("waits");
             assert_eq!(
-                door.set_permission("p1", APP, "lifecycle", false),
+                door.set_permission("p1", APP, "lifecycle", false, Manager::Shell),
                 Status::Ok
             );
             assert_eq!(wait.answer.try_recv(), Ok(Status::NotRegistered));
@@ -792,6 +843,46 @@ mod tests {
             assert_eq!(
                 notify(door, "p1", scope, "background", 0, now).map(|n| n.names),
                 Err(Status::NotRegistered)
+            );
+        }
+
+        /// "ended" (ruya-session, the scope has gone): no signal, the registration and the
+        /// instance's grants end at once, "ok" also when it held nothing.
+        #[test]
+        fn ended_forgets_the_instance_and_its_grants() {
+            let (mut f, a, scope) = registered_app();
+            let (door, now) = (&mut f.door, f.now);
+            let id = door
+                .admit(
+                    &a.caller(),
+                    super::super::INTERFACE,
+                    Gate::ActiveProfile,
+                    now,
+                )
+                .expect("admitted");
+            let rom = "00112233445566778899aabbccddeeff".to_owned();
+            assert!(door
+                .grants_mut()
+                .grant_roms(&id, std::slice::from_ref(&rom)));
+            let wait = notify(door, "p1", &scope, "stopping", 5000, now)
+                .expect("registered")
+                .wait
+                .expect("waits");
+            let n = notify(door, "p1", &scope, "ended", 0, now).expect("ok");
+            assert!(n.names.is_empty() && n.wait.is_none(), "no signal");
+            assert_eq!(wait.answer.try_recv(), Ok(Status::NotRegistered));
+            assert!(!door.grants().holds_rom(&id, &rom));
+            assert_eq!(
+                notify(door, "p1", &scope, "background", 0, now).map(|n| n.names),
+                Err(Status::NotRegistered)
+            );
+            assert!(
+                notify(door, "p1", &scope, "ended", 0, now).is_ok(),
+                "nothing held: ok"
+            );
+            assert_eq!(
+                notify(door, "p1", &scope, "ended", 5, now).map(|n| n.names),
+                Err(Status::InvalidArgument)
             );
         }
     }

@@ -27,6 +27,7 @@ import "controls"
 //   closed()             it closed, for any reason
 //   canUninstall(appId)  true when the service that owns the app can remove it now: Play for a .play app, else the
 //                        Store (it must know the app); both must answer, and neither has a job on the app
+//   runs(appId)          true while an instance of the app exists, for any profile (a closing one too): no removal then
 //   jobOf(appId)         the running job of that service on the app ({ percent, phase }), else null
 //   finished(appId, status)   the owning service's job on the app ended (Store: a job of any kind; Play: a removal), or a
 //                        Remove it refused (it never became a job, and ends like a failed one)
@@ -67,6 +68,12 @@ FocusScope {
         if (Play.isPlayApp(id))
             return Play.available && Play.jobs[id] === undefined
         return Store.available && Store.catalogue.some(a => a.id === id) && Store.jobs[id] === undefined
+    }
+
+    // An instance of the app exists for any profile, closing ones too: Play (`app-running`) refuses a removal then, so
+    // neither the card's menu nor the app page offers it (the admin would be asked for a PIN first, then refused).
+    function runs(id) {
+        return Session.running.some(r => r.appId === id)
     }
 
     function jobOf(id) {

@@ -12,7 +12,7 @@ use zbus::names::{BusName, UniqueName};
 use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
-use crate::door::{may_manage, may_notify};
+use crate::door::{may_manage, may_notify, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
 use crate::{Platform, Status};
@@ -209,6 +209,8 @@ async fn send_unicast(conn: &Connection, names: &[String], event: Event) {
             Event::Stopping { deadline_ms } => {
                 LifecycleIface::stopping(&emitter, deadline_ms).await
             }
+            // No signal: the instance has gone (`lifecycle::notify` names nobody for it).
+            Event::Ended => Ok(()),
         };
         if let Err(err) = sent {
             eprintln!("ruya-platform: {event:?} not sent to {name}: {err}");
@@ -226,19 +228,18 @@ impl ManageIface {
         ManageIface { core, checks }
     }
 
-    /// Is the message's sender allowed by `rule` (its uid from the bus)? Always with `--session`.
-    async fn caller_may(
+    /// The message's sender, when `rule` allows its uid (from the bus): `Some(Some(uid))`;
+    /// `Some(None)` with `--session`, where nobody is checked; `None` when it is refused.
+    async fn caller(
         &self,
         header: &Header<'_>,
         conn: &Connection,
         rule: impl Fn(u32) -> bool,
-    ) -> bool {
+    ) -> Option<Option<u32>> {
         if !self.checks.enforce {
-            return true;
+            return Some(None);
         }
-        let Some(sender) = header.sender() else {
-            return false;
-        };
+        let sender = header.sender()?;
         let uid = match DBusProxy::new(conn).await {
             Ok(bus) => bus
                 .get_connection_unix_user(BusName::Unique(sender.clone()))
@@ -246,8 +247,51 @@ impl ManageIface {
                 .ok(),
             Err(_) => None,
         };
-        uid.is_some_and(rule)
+        uid.filter(|uid| rule(*uid)).map(Some)
     }
+
+    /// `caller` for the methods root and the shell may call.
+    async fn manager(&self, header: &Header<'_>, conn: &Connection) -> Option<Manager> {
+        let shell = self.checks.shell_uid;
+        self.caller(header, conn, |uid| may_manage(uid, shell))
+            .await
+            .map(Manager::of)
+    }
+
+    /// A list for root or the shell: `list` on the core, with its status (`failed` when the
+    /// core's lock is poisoned).
+    async fn list<T>(
+        &self,
+        header: &Header<'_>,
+        conn: &Connection,
+        list: impl FnOnce(&mut Platform) -> Result<Vec<T>, Status>,
+    ) -> (String, Vec<T>) {
+        if self.manager(header, conn).await.is_none() {
+            return (Status::NotAllowed.as_str().to_owned(), Vec::new());
+        }
+        match with(&self.core, list).unwrap_or(Err(Status::Failed)) {
+            Ok(list) => (Status::Ok.as_str().to_owned(), list),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
+    }
+
+    /// A change by root or the shell: `change` on the core with who asked.
+    async fn change(
+        &self,
+        header: &Header<'_>,
+        conn: &Connection,
+        change: impl FnOnce(&mut Platform, Manager) -> Status,
+    ) -> String {
+        let Some(by) = self.manager(header, conn).await else {
+            return Status::NotAllowed.as_str().to_owned();
+        };
+        answer(with(&self.core, |door| change(door, by)))
+    }
+}
+
+/// A `Manage` method's status, `failed` when the core's lock is poisoned.
+fn answer(status: Option<Status>) -> String {
+    status.unwrap_or(Status::Failed).as_str().to_owned()
 }
 
 #[interface(name = "org.ruyaos.Platform1.Manage")]
@@ -256,18 +300,9 @@ impl ManageIface {
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<(String, bool)>) {
-        let shell = self.checks.shell_uid;
-        if !self
-            .caller_may(&header, conn, |uid| may_manage(uid, shell))
+    ) -> (String, Vec<(String, String, bool)>) {
+        self.list(&header, conn, |door| Ok(door.list_capabilities()))
             .await
-        {
-            return (Status::NotAllowed.as_str().to_owned(), Vec::new());
-        }
-        match with(&self.core, |door| door.list_capabilities()) {
-            Some(list) => (Status::Ok.as_str().to_owned(), list),
-            None => (Status::Failed.as_str().to_owned(), Vec::new()),
-        }
     }
 
     async fn list_permissions(
@@ -276,18 +311,8 @@ impl ManageIface {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, Vec<(String, String, bool)>) {
-        let shell = self.checks.shell_uid;
-        if !self
-            .caller_may(&header, conn, |uid| may_manage(uid, shell))
+        self.list(&header, conn, |door| door.list_permissions(profile_id))
             .await
-        {
-            return (Status::NotAllowed.as_str().to_owned(), Vec::new());
-        }
-        match with(&self.core, |door| door.list_permissions(profile_id)) {
-            Some(Ok(list)) => (Status::Ok.as_str().to_owned(), list),
-            Some(Err(status)) => (status.as_str().to_owned(), Vec::new()),
-            None => (Status::Failed.as_str().to_owned(), Vec::new()),
-        }
     }
 
     async fn set_permission(
@@ -299,19 +324,40 @@ impl ManageIface {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        let shell = self.checks.shell_uid;
-        if !self
-            .caller_may(&header, conn, |uid| may_manage(uid, shell))
-            .await
-        {
+        self.change(&header, conn, |door, by| {
+            door.set_permission(profile_id, app_id, capability, allowed, by)
+        })
+        .await
+    }
+
+    async fn clear_permission(
+        &self,
+        profile_id: &str,
+        app_id: &str,
+        capability: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        self.change(&header, conn, |door, by| {
+            door.clear_permission(profile_id, app_id, capability, by)
+        })
+        .await
+    }
+
+    async fn grant_launch(
+        &self,
+        profile_id: &str,
+        app_id: &str,
+        rom_id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        if self.caller(&header, conn, may_notify).await.is_none() {
             return Status::NotAllowed.as_str().to_owned();
         }
-        with(&self.core, |door| {
-            door.set_permission(profile_id, app_id, capability, allowed)
-        })
-        .unwrap_or(Status::Failed)
-        .as_str()
-        .to_owned()
+        answer(with(&self.core, |door| {
+            door.grant_launch(profile_id, app_id, rom_id, Instant::now())
+        }))
     }
 
     async fn notify_lifecycle(
@@ -323,7 +369,7 @@ impl ManageIface {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        if !self.caller_may(&header, conn, may_notify).await {
+        if self.caller(&header, conn, may_notify).await.is_none() {
             return Status::NotAllowed.as_str().to_owned();
         }
         notify_lifecycle(&self.core, conn, profile_id, scope, event, value_ms)
@@ -415,10 +461,10 @@ pub async fn watch_profiles(connection: Connection, core: Shared) {
         "ruya-platform",
         PROFILES_RETRY,
         true,
-        |active, ids| {
+        |active, dir| {
             let (removed, switched) = with(&core, |door| {
                 let switched = door.active() != active;
-                (door.follow_profiles(ids, &active, Instant::now()), switched)
+                (door.follow_profiles(dir, &active, Instant::now()), switched)
             })
             .unwrap_or_default();
             if switched {

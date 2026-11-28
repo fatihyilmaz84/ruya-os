@@ -5,6 +5,8 @@ import RuyaShell
 // RUY-1104: the Platform facade (org.ruyaos.Platform1.Manage) against the mock backend: the
 // capabilities and their defaults, the permissions a profile set, setting one, a reply that arrives
 // after a newer one, and the one rule of who may change whose permissions (mayChange, lead-45).
+// RUY-1154 (ADR-048 A3): the families with their default and admin-only flag (a(ssb)), three
+// states (allowed, denied, cleared back to unset), and roms.manage for admins only.
 // Mock profiles: p1 Player One (admin, PIN 1234), p2 Ada (standard), p3 Sam (guest role).
 Item {
     id: host
@@ -12,6 +14,8 @@ Item {
     height: 240
 
     SignalSpy { id: setSpy; target: Platform; signalName: "setPermissionFinished" }
+    SignalSpy { id: clearSpy; target: Platform; signalName: "clearPermissionFinished" }
+    SignalSpy { id: capsSpy; target: Platform; signalName: "capabilitiesChanged" }
     SignalSpy { id: listSpy; target: Platform; signalName: "permissionsChanged" }
     SignalSpy { id: failSpy; target: Platform; signalName: "permissionsFailed" }
 
@@ -28,6 +32,8 @@ Item {
             tryCompare(Profiles, "activeProfile", "")
             Platform.mockReset()
             setSpy.clear()
+            clearSpy.clear()
+            capsSpy.clear()
             failSpy.clear()
             listSpy.clear()
         }
@@ -54,12 +60,122 @@ Item {
             compare(Platform.permissionsProfile, profileId)
         }
 
-        function test_capabilities_list_every_key_with_its_default() {
-            compare(Platform.capabilities.length, 0)
+        // The families as the service lists them; the singleton keeps the last list, so the
+        // reply is waited for by its signal.
+        function loadCapabilities() {
+            const before = capsSpy.count
             Platform.refreshCapabilities()
-            tryVerify(() => Platform.capabilities.length === 1)
-            compare(Platform.capabilities[0].key, "lifecycle")
-            compare(Platform.capabilities[0].defaultAllowed, true)
+            tryVerify(() => capsSpy.count === before + 1)
+        }
+
+        function test_capabilities_list_every_family_with_its_default() {
+            compare(Platform.capabilities.length, 0)
+            loadCapabilities()
+            const want = [["lifecycle", "allow", false], ["rom.<sha1>", "ask", false],
+                          ["roms.<system>", "ask", false], ["roms.all", "ask", false],
+                          ["roms.manage", "ask", true]]
+            compare(Platform.capabilities.length, want.length)
+            for (let i = 0; i < want.length; ++i) {
+                compare(Platform.capabilities[i].key, want[i][0])
+                compare(Platform.capabilities[i].defaultState, want[i][1])
+                compare(Platform.capabilities[i].adminOnly, want[i][2])
+            }
+        }
+
+        // Allowed and denied are listed; a cleared key is unset again and is not.
+        function test_a_choice_is_allowed_denied_or_cleared() {
+            signIn("p2", "")
+            const rom = "rom.0123456789abcdef0123456789abcdef01234567"
+            Platform.setPermission("p2", "org.example.Emu", rom, true)
+            Platform.setPermission("p2", "org.example.Emu", "roms.snes", false)
+            tryCompare(setSpy, "count", 2)
+            compare(setSpy.signalArguments[0][3], "ok")
+            compare(setSpy.signalArguments[1][3], "ok")
+            load("p2")
+            compare(Platform.permissions.length, 2)
+            compare(Platform.permissions[0].capability, rom)
+            compare(Platform.permissions[0].allowed, true)
+            compare(Platform.permissions[1].capability, "roms.snes")
+            compare(Platform.permissions[1].allowed, false, "denied is a choice, not unset")
+            Platform.clearPermission("p2", "org.example.Emu", "roms.snes")
+            tryCompare(clearSpy, "count", 1)
+            compareArgs(clearSpy, ["p2", "org.example.Emu", "roms.snes", "ok"])
+            load("p2")
+            compare(Platform.permissions.length, 1, "cleared: unset again")
+            compare(Platform.permissions[0].capability, rom)
+            Platform.clearPermission("p2", "org.example.Emu", "nonsense")
+            tryCompare(clearSpy, "count", 2)
+            compare(clearSpy.signalArguments[1][3], "invalid-argument")
+        }
+
+        function test_clear_permission_follows_mayChange() {
+            signIn("p1", "1234")
+            Platform.setPermission("p2", "org.example.Racer", "lifecycle", false)
+            tryCompare(setSpy, "count", 1)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            signIn("p3", "")
+            Platform.clearPermission("p2", "org.example.Racer", "lifecycle")
+            tryCompare(clearSpy, "count", 1)
+            compareArgs(clearSpy, ["p2", "org.example.Racer", "lifecycle", "not-allowed"])
+            load("p2")
+            compare(Platform.permissions.length, 1, "the refused clear changed nothing")
+        }
+
+        function test_mayChange_roms_manage_is_for_admins_only() {
+            loadCapabilities()
+            signIn("p2", "")
+            verify(!Platform.mayChange("p2", "roms.manage"), "a standard profile")
+            verify(Platform.mayChange("p2", "roms.all"), "other keys are unchanged")
+            verify(Platform.mayChange("p2", "lifecycle"))
+            verify(Platform.mayChange("p2"))
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            signIn("p3", "")
+            verify(!Platform.mayChange("p3", "roms.manage"), "a guest-role profile")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            signIn("p1", "1234")
+            verify(Platform.mayChange("p1", "roms.manage"), "an admin")
+            verify(Platform.mayChange("p2", "roms.manage"), "an admin, for another profile")
+            Profiles.createGuest()
+            tryVerify(() => Profiles.guests.length === 1)
+            verify(!Platform.mayChange(Profiles.guests[0].id, "roms.manage"), "a temporary guest")
+            verify(!Platform.mayChange(Profiles.guests[0].id, "roms.all"))
+        }
+
+        function test_set_roms_manage_follows_mayChange() {
+            loadCapabilities()
+            signIn("p2", "")
+            Platform.setPermission("p2", "org.ruyaos.RomManager", "roms.manage", true)
+            tryCompare(setSpy, "count", 1)
+            compareArgs(setSpy, ["p2", "org.ruyaos.RomManager", "roms.manage", "not-allowed"])
+            Platform.clearPermission("p2", "org.ruyaos.RomManager", "roms.manage")
+            tryCompare(clearSpy, "count", 1)
+            compare(clearSpy.signalArguments[0][3], "not-allowed")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            signIn("p1", "1234")
+            Platform.setPermission("p2", "org.ruyaos.RomManager", "roms.manage", true)
+            tryCompare(setSpy, "count", 2)
+            compare(setSpy.signalArguments[1][3], "ok")
+        }
+
+        // The list held back (a snapshot with the choice) lands after a clear and a newer list:
+        // it must not bring the cleared choice back.
+        function test_a_late_list_does_not_bring_a_cleared_choice_back() {
+            signIn("p2", "")
+            Platform.setPermission("p2", "org.example.Emu", "roms.all", true)
+            tryCompare(setSpy, "count", 1)
+            Platform.mockRefreshDelayed(300, "p2")
+            Platform.clearPermission("p2", "org.example.Emu", "roms.all")
+            tryCompare(clearSpy, "count", 1)
+            load("p2")
+            compare(Platform.permissions.length, 0)
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            wait(0)
+            compare(listSpy.count, 1, "the late reply was dropped")
+            compare(Platform.permissions.length, 0)
         }
 
         function test_a_set_permission_is_listed() {

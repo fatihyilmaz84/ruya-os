@@ -142,7 +142,10 @@ pub fn text_bytes(bytes: &[u8], max: usize) -> Result<&str, BadText> {
 /// The longest profile id, app id, capability key, scope and event name the door takes.
 pub const MAX_PROFILE_ID: usize = ruya_ids::MAX_PROFILE_ID;
 pub const MAX_APP_ID: usize = 255;
-pub const MAX_CAPABILITY: usize = 32;
+/// A capability key: `rom.` and a SHA-1 is 44 bytes, `roms.` and the longest system id 37.
+pub const MAX_CAPABILITY: usize = 64;
+/// A ROM entry id (`GrantLaunch`): `ruya_ids::valid_entry_id` is exact; this bounds the text first.
+pub const MAX_ROM_ID: usize = 64;
 /// `app-flatpak-` + an escaped app id (each `-` four bytes) + `-` + an instance id + `.scope`,
 /// bounded by systemd's unit-name limit.
 pub const MAX_SCOPE: usize = 255;

@@ -23,7 +23,7 @@ QString statusOf(const QDBusMessage &reply, int arguments)
     return reply.arguments().constFirst().toString();
 }
 
-// a(sb)
+// a(ssb): (key, default, admin only)
 QList<CapabilityInfo> parseCapabilities(const QDBusArgument &arg)
 {
     QList<CapabilityInfo> out;
@@ -31,7 +31,7 @@ QList<CapabilityInfo> parseCapabilities(const QDBusArgument &arg)
     while (!arg.atEnd()) {
         CapabilityInfo c;
         arg.beginStructure();
-        arg >> c.key >> c.defaultAllowed;
+        arg >> c.key >> c.defaultState >> c.adminOnly;
         arg.endStructure();
         out.append(c);
     }
@@ -109,5 +109,17 @@ void DBusPlatformBackend::setPermission(const QString &profileId, const QString 
             [this, profileId, appId, capability](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         emit permissionSet(profileId, appId, capability, statusOf(w->reply(), 1));
+    });
+}
+
+void DBusPlatformBackend::clearPermission(const QString &profileId, const QString &appId, const QString &capability)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ClearPermission"));
+    msg << profileId << appId << capability;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, profileId, appId, capability](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit permissionCleared(profileId, appId, capability, statusOf(w->reply(), 1));
     });
 }

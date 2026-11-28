@@ -6,14 +6,19 @@
 #include <QObject>
 #include <QString>
 
-// One capability of org.ruyaos.Platform1 and what it is before the player chose (ListCapabilities).
+// One capability family of org.ruyaos.Platform1 (ListCapabilities, a(ssb)): its key as the service
+// writes it ("lifecycle", or a form such as "rom.<sha1>"), what it is while unset ("allow" or
+// "ask") and whether only an admin changes it (always one exact key, so it is matched by equality:
+// the shell parses no key).
 struct CapabilityInfo
 {
     QString key;
-    bool defaultAllowed = false;
+    QString defaultState;
+    bool adminOnly = false;
 };
 
-// One choice the player made (ListPermissions): `capability` of `appId` is `allowed`.
+// One choice the player made (ListPermissions): `capability` of `appId` is allowed (true) or denied
+// (false). A key that is not listed is unset: its family's default.
 struct PermissionInfo
 {
     QString appId;
@@ -36,12 +41,16 @@ public:
     virtual void listPermissions(const QString &profileId) = 0;
     virtual void setPermission(const QString &profileId, const QString &appId, const QString &capability,
                                bool allowed) = 0;
+    // Makes the choice unset again (Manage.ClearPermission).
+    virtual void clearPermission(const QString &profileId, const QString &appId, const QString &capability) = 0;
 
 signals:
     void capabilitiesListed(const QString &status, const QList<CapabilityInfo> &capabilities);
     void permissionsListed(const QString &profileId, const QString &status, const QList<PermissionInfo> &permissions);
     void permissionSet(const QString &profileId, const QString &appId, const QString &capability,
                        const QString &status);
+    void permissionCleared(const QString &profileId, const QString &appId, const QString &capability,
+                           const QString &status);
 
 protected:
     // Replies can arrive out of order: number each list request when it is sent and report only

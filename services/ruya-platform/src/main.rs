@@ -1,5 +1,6 @@
-//! ruya-platform: serves org.ruyaos.Platform1 on the system bus, as root, with the player's
-//! permissions in one root-only file per profile under /var/lib/ruyaos/platform/profiles. With
+//! ruya-platform: serves org.ruyaos.Platform1 on the system bus, as its own user ruya-platform
+//! (ADR-047), with the player's permissions in one file per profile that only that user reads,
+//! under /var/lib/ruyaos/platform/profiles. With
 //! `--session` (development) it serves on the session bus, keeps its files in the temporary
 //! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory.
 //! Off Linux nobody can be identified, so every app call is refused.

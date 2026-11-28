@@ -7,6 +7,7 @@ pub enum Status {
     NotAllowed,
     RateLimited,
     InvalidArgument,
+    LimitReached,
     NotRegistered,
     Saved,
     Timeout,
@@ -15,12 +16,13 @@ pub enum Status {
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 9] = [
+    pub const ALL: [Status; 10] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
         Status::RateLimited,
         Status::InvalidArgument,
+        Status::LimitReached,
         Status::NotRegistered,
         Status::Saved,
         Status::Timeout,
@@ -34,6 +36,7 @@ impl Status {
             Status::NotAllowed => "not-allowed",
             Status::RateLimited => "rate-limited",
             Status::InvalidArgument => "invalid-argument",
+            Status::LimitReached => "limit-reached",
             Status::NotRegistered => "not-registered",
             Status::Saved => "saved",
             Status::Timeout => "timeout",
@@ -52,7 +55,7 @@ mod tests {
     /// The statuses the XML header lists: from the `LIST_START` line to the closing `-->`, each
     /// entry is a line `    "<status>"   <description>` (four spaces, then the quote); the
     /// continuation lines of a description are indented further and quote other words freely.
-    fn documented_statuses(header: &str) -> BTreeSet<String> {
+    fn documented_statuses(header: &str) -> Vec<String> {
         let list = header
             .split_once(LIST_START)
             .unwrap_or_else(|| panic!("the XML has no \"{LIST_START}\" list"))
@@ -67,7 +70,7 @@ mod tests {
 
     /// One message per status that only one side knows; empty when both lists agree.
     fn status_drift(header: &str, all: &[Status]) -> Vec<String> {
-        let documented = documented_statuses(header);
+        let documented: BTreeSet<String> = documented_statuses(header).into_iter().collect();
         let known: BTreeSet<String> = all.iter().map(|s| s.as_str().to_owned()).collect();
         let missing = known
             .difference(&documented)
@@ -76,6 +79,49 @@ mod tests {
             .difference(&known)
             .map(|s| format!("\"{s}\" is in the XML header list but not in Status::ALL"));
         missing.chain(unknown).collect()
+    }
+
+    /// Every string that appears more than once in `list`, once each.
+    fn duplicates<'a>(list: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let mut twice = BTreeSet::new();
+        for s in list {
+            if !seen.insert(s) {
+                twice.insert(s.to_owned());
+            }
+        }
+        twice.into_iter().collect()
+    }
+
+    /// RUY-1154: one status string means one thing; the header lists each once, `Status::ALL`
+    /// names each once, and both in the same order.
+    #[test]
+    fn no_status_is_listed_twice_and_the_orders_agree() {
+        let xml = include_str!("../../../api/dbus/org.ruyaos.Platform1.xml");
+        let documented = documented_statuses(xml);
+        assert_eq!(
+            duplicates(documented.iter().map(String::as_str)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            duplicates(Status::ALL.iter().map(|s| s.as_str())),
+            Vec::<String>::new()
+        );
+        let all: Vec<&str> = Status::ALL.iter().map(|s| s.as_str()).collect();
+        assert_eq!(
+            documented, all,
+            "Status::ALL is in the order of the XML header"
+        );
+    }
+
+    #[test]
+    fn a_status_listed_twice_is_named() {
+        let header = HEADER.replace("    \"saved\"", "    \"ok\"   again\n    \"saved\"");
+        assert_eq!(
+            duplicates(documented_statuses(&header).iter().map(String::as_str)),
+            ["ok"]
+        );
+        assert_eq!(duplicates(["a", "b", "a", "a"]), ["a"]);
     }
 
     #[test]
@@ -98,8 +144,8 @@ mod tests {
 
     #[test]
     fn only_the_entries_of_the_list_are_read() {
-        let got: Vec<String> = documented_statuses(HEADER).into_iter().collect();
-        assert_eq!(got, ["not-an-app", "ok", "saved"]);
+        let got: Vec<String> = documented_statuses(HEADER);
+        assert_eq!(got, ["ok", "not-an-app", "saved"]);
     }
 
     #[test]

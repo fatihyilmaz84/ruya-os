@@ -140,6 +140,10 @@ struct Run {
     /// The highest CPU reading of every scope of the app that started after the unit (the
     /// attached one, the portal's, a game's subsandbox), kept after a scope has ended.
     scope_cpu: BTreeMap<String, u64>,
+    /// Every live scope of the app that started after the unit, as a look saw it (the same as
+    /// `scope_cpu`'s, whether or not its CPU was readable), kept after it has gone: the scopes
+    /// Platform1 is told have ended when the run's end is handed on (`take_ended`).
+    seen: BTreeSet<String>,
     /// The unit's end, kept until the scope is gone.
     held: Option<UnitEvent>,
     next_at: Instant,
@@ -230,6 +234,9 @@ struct Picture {
 #[derive(Debug, Default)]
 pub struct RunScopes {
     runs: HashMap<String, Run>,
+    /// The scopes of each run whose end was handed on, by unit, until the core takes them
+    /// (`take_ended`); one entry per unit name, so a run of the same app replaces it.
+    ended: HashMap<String, Vec<String>>,
     sweeps: Vec<Sweep>,
     probes: Vec<ProbeRequest>,
     /// The users whose manager is followed by its signals, and what it said.
@@ -243,6 +250,8 @@ impl RunScopes {
 
     /// A run began (started by us, or adopted at start-up). `unit` is its `ruya-app-*` unit.
     pub fn begin(&mut self, unit: &str, user: &str, app_id: &str, now: Instant) {
+        // Scopes of an earlier run of the unit that the core never took are not this run's.
+        self.ended.remove(unit);
         self.runs.insert(
             unit.to_owned(),
             Run {
@@ -252,6 +261,7 @@ impl RunScopes {
                 done: false,
                 unit_cpu: None,
                 scope_cpu: BTreeMap::new(),
+                seen: BTreeSet::new(),
                 held: None,
                 next_at: now,
                 give_up_at: now + ATTACH_WINDOW,
@@ -371,10 +381,19 @@ impl RunScopes {
         std::mem::take(&mut self.sweeps)
     }
 
-    /// A run's end is handed on: it is forgotten, and its app's leftover scopes are to go.
+    /// The scopes the run `unit` had, once its end was handed on (`Spawner::ended_scopes`):
+    /// taken, so a second call answers none.
+    pub fn take_ended(&mut self, unit: &str) -> Vec<String> {
+        self.ended.remove(unit).unwrap_or_default()
+    }
+
+    /// A run's end is handed on: it is forgotten, its scopes are kept for `take_ended`, and its
+    /// app's leftover scopes are to go.
     fn end_run(&mut self, unit: &str) {
         if let Some(run) = self.runs.remove(unit) {
             self.prune(&run.user);
+            self.ended
+                .insert(unit.to_owned(), run.seen.iter().cloned().collect());
             self.sweeps.push(Sweep {
                 user: run.user,
                 app_id: run.app_id,
@@ -786,6 +805,7 @@ impl RunScopes {
             .filter(|s| entered == 0 || s.entered + 1 >= entered)
             .collect();
         for scope in &own {
+            run.seen.insert(scope.id.clone());
             if let Some(cpu) = scope.cpu_nsec {
                 let seen = run.scope_cpu.entry(scope.id.clone()).or_insert(cpu);
                 *seen = (*seen).max(cpu);
@@ -1169,6 +1189,41 @@ pub(crate) mod tests {
         round(&mut scopes, &mut mgr, now + WATCH_EVERY * 3);
         assert_eq!(scopes.cpu_nsec(UNIT), Some(10 + 200 + 1_000 + 30_000));
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+    }
+
+    /// RUY-1154: once a run's end is handed on, the scopes it had (every own scope a look saw,
+    /// also one whose CPU was never readable and one that went before the end) are there for
+    /// the core, once; a sibling app's scope is not among them.
+    #[test]
+    fn the_scopes_of_an_ended_run_are_taken_once() {
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let portal = "app-flatpak-net.supertuxkart.SuperTuxKart-5000.scope";
+        let sibling = "app-flatpak-net.supertuxkart.SuperTuxKart-Extra-9.scope";
+        let mut mgr = FakeManager::new(vec![
+            unit_show(1000, None),
+            scope_show(SCOPE, 1001, None),
+            scope_show(sibling, 1001, None),
+        ]);
+        round(&mut scopes, &mut mgr, now);
+        mgr.set(scope_show(portal, 1010, Some(5)));
+        round(&mut scopes, &mut mgr, now + WATCH_EVERY);
+        mgr.set(gone_scope(portal));
+        round(&mut scopes, &mut mgr, now + WATCH_EVERY * 2);
+        assert!(scopes.take_ended(UNIT).is_empty(), "not ended yet");
+        assert_eq!(scopes.on_unit_event(exited(0), now), None);
+        mgr.set(gone_scope(UNIT));
+        mgr.set(gone_scope(SCOPE));
+        assert_eq!(
+            round(&mut scopes, &mut mgr, now + WATCH_EVERY * 3),
+            [exited(0)]
+        );
+        assert_eq!(scopes.take_ended(UNIT), [SCOPE, portal]);
+        assert!(scopes.take_ended(UNIT).is_empty(), "taken");
+        // A new run of the unit starts with nothing of the old one.
+        scopes.begin(UNIT, USER, APP, now);
+        assert!(scopes.take_ended(UNIT).is_empty());
     }
 
     #[test]

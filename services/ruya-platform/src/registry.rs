@@ -1,12 +1,13 @@
 //! Where capabilities plug into the door: each is `(interface name, capability key, handler)`.
 //! The door (`door.rs`) gates every call of an interface by its key (identity, rate, the player's
-//! permission) and tells every handler what it must forget (a connection that left, a profile
-//! that was removed, a permission turned off). A new capability registers here; the door is not
-//! edited. Lifecycle (`lifecycle.rs`) is the first.
+//! permission) and tells every handler what it must forget (a connection that left, an instance
+//! that ended, a profile that was removed, a key denied or cleared). A new capability registers
+//! here; the door is not edited. Lifecycle (`lifecycle.rs`) is the first. A gating key is an exact
+//! family of the one key table (`capabilities.rs`), so its default is defined.
 
 use std::any::Any;
 
-use crate::capabilities::valid_capability;
+use crate::capabilities::family;
 
 /// A capability's state. The default hooks keep nothing.
 pub trait Handler: Any + Send {
@@ -14,8 +15,12 @@ pub trait Handler: Any + Send {
     fn name_gone(&mut self, _name: &str) {}
     /// The profile `profile` no longer exists.
     fn profile_gone(&mut self, _profile: &str) {}
-    /// The player turned this capability off for `app_id` in `profile`.
-    fn withdrawn(&mut self, _profile: &str, _app_id: &str) {}
+    /// The instance whose scope is `scope` in `profile`'s user manager ended (ruya-session's
+    /// NotifyLifecycle "ended").
+    fn instance_ended(&mut self, _profile: &str, _scope: &str) {}
+    /// The player denied or cleared `key` for `app_id` in `profile` and it is not allowed any
+    /// more; told to every handler, each keeps what is not of that key.
+    fn withdrawn(&mut self, _profile: &str, _app_id: &str, _key: &str) {}
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -29,7 +34,7 @@ struct Entry {
 pub enum RegistryError {
     /// The interface is registered already.
     Duplicate(&'static str),
-    /// Not a capability key (`valid_capability`).
+    /// Not an exact family of the key table (`capabilities::family`).
     BadKey(&'static str),
     /// Not an interface of the door (`org.ruyaos.Platform1.<Name>`).
     BadInterface(&'static str),
@@ -75,7 +80,7 @@ impl Registry {
         if !name.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric())) {
             return Err(RegistryError::BadInterface(interface));
         }
-        if !valid_capability(key) {
+        if !family(key).is_some_and(|f| f.is_exact() && f.key == key) {
             return Err(RegistryError::BadKey(key));
         }
         if self.entries.iter().any(|e| e.interface == interface) {
@@ -95,16 +100,6 @@ impl Registry {
             .iter()
             .find(|e| e.interface == interface)
             .map(|e| e.key)
-    }
-
-    /// Is `key` the key of a registered capability?
-    pub fn has_key(&self, key: &str) -> bool {
-        self.entries.iter().any(|e| e.key == key)
-    }
-
-    /// The key of every registered capability, in the order they were registered.
-    pub fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.entries.iter().map(|e| e.key)
     }
 
     /// The handler of `interface` as its own type.
@@ -127,9 +122,15 @@ impl Registry {
         }
     }
 
+    pub(crate) fn instance_ended(&mut self, profile: &str, scope: &str) {
+        for e in &mut self.entries {
+            e.handler.instance_ended(profile, scope);
+        }
+    }
+
     pub(crate) fn withdrawn(&mut self, profile: &str, app_id: &str, key: &str) {
-        for e in self.entries.iter_mut().filter(|e| e.key == key) {
-            e.handler.withdrawn(profile, app_id);
+        for e in &mut self.entries {
+            e.handler.withdrawn(profile, app_id, key);
         }
     }
 }
@@ -150,8 +151,12 @@ mod tests {
         fn profile_gone(&mut self, profile: &str) {
             self.seen.push(format!("profile {profile}"));
         }
-        fn withdrawn(&mut self, profile: &str, app_id: &str) {
-            self.seen.push(format!("withdrawn {profile} {app_id}"));
+        fn instance_ended(&mut self, profile: &str, scope: &str) {
+            self.seen.push(format!("ended {profile} {scope}"));
+        }
+        fn withdrawn(&mut self, profile: &str, app_id: &str, key: &str) {
+            self.seen
+                .push(format!("withdrawn {profile} {app_id} {key}"));
         }
         fn as_any_mut(&mut self) -> &mut dyn Any {
             self
@@ -172,25 +177,31 @@ mod tests {
         let mut r = Registry::default();
         r.register(
             "org.ruyaos.Platform1.Probe",
-            "probe",
+            "lifecycle",
             Box::<Probe>::default(),
         )
         .expect("registers");
-        r.register("org.ruyaos.Platform1.Quiet", "quiet", Box::new(Quiet))
+        r.register("org.ruyaos.Platform1.Quiet", "roms.manage", Box::new(Quiet))
             .expect("registers");
-        assert_eq!(r.key_of("org.ruyaos.Platform1.Probe"), Some("probe"));
+        assert_eq!(r.key_of("org.ruyaos.Platform1.Probe"), Some("lifecycle"));
+        assert_eq!(r.key_of("org.ruyaos.Platform1.Quiet"), Some("roms.manage"));
         assert_eq!(r.key_of("org.ruyaos.Platform1.Other"), None);
-        assert!(r.has_key("quiet") && !r.has_key("other"));
         r.name_gone(":1.5");
+        r.instance_ended("p1", "app-flatpak-org.x.App-7.scope");
         r.profile_gone("p2");
-        r.withdrawn("p1", "org.x.App", "probe");
-        r.withdrawn("p1", "org.x.App", "quiet");
+        r.withdrawn("p1", "org.x.App", "roms.snes");
         let probe = r
             .handler_mut::<Probe>("org.ruyaos.Platform1.Probe")
             .expect("typed access");
         assert_eq!(
             probe.seen,
-            ["gone :1.5", "profile p2", "withdrawn p1 org.x.App"]
+            [
+                "gone :1.5",
+                "ended p1 app-flatpak-org.x.App-7.scope",
+                "profile p2",
+                "withdrawn p1 org.x.App roms.snes"
+            ],
+            "every handler hears every key: each keeps what is not of it"
         );
         assert!(
             r.handler_mut::<Probe>("org.ruyaos.Platform1.Quiet")
@@ -204,25 +215,35 @@ mod tests {
         let mut r = Registry::default();
         r.register(
             "org.ruyaos.Platform1.Probe",
-            "probe",
+            "lifecycle",
             Box::<Probe>::default(),
         )
         .expect("registers");
         assert_eq!(
-            r.register("org.ruyaos.Platform1.Probe", "other", Box::new(Quiet)),
+            r.register("org.ruyaos.Platform1.Probe", "roms.all", Box::new(Quiet)),
             Err(RegistryError::Duplicate("org.ruyaos.Platform1.Probe"))
         );
-        assert_eq!(
-            r.register("org.ruyaos.Platform1.Q", "Bad Key", Box::new(Quiet)),
-            Err(RegistryError::BadKey("Bad Key"))
-        );
+        // A key must be one exact family: a family's form, a member of a parameterised family or
+        // a key of no family has no single default to gate by.
+        for bad in [
+            "Bad Key",
+            "captures",
+            "roms.<system>",
+            "roms.snes",
+            "rom.<sha1>",
+        ] {
+            assert_eq!(
+                r.register("org.ruyaos.Platform1.Q", bad, Box::new(Quiet)),
+                Err(RegistryError::BadKey(bad))
+            );
+        }
         for bad in [
             "org.ruyaos.Profiles1",
             "org.ruyaos.Platform1.",
             "org.ruyaos.Platform1.A.B",
         ] {
             assert_eq!(
-                r.register(bad, "x", Box::new(Quiet)),
+                r.register(bad, "roms.all", Box::new(Quiet)),
                 Err(RegistryError::BadInterface(bad))
             );
         }
