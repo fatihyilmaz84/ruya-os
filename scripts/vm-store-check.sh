@@ -190,12 +190,13 @@ PYEOF
 # never_decreasing <field number>: whether that column of job_records output on stdin never goes down.
 never_decreasing() { awk -v f="$1" 'NR > 1 && $f + 0 < last + 0 {bad = 1} {last = $f} END {exit bad}'; }
 
-# listed_job <job>: "state status reason" of that job in a `busctl --json=short call ... ListJobs` answer on
-# stdin, "-" for an empty value; nothing when the job is not listed.
+# listed_job <job> [key...]: "state status reason" (or the keys named) of that job in a
+# `busctl --json=short call ... ListJobs` answer on stdin, "-" for an empty value; nothing when the job is not listed.
 listed_job() {
     python3 -c '
 import json, sys
 job = sys.argv[1]
+keys = sys.argv[2:] or ["state", "status", "reason"]
 try:
     answer = json.loads(sys.stdin.read())
 except ValueError:
@@ -206,8 +207,36 @@ for jobs in answer.get("data") or []:
             continue
         rec = {k: (v.get("data") if isinstance(v, dict) else v) for k, v in rec.items()}
         if rec.get("id") == job:
-            print(" ".join(str(rec.get(k, "")) or "-" for k in ("state", "status", "reason")))
-' "$1"
+            print(" ".join(str(rec.get(k, "")) or "-" for k in keys))
+' "$@"
+}
+
+# job_said <job>: "status: detail" of that job as the service lists it (RUY-1316: a failed job says why, in
+# Flatpak's words), for a FAIL line.
+job_said() {
+    local listed
+    listed="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListJobs 2>/dev/null)"
+    echo "$(printf '%s' "$listed" | listed_job "$1" status): $(printf '%s' "$listed" | listed_job "$1" detail)"
+}
+
+# uninstall_present <ref>...: removes those of them that are installed, flatpak's errors shown (RUY-1316: a cleanup
+# that sent them to /dev/null left the app installed for every later step, and nobody saw why).
+uninstall_present() {
+    local present="" r
+    for r in "$@"; do flatpak info --system "$r" >/dev/null 2>&1 && present="$present $r"; done
+    [ -z "$present" ] && return 0
+    # shellcheck disable=SC2086
+    flatpak uninstall --system -y --noninteractive $present >/dev/null && return 0
+    echo "cleanup: flatpak uninstall$present failed (its error above)"
+    return 1
+}
+
+# remote_delete_present <remote>: deletes the system remote if it is there, flatpak's errors shown.
+remote_delete_present() {
+    flatpak remotes --system --columns=name 2>/dev/null | grep -qx "$1" || return 0
+    flatpak remote-delete --system --force "$1" >/dev/null && return 0
+    echo "cleanup: flatpak remote-delete $1 failed (its error above)"
+    return 1
 }
 
 # served_bytes: the bytes of objects the throttled server has sent so far.
@@ -253,8 +282,8 @@ dl_clean() {
     [ -n "${dserver:-}" ] && kill "$dserver" 2>/dev/null
     pkill -f "python3 - $dwork " 2>/dev/null
     [ -n "${dmon:-}" ] && kill "$dmon" 2>/dev/null
-    flatpak uninstall --system -y --noninteractive "$dapp" "$dapp2" "$dapp3" "$drt" >/dev/null 2>&1
-    flatpak remote-delete --system --force "$dremote" >/dev/null 2>&1
+    uninstall_present "$dapp" "$dapp2" "$dapp3" "$drt"
+    remote_delete_present "$dremote"
     rm -rf "$dwork"
 }
 
@@ -334,9 +363,9 @@ perms_count_of() { sed -n "s/^sa{su} \"ok\" [0-9][0-9]* .*\"$papp\" \([0-9][0-9]
 # Whole milliseconds a command takes, wall clock (RUY-1190: the cost of a read under load).
 perms_ms() { local t0 t1; t0="$(date +%s%N)"; "$@" >/dev/null 2>&1; t1="$(date +%s%N)"; echo $(( (t1 - t0) / 1000000 )); }
 perms_clean() {
-    flatpak uninstall --system -y --noninteractive "$papp" "$prt" >/dev/null 2>&1
-    flatpak override --system --reset "$papp" >/dev/null 2>&1
-    flatpak remote-delete --system --force "$premote" >/dev/null 2>&1
+    uninstall_present "$papp" "$prt"
+    flatpak override --system --reset "$papp" >/dev/null || echo "cleanup: flatpak override --reset $papp failed (its error above)"
+    remote_delete_present "$premote"
     rm -rf "$pwork"
 }
 
@@ -350,8 +379,8 @@ play_remote_exists() { flatpak remotes --system --columns=name 2>/dev/null | gre
 # Whether the remote is the stand-in this check added: its URL is the test repository under $pwork.
 playmanaged_remote_is_ours() { flatpak remotes --system --columns=name,url 2>/dev/null | grep -q "^$play_remote[[:space:]].*file://$pwork/repo"; }
 playmanaged_clean() {
-    flatpak uninstall --system -y --noninteractive "$papp" "$prt" >/dev/null 2>&1
-    flatpak remote-delete --system --force "$play_remote" >/dev/null 2>&1
+    uninstall_present "$papp" "$prt"
+    remote_delete_present "$play_remote"
     rm -rf "$pwork"
 }
 
@@ -364,8 +393,8 @@ clean)
     # RUY-28: a check that died while the install was held leaves the test remote on the throttled URL.
     pkill -f "python3 - $work " 2>/dev/null
     flatpak remote-modify --system --url="file://$work/repo" "$remote" >/dev/null 2>&1
-    flatpak uninstall --system -y "$app" "$rt" >/dev/null 2>&1
-    flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    uninstall_present "$app" "$rt"
+    remote_delete_present "$remote"
     rm -rf "$work"
     perms_clean
     dl_clean
@@ -530,10 +559,11 @@ playmanaged)
     # the check above ended otherwise).
     trap playmanaged_clean EXIT
     perms_repo && ok "test repository built" || { bad "cannot build the test repository"; exit 1; }
-    flatpak remote-add --system --noninteractive "$play_remote" "$pwork/perms.flatpakrepo" >/dev/null 2>&1 \
-        && ok "the stand-in remote $play_remote is added" || { bad "cannot add the remote $play_remote"; exit 1; }
-    flatpak install --system -y --noninteractive "$play_remote" "$papp" >/dev/null 2>&1 \
-        && ok "the test app is installed from $play_remote" || { bad "cannot install $papp from $play_remote"; exit 1; }
+    # flatpak's stderr stays on the log (RUY-1316: a failed install said nothing).
+    flatpak remote-add --system --noninteractive "$play_remote" "$pwork/perms.flatpakrepo" >/dev/null \
+        && ok "the stand-in remote $play_remote is added" || { bad "cannot add the remote $play_remote (flatpak's error above)"; exit 1; }
+    flatpak install --system -y --noninteractive "$play_remote" "$papp" >/dev/null \
+        && ok "the test app is installed from $play_remote" || { bad "cannot install $papp from $play_remote (flatpak's error above)"; exit 1; }
     flatpak list --system --app --columns=application,origin | grep -q "^$papp.*$play_remote\$" \
         && ok "flatpak says the app's origin is $play_remote" || bad "flatpak origin of $papp: $(flatpak list --system --app --columns=application,origin | grep "$papp")"
     n=0
@@ -558,7 +588,8 @@ playmanaged)
     [ "$other" = unknown-app ] && ok "an unknown app is still unknown-app" || bad "Update of an unknown app: '$other'"
     # What Play1.Remove does: `flatpak uninstall`. The commit stays in the remote, so the catalogue still offers the
     # app and Install of it is still Play1's.
-    flatpak uninstall --system -y --noninteractive "$papp" >/dev/null 2>&1
+    flatpak uninstall --system -y --noninteractive "$papp" >/dev/null && ok "flatpak uninstall as Play1.Remove does" \
+        || bad "flatpak uninstall $papp failed (its error above)"
     n=0
     while perms_call ListInstalled | grep -q "$papp" && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
     perms_call ListInstalled | grep -q "$papp" && bad "the Store still lists the removed app" || ok "the Store no longer lists the removed app"
@@ -692,8 +723,10 @@ perms)
     [ -e "/var/lib/flatpak/overrides/$papp" ] && ok "the override file is there" || bad "no override file after a withdrawal"
     out="$(perms_call Uninstall sb "$papp" false)"
     case "$out" in 'ss "ok"'*) ok "Uninstall queued";; *) bad "Uninstall: $out";; esac
+    pjob="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     n=0
     while perms_call ListInstalled | grep -q "$papp" && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+    perms_call ListInstalled | grep -q "$papp" && bad "the Store still lists $papp after its remove: $(job_said "$pjob")"
     [ -e "/var/lib/flatpak/overrides/$papp" ] && bad "the override outlived the app" || ok "the uninstall dropped the override"
     perms_clean
     ;;
@@ -871,11 +904,16 @@ for r in json.load(sys.stdin)["data"][0]:
     runuser -u nobody -- sh -c "mkdir -p $home/.var/app/$app/data && touch $home/.var/app/$app/data/save.dat && ln -s $work/victim $home/.var/app/$app/data/link"
     other="$home/.var/app/org.ruyaos.OtherApp"
     runuser -u nobody -- mkdir -p "$other"
+    # RUY-1316: the test app is on branch `stable`, as most apps are; libflatpak's lookup without a branch means
+    # `master`, so this remove failed on image 0.0.110.
+    branch="$(flatpak list --system --app --columns=application,branch | awk -v a="$app" '$1 == a {print $2}')"
+    [ "$branch" = stable ] && ok "the app to remove is on branch stable" || bad "the app to remove is on branch '$branch', not stable"
     out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Uninstall sb "$app" true)"
     echo "$out"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$job" ] && ok "Uninstall queued $job" || bad "Uninstall: $out"
-    fin="$(wait_job "$job" 120)" && echo "$fin" | grep -q '"ok"' && ok "uninstall JobFinished ok" || bad "uninstall did not finish ok"
+    fin="$(wait_job "$job" 120)" && echo "$fin" | grep -q '"ok"' && ok "uninstall of the stable ref JobFinished ok" \
+        || bad "uninstall did not finish ok: $(job_said "$job")"
     as_shell busctl --system call "$svc" "$path" "$ifc" ListInstalled | grep -q "$app" && bad "still listed" || ok "ListInstalled is empty again"
     flatpak list --system --app | grep -q "$app" && bad "flatpak still has it" || ok "flatpak removed it"
     [ -e "$home/.var/app/$app" ] && bad "app data still there" || ok "the profile's app data was deleted"

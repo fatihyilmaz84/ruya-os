@@ -5,7 +5,7 @@
 //! check again.
 
 use crate::app::{valid_branch, valid_remote_name, JobStatus};
-use crate::flatpak::{Operation, Phase};
+use crate::flatpak::{FlatpakError, Operation, Phase};
 use ruya_flatpak::valid_app_id;
 
 /// Finished jobs kept besides the active ones.
@@ -14,8 +14,13 @@ pub const FINISHED_KEPT: usize = 20;
 /// The longest title kept (a catalogue name; longer ones are cut).
 const TITLE_MAX: usize = 256;
 
+/// The longest failure detail kept (Flatpak's message; longer ones are cut).
+const DETAIL_MAX: usize = 512;
+
 const HEADER_V1: &str = "ruya-store-jobs 1";
-const HEADER: &str = "ruya-store-jobs 2";
+const HEADER_V2: &str = "ruya-store-jobs 2";
+/// v3 adds the failure detail (RUY-1316).
+const HEADER: &str = "ruya-store-jobs 3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
@@ -146,6 +151,8 @@ pub struct JobInfo {
     /// Set once the job is finished.
     pub status: Option<JobStatus>,
     pub reason: Reason,
+    /// Why a job Flatpak failed, in Flatpak's words (one line, never empty for one); "" otherwise.
+    pub detail: String,
     /// Never decreasing within a job, across its runs too.
     pub percent: u32,
     pub phase: Phase,
@@ -188,6 +195,7 @@ impl JobInfo {
             state: JobState::Queued,
             status: None,
             reason: Reason::None,
+            detail: String::new(),
             percent: 0,
             phase: kind.phase(),
             bytes_done: 0,
@@ -230,6 +238,7 @@ impl JobInfo {
     pub fn finish(&mut self, status: JobStatus, now: i64) {
         self.state = JobState::Finished;
         self.status = Some(status);
+        self.detail.clear();
         if status == JobStatus::Ok {
             self.percent = 100;
         }
@@ -239,15 +248,26 @@ impl JobInfo {
         self.boot.clear();
         self.finished = now;
     }
+
+    /// The job ends because Flatpak failed it: `finish` with the failure's status and its words.
+    pub fn fail(&mut self, error: &FlatpakError, now: i64) {
+        self.finish(error.job_status(), now);
+        self.detail = one_line(error.detail(), DETAIL_MAX);
+    }
 }
 
-/// A catalogue name as one line: control characters (tabs, newlines) become spaces, cut to
-/// `TITLE_MAX` bytes on a character boundary.
+/// A catalogue name as one line of bounded length (`one_line`).
 fn clean_title(title: &str) -> String {
+    one_line(title, TITLE_MAX)
+}
+
+/// Text as one line: control characters (tabs, newlines) become spaces, cut to `max` bytes on a
+/// character boundary.
+fn one_line(text: &str, max: usize) -> String {
     let mut out = String::new();
-    for c in title.chars() {
+    for c in text.chars() {
         let c = if c.is_control() { ' ' } else { c };
-        if out.len() + c.len_utf8() > TITLE_MAX {
+        if out.len() + c.len_utf8() > max {
             break;
         }
         out.push(c);
@@ -286,7 +306,7 @@ pub fn encode(counter: u64, jobs: &[JobInfo]) -> String {
     let mut text = format!("{HEADER}\ncounter\t{counter}\n");
     for j in jobs {
         text.push_str(&format!(
-            "job\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "job\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             j.id,
             j.app,
             j.kind.as_str(),
@@ -302,19 +322,21 @@ pub fn encode(counter: u64, jobs: &[JobInfo]) -> String {
             j.branch,
             j.boot,
             clean_title(&j.title),
+            one_line(&j.detail, DETAIL_MAX),
         ));
     }
     text
 }
 
-/// The counter and the jobs of a file written by `encode` (or by the v1 service, without the v2
-/// fields); nothing for a file that is not one. The counter is at least the highest number of any
-/// job read.
+/// The counter and the jobs of a file written by `encode` (or by an older service, without the
+/// v2 fields or the v3 detail); nothing for a file that is not one. The counter is at least the
+/// highest number of any job read.
 pub fn decode(text: &str) -> (u64, Vec<JobInfo>) {
     let mut lines = text.lines();
-    let v2 = match lines.next() {
-        Some(HEADER) => true,
-        Some(HEADER_V1) => false,
+    let version = match lines.next() {
+        Some(HEADER) => 3,
+        Some(HEADER_V2) => 2,
+        Some(HEADER_V1) => 1,
         _ => return (0, Vec::new()),
     };
     let mut counter = 0u64;
@@ -325,7 +347,12 @@ pub fn decode(text: &str) -> (u64, Vec<JobInfo>) {
             counter = counter.max(n.parse().unwrap_or(0));
             continue;
         }
-        let Some(job) = (if v2 { job_v2(&f) } else { job_v1(&f) }) else {
+        let job = match version {
+            1 => job_v1(&f),
+            2 => job_v2(&f),
+            _ => job_v3(&f),
+        };
+        let Some(job) = job else {
             continue;
         };
         if jobs.iter().any(|j| j.id == job.id) {
@@ -368,6 +395,7 @@ fn job_common(f: &[&str]) -> Option<JobInfo> {
         state,
         status,
         reason: Reason::parse(reason)?,
+        detail: String::new(),
         percent: percent.parse::<u32>().unwrap_or(0).min(100),
         phase: kind.phase(),
         bytes_done: 0,
@@ -428,6 +456,22 @@ fn job_v2(f: &[&str]) -> Option<JobInfo> {
     Some(job)
 }
 
+/// v2's fields, then the failure detail, which only a job that finished with a failure has.
+fn job_v3(f: &[&str]) -> Option<JobInfo> {
+    let [v2 @ .., detail] = f else {
+        return None;
+    };
+    let mut job = job_v2(v2)?;
+    let failed = job
+        .status
+        .is_some_and(|s| s != JobStatus::Ok && s != JobStatus::Cancelled);
+    if !failed && !detail.is_empty() {
+        return None;
+    }
+    job.detail = one_line(detail, DETAIL_MAX);
+    Some(job)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +500,11 @@ mod tests {
     fn the_file_round_trips() {
         let mut interrupted = job(3, JobState::Finished, Some(JobStatus::Failed));
         interrupted.reason = Reason::Interrupted;
+        let mut failed = job(8, JobState::Finished, None);
+        failed.fail(
+            &FlatpakError::Other("Ref app/org.example.Racer/x86_64/master not installed".into()),
+            1_790_000_200,
+        );
         let mut paused = job(5, JobState::Paused, None);
         paused.bytes_done = 123_456_789;
         paused.bytes_total = 300_000_000;
@@ -474,6 +523,7 @@ mod tests {
             paused,
             cancelled,
             queued_update,
+            failed,
         ];
         let (counter, back) = decode(&encode(9, &jobs));
         assert_eq!(
@@ -515,6 +565,34 @@ mod tests {
     }
 
     #[test]
+    fn a_v2_file_is_still_read_without_a_detail() {
+        let text = "ruya-store-jobs 2\ncounter\t2\n\
+                    job\tjob-2\torg.example.Racer\tremove\tfinished\tfailed\t\t0\t0\t0\t0\t9\t\t\t\tRacer\n";
+        let (counter, jobs) = decode(text);
+        assert_eq!((counter, jobs.len()), (2, 1));
+        assert_eq!(
+            (jobs[0].status, jobs[0].detail.as_str()),
+            (Some(JobStatus::Failed), "")
+        );
+    }
+
+    #[test]
+    fn a_failure_detail_is_one_bounded_line_and_a_new_run_clears_it() {
+        let mut j = job(1, JobState::Running, None);
+        j.fail(&FlatpakError::Network("a\tb\nc".into()), 5);
+        assert_eq!(
+            (j.status, j.detail.as_str()),
+            (Some(JobStatus::Network), "a b c")
+        );
+        j.fail(&FlatpakError::Other("é".repeat(400)), 5);
+        assert!(j.detail.len() <= DETAIL_MAX && j.detail.chars().all(|c| c == 'é'));
+        j.fail(&FlatpakError::Other(String::new()), 5);
+        assert!(!j.detail.is_empty(), "never an empty detail for a failure");
+        j.finish(JobStatus::Ok, 6);
+        assert_eq!(j.detail, "", "only a failure has a detail");
+    }
+
+    #[test]
     fn the_counter_is_at_least_the_highest_job() {
         let text = encode(0, &[job(7, JobState::Queued, None)]);
         assert_eq!(decode(&text).0, 7);
@@ -525,7 +603,8 @@ mod tests {
         assert_eq!(decode(""), (0, Vec::new()));
         assert_eq!(decode("something else\ncounter\t5\n"), (0, Vec::new()));
         let good = encode(2, &[job(2, JobState::Queued, None)]);
-        let line = |fields: &str| format!("job\t{fields}\n");
+        // Each line a v3 one (an empty detail last) with one defect.
+        let line = |fields: &str| format!("job\t{fields}\t\n");
         let tail = "\t0\t0\t0\t0\t0";
         let text = [
             good,
@@ -543,6 +622,9 @@ mod tests {
             line(&format!("job-15\torg.example.Racer\tupdate\tqueued\t\t{tail}\truyaos\t\t\tR")),
             line(&format!("job-16\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR\textra")),
             line(&format!("job-2\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR")),
+            // A detail on a job that did not fail.
+            format!("job\tjob-17\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR\tboom\n"),
+            format!("job\tjob-18\torg.example.Racer\tinstall\tfinished\tok\t{tail}\truyaos\tstable\t\tR\tboom\n"),
             "half a line\n".to_owned(),
         ]
         .concat();

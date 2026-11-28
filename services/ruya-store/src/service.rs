@@ -707,7 +707,7 @@ impl<F: Flatpak> Store<F> {
         match self.flatpak.add_remote(name, url) {
             Ok(()) => Status::Ok,
             // No usable key is the same as unsigned: refused as the contract says.
-            Err(FlatpakError::Signature) => Status::Invalid,
+            Err(FlatpakError::Signature(_)) => Status::Invalid,
             Err(_) => Status::Failed,
         }
     }
@@ -1321,11 +1321,19 @@ impl<F: Flatpak> Store<F> {
                     .then_some(JobStatus::Ok)
             }
             Err(err) => {
-                if let FlatpakError::Other(line) = err {
-                    eprintln!("ruya-store: {} failed: {line}", job.id);
-                }
+                eprintln!(
+                    "ruya-store: {} failed ({}): {}",
+                    job.id,
+                    err.job_status().as_str(),
+                    err.detail()
+                );
                 Some(err.job_status())
             }
+        };
+        // The failure the job's record names, in Flatpak's words (RUY-1316); not a cancel.
+        let failure = match &result {
+            Err(FlatpakError::Cancelled) | Ok(()) => None,
+            Err(err) => Some(err),
         };
         if done == Some(JobStatus::Ok) {
             if let Operation::Uninstall { id, .. } = &job.op {
@@ -1363,7 +1371,10 @@ impl<F: Flatpak> Store<F> {
                         info.eta_s = 0;
                         info.boot = boot;
                     }
-                    Ending::Finished(status) => info.finish(status, now),
+                    Ending::Finished(status) => match failure {
+                        Some(err) => info.fail(err, now),
+                        None => info.finish(status, now),
+                    },
                 }
             }
             // A cancelled job is a finished job that did not fail.
@@ -1965,12 +1976,26 @@ mod tests {
     #[test]
     fn each_failure_is_its_job_status_and_leaves_the_app_alone() {
         for (error, want) in [
-            (FlatpakError::Network, JobStatus::Network),
-            (FlatpakError::Signature, JobStatus::Signature),
-            (FlatpakError::MissingRuntime, JobStatus::MissingRuntime),
-            (FlatpakError::DiskFull, JobStatus::DiskFull),
+            (
+                FlatpakError::Network("Unable to connect".into()),
+                JobStatus::Network,
+            ),
+            (
+                FlatpakError::Signature("GPG verification".into()),
+                JobStatus::Signature,
+            ),
+            (
+                FlatpakError::MissingRuntime("runtime not found".into()),
+                JobStatus::MissingRuntime,
+            ),
+            (
+                FlatpakError::DiskFull("no space".into()),
+                JobStatus::DiskFull,
+            ),
             (FlatpakError::Other("boom".into()), JobStatus::Failed),
+            (FlatpakError::Other(" \n".into()), JobStatus::Failed),
         ] {
+            let said = error.detail().to_owned();
             let f = fake();
             f.fail_next(error);
             let s = store(f);
@@ -1983,6 +2008,10 @@ mod tests {
                     status: want
                 })
             );
+            // RUY-1316: a failed job says why, in Flatpak's words.
+            let job = &s.list_jobs()[0];
+            assert!(!job.detail.is_empty(), "{want:?}");
+            assert_eq!(job.detail, said, "{want:?}");
             assert!(!events.contains(&Event::InstalledChanged), "{want:?}");
             assert!(!s.get_app("org.ruya.Racer").1.installed);
             assert_eq!(
@@ -2017,6 +2046,47 @@ mod tests {
             s.rollback("org.ruya.Racer", "--user", &mut |_| {}).0,
             Status::Invalid
         );
+    }
+
+    #[test]
+    fn a_remove_finds_the_app_on_its_own_branch() {
+        // RUY-1316 (image 0.0.110): the remove of a `stable` app looked up `master` and failed with
+        // an empty reason. Each app here is on one branch, `master` too: each remove goes through.
+        for branch in ["stable", "master", "beta"] {
+            let f = fake().with_installed_branch("ruyaos", "org.ruya.Racer", branch);
+            let s = store(f);
+            assert_eq!(
+                s.uninstall("org.ruya.Racer", false, &mut |_| {}).0,
+                Status::Ok
+            );
+            assert_eq!(
+                finished(&drain(&s)),
+                [("job-1".to_owned(), JobStatus::Ok)],
+                "{branch}"
+            );
+            assert!(!s.get_app("org.ruya.Racer").1.installed, "{branch}");
+            assert_eq!(s.list_jobs()[0].detail, "", "{branch}: no failure");
+        }
+    }
+
+    #[test]
+    fn a_remove_flatpak_cannot_do_fails_in_its_words() {
+        // Installed on two branches: Flatpak would have to ask which one; the job says so.
+        let f = fake()
+            .with_installed_branch("ruyaos", "org.ruya.Racer", "stable")
+            .with_installed_branch("ruyaos", "org.ruya.Racer", "beta");
+        let s = store(f);
+        s.uninstall("org.ruya.Racer", false, &mut |_| {});
+        assert_eq!(
+            finished(&drain(&s)),
+            [("job-1".to_owned(), JobStatus::Failed)]
+        );
+        assert_eq!(
+            s.list_jobs()[0].detail,
+            "app org.ruya.Racer is installed more than once: \
+             app/org.ruya.Racer/x86_64/stable, app/org.ruya.Racer/x86_64/beta"
+        );
+        assert!(s.get_app("org.ruya.Racer").1.installed, "left as it was");
     }
 
     #[test]
@@ -2991,7 +3061,8 @@ mod tests {
         let (s, _) = clocked(file_store(f, &file));
         s.install(RACER, &mut |_| {});
         drain(&s);
-        s.flatpak.fail_next(FlatpakError::Network);
+        s.flatpak
+            .fail_next(FlatpakError::Network("Unable to connect".into()));
         s.install(PUZZLE, &mut |_| {});
         drain(&s);
         let (_, queued) = s.install(PUZZLE, &mut |_| {});
@@ -3143,7 +3214,7 @@ mod tests {
     #[test]
     fn a_failed_job_is_listed_with_its_status() {
         let f = fake();
-        f.fail_next(FlatpakError::DiskFull);
+        f.fail_next(FlatpakError::DiskFull("No space left on device".into()));
         let s = store(f);
         s.install("org.ruya.Racer", &mut |_| {});
         drain(&s);
