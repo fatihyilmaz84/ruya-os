@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # modes: create guests introspect lifecycle security state private helper follow
+# signs-out: guests follow
 # Looks at the Profiles service inside a running VM (T-120). Copy it over and run it as root:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-profiles-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-profiles-check.sh [introspect|state|security|create|lifecycle|guests|private|helper|follow]
@@ -9,8 +10,10 @@
 # made and removed while the admin is signed in (ProfilesChanged alone), each within 5 s
 # (FOLLOW_TRIES, 0.2 s apart): Notifications1 refuses a settings write while it sees nobody, its Quiet is the
 # active profile's (kid false, admin true; both put back afterwards), a removed guest's items are gone;
-# Platform1's ListPermissions answers ok for the new guest and invalid-argument once it is removed, and
-# ruya-platform logs each active profile and the dropped permissions. Ends locked.
+# Platform1's ListPermissions answers ok for the new guest (SetPermission for it is not-allowed: a temporary
+# guest keeps nothing) and invalid-argument once it is removed; a kept profile made, given a permission and
+# deleted shows the permission file sweep (ruya-platform's 'permissions of X removed with the profile' line);
+# ruya-platform logs each active profile. Ends locked.
 # security: the unit is active, and systemd-analyze security of ruya-profiles and of the accounts
 # helper (ADR-049), recorded for image/security-baseline.json.
 # No argument = state: what the service lists and what is on disk.
@@ -517,8 +520,9 @@ except Exception: pass' "$admin" | tr -d '\r')}"
     guest="$(echo "$out" | field 1)"
     if [ "$(echo "$out" | field 0)" = ok ] && [ -n "$guest" ]; then pass "CreateGuest: $guest"; else fail "CreateGuest: $out"; fi
     until_ok "ruya-platform saw the new guest $guest (ListPermissions ok)" perms_say "$guest" ok
+    # A temporary guest keeps nothing (ADR-048 A3, door.rs may_change): the door refuses the write for every caller.
     out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$guest" org.ruyaos.FollowCheck lifecycle false 2>&1)"
-    if [ "$(echo "$out" | field 0)" = ok ]; then pass "SetPermission for $guest"; else fail "SetPermission for $guest: $out"; fi
+    if [ "$(echo "$out" | field 0)" = not-allowed ]; then pass "SetPermission for the temporary guest $guest: not-allowed"; else fail "SetPermission for the temporary guest $guest: $out (want not-allowed)"; fi
     out="$(busctl --system --json=short call "$nsvc" "$npath" "$nsvc" Post 'ssssssssa(ss)sb' "$guest" follow-check system "" info "Follow check" "" "" 0 normal false 2>&1)"
     if [ "$(echo "$out" | field 0)" = ok ]; then pass "Post to $guest"; else fail "Post to $guest: $out"; fi
     if items_are "$guest" 1; then pass "List $guest shows the item"; else fail "List $guest does not show the item"; fi
@@ -527,7 +531,20 @@ except Exception: pass' "$admin" | tr -d '\r')}"
     if [ "$(echo "$out" | field 0)" = ok ]; then pass "RemoveGuest $guest"; else fail "RemoveGuest $guest: $out"; fi
     until_ok "Notifications1 saw $guest removed: its items are gone" items_are "$guest" 0
     until_ok "ruya-platform saw $guest removed (ListPermissions invalid-argument)" perms_say "$guest" invalid-argument
-    until_ok "ruya-platform dropped $guest's permissions" logged "ruya-platform: permissions of $guest removed with the profile"
+
+    # The permission file sweep is for a KEPT profile (a guest has no file): made, given a permission, deleted.
+    echo "--- a kept profile made and deleted while $admin is signed in: its permission file is swept"
+    out="$(call CreateProfile sssss "$admin" "$admin_pin" "Follow Sweep" standard "")"
+    kept="$(echo "$out" | field 1)"
+    if [ "$(echo "$out" | field 0)" = ok ] && [ -n "$kept" ]; then pass "CreateProfile: $kept"; else fail "CreateProfile: $out"; fi
+    until_ok "ruya-platform saw the new profile $kept (ListPermissions ok)" perms_say "$kept" ok
+    out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$kept" org.ruyaos.FollowCheck lifecycle false 2>&1)"
+    if [ "$(echo "$out" | field 0)" = ok ]; then pass "SetPermission for the kept profile $kept"; else fail "SetPermission for the kept profile $kept: $out"; fi
+    mark
+    out="$(call DeleteProfile sss "$admin" "$admin_pin" "$kept")"
+    if [ "$(echo "$out" | field 0)" = ok ]; then pass "DeleteProfile $kept"; else fail "DeleteProfile $kept: $out"; fi
+    until_ok "ruya-platform saw $kept deleted (ListPermissions invalid-argument)" perms_say "$kept" invalid-argument
+    until_ok "ruya-platform dropped $kept's permissions" logged "ruya-platform: permissions of $kept removed with the profile"
 
     # The kid's Quiet as it was, then the picker again.
     switch "$kid" ""

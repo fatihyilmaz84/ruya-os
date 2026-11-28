@@ -1277,7 +1277,7 @@ try:
     with open(state_path) as f:
         st = json.load(f)
 except FileNotFoundError:
-    st = {"active": "", "next": 10, "guests": [], "journal": [],
+    st = {"active": "", "next": 10, "guests": [], "journal": [], "kept": [],
           "profiles": [["p1", "Check Admin", "#3a5bd9", "admin", True], ["p2", "Check Kid", "#3a5bd9", "standard", False]],
           "n": {"active": "", "known": ["p1", "p2"], "items": {}, "quiet": {}},
           "p": {"active": "", "known": ["p1", "p2"], "perms": {}}}
@@ -1292,6 +1292,9 @@ def reply(sig, *data):
 def ids():
     return [p[0] for p in st["profiles"]] + st["guests"]
 
+def is_guest(pid):
+    return pid in st["guests"]
+
 def emit(kind):  # kind: props | profiles; a follower that gets it reads both values again
     for who in ("n", "p"):
         if bug == "%s_%s" % (who, kind):
@@ -1303,7 +1306,7 @@ def emit(kind):  # kind: props | profiles; a follower that gets it reads both va
         for gone in [k for k in list(f.get("items", {})) + list(f.get("perms", {})) if k not in f["known"]]:
             if who == "n":
                 f["items"].pop(gone, None)
-            if who == "p" and gone in f["perms"]:
+            if who == "p" and gone in f["perms"] and bug != "p_sweep":
                 f["perms"].pop(gone)
                 st["journal"].append("ruya-platform: permissions of %s removed with the profile" % gone)
 
@@ -1361,6 +1364,16 @@ elif a[0] == "call" and a[1] == "org.ruyaos.Profiles1":
         st["guests"] = [g for g in st["guests"] if g != rest[0]]
         emit("profiles")
         reply("s", "ok")
+    elif method == "CreateProfile":
+        st["next"] += 1
+        kid = "p%d" % st["next"]
+        st["profiles"].append([kid, rest[2], "#3a5bd9", rest[3], False])
+        emit("profiles")
+        reply("ssuu", "ok", kid, 0, 0)
+    elif method == "DeleteProfile":
+        st["profiles"] = [p for p in st["profiles"] if p[0] != rest[2]]
+        emit("profiles")
+        reply("suu", "ok", 0, 0)
 elif a[0] == "call" and a[1] == "org.ruyaos.Notifications1":
     method, rest = a[4], a[6:]
     if method == "Post":
@@ -1381,11 +1394,13 @@ elif a[0] == "call" and a[1] == "org.ruyaos.Platform1":
         else:
             reply("sa(ssb)", "invalid-argument", [])
     elif method == "SetPermission":
-        if rest[0] in p["known"]:
+        if rest[0] not in p["known"]:
+            reply("s", "invalid-argument")
+        elif is_guest(rest[0]) and bug != "guest_perm_ok":  # door.rs may_change: a temporary guest keeps nothing
+            reply("s", "not-allowed")
+        else:
             p["perms"].setdefault(rest[0], []).append(rest[1])
             reply("s", "ok")
-        else:
-            reply("s", "invalid-argument")
 save()
 PYEOF
 mkdir -p "$tmp/follow-bin"
@@ -1406,7 +1421,9 @@ for case in \
     "n_props|FAIL: Notifications1 saw the switch to p2" \
     "n_profiles|FAIL: Notifications1 saw p11 removed: its items are gone" \
     "p_props|FAIL: ruya-platform saw the switch to p2" \
-    "p_profiles|FAIL: ruya-platform saw the new guest p11"; do
+    "p_profiles|FAIL: ruya-platform saw the new guest p11" \
+    "guest_perm_ok|FAIL: SetPermission for the temporary guest p11: " \
+    "p_sweep|FAIL: ruya-platform dropped p12's permissions"; do
     bug="${case%%|*}"; needle="${case#*|}"
     out="$(FAKE_BUG="$bug" runfollow)"; rc=$?
     expect_contains "follow, bug $bug: caught" "$out" "$needle"
@@ -4050,6 +4067,85 @@ for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a 
     expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+
+# --- RUY-1318: vm-play-check.sh fixes found by the 0.0.110 queue --------------------------------------------
+echo "== vm-play-check.sh: rollback reads, check/running cleanup and sign-in (RUY-1318) =="
+pcs="$here/vm-play-check.sh"
+# rollback_wait prints job_wait's "<method status> <job status> <job>": the job is the third word
+[ "$(grep -c 'read -r st jst job <<< "$(rollback_wait' "$pcs")" = 2 ] && ! grep -q 'read -r st job _ <<< "$(rollback_wait' "$pcs" \
+    && pass "play: both Rollback waits read 'ok <status> <job>' as st jst job" || fail "play: a Rollback wait reads the job's status as its name"
+# the job lookup of the rollback uses the third word (it searched a job named 'ok')
+sed -n '/^rollback_checks() {/,/^}/p' "$pcs" | grep -q 'python3 - "$state/state/jobs" "$job"' && pass "play: rollback_checks looks the job up by its name" || fail "play: rollback_checks does not look the job up by \$job"
+# has_sha: an empty sum (no such file) never matches, a missing file never equals a sum
+sha_fn="$(sed -n '/^sha_of() {/p; /^has_sha() {/p' "$pcs")"
+[ "$(printf '%s\n' "$sha_fn" | wc -l | tr -d ' ')" = 2 ] && pass "play: sha_of and has_sha exist" || fail "play: sha_of or has_sha is missing"
+printf 'first build' > "$tmp/sha-file"
+want_sum="$(sha256sum "$tmp/sha-file" | cut -d' ' -f1)"
+shaf() { bash -c "$sha_fn; \"\$@\"; echo rc=\$?" _ "$@" 2>&1; }
+[ "$(shaf has_sha "$tmp/sha-file" "$want_sum")" = "rc=0" ] && pass "play: has_sha accepts the file's own SHA-256" || fail "play: has_sha refused the right sum"
+[ "$(shaf has_sha "$tmp/sha-file" "0000")" = "rc=1" ] && pass "play: has_sha refuses another sum" || fail "play: has_sha accepted a wrong sum"
+[ "$(shaf has_sha "$tmp/no-such-file" "")" = "rc=1" ] && pass "play: two missing files (two empty sums) are not the same file" || fail "play: has_sha passed on a missing file and an empty sum"
+[ "$(shaf has_sha "$tmp/no-such-file" "$want_sum")" = "rc=1" ] && pass "play: a missing file does not have the sum" || fail "play: has_sha passed on a missing file"
+[ "$(shaf sha_of "$tmp/no-such-file")" = "rc=1" ] && pass "play: sha_of prints nothing for a missing file" || fail "play: sha_of of a missing file"
+rb_block="$(sed -n '/^rollback_checks() {/,/^}/p' "$pcs")"
+echo "$rb_block" | grep -q 'local game="$app/payload/hello-game"' && ! echo "$rb_block" | grep -q 'sha256sum "$app/hello-game"' \
+    && echo "$rb_block" | grep -q 'has_sha "$game" "$sum1"' && echo "$rb_block" | grep -q 'bad "no $game to take a SHA-256 of"; return' \
+    && pass "play: the rollback check hashes payload/hello-game (where play.files has it) and FAILs on no first sum" || fail "play: the rollback check hashes the wrong file or accepts an empty sum"
+# the verdict is the last line, printed after the cleanup, and the exit status
+fin() { # <remove: ok|busy> <steps: pass|fail>
+    {
+        echo 'set -u; fail=0; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }'
+        sed -n '/^verdict() {/p; /^finish_label=/p; /^finish() {/p' "$pcs"
+        sed -n '/^cleanup() {/,/^}/p' "$pcs"
+        echo 'launch_cleanup() { :; }; flatpak() { :; }; dev_mode() { :; }'
+        if [ "$1" = busy ]; then echo 'remove_app() { bad "Play1.Remove of $1: ok app-running"; return 1; }'; else echo 'remove_app() { return 0; }'; fi
+        echo "appid=x; work=$tmp/fin-work; usb=$tmp/fin-usb; loose=$tmp/fin-loose; state=$tmp/fin-state; trap cleanup EXIT"
+        echo 'ok "the steps"'
+        [ "$2" = fail ] && echo 'bad "a step"'
+        echo 'finish "vm-play-check perms"'
+    } > "$tmp/fin.sh"
+    bash "$tmp/fin.sh"; echo "rc=$?"
+}
+got="$(fin ok pass)"
+[ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: PASS" ] && [ "$(echo "$got" | tail -1)" = "rc=0" ] && pass "play: a clean run ends with the PASS verdict and exit 0" || fail "play: a clean run: $got"
+got="$(fin busy pass)"
+[ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && ! echo "$got" | grep -q '^vm-play-check perms: PASS' \
+    && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
+got="$(fin ok fail)"
+[ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 8 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+    && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
+# the check mode stops the app it launched and waits for its end before the cleanup removes it
+stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"
+sw() { # <expect_exit result: 0|1>
+    bash -c "stop_app() { echo stop; }; expect_exit() { echo \"exit \$*\"; return $1; }; $stop_fn; stop_wait play.x 1; echo rc=\$?"
+}
+[ "$(sw 0 | tr '\n' ' ')" = "stop exit play.x 1 60 *quit Stop ends play.x rc=0 " ] && pass "play: stop_wait stops, then waits for the app's AppExited" || fail "play: stop_wait: $(sw 0)"
+got="$(bash -c "stop_app() { :; }; expect_exit() { echo \"what=\$5\"; }; $stop_fn; stop_wait play.x 2 'the second Stop ends the game'")"
+[ "$got" = "what=the second Stop ends the game" ] && pass "play: stop_wait passes the caller's message to expect_exit" || fail "play: stop_wait's message: $got"
+[ "$(grep -c '^    stop_app$' "$pcs")" = 1 ] && [ "$(grep -c 'stop_wait "$app" [12] "' "$pcs")" = 3 ]     && pass "play: the one Stop-then-AppExited pair is stop_wait (no copy of it in launch, launch-windows, running)" || fail "play: a Stop and an expect_exit are written out beside stop_wait"
+[ "$(sw 1 | tail -1)" = "rc=1" ] && pass "play: stop_wait fails when the AppExited never comes" || fail "play: stop_wait passed without an AppExited"
+grep -q 'start_app "play.$appid" 1 && stop_wait "play.$appid" 1' "$pcs" && ! grep -q 'Session1.Launch starts play' "$pcs" \
+    && pass "play: the check mode stops the launched app and waits for it (RUY-1265's guard would refuse the cleanup)" || fail "play: the check mode launches without stopping"
+# running: sign in before the launch, and a refused Freeze prints the reply
+run_block="$(sed -n '/^running_checks() {/,/^}/p' "$pcs")"
+si="$(echo "$run_block" | grep -n 'sign_in "$lprof"' | head -1 | cut -d: -f1)"; sa="$(echo "$run_block" | grep -n 'start_app "$app" 1' | head -1 | cut -d: -f1)"
+[ -n "$si" ] && [ -n "$sa" ] && [ "$si" -lt "$sa" ] && pass "play: running signs the profile in before it launches (Freeze answers not-allowed to nobody)" || fail "play: running does not sign in before the launch"
+echo "$run_block" | grep -q 'bad "Freeze of $linst: $out"' && pass "play: a refused Freeze prints its reply" || fail "play: a refused Freeze prints no reply"
+
+# -PadShutdown's precondition: the Wayland test app that `display` installs and `display-clean` removes (RUY-1318)
+echo "== vm-reboot-check.ps1 -PadShutdown preconditions (RUY-1318) =="
+rb="$here/vm-reboot-check.ps1"
+grep -q 'flatpak info --system org.ruyaos.TestWaylandClient >/dev/null 2>&1 && echo installed' "$rb" && grep -q 'if (($hasApp | Out-String) -notmatch "installed") {' "$rb" && grep -q "FAIL: -PadShutdown needs the Wayland test app" "$rb" && grep -q "not 'display-clean'" "$rb" \
+    && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'bash /root/$($halves.script) shutdown"' "$rb" | head -1 | cut -d: -f1)" ] \
+    && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'systemctl reboot' "$rb" | head -1 | cut -d: -f1)" ] \
+    && pass "vm-reboot-check.ps1 -PadShutdown asks the guest for the Wayland test app before the first half and the reboot" || fail "vm-reboot-check.ps1 -PadShutdown has no precondition check before the reboot"
+! grep -q 'then display-clean' "$here/vm-input-check.sh" && [ "$(grep -c "display' first and not display-clean, which removes it" "$here/vm-input-check.sh")" = 2 ] \
+    && pass "vm-input-check.sh tells the truth about display-clean (it removes the Wayland test app)" || fail "vm-input-check.sh: the missing-app message still says to run display-clean"
+sed -n '/^display-clean)/,/^clean)/p' "$here/vm-session-check.sh" | grep -q 'drop_test_apps "$wclient"' \
+    && pass "vm-session-check.sh display-clean really drops the test app (why -PadShutdown must not follow it)" || fail "vm-session-check.sh display-clean no longer drops the Wayland test app: the -PadShutdown message is stale"
+grep -q 'ORDER MATTERS' "$here/vm-queue.ps1" && grep -q 'Get-QueueOrderWarnings \$Checks' "$here/vm-queue.ps1" && grep -q 'Get-CheckResult \$code' "$here/vm-queue.ps1" && ! grep -q '^function Keyline' "$here/vm-queue.ps1" \
+    && pass "vm-queue.ps1 documents the order, warns about it and takes its verdict and key line from the library (lint-vm-checks.ps1 tests those)" || fail "vm-queue.ps1: order warning, result mapping or key line is not wired"
 
 echo
 if [ "$fails" = 0 ]; then echo "vm-check tests: all passed"; else echo "vm-check tests: $fails failed"; fi
