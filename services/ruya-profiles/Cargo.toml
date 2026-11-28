@@ -15,7 +15,7 @@ password-hash = { version = "0.5", features = ["getrandom"] }  # OsRng for salts
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
-futures-lite = "2"
+ruya-bus = { path = "../ruya-bus" }  # serving Profiles1 on the system or session bus, the one way (RUY-1153)
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # prctl(PR_SET_DUMPABLE, 0): no root peer reads the store through /proc/<pid>/root (RUY-1130); the

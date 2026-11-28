@@ -26,7 +26,8 @@ PrivateDevices=yes
 PrivateIPC=yes
 # The PIN store is ruya-profiles' alone, also through /sysroot, where /var comes from (RUY-1130,
 # scripts/lint-private-state.ps1).
-InaccessiblePaths=/var/lib/ruyaos/profiles /sysroot
+# So is the ROM collection ruya-gamedata's (ADR-048, RUY-1153).
+InaccessiblePaths=/var/lib/ruyaos/profiles /var/lib/ruyaos/roms /sysroot
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 SystemCallFilter=@system-service

@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ruya-play-format = { path = "../ruya-play-format" }  # the one parser: Source, validate, Problem
+ruya-ids = { path = "../ruya-ids" }  # the one plain-text rule of the job records (RUY-1153)
 ruya-play-trust = { path = "../ruya-play-trust" }  # inspect, tiers, continuity, revocation
 ruya-play-art = { path = "../ruya-play-art" }  # art and video vetting
 ruya-flatpak = { path = "../ruya-flatpak" }  # the override reset command line the Store runs too

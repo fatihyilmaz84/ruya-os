@@ -174,7 +174,7 @@ fn a_remove_uninstalls_records_it_and_keeps_the_key() {
     assert_eq!(record.kind, JobKind::Remove);
     assert_eq!(record.state, JobState::Finished);
     assert_eq!(record.app, format!("play.{ID}"));
-    assert_eq!(record.name, "Mini");
+    assert_eq!(record.name(), "Mini");
     assert_eq!(record.percent, 100);
 
     // The key record survived (the player's data is kept): another key is still refused, the
@@ -305,10 +305,7 @@ fn a_remove_lifts_the_hold_of_its_id() {
 fn jobs_carry_the_apps_name_and_old_tables_read_without_one() {
     let h = installed_game();
     let install = h.importer.list_jobs().remove(0);
-    assert_eq!(
-        (install.kind, install.name.as_str()),
-        (JobKind::Install, "Mini")
-    );
+    assert_eq!((install.kind, install.name()), (JobKind::Install, "Mini"));
     let (_, job) = h.importer.queue_verify(ID);
     let verify = h
         .importer
@@ -316,12 +313,12 @@ fn jobs_carry_the_apps_name_and_old_tables_read_without_one() {
         .into_iter()
         .find(|j| j.job == job)
         .unwrap();
-    assert_eq!(verify.name, "Mini");
+    assert_eq!(verify.name(), "Mini");
     h.importer.run_next(&mut |_| {}).unwrap();
     // The name survives a restart.
     let Harness { root, .. } = h;
     let h = Harness::open_in(root, Setup::default());
-    assert!(h.importer.list_jobs().iter().all(|j| j.name == "Mini"));
+    assert!(h.importer.list_jobs().iter().all(|j| j.name() == "Mini"));
     // A table written before the field existed has none.
     let text = std::fs::read_to_string(h.cfg.jobs_file()).unwrap();
     let old: String = text
@@ -332,7 +329,38 @@ fn jobs_carry_the_apps_name_and_old_tables_read_without_one() {
     assert!(!old.contains("Mini"));
     let (_, jobs) = ruya_play::core::jobs::decode(&old);
     assert_eq!(jobs.len(), 2);
-    assert!(jobs.iter().all(|j| j.name.is_empty()));
+    assert!(jobs.iter().all(|j| j.name().is_empty()));
+}
+
+/// RUY-1153: the install path never writes a name the job file's load rule would drop. A
+/// manifest name with a direction override is refused by the format (`text.bidi`, before the
+/// name is taken), and its job record (no name) survives a restart; any name that does reach the
+/// record goes through `JobRecord::set_name` (its unit test in `core::jobs`).
+#[test]
+fn a_name_with_a_direction_override_is_refused_and_its_record_survives_a_restart() {
+    for bad in ["Mi\u{202e}ni", "Mi\u{2066}ni"] {
+        let mut fx = game();
+        fx.manifest["name"] = serde_json::json!({ "en": bad });
+        let setup = Setup {
+            packages: vec![(pkg_path("game.play"), Pkg::signed(&fx))],
+            ..Setup::default()
+        };
+        let mut h = setup.build();
+        assert_eq!(h.install().status, JobStatus::InvalidPackage, "{bad:?}");
+        let Harness { root, .. } = h;
+        let h = Harness::open_in(root, Setup::default());
+        let jobs = h.importer.list_jobs();
+        assert_eq!(
+            jobs.len(),
+            1,
+            "{bad:?}: the record is kept across the restart"
+        );
+        assert_eq!(
+            (jobs[0].kind, jobs[0].status, jobs[0].name()),
+            (JobKind::Install, Some(JobStatus::InvalidPackage), ""),
+            "{bad:?}"
+        );
+    }
 }
 
 #[test]

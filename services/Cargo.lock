@@ -1130,6 +1130,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-bus"
+version = "0.1.0"
+dependencies = [
+ "futures-lite",
+ "zbus",
+]
+
+[[package]]
 name = "ruya-calendar"
 version = "0.1.0"
 dependencies = [
@@ -1178,6 +1186,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-gamedata"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "ruya-accounts",
+ "ruya-bus",
+ "ruya-contract-test",
+ "ruya-fs",
+ "ruya-ids",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+ "zbus",
+]
+
+[[package]]
 name = "ruya-ids"
 version = "0.1.0"
 
@@ -1189,6 +1214,7 @@ dependencies = [
  "evdev",
  "futures-lite",
  "libc",
+ "ruya-accounts",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-ids",
@@ -1307,6 +1333,7 @@ dependencies = [
  "rustix",
  "ruya-contract-test",
  "ruya-flatpak",
+ "ruya-ids",
  "ruya-play-art",
  "ruya-play-format",
  "ruya-play-trust",
@@ -1372,10 +1399,10 @@ name = "ruya-profiles"
 version = "0.1.0"
 dependencies = [
  "argon2",
- "futures-lite",
  "password-hash",
  "rustix",
  "ruya-accounts",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-ids",
  "ruya-users",

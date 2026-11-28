@@ -4022,6 +4022,215 @@ for case in "deputy_ok:FAIL: Register with /etc/shadow on /.flatpak-info: 'regis
     expect_contains "platform deputy: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
 
+# RUY-1153: vm-roms-check.sh service, policy, fd and inplace (ADR-048 A5, A10) against fakes: the unit's
+# uids, capabilities, network, dumpability, modes and read-only view; who may call GameData1; what OpenEntry
+# hands out and refuses (the fd rule, the 128-member cap); a drive mounted after the start. One fake over
+# systemctl, busctl, setpriv, id, stat, nsenter, journalctl, mount, umount, chown, mkfifo, ln,
+# systemd-analyze, xdg-dbus-proxy, ls of the fake /proc/<pid>/root and the probe's GameData1 roles; the
+# planting and the index (python3) run for real in a temporary collection. FAKE_BUG breaks one fact.
+echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
+rt="$tmp/roms"; mkdir -p "$rt/bin" "$rt/proc/100/net" "$rt/coll" "$rt/state" "$rt/work"
+cat > "$rt/fake.py" <<'PYEOF'
+import os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+who = os.environ.get("FAKE_AS", "root")
+rt = os.environ["FAKE_RT"]
+line = " ".join(args)
+if tool == "systemctl":
+    if args[0] == "is-active":
+        print("inactive" if "down" in bugs else "active")
+    elif "MainPID" in line:
+        print("MainPID=100")
+    sys.exit(0)
+if tool == "id":
+    print("980")
+    sys.exit(0)
+if tool == "stat":
+    p = args[-1]
+    if p.endswith("systems.toml"):
+        print("644 root")
+    elif p.endswith("state") and "state_root" in bugs:
+        print("700 root")
+    else:
+        print("755 ruya-gamedata" if "coll_open" in bugs and p.endswith("coll") else "700 ruya-gamedata")
+    sys.exit(0)
+if tool == "nsenter":
+    if os.path.exists(os.path.join(rt, "mounted")) and "no_propagation" not in bugs:
+        print("tmpfs rw,nosuid,nodev,relatime,size=16384k,mode=700,uid=980,gid=980")
+    else:
+        print("xfs rw,relatime" if "view_rw" in bugs else "xfs ro,relatime,seclabel")
+    sys.exit(0)
+if tool == "busctl":
+    if args[0] == "get-property" or "get-property" in args:
+        print('s "p1"')
+        sys.exit(0)
+    member = args[args.index("org.ruyaos.GameData1", args.index("org.ruyaos.GameData1") + 1) + 1]
+    denied = "Call failed: Access denied"
+    if member == "ListSystems":
+        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_all" in bugs) or (who == "ruya-p1" and "profile_allowed" in bugs)
+        print('sa(sss) "ok" 17 "nes" "Nintendo Entertainment System" "Nintendo - Nintendo Entertainment System"' if allowed and "few_systems" not in bugs
+              else 'sa(sss) "ok" 2 "nes" "N" "L"' if allowed else denied)
+    elif member == "ListEntries":
+        print(denied if "platform_denied" in bugs else 'saa{sv} "ok" 0')
+    elif member == "OpenEntry":
+        print('sa(sh) "invalid-argument" 0')
+    sys.exit(0)
+if tool == "journalctl":
+    ids = {n: "c0ffee%026x" % n for n in range(1, 20)}
+    if "no_leftout" not in bugs:
+        print('ruya-gamedata: index: left out entry 7 ("%s"): 129 members, not 1 to 128' % ids[8])
+    why = {3: "wr.nes: group- or other-writable (mode 0666)", 4: "own.nes: owned by uid 1000, a uid an app can run as",
+           5: "guest.nes: owned by uid 50000, a uid an app can run as", 6: "link.nes: Too many levels of symbolic links (os error 40)",
+           7: "fifo.nes: not a regular file (Fifo)"}
+    for n, w in why.items():
+        if not ("silent_" + str(n)) in bugs:
+            print("ruya-gamedata: OpenEntry %s: no fd handed out: nes/%s/%s" % (ids[n], ids[n], w))
+    sys.exit(0)
+if tool == "systemd-analyze":
+    print("-> Overall exposure level for ruya-gamedata.service: 0.8 SAFE")
+    sys.exit(0)
+if tool == "probe":
+    # vm-roms-probe.py gd-open <id> [<user>] | gd-call <socket> <member>
+    if args[0] == "gd-call":
+        print("CALL ok" if "sandbox_reaches" in bugs else "CALL org.freedesktop.DBus.Error.ServiceUnknown")
+        sys.exit(0)
+    rid = args[1]
+    n = int(rid[-2:], 16) if len(rid) == 32 else -1
+    inplace = os.path.exists(os.path.join(rt, "mounted"))
+    def ok(names, mode="0644"):
+        print("OPEN status=ok members=%d fds=%d names=%s" % (len(names), len(names), ",".join(names)))
+        for name in names:
+            print("FD %s flags=O_RDONLY mode=%s uid=980 size=16" % (name, mode))
+            if inplace:
+                print("REOPEN %s as root O_RDONLY: ok" % name)
+                print("REOPEN %s as root O_RDWR: ok" % name)
+                if len(args) > 2:
+                    print("REOPEN %s as nobody O_RDWR: %s" % (name, "ok" if "drive_writable" in bugs else "EACCES"))
+            else:
+                print("REOPEN %s as root O_RDONLY: ok" % name)
+                print("REOPEN %s as root O_RDWR: %s" % (name, "ok" if "view_writable" in bugs else "EROFS"))
+                print("REOPEN %s as root O_WRONLY|O_APPEND: %s" % (name, "ok" if "view_writable" in bugs else "EROFS"))
+                if len(args) > 2:
+                    print("REOPEN %s as nobody O_RDWR: EACCES" % name)
+    refused = "OPEN status=failed members=0 fds=0 names="
+    if n == -1:
+        print("OPEN status=invalid-argument members=0 fds=0 names=")
+    elif n == 1:
+        ok(["good.nes"])
+    elif n == 2:
+        ok(["track01.bin", "disc.cue", "track02.bin"] if "set_order" in bugs else ["disc.cue", "track01.bin", "track02.bin"])
+    elif n == 3:
+        ok(["wr.nes"], "0666") if "wr_leaves" in bugs else print(refused)
+    elif n == 4:
+        ok(["own.nes"]) if "own_leaves" in bugs else print(refused)
+    elif n in (5, 6, 7):
+        print(refused)
+    elif n == 8:
+        ok(["m1.bin"]) if "big_found" in bugs else print("OPEN status=not-found members=0 fds=0 names=")
+    elif n == 9:
+        print("OPEN status=not-found members=0 fds=0 names=")
+    elif n == 17:
+        ok(["good.nes"])
+    elif n in (18, 19):
+        ok(["x.nes"], "0666") if "ip_wr_leaves" in bugs and n == 18 else print(refused)
+    sys.exit(0)
+PYEOF
+for t in systemctl busctl id stat nsenter journalctl systemd-analyze; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rt/fake.py" "$t" > "$rt/bin/$t"; chmod +x "$rt/bin/$t"
+done
+# setpriv as a user: the fake tools read who calls from FAKE_AS.
+printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rt/bin/setpriv"; chmod +x "$rt/bin/setpriv"
+# No chown on the host; mkfifo and ln -s make plain files; mount and umount mark the drive; the proxy exits.
+printf '#!/bin/sh\nexit 0\n' > "$rt/bin/chown"; chmod +x "$rt/bin/chown"
+printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/mkfifo"; chmod +x "$rt/bin/mkfifo"
+printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/ln"; chmod +x "$rt/bin/ln"
+printf '#!/bin/sh\n: > "%s/mounted"\n' "$rt" > "$rt/bin/mount"; chmod +x "$rt/bin/mount"
+printf '#!/bin/sh\nrm -f "%s/mounted"\n' "$rt" > "$rt/bin/umount"; chmod +x "$rt/bin/umount"
+printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-dbus-proxy"
+# ls of the fake /proc/<pid>/root: closed to the service's own uid (not dumpable) unless FAKE_BUG=dumpable.
+printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
+cat > "$rt/bin/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *vm-roms-probe.py\ gd-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+exec "$realpy" "\$@"
+SHIMEOF
+chmod +x "$rt/bin/python3"
+: > "$rt/systems.toml"
+roms() { # <mode>; FAKE_BUG in the environment
+    printf 'Name:\truya-gamedata\nUid:\t%s\t%s\t%s\t%s\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' \
+        "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
+    printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
+    [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
+    rm -f "$rt/mounted"
+    FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
+        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
+}
+out="$(roms service)"
+for want in "PASS: ruya-gamedata.service is active" "runs as ruya-gamedata (every uid 980)" "its CapEff is 0" "its CapBnd is 0" "its CapAmb is 0" \
+    "no network: its namespace has lo only" "it is not dumpable" "$rt/coll is 700 ruya-gamedata" "$rt/state is 700 ruya-gamedata" \
+    "systems.toml is 644 root" "is read-only in its namespace" "ListSystems answers ok with 17 systems" "Overall exposure" "ALL CHECKS PASSED"; do
+    expect_contains "roms service: $want" "$out" "$want"
+done
+expect_lacks "roms service: no FAIL when all is well" "$out" "FAIL"
+for case in "GD_UID=0:FAIL: the service's uids are '0 0 0 0', want ruya-gamedata's 980" "GD_EFF=0000000000000400:FAIL: its CapEff is '0000000000000400'" \
+    "GD_BND=000001ffffffffff:FAIL: its CapBnd is '000001ffffffffff'" "GD_NET=1:FAIL: its network interfaces are 'lo eth0 '" \
+    "FAKE_BUG=dumpable:FAIL: its own uid lists /proc/100/root" "FAKE_BUG=state_root:FAIL: $rt/state is '700 root'" \
+    "FAKE_BUG=coll_open:FAIL: $rt/coll is '755 ruya-gamedata'" "FAKE_BUG=view_rw:FAIL: the view /run/ruya-gamedata/ro in its namespace is 'xfs rw,relatime'" \
+    "FAKE_BUG=few_systems:FAIL: ListSystems:" "FAKE_BUG=down:FAIL: ruya-gamedata.service is not active"; do
+    # The command substitution is a subshell: the export stays in it.
+    out="$(export "${case%%:*}"; roms service)"
+    expect_contains "roms service: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms service: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(roms policy)"
+for want in "PASS: root may call ListSystems" "PASS: ruya-shell may call ListSystems" "PASS: ruya-platform may call ListEntries" \
+    "PASS: ruya-platform may call OpenEntry" "PASS: ruya-platform may not call ListSystems" "PASS: ruya-p1 (a profile user) may not call GameData1" \
+    "PASS: a sandbox cannot reach GameData1" "ALL CHECKS PASSED"; do
+    expect_contains "roms policy: $want" "$out" "$want"
+done
+expect_lacks "roms policy: no FAIL when all is well" "$out" "FAIL"
+for case in "platform_all:FAIL: ruya-platform may not call ListSystems" "profile_allowed:FAIL: ruya-p1 (a profile user) may not call GameData1" \
+    "platform_denied:FAIL: ruya-platform may call ListEntries" "sandbox_reaches:FAIL: a sandbox cannot reach GameData1"; do
+    out="$(FAKE_BUG="${case%%:*}" roms policy)"
+    expect_contains "roms policy: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
+out="$(roms fd)"
+for want in "PASS: the entry of 129 members is left out" "PASS: a good member: ok, one fd" "PASS: its fd is O_RDONLY" "PASS: it reopens read-only" \
+    "PASS: root cannot reopen it for writing: EROFS" "PASS: nobody cannot reopen it for writing" "PASS: a set of three: three fds in the index's order" \
+    "PASS: wr.nes is refused" "PASS: own.nes is refused" "PASS: guest.nes is refused" "PASS: link.nes is refused" "PASS: fifo.nes is refused" \
+    "PASS: the journal says why own.nes stayed" "PASS: the left-out entry is not found" "PASS: an id that is not one is invalid" "ALL CHECKS PASSED"; do
+    expect_contains "roms fd: $want" "$out" "$want"
+done
+expect_lacks "roms fd: no FAIL when all is well" "$out" "FAIL"
+idx="$(cat "$rt/state/index.json" 2>/dev/null)"
+[ -z "$idx" ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/work/index-backup" ] && pass "roms fd: the planted entries and index are gone afterwards" \
+    || fail "roms fd: left behind: index '${idx:0:40}', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
+for case in "wr_leaves:FAIL: wr.nes is refused" "own_leaves:FAIL: own.nes is refused" "view_writable:FAIL: root cannot reopen it for writing" \
+    "big_found:FAIL: the left-out entry is not found" "no_leftout:FAIL: the entry of 129 members is left out" "set_order:FAIL: a set of three" \
+    "silent_5:FAIL: the journal says why guest.nes stayed"; do
+    out="$(FAKE_BUG="${case%%:*}" roms fd)"
+    expect_contains "roms fd: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
+# A real index is kept: planted around, put back byte for byte.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+roms fd >/dev/null
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && pass "roms fd: the real index is put back" || fail "roms fd: the real index is not put back: $(cat "$rt/state/index.json")"
+rm -f "$rt/state/index.json"
+out="$(roms inplace)"
+for want in "PASS: the drive reached the service's view read-write" "PASS: a 0666 file on the drive is refused" \
+    "PASS: a file a profile uid owns on the drive is refused" "PASS: a good file on the drive: ok, one fd" "PASS: its fd does not reopen for writing as nobody" "ALL CHECKS PASSED"; do
+    expect_contains "roms inplace: $want" "$out" "$want"
+done
+expect_lacks "roms inplace: no FAIL when all is well" "$out" "FAIL"
+[ ! -f "$rt/mounted" ] && pass "roms inplace: the drive is unmounted afterwards" || fail "roms inplace: the drive is still mounted"
+for case in "no_propagation:FAIL: the drive mounted after the start is not the service's view read-write" "ip_wr_leaves:FAIL: a 0666 file on the drive is refused" \
+    "drive_writable:FAIL: its fd does not reopen for writing as nobody"; do
+    out="$(FAKE_BUG="${case%%:*}" roms inplace)"
+    expect_contains "roms inplace: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
+
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
 # cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch
 # grant bound to A's instance and dropped at the end of its run; each can FAIL. One fake over busctl

@@ -22,6 +22,14 @@ pub const PROFILE_COMMENT: &str = "RuyaOS profile";
 /// The passwd comment of a temporary guest user: the marker the wipe checks before `userdel`.
 pub const GUEST_COMMENT: &str = "RuyaOS profile (guest)";
 
+/// True for every uid a profile user has or could get (a regular profile's `FIRST_REGULAR_UID` to
+/// `REGULAR_ID_MAX`, a guest's `GUEST_UIDS`): the uids an app can run as. By number, not by name,
+/// so a profile made later or a removed profile's leftover uid is covered too, and system users
+/// named `ruya-<word>` (`ruya-shell`, `ruya-gamedata`) are not (RUY-1153, ADR-048 A10 point 2).
+pub fn may_be_profile_uid(uid: u32) -> bool {
+    (FIRST_REGULAR_UID..=REGULAR_ID_MAX).contains(&uid) || GUEST_UIDS.contains(&uid)
+}
+
 /// Which kind of profile user to make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountKind {
@@ -140,6 +148,16 @@ mod tests {
         assert!(joined.contains("--comment RuyaOS profile -K"), "{joined}");
         assert_eq!(args.last().map(String::as_str), Some("ruya-p3"));
         assert!(REGULAR_ID_MAX < *GUEST_UIDS.start());
+    }
+
+    #[test]
+    fn profile_uids_are_the_regular_and_the_guest_range() {
+        for uid in [1000, 1001, 49999, 50000, 54321, 59999] {
+            assert!(may_be_profile_uid(uid), "{uid}");
+        }
+        for uid in [0, 1, 989, 999, 60000, 65534, u32::MAX] {
+            assert!(!may_be_profile_uid(uid), "{uid}");
+        }
     }
 
     #[test]

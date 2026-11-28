@@ -100,7 +100,7 @@ pub fn job_record(r: &JobRecord, position: u32) -> Dict {
         ("kind", Value::from(r.kind.as_str().to_string())),
         ("path", Value::from(r.path.clone())),
         ("app", Value::from(r.app.clone())),
-        ("title", Value::from(r.name.clone())),
+        ("title", Value::from(r.name().to_owned())),
         ("state", Value::from(r.state.as_str().to_string())),
         ("status", Value::from(status.to_string())),
         ("reason", Value::from(r.reason().to_string())),

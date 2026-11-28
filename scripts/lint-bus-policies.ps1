@@ -20,7 +20,7 @@
 #      - a service user or a caller may receive exactly the signals its unit follows (rule 6's "signal_followers",
 #        its follower unit running as that user): receive_sender, receive_type="signal", receive_path,
 #        receive_interface and receive_member, all exact, nothing else (ruya-platform follows Profiles1, RUY-1137);
-#      - a service user (ruya-library, ruya-input, ruya-profiles: ADR-049, ruya-platform: ADR-047) may `allow own`, plus one declared signal allow per entry of
+#      - a service user (ruya-library, ruya-input, ruya-profiles: ADR-049, ruya-platform: ADR-047, ruya-gamedata: ADR-048) may `allow own`, plus one declared signal allow per entry of
 #        image/security-baseline.json "service_signals" (ADR-045 amendment, owner 2026-11-25, RUY-1196): exactly the
 #        attributes send_destination, send_type="signal", send_path, send_interface, send_member, all exact (no
 #        wildcard, none empty), equal to an entry of that user, and the member is a <signal> of that interface in
@@ -64,7 +64,7 @@ param([string]$Root, [switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Root) { $Root = $Repo }
-$ownerOnlyUsers = @("ruya-library", "ruya-input", "ruya-profiles", "ruya-platform")
+$ownerOnlyUsers = @("ruya-library", "ruya-input", "ruya-profiles", "ruya-platform", "ruya-gamedata")
 
 # The attributes that narrow a receive rule in dbus-daemon(1): with one of them the rule matches only some signals.
 # Attribute names are matched case-insensitively here and in the receive-deny check on purpose: a rule that

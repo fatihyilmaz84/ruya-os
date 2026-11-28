@@ -17,7 +17,8 @@ StandardInput=socket
 StandardOutput=journal
 StandardError=journal
 # The PIN store is ruya-profiles' alone, also through /sysroot, where /var comes from (RUY-1130).
-InaccessiblePaths=/var/lib/ruyaos/profiles /sysroot
+# So is the ROM collection ruya-gamedata's (ADR-048, RUY-1153).
+InaccessiblePaths=/var/lib/ruyaos/profiles /var/lib/ruyaos/roms /sysroot
 # useradd and userdel write /etc/passwd, /etc/group, /etc/shadow (mode 0000) and /etc/subuid, and
 # make, chown and remove the home under /var/home (copying /etc/skel). Nothing else (T-126; checked
 # with scripts/vm-profiles-check.sh create, guests and lifecycle).

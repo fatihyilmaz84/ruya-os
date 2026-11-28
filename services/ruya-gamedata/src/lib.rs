@@ -1,0 +1,15 @@
+//! ruya-gamedata: the console's one shared ROM collection (ADR-048, RUY-1153). The rules are pure
+//! and tested on any host: the systems (`systems.rs`, the data file `/usr/share/ruyaos/systems.toml`),
+//! the layout of the collection (`layout.rs`), the index of its entries and its pages
+//! (`index.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
+//! (`collection.rs`). The fd door itself, `openat2` and `fstat` through the read-only view, is
+//! Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
+
+pub mod collection;
+pub mod dbus;
+pub mod fdrule;
+pub mod index;
+pub mod layout;
+pub mod open;
+pub mod status;
+pub mod systems;

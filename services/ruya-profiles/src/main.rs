@@ -48,18 +48,5 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let iface = ProfilesIface::new(ProfileService::new(store, system_accounts(session)));
 
-    futures_lite::future::block_on(async {
-        let builder = if session {
-            zbus::connection::Builder::session()?
-        } else {
-            zbus::connection::Builder::system()?
-        };
-        let _connection = builder
-            .name(BUS_NAME)?
-            .serve_at(OBJECT_PATH, iface)?
-            .build()
-            .await?;
-        std::future::pending::<()>().await;
-        Ok::<(), Box<dyn Error>>(())
-    })
+    ruya_bus::serve_forever(session, BUS_NAME, OBJECT_PATH, iface)
 }

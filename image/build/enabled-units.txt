@@ -9,6 +9,7 @@ ruya-flathub-remote.service   adds the Flathub remote once
 ruya-grub-menu.service        boot menu policy on disks with an older GRUB config (T-269)
 ruya-inputd.service           controller input
 ruya-library.service          library service
+ruya-gamedata.service         the shared ROM collection, org.ruyaos.GameData1 (ADR-048, RUY-1153)
 ruya-profiles.service         profiles and PINs
 ruya-session.service          launches apps for the profiles
 ruya-store.service            Flatpak store

@@ -1,0 +1,92 @@
+# The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153), read by ruya-gamedata at
+# start: one [[system]] per system, with exactly three keys. `id` is [a-z0-9_]{1,32} (`all` and
+# `manage` are reserved) and names the collection's folder (/var/lib/ruyaos/roms/<id>/), the
+# consent key `roms.<id>`, `x-ruya-systems` and `requires.rom.system`, so an id is never renamed.
+# `name` is the display name, `libretro` the libretro-database name of the system (owner decision
+# (b), RUY-1151: identification data, fetched later). No BIOS: apps bring their own (owner decision
+# (a)). The file is data: a new system is a new block here.
+
+[[system]]
+id = "nes"
+name = "Nintendo Entertainment System"
+libretro = "Nintendo - Nintendo Entertainment System"
+
+[[system]]
+id = "snes"
+name = "Super Nintendo Entertainment System"
+libretro = "Nintendo - Super Nintendo Entertainment System"
+
+[[system]]
+id = "n64"
+name = "Nintendo 64"
+libretro = "Nintendo - Nintendo 64"
+
+[[system]]
+id = "gb"
+name = "Game Boy"
+libretro = "Nintendo - Game Boy"
+
+[[system]]
+id = "gbc"
+name = "Game Boy Color"
+libretro = "Nintendo - Game Boy Color"
+
+[[system]]
+id = "gba"
+name = "Game Boy Advance"
+libretro = "Nintendo - Game Boy Advance"
+
+[[system]]
+id = "nds"
+name = "Nintendo DS"
+libretro = "Nintendo - Nintendo DS"
+
+[[system]]
+id = "mastersystem"
+name = "Sega Master System"
+libretro = "Sega - Master System - Mark III"
+
+[[system]]
+id = "megadrive"
+name = "Sega Mega Drive / Genesis"
+libretro = "Sega - Mega Drive - Genesis"
+
+[[system]]
+id = "gamegear"
+name = "Sega Game Gear"
+libretro = "Sega - Game Gear"
+
+[[system]]
+id = "saturn"
+name = "Sega Saturn"
+libretro = "Sega - Saturn"
+
+[[system]]
+id = "dreamcast"
+name = "Sega Dreamcast"
+libretro = "Sega - Dreamcast"
+
+[[system]]
+id = "psx"
+name = "PlayStation"
+libretro = "Sony - PlayStation"
+
+[[system]]
+id = "ps2"
+name = "PlayStation 2"
+libretro = "Sony - PlayStation 2"
+
+[[system]]
+id = "psp"
+name = "PlayStation Portable"
+libretro = "Sony - PlayStation Portable"
+
+[[system]]
+id = "pcengine"
+name = "PC Engine / TurboGrafx-16"
+libretro = "NEC - PC Engine - TurboGrafx 16"
+
+[[system]]
+id = "atari2600"
+name = "Atari 2600"
+libretro = "Atari - 2600"
