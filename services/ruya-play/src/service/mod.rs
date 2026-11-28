@@ -1,11 +1,13 @@
 //! The service around the importer core (RUY-829): the D-Bus side's checks ([`gates`]), the
-//! candidates on removable drives ([`sources`]), the Flatpak commit ([`commit`]) and, on Linux,
+//! candidates on removable drives ([`sources`]), the Flatpak commit ([`commit`]), the apps
+//! `Session1` lists as running ([`session`], for the running-app guard, RUY-1265) and, on Linux,
 //! the helper's opener inside its unit ([`fd_source`]). The D-Bus adapter is [`crate::dbus`].
 
 pub mod commit;
 #[cfg(target_os = "linux")]
 pub mod fd_source;
 pub mod gates;
+pub mod session;
 pub mod sources;
 
 use crate::core::codes;

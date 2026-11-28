@@ -569,6 +569,11 @@ Item {
                 compare(PlayCopy.jobStatusText(status, ""), expected[status], status)
             compare(PlayCopy.jobStatusText("disk-full", "2.0 GB"), "There isn't enough space. Free 2.0 GB, then try again.")
             compare(PlayCopy.jobStatusText("offline", ""), "You need the internet once to install this game. Connect, then try again.")
+            // RUY-1265: app-running follows the job's kind; an install that meets a running game is an update.
+            compare(PlayCopy.jobStatusText("app-running", ""), "Close the game to update it.")
+            compare(PlayCopy.jobStatusText("app-running", "", "install"), "Close the game to update it.")
+            compare(PlayCopy.jobStatusText("app-running", "", "remove"), "Close the game to uninstall it.")
+            compare(PlayCopy.jobStatusText("app-running", "", "rollback"), "Close the game to roll it back.")
             const methods = {
                 "forbidden": "Only an admin can install from USB.",
                 "busy": "Another install is running. Try again when it ends.",

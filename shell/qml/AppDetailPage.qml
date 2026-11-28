@@ -323,6 +323,9 @@ Page {
     function phaseText() {
         if (!page.job)
             return qsTr("Waiting…")
+        // Play's job record has no kind: only a rollback this page asked for says so (the page's own `kind`).
+        if (page.kind === "rollback")
+            return qsTr("Rolling back…")
         switch (page.job.phase) {
         case "download": return qsTr("Downloading…")
         case "install": return qsTr("Installing…")
@@ -341,6 +344,8 @@ Page {
         case "busy": return qsTr("Another change is running. Try again in a moment.")
         case "incompatible": return qsTr("Needs a newer RuyaOS")
         case "play-managed": return qsTr("This game is managed by the Play service, not the Store.")
+        // Play refused the removal at its point of no return: the game runs (05 §7.3, RUY-1265).
+        case "app-running": return PlayCopy.jobStatusText(status, "", "remove")
         }
         return qsTr("Something went wrong. You can try again.")
     }

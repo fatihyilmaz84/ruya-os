@@ -310,12 +310,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+83"/>
+        <location line="+88"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-88"/>
         <source>Community</source>
         <translation>Community</translation>
     </message>
@@ -435,6 +435,11 @@ This can&apos;t be undone.</translation>
         <translation>Waiting…</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Rolling back…</source>
+        <translation>Rolling back…</translation>
+    </message>
+    <message>
         <location line="+2"/>
         <source>Downloading…</source>
         <translation>Downloading…</translation>
@@ -490,7 +495,7 @@ This can&apos;t be undone.</translation>
         <translation>This game is managed by the Play service, not the Store.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Something went wrong. You can try again.</source>
         <translation>Something went wrong. You can try again.</translation>
     </message>
@@ -632,7 +637,7 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-991"/>
+        <location line="-996"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -643,13 +648,13 @@ This can&apos;t be undone.</translation>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+716"/>
+        <location line="+721"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-616"/>
-        <location line="+616"/>
+        <location line="-618"/>
+        <location line="+618"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -670,7 +675,7 @@ This can&apos;t be undone.</translation>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-744"/>
+        <location line="-749"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -708,7 +713,7 @@ This can&apos;t be undone.</translation>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="+433"/>
+        <location line="+438"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -4613,7 +4618,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 · %2 %</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+15"/>
         <source>This package is damaged or incomplete. Copy it to the USB drive again.</source>
         <translation>This package is damaged or incomplete. Copy it to the USB drive again.</translation>
     </message>
@@ -4633,17 +4638,32 @@ This can&apos;t be undone.</translation>
         <translation>Unsigned packages need developer mode. An admin can turn it on in Settings.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to roll it back.</source>
+        <translation>Close the game to roll it back.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>This game was removed for safety and can&apos;t be installed.</source>
         <translation>This game was removed for safety and can&apos;t be installed.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to uninstall it.</source>
+        <translation>Close the game to uninstall it.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>This game needs a newer RuyaOS. Update the system, then try again.</source>
         <translation>This game needs a newer RuyaOS. Update the system, then try again.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to update it.</source>
+        <translation>Close the game to update it.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>There isn&apos;t enough space. Free %1, then try again.</source>
         <translation>There isn&apos;t enough space. Free %1, then try again.</translation>
     </message>
@@ -4732,7 +4752,7 @@ This can&apos;t be undone.</translation>
         <translation>Not rolled back</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>Only an admin can roll a game back.</source>
         <translation>Only an admin can roll a game back.</translation>
     </message>
@@ -4763,16 +4783,11 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>The earlier version isn&apos;t signed. An admin can turn on developer mode in Settings.</source>
-        <translation>The earlier version isn&apos;t signed. An admin can turn on developer mode in Settings.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>There isn&apos;t enough space. Free some, then try again.</source>
         <translation>There isn&apos;t enough space. Free some, then try again.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>The game wasn&apos;t rolled back. Try again.</source>
         <translation>The game wasn&apos;t rolled back. Try again.</translation>
     </message>
@@ -6463,12 +6478,12 @@ This can&apos;t be undone.</translation>
         <translation>Could not change %1. Try again.</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+67"/>
         <source>Could not uninstall %1. Try again.</source>
         <translation>Could not uninstall %1. Try again.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>%1 was uninstalled.</source>
         <translation>%1 was uninstalled.</translation>
     </message>
@@ -6500,7 +6515,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2130"/>
+        <location line="-2132"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6537,7 +6552,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+792"/>
+        <location line="+794"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>

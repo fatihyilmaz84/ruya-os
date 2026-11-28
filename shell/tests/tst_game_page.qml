@@ -729,6 +729,7 @@ Item {
             verify(!find("detailRollback").visible, "no second call while it runs")
             verify(find("detailProgress").visible)
             verify(find("detailPhase").text.startsWith("40"), find("detailPhase").text)
+            compare(find("detailPrimary").text, "Rolling back…", "the button says what runs")
             Play.mockPauseJobs(false)
             tryVerify(() => !page().working, 15000)
             tryVerify(() => toastWith("Rolled back to 1.2.0") !== undefined, 5000)
@@ -787,6 +788,58 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => toastWith("Not rolled back") !== undefined, 5000)
             compare(toastWith("Not rolled back").detail, "The game wasn't rolled back. Try again.")
+            tryVerify(() => !page().working && find("detailRollback").visible, 5000, "still kept, still offered")
+        }
+
+        // RUY-1265: Play refuses the removal of a game that started (its running-app guard): the page stays and says why;
+        // Uninstall comes back, and the focus is where the page put it while the job hid the row (its first stop, Play),
+        // as after any removal that did not finish.
+        function test_a_play_removal_of_a_running_game_says_close_it_first() {
+            installedHopper()
+            openPage({ id: tc.hopper })
+            Play.mockSetRunning("play.com.example.starhopper", true)
+            find("detailUninstall").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("uninstallCancel").activeFocus, 2000)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailError").visible, 15000)
+            compare(find("detailError").text, "Close the game to uninstall it.")
+            compare(tc.shell.currentPage, "appDetail", "the page stays: the game is still installed")
+            tryVerify(() => find("detailUninstall").visible, 3000, "Uninstall is offered again")
+            tryVerify(() => find("detailPrimary").activeFocus, 3000, "the focus is on the page's first stop")
+        }
+
+        // A rollback keeps the data and the newer build can come back: its pill is the neutral glass one; Uninstall's
+        // is the danger pill (04 §5 Dialog buttons).
+        function test_the_rollback_pill_is_neutral_and_the_uninstall_pill_is_danger() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            openRollbackCard()
+            verify(!find("uninstallGo").danger, "Roll back is not a danger pill")
+            verify(find("uninstallGo").color !== Theme.dangerFill)
+            keyClick(Qt.Key_Right)
+            compare(find("uninstallGo").color, Theme.focusFill, "focused: the neutral focus fill")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("detailRollback").activeFocus, 2000)
+            find("detailUninstall").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("uninstallCancel").activeFocus, 2000)
+            verify(find("uninstallGo").danger, "Uninstall stays a danger pill")
+            compare(find("uninstallGo").color, Theme.dangerFill)
+        }
+
+        // RUY-1265: Play refuses a rollback of a game that started: the sentence is the guard's, the game page stays.
+        function test_a_rollback_of_a_running_game_says_close_it_first() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            Play.mockSetRunning(tc.hopperApp, true)
+            openRollbackCard()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastWith("Not rolled back") !== undefined, 15000)
+            compare(toastWith("Not rolled back").detail, "Close the game to roll it back.")
+            compare(tc.shell.currentPage, "appDetail")
             tryVerify(() => !page().working && find("detailRollback").visible, 5000, "still kept, still offered")
         }
 

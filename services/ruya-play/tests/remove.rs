@@ -388,3 +388,74 @@ fn a_running_install_of_the_same_id_makes_a_remove_busy() {
         "once it is over"
     );
 }
+
+/// RUY-1265: the job record of the last job.
+fn last_job(h: &Harness) -> ruya_play::JobRecord {
+    h.importer.list_jobs().pop().expect("a job")
+}
+
+#[test]
+fn a_remove_of_a_running_game_changes_nothing_and_works_once_it_stopped() {
+    let mut h = installed_game();
+    // Session1 lists it in another letter case (any profile, any state, frozen too: the record's
+    // other keys are not read, service::session's tests hold that).
+    h.running.start("play.COM.example.MINI");
+    let r = remove(&mut h, ID);
+    assert_eq!(
+        (r.status, codes(&r)),
+        (JobStatus::AppRunning, vec!["app.running".to_string()])
+    );
+    assert!(h.commit.uninstalls().is_empty(), "Flatpak never ran");
+    assert_eq!(h.importer.installed_build(ID).unwrap(), Some(1));
+    let job = last_job(&h);
+    assert_eq!(
+        (job.status, job.error.as_str()),
+        (Some(JobStatus::AppRunning), "app.running")
+    );
+    // The key record stayed: another key is still refused (a refusal of the checks comes before
+    // the guard, which stands only at the point of no return, so Session1 is not asked).
+    let asked = h.running.calls.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        h.install_at(&pkg_path("other")).status,
+        JobStatus::DifferentDeveloper
+    );
+    assert_eq!(
+        h.running.calls.load(std::sync::atomic::Ordering::SeqCst),
+        asked
+    );
+    h.running.stop_all();
+    assert_eq!(remove(&mut h, ID).status, JobStatus::Ok);
+    assert_eq!(h.commit.uninstalls(), vec![ID.to_string()]);
+}
+
+#[test]
+fn a_remove_fails_closed_when_session1_cannot_say_what_runs() {
+    let mut h = installed_game();
+    h.running
+        .fail(Some("org.freedesktop.DBus.Error.ServiceUnknown"));
+    let r = remove(&mut h, ID);
+    assert_eq!(
+        (r.status, codes(&r)),
+        (JobStatus::Failed, vec!["session.unavailable".to_string()])
+    );
+    assert!(h.commit.uninstalls().is_empty());
+    assert_eq!(h.importer.installed_build(ID).unwrap(), Some(1));
+}
+
+#[test]
+fn a_cancel_that_arrives_while_session1_is_asked_wins_over_a_running_game() {
+    let h = installed_game();
+    h.running.start(&format!("play.{ID}"));
+    let canceller = h.importer.canceller();
+    let (status, job) = h.importer.queue_remove(ID);
+    assert_eq!(status, MethodStatus::Ok);
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&answers);
+    let j = job.clone();
+    h.running
+        .during_question(move || seen.lock().unwrap().push(canceller.cancel(&j)));
+    let r = h.importer.run_next(&mut |_| {}).unwrap();
+    assert_eq!(*answers.lock().unwrap(), vec![MethodStatus::Ok]);
+    assert_eq!(r.status, JobStatus::Cancelled, "{:?}", r.problems);
+    assert!(h.commit.uninstalls().is_empty());
+}

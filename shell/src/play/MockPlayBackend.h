@@ -27,6 +27,9 @@
 // (version "1.<build>.0"; for pixelforest the diff of its fixture, reversed), and a rollback is a job
 // (staging, verifying, committing, installing; cancel until committing) that makes it the installed build
 // again and keeps nothing.
+// The running-app guard (RUY-1265): an install, a remove or a rollback of an app the test marks running
+// (setRunning) ends "app-running" at its point of no return, asked then and not when it was queued: an install or a
+// rollback at 50 % (before committing), a remove at its first step (before Flatpak starts).
 // A job is one queue entry: the first runs, in 5 percent steps every 100 ms (10 ms with
 // RUYA_MOCK_FAST=1), through the phases staging (0-19), verifying (20-39), vetting-art (40-54),
 // committing (55-69) and installing (70-100); a failing fixture ends in the phase its cause belongs
@@ -63,6 +66,8 @@ public:
     void setInstalled(const QString &appId, uint build) { m_installed.insert(appId, build); }
     // The installed app keeps `build` for a rollback.
     void setPrevious(const QString &appId, uint build) { m_previous.insert(manifestIdOf(appId), build); }
+    // The app "play.<id>" runs (Session1 lists it) or no longer does.
+    void setRunning(const QString &appId, bool running);
     void pauseJobs(bool paused);
     // The running job stands still once it has reported this percent (it then needs pauseJobs(false)).
     void pauseAtPercent(int percent) { m_pauseAt = percent; }
@@ -106,6 +111,8 @@ private:
     // The phase a job reports at its percent: a verify only "verifying", a remove only "removing", a rollback
     // no "vetting-art".
     static QString phaseOf(const Job &job);
+    // The percent at which a job passes its point of no return, where the running-app guard asks; -1 for a verify.
+    static int noReturnPercent(const Job &job);
     // "play.<id>" -> "<id>" (an id without the prefix stays as it is).
     static QString manifestIdOf(const QString &appId);
     const Fixture *fixtureOf(const QString &manifestId) const;
@@ -116,6 +123,7 @@ private:
     QHash<QString, uint> m_installed; // manifest id -> build
     QHash<QString, uint> m_previous;  // manifest id -> the build an update replaced (RUY-1245)
     QSet<QString> m_corrupt;
+    QSet<QString> m_running; // manifest ids of the apps that run
     QTimer m_timer;
     int m_stepMs = 100;
     int m_jobCounter = 0;

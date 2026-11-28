@@ -308,12 +308,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+83"/>
+        <location line="+88"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
     <message>
-        <location line="-83"/>
+        <location line="-88"/>
         <source>Community</source>
         <translation>Topluluk</translation>
     </message>
@@ -433,6 +433,11 @@ Bu geri alınamaz.</translation>
         <translation>Bekleniyor…</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Rolling back…</source>
+        <translation>Geri dönülüyor…</translation>
+    </message>
+    <message>
         <location line="+2"/>
         <source>Downloading…</source>
         <translation>İndiriliyor…</translation>
@@ -488,7 +493,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu oyunu Mağaza değil, Play hizmeti yönetir.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Something went wrong. You can try again.</source>
         <translation>Bir şeyler ters gitti. Tekrar deneyebilirsiniz.</translation>
     </message>
@@ -630,7 +635,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-991"/>
+        <location line="-996"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -641,13 +646,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+716"/>
+        <location line="+721"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-616"/>
-        <location line="+616"/>
+        <location line="-618"/>
+        <location line="+618"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -668,7 +673,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-744"/>
+        <location line="-749"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -706,7 +711,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+433"/>
+        <location line="+438"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4601,7 +4606,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 · %%2</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+15"/>
         <source>This package is damaged or incomplete. Copy it to the USB drive again.</source>
         <translation>Bu paket bozuk ya da eksik. USB belleğe yeniden kopyalayın.</translation>
     </message>
@@ -4621,17 +4626,32 @@ Bu geri alınamaz.</translation>
         <translation>İmzasız paketler için geliştirici modu gerekir. Bir yönetici bunu Ayarlar&apos;dan açabilir.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to roll it back.</source>
+        <translation>Geri almak için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>This game was removed for safety and can&apos;t be installed.</source>
         <translation>Bu oyun güvenlik için kaldırıldı ve kurulamaz.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to uninstall it.</source>
+        <translation>Kaldırmak için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>This game needs a newer RuyaOS. Update the system, then try again.</source>
         <translation>Bu oyun daha yeni bir RuyaOS gerektiriyor. Sistemi güncelleyip yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to update it.</source>
+        <translation>Güncellemek için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>There isn&apos;t enough space. Free %1, then try again.</source>
         <translation>Yeterli alan yok. %1 yer açıp yeniden deneyin.</translation>
     </message>
@@ -4720,7 +4740,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri dönülemedi</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>Only an admin can roll a game back.</source>
         <translation>Oyunu yalnızca bir yönetici eski sürüme döndürebilir.</translation>
     </message>
@@ -4751,16 +4771,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>The earlier version isn&apos;t signed. An admin can turn on developer mode in Settings.</source>
-        <translation>Eski sürüm imzalı değil. Bir yönetici Ayarlar&apos;dan geliştirici modunu açabilir.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>There isn&apos;t enough space. Free some, then try again.</source>
         <translation>Yeterli alan yok. Biraz yer açın, sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>The game wasn&apos;t rolled back. Try again.</source>
         <translation>Oyun eski sürüme döndürülemedi. Yeniden deneyin.</translation>
     </message>
@@ -6443,12 +6458,12 @@ Bu geri alınamaz.</translation>
         <translation>%1 değiştirilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+67"/>
         <source>Could not uninstall %1. Try again.</source>
         <translation>%1 kaldırılamadı. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>%1 was uninstalled.</source>
         <translation>%1 kaldırıldı.</translation>
     </message>
@@ -6480,7 +6495,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2130"/>
+        <location line="-2132"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6517,7 +6532,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+792"/>
+        <location line="+794"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>

@@ -74,11 +74,17 @@ QtObject {
     }
 
     // The sentence of a JobFinished status other than ok and cancelled (the result dialog). `toFree` = the bytes
-    // the player has to free (disk-full), already formatted.
-    function jobStatusText(status, toFree) {
+    // the player has to free (disk-full), already formatted. `kind` = the job's kind, "install" when absent: only
+    // `app-running` (the service's running-app guard, 05 §7.3, RUY-1265) says something else per kind; an install
+    // that meets a running game is an update.
+    function jobStatusText(status, toFree, kind) {
         if (language === undefined)
             return ""
         switch (status) {
+        case "app-running":
+            return kind === "rollback" ? qsTr("Close the game to roll it back.")
+                 : kind === "remove" ? qsTr("Close the game to uninstall it.")
+                 : qsTr("Close the game to update it.")
         case "invalid-package": return qsTr("This package is damaged or incomplete. Copy it to the USB drive again.")
         case "bad-signature": return qsTr("This package was changed after it was signed. Get a fresh copy from the developer.")
         case "different-developer": return qsTr("This isn't the same developer as the installed game. An admin can forget this game's data and key in Options.")
@@ -158,6 +164,9 @@ QtObject {
 
     // The sentence of a Rollback that ended or was refused: a method status (forbidden, busy, no-previous, unknown-app)
     // or a JobFinished status (api/dbus/org.ruyaos.Play1.xml). The game itself is as it was after any of them.
+    // different-developer, unsupported, revoked and disk-full have their own words here on purpose: jobStatusText's are
+    // about a package being installed ("forget this game's data and key", "needs a newer RuyaOS", "can't be installed",
+    // "Free %1"), which a rollback to the kept build is not (rollback.key_changed, prefix_epoch/runner_changed, no size known).
     function rollbackStatusText(status) {
         if (language === undefined)
             return ""
@@ -168,8 +177,10 @@ QtObject {
         case "different-developer": return qsTr("The earlier version is from a different developer, so it can't be restored.")
         case "unsupported": return qsTr("The earlier version can't use this version's saved games, so it wasn't restored.")
         case "revoked": return qsTr("The earlier version was removed for safety and can't be restored.")
-        case "needs-developer-mode": return qsTr("The earlier version isn't signed. An admin can turn on developer mode in Settings.")
         case "disk-full": return qsTr("There isn't enough space. Free some, then try again.")
+        // The same words as an install says: the meaning is the same (the guard, developer mode).
+        case "app-running":
+        case "needs-developer-mode": return jobStatusText(status, "", "rollback")
         }
         return qsTr("The game wasn't rolled back. Try again.")
     }

@@ -63,6 +63,14 @@ pub const ROLLBACK_RUNNER_CHANGED: &str = "rollback.runner_changed";
 /// rotation since): the key record stays the newest, so the older key is not taken back.
 pub const ROLLBACK_KEY_CHANGED: &str = "rollback.key_changed";
 
+/// An Install, Remove or Rollback reached its point of no return while the app `play.<id>` runs
+/// (05 §11, RUY-1265: `Session1.ListRunning` lists an instance of it, in any profile or state,
+/// frozen too): nothing is changed; close the game and try again. Status `app-running`.
+pub const APP_RUNNING: &str = "app.running";
+/// The running-app guard could not learn whether the app runs (`Session1` did not answer, or its
+/// answer could not be read): the job fails closed and changes nothing. Status `failed`.
+pub const SESSION_UNAVAILABLE: &str = "session.unavailable";
+
 /// Every code, for the tests that keep the list, the tests and the spec in step.
 pub const ALL: &[&str] = &[
     BUILD_NOT_NEWER,
@@ -86,4 +94,6 @@ pub const ALL: &[&str] = &[
     ROLLBACK_PREFIX_EPOCH,
     ROLLBACK_RUNNER_CHANGED,
     ROLLBACK_KEY_CHANGED,
+    APP_RUNNING,
+    SESSION_UNAVAILABLE,
 ];

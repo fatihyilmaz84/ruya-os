@@ -349,7 +349,8 @@ FocusScope {
                 id: goButton
                 objectName: "uninstallGo"
                 width: dialog.stacked ? dialog.contentWidth : Math.min(dialog.goWidth, dialog.contentWidth - dialog.cancelWidth - Theme.spaceM * dialog.u)
-                danger: true
+                // dangerFill only for a confirm that destroys data (04 §5 Dialog buttons): a rollback keeps it.
+                danger: !dialog.rollingBack
                 text: dialog.goLabel
                 onActivated: dialog.confirm()
                 Keys.onUpPressed: if (dialog.stacked || !dialog.keepsData) { Sfx.navigate(); (dialog.stacked ? cancelButton : deleteData).forceActiveFocus() }

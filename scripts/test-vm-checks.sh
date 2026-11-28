@@ -2284,6 +2284,24 @@ gen() { bash "$here/vm-play-check.sh" generation "$@"; }
 [ "$(gen "$gj" com.example.none)" = none ] && pass "play: an id without an entry is none" || fail "play: an id without an entry reads '$(gen "$gj" com.example.none)'"
 gen "$gj" com.example.new 0 >/dev/null
 [ "$(gen "$gj" com.example.new)" = 0 ] && [ "$(gen "$gj" com.example.old)" = 0 ] && grep -q '"build": 3' "$gj" && pass "play: setting a generation keeps the other entries" || fail "play: setting a generation: $(cat "$gj")"
+# RUY-1265: the newest finished job of a kind in state/jobs, which the running mode reads after each guarded job.
+jl="$tmp/jobs"
+printf '%s\n' '{"format":1,"counter":4}' \
+    '{"job":"job-1","kind":"install","state":"finished","status":"ok","error":""}' \
+    '{"job":"job-2","kind":"remove","state":"finished","status":"app-running","error":"app.running"}' \
+    '{"job":"job-3","kind":"install","state":"finished","status":"app-running","error":"app.running"}' \
+    '{"job":"job-4","kind":"install","state":"running","status":"","error":""}' > "$jl"
+lj() { bash "$here/vm-play-check.sh" lastjob "$@" | tr -d '\r'; }
+[ "$(lj "$jl" install)" = "app-running app.running" ] && pass "play: lastjob reads the newest finished job of the kind, not a running one" || fail "play: lastjob install reads '$(lj "$jl" install)'"
+[ "$(lj "$jl" remove)" = "app-running app.running" ] && pass "play: lastjob reads each kind apart" || fail "play: lastjob remove reads '$(lj "$jl" remove)'"
+printf '%s\n' '{"format":1,"counter":1}' '{"job":"job-1","kind":"rollback","state":"finished","status":"ok","error":""}' > "$jl"
+[ "$(lj "$jl" rollback)" = "ok -" ] && pass "play: lastjob writes - for an empty error" || fail "play: lastjob rollback reads '$(lj "$jl" rollback)'"
+[ "$(lj "$jl" verify)" = none ] && pass "play: lastjob of a kind without a job is none" || fail "play: lastjob verify reads '$(lj "$jl" verify)'"
+# The words the running mode waits for are the service's own.
+grep -q 'JobStatus::AppRunning => "app-running"' "$here/../services/ruya-play/src/core/status.rs" \
+    && grep -q 'pub const APP_RUNNING: &str = "app.running";' "$here/../services/ruya-play/src/core/codes.rs" \
+    && grep -q '"app-running app.running"' "$here/vm-play-check.sh" \
+    && pass "play: the running mode waits for the service's own status and code" || fail "play: vm-play-check.sh and ruya-play disagree on app-running / app.running"
 # The log lines the recommit check waits for are the service's own.
 main_rs="$here/../services/ruya-play/src/main.rs"
 grep -q 'eprintln!("ruya-play: recommitted play.{id}")' "$main_rs" && grep -q 'grep -qx "ruya-play: recommitted play.$id"' "$here/vm-play-check.sh" && pass "play: the recommit check waits for the service's own log line" || fail "play: vm-play-check.sh and main.rs disagree on the recommit log line"
@@ -2429,7 +2447,7 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "${#out}" -le "$rust_max" ] && pass "vm-play-check.sh runid: an id that fits the limit passes" || fail "vm-play-check.sh runid: '$out' (rc $rc)"
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
-[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245)" || fail "vm-play-check.sh: mode ids '$ids'"
+[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
 ! grep -Eq 'appid="\$appid\.|run_id\(\) \{ echo' "$here/vm-play-check.sh" && pass "vm-play-check.sh: no id is made by appending a dotted part (RUY-887)" || fail "vm-play-check.sh: an id with an appended dotted part"
 # RUY-887: every mode's id keeps a last part with '-' valid (verify, perms, the library check, check).
 for part in verify perms library; do
@@ -2513,7 +2531,7 @@ expect_contains "library play: a missing vm-play-check.sh FAIL names its path" "
 ! grep -q 'm\["id"\] = ' "$here/vm-library-check.sh" && grep -q '"\$playcheck" withid' "$here/vm-library-check.sh" && pass "vm-library-check.sh has no copy of the id rewrite, it calls vm-play-check.sh withid (RUY-878)" || fail "vm-library-check.sh: its own id rewrite"
 grep -q 'play_pkg_id "\$play_id"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play installs under the id playid prints" || fail "vm-library-check.sh play does not use play_pkg_id"
 n="$(grep -c 'with_id "\$zip"' "$here/vm-play-check.sh")"; m="$(grep 'with_id "\$zip"' "$here/vm-play-check.sh" | grep -c 'bad "with_id.*exit 1')"
-[ "$n" = 5 ] && [ "$m" = 5 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
+[ "$n" = 6 ] && [ "$m" = 6 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
 grep -q 'play_clean$' "$here/vm-library-check.sh" && grep -q 'rm -f "$play_state/incoming/vm-library-check.play.zip"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play removes the sample and the incoming file" || fail "vm-library-check.sh play: no clean-up"
 
 echo "== vm-play-check.sh: launch and launch-windows (RUY-902) =="
@@ -2888,6 +2906,47 @@ lr="$(sed -n '/^launch_checks() {/,/^launch_run() {/p' "$here/vm-play-check.sh")
 [ "$(grep -c 'offline on "\$work"' "$here/vm-play-check.sh")" = 1 ] && [ "$(grep -B2 'offline on "\$work"' "$here/vm-play-check.sh" | grep -c '^    lrouted=1$')" = 1 ] && [ "$(grep -c 'offline off "\$work"' "$here/vm-play-check.sh")" = 2 ] && pass "vm-play-check.sh launch-windows sets its routes flag before it takes the routes away, once, and gives them back (after the launches and in the cleanup)" || fail "vm-play-check.sh: the offline calls changed"
 out="$(sed -n '/^if \[ "\$mode" = launch-windows \]/,/^fi$/p' "$here/vm-play-check.sh")"; expect_contains "vm-play-check.sh launch-windows is its own mode" "$out" "launch_run launchwindows windows_pkg launch_windows_checks"
 grep -q 'zip=/root/hello-play-wine.play.zip' "$here/vm-play-check.sh" && pass "vm-play-check.sh launch-windows defaults to the Windows sample's zip" || fail "vm-play-check.sh: launch-windows has no default zip"
+# RUY-1247: the rollback step of launch-windows, run against a stubbed world (build 5 deployed, the game
+# tree and the prefix save at launch 3): the rolled-back launch is edition=1 and counts on, the reinstalled
+# build is edition=2 and counts on. A rollback that changes nothing, or a save that restarts, FAILs.
+# The step is called once, after the update's checks and before the routes come back, as a function of its own.
+lwr_run() { # <good|norollback|lostsave>: the step's output, then its exit code
+    local w="$tmp/lwr" m="$1"
+    rm -rf "$w"; mkdir -p "$w/data/.ruya-play" "$w/game/Program" "$w/state/incoming"
+    echo 5 > "$w/build"; printf 'launches=3\nedition=2\nbeside=3\n' > "$w/report"; printf 'launches=3\n' > "$w/game/Program/beside.txt"
+    (
+        fail=0; state="$w/state"; report="$w/report"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        parse() { pc "$@"; }
+        call() { printf '{"type":"ssua(sss)a(sss)","data":["ok","1.0.0",4,[],[]]}\n'; }
+        rollback_wait() { echo "rollback" >> "$w/log"; [ "$m" = norollback ] || echo 4 > "$w/build"; [ "$m" = lostsave ] && : > "$w/reset"; echo "ok ok job1"; }
+        install_wait() { echo "install" >> "$w/log"; echo 5 > "$w/build"; echo ok; }
+        build_in() { cat "$w/build"; }
+        launcher_state() { echo "epoch=1 setup_done=first-run runner=system/r1 game=$(cat "$w/build")"; }
+        expect_exit() { echo "exit $2" >> "$w/log"; }
+        start_app() {
+            local n=$(( $(kv "$report" launches) + 1 )) e=1
+            [ -e "$w/reset" ] && { n=1; rm -f "$w/reset"; }
+            [ "$(cat "$w/build")" = 5 ] && e=2
+            printf 'launches=%s\nedition=%s\nbeside=%s\n' "$n" "$e" "$n" > "$report"; printf 'launches=%s\n' "$n" > "$w/game/Program/beside.txt"
+            echo "start $2" >> "$w/log"
+        }
+        eval "$(sed -n '/^kv() {/p' "$here/vm-play-check.sh")"
+        eval "$(sed -n '/^launch_windows_rollback() {/,/^}/p' "$here/vm-play-check.sh")"
+        launch_windows_rollback play.x "$report" "$w/game" "$w/data" 5 r1
+        echo "rc=$? fail=$fail"
+    ) 2>&1
+}
+got="$(lwr_run good)"
+if echo "$got" | grep -q '^FAIL'; then fail "launch-windows rollback step: a good world FAILs: $(echo "$got" | grep '^FAIL' | head -2)"; else pass "launch-windows rollback step: a good world has no FAIL line"; fi
+[ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && [ "$(tr '\n' ' ' < "$tmp/lwr/log")" = "rollback start 4 exit 4 install start 5 exit 5 " ] && pass "launch-windows rollback step: Rollback, a launch (4), the reinstall, a launch (5), in that order" || fail "launch-windows rollback step: '$(echo "$got" | tail -1)', calls '$(tr '\n' ' ' < "$tmp/lwr/log")'"
+echo "$got" | grep -q 'PASS: edition=1: ' && echo "$got" | grep -q 'PASS: beside.txt and the prefix save kept counting (launches=5)' && pass "launch-windows rollback step: the first build's edition after the rollback, the counters at 5 after the reinstall" || fail "launch-windows rollback step: the proofs are missing: $got"
+got="$(lwr_run norollback)"
+echo "$got" | grep -q 'FAIL: check.txt says edition=2 after the rollback, want 1' && pass "launch-windows rollback step: a rollback that left build 5 in place FAILs" || fail "launch-windows rollback step: a no-op rollback was not caught: $got"
+got="$(lwr_run lostsave)"
+echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$got" | grep -q 'FAIL: beside.txt after the rollback' && pass "launch-windows rollback step: a save that restarted at 1 FAILs (prefix and game tree)" || fail "launch-windows rollback step: a lost save was not caught: $got"
+grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
+head -2 "$here/vm-play-check.sh" | grep -q '^# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid signals sysrunner verify winpkg withid$' && pass "vm-play-check.sh: the mode list is unchanged by the rollback step" || fail "vm-play-check.sh: the header's mode list changed"
 
 echo "== vm-library-check.sh runners: Library1 ListRunners and the runner choice (RUY-959) =="
 rj() { printf '%s' "$1" | bash "$here/vm-library-check.sh" runnersjudge 2>&1; }

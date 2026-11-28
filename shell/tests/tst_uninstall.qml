@@ -630,6 +630,22 @@ Item {
             compare(d.jobOf(tc.hopper), null)
         }
 
+        // RUY-1265: Play refuses the removal of a game that runs; the failure toast of a card's uninstall says what to do.
+        function test_a_play_removal_of_a_running_game_toasts_close_it_first() {
+            start()
+            Play.mockSetInstalled("com.example.starhopper", 3)
+            Play.mockSetRunning(tc.hopper, true)
+            tc.shell.uninstallStarted(tc.hopper, { itemId: "flatpak:" + tc.hopper, surface: "recent", title: "Star Hopper", index: 0 })
+            Play.remove(tc.hopper, true)
+            tryVerify(() => toastTexts().indexOf("Could not uninstall Star Hopper. Try again.") >= 0, 5000)
+            let detail = ""
+            for (let i = 0; i < Notifications.model.count; ++i) {
+                if (Notifications.model.get(i).text === "Could not uninstall Star Hopper. Try again.")
+                    detail = Notifications.model.get(i).detail
+            }
+            compare(detail, "Close the game to uninstall it.")
+        }
+
         function test_a_refused_remove_finishes_like_a_failed_one() {
             start()
             const d = find("uninstallConfirm")

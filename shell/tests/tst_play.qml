@@ -459,6 +459,46 @@ Item {
             compare(inspect("pixelforest.play.zip").installedBuild, 2)
         }
 
+        // RUY-1265: the service's running-app guard ends an install over a running game (an update), its remove
+        // and its rollback "app-running" at the point of no return, and changes nothing. It asks then, not at the
+        // call: a game started after the call answered ok is caught too.
+        function test_a_running_game_ends_each_kind_app_running_and_changes_nothing() {
+            const app = "play.com.example.pixelforest"
+            const path = p("pixelforest.play.zip")
+            Play.mockSetPrevious(app, 1)
+            Play.mockSetRunning(app, true)
+            for (const run of [{ kind: "install", key: path, call: () => Play.install(path, true) },
+                               { kind: "remove", key: app, call: () => Play.remove(app, true) },
+                               { kind: "rollback", key: app, call: () => Play.rollback(app, true) }]) {
+                host.finished = []
+                compare(runCall(run.kind, run.key, run.call), "ok", run.kind + " was queued")
+                tryVerify(() => finishFor(run.key) !== undefined, 5000, run.kind + " finished")
+                compare(finishFor(run.key).status, "app-running", run.kind)
+                compare(finishFor(run.key).kind, run.kind)
+                verify(!progressOf(run.key).some(e => e.phase === "committing" || e.phase === "installing"),
+                       run.kind + " never passed its point of no return")
+                compare(inspect("pixelforest.play.zip").installedBuild, 2, run.kind + " changed nothing")
+            }
+            compare(runCall("previous", app, () => Play.readPrevious(app)), "ok", "the kept build is still kept")
+            // Once it stopped, the update goes through.
+            Play.mockSetRunning(app, false)
+            compare(installFixture("pixelforest.play.zip"), "ok")
+            compare(inspect("pixelforest.play.zip").installedBuild, 3)
+        }
+
+        function test_a_game_started_after_the_call_is_caught_at_the_point_of_no_return() {
+            const app = "play.com.example.pixelforest"
+            const path = p("pixelforest.play.zip")
+            Play.mockPauseAtPercent(30)
+            compare(runCall("install", path, () => Play.install(path, true)), "ok", "nothing ran at the call")
+            tryVerify(() => Play.jobs[path] !== undefined && Play.jobs[path].percent >= 30, 5000)
+            Play.mockSetRunning(app, true)
+            Play.mockPauseJobs(false)
+            tryVerify(() => finishFor(path) !== undefined, 5000)
+            compare(finishFor(path).status, "app-running")
+            compare(inspect("pixelforest.play.zip").installedBuild, 2)
+        }
+
         function test_contract_statuses() {
             const path = p("starhopper")
             // Methods.
@@ -486,6 +526,8 @@ Item {
             // Jobs: the failure fixtures.
             for (const f of ["homebrew", "oldbad", "broken", "impostor", "tampered", "future", "hugegame.play.zip", "flaky", "offlinegame"])
                 installFixture(f)
+            Play.mockSetRunning("play.com.example.pixelforest", true)
+            compare(installFixture("pixelforest.play.zip"), "app-running")
             const methods = headerStatuses("Method statuses", "JobFinished statuses")
             const jobs = headerStatuses("JobFinished statuses", "Jobs are named")
             verify(methods.length >= 9 && jobs.length >= 10, "the header lists were read: " + methods + " / " + jobs)

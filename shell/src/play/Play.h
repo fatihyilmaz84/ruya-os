@@ -87,6 +87,8 @@ public:
     Q_INVOKABLE void mockSetInstalled(const QString &appId, uint build);
     // The installed app keeps this older build for a rollback (as after an update from it).
     Q_INVOKABLE void mockSetPrevious(const QString &appId, uint build);
+    // The app runs (the service's running-app guard ends its install, remove or rollback "app-running").
+    Q_INVOKABLE void mockSetRunning(const QString &appId, bool running);
     Q_INVOKABLE void mockPauseJobs(bool paused);
     // The running job stands still after it reported this percent, until mockPauseJobs(false).
     Q_INVOKABLE void mockPauseAtPercent(int percent);
