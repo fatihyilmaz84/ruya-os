@@ -1,6 +1,7 @@
 //! The recipe's reads (`identity.rs` has the rules): on Linux the door's own fdinfo of the pidfd
 //! and the identity helper's answer ([`HelperProcfs`]: ADR-022 decision 4, the door holds no
-//! capability and asks `ruya-platform-identify` over its root-only socket); everywhere the user
+//! capability and asks `ruya-platform-identify` over a socket only its own user `ruya-platform`
+//! may use, ADR-047); everywhere the user
 //! database ([`SystemUsers`], `ruya-users`). Off Linux there is no `/proc`: [`NoProcfs`] answers
 //! nothing, so every caller is `not-an-app` (a dev host has no sandboxed apps; the developer mock,
 //! `mock.rs`, reads a scenario instead).

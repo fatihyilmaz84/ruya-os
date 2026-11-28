@@ -12,25 +12,57 @@ use zbus::{Connection, MatchRule, MessageStream};
 pub const NAME: &str = "org.ruyaos.Profiles1";
 pub const PATH: &str = "/org/ruyaos/Profiles1";
 
-/// Profiles1's active profile (`""` for nobody) and every profile id that exists: ListProfiles
-/// (kept profiles) with ListGuests (live temporary guests).
-pub async fn fetch(connection: &Connection) -> zbus::Result<(String, BTreeSet<String>)> {
+/// The role Profiles1 gives an admin in ListProfiles.
+const ADMIN: &str = "admin";
+
+/// Who exists, as Profiles1 last answered: every profile id (`ids`: the kept profiles of
+/// ListProfiles with the live temporary guests of ListGuests), the admins among them and the
+/// temporary guests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Directory {
+    pub ids: BTreeSet<String>,
+    pub admins: BTreeSet<String>,
+    pub guests: BTreeSet<String>,
+}
+
+impl Directory {
+    /// The directory of ListProfiles' `(id, role)` pairs and ListGuests' ids.
+    pub fn of<'a>(
+        profiles: impl IntoIterator<Item = (&'a str, &'a str)>,
+        guests: impl IntoIterator<Item = &'a str>,
+    ) -> Directory {
+        let mut dir = Directory::default();
+        for (id, role) in profiles {
+            dir.ids.insert(id.to_owned());
+            if role == ADMIN {
+                dir.admins.insert(id.to_owned());
+            }
+        }
+        for id in guests {
+            dir.ids.insert(id.to_owned());
+            dir.guests.insert(id.to_owned());
+        }
+        dir
+    }
+}
+
+/// Profiles1's active profile (`""` for nobody) and its directory (ListProfiles with ListGuests).
+pub async fn fetch(connection: &Connection) -> zbus::Result<(String, Directory)> {
     let proxy = zbus::Proxy::new(connection, NAME, PATH, NAME).await?;
     let active: String = proxy.get_property("ActiveProfile").await?;
     let profiles: Vec<(String, String, String, String, bool)> =
         proxy.call("ListProfiles", &()).await?;
     let guests: Vec<(String, String, u32)> = proxy.call("ListGuests", &()).await?;
-    let ids = profiles
-        .into_iter()
-        .map(|p| p.0)
-        .chain(guests.into_iter().map(|g| g.0))
-        .collect();
-    Ok((active, ids))
+    let dir = Directory::of(
+        profiles.iter().map(|p| (p.0.as_str(), p.3.as_str())),
+        guests.iter().map(|g| g.0.as_str()),
+    );
+    Ok((active, dir))
 }
 
 /// Follows Profiles1 for as long as the bus is up: reads it now and again on its ActiveProfile
 /// change, ProfilesChanged (profiles and guests made or removed) and its name coming back, and
-/// hands each answer to `apply(active, ids)`. While Profiles1 does not answer it is asked every
+/// hands each answer to `apply(active, directory)`. While Profiles1 does not answer it is asked every
 /// `retry`; the caller never exits for it. `answering` is whether it answered last (a change is
 /// logged as `who`, once each way). Returns when the bus closes.
 pub async fn follow<F, Fut>(
@@ -40,7 +72,7 @@ pub async fn follow<F, Fut>(
     mut answering: bool,
     mut apply: F,
 ) where
-    F: FnMut(String, BTreeSet<String>) -> Fut,
+    F: FnMut(String, Directory) -> Fut,
     Fut: Future<Output = ()>,
 {
     let rule = |interface: &'static str, member: &'static str| {
@@ -77,12 +109,12 @@ pub async fn follow<F, Fut>(
     loop {
         // Read after the streams are set up, so no change is missed in between.
         match fetch(connection).await {
-            Ok((active, ids)) => {
+            Ok((active, dir)) => {
                 if !answering {
                     eprintln!("{who}: Profiles1 answers again");
                 }
                 answering = true;
-                apply(active, ids).await;
+                apply(active, dir).await;
             }
             Err(err) => {
                 if answering {
@@ -107,5 +139,28 @@ pub async fn follow<F, Fut>(
         if !up {
             return eprintln!("{who}: the bus closed, Profiles1 is not followed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_directory_names_the_admins_and_the_temporary_guests() {
+        let dir = Directory::of(
+            [("p1", "admin"), ("p2", "standard"), ("p3", "guest")],
+            ["p11"],
+        );
+        let set =
+            |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(dir.ids, set(&["p1", "p2", "p3", "p11"]));
+        assert_eq!(dir.admins, set(&["p1"]));
+        assert_eq!(
+            dir.guests,
+            set(&["p11"]),
+            "a kept profile with the guest role is not a temporary guest"
+        );
+        assert_eq!(Directory::of([], []), Directory::default());
     }
 }

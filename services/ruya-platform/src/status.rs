@@ -7,6 +7,7 @@ pub enum Status {
     NotAllowed,
     RateLimited,
     InvalidArgument,
+    LimitReached,
     NotRegistered,
     Saved,
     Timeout,
@@ -15,12 +16,13 @@ pub enum Status {
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 9] = [
+    pub const ALL: [Status; 10] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
         Status::RateLimited,
         Status::InvalidArgument,
+        Status::LimitReached,
         Status::NotRegistered,
         Status::Saved,
         Status::Timeout,
@@ -34,6 +36,7 @@ impl Status {
             Status::NotAllowed => "not-allowed",
             Status::RateLimited => "rate-limited",
             Status::InvalidArgument => "invalid-argument",
+            Status::LimitReached => "limit-reached",
             Status::NotRegistered => "not-registered",
             Status::Saved => "saved",
             Status::Timeout => "timeout",

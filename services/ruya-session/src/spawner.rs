@@ -178,6 +178,12 @@ pub trait Spawner {
     fn scope_lister(&self, _unit: &str) -> ScopeLister {
         Box::new(Vec::new)
     }
+    /// The scopes the run of `unit` had, once its end was handed on (RUY-1154): what the core
+    /// tells Platform1 has ended, since a scope that has gone cannot be listed. Taken: a second
+    /// call answers none. Empty when the run had none or is not known.
+    fn ended_scopes(&self, _unit: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Hands `steam://rungameid/<appid>` to `user`'s running Steam (ADR-041 point 3,
     /// `steam_url_command`). Returns once the forwarder is on its way; its end is not waited for
     /// (the game's scope, or the 120 s of `Session::tick`, says how it went). An error when it
@@ -253,6 +259,9 @@ impl<T: Spawner + ?Sized> Spawner for Box<T> {
     }
     fn scope_lister(&self, unit: &str) -> ScopeLister {
         (**self).scope_lister(unit)
+    }
+    fn ended_scopes(&self, unit: &str) -> Vec<String> {
+        (**self).ended_scopes(unit)
     }
     fn forward_steam_url(&self, user: &str, appid: &str) -> Result<(), String> {
         (**self).forward_steam_url(user, appid)
@@ -1961,6 +1970,11 @@ impl Spawner for FakeSpawner {
             std::thread::sleep(delay);
             scopes
         })
+    }
+
+    /// The scopes `with_scopes` gave the unit, once.
+    fn ended_scopes(&self, unit: &str) -> Vec<String> {
+        self.lock().own_scopes.remove(unit).unwrap_or_default()
     }
 
     fn forward_steam_url(&self, user: &str, appid: &str) -> Result<(), String> {

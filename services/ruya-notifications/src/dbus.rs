@@ -242,8 +242,9 @@ impl NotificationsIface {
         }
         // A guest made a moment ago may not have reached us yet: ask Profiles1 once more.
         if valid_profile_id(profile) && self.core.knows(profile) != Some(true) {
-            if let Ok((active, ids)) = fetch_profiles(connection).await {
-                self.follow(&emitter, Profiles::Known(ids), &active).await;
+            if let Ok((active, dir)) = fetch_profiles(connection).await {
+                self.follow(&emitter, Profiles::Known(dir.ids), &active)
+                    .await;
             }
         }
         let new = NewItem {
@@ -384,12 +385,12 @@ async fn apply(connection: &Connection, profiles: Profiles, active: &str) {
 /// Reads Profiles1 once (start-up, before the name is taken). False when it did not answer.
 pub async fn follow_profiles_once(connection: &Connection) -> bool {
     match fetch_profiles(connection).await {
-        Ok((active, ids)) => {
+        Ok((active, dir)) => {
             eprintln!(
                 "ruya-notifications: {} profile(s) and guest(s) exist, active \"{active}\"",
-                ids.len()
+                dir.ids.len()
             );
-            apply(connection, Profiles::Known(ids), &active).await;
+            apply(connection, Profiles::Known(dir.ids), &active).await;
             true
         }
         Err(err) => {
@@ -412,9 +413,9 @@ pub async fn watch_profiles(connection: Connection, answering: bool) {
         "ruya-notifications",
         PROFILES_RETRY,
         answering,
-        |active, ids| {
+        |active, dir| {
             let connection = connection.clone();
-            async move { apply(&connection, Profiles::Known(ids), &active).await }
+            async move { apply(&connection, Profiles::Known(dir.ids), &active).await }
         },
     )
     .await;

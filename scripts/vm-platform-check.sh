@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy
-# needs: profile check identity deputy
+# modes: check clean identity deputy perms
+# needs: profile check identity deputy perms
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -32,6 +32,12 @@
 #   - the player turns lifecycle off for A: NotifyLifecycle answers "not-registered", a new instance of A
 #     is refused ("not-allowed"); turned back on at the end;
 #   - Session1.Stop of A sends Stopping and A's SaveDone answers it (the stop waits for it).
+# Mode `perms` (RUY-1154, ADR-048 A3 and A10): ListCapabilities as the shell lists the five families
+# (a(ssb)); as the shell a ROM key is set, listed, cleared and gone from the list, and a key of no family
+# (bios.psx) is invalid-argument; roms.manage as the shell is not-allowed unless the signed-in profile is
+# an admin, as root it is ok; GrantLaunch is root only (the shell gets AccessDenied); a launch grant
+# given before A starts binds to A's instance (the door's journal) and is dropped when A's run ends
+# (ruya-session's NotifyLifecycle "ended", the journal's "ended, 1 grant(s) dropped").
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py) are copied to a world-readable
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
@@ -271,6 +277,8 @@ scope_of() {
         | awk '{print $1}' | head -1
 }
 launch() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Launch ss "$1" "$pid" 2>&1; }
+# Manage as the shell: the method, its signature and its arguments.
+manage_as_shell() { as_shell busctl --system call "$dest" "$opath" "$manage" "$@" 2>&1; }
 notify() { busctl --system call "$dest" "$opath" "$manage" NotifyLifecycle ssst "$pid" "$1" "$2" "$3" 2>&1; }
 permit() { busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$1" lifecycle "$2" 2>&1; }
 # Ends app instance $1 the way the product does (Session1 Stop, as the shell) and waits, up to 15 s, until
@@ -292,6 +300,80 @@ stop_all() {
     done
 }
 
+# The test repository, its apps installed, nothing of them running and their logs gone (check, perms).
+setup_apps() {
+    drop_apps
+    build_repo && ok "repository built" || { bad "cannot build the test repository"; return 1; }
+    put_helpers || { bad "cannot copy the helpers to $helpers"; return 1; }
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return 1; }
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$appa" "$appb" >"$work/install.log" 2>&1 \
+        && ok "test apps installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of the test apps failed"; drop_apps; return 1; }
+    stop_all
+    rm -f "$(log_of "$appa")" "$(log_of "$appb")"
+}
+
+# The families as ListCapabilities lists them (busctl's text of a(ssb)).
+families='sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "ask" true'
+
+# RUY-1154: three states, the key families and the admin-only key, as the shell and as root.
+check_perm_calls() {
+    local out key role
+    echo "--- permissions v2: families, set and clear, roms.manage (RUY-1154)"
+    out="$(manage_as_shell ListCapabilities)"
+    [ "$out" = "$families" ] && ok "ListCapabilities as the shell: the five families, ROM ones ask, roms.manage admin only" \
+        || bad "ListCapabilities as the shell: $out"
+    key="rom.0123456789abcdef0123456789abcdef01234567"
+    out="$(manage_as_shell SetPermission sssb "$pid" "$appa" "$key" true)"
+    [ "$out" = 's "ok"' ] && ok "SetPermission $key as the shell: ok" || bad "SetPermission $key as the shell: $out"
+    out="$(manage_as_shell ListPermissions s "$pid")"
+    echo "$out" | grep -qF "\"$appa\" \"$key\" true" && ok "ListPermissions lists it allowed" || bad "ListPermissions after the set: $out"
+    out="$(manage_as_shell ClearPermission sss "$pid" "$appa" "$key")"
+    [ "$out" = 's "ok"' ] && ok "ClearPermission $key as the shell: ok" || bad "ClearPermission $key as the shell: $out"
+    out="$(manage_as_shell ListPermissions s "$pid")"
+    echo "$out" | grep -qF "\"$key\"" && bad "a cleared key is still listed: $out" || ok "a cleared key is unset again (not listed)"
+    out="$(manage_as_shell SetPermission sssb "$pid" "$appa" bios.psx true)"
+    [ "$out" = 's "invalid-argument"' ] && ok "bios.psx is no key: invalid-argument" || bad "SetPermission bios.psx: $out"
+    # ListProfiles' (id, name, colour, role, has PIN): the signed-in profile's role.
+    role="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"$pid\" \"[^\"]*\" \"[^\"]*\" \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/')"
+    out="$(manage_as_shell SetPermission sssb "$pid" "$appa" roms.manage true)"
+    if [ "$role" = admin ]; then
+        [ "$out" = 's "ok"' ] && ok "roms.manage as the shell with an admin signed in: ok" || bad "roms.manage as the shell, admin $pid: $out"
+    else
+        [ "$out" = 's "not-allowed"' ] && ok "roms.manage as the shell with a $role signed in: not-allowed" || bad "roms.manage as the shell, $role $pid: $out"
+    fi
+    out="$(busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$appa" roms.manage true 2>&1)"
+    [ "$out" = 's "ok"' ] && ok "roms.manage as root: ok" || bad "roms.manage as root: $out"
+    out="$(busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" roms.manage 2>&1)"
+    [ "$out" = 's "ok"' ] && ok "roms.manage cleared as root" || bad "ClearPermission roms.manage as root: $out"
+    out="$(manage_as_shell GrantLaunch sss "$pid" "$appa" 00112233445566778899aabbccddeeff)"
+    echo "$out" | grep -qi "access denied\|AccessDenied" && ok "GrantLaunch is root only (the shell: AccessDenied)" || bad "GrantLaunch as the shell: $out"
+}
+
+# RUY-1154 (ADR-048 A10 point 8): a launch grant binds to the instance started after it and ends with its run.
+check_grant() {
+    local rom out inst t0 door n sa
+    echo "--- a launch grant ends with the instance"
+    rom=00112233445566778899aabbccddeeff
+    t0="$(date +%s)"
+    out="$(busctl --system call "$dest" "$opath" "$manage" GrantLaunch sss "$pid" "$appa" "$rom" 2>&1)"
+    [ "$out" = 's "ok"' ] && ok "GrantLaunch as root: ok" || { bad "GrantLaunch as root: $out"; return; }
+    out="$(launch "$appa")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$inst" ] && ok "Launch A after the grant" || { bad "Launch A: $out"; return; }
+    wait_line "$appa" '^listening' 30 || bad "A did not get to listening"
+    sa="$(scope_of "$appa")"
+    door="$(journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>&1)"
+    echo "$door" | grep -qF "ruya-platform: $pid $sa: the launch grant of $rom is bound" && ok "the grant is bound to A's instance $sa" \
+        || bad "no 'the launch grant of $rom is bound' for '$sa' in the door's journal: $(echo "$door" | tail -3 | tr '\n' ' ')"
+    stop_app "$inst" || bad "A ($inst) is still in ListRunning 15 s after Stop"
+    n=0
+    while ! journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>/dev/null | grep -qF "ruya-platform: $pid $sa ended, 1 grant(s) dropped"; do
+        [ "$n" -ge 10 ] && break
+        sleep 1; n=$((n + 1))
+    done
+    journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>/dev/null | grep -qF "ruya-platform: $pid $sa ended, 1 grant(s) dropped" \
+        && ok "A's run ended: ruya-session told the door, the grant is gone" || bad "no 'ended, 1 grant(s) dropped' for $sa in the door's journal"
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -302,8 +384,14 @@ identity)
 deputy)
     put_helpers; signed_in || exit 1; check_deputy
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+perms)
+    signed_in || exit 1
+    check_perm_calls
+    setup_apps && check_grant
+    stop_all; drop_apps
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms]"; exit 2 ;;
 esac
 
 echo "--- the service"
@@ -314,16 +402,9 @@ for f in vm-platform-probe.py vm_dbus.py; do [ -f "$here/$f" ] || { bad "$f must
 signed_in || exit 1
 
 echo "--- the test apps"
-drop_apps
-build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-put_helpers || { bad "cannot copy the helpers to $helpers"; exit 1; }
+setup_apps || exit 1
 check_identity
 check_door_user
-flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; exit 1; }
-flatpak install --system -y --noninteractive "$remote" "$rt" "$appa" "$appb" >"$work/install.log" 2>&1 \
-    && ok "test apps installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of the test apps failed"; drop_apps; exit 1; }
-stop_all
-rm -f "$(log_of "$appa")" "$(log_of "$appb")"
 permit "$appa" true >/dev/null; permit "$appb" true >/dev/null
 
 echo "--- Register through xdg-dbus-proxy"
@@ -366,7 +447,7 @@ out="$(runuser -u nobody -- busctl --system call "$dest" "$opath" "$manage" List
 echo "$out" | grep -qi "access denied\|AccessDenied" && ok "nobody cannot call Manage" || bad "nobody calling Manage.ListPermissions: $out"
 
 out="$(busctl --system call "$dest" "$opath" "$manage" ListCapabilities 2>&1)"
-[ "$out" = 'sa(sb) "ok" 1 "lifecycle" true' ] && ok "ListCapabilities as root: lifecycle, on by default" || bad "ListCapabilities as root: $out"
+[ "$out" = "$families" ] && ok "ListCapabilities as root: the five families, lifecycle allowed while unset" || bad "ListCapabilities as root: $out"
 
 echo "--- unicast Lifecycle signals"
 sa="$(scope_of "$appa")"; sb="$(scope_of "$appb")"

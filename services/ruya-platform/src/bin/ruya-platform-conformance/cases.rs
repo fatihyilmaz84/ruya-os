@@ -30,6 +30,8 @@ const STOPPING: &str = "org.ruyaos.Platform1.Lifecycle.Stopping";
 /// The element whose documented statuses a lifecycle event's answer is checked against (the
 /// mock's `Fire` answers exactly as NotifyLifecycle).
 const NOTIFY: &str = "org.ruyaos.Platform1.Manage.NotifyLifecycle";
+const SET: &str = "org.ruyaos.Platform1.Manage.SetPermission";
+const CLEAR: &str = "org.ruyaos.Platform1.Manage.ClearPermission";
 /// The scenario's profiles: every app is the first one's; the second is for "not active".
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
@@ -57,6 +59,8 @@ pub fn scenario() -> Scenario {
         profiles: [PROFILE, OTHER_PROFILE].map(str::to_owned).into(),
         active: None,
         default_app: None,
+        // No admin: an admin-only key is refused (the mock's Manage counts as the shell).
+        admins: BTreeSet::new(),
         apps: (1..=APPS).map(|n| (app_name(n), app_of(n))).collect(),
     }
 }
@@ -251,6 +255,64 @@ impl Ctx {
         } else {
             Err(format!("SetPermission {allowed}: {got}"))
         }
+    }
+
+    /// Manage.SetPermission of `key` for `app` in the scenario's profile: its status.
+    fn set_key(&self, app: &App, key: &str, allowed: bool) -> Result<String, String> {
+        self.call(
+            BUS_NAME,
+            OBJECT_PATH,
+            MANAGE,
+            "SetPermission",
+            &(PROFILE, app.app_id.as_str(), key, allowed),
+        )
+    }
+
+    /// Manage.ClearPermission of `key` for `app` in the scenario's profile: its status.
+    fn clear_key(&self, app: &App, key: &str) -> Result<String, String> {
+        self.call(
+            BUS_NAME,
+            OBJECT_PATH,
+            MANAGE,
+            "ClearPermission",
+            &(PROFILE, app.app_id.as_str(), key),
+        )
+    }
+
+    /// A Manage method's whole answer: (status, list).
+    fn listed<T>(
+        &self,
+        member: &str,
+        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    ) -> Result<(String, Vec<T>), String>
+    where
+        T: serde::de::DeserializeOwned + zbus::zvariant::Type,
+    {
+        futures_lite::future::block_on(async {
+            let reply = self
+                .conn
+                .call_method(Some(BUS_NAME), OBJECT_PATH, Some(MANAGE), member, body)
+                .await
+                .map_err(|e| format!("{MANAGE}.{member}: {e}"))?;
+            reply
+                .body()
+                .deserialize::<(String, Vec<T>)>()
+                .map_err(|e| format!("{MANAGE}.{member}: not its shape: {e}"))
+        })
+    }
+
+    /// The (key, allowed) the scenario's profile set for `app`.
+    fn choices_of(&self, app: &App) -> Result<Vec<(String, bool)>, String> {
+        let (status, list) =
+            self.listed::<(String, String, bool)>("ListPermissions", &(PROFILE,))?;
+        if status != Status::Ok.as_str() {
+            return Err(format!("ListPermissions: {status}"));
+        }
+        Ok(list
+            .into_iter()
+            .filter(|(a, _, _)| *a == app.app_id)
+            .map(|(_, k, b)| (k, b))
+            .collect())
     }
 
     /// Manage.NotifyLifecycle for `scope` in `profile` (unchecked on the mock's session bus).
@@ -519,6 +581,95 @@ pub const CASES: &[Case] = &[
             ctx.set_permission(&app, true)?;
             result?;
             ctx.expect(REGISTER, &app.peer.call(0, "Register")?, Status::Ok)
+        },
+    },
+    Case {
+        name: "clear-permission-gives-the-default-back",
+        covers: &[REGISTER],
+        run: |ctx| {
+            let mut app = ctx.app()?;
+            let n = app.peer.open()?;
+            ctx.set_permission(&app, false)?;
+            ctx.expect(REGISTER, &app.peer.call(n, "Register")?, Status::NotAllowed)?;
+            ctx.expect(CLEAR, &ctx.clear_key(&app, KEY)?, Status::Ok)?;
+            if !ctx.choices_of(&app)?.is_empty() {
+                return Err("a cleared key is still listed".into());
+            }
+            // Unset is the family's default: "allow" for lifecycle.
+            ctx.expect(REGISTER, &app.peer.call(n, "Register")?, Status::Ok)?;
+            ctx.expect(CLEAR, &ctx.clear_key(&app, KEY)?, Status::Ok)
+        },
+    },
+    Case {
+        name: "the-rom-families-ask-while-unset",
+        covers: &[],
+        run: |ctx| {
+            let (status, caps) = ctx.listed::<(String, String, bool)>("ListCapabilities", &())?;
+            ctx.expect(
+                "org.ruyaos.Platform1.Manage.ListCapabilities",
+                &status,
+                Status::Ok,
+            )?;
+            let s = |k: &str, d: &str, a: bool| (k.to_owned(), d.to_owned(), a);
+            let want = vec![
+                s(KEY, "allow", false),
+                s("rom.<sha1>", "ask", false),
+                s("roms.<system>", "ask", false),
+                s("roms.all", "ask", false),
+                s("roms.manage", "ask", true),
+            ];
+            if caps != want {
+                return Err(format!("ListCapabilities: {caps:?}, expected {want:?}"));
+            }
+            let app = ctx.app()?;
+            let rom = format!("rom.{}", "ab".repeat(20));
+            for key in [rom.as_str(), "roms.snes", "roms.all"] {
+                ctx.expect(SET, &ctx.set_key(&app, key, true)?, Status::Ok)?;
+                ctx.expect(CLEAR, &ctx.clear_key(&app, key)?, Status::Ok)?;
+            }
+            if !ctx.choices_of(&app)?.is_empty() {
+                return Err("cleared keys are still listed".into());
+            }
+            for bad in ["bios.psx", "roms.ALL", "rom.AB", "roms."] {
+                ctx.expect(SET, &ctx.set_key(&app, bad, true)?, Status::InvalidArgument)?;
+            }
+            Ok(())
+        },
+    },
+    Case {
+        name: "roms-manage-needs-an-admin",
+        covers: &[],
+        run: |ctx| {
+            let app = ctx.app()?;
+            ctx.expect(
+                SET,
+                &ctx.set_key(&app, "roms.manage", true)?,
+                Status::NotAllowed,
+            )?;
+            ctx.expect(
+                CLEAR,
+                &ctx.clear_key(&app, "roms.manage")?,
+                Status::NotAllowed,
+            )?;
+            if ctx.choices_of(&app)?.is_empty() {
+                Ok(())
+            } else {
+                Err("a refused roms.manage was written".into())
+            }
+        },
+    },
+    Case {
+        name: "an-ended-instance-is-forgotten",
+        covers: &[REGISTER],
+        run: |ctx| {
+            let app = ctx.registered()?;
+            ctx.expect(NOTIFY, &ctx.fire(&app, "ended", 0)?, Status::Ok)?;
+            ctx.expect(
+                NOTIFY,
+                &ctx.fire(&app, "background", 0)?,
+                Status::NotRegistered,
+            )?;
+            ctx.expect(NOTIFY, &ctx.fire(&app, "ended", 0)?, Status::Ok)
         },
     },
     Case {

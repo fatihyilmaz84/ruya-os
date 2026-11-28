@@ -254,6 +254,20 @@ Item {
             compare(find("detailManageNote").label, "Close the game to uninstall it.")
         }
 
+        // RUY-1279: the service refuses a removal while any profile's instance runs, so the page does not offer it
+        // either; the same note as for the signed-in profile's own instance.
+        function test_another_profiles_instance_blocks_uninstall_too() {
+            start()
+            openPage({ id: tc.puzzle })
+            verify(find("detailUninstall").visible, "idle: Uninstall… is offered")
+            const n = launchedSpy.count
+            Session.launch("org.example.Puzzle", "p1")
+            tryCompare(launchedSpy, "count", n + 1)
+            tryVerify(() => !find("detailUninstall").visible, 2000, "no Uninstall… while Player One runs it")
+            verify(find("detailManageNote").visible, "the note instead")
+            compare(find("detailManageNote").label, "Close the game to uninstall it.")
+        }
+
         function test_an_app_says_open() {
             start()
             Store.install("org.example.Player")

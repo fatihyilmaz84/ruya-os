@@ -872,6 +872,14 @@ impl Spawner for SystemdSpawner {
             .child_of_scope(user, scope)
     }
 
+    fn ended_scopes(&self, unit: &str) -> Vec<String> {
+        self.gate
+            .scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_ended(unit)
+    }
+
     fn scope_lister(&self, unit: &str) -> ScopeLister {
         if let Some(child) = self.child(unit) {
             return Box::new(move || child.scopes);

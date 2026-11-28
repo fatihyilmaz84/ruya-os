@@ -17,8 +17,10 @@
     org.ruyaos.Platform1.Manage     internal, untagged: the shell (the per-app permission pane,
                                     T-220) and root (ruya-session, RUY-1099). The service checks the
                                     caller's uid itself as well (defence in depth; off in the
-                                    session-bus dev mode): ListCapabilities, ListPermissions and SetPermission root or ruya-shell,
-                                    NotifyLifecycle root only (org.ruyaos.Caller "root").
+                                    session-bus dev mode): ListCapabilities, ListPermissions,
+                                    SetPermission and ClearPermission root or ruya-shell,
+                                    NotifyLifecycle and GrantLaunch root only (org.ruyaos.Caller
+                                    "root").
 
   Identity (Lifecycle): the caller is identified from its connection, never from an argument
   (ADR-022, RUY-157 step 1). GetConnectionCredentials gives ProcessFD (a pidfd of the caller's
@@ -32,9 +34,27 @@
   and a .flatpak-info, so nothing third-party runs unsandboxed as a profile. An identity is kept
   per unique bus name until the name leaves the bus.
 
-  Permissions: per (profile, app id, capability), set by the player (Manage.SetPermission), kept
-  root-only in /var/lib/ruyaos/platform/profiles/<profile-id>.json and removed with the profile.
-  A capability nobody set has its default: "lifecycle" on, every other capability off.
+  Permissions (ADR-048 A3, A10): per (profile, app id, capability) in three states: allowed and
+  denied, set by the player (Manage.SetPermission) and kept root-only in
+  /var/lib/ruyaos/platform/profiles/<profile-id>.json (removed with the profile), or unset
+  (Manage.ClearPermission), which is the capability's default: "allow" for "lifecycle", "ask" for
+  the ROM families (the app has to ask; an unset key is never a silent no). A temporary guest keeps
+  nothing (a set or a clear for it is "not-allowed"). The capability keys follow one grammar, the
+  families of ListCapabilities:
+    "lifecycle"       the Lifecycle interface
+    "rom.<sha1>"      one ROM by its primary hash: 40 lowercase hex digits; at most 256 of these
+                      per (profile, app), a 257th SetPermission is "limit-reached"
+    "roms.<system>"   every ROM of one system: a system id, [a-z0-9_]{1,32} ("all" and "manage"
+                      are reserved words)
+    "roms.all"        every ROM of the collection
+    "roms.manage"     the ROM Manager's own interface (planned); admin only: from ruya-shell a
+                      set or a clear of it is "not-allowed" unless Profiles1's active profile is an
+                      admin
+  Anything else is "invalid-argument". "Only this time" grants are not permissions: they live in
+  the service's memory, per app instance, and are never written (GrantLaunch below; they end with
+  NotifyLifecycle "ended" and with the profile). Denying a key, or clearing one whose default is not
+  "allow", ends what the app's instances hold of it at once (Lifecycle: their registrations; the
+  instance grants of that key).
 
   Limits: each unique bus name and each app instance has a token bucket (a burst of 10 calls,
   then 2 per second); a call beyond it is "rate-limited" and changes nothing. Every string
@@ -45,12 +65,16 @@
     "not-an-app"        the caller is not a sandboxed app of a signed-up profile (above)
     "not-allowed"       the player turned the capability off for this app and profile; the app's
                         profile is not the active one (Register); the call does not fit the state
-                        (SaveDone without a Stopping before it); Manage: the caller may not manage
+                        (SaveDone without a Stopping before it); Manage: the caller may not manage,
+                        or may not change that key of that profile (an admin-only key, a temporary
+                        guest)
     "rate-limited"      too many calls from this connection or this instance; Register: the
                         instance already has 8 registered connections
     "invalid-argument"  an argument is too long, has a control character or is not of its form
                         (a profile id, an app id, a capability, a scope, an event), or names a
                         profile that does not exist
+    "limit-reached"     SetPermission: the app already has 256 "rom.<sha1>" choices in this
+                        profile; nothing was written and nothing was dropped to make room
     "not-registered"    SaveDone or NotifyLifecycle for an instance that did not Register; a
                         waiting "stopping" whose registration ended (its last connection left,
                         its profile was removed, the player turned the capability off)
@@ -108,29 +132,37 @@
   </interface>
 
   <interface name="org.ruyaos.Platform1.Manage">
-    <!-- Every capability the door serves and what it is before the player chose: (key, allowed by
-         default), in the order they are registered ("lifecycle" true; the keys are the registry's,
-         the defaults capabilities.rs's). The permission pane lists these, and ListPermissions only
-         what was set. The service cannot tell people apart (callers are root or ruya-shell): that a
-         profile changes its own permissions, an admin any profile's and a guest none is the
-         shell's rule (ADR-022). "ok", "not-allowed". -->
+    <!-- Every capability family and what it is while unset: (key, default, admin only), in the
+         order of the one table (capabilities.rs): ("lifecycle", "allow", false),
+         ("rom.<sha1>", "ask", false), ("roms.<system>", "ask", false), ("roms.all", "ask", false),
+         ("roms.manage", "ask", true). `key` is the family as written in the header: a key with a
+         <placeholder> stands for every key of that form. `default` is "allow" or "ask". An
+         admin-only family is always one exact key, so the shell matches it by equality and parses
+         no key. The permission pane lists these, and ListPermissions only what was set. Who changes
+         whose permissions (a profile its own, an admin any profile's, a guest none) is the shell's
+         rule (ADR-022, Platform.mayChange); the service adds the two it can check itself: an
+         admin-only key needs an admin signed in, and a temporary guest keeps nothing. "ok",
+         "not-allowed". -->
     <method name="ListCapabilities">
       <arg name="status" type="s" direction="out"/>
-      <arg name="capabilities" type="a(sb)" direction="out"/>
+      <arg name="capabilities" type="a(ssb)" direction="out"/>
     </method>
 
-    <!-- The player's choices for `profile_id`: every (app id, capability, allowed) that was set.
-         A pair that is not listed has its capability's default. "ok", "invalid-argument" (also: no
-         such profile), "not-allowed", "failed". -->
+    <!-- The player's choices for `profile_id`: every (app id, capability, allowed) that was set,
+         true for allowed and false for denied. A pair that is not listed is unset: its family's
+         default. "ok", "invalid-argument" (also: no such profile), "not-allowed", "failed". -->
     <method name="ListPermissions">
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="permissions" type="a(ssb)" direction="out"/>
     </method>
 
-    <!-- Sets one choice, written at once. Turning a capability off ends what the app holds of it
-         (Lifecycle: its registrations). "ok", "invalid-argument" (a malformed profile or app id,
-         a capability that does not exist, no such profile), "not-allowed", "failed". -->
+    <!-- Sets one choice, allowed (true) or denied (false), written at once. Denying ends what the
+         app holds of it (Lifecycle: its registrations; the instance grants of that key). "ok",
+         "invalid-argument" (a malformed profile or app id, a key that is no family's, no such
+         profile), "not-allowed" (also: an admin-only key from ruya-shell while no admin is signed
+         in; a temporary guest), "limit-reached" (a 257th "rom.<sha1>" of the app in the profile),
+         "failed". -->
     <method name="SetPermission">
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>
@@ -139,13 +171,46 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
+    <!-- Makes one choice unset again, written at once: the key has its family's default ("ask"
+         for the ROM families: the app has to ask again). Clearing a key that was not set is "ok"
+         and writes nothing. When the default is not "allow", what the app's instances hold of the
+         key ends at once, as with a deny. "ok", "invalid-argument" (as SetPermission),
+         "not-allowed" (as SetPermission), "failed". -->
+    <method name="ClearPermission">
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="app_id" type="s" direction="in"/>
+      <arg name="capability" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session, before it starts the app; ADR-048 A10 point 8): a pending
+         "only this time" grant of the ROM entry `rom_id` (32 lowercase hex digits, ruya-ids) for
+         `app_id` in `profile_id`. It binds to the first instance of that app in that profile that
+         the service identifies afterwards (an instance it knew before the call is not it), is
+         used once, ends unbound after 60 s, is never written, and ends with that instance
+         (NotifyLifecycle "ended") or the profile. A second GrantLaunch for the same app and
+         profile before the first was bound replaces it. A temporary guest gets it too: nothing
+         of it is written. "ok", "invalid-argument" (a malformed id, no such profile),
+         "not-allowed" (the caller is not root). -->
+    <method name="GrantLaunch">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="app_id" type="s" direction="in"/>
+      <arg name="rom_id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- Root only (ruya-session, RUY-1099): a lifecycle event for the instance whose Flatpak scope
          is `scope` (app-flatpak-<escaped id>-<instance-id>.scope) in `profile_id`'s user manager
          (a scope name is unique within one manager only). `event`: "background" (`value_ms` 0),
          "resume" (`value_ms` the time it was frozen) or "stopping" (`value_ms` the deadline, at
          most 60000: the call stays open until it settles, so a longer one is
-         "invalid-argument"; ruya-session sends 5000). Sent as the Lifecycle signal to the instance's registered connections
-         only. "background" and "resume" reply at once: "ok". "stopping" replies when it is
+         "invalid-argument"; ruya-session sends 5000) or "ended" (`value_ms` 0: the scope has gone,
+         sent by ruya-session for every scope of a run once the run has ended; no signal: the
+         service forgets what the instance held, its registration and its "only this time"
+         grants, and answers "ok" also when it held nothing). Sent as the Lifecycle signal to the
+         instance's registered connections only. "background" and "resume" reply at once: "ok".
+         "stopping" replies when it is
          settled: "saved" (the instance called SaveDone), "timeout" (`value_ms` passed first) or
          "not-registered" (at once when nothing is registered, or when the registration ends
          while it waits). A "stopping" for an instance that already waits joins that wait: no
