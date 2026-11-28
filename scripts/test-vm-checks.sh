@@ -18,7 +18,9 @@
 #                          `private` (RUY-1130, ADR-049): an unhidden root unit or alias, an unlisted exception, a
 #                          unit that sees the store or its /sysroot copy, a dumpable ruya-profiles (also to its own uid taken
 #                          with CAP_SETUID), vacuous probes, the modes and owner; `helper` (ADR-049): ruya-profiles' uids and
-#                          capability sets, the helper socket's mode, each refusal of the helper, ruya-shell kept, its journal
+#                          capability sets, the helper socket's mode, each refusal of the helper, ruya-shell kept, its journal;
+#                          `follow` (RUY-1275): a switch or a guest's removal that ruya-notifications or ruya-platform
+#                          does not see each FAIL
 #   - vm-input-check.sh    the `players` mode (RUY-121): no probe or a refused CreateProfile fails, the probe gets the
 #                          second profile, which is removed afterwards (also after a FAIL); the probe's JoinPlayer
 #                          reply and ListPlayers parsing (test-vm-input-probe.py); the `seathold` mode (RUY-627): the
@@ -1181,6 +1183,155 @@ for case in \
     out="$(FAKE_BUG="$bug" runprof create)"; rc=$?
     expect_contains "create, bug $bug: caught" "$out" "$needle"
     [ "$rc" = 1 ] && pass "create, bug $bug: exit 1" || fail "create, bug $bug: exit $rc"
+done
+# follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
+# Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
+# ruya_profiles_client::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
+# one follower (n_props, n_profiles, p_props, p_profiles).
+echo "vm-profiles-check.sh follow: each follower's missed signal fails"
+cat > "$tmp/fake-follow.py" <<'PYEOF'
+import json, os, sys
+state_path, tool = sys.argv[1], sys.argv[2]
+args = sys.argv[3:]
+bug = os.environ.get("FAKE_BUG", "")
+try:
+    with open(state_path) as f:
+        st = json.load(f)
+except FileNotFoundError:
+    st = {"active": "", "next": 10, "guests": [], "journal": [],
+          "profiles": [["p1", "Check Admin", "#3a5bd9", "admin", True], ["p2", "Check Kid", "#3a5bd9", "standard", False]],
+          "n": {"active": "", "known": ["p1", "p2"], "items": {}, "quiet": {}},
+          "p": {"active": "", "known": ["p1", "p2"], "perms": {}}}
+
+def save():
+    with open(state_path, "w") as f:
+        json.dump(st, f)
+
+def reply(sig, *data):
+    print(json.dumps({"type": sig, "data": list(data)}))
+
+def ids():
+    return [p[0] for p in st["profiles"]] + st["guests"]
+
+def emit(kind):  # kind: props | profiles; a follower that gets it reads both values again
+    for who in ("n", "p"):
+        if bug == "%s_%s" % (who, kind):
+            continue
+        f = st[who]
+        if who == "p" and f["active"] != st["active"]:
+            st["journal"].append('ruya-platform: the active profile is now "%s"' % st["active"])
+        f["active"], f["known"] = st["active"], ids()
+        for gone in [k for k in list(f.get("items", {})) + list(f.get("perms", {})) if k not in f["known"]]:
+            if who == "n":
+                f["items"].pop(gone, None)
+            if who == "p" and gone in f["perms"]:
+                f["perms"].pop(gone)
+                st["journal"].append("ruya-platform: permissions of %s removed with the profile" % gone)
+
+if tool == "systemctl":
+    print("active")
+    sys.exit(0)
+if tool == "journalctl":
+    if "--show-cursor" in args:
+        print("-- cursor: %d" % len(st["journal"]))
+        sys.exit(0)
+    after = [a for a in args if a.startswith("--after-cursor=")]
+    for line in st["journal"][int(after[0].split("=", 1)[1]) if after else 0:]:
+        print(line)
+    sys.exit(0)
+a = [x for x in args if not x.startswith("--")]
+n = st["n"]
+if a[0] == "get-property" and a[1] == "org.ruyaos.Notifications1":
+    print(json.dumps({"type": "b", "data": n["quiet"].get(n["active"], False)}))
+elif a[0] == "set-property" and a[1] == "org.ruyaos.Notifications1":
+    if not n["active"]:
+        sys.stderr.write("Failed to set property Quiet on interface org.ruyaos.Notifications1: nobody is signed in: there are no settings to write\n")
+        sys.exit(1)
+    n["quiet"][n["active"]] = a[-1] == "true"
+elif a[0] == "call" and a[1] == "org.ruyaos.Profiles1":
+    method, rest = a[4], a[6:]
+    if method == "ListProfiles":
+        reply("a(ssssb)", st["profiles"])
+    elif method == "Lock":
+        was, had = st["active"], list(st["guests"])
+        st["active"], st["guests"] = "", []
+        if was:
+            emit("props")
+        if had:
+            emit("profiles")
+    elif method == "SwitchTo":
+        pins = {"p1": "1234", "p2": ""}
+        if rest[0] in pins and pins[rest[0]] == (rest[1] if len(rest) > 1 else ""):
+            was, had = st["active"], list(st["guests"])
+            st["active"] = rest[0]
+            if was != rest[0]:
+                st["guests"] = []
+                emit("props")
+                if had:
+                    emit("profiles")
+            reply("suu", "ok", 0, 0)
+        else:
+            reply("suu", "wrong-pin", 4, 0)
+    elif method == "CreateGuest":
+        st["next"] += 1
+        gid = "p%d" % st["next"]
+        st["guests"].append(gid)
+        emit("profiles")
+        reply("ssu", "ok", gid, 1)
+    elif method == "RemoveGuest":
+        st["guests"] = [g for g in st["guests"] if g != rest[0]]
+        emit("profiles")
+        reply("s", "ok")
+elif a[0] == "call" and a[1] == "org.ruyaos.Notifications1":
+    method, rest = a[4], a[6:]
+    if method == "Post":
+        if rest[0] not in n["known"] and rest[0] in ids():  # Post asks Profiles1 once more for a new guest
+            n["known"] = ids()
+        if rest[0] in n["known"]:
+            n["items"].setdefault(rest[0], []).append([1, rest[2]])
+            reply("su", "ok", 1)
+        else:
+            reply("su", "invalid", 0)
+    elif method == "List":
+        reply("a(ussssssa(ss)sbbx)", n["items"].get(rest[0], []))
+elif a[0] == "call" and a[1] == "org.ruyaos.Platform1":
+    method, rest, p = a[4], a[6:], st["p"]
+    if method == "ListPermissions":
+        if rest[0] in p["known"]:
+            reply("sa(ssb)", "ok", [[x, "lifecycle", False] for x in p["perms"].get(rest[0], [])])
+        else:
+            reply("sa(ssb)", "invalid-argument", [])
+    elif method == "SetPermission":
+        if rest[0] in p["known"]:
+            p["perms"].setdefault(rest[0], []).append(rest[1])
+            reply("s", "ok")
+        else:
+            reply("s", "invalid-argument")
+save()
+PYEOF
+mkdir -p "$tmp/follow-bin"
+for t in busctl journalctl systemctl; do
+    printf '#!/bin/sh\nexec python3 "$FOLLOW_PY" "$FOLLOW_STATE" %s "$@"\n' "$t" > "$tmp/follow-bin/$t"
+    chmod +x "$tmp/follow-bin/$t"
+done
+runfollow() { # FAKE_BUG comes from the caller's prefix
+    rm -rf "$tmp/follow"; mkdir -p "$tmp/follow"
+    FOLLOW_PY="$tmp/fake-follow.py" FOLLOW_STATE="$tmp/follow/state.json" FOLLOW_TRIES=1 \
+        PATH="$tmp/follow-bin:$PATH" bash "$here/vm-profiles-check.sh" follow 2>&1
+}
+out="$(runfollow)"; rc=$?
+expect_contains "follow, good followers: passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "follow, good followers: no FAIL" "$out" "FAIL"
+[ "$rc" = 0 ] && pass "follow, good followers: exit 0" || fail "follow, good followers: exit $rc"
+for case in \
+    "n_props|FAIL: Notifications1 saw the switch to p2" \
+    "n_profiles|FAIL: Notifications1 saw p11 removed: its items are gone" \
+    "p_props|FAIL: ruya-platform saw the switch to p2" \
+    "p_profiles|FAIL: ruya-platform saw the new guest p11"; do
+    bug="${case%%|*}"; needle="${case#*|}"
+    out="$(FAKE_BUG="$bug" runfollow)"; rc=$?
+    expect_contains "follow, bug $bug: caught" "$out" "$needle"
+    [ "$rc" = 1 ] && pass "follow, bug $bug: exit 1" || fail "follow, bug $bug: exit $rc"
 done
 # private (RUY-1130, ADR-049): fake systemctl (units from a table: unit|User|InaccessiblePaths|MainPID|
 # CapabilityBoundingSet|SystemCallFilter), nsenter (a pid sees the store when $PRIV_NS/<pid> exists, its

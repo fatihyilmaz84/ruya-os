@@ -77,6 +77,11 @@ impl Platform {
         }
     }
 
+    /// The active profile as Profiles1 last answered (`""` for nobody).
+    pub fn active(&self) -> &str {
+        &self.active
+    }
+
     pub fn registry_mut(&mut self) -> &mut Registry {
         &mut self.registry
     }
@@ -482,6 +487,18 @@ pub(crate) mod tests {
                 .is_ok(),
             "p1's choice is not p2's"
         );
+    }
+
+    #[test]
+    fn the_active_profile_is_the_last_answer() {
+        let w = World::new();
+        let mut f = w.door();
+        let (door, now) = (&mut f.door, f.now);
+        assert_eq!(door.active(), "p1", "the fixture's first answer");
+        door.follow_profiles(known(&["p1", "p2"]), "p2", now);
+        assert_eq!(door.active(), "p2");
+        door.follow_profiles(known(&["p1", "p2"]), "", now);
+        assert_eq!(door.active(), "", "a lock is nobody again");
     }
 
     #[test]
