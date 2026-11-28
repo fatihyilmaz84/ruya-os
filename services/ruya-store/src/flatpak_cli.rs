@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use crate::app::valid_remote_name;
 use crate::flatpak::{
     classify_error, parse_ids, parse_installed, parse_remote_ls, parse_remotes, Appstream, Cancel,
-    Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteApp, RemoteInfo,
+    Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteApp, RemoteInfo, NO_KEY,
 };
 use ruya_flatpak::valid_app_id;
 
@@ -249,7 +249,7 @@ impl Flatpak for FlatpakCli {
             .any(|r| r.name == name && r.signed);
         if !signed {
             let _ = output(&["remote-delete", "--system", "--force", name]);
-            return Err(FlatpakError::Signature);
+            return Err(FlatpakError::Signature(format!("{name}: {NO_KEY}")));
         }
         Ok(())
     }

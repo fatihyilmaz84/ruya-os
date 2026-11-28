@@ -648,6 +648,32 @@ fn check_art(art_dir: &Dir, lines: &[ArtLine]) -> Result<Vec<VettedArt>, Problem
     Ok(out)
 }
 
+/// Why the running-app guard stops a writer of an app ([`Importer::running_guard`]).
+enum RunningGuard {
+    /// The app runs, as this instance.
+    Running(String),
+    /// Session1's answer could not be had or read (the error): fail closed.
+    Unknown(String),
+}
+
+impl RunningGuard {
+    /// The refusal a job ends with: `app.running`, or `session.unavailable`.
+    fn problem(self, id: &str) -> Problem {
+        match self {
+            RunningGuard::Running(instance) => Problem::new(
+                codes::APP_RUNNING,
+                "",
+                format!("play.{id} is running ({instance}): close it, then try again."),
+            ),
+            RunningGuard::Unknown(e) => Problem::new(
+                codes::SESSION_UNAVAILABLE,
+                "",
+                format!("Whether play.{id} is running could not be learnt ({e}); nothing changed."),
+            ),
+        }
+    }
+}
+
 /// What [`Importer::recommit`] did with an app (ADR-038).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Recommitted {
@@ -661,6 +687,12 @@ pub enum Recommitted {
     /// Refused: the deployed metadata cannot be compared safely (missing, unreadable, or it says
     /// something the generator never writes). The app stays as deployed.
     MetadataUnreadable,
+    /// Skipped: the app runs as this instance (RUY-1286); its files are not replaced under it. The
+    /// app stays as deployed, at its older generation, and is planned again at the next start.
+    Running(String),
+    /// Skipped: whether the app runs could not be learnt (Session1 away or unreadable answer: the
+    /// error). Fails closed like [`Self::Running`].
+    SessionUnavailable(String),
 }
 
 impl Importer {
@@ -890,8 +922,11 @@ impl Importer {
     /// copy goes through [`Commit::recommit`], the staging folder is removed and the generation is
     /// stamped into `installed.json`. Returns [`Recommitted`]: `NotNeeded` when there was nothing to do: the record
     /// already has the current generation (an install committed it meanwhile), the id is held or
-    /// has no record, or the app is not ours. A failure leaves the installed app as it was and is
-    /// tried again at the next start.
+    /// has no record, or the app is not ours. Just before the commit, after the copy, the app must
+    /// not run ([`Self::running_guard`], the guard the jobs pass): [`Recommitted::Running`], or
+    /// [`Recommitted::SessionUnavailable`] when Session1 cannot say (fail closed); the staging
+    /// folder is removed and nothing else changes. A failure or a skip leaves the installed app as
+    /// it was and is tried again at the next start.
     pub fn recommit(&self, id: &str) -> Result<Recommitted, Problem> {
         let _one = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let id = id.to_ascii_lowercase();
@@ -940,22 +975,60 @@ impl Importer {
             })
             .map_err(|e| staging_problem("", &e))
             .and_then(|_| {
+                // The point of no return: nothing of the app is replaced while it runs, and an
+                // answer that cannot be had counts as running (RUY-1286).
+                match self.running_guard(&id) {
+                    Some(RunningGuard::Running(instance)) => {
+                        return Ok(Some(Recommitted::Running(instance)))
+                    }
+                    Some(RunningGuard::Unknown(e)) => {
+                        return Ok(Some(Recommitted::SessionUnavailable(e)))
+                    }
+                    None => {}
+                }
                 let request = RecommitRequest {
                     files: &job_dir.path().join("files"),
                     manifest: &manifest,
                     assessment: &assessment,
                 };
-                self.commit.recommit(&request).map_err(commit_problem)
+                self.commit
+                    .recommit(&request)
+                    .map(|()| None)
+                    .map_err(commit_problem)
             });
         drop(job_dir);
         let removed = self
             .staging
             .remove_entry(&name)
             .map_err(|e| staging_problem("", &e));
-        committed?;
+        if let Some(skipped) = committed? {
+            removed?;
+            return Ok(skipped);
+        }
         self.installed().stamp(&id, METADATA_GENERATION)?;
         removed?;
         Ok(Recommitted::Done)
+    }
+
+    /// The reconcile's re-commits of `ids`, in order, each reported to `report` with what
+    /// [`Self::recommit`] answered. When Session1 cannot be asked ([`Recommitted::SessionUnavailable`]),
+    /// the rest are **not asked** (a Session1 that holds its name but hangs would cost every app the
+    /// whole method timeout, with the job lock taken each time) and are returned, left as they are
+    /// until the next start; the caller logs that once.
+    pub fn recommit_each(
+        &self,
+        ids: &[String],
+        report: &mut dyn FnMut(&str, Result<Recommitted, Problem>),
+    ) -> Vec<String> {
+        for (i, id) in ids.iter().enumerate() {
+            let answer = self.recommit(id);
+            let unavailable = matches!(answer, Ok(Recommitted::SessionUnavailable(_)));
+            report(id, answer);
+            if unavailable {
+                return ids[i + 1..].to_vec();
+            }
+        }
+        Vec::new()
     }
 
     /// `recommit.widens`: a re-commit of `id` would add `added` to what the app has.
@@ -1454,6 +1527,18 @@ impl Importer {
         Ok(())
     }
 
+    /// The running-app guard's question (05 §11, RUY-1265, RUY-1286): asks `Session1.ListRunning`
+    /// once whether `play.<id>` runs. `None`: it does not. The one place the answer is read, for
+    /// every writer of the app (the jobs at [`Self::pass_no_return`], the start-up re-commit).
+    fn running_guard(&self, id: &str) -> Option<RunningGuard> {
+        match self.running_apps.list() {
+            Ok(apps) => {
+                running_instance(&apps, id).map(|a| RunningGuard::Running(a.instance.clone()))
+            }
+            Err(e) => Some(RunningGuard::Unknown(e)),
+        }
+    }
+
     /// The point of no return of a job that changes the app `play.<id>` (an Install, a Remove, a
     /// Rollback; 05 §7.3 and §11, RUY-1265), the one place each of them passes it, before any
     /// record or the app is written: a cancel asked by now ends the job `cancelled`; then the app
@@ -1475,23 +1560,7 @@ impl Importer {
         if cancel.load(Ordering::SeqCst) {
             return Some(cancelled(job, inspection()));
         }
-        let refusal = match self.running_apps.list() {
-            Ok(apps) => running_instance(&apps, id).map(|a| {
-                Problem::new(
-                    codes::APP_RUNNING,
-                    "",
-                    format!(
-                        "play.{id} is running ({}): close it, then try again.",
-                        a.instance
-                    ),
-                )
-            }),
-            Err(e) => Some(Problem::new(
-                codes::SESSION_UNAVAILABLE,
-                "",
-                format!("Whether play.{id} is running could not be learnt ({e}); nothing changed."),
-            )),
-        };
+        let refusal = self.running_guard(id).map(|g| g.problem(id));
         let mut st = self.shared.lock();
         if cancel.load(Ordering::SeqCst) {
             drop(st);

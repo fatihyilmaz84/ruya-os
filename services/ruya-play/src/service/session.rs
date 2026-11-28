@@ -3,7 +3,8 @@
 //! frozen ones included. The service runs as root, which Session1's bus policy lets call it. The
 //! call is made on the job runner's thread (`futures_lite::future::block_on`), never on the D-Bus
 //! executor, over a connection of its own per job: one call per guarded job, whatever the number of
-//! apps installed or running.
+//! apps installed or running. The start-up re-commit (RUY-1286) asks the same, once per app it is
+//! about to commit, on its own thread.
 
 use crate::core::deps::{RunningApp, RunningApps};
 use std::collections::HashMap;

@@ -68,6 +68,11 @@
                      "playing" (paused by the download policy, not by the player; ResumeJob clears
                      it) | "restarted" (paused in an earlier boot: the objects it fetched are gone,
                      Resume starts the download over)
+    detail       s   why Flatpak failed the job, in Flatpak's words (libflatpak's error message,
+                     one line, at most 512 bytes): never "" for a job that finished with a status
+                     other than "ok" and "cancelled" by its own transaction, "" for every other job
+                     (an "interrupted" one says why in reason). For the journal and a "Details"
+                     view, not for matching: the status is the code (RUY-1316)
     phase        s   "download" | "install" | "update" | "remove"
     percent      u   0-100: the whole transaction's completion, each operation's libflatpak progress
                      weighted by its download size (by the count of operations when no size is

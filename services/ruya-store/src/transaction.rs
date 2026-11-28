@@ -16,7 +16,10 @@ use libflatpak::prelude::*;
 use libflatpak::{gio, glib};
 
 use crate::app::{valid_branch, valid_commit, valid_remote_name};
-use crate::flatpak::{classify_error, Cancel, FlatpakError, Operation, Phase, Progress, Tally};
+use crate::flatpak::{
+    classify_error, installed_ref_of, Cancel, FlatpakError, InstalledRef, Operation, Phase,
+    Progress, Tally,
+};
 use ruya_flatpak::valid_app_id;
 
 /// libflatpak's progress signals at most this often (milliseconds); the service samples once a
@@ -108,11 +111,11 @@ fn transact(
     // Nobody is asked anything: a question libflatpak would put takes its default.
     transaction.set_no_interaction(true);
     match op {
-        Operation::Install { id, remote, branch } => {
-            let arch = libflatpak::functions::default_arch()
-                .map_or_else(|| "x86_64".to_owned(), |a| a.to_string());
-            transaction.add_install(remote, &format!("app/{id}/{arch}/{branch}"), &[])
-        }
+        Operation::Install { id, remote, branch } => transaction.add_install(
+            remote,
+            &format!("app/{id}/{}/{branch}", default_arch()),
+            &[],
+        ),
         Operation::Update { id } => {
             transaction.add_update(&installed_ref(&installation, id)?, &[], None)
         }
@@ -202,39 +205,48 @@ fn transact(
     }
 }
 
-/// The full ref of an installed app ("app/<id>/<arch>/<branch>").
+/// The full ref of the installed app `id` ("app/<id>/<arch>/<branch>"), whatever its branch
+/// (`installed_ref_of`). `get_installed_ref` with no branch looks up `master` only, which missed
+/// every `stable` app (RUY-1316).
 fn installed_ref(
     installation: &libflatpak::Installation,
     id: &str,
 ) -> Result<String, FlatpakError> {
-    let installed = installation
-        .installed_ref(
-            libflatpak::RefKind::App,
-            id,
-            None,
-            None,
-            gio::Cancellable::NONE,
-        )
-        .map_err(|e| mapped(&e))?;
-    installed
-        .format_ref()
-        .map(|r| r.to_string())
-        .ok_or_else(|| FlatpakError::Other(format!("{id}: no ref")))
+    let refs: Vec<InstalledRef> = installation
+        .list_installed_refs_by_kind(libflatpak::RefKind::App, gio::Cancellable::NONE)
+        .map_err(|e| mapped(&e))?
+        .iter()
+        .filter_map(|r| {
+            Some(InstalledRef {
+                id: r.name()?.to_string(),
+                arch: r.arch()?.to_string(),
+                branch: r.branch()?.to_string(),
+            })
+        })
+        .collect();
+    installed_ref_of(&refs, id, &default_arch())
+}
+
+/// The machine's Flatpak arch.
+fn default_arch() -> String {
+    libflatpak::functions::default_arch().map_or_else(|| "x86_64".to_owned(), |a| a.to_string())
 }
 
 /// libflatpak's error as the contract's: its own error codes where they say it, else the text
-/// (`classify_error`, which also knows OSTree's and libcurl's messages).
+/// (`classify_error`, which also knows OSTree's and libcurl's messages). The message always goes
+/// along as the detail.
 fn mapped(err: &glib::Error) -> FlatpakError {
+    let detail = || err.message().to_owned();
     if err.matches(gio::IOErrorEnum::Cancelled) {
         return FlatpakError::Cancelled;
     }
     if err.matches(gio::IOErrorEnum::NoSpace) {
-        return FlatpakError::DiskFull;
+        return FlatpakError::DiskFull(detail());
     }
     match err.kind::<libflatpak::Error>() {
-        Some(libflatpak::Error::OutOfSpace) => FlatpakError::DiskFull,
-        Some(libflatpak::Error::RuntimeNotFound) => FlatpakError::MissingRuntime,
-        Some(libflatpak::Error::Untrusted) => FlatpakError::Signature,
+        Some(libflatpak::Error::OutOfSpace) => FlatpakError::DiskFull(detail()),
+        Some(libflatpak::Error::RuntimeNotFound) => FlatpakError::MissingRuntime(detail()),
+        Some(libflatpak::Error::Untrusted) => FlatpakError::Signature(detail()),
         _ => classify_error(err.message()),
     }
 }

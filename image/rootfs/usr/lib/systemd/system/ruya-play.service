@@ -1,5 +1,11 @@
 [Unit]
 Description=RuyaOS .play importer (org.ruyaos.Play1)
+# The start-up re-commit asks Session1 whether the app runs (RUY-1286, 05 section 7.3); started
+# before it, every stale app would be skipped (session.unavailable) on the boot after an update that
+# raised the metadata generation, and retried only at the next start (the race ruya-session has with
+# ruya-profiles, Dell 0.0.60). Ordering only, no Wants=/Requires=: a failed ruya-session must not keep
+# the importer from starting (the guard then fails closed).
+After=ruya-session.service
 Before=ruya-compositor@tty1.service
 
 [Service]
