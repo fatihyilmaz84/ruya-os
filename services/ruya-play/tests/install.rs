@@ -794,6 +794,13 @@ fn install_statuses_and_one_job_at_a_time() {
         h.importer.queue_install(Path::new("game.play"), true),
         (MethodStatus::Invalid, String::new())
     );
+    // RUY-1153: the job record's own rule (jobs::plain_text): a direction override in the path
+    // would be written and then dropped at the next start, so it is refused here.
+    assert_eq!(
+        h.importer
+            .queue_install(&pkg_path("game\u{202e}yalp.play"), true),
+        (MethodStatus::Invalid, String::new())
+    );
     assert_eq!(
         h.importer.queue_install(&p, true),
         (MethodStatus::Ok, "job-1".to_string())

@@ -1351,8 +1351,7 @@ impl Importer {
         let Some(text) = path.to_str() else {
             return (MethodStatus::Invalid, String::new());
         };
-        if !path.is_absolute() || text.len() > MAX_PATH_BYTES || text.chars().any(char::is_control)
-        {
+        if !path.is_absolute() || !crate::core::jobs::plain_text(text, MAX_PATH_BYTES) {
             return (MethodStatus::Invalid, String::new());
         }
         let mut st = self.shared.lock();

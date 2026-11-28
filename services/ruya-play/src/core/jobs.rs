@@ -251,8 +251,9 @@ struct RawJob {
     error: String,
 }
 
-/// At most `max` bytes of `ruya_ids::plain_text` (no control character, no direction override).
-fn plain_text(s: &str, max: usize) -> bool {
+/// At most `max` bytes of `ruya_ids::plain_text` (no control character, no direction override):
+/// the rule of a job record, at load and at every gate that writes one (`queue_install`, `name_in`).
+pub(crate) fn plain_text(s: &str, max: usize) -> bool {
     s.len() <= max && ruya_ids::plain_text(s)
 }
 
