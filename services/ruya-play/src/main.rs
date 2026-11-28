@@ -293,8 +293,8 @@ fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
         return;
     }
     std::thread::spawn(move || {
-        for id in ids {
-            match importer.recommit(&id) {
+        let mut log = |id: &str, answer: Result<Recommitted, ruya_play_format::Problem>| {
+            match answer {
                 Ok(Recommitted::Done) => eprintln!("ruya-play: recommitted play.{id}"),
                 Ok(Recommitted::NotNeeded) => eprintln!("ruya-play: play.{id} needed no recommit"),
                 Ok(Recommitted::Widens(added)) => eprintln!(
@@ -314,6 +314,13 @@ fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
                     p.code, p.message
                 ),
             }
+        };
+        let unasked = importer.recommit_each(&ids, &mut log);
+        if !unasked.is_empty() {
+            eprintln!(
+                "ruya-play: Session1 could not be asked: {} more re-commit(s) were not tried and stay as they are until the next start: {unasked:?}",
+                unasked.len()
+            );
         }
     });
 }

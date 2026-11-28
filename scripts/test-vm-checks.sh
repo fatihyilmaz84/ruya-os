@@ -2509,6 +2509,10 @@ main_rs="$here/../services/ruya-play/src/main.rs"
 grep -q 'eprintln!("ruya-play: recommitted play.{id}")' "$main_rs" && grep -q 'wait_play_log "$t" "^ruya-play: recommitted play.$id\\$" 120' "$here/vm-play-check.sh" && pass "play: the recommit check waits for the service's own log line" || fail "play: vm-play-check.sh and main.rs disagree on the recommit log line"
 # RUY-1286: the line the running mode waits for when the re-commit is skipped is the service's own.
 grep -q '"ruya-play: play.{id} not recommitted: it is running ({instance}); it stays as it is until the next start"' "$main_rs" && grep -q 'wait_play_log "$t" "^ruya-play: play.$appid not recommitted: it is running" 120' "$here/vm-play-check.sh" && pass "play: the running mode waits for the service's own skipped re-commit line" || fail "play: vm-play-check.sh and main.rs disagree on the skipped re-commit log line"
+# RUY-1286: the start-up re-commit asks Session1, so the unit starts after it, ordering only (a failed
+# ruya-session must not keep the importer from starting).
+play_unit="$here/../image/rootfs/usr/lib/systemd/system/ruya-play.service"
+grep -q '^After=ruya-session.service$' "$play_unit" && ! grep -qE '^(Wants|Requires|BindsTo|PartOf)=.*ruya-session' "$play_unit" && pass "play: ruya-play.service starts after ruya-session.service, ordering only (RUY-1286)" || fail "play: ruya-play.service lacks After=ruya-session.service, or requires it"
 # wait_play_log polls the journal for a pattern and gives up after the seconds it was given.
 wp="$tmp/wait-play-log"; mkdir -p "$wp"
 printf '#!/bin/sh\nprintf "%%s\\n" "ruya-play: serving org.ruyaos.Play1" "ruya-play: play.com.x not recommitted: it is running (i)"\n' > "$wp/journalctl"; chmod +x "$wp/journalctl"

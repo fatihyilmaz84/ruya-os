@@ -217,6 +217,40 @@ fn a_recommit_fails_closed_when_session1_cannot_be_asked() {
     assert_eq!(generation(&installed), METADATA_GENERATION);
 }
 
+/// RUY-1286: a Session1 that cannot be asked is asked once for the whole reconcile, not once per
+/// app (a hanging Session1 would cost each app its method timeout under the job lock). The apps
+/// not tried are handed back; an app that merely runs does not stop the others.
+#[test]
+fn the_reconcile_asks_a_session1_that_failed_no_second_time() {
+    use std::sync::atomic::Ordering;
+    let (h, installed) = deployed(&Fx::minimal(), 0);
+    let ids: Vec<String> = [ID, "com.example.two", "com.example.three"]
+        .map(String::from)
+        .to_vec();
+    let mut told = Vec::new();
+    h.running.fail(Some("Session1 is not on the bus"));
+    let unasked = h
+        .importer
+        .recommit_each(&ids, &mut |id, answer| told.push((id.to_string(), answer)));
+    assert_eq!(unasked, ids[1..].to_vec());
+    assert_eq!(h.running.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].0, ID);
+    assert!(matches!(told[0].1, Ok(Recommitted::SessionUnavailable(_))));
+    assert_eq!(generation(&installed), 0);
+    // A running app is that app's answer only: the next one is still tried.
+    h.running.fail(None);
+    h.running.start(&format!("play.{ID}"));
+    told.clear();
+    let unasked = h
+        .importer
+        .recommit_each(&ids, &mut |id, answer| told.push((id.to_string(), answer)));
+    assert!(unasked.is_empty());
+    assert_eq!(told.len(), 3);
+    assert!(matches!(told[0].1, Ok(Recommitted::Running(_))));
+    assert_eq!(told[1].1, Ok(Recommitted::NotNeeded));
+}
+
 #[test]
 fn an_app_that_cannot_be_read_back_is_not_committed() {
     let (h, installed) = deployed(&Fx::minimal(), 0);

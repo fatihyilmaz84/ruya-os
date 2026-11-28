@@ -1010,6 +1010,27 @@ impl Importer {
         Ok(Recommitted::Done)
     }
 
+    /// The reconcile's re-commits of `ids`, in order, each reported to `report` with what
+    /// [`Self::recommit`] answered. When Session1 cannot be asked ([`Recommitted::SessionUnavailable`]),
+    /// the rest are **not asked** (a Session1 that holds its name but hangs would cost every app the
+    /// whole method timeout, with the job lock taken each time) and are returned, left as they are
+    /// until the next start; the caller logs that once.
+    pub fn recommit_each(
+        &self,
+        ids: &[String],
+        report: &mut dyn FnMut(&str, Result<Recommitted, Problem>),
+    ) -> Vec<String> {
+        for (i, id) in ids.iter().enumerate() {
+            let answer = self.recommit(id);
+            let unavailable = matches!(answer, Ok(Recommitted::SessionUnavailable(_)));
+            report(id, answer);
+            if unavailable {
+                return ids[i + 1..].to_vec();
+            }
+        }
+        Vec::new()
+    }
+
     /// `recommit.widens`: a re-commit of `id` would add `added` to what the app has.
     fn log_widening(&self, id: &str, added: &[String]) {
         let line = serde_json::json!({
