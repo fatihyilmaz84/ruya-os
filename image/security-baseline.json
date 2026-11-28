@@ -17,6 +17,11 @@
       "max_exposure": 3.8,
       "reason": "root oneshot that writes the GRUB custom.cfg on /boot; measured 0.0.61"
     },
+    "ruya-gamedata.service": {
+      "max_exposure": 0.8,
+      "user": "ruya-gamedata",
+      "reason": "estimate (RUY-1153, ADR-048 A5), not measured yet: own user ruya-gamedata, empty capability set, no network (PrivateNetwork, AF_UNIX only), writes only its two StateDirectories, the collection bound read-only into its own namespace for the fds it hands out; ruya-library's hardening (0.8) plus ProcSubset=pid. vm-roms-check.sh service prints the measured value"
+    },
     "ruya-inputd.service": {
       "max_exposure": 1.2,
       "reason": "own user ruya-input, no caps, no IP; reads /dev/input, uinput; no PrivateNetwork (the udev monitor, 06-input.md section 3); measured 0.0.69-input (RUY-3)"
@@ -124,12 +129,14 @@
       "methods": []
     },
     "ruya-platform": {
-      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow); RUY-1153 and RUY-1154 add their members here. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity).",
+      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow), and the two GameData1 methods the ROM door forwards (RUY-1153; its caller in ruya-platform is RUY-1155); RUY-1154 adds its members here. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity), and so is GameData1.ListSystems (vm-roms-check.sh policy).",
       "methods": [
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListProfiles", "reason": "ruya_profiles_client::fetch: the kept profiles' ids (a removed profile's permissions go, RUY-1098). Answers id, display name, avatar colour, role and whether a PIN is set: never the PIN or its hash." },
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListGuests", "reason": "ruya_profiles_client::fetch: the live temporary guests' ids (answers id, avatar colour and number)." },
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "Get", "reason": "ruya_profiles_client::fetch reads ActiveProfile (the Lifecycle gate of the active profile). Property audit (RUY-1137): Profiles1's only property is ActiveProfile (s, read), the active profile's id, no secret (api/dbus/org.ruyaos.Profiles1.xml, services/ruya-profiles/src/dbus.rs); a new Profiles1 property must be no secret either, or this read moves to a method." },
-        { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "GetAll", "reason": "zbus's property cache may read ActiveProfile with GetAll; the same one property as Get (audit above)." }
+        { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "GetAll", "reason": "zbus's property cache may read ActiveProfile with GetAll; the same one property as Get (audit above)." },
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ListEntries", "reason": "ADR-048 A5, A10 point 9: the ROM door's ListRoms forwards a page of the collection's records unchanged (Platform1 checks the app's grant first). Answers the records only (ids, titles, systems, hashes, member names and sizes), never a path." },
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "OpenEntry", "reason": "ADR-048 A4, A10 points 4 and 9: the ROM door's OpenRom forwards the read-only fds of one entry's members unchanged and closes its copies after the reply. Answers fds opened through gamedata's read-only view that pass its fd rule, never a path." }
       ]
     }
   },
@@ -170,6 +177,28 @@
           "reason": "Root oneshot with CAP_SYS_ADMIN and @mount to remount /boot writable for its copy: it could unmount the cover. Runs once at boot, no network, writes only /boot/grub2/custom.cfg."
         }
       ]
+    },
+    {
+      "path": "/var/lib/ruyaos/roms",
+      "aliases": ["/sysroot"],
+      "owner": "ruya-gamedata.service",
+      "user": "ruya-gamedata",
+      "source": "services/ruya-gamedata/src",
+      "reason": "The player's ROM collection is ruya-gamedata's alone (ADR-048 A4, A5, A10; RUY-1153): a sandbox reaches it only as read-only fds through the ROM door, never by a path, so no other service may read or write it either. The 0700 directory owned by ruya-gamedata closes it to every other user; root reads any file whatever its mode, so every other ruya-* unit that runs as root hides it and /sysroot with InaccessiblePaths= (as the PIN store), and a bind of it elsewhere is ruya-gamedata's own read-only view only. ruya-gamedata runs as that user with no capability, starts no program and is not dumpable, so its namespace (where the collection and the view are) is closed through /proc/<pid>/root to every peer without CAP_SYS_PTRACE, a peer that takes its uid with CAP_SETUID included. Read by scripts/lint-private-state.ps1 (host) and vm-roms-check.sh service (the running unit).",
+      "exceptions": [
+        {
+          "unit": "ruya-update.service",
+          "reason": "bootc needs CAP_SYS_ADMIN (it remounts /sysroot writable in its own mount namespace and writes the deployment there, so /sysroot cannot be hidden) and CAP_SYS_PTRACE (it reads /proc/1/ns/mnt): either undoes a hide. It can read the collection like any root process with those capabilities; RUY-1153 does not change it."
+        },
+        {
+          "unit": "ruya-platform-identify@.service",
+          "reason": "Its job is CAP_SYS_PTRACE + CAP_DAC_READ_SEARCH (another uid's /proc/<pid>/root/.flatpak-info, ADR-022 decision 4, RUY-1129), which also opens a non-dumpable ruya-gamedata's /proc/<pid>/root. Socket-activated by ruya-platform only, one task, no bus, no network, 5 s, reads only a file the request's uid owns."
+        },
+        {
+          "unit": "ruya-grub-menu.service",
+          "reason": "Root oneshot with CAP_SYS_ADMIN and @mount to remount /boot writable for its copy: it could unmount the cover. Runs once at boot, no network, writes only /boot/grub2/custom.cfg."
+        }
+      ]
     }
   ],
   "ports": [
@@ -191,6 +220,10 @@
     }
   ],
   "unconfined": [
+    {
+      "process": "ruya-gamedata",
+      "reason": "RUY-1153, like every ruya-* service: no SELinux policy module for ruya-* yet, every service and the shell run unconfined_service_t; a custom policy is the fix (RUY-20)"
+    },
     {
       "process": "ruya-inputd",
       "reason": "measured 0.0.61: no SELinux policy module for ruya-* yet, every service and the shell run unconfined_service_t; a custom policy is the fix (Inbox)"

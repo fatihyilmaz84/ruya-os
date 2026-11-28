@@ -1,0 +1,56 @@
+[Unit]
+Description=RuyaOS game data service (org.ruyaos.GameData1, the shared ROM collection)
+Before=ruya-compositor@tty1.service
+
+[Service]
+Type=dbus
+BusName=org.ruyaos.GameData1
+ExecStart=/usr/bin/ruya-gamedata
+Restart=on-failure
+# Its own unprivileged account (sysusers.d/ruyaos.conf; ADR-048 A5): no capability, no network.
+User=ruya-gamedata
+Group=ruya-gamedata
+# The collection, /var/lib/ruyaos/roms/<system>/<entry-id>/<member> (folders 0700, files 0644,
+# ADR-048 A8; made at boot by tmpfiles.d/ruyaos.conf, because the other root units hide it), and
+# the index of its entries, /var/lib/ruyaos/gamedata/index.json. The only places it may write:
+# only the mover (import, RUY-1156) writes through them.
+StateDirectory=ruyaos/roms ruyaos/gamedata
+StateDirectoryMode=0700
+# The read-only view every handed-out fd is opened through (ADR-048 A10 point 1): the fd carries
+# the mount, so a reopen of /proc/self/fd/N for writing is EROFS whatever the file's mode (the
+# RUY-1152 spike). Its folder lives in the unit's RuntimeDirectory.
+RuntimeDirectory=ruya-gamedata
+RuntimeDirectoryMode=0700
+BindReadOnlyPaths=/var/lib/ruyaos/roms:/run/ruya-gamedata/ro
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+UMask=0077
+MemoryDenyWriteExecute=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# AF_UNIX: the system bus. No network at all.
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+
+[Install]
+WantedBy=multi-user.target

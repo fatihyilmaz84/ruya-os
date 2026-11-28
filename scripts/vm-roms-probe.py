@@ -1,6 +1,14 @@
-"""The ROM door fd probe (RUY-1152 spike, ADR-048 A4), run by vm-roms-check.sh. Plain python3 of the
-image, no bindings: a minimal D-Bus connection that negotiates unix fds (NEGOTIATE_UNIX_FD, SCM_RIGHTS,
-the `h` type), also inside a Flatpak sandbox through /run/host. Roles:
+"""The ROM fd probe (ADR-048 A4, A10), run by vm-roms-check.sh (the real ruya-gamedata, RUY-1153) and by
+scripts/spikes/rom-fd/spike-check.sh (the RUY-1152 spike's stand-ins). Plain python3 of the image, no
+bindings: a minimal D-Bus connection that negotiates unix fds (NEGOTIATE_UNIX_FD, SCM_RIGHTS, the `h`
+type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.sh:
+  gd-open <id> [<user>]   OpenEntry(id) of org.ruyaos.GameData1 as the caller (root): the status and
+                    members, each fd's flags, mode and owner, and whether /proc/self/fd/N reopens
+                    read-only and for writing, first as the caller, then (with <user>) after dropping
+                    to that user
+  gd-call <socket> <member>   one call without arguments to GameData1 over the bus at <socket> ("-" for
+                    the system bus): prints CALL ok or CALL <error name>
+Roles of the spike:
   gamedata <root>   owns org.ruyaos.SpikeGamedata: OpenRom(s id) -> (s status, a(sh) members), one
                     read-only fd per file of <root>/<id>/ (the stand-in for ruya-gamedata)
   door <root>       owns org.ruyaos.SpikeDoor: OpenRom(s id) forwarded to SpikeGamedata, the fds handed
@@ -458,8 +466,60 @@ def role_call(dest, iface, member):
         print(f"CALL {e.name}")
 
 
+GD1 = "org.ruyaos.GameData1"
+GD1_PATH = "/org/ruyaos/GameData1"
+ACCESS = {os.O_RDONLY: "O_RDONLY", os.O_WRONLY: "O_WRONLY", os.O_RDWR: "O_RDWR"}
+
+
+def reopen_lines(members, fds, who):
+    """Whether each member's /proc/self/fd/N reopens read-only and for writing, as `who`."""
+    for (name, idx) in members:
+        p = f"/proc/self/fd/{fds[idx]}"
+        for label, flags in (("O_RDONLY", os.O_RDONLY), ("O_RDWR", os.O_RDWR), ("O_WRONLY|O_APPEND", os.O_WRONLY | os.O_APPEND)):
+            print(f"REOPEN {name} as {who} {label}: {err(lambda: os.close(os.open(p, flags)))}")
+
+
+def role_gd_open(rid, user=""):
+    conn = Conn()
+    try:
+        (status, members), fds = conn.call(GD1, GD1_PATH, GD1, "OpenEntry", "s", (rid,))
+    except DBusError as e:
+        print(f"OPEN error={e.name}")
+        return
+    print(f"OPEN status={status} members={len(members)} fds={len(fds)} names={','.join(n for n, _ in members)}")
+    for name, idx in members:
+        st = os.fstat(fds[idx])
+        acc = ACCESS[fcntl.fcntl(fds[idx], fcntl.F_GETFL) & os.O_ACCMODE]
+        print(f"FD {name} flags={acc} mode={st.st_mode & 0o7777:04o} uid={st.st_uid} size={st.st_size}")
+    reopen_lines(members, fds, "root" if os.getuid() == 0 else str(os.getuid()))
+    if user and members:
+        import pwd
+        pw = pwd.getpwnam(user)
+        os.setgroups([])
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+        reopen_lines(members, fds, user)
+    for fd in fds:
+        os.close(fd)
+
+
+def role_gd_call(sock, member):
+    try:
+        conn = Conn(None if sock == "-" else sock)
+        conn.call(GD1, GD1_PATH, GD1, member)
+        print("CALL ok")
+    except DBusError as e:
+        print(f"CALL {e.name}")
+    except (OSError, RuntimeError, EOFError) as e:
+        print(f"CALL failed {type(e).__name__}: {e}")
+
+
 def main(a):
-    if a[0] == "gamedata":
+    if a[0] == "gd-open":
+        role_gd_open(a[1], a[2] if len(a) > 2 else "")
+    elif a[0] == "gd-call":
+        role_gd_call(a[1], a[2])
+    elif a[0] == "gamedata":
         role_gamedata(a[1])
     elif a[0] == "door":
         role_door(a[1])

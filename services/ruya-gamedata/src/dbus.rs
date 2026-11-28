@@ -1,0 +1,160 @@
+//! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
+//! `layout.rs` and `fdrule.rs`; this file converts the filter and the records.
+
+use std::collections::HashMap;
+
+use zbus::interface;
+use zbus::zvariant::{OwnedValue, Value};
+
+use crate::collection::Collection;
+use crate::index::{Entry, Filter};
+use crate::open::ViewOpener;
+use crate::status::Status;
+
+pub const BUS_NAME: &str = "org.ruyaos.GameData1";
+pub const OBJECT_PATH: &str = "/org/ruyaos/GameData1";
+
+pub type Dict = HashMap<String, OwnedValue>;
+
+pub struct GameDataIface {
+    collection: Collection,
+    /// OpenEntry's (Linux only, above).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    opener: ViewOpener,
+}
+
+impl GameDataIface {
+    pub fn new(collection: Collection, opener: ViewOpener) -> Self {
+        GameDataIface { collection, opener }
+    }
+
+    fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
+        let systems = self
+            .collection
+            .systems()
+            .iter()
+            .map(|s| (s.id.clone(), s.name.clone(), s.libretro.clone()))
+            .collect();
+        (Status::Ok.as_str().to_owned(), systems)
+    }
+
+    fn entries_reply(
+        &self,
+        filter: &HashMap<String, OwnedValue>,
+        offset: u32,
+        limit: u32,
+    ) -> (String, Vec<Dict>) {
+        let page = filter_of(filter).and_then(|f| {
+            let page = self.collection.entries(&f, offset, limit)?;
+            Ok(page.into_iter().map(entry_record).collect())
+        });
+        match page {
+            Ok(records) => (Status::Ok.as_str().to_owned(), records),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
+    }
+}
+
+/// The `Entry` record `ListEntries` serves (public for the contract test).
+pub fn entry_record(e: &Entry) -> Dict {
+    let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
+    let members: Vec<(String, u64, HashMap<String, String>)> = e
+        .members
+        .iter()
+        .map(|m| (m.name.clone(), m.size, hashes(&m.sha1)))
+        .collect();
+    let mut entries = vec![
+        ("id", Value::from(e.id.clone())),
+        ("title", Value::from(e.title.clone())),
+        ("system", Value::from(e.system.clone())),
+        ("hashes", Value::from(hashes(&e.primary().sha1))),
+        ("members", Value::from(members)),
+        ("available", Value::from(true)),
+    ];
+    if let Some(region) = &e.region {
+        entries.push(("region", Value::from(region.clone())));
+    }
+    entries
+        .into_iter()
+        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .collect()
+}
+
+/// The filter of `ListEntries` from its `a{sv}`: the keys `system` (s), `sha1s` and `ids` (as);
+/// another key or another type is `InvalidArgument`, and so is a value `Filter::new` refuses.
+pub fn filter_of(dict: &HashMap<String, OwnedValue>) -> Result<Filter, Status> {
+    let (mut system, mut sha1s, mut ids) = (None, None, None);
+    for (key, value) in dict {
+        let value: &Value = value;
+        match key.as_str() {
+            "system" => {
+                let id = <&str>::try_from(value).map_err(|_| Status::InvalidArgument)?;
+                system = Some(id.to_owned());
+            }
+            "sha1s" => sha1s = Some(strings(value)?),
+            "ids" => ids = Some(strings(value)?),
+            _ => return Err(Status::InvalidArgument),
+        }
+    }
+    Filter::new(system, sha1s, ids)
+}
+
+/// An `as` value.
+fn strings(value: &Value) -> Result<Vec<String>, Status> {
+    if value.value_signature() != "as" {
+        return Err(Status::InvalidArgument);
+    }
+    let owned = value.try_clone().map_err(|_| Status::InvalidArgument)?;
+    Vec::<String>::try_from(owned).map_err(|_| Status::InvalidArgument)
+}
+
+/// The interface on Linux: all three methods. zvariant has no fd type off Unix, so the host build
+/// serves the other two only (below); the contract test lists OpenEntry as not built there.
+#[cfg(target_os = "linux")]
+#[interface(name = "org.ruyaos.GameData1")]
+impl GameDataIface {
+    fn list_systems(&self) -> (String, Vec<(String, String, String)>) {
+        self.systems_reply()
+    }
+
+    fn list_entries(
+        &self,
+        filter: HashMap<String, OwnedValue>,
+        offset: u32,
+        limit: u32,
+    ) -> (String, Vec<Dict>) {
+        self.entries_reply(&filter, offset, limit)
+    }
+
+    /// The fds are dropped (closed) once the reply is sent: the service keeps none.
+    fn open_entry(&self, id: String) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
+        match self.collection.open(&self.opener, &id) {
+            Ok(members) => (
+                Status::Ok.as_str().to_owned(),
+                members
+                    .into_iter()
+                    .map(|(name, fd)| (name, zbus::zvariant::OwnedFd::from(fd)))
+                    .collect(),
+            ),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
+    }
+}
+
+/// The interface off Linux (development on the session bus): no OpenEntry, no fds.
+#[cfg(not(target_os = "linux"))]
+#[interface(name = "org.ruyaos.GameData1")]
+impl GameDataIface {
+    fn list_systems(&self) -> (String, Vec<(String, String, String)>) {
+        self.systems_reply()
+    }
+
+    fn list_entries(
+        &self,
+        filter: HashMap<String, OwnedValue>,
+        offset: u32,
+        limit: u32,
+    ) -> (String, Vec<Dict>) {
+        self.entries_reply(&filter, offset, limit)
+    }
+}

@@ -72,6 +72,8 @@ use zbus::object_server::Interface;
 
 mod served;
 pub use served::served_interface_names;
+mod statuses;
+pub use statuses::{documented_statuses, status_drift};
 
 /// One interface: its members by kind and name, each with its canonical shape.
 pub type Members = BTreeMap<String, String>;
@@ -825,6 +827,7 @@ mod tests {
         assert_eq!(
             short,
             [
+                "GameData1.xml Entry",
                 "Input1.xml Device",
                 "Input1.xml Player",
                 "Library1.xml Installation",

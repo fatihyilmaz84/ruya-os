@@ -1,0 +1,541 @@
+//! The index of the collection's entries (ADR-048 A8, A10 points 3, 6 and 9): one JSON file in the
+//! service's own state, `/var/lib/ruyaos/gamedata/index.json`, outside the collection, so the
+//! collection holds nothing but `<system>/<entry-id>/<member>`. The mover (import, RUY-1156) writes
+//! it; this module reads it, checks every entry, and answers the pages and the filter of
+//! `ListEntries`.
+//!
+//! ```json
+//! {"version": 1, "entries": [
+//!   {"id": "<32 hex>", "system": "nes", "title": "Game", "region": "USA", "primary": 0,
+//!    "members": [{"name": "Game (USA).nes", "size": 40976, "sha1": "<40 hex>"}]}]}
+//! ```
+//!
+//! A file that is too big, is not JSON or is not version 1 makes the index unusable (`failed`; it
+//! is never overwritten). An entry that breaks a rule (an id that is not an entry id or is written
+//! twice, a system that is not in systems.toml, no member or more than `MAX_MEMBERS`, a member name
+//! the layout refuses or written twice, a primary that names no member, a sha1 that is not 40
+//! lowercase hex digits, a title or region that is not plain text) is left out alone, and the
+//! reason is logged. crc32 and md5 come with identification (later); until then a record's hashes
+//! hold the sha1 only.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::layout::valid_member_name;
+use crate::status::Status;
+use crate::systems::{plain_text, Systems};
+
+/// The index file in the service's state folder.
+pub const INDEX_FILE: &str = "index.json";
+/// The service's state folder (the unit's second StateDirectory).
+pub const STATE_DIR: &str = "/var/lib/ruyaos/gamedata";
+/// The largest index read, in bytes.
+pub const MAX_INDEX: u64 = 64 * 1024 * 1024;
+/// The most members an entry has (A10 point 3: a 99-track disc and its cue fit; one D-Bus message
+/// carries at most 253 fds, and OpenEntry never splits a set).
+pub const MAX_MEMBERS: usize = 128;
+/// The longest title, in bytes.
+pub const MAX_TITLE: usize = 256;
+/// The longest region, in bytes.
+pub const MAX_REGION: usize = 64;
+/// The most entries one page has, and the most sha1s or ids a filter names.
+pub const MAX_PAGE: usize = 500;
+
+/// One member file of an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub name: String,
+    pub size: u64,
+    pub sha1: String,
+}
+
+/// One entry of the collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    pub system: String,
+    pub title: String,
+    pub region: Option<String>,
+    /// Its members in OpenEntry's order (1 to `MAX_MEMBERS`).
+    pub members: Vec<Member>,
+    /// The member whose hashes are the record's (A10 point 6); always an index into `members`.
+    primary: usize,
+}
+
+impl Entry {
+    /// The primary member (A10 point 6: the file itself; for cue/gdi the first data track; for m3u
+    /// the first disc's primary), whose sha1 is the record's `hashes.sha1`.
+    pub fn primary(&self) -> &Member {
+        &self.members[self.primary]
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)] // the file: version and entries
+struct IndexDoc {
+    version: u32,
+    #[serde(default)]
+    entries: Vec<EntryDoc>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)] // an entry
+struct EntryDoc {
+    id: String,
+    system: String,
+    title: String,
+    #[serde(default)]
+    region: Option<String>,
+    #[serde(default)]
+    primary: usize,
+    members: Vec<MemberDoc>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)] // a member
+struct MemberDoc {
+    name: String,
+    size: u64,
+    sha1: String,
+}
+
+/// The entries, ordered by system, then title, then id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Index {
+    entries: Vec<Entry>,
+}
+
+/// Why one entry of the file is left out.
+fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
+    if !ruya_ids::valid_entry_id(&doc.id) {
+        return Err("its id is not 32 lowercase hex digits".into());
+    }
+    if !systems.contains(&doc.system) {
+        return Err(format!(
+            "its system {:?} is not in systems.toml",
+            doc.system
+        ));
+    }
+    if doc.members.is_empty() || doc.members.len() > MAX_MEMBERS {
+        return Err(format!(
+            "{} members, not 1 to {MAX_MEMBERS}",
+            doc.members.len()
+        ));
+    }
+    if doc.primary >= doc.members.len() {
+        return Err(format!("its primary {} names no member", doc.primary));
+    }
+    if !plain_text(&doc.title, MAX_TITLE) {
+        return Err("its title is empty, too long or has a control character".into());
+    }
+    if let Some(region) = &doc.region {
+        if !plain_text(region, MAX_REGION) {
+            return Err("its region is empty, too long or has a control character".into());
+        }
+    }
+    let mut members: Vec<Member> = Vec::with_capacity(doc.members.len());
+    for m in doc.members {
+        if !valid_member_name(&m.name) {
+            return Err(format!(
+                "the member name {:?} is not a plain file name",
+                m.name
+            ));
+        }
+        if members.iter().any(|known| known.name == m.name) {
+            return Err(format!("the member {:?} is written twice", m.name));
+        }
+        if !ruya_ids::valid_sha1(&m.sha1) {
+            return Err(format!("the member {:?} has no valid sha1", m.name));
+        }
+        members.push(Member {
+            name: m.name,
+            size: m.size,
+            sha1: m.sha1,
+        });
+    }
+    Ok(Entry {
+        id: doc.id,
+        system: doc.system,
+        title: doc.title,
+        region: doc.region,
+        members,
+        primary: doc.primary,
+    })
+}
+
+impl Index {
+    /// The index of the text of an index file, and one line per entry left out (module docs).
+    pub fn parse(text: &str, systems: &Systems) -> Result<(Index, Vec<String>), String> {
+        if text.len() as u64 > MAX_INDEX {
+            return Err(format!("{} bytes, more than {MAX_INDEX}", text.len()));
+        }
+        let doc: IndexDoc = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if doc.version != 1 {
+            return Err(format!("version {}, not 1", doc.version));
+        }
+        let mut entries: Vec<Entry> = Vec::with_capacity(doc.entries.len());
+        let mut left_out = Vec::new();
+        for (n, e) in doc.entries.into_iter().enumerate() {
+            let id = e.id.clone();
+            match check_entry(e, systems) {
+                Ok(entry) if entries.iter().any(|known| known.id == entry.id) => {
+                    left_out.push(format!("entry {n} ({id:?}): its id is written twice"));
+                }
+                Ok(entry) => entries.push(entry),
+                Err(why) => left_out.push(format!("entry {n} ({id:?}): {why}")),
+            }
+        }
+        entries.sort_by(|a, b| (&a.system, &a.title, &a.id).cmp(&(&b.system, &b.title, &b.id)));
+        Ok((Index { entries }, left_out))
+    }
+
+    /// The index file in `state` (no file: an empty index; a link or anything but a regular file
+    /// is refused).
+    pub fn read(state: &Path, systems: &Systems) -> Result<(Index, Vec<String>), String> {
+        let shown = state.join(INDEX_FILE).display().to_string();
+        let dir = ruya_fs::Dir::open(state).map_err(|e| format!("{}: {e}", state.display()))?;
+        let bytes = match dir.read(Path::new(INDEX_FILE), MAX_INDEX) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Index::default(), Vec::new()))
+            }
+            Err(e) => return Err(format!("{shown}: {e}")),
+        };
+        let text = String::from_utf8(bytes).map_err(|_| format!("{shown}: not UTF-8"))?;
+        Index::parse(&text, systems).map_err(|e| format!("{shown}: {e}"))
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+
+    /// One page of the entries `filter` takes: `offset` of them skipped, at most `limit` (capped
+    /// at `MAX_PAGE`) returned.
+    pub fn page(&self, filter: &Filter, offset: u32, limit: u32) -> Vec<&Entry> {
+        let limit = (limit as usize).min(MAX_PAGE);
+        self.entries
+            .iter()
+            .filter(|e| filter.takes(e))
+            .skip(offset as usize)
+            .take(limit)
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// The filter of `ListEntries`: every key given must hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    system: Option<String>,
+    sha1s: Option<Vec<String>>,
+    ids: Option<Vec<String>>,
+}
+
+impl Filter {
+    /// A filter from the values of its keys (`None` = the key is not given); `InvalidArgument` for
+    /// a system id outside the grammar, a sha1 or an entry id that is not one, or more than
+    /// `MAX_PAGE` sha1s or ids. A valid system that is not in systems.toml takes nothing.
+    pub fn new(
+        system: Option<String>,
+        sha1s: Option<Vec<String>>,
+        ids: Option<Vec<String>>,
+    ) -> Result<Filter, Status> {
+        if system
+            .as_deref()
+            .is_some_and(|s| !ruya_ids::valid_system_id(s))
+        {
+            return Err(Status::InvalidArgument);
+        }
+        for (list, valid) in [
+            (&sha1s, ruya_ids::valid_sha1 as fn(&str) -> bool),
+            (&ids, ruya_ids::valid_entry_id),
+        ] {
+            if let Some(list) = list {
+                if list.len() > MAX_PAGE || !list.iter().all(|s| valid(s)) {
+                    return Err(Status::InvalidArgument);
+                }
+            }
+        }
+        Ok(Filter { system, sha1s, ids })
+    }
+
+    fn takes(&self, e: &Entry) -> bool {
+        self.system.as_ref().map_or(true, |s| *s == e.system)
+            && self
+                .sha1s
+                .as_ref()
+                .map_or(true, |l| l.contains(&e.primary().sha1))
+            && self.ids.as_ref().map_or(true, |l| l.contains(&e.id))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn systems() -> Systems {
+        Systems::parse(
+            "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\n\
+             [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
+        )
+        .unwrap()
+    }
+
+    pub(crate) fn id(n: u8) -> String {
+        ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES])
+    }
+
+    /// A sha1 that does not contain `id(n)`, so a test can replace one and not the other.
+    pub(crate) fn sha(n: u8) -> String {
+        format!("{n:02x}{}", "e".repeat(38))
+    }
+
+    /// The JSON of one entry with `members` members named m0, m1, ... (sha1 of n + i each).
+    pub(crate) fn entry_json(n: u8, system: &str, title: &str, members: usize) -> String {
+        let members: Vec<String> = (0..members)
+            .map(|i| {
+                format!(
+                    r#"{{"name": "m{i}.bin", "size": {}, "sha1": "{}"}}"#,
+                    i * 10,
+                    sha(n.wrapping_add(i as u8))
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "members": [{}]}}"#,
+            id(n),
+            members.join(", ")
+        )
+    }
+
+    pub(crate) fn doc(entries: &[String]) -> String {
+        format!(r#"{{"version": 1, "entries": [{}]}}"#, entries.join(", "))
+    }
+
+    fn parse(text: &str) -> (Index, Vec<String>) {
+        Index::parse(text, &systems()).unwrap()
+    }
+
+    #[test]
+    fn entries_are_ordered_by_system_title_id() {
+        let (index, left_out) = parse(&doc(&[
+            entry_json(3, "psx", "A", 1),
+            entry_json(2, "nes", "B", 1),
+            entry_json(1, "nes", "B", 1),
+            entry_json(4, "nes", "A", 1),
+        ]));
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let ids: Vec<&str> = index.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, [id(4), id(1), id(2), id(3)]);
+    }
+
+    #[test]
+    fn the_primary_member_holds_the_record_hash() {
+        let text =
+            doc(&[entry_json(1, "nes", "Set", 3)
+                .replace(r#""members""#, r#""primary": 2, "members""#)]);
+        let (index, _) = parse(&text);
+        assert_eq!(index.get(&id(1)).unwrap().primary().name, "m2.bin");
+        assert_eq!(index.get(&id(1)).unwrap().primary().sha1, sha(3));
+        let text =
+            doc(&[entry_json(1, "nes", "Set", 3)
+                .replace(r#""members""#, r#""primary": 3, "members""#)]);
+        let (index, left_out) = parse(&text);
+        assert!(index.is_empty());
+        assert!(
+            left_out[0].contains("primary 3 names no member"),
+            "{left_out:?}"
+        );
+    }
+
+    #[test]
+    fn an_entry_over_the_member_cap_is_left_out() {
+        let (index, left_out) = parse(&doc(&[
+            entry_json(1, "nes", "Max", MAX_MEMBERS),
+            entry_json(2, "nes", "Over", MAX_MEMBERS + 1),
+        ]));
+        assert_eq!(index.len(), 1);
+        assert_eq!(index.get(&id(1)).unwrap().members.len(), 128);
+        assert!(
+            left_out[0].contains("129 members, not 1 to 128"),
+            "{left_out:?}"
+        );
+        let (index, left_out) = parse(&doc(&[entry_json(3, "nes", "None", 0)]));
+        assert!(
+            index.is_empty() && left_out[0].contains("0 members"),
+            "{left_out:?}"
+        );
+    }
+
+    #[test]
+    fn a_bad_entry_is_left_out_alone() {
+        let good = entry_json(1, "nes", "Good", 1);
+        for (bad, why) in [
+            (entry_json(2, "snes", "S", 1), "not in systems.toml"),
+            (
+                entry_json(2, "nes", "S", 1).replace(&id(2), "abc"),
+                "not 32 lowercase hex",
+            ),
+            (
+                entry_json(2, "nes", "S", 1).replace("m0.bin", "../m0.bin"),
+                "not a plain file name",
+            ),
+            (
+                entry_json(2, "nes", "S", 1).replace("m0.bin", ".hidden"),
+                "not a plain file name",
+            ),
+            (
+                entry_json(2, "nes", "S", 2).replace("m1.bin", "m0.bin"),
+                "written twice",
+            ),
+            (
+                entry_json(2, "nes", "S", 1).replace(&sha(2), &sha(2).to_uppercase()),
+                "no valid sha1",
+            ),
+            (entry_json(2, "nes", "", 1), "its title"),
+            (entry_json(2, "nes", "a\\u0001b", 1), "its title"),
+            (
+                entry_json(2, "nes", "S", 1).replace(r#""members""#, r#""region": "", "members""#),
+                "its region",
+            ),
+            (entry_json(1, "nes", "Again", 1), "its id is written twice"),
+        ] {
+            let (index, left_out) = parse(&doc(&[good.clone(), bad.clone()]));
+            assert_eq!(index.len(), 1, "{bad}");
+            assert_eq!(index.get(&id(1)).unwrap().title, "Good", "{bad}");
+            assert_eq!(left_out.len(), 1, "{bad}");
+            assert!(left_out[0].contains(why), "{bad}: {left_out:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_index_is_an_error() {
+        let s = systems();
+        for bad in
+            [
+                "".to_owned(),
+                "not json".to_owned(),
+                r#"{"version": 2, "entries": []}"#.to_owned(),
+                r#"{"version": 1, "entries": [], "extra": 1}"#.to_owned(),
+                doc(&[entry_json(1, "nes", "A", 1)
+                    .replace(r#""members""#, r#""bios": [], "members""#)]),
+            ]
+        {
+            assert!(Index::parse(&bad, &s).is_err(), "{bad}");
+        }
+        let mut big = doc(&[]);
+        big.push_str(&" ".repeat(MAX_INDEX as usize));
+        assert!(Index::parse(&big, &s).unwrap_err().contains("more than"));
+    }
+
+    #[test]
+    fn a_missing_file_is_an_empty_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (index, _) = Index::read(dir.path(), &systems()).unwrap();
+        assert!(index.is_empty());
+        std::fs::write(
+            dir.path().join(INDEX_FILE),
+            doc(&[entry_json(1, "nes", "A", 1)]),
+        )
+        .unwrap();
+        assert_eq!(Index::read(dir.path(), &systems()).unwrap().0.len(), 1);
+        std::fs::write(dir.path().join(INDEX_FILE), "garbled").unwrap();
+        assert!(Index::read(dir.path(), &systems()).is_err());
+    }
+
+    fn sample() -> Index {
+        let entries: Vec<String> = (1..=40)
+            .map(|n| {
+                entry_json(
+                    n,
+                    if n % 2 == 0 { "nes" } else { "psx" },
+                    &format!("T{n:02}"),
+                    1,
+                )
+            })
+            .collect();
+        parse(&doc(&entries)).0
+    }
+
+    fn ids_of(page: Vec<&Entry>) -> Vec<String> {
+        page.into_iter().map(|e| e.id.clone()).collect()
+    }
+
+    #[test]
+    fn pages_follow_offset_and_limit() {
+        let index = sample();
+        let all = Filter::default();
+        assert_eq!(index.page(&all, 0, 1000).len(), 40);
+        let first = ids_of(index.page(&all, 0, 15));
+        let second = ids_of(index.page(&all, 15, 15));
+        let third = ids_of(index.page(&all, 30, 15));
+        assert_eq!((first.len(), second.len(), third.len()), (15, 15, 10));
+        let mut joined = [first, second, third].concat();
+        joined.dedup();
+        assert_eq!(joined, ids_of(index.page(&all, 0, 40)));
+        assert!(index.page(&all, 40, 10).is_empty());
+        assert!(index.page(&all, u32::MAX, 10).is_empty());
+        assert!(index.page(&all, 0, 0).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_at_most_500() {
+        let entries: Vec<String> = (0..512u32)
+            .map(|i| entry_json(0x11, "nes", "A", 1).replace(&id(0x11), &format!("{i:032x}")))
+            .collect();
+        let (index, left_out) = parse(&doc(&entries));
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(index.len(), 512);
+        assert_eq!(index.page(&Filter::default(), 0, u32::MAX).len(), MAX_PAGE);
+        assert_eq!(index.page(&Filter::default(), 500, u32::MAX).len(), 12);
+    }
+
+    #[test]
+    fn the_filter_keys_narrow_together() {
+        let index = sample();
+        let nes = Filter::new(Some("nes".into()), None, None).unwrap();
+        assert!(index.page(&nes, 0, 500).iter().all(|e| e.system == "nes"));
+        assert_eq!(index.page(&nes, 0, 500).len(), 20);
+        let by_sha = Filter::new(None, Some(vec![sha(4), sha(5)]), None).unwrap();
+        assert_eq!(ids_of(index.page(&by_sha, 0, 500)), [id(4), id(5)]);
+        let both = Filter::new(Some("nes".into()), Some(vec![sha(4), sha(5)]), None).unwrap();
+        assert_eq!(ids_of(index.page(&both, 0, 500)), [id(4)]);
+        let by_id = Filter::new(None, None, Some(vec![id(7), id(9)])).unwrap();
+        assert_eq!(ids_of(index.page(&by_id, 0, 500)), [id(7), id(9)]);
+        let none = Filter::new(None, Some(Vec::new()), None).unwrap();
+        assert!(index.page(&none, 0, 500).is_empty());
+        let unknown = Filter::new(Some("n64".into()), None, None).unwrap();
+        assert!(index.page(&unknown, 0, 500).is_empty());
+    }
+
+    #[test]
+    fn a_bad_filter_value_is_invalid() {
+        let bad = Err(Status::InvalidArgument);
+        assert_eq!(Filter::new(Some("NES".into()), None, None), bad);
+        assert_eq!(Filter::new(Some("all".into()), None, None), bad);
+        assert_eq!(Filter::new(None, Some(vec!["abc".into()]), None), bad);
+        assert_eq!(Filter::new(None, None, Some(vec![sha(1)])), bad);
+        assert_eq!(
+            Filter::new(None, Some(vec![sha(1); MAX_PAGE + 1]), None),
+            bad
+        );
+        assert_eq!(
+            Filter::new(None, None, Some(vec![id(1); MAX_PAGE + 1])),
+            bad
+        );
+        assert!(Filter::new(
+            None,
+            Some(vec![sha(1); MAX_PAGE]),
+            Some(vec![id(1); MAX_PAGE])
+        )
+        .is_ok());
+    }
+}

@@ -1,289 +1,320 @@
 #!/usr/bin/env bash
-# modes: check facts paths bench setup clean
-# needs: profile check facts paths bench
-# (the sandboxed client runs as the signed-in profile; vm-queue.ps1 reads this line)
-# DRAFT (RUY-1152 spike, ADR-048 A4): the ROM door's read-only fds, end to end, inside a running VM or
-# on the Dell, as root, with a profile signed in. Nothing of it is in the image: it sets up throw-away
-# pieces and removes them again (mode clean, and at the end of every run):
-#   - two system users, ruyaspike-gd (the stand-in for ruya-gamedata) and ruyaspike-door (for
-#     ruya-platform under ADR-047), and a collection /var/lib/ruyaspike-roms/nes/<entry>/<files>,
-#     directories 0700 ruyaspike-gd, files 0644 (entries: small 64 KiB, big 4 GiB, set of 3, m250 and
-#     m300 files, wr 0666, own 0644 owned by the profile user);
-#   - a bus policy /etc/dbus-1/system.d/ruyaspike.conf: ruyaspike-gd owns org.ruyaos.SpikeGamedata,
-#     only ruyaspike-door (and root) may call its OpenRom; ruyaspike-door owns org.ruyaos.SpikeDoor,
-#     whose OpenRom every user may call (the shape of Platform1's public doors);
-#   - two transient units running vm-roms-probe.py as those users, the door with ruya-platform.service's
-#     hardening, the stand-in with the same plus no access to anything but the collection;
-#   - a Flatpak test app whose only bus permission is --system-talk-name=org.ruyaos.SpikeDoor (and
-#     host-os:ro for the image's python3), so its calls go through xdg-dbus-proxy.
-# Modes:
-#   check  (default) every mode below
-#   facts  fact 1: the fds arrive in the sandbox and read; /proc/self/fd/N reopens read-only, never for
-#          writing (EACCES, and EROFS: the fd carries the stand-in's read-only mount); then (1b) with the
-#          collection writable in the stand-in's namespace, the 0666 and profile-owned files show that
-#          only the file's own mode stops a write
-#   setup  sets the pieces up and leaves them (for a manual look; clean removes them)
-#   paths  fact 2: neither the sandbox nor the profile user outside it reaches the collection by path;
-#          the door user cannot either; the door may call only OpenRom of the stand-in
-#   bench  fact 3: cost per OpenRom, warm (200 calls on one connection) and cold (50 new connections,
-#          caches dropped), per hop: stand-in direct, through the door, through the door from the sandbox
-#   clean  removes every piece above
+# modes: check service policy fd inplace clean
+# needs: profile check policy
+# (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
+# Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
+# A10; RUY-1153) inside a running VM or on the Dell, as root. The RUY-1152 spike's stand-in version of
+# this check is scripts/spikes/rom-fd/spike-check.sh. Modes:
+#   check    (default) every mode below
+#   service  the unit is active, every uid of it is ruya-gamedata's, CapEff, CapPrm, CapBnd and CapAmb are
+#            0, its network namespace has lo only, it is not dumpable (its own uid cannot open
+#            /proc/<pid>/root), /var/lib/ruyaos/roms and /var/lib/ruyaos/gamedata are 0700 ruya-gamedata,
+#            systems.toml is 0644 root, the view /run/ruya-gamedata/ro is read-only in its namespace,
+#            ListSystems answers ok with at least 10 systems; prints its exposure (vm-security-check.sh
+#            holds it to the baseline)
+#   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries and OpenEntry
+#            (an answer from the service, not AccessDenied) and not ListSystems; the signed-in profile's
+#            user is AccessDenied; a sandbox's bus (xdg-dbus-proxy with Flatpak's filter for an app whose
+#            one bus permission is --system-talk-name=org.ruyaos.Platform1) answers ServiceUnknown
+#   fd       plants entries in the collection and the index (the service restarted around it), then
+#            OpenEntry as root: a good member arrives O_RDONLY, reopens read-only and never for writing
+#            (EROFS as root: the fd carries the read-only view; EROFS or EACCES as nobody); a set of three
+#            arrives in order; a 0666 file, a file a profile uid owns, one a guest uid owns, a symlink and
+#            a FIFO are refused ("failed", nothing handed out, the journal names why); an entry of 129
+#            members is left out of the index (not-found, the journal says so)
+#   inplace  a drive mounted after the service started (a tmpfs over the collection, rw): it reaches the
+#            service's view read-write (ADR-048 A10 point 2: later mounts propagate in with their own
+#            flags), and the fd rule is then the guard: a 0666 file and a profile-owned file on it are
+#            refused, a good file's fd does not reopen for writing as nobody (EACCES)
+#   clean    removes what fd and inplace planted (they also clean up at the end and on exit)
+# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 mode="${1:-check}"
-gd=org.ruyaos.SpikeGamedata
-door=org.ruyaos.SpikeDoor
-app=org.ruyaos.SpikeRomClient
-rt=org.ruyaos.SpikeRomRuntime
-remote=ruyaspike
-root=/var/lib/ruyaspike-roms
-coll="$root/nes"
-bin=/var/lib/ruyaspike-bin
-work=/var/tmp/ruyaspike
-conf=/etc/dbus-1/system.d/ruyaspike.conf
+dest=org.ruyaos.GameData1
+opath=/org/ruyaos/GameData1
+unit=ruya-gamedata.service
+gd_user=ruya-gamedata
 psvc=org.ruyaos.Profiles1
 ppath=/org/ruyaos/Profiles1
+# Overridable for the host tests (test-vm-checks.sh).
+coll="${ROMS_COLL:-/var/lib/ruyaos/roms}"
+state="${ROMS_STATE:-/var/lib/ruyaos/gamedata}"
+systems="${ROMS_SYSTEMS:-/usr/share/ruyaos/systems.toml}"
+proc="${ROMS_PROC:-/proc}"
+work="${ROMS_WORK:-/var/tmp/ruya-roms-check}"
+view=/run/ruya-gamedata/ro
+helpers="$work/helpers"
+index="$state/index.json"
+sys=nes
+# The planted entries: fixed ids no import makes (32 lowercase hex, ruya_ids::valid_entry_id).
+id_of() { printf 'c0ffee%026x' "$1"; }
+good="$(id_of 1)"; set3="$(id_of 2)"; wr="$(id_of 3)"; own="$(id_of 4)"; guest="$(id_of 5)"
+link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
+ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
+# A uid of the profile range and one of the guest range (ruya_accounts::account: 1000-49999, 50000-59999).
+profile_uid=1000
+guest_uid=50000
 fail=0
-ok() { echo "PASS: $*"; }
+planted=0
+mounted=0
+proxy_pid=""
+pass() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
+# prop <name> < `systemctl show -p ...` output: the value of one property
+prop() { tr -d '\r' | sed -n "s/^$1=//p" | head -1; }
+modes_of() { stat -c '%a %U' "$1" 2>/dev/null | tr -d '\r'; }
+expect_modes() { # <path> <want>
+    local got
+    got="$(modes_of "$1")"
+    if [ "$got" = "$2" ]; then pass "$1 is $2"; else bad "$1 is '${got:-missing}', want $2"; fi
+}
+# expect <label> <output> <extended regex>
+expect() { if echo "$2" | grep -qE "$3"; then pass "$1"; else bad "$1: '$(echo "$2" | head -3 | tr '\n' ' ')' has no '$3'"; fi; }
+# As a user without root's groups or capabilities (setpriv execs: the pid stays the command's).
+as() { local u="$1"; shift; setpriv --reuid="$u" --regid="$u" --clear-groups -- "$@" 2>&1; }
+call() { busctl --system call "$dest" "$opath" "$dest" "$@" 2>&1; }
+probe() { python3 -I "$helpers/vm-roms-probe.py" "$@" 2>&1; }
+main_pid() { systemctl show "$unit" -p MainPID | prop MainPID; }
+gd_uid() { id -u "$gd_user" 2>/dev/null | tr -d '\r'; }
 
-clean() {
-    systemctl stop ruyaspike-door.service ruyaspike-gamedata.service >/dev/null 2>&1
-    systemctl reset-failed ruyaspike-door.service ruyaspike-gamedata.service >/dev/null 2>&1
-    for id in "$app" "$rt"; do
-        flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
-    done
-    flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
-    rm -f "$conf"
-    systemctl reload dbus-broker.service >/dev/null 2>&1
-    rm -rf "$root" "$bin" "$work" /var/home/*/.var/app/"$app"
-    for u in ruyaspike-door ruyaspike-gd; do
-        getent passwd "$u" >/dev/null && userdel "$u" >/dev/null 2>&1
-        getent group "$u" >/dev/null && groupdel "$u" >/dev/null 2>&1
-    done
-    true
+put_helpers() {
+    install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-roms-probe.py" "$helpers/"
 }
 
-signed_in() {
-    pid="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>/dev/null | sed -n 's/^s "\(.*\)"$/\1/p')"
-    [ -n "$pid" ] && ok "profile $pid is signed in" || { bad "nobody is signed in (sign a profile in first)"; return 1; }
-    user="ruya-$pid"
-}
-
-entry() { install -d -m 0700 -o ruyaspike-gd -g ruyaspike-gd "$coll/$1"; }
-put() { # put <entry> <name> <bytes> [<mode> <owner>]
-    head -c "$3" /dev/urandom > "$coll/$1/$2"
-    chown "${5:-ruyaspike-gd}:${5:-ruyaspike-gd}" "$coll/$1/$2"; chmod "${4:-0644}" "$coll/$1/$2"
-}
-
-# start_gd ro|rw: the stand-in for ruya-gamedata. ro: the collection is on a read-only mount in its
-# namespace (ProtectSystem=strict and nothing writable), so every fd it opens lives on that mount;
-# rw: ReadWritePaths= on the collection, as a gamedata that also imports and moves files would have.
-start_gd() {
-    local -a rw=()
-    [ "$1" = rw ] && rw=(-p ReadWritePaths="$root")
-    systemctl stop ruyaspike-gamedata.service >/dev/null 2>&1
-    systemctl reset-failed ruyaspike-gamedata.service >/dev/null 2>&1
-    systemd-run --quiet --unit=ruyaspike-gamedata -p Type=dbus -p BusName="$gd" -p User=ruyaspike-gd "${hard[@]}" "${rw[@]}" \
-        /usr/bin/python3 -I "$bin/vm-roms-probe.py" gamedata "$coll"
-}
-
-# ruya-platform.service's [Service] hardening, as systemd-run properties (both stand-ins get it).
-hard=(-p CapabilityBoundingSet= -p ProtectProc=invisible -p ProcSubset=pid -p ProtectSystem=strict
-    -p ProtectHome=yes -p PrivateTmp=yes -p PrivateNetwork=yes -p PrivateDevices=yes -p PrivateIPC=yes
-    -p NoNewPrivileges=yes -p SystemCallFilter=@system-service -p SystemCallErrorNumber=EPERM
-    -p SystemCallArchitectures=native -p UMask=0077 -p ProtectClock=yes -p ProtectHostname=yes
-    -p ProtectKernelLogs=yes -p ProtectKernelTunables=yes -p ProtectKernelModules=yes
-    -p ProtectControlGroups=yes -p RestrictAddressFamilies=AF_UNIX -p RestrictNamespaces=yes
-    -p RestrictRealtime=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes -p MemoryDenyWriteExecute=yes)
-
-setup() {
-    local u i py
-    for u in ruyaspike-gd ruyaspike-door; do
-        useradd --system --no-create-home --home-dir / --shell /usr/sbin/nologin "$u" || return 1
-    done
-    install -d -m 0700 -o ruyaspike-gd -g ruyaspike-gd "$root" "$coll"
-    entry small; put small small.nes 65536
-    entry big; fallocate -l 4G "$coll/big/big.bin" || return 1
-    chown ruyaspike-gd:ruyaspike-gd "$coll/big/big.bin"; chmod 0644 "$coll/big/big.bin"
-    entry set; put set game.cue 120; put set track01.bin 1048576; put set track02.bin 1048576
-    entry m250; for i in $(seq 1 250); do put m250 "f$i.bin" 16; done
-    entry m300; for i in $(seq 1 300); do put m300 "f$i.bin" 16; done
-    entry wr; put wr wr.nes 4096 0666
-    entry own; put own own.nes 4096 0644 "$user"
-    install -d -m 0755 "$bin" && install -m 0644 "$here/vm-roms-probe.py" "$bin/" || return 1
-    cat > "$conf" <<EOF
-<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <policy user="ruyaspike-gd"><allow own="$gd"/></policy>
-  <policy user="ruyaspike-door">
-    <allow own="$door"/>
-    <allow send_destination="$gd" send_interface="$gd" send_member="OpenRom" send_type="method_call"/>
-  </policy>
-  <policy user="root"><allow send_destination="$gd"/></policy>
-  <policy context="default">
-    <allow send_destination="$door" send_interface="$door" send_member="OpenRom" send_type="method_call"/>
-  </policy>
-</busconfig>
-EOF
-    systemctl reload dbus-broker.service || return 1
-    start_gd ro || return 1
-    systemd-run --quiet --unit=ruyaspike-door -p Type=dbus -p BusName="$door" -p User=ruyaspike-door "${hard[@]}" \
-        /usr/bin/python3 -I "$bin/vm-roms-probe.py" door "$coll" || return 1
-    # The sandboxed client: a runtime with only sh and its libraries, python3 from the host through host-os.
-    mkdir -p "$work/rt/files" "$work/rt/usr/bin" "$work/rt/usr/lib64" "$work/$app/files/bin" "$work/$app/files/share"
-    cp /usr/bin/bash "$work/rt/usr/bin/sh" || return 1
-    for i in $(ldd /usr/bin/bash | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do cp "$i" "$work/rt/usr/lib64/"; done
-    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$work/rt/metadata"
-    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1 || return 1
-    py="$(readlink -f /usr/bin/python3)"
-    cp "$here/vm-roms-probe.py" "$work/$app/files/share/"
-    cat > "$work/$app/files/bin/probe" <<EOF
-#!/bin/sh
-export PYTHONHOME=/run/host/usr
-exec /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64 /run/host$py -I /app/share/vm-roms-probe.py "\$@"
-EOF
-    chmod 755 "$work/$app/files/bin/probe"
-    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=probe\n' "$app" "$rt" "$rt" > "$work/$app/metadata"
-    flatpak build-finish --command=probe --system-talk-name="$door" --filesystem=host-os:ro "$work/$app" >/dev/null 2>&1 || return 1
-    flatpak build-export "$work/repo" "$work/$app" stable >/dev/null 2>&1 || return 1
-    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || return 1
-    flatpak install --system -y --noninteractive "$remote" "$rt" "$app" >"$work/install.log" 2>&1 || { tail -5 "$work/install.log"; return 1; }
-}
-
-# The probe inside the test app's sandbox, as the signed-in profile (its system bus is xdg-dbus-proxy).
-sandbox() {
-    systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --command=probe "$app" "$@" </dev/null 2>&1
-}
-as_user() { runuser -u "$1" -- /usr/bin/python3 -I "$bin/vm-roms-probe.py" "${@:2}" 2>&1; }
-host() { /usr/bin/python3 -I "$bin/vm-roms-probe.py" "$@" 2>&1; }
-# expect <label> <output> <line pattern>
-expect() { if echo "$2" | grep -qE "$3"; then ok "$1"; else bad "$1: no line matching '$3'"; fi; }
-
-check_facts() {
-    local out want
-    echo "--- fact 1: the fds in the sandbox"
-    want="$(head -c 1048576 "$coll/small/small.nes" | sha256sum | cut -d' ' -f1)"
-    out="$(sandbox facts "$door" small "$want")"; echo "$out" | sed 's/^/    /'
-    expect "OpenRom small through xdg-dbus-proxy: ok, one fd" "$out" '^FACT call status=ok members=1 fds=1'
-    expect "the fd is O_RDONLY" "$out" 'flags=O_RDONLY'
-    expect "its bytes match the file" "$out" 'sha256\(first MiB\)=match'
-    expect "write(fd) fails EBADF" "$out" '^FACT write\(fd\): EBADF'
-    expect "a read-only reopen of /proc/self/fd/N works" "$out" '^FACT reopen O_RDONLY: ok'
-    expect "a read-write reopen fails EACCES" "$out" '^FACT reopen O_RDWR: EACCES'
-    expect "a write-only reopen fails EACCES" "$out" '^FACT reopen O_WRONLY\|O_APPEND: EACCES'
-    expect "F_SETFL cannot change the access mode" "$out" 'then access mode: ok O_RDONLY'
-    expect "ftruncate fails" "$out" '^FACT ftruncate: (EINVAL|EBADF)'
-    expect "fchmod fails (EROFS on the ro mount)" "$out" '^FACT fchmod 0666: (EPERM|EROFS)'
-    expect "a shared writable mmap fails EACCES" "$out" 'MAP_SHARED\|PROT_WRITE: EACCES'
-    expect "openat(fd, ..) fails ENOTDIR" "$out" "^FACT openat\(fd, '..'\): ENOTDIR"
-    expect "a hard link into the app's data fails" "$out" '^FACT link .*: (EPERM|EXDEV|ENOENT)'
-    out="$(sandbox facts "$door" big)"; echo "$out" | grep -E 'call|member|pread' | sed 's/^/    /'
-    expect "OpenRom big (4 GiB): ok, fstat says 4294967296" "$out" 'size=4294967296'
-    expect "the big file's last page reads" "$out" 'pread at end-4096: ok 4096'
-    out="$(sandbox facts "$door" set)"; echo "$out" | grep -E 'call|member' | sed 's/^/    /'
-    expect "OpenRom set: three members, three fds" "$out" '^FACT call status=ok members=3 fds=3'
-    out="$(sandbox facts "$door" m250)"; echo "$out" | grep -E '^FACT call' | sed 's/^/    /'
-    expect "250 fds in one reply arrive" "$out" '^FACT call status=ok members=250 fds=250'
-    out="$(sandbox facts "$door" m300)"; echo "$out" | grep -E '^FACT call' | sed 's/^/    /'
-    expect "300 fds in one reply do not (SCM_MAX_FD 253)" "$out" '^FACT call (status=failed|org\.)'
-    # The stand-in's collection is on a read-only mount (start_gd ro): the fd carries that mount, so a
-    # reopen for writing is EROFS even for files whose mode would allow it.
-    out="$(sandbox facts "$door" wr)"; echo "$out" | grep -E 'member|reopen' | sed 's/^/    /'
-    expect "ro mount, a 0666 file: the read-write reopen fails EROFS" "$out" '^FACT reopen O_RDWR: EROFS'
-    out="$(sandbox facts "$door" own)"; echo "$out" | grep -E 'member|reopen|fchmod' | sed 's/^/    /'
-    expect "ro mount, a file the profile owns: the read-write reopen fails EROFS" "$out" '^FACT reopen O_RDWR: EROFS'
-    echo "--- fact 1b: the same with the collection writable in the stand-in's namespace"
-    start_gd rw || { bad "cannot restart the stand-in with ReadWritePaths"; return; }
-    out="$(sandbox facts "$door" small)"; echo "$out" | grep -E 'member|reopen|fchmod' | sed 's/^/    /'
-    expect "rw mount, 0644 file of another user: the read-write reopen still fails EACCES" "$out" '^FACT reopen O_RDWR: EACCES'
-    expect "rw mount, 0644 file of another user: fchmod fails EPERM" "$out" '^FACT fchmod 0666: EPERM'
-    out="$(sandbox facts "$door" wr)"; echo "$out" | grep -E 'member|reopen' | sed 's/^/    /'
-    expect "rw mount, a 0666 file: the read-write reopen WORKS (the mode is the only guard)" "$out" '^FACT reopen O_RDWR: ok'
-    out="$(sandbox facts "$door" own)"; echo "$out" | grep -E 'member|reopen|fchmod' | sed 's/^/    /'
-    expect "rw mount, a file the profile owns: the read-write reopen WORKS" "$out" '^FACT reopen O_RDWR: ok'
-    start_gd ro || bad "cannot restart the stand-in read-only"
-}
-
-check_paths() {
-    local out
-    echo "--- fact 2: no path to the collection"
-    out="$(sandbox paths "$root" "$coll" "$coll/small" "$coll/small/small.nes" /var/lib /run/host/var/lib/ruyaspike-roms /run/host/root)"
-    echo "$out" | sed 's/^/    /'
-    if echo "$out" | grep '^PATH' | grep -qE 'stat=ok|list=ok|open=ok'; then
-        echo "$out" | grep '^PATH /var/lib ' | grep -q 'list=ok' && ! echo "$out" | grep '^PATH /var/lib/ruyaspike\|^PATH /run/host/var' | grep -q '=ok' \
-            && ok "the sandbox sees its own /var/lib only, not the collection" || bad "the sandbox reaches a collection path"
-    else
-        ok "the sandbox reaches none of the paths"
-    fi
-    out="$(as_user "$user" paths "$root" "$coll/small" "$coll/small/small.nes")"; echo "$out" | sed 's/^/    /'
-    # The top directory's own stat works (its parent is 0755): the name is not secret, its contents are.
-    echo "$out" | grep '^PATH' | grep -qE 'list=ok|open=ok' && bad "$user lists or opens the collection outside a sandbox" \
-        || ok "$user (no sandbox) cannot list or open anything: the 0700 directory refuses"
-    echo "$out" | grep "^PATH $coll/small " | grep -q 'stat=EACCES' && ok "$user cannot even stat an entry" || bad "$user stats an entry"
-    out="$(journalctl -b -u ruyaspike-door.service -o cat --no-pager 2>&1 | grep 'door: stat' | tail -1)"; echo "    $out"
-    expect "the door user cannot stat the collection" "$out" 'EACCES'
-    out="$(as_user ruyaspike-door call "$gd" "$gd" Delete)"; echo "    door -> $gd.Delete: $out"
-    expect "the door may call nothing of the stand-in but OpenRom" "$out" 'AccessDenied'
-    out="$(sandbox call "$gd" "$gd" OpenRom)"; echo "    sandbox -> $gd: $out"
-    expect "the sandbox cannot call the stand-in directly (proxy filter)" "$out" 'CALL org\.freedesktop\.DBus\.Error\.(ServiceUnknown|AccessDenied|NameHasNoOwner)'
-}
-
-check_bench() {
+# restart_unit: restart the service and wait until it answers on the bus (at most 10 s).
+restart_unit() {
     local i
-    echo "--- fact 3: cost per OpenRom (ms)"
-    for id in __none__ small big set; do
-        host bench "$gd" "$id" 200 | sed 's/^/    root -> stand-in: /'
-        host bench "$door" "$id" 200 | sed 's/^/    root -> door -> stand-in: /'
-        sandbox bench "$door" "$id" 200 | sed 's/^/    sandbox -> proxy -> door -> stand-in: /'
+    systemctl restart "$unit" || return 1
+    for i in $(seq 1 50); do
+        call ListSystems | grep -q '"ok"' && return 0
+        sleep 0.2
     done
-    as_user "$user" bench "$door" small 200 | sed "s/^/    $user (no sandbox) -> door -> stand-in: /"
-    echo "    cold, root -> door, caches dropped, 50 runs:"
-    for i in $(seq 1 50); do echo 3 > /proc/sys/vm/drop_caches; host cold "$door" small; done | summarise
-    echo "    cold, sandbox -> door, caches dropped, 50 runs (first call of a new app):"
-    for i in $(seq 1 50); do echo 3 > /proc/sys/vm/drop_caches; sandbox cold "$door" small; done | summarise
-    echo "    cold, sandbox -> door, 4 GiB file, caches dropped, 50 runs:"
-    for i in $(seq 1 50); do echo 3 > /proc/sys/vm/drop_caches; sandbox cold "$door" big; done | summarise
-    ok "bench printed"
-}
-summarise() {
-    python3 -I -c '
-import sys
-c, t = [], []
-for l in sys.stdin:
-    if l.startswith("COLD"):
-        f = dict(x.split("=") for x in l.split()[1:4])
-        c.append(float(f["connect"])); t.append(float(f["call"]))
-    else:
-        print("    ?", l.rstrip())
-for name, v in (("connect", c), ("call", t)):
-    v.sort()
-    if v:
-        print(f"    {name}: n={len(v)} median={v[len(v)//2]:.3f} p95={v[max(0, round(0.95*len(v))-1)]:.3f} max={v[-1]:.3f}")
-'
+    return 1
 }
 
-only_setup() {
-    signed_in || exit 1
-    clean
-    setup && { ok "spike pieces set up (mode clean removes them)"; exit 0; }
-    bad "setup failed"; clean; exit 1
+# The view's file system type and options in the service's own mount namespace.
+view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target "$view" 2>&1 | tr -d '\r'; }
+
+# write_index <entry spec>...: the index the planted entries need; each spec is
+# <id>:<name>[,<name>...] for files below $coll/$sys/<id>/ (their sha1 is read from <root>, the
+# first argument, so a drive's files can be indexed before the drive is mounted).
+write_index() {
+    local root="$1"; shift
+    python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
+import hashlib, json, os, sys
+root, system, out, specs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+entries = []
+for spec in specs:
+    eid, names = spec.split(":", 1)
+    members = []
+    for n in names.split(","):
+        p = os.path.join(root, system, eid, n)
+        try:
+            sha = hashlib.sha1(open(p, "rb").read()).hexdigest() if os.path.isfile(p) and not os.path.islink(p) else "0" * 40
+        except OSError:
+            sha = "0" * 40
+        members.append({"name": n, "size": 16, "sha1": sha})
+    entries.append({"id": eid, "system": system, "title": "check " + eid[-2:], "members": members})
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"version": 1, "entries": entries}, f)
+PY
+}
+
+# entry <root> <id>: an entry folder; file <root> <id> <name> [<mode> <owner>]: a member of 16 bytes.
+private_dir() { mkdir -p "$1" && chmod 0700 "$1"; }
+entry() { private_dir "$1/$sys/$2" && chown "$gd_user:$gd_user" "$1/$sys" "$1/$sys/$2"; }
+file() {
+    head -c 16 /dev/urandom > "$1/$sys/$2/$3"
+    chown "${5:-$gd_user}:${5:-$gd_user}" "$1/$sys/$2/$3"; chmod "${4:-0644}" "$1/$sys/$2/$3"
+}
+
+# The real index is kept in $work/index-backup (or a marker that there was none) until unplant puts
+# it back; a backup left by an earlier run that died is restored, never overwritten.
+backup_index() {
+    if [ ! -d "$work/index-backup" ]; then
+        private_dir "$work/index-backup"
+        if [ -f "$index" ]; then cp -p "$index" "$work/index-backup/index.json"; else : > "$work/index-backup/none"; fi
+    fi
+    planted=1
+}
+
+# Puts the index and the collection back as they were and restarts the service.
+unplant() {
+    local id
+    [ -n "$proxy_pid" ] && kill "$proxy_pid" 2>/dev/null; proxy_pid=""
+    if [ "$mounted" = 1 ]; then umount "$coll" && mounted=0; fi
+    [ "$planted" = 1 ] || return 0
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own"; do
+        rm -rf "${coll:?}/$sys/$id"
+    done
+    rmdir "$coll/$sys" 2>/dev/null
+    if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
+    elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
+    rm -rf "$work/index-backup"
+    planted=0
+    restart_unit >/dev/null 2>&1 || echo "WARN: $unit did not come back after the clean-up"
+}
+trap unplant EXIT
+
+check_service() {
+    local pid uid uids c v ifs out n
+    echo "--- service: the unit, its user, capabilities, network and modes"
+    if [ "$(systemctl is-active "$unit" 2>&1 | tr -d '\r')" = active ]; then pass "$unit is active"; else bad "$unit is not active"; return; fi
+    pid="$(main_pid)"
+    uid="$(gd_uid)"
+    [ -n "$uid" ] || { bad "there is no user $gd_user"; return; }
+    uids="$(awk '$1 == "Uid:" {print $2, $3, $4, $5}' "$proc/$pid/status" 2>/dev/null)"
+    if [ "$uids" = "$uid $uid $uid $uid" ]; then pass "the service runs as $gd_user (every uid $uid)"; else bad "the service's uids are '$uids', want $gd_user's $uid"; fi
+    for c in CapEff CapPrm CapBnd CapAmb; do
+        v="$(awk -v k="$c:" '$1 == k {print $2}' "$proc/$pid/status" 2>/dev/null)"
+        if [ "$v" = 0000000000000000 ]; then pass "its $c is 0"; else bad "its $c is '$v', want 0000000000000000"; fi
+    done
+    ifs="$(awk -F: 'NR > 2 {gsub(/ /, "", $1); printf "%s ", $1}' "$proc/$pid/net/dev" 2>/dev/null)"
+    if [ "$ifs" = "lo " ]; then pass "no network: its namespace has lo only"; else bad "its network interfaces are '$ifs', want lo only"; fi
+    out="$(as "$gd_user" ls "$proc/$pid/root/")"
+    case "$out" in *"Permission denied"*) pass "it is not dumpable: its own uid cannot open /proc/$pid/root" ;;
+        *) bad "its own uid lists /proc/$pid/root: '$(echo "$out" | head -2 | tr '\n' ' ')' (not dumpable?)" ;; esac
+    expect_modes "$coll" "700 $gd_user"
+    expect_modes "$state" "700 $gd_user"
+    expect_modes "$systems" "644 root"
+    out="$(view_mount)"
+    case " $out" in *" ro"|*" ro,"*) pass "the view $view is read-only in its namespace ($out)" ;;
+        *) bad "the view $view in its namespace is '$out', want a read-only mount" ;; esac
+    out="$(call ListSystems)"
+    n="$(echo "$out" | awk '{print $3}')"
+    if echo "$out" | grep -q '^sa(sss) "ok" ' && [ "${n:-0}" -ge 10 ] 2>/dev/null; then pass "ListSystems answers ok with $n systems"
+    else bad "ListSystems: '$(echo "$out" | cut -c1-120)'"; fi
+    echo "    $(systemd-analyze security "$unit" --no-pager 2>&1 | grep -i 'overall exposure' | tr -d '\r')"
+}
+
+signed_in_user() {
+    local p
+    p="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>/dev/null | tr -d '\r' | sed -n 's/^s "\(.*\)"$/\1/p')"
+    [ -n "$p" ] && echo "ruya-$p"
+}
+
+check_policy() {
+    local out user sock i
+    echo "--- policy: who may call GameData1"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    expect "root may call ListSystems" "$(call ListSystems)" '^sa\(sss\) "ok"'
+    expect "ruya-shell may call ListSystems" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" ListSystems)" '^sa\(sss\) "ok"'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 0 0 1)"
+    expect "ruya-platform may call ListEntries (its allow-list)" "$out" '^saa\{sv\} "ok"'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" OpenEntry s not-an-id)"
+    expect "ruya-platform may call OpenEntry (the service answers it)" "$out" '^sa\(sh\) "invalid-argument"'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListSystems)"
+    expect "ruya-platform may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
+    user="$(signed_in_user)"
+    if [ -n "$user" ]; then
+        expect "$user (a profile user) may not call GameData1" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" ListSystems)" 'Access denied|AccessDenied'
+    else
+        bad "nobody is signed in (sign a profile in first): the profile user's refusal is not checked"
+    fi
+    # A sandbox's system bus: xdg-dbus-proxy with the filter Flatpak gives an app whose one bus permission
+    # is --system-talk-name=org.ruyaos.Platform1 (the ROM door's users).
+    sock="$work/proxy/bus"
+    private_dir "$work/proxy" && chown nobody "$work/proxy"
+    rm -f "$sock"
+    setpriv --reuid=nobody --regid=nobody --clear-groups -- xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket "$sock" --filter --talk=org.ruyaos.Platform1 &
+    proxy_pid=$!
+    for i in $(seq 1 50); do { [ -S "$sock" ] || ! kill -0 "$proxy_pid" 2>/dev/null; } && break; sleep 0.1; done
+    out="$(as nobody python3 -I "$helpers/vm-roms-probe.py" gd-call "$sock" ListSystems)"
+    expect "a sandbox cannot reach GameData1 (the proxy's filter)" "$out" '^CALL org\.freedesktop\.DBus\.Error\.(ServiceUnknown|NameHasNoOwner)'
+    kill "$proxy_pid" 2>/dev/null; proxy_pid=""
+}
+
+# The status line of a probe run; the journal since $since.
+status_of() { echo "$1" | grep '^OPEN' | head -1; }
+journal_since() { journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r'; }
+
+check_fd() {
+    local out i names j
+    echo "--- fd: what OpenEntry hands out, and what it refuses"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    backup_index
+    for i in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big"; do entry "$coll" "$i" || { bad "cannot make $coll/$sys/$i"; return; }; done
+    file "$coll" "$good" good.nes
+    file "$coll" "$set3" disc.cue; file "$coll" "$set3" track01.bin; file "$coll" "$set3" track02.bin
+    file "$coll" "$wr" wr.nes 0666
+    file "$coll" "$own" own.nes 0644 "$profile_uid"
+    file "$coll" "$guest" guest.nes 0644 "$guest_uid"
+    file "$coll" "$good" target.nes
+    ln -s ../"$good"/target.nes "$coll/$sys/$link/link.nes"
+    mkfifo -m 0644 "$coll/$sys/$fifo/fifo.nes" && chown "$gd_user:$gd_user" "$coll/$sys/$fifo/fifo.nes"
+    names=""; for j in $(seq 1 129); do file "$coll" "$big" "m$j.bin"; names="$names${names:+,}m$j.bin"; done
+    write_index "$coll" "$good:good.nes" "$set3:disc.cue,track01.bin,track02.bin" "$wr:wr.nes" "$own:own.nes" \
+        "$guest:guest.nes" "$link:link.nes" "$fifo:fifo.nes" "$big:$names" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    restart_unit || { bad "$unit did not answer after the restart with the planted index"; return; }
+    expect "the entry of 129 members is left out of the index" "$(journal_since)" "left out .*$big.*129 members, not 1 to 128"
+    out="$(probe gd-open "$good" nobody)"; echo "$out" | sed 's/^/    /'
+    expect "a good member: ok, one fd" "$out" '^OPEN status=ok members=1 fds=1 names=good.nes$'
+    expect "its fd is O_RDONLY" "$out" '^FD good.nes flags=O_RDONLY mode=0644'
+    expect "it reopens read-only" "$out" '^REOPEN good.nes as root O_RDONLY: ok'
+    expect "root cannot reopen it for writing: EROFS, the fd carries the read-only view" "$out" '^REOPEN good.nes as root O_RDWR: EROFS'
+    expect "nor append to it (EROFS)" "$out" '^REOPEN good.nes as root O_WRONLY\|O_APPEND: EROFS'
+    expect "nobody cannot reopen it for writing" "$out" '^REOPEN good.nes as nobody O_RDWR: (EROFS|EACCES)'
+    out="$(probe gd-open "$set3")"
+    expect "a set of three: three fds in the index's order" "$out" '^OPEN status=ok members=3 fds=3 names=disc.cue,track01.bin,track02.bin$'
+    for i in "$wr:wr.nes:group- or other-writable" "$own:own.nes:owned by uid $profile_uid, a uid an app can run as" \
+        "$guest:guest.nes:owned by uid $guest_uid, a uid an app can run as" "$link:link.nes:symbolic links" "$fifo:fifo.nes:not a regular file \(Fifo\)"; do
+        out="$(probe gd-open "${i%%:*}")"
+        j="${i#*:}"
+        expect "${j%%:*} is refused: failed, nothing handed out" "$out" '^OPEN status=failed members=0 fds=0'
+        expect "the journal says why ${j%%:*} stayed: ${j#*:}" "$(journal_since)" "OpenEntry ${i%%:*}: no fd handed out: $sys/${i%%:*}/${j%%:*}: .*${j#*:}"
+    done
+    expect "the left-out entry is not found" "$(probe gd-open "$big")" '^OPEN status=not-found'
+    expect "an id no entry has is not found" "$(probe gd-open "$ghost")" '^OPEN status=not-found'
+    expect "an id that is not one is invalid" "$(probe gd-open "../$good")" '^OPEN status=invalid-argument'
+    unplant
+}
+
+check_inplace() {
+    local out uid opts drive
+    echo "--- inplace: a drive mounted after the service started"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    uid="$(gd_uid)"
+    [ -n "$uid" ] || { bad "there is no user $gd_user"; return; }
+    # The drive's files, staged first so the index can name them before the drive is there.
+    drive="$work/drive"
+    rm -rf "$drive"; private_dir "$drive"
+    entry "$drive" "$ip_good"; entry "$drive" "$ip_wr"; entry "$drive" "$ip_own"
+    file "$drive" "$ip_good" good.nes
+    file "$drive" "$ip_wr" wr.nes 0666
+    file "$drive" "$ip_own" own.nes 0644 "$profile_uid"
+    backup_index
+    write_index "$drive" "$ip_good:good.nes" "$ip_wr:wr.nes" "$ip_own:own.nes" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    mount -t tmpfs -o "mode=0700,uid=$uid,gid=$uid,size=16m" ruya-roms-drive "$coll" || { bad "cannot mount the test drive on $coll"; return; }
+    mounted=1
+    cp -a "$drive/$sys" "$coll/" || { bad "cannot copy the files onto the drive"; return; }
+    opts="$(view_mount)"
+    case "$opts" in
+    tmpfs\ rw*) pass "the drive reached the service's view read-write ($opts): the fd rule is the guard" ;;
+    *) bad "the drive mounted after the start is not the service's view read-write ('$opts'); A10 point 2's premise does not hold here"; return ;;
+    esac
+    expect "a 0666 file on the drive is refused" "$(probe gd-open "$ip_wr")" '^OPEN status=failed members=0 fds=0'
+    expect "a file a profile uid owns on the drive is refused" "$(probe gd-open "$ip_own")" '^OPEN status=failed members=0 fds=0'
+    out="$(probe gd-open "$ip_good" nobody)"; echo "$out" | grep -E '^(OPEN|FD|REOPEN)' | sed 's/^/    /'
+    expect "a good file on the drive: ok, one fd" "$out" '^OPEN status=ok members=1 fds=1'
+    expect "its fd does not reopen for writing as nobody" "$out" '^REOPEN good.nes as nobody O_RDWR: EACCES'
+    unplant
 }
 
 case "$mode" in
-clean) clean; echo "removed the spike pieces"; exit 0 ;;
-setup) only_setup ;;
-check|facts|paths|bench) ;;
-*) echo "usage: $0 [check|facts|paths|bench|setup|clean]"; exit 2 ;;
+clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
+check|service|policy|fd|inplace) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|clean]"; exit 2 ;;
 esac
-signed_in || exit 1
-clean
-setup && ok "spike pieces set up" || { bad "setup failed"; clean; exit 1; }
-[ "$mode" = check ] || [ "$mode" = facts ] && check_facts
-[ "$mode" = check ] || [ "$mode" = paths ] && check_paths
-[ "$mode" = check ] || [ "$mode" = bench ] && check_bench
-clean
-[ "$fail" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+[ "$mode" = check ] || [ "$mode" = service ] && check_service
+[ "$mode" = check ] || [ "$mode" = policy ] && check_policy
+[ "$mode" = check ] || [ "$mode" = fd ] && check_fd
+[ "$mode" = check ] || [ "$mode" = inplace ] && check_inplace
+if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

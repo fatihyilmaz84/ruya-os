@@ -1178,6 +1178,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-gamedata"
+version = "0.1.0"
+dependencies = [
+ "futures-lite",
+ "rustix",
+ "ruya-accounts",
+ "ruya-contract-test",
+ "ruya-fs",
+ "ruya-ids",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+ "zbus",
+]
+
+[[package]]
 name = "ruya-ids"
 version = "0.1.0"
 

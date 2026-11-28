@@ -4,7 +4,7 @@ Dell, 2026-11-28, RuyaOS image 0.0.109 (Fedora 44 bootc, kernel 7.3.4-200.fc44),
 
 ## Method
 
-Nothing of this is in the image. [`scripts/vm-roms-check.sh`](../../vm-roms-check.sh) (a DRAFT VM check, modes `check facts paths bench setup clean`) builds the chain, runs the three facts and removes everything again; [`scripts/vm-roms-probe.py`](../../vm-roms-probe.py) is every process in it (plain python3 of the image with a minimal D-Bus connection that negotiates unix fds, `NEGOTIATE_UNIX_FD` and `SCM_RIGHTS`, the same code inside and outside the sandbox).
+Nothing of this is in the image. [`spike-check.sh`](spike-check.sh) (the draft VM check, modes `check facts paths bench setup clean`; it was `scripts/vm-roms-check.sh` until RUY-1153 made that the check of the real ruya-gamedata) builds the chain, runs the three facts and removes everything again; [`scripts/vm-roms-probe.py`](../../vm-roms-probe.py) (its spike roles) is every process in it (plain python3 of the image with a minimal D-Bus connection that negotiates unix fds, `NEGOTIATE_UNIX_FD` and `SCM_RIGHTS`, the same code inside and outside the sandbox).
 
 ```
 sandbox (flatpak run, ruya-p1)  --D-Bus-->  xdg-dbus-proxy (flatpak's, --system-talk-name=org.ruyaos.SpikeDoor)
@@ -18,7 +18,7 @@ sandbox (flatpak run, ruya-p1)  --D-Bus-->  xdg-dbus-proxy (flatpak's, --system-
 - **Bus policy** (`/etc/dbus-1/system.d/ruyaspike.conf`, then `systemctl reload dbus-broker`): `ruyaspike-gd` owns `org.ruyaos.SpikeGamedata`, which only `ruyaspike-door` may call, and only `OpenRom` (root may call it for the per-hop numbers); `ruyaspike-door` owns `org.ruyaos.SpikeDoor`, whose `OpenRom` every user may call (Platform1's public-door shape).
 - **The sandbox:** a local Flatpak app `org.ruyaos.SpikeRomClient` on a minimal runtime (sh and its libraries), `--system-talk-name=org.ruyaos.SpikeDoor` and `--filesystem=host-os:ro` (only to run the image's python3 from `/run/host`, as `vm-platform-check.sh` does), run as the profile with `systemd-run --machine=ruya-p1@.host --user --wait --pipe flatpak run --command=probe org.ruyaos.SpikeRomClient ...`. Its system bus is Flatpak's xdg-dbus-proxy.
 
-Re-run: copy `vm-roms-check.sh` and `vm-roms-probe.py` into one folder on the VM or Dell, sign a profile in, `bash vm-roms-check.sh` (54 s; `ALL PASS` on 2026-11-28).
+Re-run: copy `spike-check.sh` into a folder and `vm-roms-probe.py` two levels above it (as in the repository) on the VM or Dell, sign a profile in, `bash spike-check.sh` (54 s; `ALL PASS` on 2026-11-28).
 
 ## Fact 1: the fd arrives in the sandbox, reads, and reopens read-only only: **holds**
 
