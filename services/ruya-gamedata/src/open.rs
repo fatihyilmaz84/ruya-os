@@ -32,12 +32,35 @@ impl ViewOpener {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
-    use crate::fdrule::{may_leave, FileKind, FileStat};
+    use crate::fdrule::{may_leave, FileKind, FileStat, Refusal};
     use rustix::fs::{self as rfs, FileType, Mode, OFlags, ResolveFlags};
-    use std::os::fd::OwnedFd;
+    use rustix::io::Errno;
+    use std::fmt;
+    use std::os::fd::{AsFd, OwnedFd};
+
+    /// Why one member does not leave.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum MemberError {
+        /// `openat2` refused it (EXDEV: out of the view or across a mount; ELOOP: a link on the path).
+        Open(Errno),
+        /// `fstat` of the opened fd failed.
+        Stat(Errno),
+        /// The fd rule refused what the fd is.
+        Refused(Refusal),
+    }
+
+    impl fmt::Display for MemberError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                MemberError::Open(e) => write!(f, "{e}"),
+                MemberError::Stat(e) => write!(f, "fstat: {e}"),
+                MemberError::Refused(why) => write!(f, "{why}"),
+            }
+        }
+    }
 
     /// The fd rule's view of `fstat` on an fd.
-    pub(super) fn stat_of(fd: &OwnedFd) -> rustix::io::Result<FileStat> {
+    fn stat_of(fd: &OwnedFd) -> rustix::io::Result<FileStat> {
         let st = rfs::fstat(fd)?;
         let kind = match FileType::from_raw_mode(st.st_mode) {
             FileType::RegularFile => FileKind::Regular,
@@ -63,6 +86,15 @@ mod imp {
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV
     }
 
+    /// One member below the open view `root`: `openat2`, then the rule on `fstat` of that fd.
+    pub(super) fn open_member(root: impl AsFd, rel: &Path) -> Result<OwnedFd, MemberError> {
+        let fd = rfs::openat2(root, rel, member_flags(), Mode::empty(), member_resolve())
+            .map_err(MemberError::Open)?;
+        let stat = stat_of(&fd).map_err(MemberError::Stat)?;
+        may_leave(&stat).map_err(MemberError::Refused)?;
+        Ok(fd)
+    }
+
     impl Opener for ViewOpener {
         type Fd = OwnedFd;
 
@@ -73,15 +105,10 @@ mod imp {
                 Mode::empty(),
             )
             .map_err(|e| format!("{}: {e}", self.root.display()))?;
-            let mut fds = Vec::with_capacity(members.len());
-            for rel in members {
-                let fd = rfs::openat2(&root, rel, member_flags(), Mode::empty(), member_resolve())
-                    .map_err(|e| format!("{}: {e}", rel.display()))?;
-                let stat = stat_of(&fd).map_err(|e| format!("{}: fstat: {e}", rel.display()))?;
-                may_leave(&stat).map_err(|why| format!("{}: {why}", rel.display()))?;
-                fds.push(fd);
-            }
-            Ok(fds)
+            members
+                .iter()
+                .map(|rel| open_member(&root, rel).map_err(|e| format!("{}: {e}", rel.display())))
+                .collect()
         }
     }
 }
@@ -102,93 +129,148 @@ impl Opener for ViewOpener {
     }
 }
 
+/// Linux only (CI runs them): every case asserts the exact error, so a missing resolve flag turns
+/// it red. Removing RESOLVE_BENEATH reds `a_way_out_of_the_view_is_exdev`, removing
+/// RESOLVE_NO_SYMLINKS reds `a_link_in_the_middle_is_eloop`; O_NOFOLLOW and RESOLVE_NO_SYMLINKS
+/// each make a link at the end ELOOP alone, and RESOLVE_NO_XDEV needs a mount (vm-roms-check.sh
+/// inplace), so those three are covered by `the_flags_are_the_adrs` only.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::imp::{member_flags, member_resolve, open_member, MemberError};
     use super::*;
+    use crate::fdrule::{FileKind, Refusal};
+    use rustix::fs::{self as rfs, Mode, OFlags, ResolveFlags};
+    use rustix::io::Errno;
+    use std::os::fd::OwnedFd;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     const ENTRY: &str = "0123456789abcdef0123456789abcdef";
 
-    fn tree() -> (tempfile::TempDir, PathBuf) {
+    /// `<tmp>/view/nes/<ENTRY>/` and `<tmp>/outside/secret.nes` (0644): the view's root opened as
+    /// the service opens it, and the entry folder below it.
+    fn view() -> (tempfile::TempDir, OwnedFd, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("nes").join(ENTRY);
-        std::fs::create_dir_all(&entry).unwrap();
-        (dir, Path::new("nes").join(ENTRY))
+        std::fs::create_dir_all(dir.path().join("view/nes").join(ENTRY)).unwrap();
+        std::fs::create_dir_all(dir.path().join("outside")).unwrap();
+        put(&dir.path().join("outside/secret.nes"), 0o644);
+        let root = rfs::open(
+            dir.path().join("view"),
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .unwrap();
+        (dir, root, Path::new("nes").join(ENTRY))
     }
 
-    fn put(dir: &Path, rel: &Path, mode: u32) {
-        let p = dir.join(rel);
-        std::fs::write(&p, b"rom").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    fn put(path: &Path, mode: u32) {
+        std::fs::write(path, b"rom").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    /// A file the test's own uid owns: it leaves read-only when that uid is no app's (root, a system
-    /// user), and is refused as app-owned when it is one (a CI runner is uid 1001, in the profile
-    /// range): both are the rule.
+    fn err_of(r: Result<OwnedFd, MemberError>) -> MemberError {
+        r.map(drop).unwrap_err()
+    }
+
+    /// The success path needs a file no app uid owns, and the test may run as one (a CI runner is
+    /// uid 1001): /etc/passwd is root's and 0644 on every Linux.
     #[test]
     fn a_good_member_opens_read_only() {
-        let (dir, entry) = tree();
-        put(dir.path(), &entry.join("a.nes"), 0o644);
-        let got = ViewOpener::new(dir.path()).open_all(&[entry.join("a.nes")]);
-        let me = rustix::process::getuid().as_raw();
-        if ruya_accounts::account::may_be_profile_uid(me) {
-            let err = got.unwrap_err();
-            assert!(err.contains(&format!("owned by uid {me}")), "{err}");
-            return;
-        }
-        let fds = got.unwrap();
-        let flags = rustix::fs::fcntl_getfl(&fds[0]).unwrap();
-        assert_eq!(
-            flags & rustix::fs::OFlags::RWMODE,
-            rustix::fs::OFlags::RDONLY
-        );
+        let fds = ViewOpener::new(Path::new("/etc"))
+            .open_all(&[PathBuf::from("passwd")])
+            .unwrap();
+        assert_eq!(fds.len(), 1);
+        let flags = rfs::fcntl_getfl(&fds[0]).unwrap();
+        assert_eq!(flags & OFlags::RWMODE, OFlags::RDONLY);
+        assert_eq!(rfs::fstat(&fds[0]).unwrap().st_uid, 0);
     }
 
     #[test]
-    fn a_writable_member_refuses_the_whole_entry() {
-        let (dir, entry) = tree();
-        put(dir.path(), &entry.join("a.nes"), 0o644);
-        put(dir.path(), &entry.join("b.nes"), 0o666);
-        let err = ViewOpener::new(dir.path())
+    fn a_writable_member_is_refused_and_refuses_the_entry() {
+        let (dir, root, entry) = view();
+        let base = dir.path().join("view");
+        put(&base.join(&entry).join("b.nes"), 0o666);
+        assert_eq!(
+            err_of(open_member(&root, &entry.join("b.nes"))),
+            MemberError::Refused(Refusal::Writable(0o666))
+        );
+        put(&base.join(&entry).join("a.nes"), 0o644);
+        let err = ViewOpener::new(&base)
             .open_all(&[entry.join("b.nes"), entry.join("a.nes")])
             .unwrap_err();
         assert!(err.contains("b.nes: group- or other-writable"), "{err}");
     }
 
+    /// A real file outside the view: `..` out of it is EXDEV (RESOLVE_BENEATH), not opened.
     #[test]
-    fn a_link_a_fifo_a_folder_and_a_way_out_are_refused() {
-        let (dir, entry) = tree();
-        put(dir.path(), &entry.join("a.nes"), 0o644);
-        symlink("a.nes", dir.path().join(&entry).join("link.nes")).unwrap();
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            dir.path().join(&entry).join("fifo.nes"),
-            rustix::fs::FileType::Fifo,
-            rustix::fs::Mode::from_raw_mode(0o644),
-            0,
-        )
-        .unwrap();
-        let opener = ViewOpener::new(dir.path());
-        for (rel, why) in [
-            (entry.join("link.nes"), "link.nes"),
-            (entry.join("fifo.nes"), "not a regular file (Fifo)"),
-            (entry.clone(), "not a regular file (Directory)"),
-            (PathBuf::from("../escape"), "escape"),
-        ] {
-            let err = opener.open_all(std::slice::from_ref(&rel)).unwrap_err();
-            assert!(err.contains(why), "{rel:?}: {err}");
+    fn a_way_out_of_the_view_is_exdev() {
+        let (_dir, root, _entry) = view();
+        assert_eq!(
+            err_of(open_member(&root, Path::new("../outside/secret.nes"))),
+            MemberError::Open(Errno::XDEV)
+        );
+    }
+
+    /// A link among the folders (to a folder inside the view, and one out of it) is ELOOP
+    /// (RESOLVE_NO_SYMLINKS), though O_NOFOLLOW alone would follow it.
+    #[test]
+    fn a_link_in_the_middle_is_eloop() {
+        let (dir, root, entry) = view();
+        let base = dir.path().join("view");
+        put(&base.join(&entry).join("a.nes"), 0o644);
+        symlink(ENTRY, base.join("nes/alias")).unwrap();
+        symlink("../../outside", base.join("nes/out")).unwrap();
+        for rel in ["nes/alias/a.nes", "nes/out/secret.nes"] {
+            assert_eq!(
+                err_of(open_member(&root, Path::new(rel))),
+                MemberError::Open(Errno::LOOP),
+                "{rel}"
+            );
         }
     }
 
     #[test]
-    fn the_flags_are_the_adrs() {
-        use rustix::fs::{OFlags, ResolveFlags};
+    fn a_link_at_the_end_is_eloop() {
+        let (dir, root, entry) = view();
+        let base = dir.path().join("view");
+        put(&base.join(&entry).join("a.nes"), 0o644);
+        symlink("a.nes", base.join(&entry).join("link.nes")).unwrap();
         assert_eq!(
-            imp::member_flags(),
+            err_of(open_member(&root, &entry.join("link.nes"))),
+            MemberError::Open(Errno::LOOP)
+        );
+    }
+
+    /// A FIFO opens without blocking (O_NONBLOCK) and a folder opens read-only; the rule on the
+    /// fd refuses both by what they are.
+    #[test]
+    fn a_fifo_and_a_folder_are_refused_by_the_rule() {
+        let (dir, root, entry) = view();
+        rfs::mknodat(
+            rfs::CWD,
+            dir.path().join("view").join(&entry).join("fifo.nes"),
+            rfs::FileType::Fifo,
+            Mode::from_raw_mode(0o644),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            err_of(open_member(&root, &entry.join("fifo.nes"))),
+            MemberError::Refused(Refusal::NotRegular(FileKind::Fifo))
+        );
+        assert_eq!(
+            err_of(open_member(&root, &entry)),
+            MemberError::Refused(Refusal::NotRegular(FileKind::Directory))
+        );
+    }
+
+    #[test]
+    fn the_flags_are_the_adrs() {
+        assert_eq!(
+            member_flags(),
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
         );
         assert_eq!(
-            imp::member_resolve(),
+            member_resolve(),
             ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV
         );
     }

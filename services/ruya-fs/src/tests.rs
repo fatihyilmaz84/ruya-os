@@ -749,3 +749,22 @@ mod linux {
         assert_eq!(fs::read(here.path().join("big")).expect("read"), bytes);
     }
 }
+
+#[test]
+fn plain_file_names() {
+    for ok in [
+        "a",
+        "Game (USA).nes",
+        "a..b",
+        "my controls.JSON",
+        &"x".repeat(MAX_FILE_NAME),
+    ] {
+        assert!(valid_file_name(ok), "{ok:?}");
+    }
+    let long = "x".repeat(MAX_FILE_NAME + 1);
+    for bad in [
+        "", ".", "..", ".hidden", "../x", "a/b", "a\\b", "a\0b", "a\nb", "a\u{7f}b", &long,
+    ] {
+        assert!(!valid_file_name(bad), "{bad:?}");
+    }
+}

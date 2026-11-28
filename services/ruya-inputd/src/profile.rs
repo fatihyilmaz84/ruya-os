@@ -273,14 +273,9 @@ fn valid_code(s: &str) -> bool {
     chars_ok(s, ok, ok, 32)
 }
 
-/// Plain text (a service rule): no control character, no bidirectional override or isolate.
-fn plain_text(s: &str) -> bool {
-    !s.chars().any(|c| {
-        c.is_control()
-            || ('\u{202a}'..='\u{202e}').contains(&c)
-            || ('\u{2066}'..='\u{2069}').contains(&c)
-    })
-}
+// Plain text: the services' one rule (no control character, no bidirectional override or
+// isolate), shared in ruya-ids since RUY-1153.
+use ruya_ids::plain_text;
 
 // ---- the checker -----------------------------------------------------------------------------
 

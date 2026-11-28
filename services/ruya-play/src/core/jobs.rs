@@ -251,8 +251,9 @@ struct RawJob {
     error: String,
 }
 
+/// At most `max` bytes of `ruya_ids::plain_text` (no control character, no direction override).
 fn plain_text(s: &str, max: usize) -> bool {
-    s.len() <= max && !s.chars().any(char::is_control)
+    s.len() <= max && ruya_ids::plain_text(s)
 }
 
 /// Empty (a job without an app) or a `.play` package's Flatpak id: `play.` and an id

@@ -1,6 +1,7 @@
 //! The ids the RuyaOS services share (RUY-1008; the Library1 item id, RUY-1051). One rule, one
 //! place: a service never copies the profile-id, item-id, system-id or entry-id grammar. Flatpak
-//! app ids stay in `ruya-flatpak`.
+//! app ids stay in `ruya-flatpak`. Also the one plain-text rule of the strings the services keep
+//! and show (`plain_text`, RUY-1153).
 
 /// The longest profile id, in bytes.
 pub const MAX_PROFILE_ID: usize = 32;
@@ -136,9 +137,47 @@ pub fn entry_id_from(random: [u8; ENTRY_ID_BYTES]) -> String {
     })
 }
 
+/// Plain text as the services keep and show it (a title, a name, a region; RUY-1153, the rule of
+/// ruya-inputd's profile strings): no control character, no bidirectional override or isolate
+/// (U+202A..U+202E, U+2066..U+2069), which would reorder what the shell shows around it. Length
+/// and emptiness are each caller's.
+pub fn plain_text(s: &str) -> bool {
+    !s.chars().any(|c| {
+        c.is_control()
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+            || ('\u{2066}'..='\u{2069}').contains(&c)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_text_refuses_controls_and_direction_overrides() {
+        for ok in [
+            "",
+            "Super Mario Bros. (World)",
+            "Pok\u{e9}mon",
+            "\u{30c9}\u{30e9}\u{30af}\u{30a8}",
+            "a\u{200e}b",
+        ] {
+            assert!(plain_text(ok), "{ok:?}");
+        }
+        for bad in [
+            "a\0b",
+            "a\nb",
+            "a\tb",
+            "a\u{7f}b",
+            "a\u{85}b",
+            "a\u{202a}b",
+            "a\u{202e}b",
+            "a\u{2066}b",
+            "a\u{2069}b",
+        ] {
+            assert!(!plain_text(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn profile_ids() {

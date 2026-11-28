@@ -66,14 +66,9 @@ pub fn valid_suffix(suffix: &str) -> bool {
     })
 }
 
-/// A plain file name: no path, nothing hidden, no control character, at most 255 bytes.
-pub fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && !name.chars().any(char::is_control)
-}
+/// A plain file name: no path, nothing hidden, no control character, at most 255 bytes (the one
+/// rule, `ruya_fs::valid_file_name`, RUY-1153).
+pub use ruya_fs::valid_file_name as valid_name;
 
 /// The mount point of a removable, mounted volume, or the status that says why not.
 pub fn mount_of<U: Udisks>(storage: &Storage<U>, id: &str) -> Result<PathBuf, FileStatus> {

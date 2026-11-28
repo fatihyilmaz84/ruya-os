@@ -49,17 +49,18 @@ struct SystemDoc {
     libretro: String,
 }
 
-/// A display string of the service's files: not empty, at most `max` bytes, no control
-/// character (the systems' names, an entry's title and region).
-pub fn plain_text(text: &str, max: usize) -> bool {
-    !text.is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+/// A display string of the service's files (the systems' names, an entry's title and region): not
+/// empty, at most `max` bytes, and `ruya_ids::plain_text` (no control character, no direction
+/// override).
+pub fn display_text(text: &str, max: usize) -> bool {
+    !text.is_empty() && text.len() <= max && ruya_ids::plain_text(text)
 }
 
 impl Systems {
     /// The systems of the text of a systems file; every rule broken is the error: larger than
     /// `MAX_SYSTEMS_FILE`, not TOML, a key that is not `id`, `name` or `libretro`, an id outside
     /// `ruya_ids::valid_system_id` (so also `all` and `manage`), an id written twice, a name that is
-    /// not `plain_text`, or no system at all.
+    /// not `display_text`, or no system at all.
     pub fn parse(text: &str) -> Result<Systems, String> {
         if text.len() > MAX_SYSTEMS_FILE {
             return Err(format!(
@@ -80,7 +81,7 @@ impl Systems {
                 return Err(format!("system id {:?} is written twice", s.id));
             }
             for (what, value) in [("name", &s.name), ("libretro", &s.libretro)] {
-                if !plain_text(value, MAX_NAME) {
+                if !display_text(value, MAX_NAME) {
                     return Err(format!(
                         "system {}: its {what} is empty, longer than {MAX_NAME} bytes or has a control character",
                         s.id

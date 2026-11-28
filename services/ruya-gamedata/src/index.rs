@@ -18,13 +18,13 @@
 //! reason is logged. crc32 and md5 come with identification (later); until then a record's hashes
 //! hold the sha1 only.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::layout::valid_member_name;
 use crate::status::Status;
-use crate::systems::{plain_text, Systems};
+use crate::systems::{display_text, Systems};
 
 /// The index file in the service's state folder.
 pub const INDEX_FILE: &str = "index.json";
@@ -104,6 +104,8 @@ struct MemberDoc {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
     entries: Vec<Entry>,
+    /// Entry id -> its place in `entries` (40 000 entries: one lookup, not a scan).
+    by_id: HashMap<String, usize>,
 }
 
 /// Why one entry of the file is left out.
@@ -126,17 +128,17 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     if doc.primary >= doc.members.len() {
         return Err(format!("its primary {} names no member", doc.primary));
     }
-    if !plain_text(&doc.title, MAX_TITLE) {
-        return Err("its title is empty, too long or has a control character".into());
+    if !display_text(&doc.title, MAX_TITLE) {
+        return Err("its title is empty, too long or not plain text".into());
     }
     if let Some(region) = &doc.region {
-        if !plain_text(region, MAX_REGION) {
-            return Err("its region is empty, too long or has a control character".into());
+        if !display_text(region, MAX_REGION) {
+            return Err("its region is empty, too long or not plain text".into());
         }
     }
     let mut members: Vec<Member> = Vec::with_capacity(doc.members.len());
     for m in doc.members {
-        if !valid_member_name(&m.name) {
+        if !ruya_fs::valid_file_name(&m.name) {
             return Err(format!(
                 "the member name {:?} is not a plain file name",
                 m.name
@@ -175,11 +177,12 @@ impl Index {
             return Err(format!("version {}, not 1", doc.version));
         }
         let mut entries: Vec<Entry> = Vec::with_capacity(doc.entries.len());
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut left_out = Vec::new();
         for (n, e) in doc.entries.into_iter().enumerate() {
             let id = e.id.clone();
             match check_entry(e, systems) {
-                Ok(entry) if entries.iter().any(|known| known.id == entry.id) => {
+                Ok(entry) if !seen.insert(entry.id.clone()) => {
                     left_out.push(format!("entry {n} ({id:?}): its id is written twice"));
                 }
                 Ok(entry) => entries.push(entry),
@@ -187,7 +190,12 @@ impl Index {
             }
         }
         entries.sort_by(|a, b| (&a.system, &a.title, &a.id).cmp(&(&b.system, &b.title, &b.id)));
-        Ok((Index { entries }, left_out))
+        let by_id = entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.id.clone(), i))
+            .collect();
+        Ok((Index { entries, by_id }, left_out))
     }
 
     /// The index file in `state` (no file: an empty index; a link or anything but a regular file
@@ -207,7 +215,7 @@ impl Index {
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.id == id)
+        self.by_id.get(id).map(|&i| &self.entries[i])
     }
 
     /// One page of the entries `filter` takes: `offset` of them skipped, at most `limit` (capped
@@ -402,6 +410,8 @@ pub(crate) mod tests {
             ),
             (entry_json(2, "nes", "", 1), "its title"),
             (entry_json(2, "nes", "a\\u0001b", 1), "its title"),
+            // A direction override would reorder the title around it in the shell.
+            (entry_json(2, "nes", "a\\u202eb", 1), "its title"),
             (
                 entry_json(2, "nes", "S", 1).replace(r#""members""#, r#""region": "", "members""#),
                 "its region",

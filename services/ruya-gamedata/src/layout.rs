@@ -18,20 +18,6 @@ pub const COLLECTION_DIR: &str = "/var/lib/ruyaos/roms";
 pub const DIR_MODE: u32 = 0o700;
 /// The mode of its files.
 pub const FILE_MODE: u32 = 0o644;
-/// The longest member file name, in bytes (a file name on Linux).
-pub const MAX_MEMBER_NAME: usize = 255;
-
-/// A member file name as the collection keeps it: not empty, at most `MAX_MEMBER_NAME` bytes, no
-/// `/`, no NUL or other control character, and not starting with `.` (so never `.` or `..`, and no
-/// hidden file).
-pub fn valid_member_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_MEMBER_NAME
-        && !name.starts_with('.')
-        && !name.contains('/')
-        && !name.chars().any(char::is_control)
-}
-
 /// The folder of an entry below the collection root: `<system>/<entry>`. A system that is not in
 /// `systems`, or an entry id that is not `ruya_ids::valid_entry_id`, is `InvalidArgument`.
 pub fn entry_dir(systems: &Systems, system: &str, entry: &str) -> Result<PathBuf, Status> {
@@ -42,7 +28,9 @@ pub fn entry_dir(systems: &Systems, system: &str, entry: &str) -> Result<PathBuf
 }
 
 /// The path of a member below the collection root: `<system>/<entry>/<member>`; `InvalidArgument`
-/// for anything `entry_dir` or `valid_member_name` refuses.
+/// for anything `entry_dir` refuses and for a member name that is not `ruya_fs::valid_file_name`
+/// (the one file-name rule: no `/` or `\`, no control character, nothing hidden, at most 255
+/// bytes).
 pub fn member_path(
     systems: &Systems,
     system: &str,
@@ -50,7 +38,7 @@ pub fn member_path(
     member: &str,
 ) -> Result<PathBuf, Status> {
     let dir = entry_dir(systems, system, entry)?;
-    if !valid_member_name(member) {
+    if !ruya_fs::valid_file_name(member) {
         return Err(Status::InvalidArgument);
     }
     Ok(dir.join(member))
@@ -180,6 +168,7 @@ mod tests {
     fn bad_names_are_a_status_and_write_nothing() {
         for bad in [
             "a/b",
+            "a\\b",
             "..",
             ".",
             ".hidden",
@@ -196,14 +185,18 @@ mod tests {
             );
             assert!(fs.made.is_empty(), "{bad:?}");
         }
-        // The longest name is taken; a name with spaces, brackets and non-ASCII letters too.
+        // The longest name is placed; a name with spaces, brackets and non-ASCII letters too.
         for good in [
             &"x".repeat(255),
             "Pok\u{e9}mon - Red (USA, Europe) [!].gb",
             "a..b",
-            "a\\b",
         ] {
-            assert!(valid_member_name(good), "{good:?}");
+            let mut fs = FakeFs::default();
+            assert_eq!(
+                place(&mut fs, &systems(), "nes", ENTRY, good, b"x"),
+                Ok(()),
+                "{good:?}"
+            );
         }
     }
 

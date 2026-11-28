@@ -33,7 +33,7 @@ The build excludes any desktop environment, display manager, `kdeconnect` and `p
 ### 1.3 Filesystem semantics (what to rely on)
 - `/usr`: read-only, comes from the image.
 - `/etc`: **persistent and mutable**. On upgrade, bootc does a 3-way merge (image default, old image default, local edits). Ship defaults in `/usr/lib/…` and `/usr/etc` where possible, and keep local `/etc` edits to a minimum.
-- `/var`: persistent, never touched by updates. `/home → /var/home`. Our state lives in `/var/lib/ruyaos/` (0755 root): one directory per service (`library/`, `notifications/`, `platform/`, `gamedata/`, each 0700), and `profiles/` (0700 root, made by `tmpfiles.d/ruyaos.conf` at boot) holding the PIN store `profiles.toml` (0600), hidden from every other root `ruya-*` unit except the listed ones (§3 item 11), and `roms/` (0700 `ruya-gamedata`, made the same way), the shared ROM collection, hidden the same way (§3 item 12).
+- `/var`: persistent, never touched by updates. `/home → /var/home`. Our state lives in `/var/lib/ruyaos/` (0755 root): one directory per service (`library/`, `notifications/`, `platform/`, `gamedata/`, each 0700), and `profiles/` (0700 `ruya-profiles`, ADR-049, made by `tmpfiles.d/ruyaos.conf` at boot) holding the PIN store `profiles.toml` (0600), hidden from every other root `ruya-*` unit except the listed ones (§3 item 11), and `roms/` (0700 `ruya-gamedata`, made the same way), the shared ROM collection, hidden the same way (§3 item 12).
 - `/opt`: in Fedora bootc it points into `/var` by default. Don't install image content there. Use `/usr/lib/ruyaos/`.
 - Default root filesystem is XFS on one partition (+ ESP + `/boot`). There is no separate data volume unless the installer creates one (§5).
 

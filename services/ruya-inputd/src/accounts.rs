@@ -18,10 +18,6 @@ pub trait Accounts: Send {
     fn account(&self, profile: &str) -> Option<Account>;
 }
 
-/// The first regular uid `useradd` hands out; profile accounts are regular users.
-const FIRST_REGULAR_UID: u32 = 1000;
-const LAST_REGULAR_UID: u32 = 60000;
-
 /// The passwd comment of a temporary guest account (RUY-125), `ruya-profiles`.
 const GUEST_COMMENT: &str = "RuyaOS profile (guest)";
 
@@ -40,7 +36,7 @@ pub fn profile_in_passwd(passwd: &str, id: &str) -> Option<Account> {
             return None;
         }
         let uid: u32 = fields[2].parse().ok()?;
-        let regular = (FIRST_REGULAR_UID..LAST_REGULAR_UID).contains(&uid);
+        let regular = ruya_accounts::account::may_be_profile_uid(uid);
         (regular && fields[4].starts_with("RuyaOS profile") && fields[5] == home).then_some(
             Account {
                 uid,

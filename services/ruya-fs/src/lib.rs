@@ -128,6 +128,20 @@ fn refuse(path: &Path, what: &str) -> io::Error {
     )
 }
 
+/// The longest file name, in bytes (Linux's `NAME_MAX`).
+pub const MAX_FILE_NAME: usize = 255;
+
+/// A plain file name that someone else gave (a volume file, a ROM member): not empty, at most
+/// [`MAX_FILE_NAME`] bytes, no `/` or `\`, no NUL or other control character, and not starting
+/// with `.` (so never `.` or `..`, and nothing hidden). The one rule (RUY-1153).
+pub fn valid_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_FILE_NAME
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(char::is_control)
+}
+
 /// The temporary file [`Dir::write`] uses for `name`: `<name>.tmp`, next to it.
 pub fn temp_name(name: &OsStr) -> OsString {
     let mut tmp = name.to_os_string();
