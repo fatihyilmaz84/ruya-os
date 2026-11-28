@@ -17,8 +17,10 @@
 # -PadShutdown (RUY-1238): before the reboot `vm-input-check.sh shutdown` (the Wayland test app
 # frozen behind Home with its virtual pad, the shell signed in), after it `vm-input-check.sh
 # shutdown-verify` (no virtual pad destroyed and no route away from the game before its unit ended
-# while the system went down). Needs the shell, a profile and the Wayland test app (`vm-session-check.sh
-# display`); not with -Shutdown, which locks the console (a Lock takes the pads).
+# while the system went down). Needs the shell, a profile and the Wayland test app (RUY-1318): run
+# `vm-session-check.sh display` first (it installs org.ruyaos.TestWaylandClient) and do NOT run `display-clean` after
+# it (that removes the app); the script asks the guest for the app before it does anything and stops with that message
+# when it is not installed. Not with -Shutdown, which locks the console (a Lock takes the pads).
 # Exits with smoke-test.ps1's result (0 = the shell became ready on the new boot); with
 # -SavedOutput also 1 when the saved output is not the default again, with -Shutdown or -PadShutdown
 # also 1 when either half printed a FAIL line.
@@ -53,6 +55,15 @@ if ($PadShutdown) {
     $halves = @{ script = "vm-input-check.sh"; files = @("vm-input-check.sh", "vm-input-probe.py", "vm_dbus.py", "vm_uinput_trust.py", "vm-inject-key.py") }
 }
 $shutdownFailed = $false
+if ($PadShutdown) {
+    # vm-input-check.sh shutdown launches this app (RUY-1318): without it the first half fails, and the reboot that
+    # follows would only produce a verify half with nothing to verify.
+    $hasApp = ssh @o root@127.0.0.1 "flatpak info --system org.ruyaos.TestWaylandClient >/dev/null 2>&1 && echo installed" 2>$null
+    if (($hasApp | Out-String) -notmatch "installed") {
+        Write-Host "FAIL: -PadShutdown needs the Wayland test app (org.ruyaos.TestWaylandClient) on the guest, or the guest does not answer ssh: run 'vm-session-check.sh display' first and not 'display-clean' (it removes the app)"
+        exit 1
+    }
+}
 if ($halves) {
     $scp = @($o[0..($o.Count - 3)] + @("-P", "2222"))
     $files = @($halves.files | ForEach-Object { Join-Path $PSScriptRoot $_ })

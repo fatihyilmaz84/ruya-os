@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # modes: caps check close confirm coop fallback forget guide hold join nodes owner players profiles restart seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
+# signs-out: fallback shell
 # Checks Ruya Input (ruya-inputd, org.ruyaos.Input1, RUY-3 / T-367) inside a running VM, as root:
 # the service runs as ruya-input, a uinput "physical" pad gets a virtual Xbox 360-style pad for
 # the routed profile whose ACL names only that profile's user, other users are refused, the route
@@ -509,7 +510,7 @@ shell_check() {
     pgrep -u ruya-shell -x ruya-shell >/dev/null || { bad "the shell is not running"; return; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; return; }
     [ -f /root/vm-inject-key.py ] || { bad "/root/vm-inject-key.py is missing: copy it there"; return; }
-    flatpak info --system "$wclient" >/dev/null 2>&1 || { bad "$wclient is not installed: run 'vm-session-check.sh display' (then display-clean) first"; return; }
+    flatpak info --system "$wclient" >/dev/null 2>&1 || { bad "$wclient is not installed: run 'vm-session-check.sh display' first and not display-clean, which removes it"; return; }
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     python3 "$probe" pad 300 > /var/tmp/ruya-input-pad.log 2>&1 &
     padpid=$!
@@ -593,7 +594,7 @@ hub_over_test_app() { # <pad_secs>
     pgrep -u ruya-shell -x ruya-shell >/dev/null || { bad "the shell is not running"; return 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; return 1; }
     [ -f /root/vm-inject-key.py ] || { bad "/root/vm-inject-key.py is missing: copy it there"; return 1; }
-    flatpak info --system "$wclient" >/dev/null 2>&1 || { bad "$wclient is not installed: run 'vm-session-check.sh display' (then display-clean) first"; return 1; }
+    flatpak info --system "$wclient" >/dev/null 2>&1 || { bad "$wclient is not installed: run 'vm-session-check.sh display' first and not display-clean, which removes it"; return 1; }
     nohup python3 "$probe" pad "$1" > /var/tmp/ruya-input-pad.log 2>&1 < /dev/null &
     padpid=$!
     until grep -q "^pad " /var/tmp/ruya-input-pad.log || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done

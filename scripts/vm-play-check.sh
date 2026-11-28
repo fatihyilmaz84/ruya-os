@@ -2,7 +2,8 @@
 # modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
-# before 1234), as for dell-hub-check.sh; it is never printed. Modes:
+# before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
+# printed after the cleanup and is the exit status: a cleanup that fails (Play1.Remove) makes it FAIL (RUY-1318). Modes:
 #   check  (default) every step below
 #   asknet host fixtures only: `asknet <in.zip> <out.zip>` copies a package whose play.json asks
 #          for network, multiarch and gamemode (`asks_network`, the perms and remove modes use it)
@@ -65,8 +66,11 @@
 #          deployed commit, `flatpak info --show-commit`, and the app's entry in installed.json as they were);
 #          Freeze (Session1) then Remove is app-running still; Thaw, Stop, then Remove finishes ok. One INFO
 #          line shows what Flatpak itself lists of the running instance (`flatpak ps`); Flatpak's own uninstall
-#          or update of it is not tried (a check never changes a .play app outside Play1, RUY-1001). Its own id
-#          (<id>_running)
+#          or update of it is not tried (a check never changes a .play app outside Play1, RUY-1001). RUY-1286: with
+#          the game running (thawed again) ruya-play is restarted with the app's recorded generation set to 0: the
+#          start-up re-commit is skipped (the log line "not recommitted: it is running"), Flatpak's commit and the
+#          installed.json entry are unchanged and no "recommitted" line appears; after Stop the next restart commits it.
+#          Its own id (<id>_running)
 #   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
 #          of that kind in the job table ("-" for an empty error, "none" without such a job; running reads it)
 #   launch RUY-902 (ADR-037/038): the native sample installed (developer mode, from incoming/) and started as a
@@ -588,6 +592,17 @@ print(found)
 PY
 }
 
+# wait_play_log <since> <grep -E pattern> <seconds>: ruya-play's journal since <since> (`date '+%Y-%m-%d %H:%M:%S'`)
+# has a line matching the pattern, polled once a second for up to <seconds>; 0 when it has.
+wait_play_log() {
+    local n=0
+    while [ "$n" -lt "$3" ]; do
+        journalctl -u ruya-play.service --since "$1" -o cat | grep -qE "$2" && return 0
+        sleep 1; n=$((n + 1))
+    done
+    return 1
+}
+
 # ADR-038 (RUY-900): an app recorded with an older metadata generation is committed again at the
 # next start, once. The service is stopped while installed.json is edited (it keeps the file in
 # memory), and the second start must plan nothing for the app.
@@ -598,11 +613,7 @@ recommit_check() { # <id>
     generation "$state/state/installed.json" "$id" 0 >/dev/null
     t="$(date '+%Y-%m-%d %H:%M:%S')"
     systemctl start ruya-play.service || { bad "ruya-play.service did not start for the recommit"; return; }
-    n=0
-    while [ "$n" -lt 120 ]; do
-        journalctl -u ruya-play.service --since "$t" -o cat | grep -qx "ruya-play: recommitted play.$id" && break
-        sleep 1; n=$((n + 1))
-    done
+    wait_play_log "$t" "^ruya-play: recommitted play.$id\$" 120
     journalctl -u ruya-play.service --since "$t" -o cat | grep -qx "ruya-play: recommitted play.$id" \
         && ok "play.$id of generation 0 is committed again at start" \
         || bad "play.$id of generation 0 was not committed again: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$id" | tail -3)"
@@ -1105,15 +1116,23 @@ repo="$state/repo"
 refs_of() { ostree refs --repo="$repo" 2>/dev/null | grep -E "^(app/play\.$1/|ruyaos/previous/play\.$1\$)" | sort | tr '\n' ' ' | sed 's/ $//'; }
 # The commit Flatpak has deployed for play.<id>.
 deployed_commit() { flatpak info --system --show-commit "play.$1" 2>/dev/null | tr -d '[:space:]'; }
-# Rollback <app id> as an admin and wait for the job.
+# Rollback <app id> as an admin and wait for the job: "<method status> <job status> <job>", job_wait's three words
+# (RUY-1318: read them as `read -r st jst job`; the second word is the job's status, not its name).
 rollback_wait() { job_wait "$(call Rollback 'sa{sv}' "$1" 1 admin_approved b true)"; }
+# sha_of <file>: the file's SHA-256, nothing when there is no such file.
+sha_of() { [ -f "$1" ] && sha256sum "$1" | cut -d' ' -f1; }
+# has_sha <file> <sum>: the file exists and has that SHA-256. An empty <sum> never matches: two missing files
+# have two empty sums (RUY-1318: 'is the first build's again' once passed on two of them).
+has_sha() { [ -n "$2" ] && [ "$(sha_of "$1")" = "$2" ]; }
 # The build in a play.json.
 build_in() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["build"])' "$1"; }
 
 rollback_checks() {
-    local app="/var/lib/flatpak/app/play.$appid/current/active/files" out b1 b2 sum1 c1 c2 c3 st job
+    local app="/var/lib/flatpak/app/play.$appid/current/active/files" out b1 b2 sum1 c1 c2 c3 st jst job
+    local game="$app/payload/hello-game"   # the package's payload/ path, as play.files lists it
     b1="$(build_in "$app/play.json")"
-    sum1="$(sha256sum "$app/hello-game" | cut -d' ' -f1)"
+    sum1="$(sha_of "$game")"
+    [ -n "$sum1" ] && ok "hello-game of build $b1 has a SHA-256" || { bad "no $game to take a SHA-256 of"; return; }
     c1="$(deployed_commit "$appid")"
     set -- $(call GetPrevious s "play.$appid" | parse status)
     [ "$1" = no-previous ] && ok "GetPrevious before an update is no-previous" || bad "GetPrevious before an update: $*"
@@ -1133,10 +1152,10 @@ rollback_checks() {
     [ "$(store_call WithdrawPermission ss "play.$appid" network | parse status)" = ok ] && ok "WithdrawPermission network by root" || bad "WithdrawPermission network"
     set -- $(call Rollback 'sa{sv}' "play.$appid" 0 | parse status)
     [ "$1" = forbidden ] && ok "Rollback without admin_approved is forbidden" || bad "Rollback without admin_approved: $*"
-    read -r st job _ <<< "$(rollback_wait "play.$appid")"
-    [ "$st $job" = "ok ok" ] && ok "Rollback finishes ok" || { bad "Rollback: $st $job"; return; }
+    read -r st jst job <<< "$(rollback_wait "play.$appid")"
+    [ "$st $jst" = "ok ok" ] && ok "Rollback finishes ok" || { bad "Rollback: $st $jst"; return; }
     [ "$(build_in "$app/play.json")" = "$b1" ] && ok "the deployment is build $b1 again" || bad "the deployed build after the rollback: $(build_in "$app/play.json")"
-    [ "$(sha256sum "$app/hello-game" | cut -d' ' -f1)" = "$sum1" ] && ok "hello-game is the first build's again" || bad "hello-game differs from build $b1's"
+    has_sha "$game" "$sum1" && ok "hello-game is the first build's again" || bad "hello-game differs from build $b1's (or is gone): '$(sha_of "$game")' is not '$sum1'"
     c3="$(deployed_commit "$appid")"
     [ -n "$c3" ] && [ "$c3" != "$c1" ] && [ "$c3" != "$c2" ] && ok "the rollback deployed a new commit" || bad "the deployed commit after the rollback: $c3 (before: $c1, $c2)"
     [ "$(ostree rev-parse --repo="$repo" "app/play.$appid/x86_64/stable" 2>&1)" = "$c3" ] && ok "the repo's stable head is the deployed commit" || bad "stable is not $c3"
@@ -1252,6 +1271,13 @@ stop_app() {
     esac
 }
 
+# stop_wait <app id> <n> [<what>]: Session1.Stop of the running instance, then the n-th AppExited of the app (the
+# instance is gone, so Play1.Remove is not met by the running guard, RUY-1265). Returns expect_exit's status.
+stop_wait() {
+    stop_app
+    expect_exit "$1" "$2" 60 '*quit' "${3:-Stop ends $1}"
+}
+
 # expect_exit <app id> <n> <seconds> <pattern> <what>: the n-th AppExited of the app comes within
 # <seconds> and its "<exit code> <reason>" matches the glob <pattern>.
 expect_exit() {
@@ -1299,15 +1325,13 @@ launch_checks() {
     start_app "$app" 1 || return
     wait_kv "$slot" plays 1 60 && ok "the save exists: $slot (plays=1)" || bad "no save with plays=1 within 60 s"
     [ "$(stat -c %U "$slot" 2>/dev/null)" = "$user" ] && ok "the save belongs to $user" || bad "owner of the save: $(stat -c %U "$slot" 2>&1)"
-    stop_app
-    expect_exit "$app" 1 60 '*quit' "Stop ends the game" || return
+    stop_wait "$app" 1 "Stop ends the game" || return
     got="$(launcher_state "$data/.ruya-play/state.json")"
     case "$got" in *" runner=none") ok "the launcher wrote its status file for a native game ($got)" ;; *) bad "the launcher's status file: $got" ;; esac
     echo "--- second launch: it loads the save"
     start_app "$app" 2 || return
     wait_kv "$slot" plays 2 60 && ok "plays=2: the first save was loaded and counted on" || bad "plays is $(kv "$slot" plays), not 2"
-    stop_app
-    expect_exit "$app" 2 60 '*quit' "the second Stop ends the game" || return
+    stop_wait "$app" 2 "the second Stop ends the game" || return
     avc_checks
     sigsys_checks
 }
@@ -1317,13 +1341,13 @@ launch_checks() {
 # (4) is the first build's (its check.ini, edition=1) on the game tree and the prefix it already had; then
 # build <next> installs again over it and launches (5). Returns 1 when a step the rest needs failed.
 launch_windows_rollback() {
-    local app="$1" report="$2" game="$3" data="$4" next="$5" runner="$6" first out st job want got
+    local app="$1" report="$2" game="$3" data="$4" next="$5" runner="$6" first out st jst job want got
     first=$((next - 1))
     echo "--- a rollback to build $first, then build $next again"
     out="$(call GetPrevious s "$app")"
     [ "$(echo "$out" | parse status) $(echo "$out" | parse nth 2)" = "ok $first" ] && ok "GetPrevious names build $first" || { bad "GetPrevious after the update: $out"; return 1; }
-    read -r st job _ <<< "$(rollback_wait "$app")"
-    [ "$st $job" = "ok ok" ] && ok "Rollback finishes ok" || { bad "Rollback: $st $job"; return 1; }
+    read -r st jst job <<< "$(rollback_wait "$app")"
+    [ "$st $jst" = "ok ok" ] && ok "Rollback finishes ok" || { bad "Rollback: $st $jst"; return 1; }
     [ "$(build_in "/var/lib/flatpak/app/$app/current/active/files/play.json")" = "$first" ] && ok "the deployment is build $first again" || bad "the deployed build after the rollback: $(build_in "/var/lib/flatpak/app/$app/current/active/files/play.json")"
     start_app "$app" 4 || return 1
     expect_exit "$app" 4 300 '0 quit' "check.exe ends by itself after the rollback" || return 1
@@ -1491,12 +1515,35 @@ refused_running() {
     [ "$(deployed_commit "$appid") $(installed_entry "$appid")" = "$4" ] && ok "$1 changed nothing (Flatpak's commit, installed.json)" || bad "$1 of the running game changed the app or its record"
 }
 
+# recommit_while_running (RUY-1286): ruya-play restarts while the game runs and its recorded generation is old,
+# so the start-up reconcile plans a re-commit: it is skipped with the log line that says why, and Flatpak's
+# deployed commit and the installed.json entry stay as they were (generation 0 included, so the next start
+# plans it again). Needs the game running and Session1 up (it runs: the guard asked it).
+recommit_while_running() {
+    local before t
+    systemctl stop ruya-play.service
+    generation "$state/state/installed.json" "$appid" 0 >/dev/null
+    before="$(deployed_commit "$appid") $(installed_entry "$appid")"
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl start ruya-play.service || { bad "ruya-play.service did not start while the game runs"; return; }
+    wait_play_log "$t" "^ruya-play: play.$appid not recommitted: it is running" 120 \
+        && ok "the start-up re-commit of the running play.$appid is skipped, with the reason logged" \
+        || bad "no 'not recommitted: it is running' line for play.$appid: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$appid" | tail -3)"
+    journalctl -u ruya-play.service --since "$t" -o cat | grep -q "^ruya-play: recommitted play.$appid\$" \
+        && bad "play.$appid was committed again while it ran"
+    [ "$(deployed_commit "$appid") $(installed_entry "$appid")" = "$before" ] \
+        && ok "the restart replaced nothing of the running game (Flatpak's commit, installed.json)" \
+        || bad "the restart changed the running game's app or its record"
+}
+
 running_checks() {
-    local app="play.$appid" files="/var/lib/flatpak/app/play.$appid/current/active/files" b1 before got st job
+    local app="play.$appid" files="/var/lib/flatpak/app/play.$appid/current/active/files" b1 before got st job t out
     b1="$(build_in "$files/play.json")"
     got="$(install_build "$work/running.play.zip" $((b1 + 1)))"
     [ "$got" = ok ] && ok "build $((b1 + 1)) installs over it (build $b1 is kept)" || { bad "the update before the launch: $got"; return; }
     launch_profile || return
+    # Freeze answers not-allowed to a caller no profile is signed in for (RUY-1318), as launch-windows signs in.
+    sign_in "$lprof" && ok "$lprof signed in" || { bad "cannot sign in $lprof"; return; }
     flatpak override --system --env=SDL_VIDEODRIVER=dummy --env=SDL_AUDIODRIVER=dummy "$app" && lover="$app"
     start_monitor
     start_app "$app" 1 || return
@@ -1510,15 +1557,22 @@ running_checks() {
     refused_running "Remove" remove "$st $got" "$before"
     read -r st got job <<< "$(rollback_wait "$app")"
     refused_running "Rollback" rollback "$st $got" "$before"
-    case "$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Freeze s "$linst")" in
+    out="$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Freeze s "$linst")"
+    case "$out" in
         's "ok"') ok "Freeze answered ok" ;;
-        *) bad "Freeze of $linst" ;;
+        *) bad "Freeze of $linst: $out" ;;
     esac
     read -r st got job <<< "$(remove_wait "$app")"
     refused_running "Remove of the frozen game" remove "$st $got" "$before"
     as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Thaw s "$linst" >/dev/null
-    stop_app
-    expect_exit "$app" 1 60 '*quit' "Stop ends the game" || return
+    recommit_while_running
+    stop_wait "$app" 1 "Stop ends the game" || return
+    # The next start finds it stopped: the re-commit that was skipped goes through.
+    t="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl restart ruya-play.service
+    wait_play_log "$t" "^ruya-play: recommitted play.$appid\$" 120 \
+        && ok "after the game stopped, the next start commits play.$appid again" \
+        || bad "play.$appid was not committed again after the game stopped: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$appid" | tail -3)"
     read -r st got job <<< "$(remove_wait "$app")"
     [ "$st $got" = "ok ok" ] && ok "Remove after the game stopped finishes ok" || { bad "Remove after the game stopped: $st $got"; return; }
 }
@@ -1650,18 +1704,27 @@ launch_cleanup() {
     fi
 }
 
+# verdict <label>: the run's last line, from $fail as it stands then.
+verdict() { [ "$fail" = 0 ] && echo "$1: PASS" || echo "$1: FAIL"; }
+
+# finish <label>: the end of a mode that has the EXIT trap. The verdict is printed by `cleanup`, after it, and is
+# the exit status: a cleanup that fails (Play1.Remove of a running app) must never come after a PASS line
+# (RUY-1318).
+finish_label=""
+finish() { finish_label="$1"; exit "$fail"; }
+
 cleanup() {
     launch_cleanup
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
-    local removed=0
-    [ -n "${appid:-}" ] && { remove_app "play.$appid" || removed=1; }
+    [ -n "${appid:-}" ] && remove_app "play.$appid"
     [ -n "${before_dev:-}" ] && dev_mode "$before_dev" >/dev/null 2>&1
     umount "$usb" "$loose" 2>/dev/null
     rmdir "$usb" "$loose" 2>/dev/null
     rm -rf "$work" "$state/incoming/vm-play-check.play.zip" "$state/incoming/vm-play-check-next.play.zip"
     # An exit inside the EXIT trap sets the script's status.
-    [ "$removed" = 0 ] || exit 1
+    [ -z "$finish_label" ] || verdict "$finish_label"
+    [ "$fail" = 0 ] || exit 1
 }
 
 if [ "$mode" = removeapp ]; then
@@ -1686,7 +1749,7 @@ if [ "$mode" = helper ]; then
     rm -f "$state/incoming/vm-play-check.play.zip"
     ls /var/lib/private 2>/dev/null | grep -q '^ruya-play-helper-' && bad "a helper state folder was left" || ok "no helper state folder is left"
     avc_checks
-    [ "$fail" = 0 ] && echo "vm-play-check helper: PASS" || echo "vm-play-check helper: FAIL"
+    verdict "vm-play-check helper"
     exit "$fail"
 fi
 
@@ -1706,8 +1769,7 @@ if [ "$mode" = verify ]; then
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "the sample installs (developer mode)" || bad "the sample: $got"
     [ "$got" = ok ] && verify_checks
-    [ "$fail" = 0 ] && echo "vm-play-check verify: PASS" || echo "vm-play-check verify: FAIL"
-    exit "$fail"
+    finish "vm-play-check verify"
 fi
 
 if [ "$mode" = remove ]; then
@@ -1720,8 +1782,7 @@ if [ "$mode" = remove ]; then
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "the sample installs (developer mode)" || bad "the sample: $got"
     [ "$got" = ok ] && remove_checks
-    [ "$fail" = 0 ] && echo "vm-play-check remove: PASS" || echo "vm-play-check remove: FAIL"
-    exit "$fail"
+    finish "vm-play-check remove"
 fi
 
 if [ "$mode" = rollback ]; then
@@ -1736,8 +1797,7 @@ if [ "$mode" = rollback ]; then
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "the sample installs (developer mode)" || bad "the sample: $got"
     [ "$got" = ok ] && rollback_checks
-    [ "$fail" = 0 ] && echo "vm-play-check rollback: PASS" || echo "vm-play-check rollback: FAIL"
-    exit "$fail"
+    finish "vm-play-check rollback"
 fi
 
 if [ "$mode" = running ]; then
@@ -1749,8 +1809,7 @@ if [ "$mode" = running ]; then
     got="$(install_wait "$state/incoming/vm-play-check.play.zip")"
     [ "$got" = ok ] && ok "the sample installs (developer mode)" || bad "the sample: $got"
     [ "$got" = ok ] && running_checks
-    [ "$fail" = 0 ] && echo "vm-play-check running: PASS" || echo "vm-play-check running: FAIL"
-    exit "$fail"
+    finish "vm-play-check running"
 fi
 
 # --- RUY-854: the console's permission list (Store1, RUY-744) for a .play app ----------------------
@@ -1843,26 +1902,22 @@ print(r.get("format"), r.get("tier"), r.get("signer_id"), r.get("signer_name"), 
 ' "$trust" 2>&1)"
     [ "$rec" = "1 unverified None None False" ] && ok "the trust record says format 1, unverified, no signer" || bad "trust.json: $rec"
     [ "$got" = ok ] && permission_list_checks "play.$appid"
-    [ "$fail" = 0 ] && echo "vm-play-check perms: PASS" || echo "vm-play-check perms: FAIL"
-    exit "$fail"
+    finish "vm-play-check perms"
 fi
 
 if [ "$mode" = launch ]; then
     launch_run launch with_id launch_checks
-    [ "$fail" = 0 ] && echo "vm-play-check launch: PASS" || echo "vm-play-check launch: FAIL"
-    exit "$fail"
+    finish "vm-play-check launch"
 fi
 
 if [ "$mode" = launch-windows ]; then
     launch_run launchwindows windows_pkg launch_windows_checks
-    [ "$fail" = 0 ] && echo "vm-play-check launch-windows: PASS" || echo "vm-play-check launch-windows: FAIL"
-    exit "$fail"
+    finish "vm-play-check launch-windows"
 fi
 
 if [ "$mode" = bundled ]; then
     launch_run bundled bundled_newest_pkg bundled_checks
-    [ "$fail" = 0 ] && echo "vm-play-check bundled: PASS" || echo "vm-play-check bundled: FAIL"
-    exit "$fail"
+    finish "vm-play-check bundled"
 fi
 
 # The packages: all made from one copy with this run's id, before anything is signed (RUY-879).
@@ -1972,8 +2027,11 @@ done
 echo "$listed" | grep -qx "flatpak:play.$appid" && ok "Library1 lists flatpak:play.$appid" || bad "Library1 does not list flatpak:play.$appid (RUY-876: its item ids are flatpak:<id>)"
 profile="$(busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles | grep -o '"p[0-9]*"' | head -1 | tr -d '"')"
 if [ -n "$profile" ]; then
-    st="$(as_shell busctl --system --json=short call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 Launch ss "play.$appid" "$profile" | parse status)"
-    [ "$st" = ok ] && ok "Session1.Launch starts play.$appid" || bad "Session1.Launch: $st"
+    # Started, then stopped and waited for (RUY-1318): the cleanup removes the app, and a running one is refused
+    # (app-running, RUY-1265).
+    lprof="$profile"
+    start_monitor
+    start_app "play.$appid" 1 && stop_wait "play.$appid" 1
 else
     echo "SKIP: no profile on this VM: Session1.Launch of play.$appid not run (create one in the shell first; this check creates none)"
 fi
@@ -1998,5 +2056,4 @@ fi
 avc_checks
 webp_checks
 
-[ "$fail" = 0 ] && echo "vm-play-check: PASS" || echo "vm-play-check: FAIL"
-exit "$fail"
+finish "vm-play-check"
