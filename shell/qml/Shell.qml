@@ -2196,8 +2196,10 @@ FocusScope {
         // Uninstall…: an installed Flatpak app the Store knows, that does not run and has no Store job
         // on its card (a row that would start a job is hidden while one runs; one of ours counts from the moment
         // it was asked, the Store lists a job only once it has made progress).
-        // Which service owns the app, and whether it answers now, is the dialog's rule (a .play app is Play's).
-        const uninstall = appId !== "" && item.source === "flatpak" && !running && !closing && uninstallConfirm.canUninstall(appId) && uninstallRuns[appId] === undefined
+        // Which service owns the app, whether it answers now, and whether any profile runs it (the service refuses a
+        // removal then) is the dialog's rule (a .play app is Play's).
+        const uninstall = appId !== "" && item.source === "flatpak" && !running && !closing && uninstallConfirm.canUninstall(appId)
+            && !uninstallConfirm.runs(appId) && uninstallRuns[appId] === undefined
         rows.push(...suggestions.slice(0, Math.max(0, optionsMenu.maxRows - rows.length - (uninstall ? 1 : 0))))
         if (uninstall)
             rows.push({ id: "uninstall", label: qsTr("Uninstall…"), icon: "delete", divider: rows.length > 0 })

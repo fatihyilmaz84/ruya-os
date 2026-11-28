@@ -60,6 +60,7 @@ Item {
             host.finishedJobs = []
             Play.mockReset()
             Store.mockReset()
+            Session.mockReset()
             Profiles.lock()
             Profiles.resetMockForTests("seeded")
             tryVerify(() => Profiles.profiles.length === 3)
@@ -914,6 +915,47 @@ Item {
             tryVerify(() => host.removeAnswers.length === 1, 2000)
             compare(host.removeAnswers[0], { key: "play.com.example.starhopper", status: "ok" })
             tryVerify(() => toastTexts().indexOf("Star Hopper was uninstalled.") >= 0, 15000)
+            Library.resetMockForTests("")
+        }
+
+        // RUY-1279: Play refuses a Remove while any profile's instance of the app runs (`app-running`), so the card's
+        // menu does not offer Uninstall… then: the admin would be asked for a PIN only to be refused. The focus
+        // starts on a row that is still there.
+        function menuRowsOfStarHopper() {
+            const id = "flatpak:play.com.example.starhopper"
+            verify(tc.shell.openOptions("hero", id, find("homePlay"), "pill", null))
+            const menu = find("optionsMenu")
+            tryVerify(() => menu.shown && menu.activeFocus, 2000)
+            verify(menu.current >= 0 && menu.current < menu.rows.length, "the focus is on a row")
+            return menu.rows.map(r => r.id)
+        }
+
+        function test_a_play_card_has_no_uninstall_row_while_the_game_runs() {
+            Library.resetMockForTests("play")
+            start("admin")
+            tryVerify(() => Library.items.some(i => i.id === "flatpak:play.com.example.starhopper"))
+            Play.mockSetInstalled("com.example.starhopper", 142)
+            verify(menuRowsOfStarHopper().indexOf("uninstall") >= 0, "idle: Uninstall… is offered")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("optionsMenu").shown, 2000)
+
+            Session.launch("play.com.example.starhopper", "p1")
+            tryVerify(() => Session.running.some(r => r.appId === "play.com.example.starhopper" && r.profile === "p1"), 2000)
+            const ids = menuRowsOfStarHopper()
+            verify(ids.indexOf("close") >= 0, "it runs: " + ids)
+            compare(ids.indexOf("uninstall"), -1, "no Uninstall… while it runs: " + ids)
+            Library.resetMockForTests("")
+        }
+
+        function test_a_play_card_has_no_uninstall_row_while_another_profile_runs_the_game() {
+            Library.resetMockForTests("play")
+            start("admin")
+            tryVerify(() => Library.items.some(i => i.id === "flatpak:play.com.example.starhopper"))
+            Play.mockSetInstalled("com.example.starhopper", 142)
+            Session.launch("play.com.example.starhopper", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "play.com.example.starhopper" && r.profile === "p2"), 2000)
+            const ids = menuRowsOfStarHopper()
+            compare(ids.indexOf("uninstall"), -1, "no Uninstall… while Ada's instance runs: " + ids)
             Library.resetMockForTests("")
         }
 
