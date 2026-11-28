@@ -2506,7 +2506,15 @@ grep -q 'JobStatus::AppRunning => "app-running"' "$here/../services/ruya-play/sr
     && pass "play: the running mode waits for the service's own status and code" || fail "play: vm-play-check.sh and ruya-play disagree on app-running / app.running"
 # The log lines the recommit check waits for are the service's own.
 main_rs="$here/../services/ruya-play/src/main.rs"
-grep -q 'eprintln!("ruya-play: recommitted play.{id}")' "$main_rs" && grep -q 'grep -qx "ruya-play: recommitted play.$id"' "$here/vm-play-check.sh" && pass "play: the recommit check waits for the service's own log line" || fail "play: vm-play-check.sh and main.rs disagree on the recommit log line"
+grep -q 'eprintln!("ruya-play: recommitted play.{id}")' "$main_rs" && grep -q 'wait_play_log "$t" "^ruya-play: recommitted play.$id\\$" 120' "$here/vm-play-check.sh" && pass "play: the recommit check waits for the service's own log line" || fail "play: vm-play-check.sh and main.rs disagree on the recommit log line"
+# RUY-1286: the line the running mode waits for when the re-commit is skipped is the service's own.
+grep -q '"ruya-play: play.{id} not recommitted: it is running ({instance}); it stays as it is until the next start"' "$main_rs" && grep -q 'wait_play_log "$t" "^ruya-play: play.$appid not recommitted: it is running" 120' "$here/vm-play-check.sh" && pass "play: the running mode waits for the service's own skipped re-commit line" || fail "play: vm-play-check.sh and main.rs disagree on the skipped re-commit log line"
+# wait_play_log polls the journal for a pattern and gives up after the seconds it was given.
+wp="$tmp/wait-play-log"; mkdir -p "$wp"
+printf '#!/bin/sh\nprintf "%%s\\n" "ruya-play: serving org.ruyaos.Play1" "ruya-play: play.com.x not recommitted: it is running (i)"\n' > "$wp/journalctl"; chmod +x "$wp/journalctl"
+wpl() { PATH="$wp:$PATH" bash -c "$(sed -n '/^wait_play_log() {/,/^}/p' "$here/vm-play-check.sh"); wait_play_log \"\$@\"; echo rc=\$?" _ "$@"; }
+[ "$(wpl t '^ruya-play: play.com.x not recommitted: it is running' 3)" = "rc=0" ] && pass "play: wait_play_log finds a line of the journal" || fail "play: wait_play_log did not find the line"
+[ "$(wpl t '^ruya-play: recommitted play.com.x$' 1)" = "rc=1" ] && pass "play: wait_play_log gives up when the line never comes" || fail "play: wait_play_log did not give up"
 grep -q 'eprintln!("ruya-play: serving {BUS_NAME}")' "$main_rs" && grep -q 'eprintln!("ruya-play: reconcile: {a:?}")' "$main_rs" && grep -q 'Recommit { id: \\"$id\\" }' "$here/vm-play-check.sh" && pass "play: the second start's check reads the reconcile's own log lines" || fail "play: vm-play-check.sh and main.rs disagree on the reconcile log lines"
 grep -q 'trap cleanup EXIT' "$here/vm-play-check.sh" && pass "vm-play-check.sh cleans up on exit" || fail "vm-play-check.sh: no EXIT trap"
 grep -q 'mount -o loop,nosuid,nodev,noexec' "$here/vm-play-check.sh" && pass "vm-play-check.sh mounts its drive as ruya-devices does" || fail "vm-play-check.sh: the check drive is not mounted nosuid,nodev,noexec"

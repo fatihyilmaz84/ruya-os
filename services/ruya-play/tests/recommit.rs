@@ -154,6 +154,69 @@ fn a_recommit_asks_for_space_as_an_install_does() {
     assert_eq!(h.importer.recommit(ID), Ok(Recommitted::Done));
 }
 
+/// RUY-1286: the re-commit passes the running-app guard the jobs pass. A running app (any
+/// instance of it, letter case ignored) is left as deployed, its generation stays, nothing is
+/// committed or left in staging, the next start plans it again, and once it ended it is committed.
+#[test]
+fn a_running_app_is_not_committed_again_until_it_ended() {
+    use std::sync::atomic::Ordering;
+    let (h, installed) = deployed(&Fx::minimal(), 0);
+    let before = listing(&h.cfg.flatpak);
+    h.running
+        .start(&format!("play.{}", ID.to_ascii_uppercase()));
+    assert_eq!(
+        h.importer.recommit(ID),
+        Ok(Recommitted::Running(format!(
+            "play.{}-instance",
+            ID.to_ascii_uppercase()
+        )))
+    );
+    assert_eq!(h.running.calls.load(Ordering::SeqCst), 1);
+    assert!(h.commit.recommits().is_empty());
+    assert_eq!(generation(&installed), 0);
+    assert_eq!(listing(&h.cfg.flatpak), before);
+    assert!(h.staging().is_empty(), "{:?}", h.staging());
+    assert_eq!(recommits_planned(&h), vec![ID.to_string()]);
+    h.running.stop_all();
+    assert_eq!(h.importer.recommit(ID), Ok(Recommitted::Done));
+    assert_eq!(h.commit.recommits().len(), 1);
+    assert_eq!(generation(&installed), METADATA_GENERATION);
+}
+
+/// RUY-1286: only the app itself stops its re-commit: another app running (or one whose id merely
+/// starts with this one's) does not, and an app with nothing to commit asks Session1 nothing.
+#[test]
+fn another_running_app_does_not_stop_a_recommit_and_a_current_app_asks_nothing() {
+    use std::sync::atomic::Ordering;
+    let (h, _) = deployed(&Fx::minimal(), 0);
+    h.running.start(&format!("play.{ID}2"));
+    h.running.start("play.other.app");
+    assert_eq!(h.importer.recommit(ID), Ok(Recommitted::Done));
+    assert_eq!(h.running.calls.load(Ordering::SeqCst), 1);
+    // Current now: nothing to do, so nothing is asked.
+    assert_eq!(h.importer.recommit(ID), Ok(Recommitted::NotNeeded));
+    assert_eq!(h.running.calls.load(Ordering::SeqCst), 1);
+}
+
+/// RUY-1286: fail closed. When Session1 cannot answer (not on the bus yet at start, a malformed
+/// answer) the app is skipped as if it ran, never committed on "not running".
+#[test]
+fn a_recommit_fails_closed_when_session1_cannot_be_asked() {
+    let (h, installed) = deployed(&Fx::minimal(), 0);
+    h.running.fail(Some("Session1 is not on the bus"));
+    let Ok(Recommitted::SessionUnavailable(why)) = h.importer.recommit(ID) else {
+        panic!("not skipped");
+    };
+    assert!(why.contains("Session1 is not on the bus"), "{why}");
+    assert!(h.commit.recommits().is_empty());
+    assert_eq!(generation(&installed), 0);
+    assert!(h.staging().is_empty(), "{:?}", h.staging());
+    assert_eq!(recommits_planned(&h), vec![ID.to_string()]);
+    h.running.fail(None);
+    assert_eq!(h.importer.recommit(ID), Ok(Recommitted::Done));
+    assert_eq!(generation(&installed), METADATA_GENERATION);
+}
+
 #[test]
 fn an_app_that_cannot_be_read_back_is_not_committed() {
     let (h, installed) = deployed(&Fx::minimal(), 0);

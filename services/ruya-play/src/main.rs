@@ -303,6 +303,12 @@ fn recommit(importer: Arc<Importer>, ids: Vec<String>) {
                 Ok(Recommitted::MetadataUnreadable) => eprintln!(
                     "ruya-play: play.{id} not recommitted: its deployed metadata cannot be read safely"
                 ),
+                Ok(Recommitted::Running(instance)) => eprintln!(
+                    "ruya-play: play.{id} not recommitted: it is running ({instance}); it stays as it is until the next start"
+                ),
+                Ok(Recommitted::SessionUnavailable(why)) => eprintln!(
+                    "ruya-play: play.{id} not recommitted: whether it runs could not be learnt ({why}); it stays as it is until the next start"
+                ),
                 Err(p) => eprintln!(
                     "ruya-play: play.{id} could not be recommitted ({}: {}); it stays as it was",
                     p.code, p.message
