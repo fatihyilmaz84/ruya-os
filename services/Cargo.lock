@@ -1292,6 +1292,7 @@ dependencies = [
  "rustix",
  "ruya-fs",
  "ruya-keyfile",
+ "ruya-users",
 ]
 
 [[package]]

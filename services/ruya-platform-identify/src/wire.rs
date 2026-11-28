@@ -14,6 +14,8 @@
 
 /// Where the socket unit listens (`ruya-platform-identify.socket`, `ListenSequentialPacket=`).
 pub const SOCKET: &str = "/run/ruya-platform-identify.sock";
+/// The one peer the helper answers: the door's own user (ADR-047), its uid looked up by name.
+pub const DOOR_USER: &str = "ruya-platform";
 pub const VERSION: u8 = 1;
 /// The largest `.flatpak-info` sent: the keyfile reader's own cap, so the door can parse anything
 /// it gets.
@@ -36,8 +38,9 @@ pub struct Request {
 pub enum Refusal {
     /// Not one request of [`REQUEST_LEN`] bytes with exactly one descriptor.
     BadRequest = 1,
-    /// The peer (`SO_PEERCRED`) is not root: nothing was read, not even the request.
-    NotRoot = 2,
+    /// The peer (`SO_PEERCRED`) is not the [`DOOR_USER`] (root is refused too), or that user does
+    /// not exist: nothing was read, not even the request.
+    NotTheDoor = 2,
     /// The descriptor is no pidfd (its fdinfo has no `Pid:`).
     NotAPidfd = 3,
     /// The pidfd's process is gone (`Pid: -1`).
@@ -96,7 +99,7 @@ impl Refusal {
     pub fn from_code(code: u8) -> Option<Refusal> {
         [
             Refusal::BadRequest,
-            Refusal::NotRoot,
+            Refusal::NotTheDoor,
             Refusal::NotAPidfd,
             Refusal::ProcessGone,
         ]
@@ -108,7 +111,7 @@ impl Refusal {
     pub fn as_str(self) -> &'static str {
         match self {
             Refusal::BadRequest => "bad-request",
-            Refusal::NotRoot => "not-root",
+            Refusal::NotTheDoor => "not-the-door",
             Refusal::NotAPidfd => "not-a-pidfd",
             Refusal::ProcessGone => "process-gone",
         }
@@ -296,7 +299,7 @@ mod tests {
     fn every_reply_round_trips() {
         let mut replies: Vec<Reply> = [
             Refusal::BadRequest,
-            Refusal::NotRoot,
+            Refusal::NotTheDoor,
             Refusal::NotAPidfd,
             Refusal::ProcessGone,
         ]

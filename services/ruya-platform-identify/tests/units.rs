@@ -1,11 +1,12 @@
 //! The image's units agree with this crate and with ADR-022 build decision 4 (RUY-1129): the door
-//! connects where the socket listens, the socket is root's only, the helper runs where the image
-//! installs it, with exactly its two capabilities and no bus, and the door holds no capability.
-//! The VM check (`vm-platform-check.sh`) measures the same on a booted image.
+//! connects where the socket listens, the socket is the door user's only (ADR-047), the helper runs
+//! where the image installs it, with exactly its two capabilities and no bus, and the door holds no
+//! capability and runs as its own user. The VM check (`vm-platform-check.sh`) measures the same on
+//! a booted image.
 
 use std::path::PathBuf;
 
-use ruya_platform_identify::wire::SOCKET;
+use ruya_platform_identify::wire::{DOOR_USER, SOCKET};
 
 fn repo_file(rel: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -35,10 +36,12 @@ fn one(text: &str, key: &str) -> String {
 }
 
 #[test]
-fn the_socket_is_roots_only_and_where_the_door_connects() {
+fn the_socket_is_the_doors_only_and_where_the_door_connects() {
     let socket = unit("ruya-platform-identify.socket");
     assert_eq!(one(&socket, "ListenSequentialPacket"), SOCKET);
-    assert_eq!(one(&socket, "SocketUser"), "root");
+    // The door's own user (ADR-047), the one peer the helper answers (serve.rs).
+    assert_eq!(one(&socket, "SocketUser"), DOOR_USER);
+    assert_eq!(one(&socket, "SocketGroup"), DOOR_USER);
     assert_eq!(one(&socket, "SocketMode"), "0600");
     assert_eq!(one(&socket, "Accept"), "yes");
     assert_eq!(one(&socket, "MaxConnections"), "8");
@@ -105,4 +108,23 @@ fn the_door_holds_no_capability() {
     assert_eq!(one(&door, "ProtectProc"), "invisible");
     assert!(values(&door, "AmbientCapabilities").is_empty());
     assert!(values(&door, "Wants").contains(&"ruya-platform-identify.socket".to_owned()));
+}
+
+#[test]
+fn the_door_runs_as_its_own_user() {
+    // ADR-047: not root, the user the helper answers, made by sysusers, with no DynamicUser (its
+    // state needs a stable owner).
+    let door = unit("ruya-platform.service");
+    assert_eq!(one(&door, "User"), DOOR_USER);
+    assert_eq!(one(&door, "Group"), DOOR_USER);
+    assert!(values(&door, "DynamicUser").is_empty());
+    assert_eq!(one(&door, "StateDirectory"), "ruyaos/platform");
+    assert_eq!(one(&door, "StateDirectoryMode"), "0700");
+    let sysusers = repo_file("image/rootfs/usr/lib/sysusers.d/ruyaos.conf");
+    assert!(
+        sysusers
+            .lines()
+            .any(|l| l.split_whitespace().take(2).eq(["u", DOOR_USER])),
+        "sysusers.d/ruyaos.conf makes the user {DOOR_USER}"
+    );
 }

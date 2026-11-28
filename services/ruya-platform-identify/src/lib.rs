@@ -2,7 +2,8 @@
 //! (ADR-022 build decision 4). `ruya-platform`, the door every sandbox talks to, holds no
 //! capability; reading a sandboxed caller's `/proc/<pid>/root/.flatpak-info` (0600, owned by the
 //! profile user) needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`, so this helper does it, without
-//! a bus or network, socket-activated per request (`ruya-platform-identify.socket`, root only).
+//! a bus or network, socket-activated per request (`ruya-platform-identify.socket`, 0600
+//! `ruya-platform`; the helper answers that user's uid only, root included: ADR-047).
 //!
 //! The door sends the caller's pidfd (`SCM_RIGHTS`) and the bus's `UnixUserID`; the helper takes the
 //! pid from its own fdinfo of that pidfd, opens the caller's `.flatpak-info` (never through a link,

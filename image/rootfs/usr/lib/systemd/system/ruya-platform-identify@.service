@@ -1,5 +1,7 @@
 [Unit]
 Description=RuyaOS platform identity helper (one request of ruya-platform)
+# It answers only the ruya-platform user (SO_PEERCRED, ADR-047, RUY-1137), whose uid it looks up
+# by name in /etc/passwd (sysusers.d/ruyaos.conf); root is refused too.
 # ADR-022 build decision 4 (RUY-1129). A sandboxed caller's /.flatpak-info is 0600 and owned by the
 # profile user: reading it through /proc/<pid>/root needs CAP_SYS_PTRACE (another uid's process
 # root) and CAP_DAC_READ_SEARCH (the file's mode), which the door must not hold. This helper does

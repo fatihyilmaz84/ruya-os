@@ -449,7 +449,7 @@ mod tests {
                 Ok(Reply::Refused(self.1))
             }
         }
-        for r in [Refusal::BadRequest, Refusal::NotRoot, Refusal::NotAPidfd] {
+        for r in [Refusal::BadRequest, Refusal::NotTheDoor, Refusal::NotAPidfd] {
             let (procfs, users) = world();
             assert_eq!(
                 identify(&Refusing(procfs, r), &users, &caller(), profiles),

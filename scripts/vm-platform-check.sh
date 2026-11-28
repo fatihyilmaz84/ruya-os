@@ -9,9 +9,14 @@
 # Session1 as ruya-shell, and checks:
 #   - the unit is active and its exposure is printed (vm-security-check.sh holds it to the baseline);
 #   - the identity helper (ADR-022 decision 4, RUY-1129; also mode `identity`): the door's CapBnd, CapEff,
-#     CapPrm and CapAmb are 0; ruya-platform-identify.socket listens, 0600 root; the helper's bounding set
-#     is exactly CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE (configured, and measured on a live helper held by a
-#     root request); a root request is answered, a profile user cannot connect;
+#     CapPrm and CapAmb are 0; ruya-platform-identify.socket listens, 0600 ruya-platform; the helper's
+#     bounding set is exactly CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE (configured, and measured on a live
+#     helper held by a request of the door's user); a request of the door's user is answered, root is
+#     refused (not-the-door), a profile user cannot connect;
+#   - the door's own user (ADR-047, RUY-1137; also mode `identity`): every uid of the running door is
+#     ruya-platform's and its StateDirectory is 0700 ruya-platform; as that user Profiles1's ListProfiles and
+#     ActiveProfile answer (its per-method allow-list), an admin method of Profiles1, Store1 and Update1 is
+#     AccessDenied by the bus policy, and /var/lib/ruyaos/profiles (the PIN store) cannot be read;
 #   - each app's Register through xdg-dbus-proxy answers "ok" (identity from the connection, the recipe of
 #     RUY-157 step 1, the files read by the helper under its two capabilities and SELinux), and the
 #     helper's journal shows the reads;
@@ -47,6 +52,8 @@ ssvc=org.ruyaos.Session1
 spath=/org/ruyaos/Session1
 psvc=org.ruyaos.Profiles1
 ppath=/org/ruyaos/Profiles1
+# The door's own user (ADR-047), the one peer the identity helper answers.
+door_user=ruya-platform
 rt=org.ruyaos.TestPlatformRuntime
 appa=org.ruyaos.TestPlatformA
 appb=org.ruyaos.TestPlatformB
@@ -56,6 +63,8 @@ helpers="$work/helpers"
 # Overridable for the host tests (test-vm-checks.sh).
 proc="${PLAT_PROC:-/proc}"
 sock="${PLAT_SOCK:-/run/ruya-platform-identify.sock}"
+state="${PLAT_STATE:-/var/lib/ruyaos/platform}"
+pstore="${PLAT_PSTORE:-/var/lib/ruyaos/profiles}"
 # CAP_DAC_READ_SEARCH (bit 2) and CAP_SYS_PTRACE (bit 19), as /proc/<pid>/status shows a set.
 helper_caps=0000000000080004
 helper_exe=/usr/libexec/ruya-platform-identify
@@ -63,6 +72,10 @@ fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 as_shell() { runuser -u ruya-shell -- "$@"; }
+# As the door's user, without root's groups or capabilities; setpriv execs, so the pid stays the command's.
+door_priv="--reuid=$door_user --regid=$door_user --clear-groups"
+# shellcheck disable=SC2086 # door_priv is three options
+as_door() { setpriv $door_priv -- "$@"; }
 
 drop_apps() {
     for id in "$appa" "$appb" "$rt"; do
@@ -128,13 +141,16 @@ check_identity() {
     [ "$(systemctl is-active ruya-platform-identify.socket 2>/dev/null)" = active ] && ok "ruya-platform-identify.socket is active" \
         || bad "ruya-platform-identify.socket is not active"
     v="$(stat -c '%a %U %F' "$sock" 2>&1)"
-    [ "$v" = "600 root socket" ] && ok "$sock is 0600 root" || bad "$sock: '$v', want '600 root socket'"
+    [ "$v" = "600 $door_user socket" ] && ok "$sock is 0600 $door_user" || bad "$sock: '$v', want '600 $door_user socket'"
     v="$(systemctl show -p CapabilityBoundingSet --value ruya-platform-identify@check.service 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ')"
     [ "$v" = "cap_dac_read_search cap_sys_ptrace " ] && ok "the helper's unit bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" \
         || bad "the helper's configured bounding set is '$v'"
-    # A live helper: the probe connects as root and waits 2 s before it sends, so the helper waits too.
-    # It asks for nobody's uid (65534): no app is root, and a request for uid 0 is refused (below).
-    python3 -I "$here/vm-platform-probe.py" helper "$sock" 65534 > "$work/helper.out" 2>&1 &
+    # A live helper: the probe connects as the door's user and waits 2 s before it sends, so the helper
+    # waits too. It asks for nobody's uid (65534): no app is root, and a request for uid 0 is refused (below).
+    # setpriv itself goes to the background (not the as_door function, whose subshell would be $!), and it
+    # execs python, so $! is the probe's pid, the one the helper answers with.
+    # shellcheck disable=SC2086 # door_priv is three options
+    setpriv $door_priv -- python3 -I "$helpers/vm-platform-probe.py" helper "$sock" 65534 > "$work/helper.out" 2>&1 &
     holder=$!
     inst=""; n=0
     while [ -z "$inst" ] && [ "$n" -lt 15 ]; do
@@ -166,14 +182,54 @@ check_identity() {
     fi
     wait "$holder"
     out="$(cat "$work/helper.out")"
-    [ "$out" = "helper files pid $holder info missing" ] && ok "a root request is answered (root's own / has no .flatpak-info)" \
-        || bad "the helper's answer to root: '$out', want 'helper files pid $holder info missing'"
-    out="$(python3 -I "$here/vm-platform-probe.py" helper "$sock" 0 2>&1)"
+    [ "$out" = "helper files pid $holder info missing" ] && ok "a request of $door_user is answered (the probe's / has no .flatpak-info)" \
+        || bad "the helper's answer to $door_user: '$out', want 'helper files pid $holder info missing'"
+    out="$(as_door python3 -I "$helpers/vm-platform-probe.py" helper "$sock" 0 2>&1)"
     [ "$out" = "helper refused bad-request" ] && ok "a request for uid 0 is refused" || bad "a request for uid 0: '$out', want 'helper refused bad-request'"
+    # Root reaches the socket (it bypasses the file mode) and is refused by the helper itself (ADR-047).
+    out="$(python3 -I "$here/vm-platform-probe.py" helper "$sock" 65534 2>&1)"
+    [ "$out" = "helper refused not-the-door" ] && ok "root is refused by the helper (not-the-door)" \
+        || bad "the helper's answer to root: '$out', want 'helper refused not-the-door'"
     if [ -n "${user:-}" ]; then
         out="$(runuser -u "$user" -- python3 -I "$helpers/vm-platform-probe.py" helper "$sock" 65534 2>&1)"
         [ "$out" = "helper error PermissionError" ] && ok "$user cannot connect to the helper" || bad "$user and the helper's socket: '$out'"
     fi
+}
+
+# RUY-1137 (ADR-047): the door runs as its own user, which reaches Profiles1 only for its reads and no
+# admin method anywhere, and cannot read the PIN store.
+check_door_user() {
+    local dpid want v out m
+    echo "--- the door's own user (ADR-047)"
+    want="$(getent passwd "$door_user" | cut -d: -f3)"
+    [ -n "$want" ] && ok "the user $door_user exists (uid $want)" || { bad "there is no user $door_user (sysusers.d/ruyaos.conf)"; return; }
+    dpid="$(systemctl show -p MainPID --value ruya-platform.service 2>/dev/null)"
+    if [ -n "$dpid" ] && [ "$dpid" != 0 ]; then
+        # Real, effective, saved and filesystem uid, as /proc/<pid>/status shows them.
+        v="$(awk '$1 == "Uid:" {print $2, $3, $4, $5}' "$proc/$dpid/status" 2>/dev/null)"
+        [ "$v" = "$want $want $want $want" ] && ok "the door runs as $door_user (every uid $want)" || bad "the door's uids are '$v', want $door_user's $want"
+    else
+        bad "ruya-platform.service has no main process"
+    fi
+    v="$(stat -c '%a %U %F' "$state" 2>&1)"
+    [ "$v" = "700 $door_user directory" ] && ok "$state is 0700 $door_user" || bad "$state: '$v', want '700 $door_user directory'"
+    # Its allow-list (image/security-baseline.json method_callers): the reads of ruya_profiles_client.
+    out="$(as_door busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>&1)"
+    case "$out" in "a(ssssb) "*) ok "as $door_user, Profiles1.ListProfiles answers (its allow-list)" ;; *) bad "as $door_user, ListProfiles: '$out'" ;; esac
+    out="$(as_door busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>&1)"
+    case "$out" in "s "*) ok "as $door_user, Profiles1.ActiveProfile answers (Properties.Get)" ;; *) bad "as $door_user, ActiveProfile: '$out'" ;; esac
+    # Admin methods, called without their arguments: if the policy let one through, the service would
+    # answer InvalidArgs and do nothing; the bus must refuse it first.
+    for m in "$psvc $ppath $psvc DeleteProfile" "$psvc $ppath $psvc SwitchTo" "org.ruyaos.Store1 /org/ruyaos/Store1 org.ruyaos.Store1 Uninstall" \
+        "org.ruyaos.Update1 /org/ruyaos/Update1 org.ruyaos.Update1 SetChannel"; do
+        # shellcheck disable=SC2086 # the four words are the call's destination, path, interface and member
+        out="$(as_door busctl --system call $m 2>&1)"
+        echo "$out" | grep -qi "access denied\|AccessDenied" && ok "as $door_user, ${m##* } of ${m%% *} is AccessDenied" \
+            || bad "as $door_user, ${m%% *} ${m##* }: '$out', want AccessDenied"
+    done
+    out="$(as_door ls "$pstore" 2>&1)"; v=$?
+    [ "$v" != 0 ] && echo "$out" | grep -q "Permission denied" && ok "as $door_user, $pstore cannot be read" \
+        || bad "as $door_user, ls $pstore: exit $v, '$out'"
 }
 
 # Item 4 of RUY-1129: code running unsandboxed as the profile binds a file it cannot read onto
@@ -323,7 +379,7 @@ case "$mode" in
 clean)
     drop_apps; echo "removed the Platform1 test apps"; exit 0 ;;
 identity)
-    put_helpers; signed_in; check_identity
+    put_helpers; signed_in; check_identity; check_door_user
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 deputy)
     put_helpers; signed_in || exit 1; check_deputy
@@ -348,6 +404,7 @@ signed_in || exit 1
 echo "--- the test apps"
 setup_apps || exit 1
 check_identity
+check_door_user
 permit "$appa" true >/dev/null; permit "$appb" true >/dev/null
 
 echo "--- Register through xdg-dbus-proxy"

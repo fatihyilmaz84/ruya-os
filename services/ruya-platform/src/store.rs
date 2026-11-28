@@ -1,7 +1,8 @@
-//! The player's Platform permissions, one root-only file per profile (lead decision, ADR-046
-//! point 4 amended by lead-44): `<root>/profiles/<profile-id>.json`, `<root>` being
-//! `/var/lib/ruyaos/platform`. Not in the profile's home, so an app with home access cannot grant
-//! itself anything. The folders are 0700 and the files 0600 (root's), written atomically
+//! The player's Platform permissions, one file per profile that only the service's user
+//! `ruya-platform` reads (ADR-047; lead decision, ADR-046 point 4 amended by lead-44):
+//! `<root>/profiles/<profile-id>.json`, `<root>` being `/var/lib/ruyaos/platform`. Not in the
+//! profile's home, so an app with home access cannot grant itself anything. The folders are 0700
+//! and the files 0600 (owned by `ruya-platform`), written atomically
 //! (`ruya-fs`: a temporary file, flushed and renamed). A file is removed when its profile leaves
 //! Profiles1.
 //!

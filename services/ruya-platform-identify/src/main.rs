@@ -31,7 +31,7 @@ mod linux {
     use ruya_platform_identify::serve::{
         describe, file_error, serve, Connection, Kernel, Opened, Received,
     };
-    use ruya_platform_identify::wire::{FileError, REQUEST_LEN};
+    use ruya_platform_identify::wire::{FileError, DOOR_USER, REQUEST_LEN};
 
     /// More descriptors than a request has, so a request with two is seen (and refused).
     const MAX_FDS: usize = 4;
@@ -42,7 +42,8 @@ mod linux {
             fd: stdin.as_fd(),
             fds: Vec::new(),
         };
-        match serve(&mut conn, &Proc) {
+        // The one peer answered is the door's own user (ADR-047), looked up by name, never assumed.
+        match serve(&mut conn, &Proc, ruya_users::uid_of(DOOR_USER)) {
             Ok(reply) => {
                 eprintln!("ruya-platform-identify: {}", describe(&reply));
                 0
