@@ -6,7 +6,11 @@
 //!     `Subscribe` one listing over the bus (`listing`, `on_listing`) is the picture of the runs'
 //!     units and scopes, then the manager's `UnitNew` (the new unit read over the bus, `on_read`),
 //!     `PropertiesChanged` and `UnitRemoved` keep it (`on_manager_event`), and every change is
-//!     judged at once. What has no signal is timed (`next_deadline`, `tick`): the attach window,
+//!     judged at once. A read supersedes the signals of the units it covered that were sent
+//!     before its reply (`follow::Serial`, `Picture::superseded`, RUY-1317): the picture never
+//!     goes back to an older state, so a scope is gone only at its `UnitRemoved` or at an
+//!     `inactive`/`failed` sent after it was seen alive. What has no signal is timed
+//!     (`next_deadline`, `tick`): the attach window,
 //!     a child's grace, the next probe of an undecided scope, and the CPU (`CPUUsageNSec` sends no
 //!     change), read over the bus every `CPU_EVERY` and at once when an end is held (`cpu_due`,
 //!     `on_cpu`). No process is started for it;
@@ -69,7 +73,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-use crate::follow::ManagerEvent;
+use crate::follow::{ManagerEvent, Read, Serial, Signal};
 use crate::spawner::{child_name, scope_pattern, ShowUnit, UnitEvent};
 use crate::steam_probe::Verdict;
 use ruya_flatpak::scope::is_app_scope;
@@ -121,11 +125,15 @@ struct Kid {
     gone_since: Option<Instant>,
 }
 
-/// One `systemctl show` to make: these units (names and patterns) in `user`'s manager.
+/// One `systemctl show` or bus listing to make: these units (names and patterns) in `user`'s
+/// manager.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     pub user: String,
     pub names: Vec<String>,
+    /// The apps every scope of which `names` asks for (by its pattern, `scope_pattern`): a
+    /// listing covers those scopes too, the ones it did not find among them (`on_read`).
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -227,8 +235,43 @@ fn child_end(name: &str) -> UnitEvent {
 #[derive(Debug)]
 struct Picture {
     units: BTreeMap<String, ShowUnit>,
+    /// The serial of the last read that covered each unit by its name (`on_read`).
+    read: BTreeMap<String, Serial>,
+    /// The serial of the last read that covered every scope of each app (by its pattern).
+    listed: BTreeMap<String, Serial>,
+    /// The manager's connection (unique bus name) those serials are of; empty before the first.
+    sender: String,
     /// When the CPU is read next (`cpu_due`).
     cpu_at: Instant,
+}
+
+impl Picture {
+    /// Was this signal of `unit` sent before the reply of a read that covered the unit? Then the
+    /// read said all of it already, and later (RUY-1317): a `PropertiesChanged` `inactive` queued
+    /// while the read of a new scope found it active is not its end. `read` and `listed` hold
+    /// serials of `sender` only, and every signal's sender is followed first (`on_sender`), so
+    /// serials of two manager connections are never compared (`follow::Serial`).
+    fn superseded(&self, unit: &str, signal: &Signal) -> bool {
+        let serial = signal.serial;
+        self.read.get(unit).is_some_and(|at| serial < *at)
+            || self
+                .listed
+                .iter()
+                .any(|(app, at)| serial < *at && is_app_scope(app, unit))
+    }
+
+    /// Messages of `sender` follow: when it is not the sender so far, what that one's reads
+    /// covered is dropped. True when there was such a sender (the manager's connection changed).
+    fn follow_sender(&mut self, sender: &str) -> bool {
+        if self.sender == sender {
+            return false;
+        }
+        let changed = !self.sender.is_empty();
+        self.read.clear();
+        self.listed.clear();
+        sender.clone_into(&mut self.sender);
+        changed
+    }
 }
 
 #[derive(Debug, Default)]
@@ -423,6 +466,14 @@ impl RunScopes {
         picture
             .units
             .retain(|unit, _| concerns(&self.runs, user, unit));
+        picture
+            .read
+            .retain(|unit, _| concerns(&self.runs, user, unit));
+        picture.listed.retain(|app, _| {
+            self.runs
+                .values()
+                .any(|r| r.user == user && !r.done && r.app_id == *app)
+        });
     }
 
     /// The scope the run follows: `None` before one is attached and after it has gone. `Stop`
@@ -497,6 +548,7 @@ impl RunScopes {
     /// pattern is given up.
     fn query(&mut self, user: &str, units: &[String], mark: bool) -> Option<Query> {
         let mut names: Vec<String> = Vec::new();
+        let mut apps: Vec<String> = Vec::new();
         for unit in units {
             let Some(run) = self.runs.get_mut(unit) else {
                 continue;
@@ -514,10 +566,14 @@ impl RunScopes {
                     names.push(name);
                 }
             }
+            if !apps.contains(&run.app_id) {
+                apps.push(run.app_id.clone());
+            }
         }
         (!names.is_empty()).then(|| Query {
             user: user.to_owned(),
             names,
+            apps,
         })
     }
 
@@ -592,60 +648,128 @@ impl RunScopes {
         self.query(user, &units, false)
     }
 
-    /// The listing after a `Subscribe` of `user`'s connection: from now on its signals follow the
-    /// manager (`on_manager_event`), and every run is judged on it at once.
-    pub fn on_listing(&mut self, user: &str, shows: &[ShowUnit], now: Instant) -> Vec<UnitEvent> {
+    /// The listing after a `Subscribe` of `user`'s connection (`listing`, and its answer; `None`
+    /// when no run was to be listed): from now on its signals follow the manager
+    /// (`on_manager_event`), and every run is judged on it at once.
+    pub fn on_listing(
+        &mut self,
+        user: &str,
+        listed: Option<(&Query, &Read)>,
+        now: Instant,
+    ) -> Vec<UnitEvent> {
         self.pictures.insert(
             user.to_owned(),
             Picture {
                 units: BTreeMap::new(),
+                read: BTreeMap::new(),
+                listed: BTreeMap::new(),
+                sender: String::new(),
                 cpu_at: now + CPU_EVERY,
             },
         );
-        self.on_read(user, shows, now)
+        match listed {
+            Some((query, read)) => self.on_read(user, query, read, now),
+            None => self.judge(user, now),
+        }
     }
 
-    /// Units of `user` read over the connection (the unit of a `UnitNew`, `concerns`): they
-    /// replace what the picture had of them, and every run is judged again.
-    pub fn on_read(&mut self, user: &str, shows: &[ShowUnit], now: Instant) -> Vec<UnitEvent> {
+    /// Units of `user` read over the connection for `query` (the listing, or the unit of a
+    /// `UnitNew`, `read_for`): they replace what the picture had of them, and every run is judged
+    /// again. The read covers every unit it named and every scope of the apps whose pattern it
+    /// asked for, found or not: a signal of those sent before its reply is superseded
+    /// (`Picture::superseded`), so the picture never goes back to an older state.
+    pub fn on_read(
+        &mut self,
+        user: &str,
+        query: &Query,
+        read: &Read,
+        now: Instant,
+    ) -> Vec<UnitEvent> {
         let Some(picture) = self.pictures.get_mut(user) else {
             return Vec::new();
         };
-        for show in shows {
+        picture.follow_sender(&read.sender);
+        let patterns: Vec<String> = query
+            .apps
+            .iter()
+            .filter_map(|app| scope_pattern(app).ok())
+            .collect();
+        for name in query.names.iter().filter(|n| !patterns.contains(n)) {
+            picture.units.remove(name);
+            picture.read.insert(name.clone(), read.serial);
+        }
+        for app in &query.apps {
+            picture.units.retain(|unit, _| !is_app_scope(app, unit));
+            picture.listed.insert(app.clone(), read.serial);
+        }
+        for show in &read.shows {
             picture.units.insert(show.id.clone(), show.clone());
+            picture.read.insert(show.id.clone(), read.serial);
         }
         self.judge(user, now)
     }
 
-    /// Is `unit` one `user`'s runs care about: a run's own unit or a scope of its app?
-    pub fn concerns(&self, user: &str, unit: &str) -> bool {
-        concerns(&self.runs, user, unit)
+    /// A message of `user`'s manager came from `sender` (its unique bus name). True when that is
+    /// a new connection of the manager (a `daemon-reexec`; the bridge and the subscription stay):
+    /// what the reads over the old one covered is dropped, and the caller lists the runs again.
+    pub fn on_sender(&mut self, user: &str, sender: &str) -> bool {
+        self.pictures
+            .get_mut(user)
+            .is_some_and(|p| p.follow_sender(sender))
+    }
+
+    /// The read a `UnitNew` of `user`'s manager asks for (`on_read`): its unit by name, when it
+    /// is one the runs care about (a run's own unit or a scope of its app) and no read since the
+    /// signal was sent has covered it. The caller has followed its sender (`on_sender`) first.
+    pub fn read_for(&self, user: &str, signal: &Signal) -> Option<Query> {
+        let ManagerEvent::New { unit } = &signal.event else {
+            return None;
+        };
+        if !concerns(&self.runs, user, unit)
+            || self
+                .pictures
+                .get(user)
+                .is_some_and(|p| p.superseded(unit, signal))
+        {
+            return None;
+        }
+        Some(Query {
+            user: user.to_owned(),
+            names: vec![unit.clone()],
+            apps: Vec::new(),
+        })
     }
 
     /// A signal of `user`'s manager: what it says of a unit the runs care about goes into the
-    /// picture, and every run is judged again. Returns the ends that were handed on. A `UnitNew`
-    /// only names the unit: the caller reads it (`on_read`).
+    /// picture, unless a read since covered the unit, and every run is judged again. Returns the
+    /// ends that were handed on. A `UnitNew` only names the unit: the caller reads it
+    /// (`read_for`, `on_read`). The caller has followed the signal's sender (`on_sender`) first.
     pub fn on_manager_event(
         &mut self,
         user: &str,
-        event: &ManagerEvent,
+        signal: &Signal,
         now: Instant,
     ) -> Vec<UnitEvent> {
+        let event = &signal.event;
         let unit = match event {
             ManagerEvent::New { unit }
             | ManagerEvent::Removed { unit }
             | ManagerEvent::Changed { unit, .. } => unit,
         };
-        if !self.concerns(user, unit) {
+        if !concerns(&self.runs, user, unit) {
             return Vec::new();
         }
         let Some(picture) = self.pictures.get_mut(user) else {
             return Vec::new();
         };
+        if picture.superseded(unit, signal) {
+            return Vec::new();
+        }
         match event {
             ManagerEvent::New { .. } => return Vec::new(),
             ManagerEvent::Removed { unit } => {
                 picture.units.remove(unit);
+                picture.read.remove(unit);
             }
             ManagerEvent::Changed { unit, change } => {
                 let show = picture
@@ -1091,7 +1215,8 @@ pub(crate) mod tests {
                 names: vec![
                     UNIT.to_owned(),
                     "app-flatpak-net.supertuxkart.SuperTuxKart-*.scope".to_owned()
-                ]
+                ],
+                apps: vec![APP.to_owned()],
             }
         );
         // `flatpak run` makes the scope a second after the unit started.
