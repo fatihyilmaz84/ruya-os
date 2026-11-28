@@ -1130,6 +1130,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-bus"
+version = "0.1.0"
+dependencies = [
+ "futures-lite",
+ "zbus",
+]
+
+[[package]]
 name = "ruya-calendar"
 version = "0.1.0"
 dependencies = [
@@ -1181,9 +1189,9 @@ dependencies = [
 name = "ruya-gamedata"
 version = "0.1.0"
 dependencies = [
- "futures-lite",
  "rustix",
  "ruya-accounts",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-fs",
  "ruya-ids",
@@ -1389,10 +1397,10 @@ name = "ruya-profiles"
 version = "0.1.0"
 dependencies = [
  "argon2",
- "futures-lite",
  "password-hash",
  "rustix",
  "ruya-accounts",
+ "ruya-bus",
  "ruya-contract-test",
  "ruya-ids",
  "ruya-users",

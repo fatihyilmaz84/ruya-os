@@ -108,24 +108,34 @@ fn strings(value: &Value) -> Result<Vec<String>, Status> {
     Vec::<String>::try_from(owned).map_err(|_| Status::InvalidArgument)
 }
 
-/// The interface on Linux: all three methods. zvariant has no fd type off Unix, so the host build
-/// serves the other two only (below); the contract test lists OpenEntry as not built there.
+/// The interface. zvariant has no fd type off Unix, so the host build (development on the session
+/// bus, the Windows tests) serves ListSystems and ListEntries only; the contract test lists
+/// OpenEntry as not built there. One macro holds the shared methods, so both builds serve the same
+/// code (a `#[cfg]` on one method of an `#[interface]` would still introspect it, as `()`).
+macro_rules! gamedata_interface {
+    ($($linux_only:tt)*) => {
+        #[interface(name = "org.ruyaos.GameData1")]
+        impl GameDataIface {
+            fn list_systems(&self) -> (String, Vec<(String, String, String)>) {
+                self.systems_reply()
+            }
+
+            fn list_entries(
+                &self,
+                filter: HashMap<String, OwnedValue>,
+                offset: u32,
+                limit: u32,
+            ) -> (String, Vec<Dict>) {
+                self.entries_reply(&filter, offset, limit)
+            }
+
+            $($linux_only)*
+        }
+    };
+}
+
 #[cfg(target_os = "linux")]
-#[interface(name = "org.ruyaos.GameData1")]
-impl GameDataIface {
-    fn list_systems(&self) -> (String, Vec<(String, String, String)>) {
-        self.systems_reply()
-    }
-
-    fn list_entries(
-        &self,
-        filter: HashMap<String, OwnedValue>,
-        offset: u32,
-        limit: u32,
-    ) -> (String, Vec<Dict>) {
-        self.entries_reply(&filter, offset, limit)
-    }
-
+gamedata_interface! {
     /// The fds are dropped (closed) once the reply is sent: the service keeps none.
     fn open_entry(&self, id: String) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
         match self.collection.open(&self.opener, &id) {
@@ -141,20 +151,5 @@ impl GameDataIface {
     }
 }
 
-/// The interface off Linux (development on the session bus): no OpenEntry, no fds.
 #[cfg(not(target_os = "linux"))]
-#[interface(name = "org.ruyaos.GameData1")]
-impl GameDataIface {
-    fn list_systems(&self) -> (String, Vec<(String, String, String)>) {
-        self.systems_reply()
-    }
-
-    fn list_entries(
-        &self,
-        filter: HashMap<String, OwnedValue>,
-        offset: u32,
-        limit: u32,
-    ) -> (String, Vec<Dict>) {
-        self.entries_reply(&filter, offset, limit)
-    }
-}
+gamedata_interface! {}
