@@ -1,6 +1,7 @@
 //! ruya-platform: the one door for sandboxed apps (`org.ruyaos.Platform1`, ADR-022 tier B).
 //! Everything here but `dbus.rs` and the Linux readers in `procfs.rs` is pure and tested on any
-//! host: who the caller is (`identity`), what the player allowed (`store`, `capabilities`), the
+//! host: who the caller is (`identity`), what the player allowed or denied (`store`, and the key
+//! families in `capabilities`), what an instance holds only this time (`grants`), the
 //! rate and size limits (`limits`), the gate every call passes (`door`), where capabilities plug
 //! in (`registry`) and the first capability (`lifecycle`). `mock` is the developer mock's scenario
 //! world and control interface (RUY-158: the `ruya-platform-mock` binary; only with the `dev-mock` feature, never in the image).
@@ -8,6 +9,7 @@
 pub mod capabilities;
 pub mod dbus;
 pub mod door;
+pub mod grants;
 pub mod identity;
 pub mod lifecycle;
 pub mod limits;

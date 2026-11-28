@@ -7,10 +7,13 @@
   (services/ruya-platform/src/bin/ruya-platform-mock.rs) serves it on the SESSION bus at
   /org/ruyaos/Platform1Mock under its own bus name org.ruyaos.Platform1Mock, next to the real
   org.ruyaos.Platform1 objects (Lifecycle and Manage, the same code as the service). Manage is not
-  checked there (the session-bus dev mode), so a permission is turned off with
-  Manage.SetPermission and a lifecycle event can also be sent with Manage.NotifyLifecycle; this
-  interface adds only what a console has and the session bus does not: which app, profile and
-  instance a caller is (the scenario file), which profile is active, and a wrong answer on demand.
+  checked there (the session-bus dev mode; every Manage caller counts as the shell), so a
+  permission is set, denied or cleared with Manage.SetPermission and Manage.ClearPermission, the
+  families and their defaults are Manage.ListCapabilities (a(ssb)), and a lifecycle event can also
+  be sent with Manage.NotifyLifecycle; this interface adds only what a console has and the session
+  bus does not: which app, profile and instance a caller is (the scenario file, whose optional
+  "admins" names the profiles that are admins: "roms.manage" needs one signed in), which profile
+  is active, and a wrong answer on demand.
   Untagged: no element here is public API (docs/developers/api-surface.md).
 
   Statuses: "ok"; "invalid-argument" (an app the scenario does not have, a profile it does not
@@ -22,7 +25,8 @@
     <!-- A lifecycle event for the scenario app `app` (its name in the scenario file; "" is the
          scenario's default app), in the scenario's profile: exactly Manage.NotifyLifecycle with
          that app's scope ("background" with `value_ms` 0, "resume" with the frozen time,
-         "stopping" with the deadline), through the same code, with the same answer. -->
+         "stopping" with the deadline, "ended" with 0), through the same code, with the same
+         answer. -->
     <method name="Fire">
       <arg name="app" type="s" direction="in"/>
       <arg name="event" type="s" direction="in"/>

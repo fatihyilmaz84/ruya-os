@@ -199,6 +199,10 @@ pub enum LifecycleEvent {
     /// A `Stop`'s save wait: its deadline, counted from the notice's `at`, which bounds the whole
     /// wait (the scope listing included). The SIGTERM waits for `Session::saved`.
     Stopping { deadline_ms: u64 },
+    /// The run has ended and its scopes are gone (RUY-1154, ADR-048 A10 point 8): Platform1
+    /// forgets what each of them held (a registration, "only this time" grants). Sent to the
+    /// notice's `scopes`, the ones the run had, since a scope that has gone cannot be listed.
+    Ended,
 }
 
 impl LifecycleEvent {
@@ -208,6 +212,7 @@ impl LifecycleEvent {
             LifecycleEvent::Background => ("background", 0),
             LifecycleEvent::Resume { frozen_ms } => ("resume", frozen_ms),
             LifecycleEvent::Stopping { deadline_ms } => ("stopping", deadline_ms),
+            LifecycleEvent::Ended => ("ended", 0),
         }
     }
 }
@@ -221,6 +226,9 @@ pub struct LifecycleNotice {
     pub event: LifecycleEvent,
     /// When the core decided it.
     pub at: Instant,
+    /// An `Ended`'s scopes (`Spawner::ended_scopes`); empty for the other events, whose scopes
+    /// the sender lists when it sends them (`Session::scope_lister`).
+    pub scopes: Vec<String>,
 }
 
 /// Where a `Stop`'s save wait is (RUY-1099). `since` is when its `Stopping` was told; `in_grace`
@@ -400,8 +408,30 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 profile: inst.profile.clone(),
                 event,
                 at: now,
+                scopes: Vec::new(),
             })
             .is_ok()
+    }
+
+    /// Tells Platform1 that the run of `inst`, removed just now, has ended: an `Ended` for every
+    /// scope it had (`Spawner::ended_scopes`), none when it had none. A child instance's scopes
+    /// are among its parent's and end with the parent's run.
+    fn tell_ended(&self, inst: &Instance) {
+        let Some((outbox, _)) = &self.lifecycle else {
+            return;
+        };
+        let scopes = self.spawner.ended_scopes(&inst.unit);
+        if scopes.is_empty() {
+            return;
+        }
+        let _ = outbox.try_send(LifecycleNotice {
+            instance: inst.unit.clone(),
+            profile: inst.profile.clone(),
+            event: LifecycleEvent::Ended,
+            // No rule reads the time of an `Ended`: it has no deadline.
+            at: Instant::now(),
+            scopes,
+        });
     }
 
     /// Tells the instance at `at` that its hold or freeze, begun at `since`, ended at `now`.
@@ -1461,6 +1491,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     ) -> Option<Notice> {
         let inst = self.instances.remove(at);
         self.sync_audio(&inst.user, false);
+        self.tell_ended(&inst);
         if inst.hidden {
             return None;
         }

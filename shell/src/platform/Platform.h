@@ -9,20 +9,23 @@
 
 #include <memory>
 
-// QML face of org.ruyaos.Platform1.Manage (ADR-022): which capabilities exist, and what each
-// profile allowed each app. Backend: RUYA_SERVICES picks it (ServicesChoice.h).
-// The service cannot tell people apart (its Manage callers are root and this shell), so who may
-// change whose permissions is decided here, in mayChange() (03 §4.4).
+// QML face of org.ruyaos.Platform1.Manage (ADR-022, ADR-048 A3): which capability families exist,
+// and what each profile allowed or denied each app (a key not listed is unset: its family's
+// default). Backend: RUYA_SERVICES picks it (ServicesChoice.h).
+// Who may change whose permissions is decided here, in mayChange() (03 §4.4); the service checks
+// the two rules it can tell itself as well (an admin-only key needs an admin signed in, a
+// temporary guest keeps nothing).
 class Platform : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
 
-    // Every capability and its default, as the last ListCapabilities said: {key, defaultAllowed}.
+    // Every capability family, as the last ListCapabilities said: {key, defaultState ("allow" or
+    // "ask"), adminOnly}.
     Q_PROPERTY(QVariantList capabilities READ capabilities NOTIFY capabilitiesChanged)
     // The choices of `permissionsProfile`, as the last ListPermissions said: {appId, capability,
-    // allowed}. A pair that is not listed has its capability's default.
+    // allowed}. A pair that is not listed is unset: its family's defaultState.
     Q_PROPERTY(QVariantList permissions READ permissions NOTIFY permissionsChanged)
     Q_PROPERTY(QString permissionsProfile READ permissionsProfile NOTIFY permissionsChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
@@ -40,16 +43,23 @@ public:
 
     // The one rule of who changes what (lead-45, ADR-022): a profile changes its own permissions,
     // an admin any profile's, a guest nobody's and nobody changes a guest's (its choices would die
-    // with it: it has the defaults only).
-    Q_INVOKABLE bool mayChange(const QString &profileId) const;
+    // with it: it has the defaults only). With `key`, an admin-only family (ADR-048 A3: the
+    // `adminOnly` of `capabilities`, matched by equality) needs an admin signed in as well. A key
+    // the last ListCapabilities did not list as admin only follows the rule without it (a pane
+    // lists the families first; the service refuses an admin-only key from a non-admin itself).
+    Q_INVOKABLE bool mayChange(const QString &profileId, const QString &key = QString()) const;
 
     Q_INVOKABLE void refreshCapabilities();
     // The result arrives as `permissions` / `permissionsProfile`, or as permissionsFailed.
     Q_INVOKABLE void refreshPermissions(const QString &profileId);
-    // Refused at once with "not-allowed" when the active profile may not change `profileId`'s
-    // (mayChange); the result arrives as setPermissionFinished.
+    // Allows (true) or denies (false). Refused at once with "not-allowed" when the active profile
+    // may not change that key of `profileId` (mayChange); the result arrives as
+    // setPermissionFinished.
     Q_INVOKABLE void setPermission(const QString &profileId, const QString &appId, const QString &capability,
                                    bool allowed);
+    // Makes the choice unset again (its family's default); refused as setPermission is. The result
+    // arrives as clearPermissionFinished.
+    Q_INVOKABLE void clearPermission(const QString &profileId, const QString &appId, const QString &capability);
 
     // Tests only, and only with the mock backend (otherwise no-ops).
     Q_INVOKABLE void mockReset();
@@ -66,6 +76,8 @@ signals:
     // status: as the XML; "not-allowed" also when mayChange said no.
     void setPermissionFinished(const QString &profileId, const QString &appId, const QString &capability,
                                const QString &status);
+    void clearPermissionFinished(const QString &profileId, const QString &appId, const QString &capability,
+                                 const QString &status);
 
 private:
     std::unique_ptr<PlatformBackend> m_backend;

@@ -11,6 +11,8 @@
 //! SIGTERM (`Session::saved`). Platform1 missing, failing or late counts as nothing registered
 //! (`not-registered`), logged once per start of this service. Every call is best effort: nothing
 //! here can keep a freeze, a thaw or a stop from happening, and a stop waits at most its deadline.
+//! When a run has ended, `Ended` goes to each scope it had (RUY-1154), which come with the notice
+//! (`LifecycleNotice::scopes`) because a scope that has gone cannot be listed.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -107,6 +109,18 @@ impl Link {
 /// scope listing: run it on its own thread (`run`).
 pub async fn send_notices(session: Shared, notices: Receiver<LifecycleNotice>, link: Link) {
     while let Ok(notice) = notices.recv().await {
+        if notice.event == LifecycleEvent::Ended {
+            // The run's scopes have gone, so they come with the notice; "ok" whatever they held.
+            for scope in &notice.scopes {
+                let status = link
+                    .tell(&notice.profile, scope, notice.event, link.slack)
+                    .await;
+                if status != "ok" && status != "not-registered" {
+                    eprintln!("ruya-session: Platform1 answered {status} to ended of {scope}");
+                }
+            }
+            continue;
+        }
         let lister = lock(&session).scope_lister(&notice.instance);
         if let LifecycleEvent::Stopping { .. } = notice.event {
             // Waited for apart, so the next notices (another app's Resume) do not wait for it.
@@ -335,6 +349,29 @@ mod tests {
                 p(SCOPE_B, "resume", 40),
             ]
         );
+    }
+
+    /// RUY-1154: the end of a run tells Platform1 that each of its scopes has ended (the scopes
+    /// the run had: they cannot be listed any more), once.
+    #[test]
+    fn the_end_of_a_run_tells_every_scope_it_had_that_it_ended() {
+        let (notify, calls) = fake(|_| reply("ok"));
+        let (shared, unit, _) = running(notify, SAVE_WAIT, NOTIFY_SLACK);
+        lock(&shared).on_event(UnitEvent::Exited {
+            unit: unit.clone(),
+            code: 0,
+            signaled: false,
+        });
+        let p = |scope: &str| ("p1".to_owned(), scope.to_owned(), "ended", 0);
+        assert_eq!(wait_for_calls(&calls, 2), [p(SCOPE_A), p(SCOPE_B)]);
+        // The same end again (an instance already gone) tells nothing more.
+        lock(&shared).on_event(UnitEvent::Exited {
+            unit,
+            code: 0,
+            signaled: false,
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     #[test]

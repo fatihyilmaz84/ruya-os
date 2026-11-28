@@ -107,7 +107,21 @@ pub fn valid_system_id(id: &str) -> bool {
 /// A ROM entry id (ADR-048 A8): what `entry_id_from` makes, `2 * ENTRY_ID_BYTES` lowercase hex
 /// digits, so it is safe as a folder name and inside an item id.
 pub fn valid_entry_id(id: &str) -> bool {
-    id.len() == 2 * ENTRY_ID_BYTES && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    lower_hex(id, 2 * ENTRY_ID_BYTES)
+}
+
+/// The digits of a SHA-1 in hex.
+pub const SHA1_HEX: usize = 40;
+
+/// A ROM's SHA-1 as the collection and the consent keys write it (ADR-048 A10 point 6, the key
+/// `rom.<sha1>`): exactly 40 lowercase hex digits, so one ROM has one spelling.
+pub fn valid_sha1(sha1: &str) -> bool {
+    lower_hex(sha1, SHA1_HEX)
+}
+
+/// Exactly `len` digits of `[0-9a-f]`.
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The entry id of a ROM entry from `ENTRY_ID_BYTES` random bytes: opaque, never derived from a
@@ -249,6 +263,22 @@ mod tests {
             "../../etc/passwd/../../../ab",
         ] {
             assert!(!valid_entry_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_sha1_has_one_spelling() {
+        assert!(valid_sha1(&"0123456789abcdef".repeat(3)[..40]));
+        assert!(valid_sha1(&"f".repeat(40)));
+        for bad in [
+            "",
+            &"a".repeat(39),
+            &"a".repeat(41),
+            &"A".repeat(40),
+            &"g".repeat(40),
+            &format!("{} ", "a".repeat(39)),
+        ] {
+            assert!(!valid_sha1(bad), "{bad:?}");
         }
     }
 

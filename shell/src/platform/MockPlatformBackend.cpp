@@ -12,7 +12,14 @@ MockPlatformBackend::MockPlatformBackend(QObject *parent)
 
 void MockPlatformBackend::reset()
 {
-    m_capabilities = {{QStringLiteral("lifecycle"), true}};
+    // The service's families, in its order (services/ruya-platform/src/capabilities.rs).
+    const QString allow = QStringLiteral("allow");
+    const QString ask = QStringLiteral("ask");
+    m_capabilities = {{QStringLiteral("lifecycle"), allow, false},
+                      {QStringLiteral("rom.<sha1>"), ask, false},
+                      {QStringLiteral("roms.<system>"), ask, false},
+                      {QStringLiteral("roms.all"), ask, false},
+                      {QStringLiteral("roms.manage"), ask, true}};
     m_permissions.clear();
 }
 
@@ -45,15 +52,24 @@ void MockPlatformBackend::listPermissions(const QString &profileId)
     });
 }
 
+QString MockPlatformBackend::check(const QString &profileId, const QString &appId, const QString &capability) const
+{
+    const bool known = std::any_of(m_capabilities.cbegin(), m_capabilities.cend(), [&](const CapabilityInfo &c) {
+        const qsizetype open = c.key.indexOf(QLatin1Char('<'));
+        if (open < 0)
+            return c.key == capability;
+        return capability.size() > open && capability.startsWith(c.key.left(open));
+    });
+    if (profileId.isEmpty() || appId.isEmpty() || !known)
+        return QStringLiteral("invalid-argument");
+    return QStringLiteral("ok");
+}
+
 void MockPlatformBackend::setPermission(const QString &profileId, const QString &appId, const QString &capability,
                                         bool allowed)
 {
-    QString status = QStringLiteral("ok");
-    const bool known = std::any_of(m_capabilities.cbegin(), m_capabilities.cend(),
-                                   [&](const CapabilityInfo &c) { return c.key == capability; });
-    if (profileId.isEmpty() || appId.isEmpty() || !known) {
-        status = QStringLiteral("invalid-argument");
-    } else {
+    const QString status = check(profileId, appId, capability);
+    if (status == QLatin1String("ok")) {
         QList<PermissionInfo> &list = m_permissions[profileId];
         auto it = std::find_if(list.begin(), list.end(), [&](const PermissionInfo &p) {
             return p.appId == appId && p.capability == capability;
@@ -63,8 +79,24 @@ void MockPlatformBackend::setPermission(const QString &profileId, const QString 
         else
             list.append({appId, capability, allowed});
     }
-    // A set is answered at once (next turn); only the lists can be held back.
+    // A change is answered at once (next turn); only the lists can be held back.
     QTimer::singleShot(0, this, [this, profileId, appId, capability, status] {
         emit permissionSet(profileId, appId, capability, status);
+    });
+}
+
+void MockPlatformBackend::clearPermission(const QString &profileId, const QString &appId, const QString &capability)
+{
+    const QString status = check(profileId, appId, capability);
+    if (status == QLatin1String("ok")) {
+        QList<PermissionInfo> &list = m_permissions[profileId];
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [&](const PermissionInfo &p) {
+                                      return p.appId == appId && p.capability == capability;
+                                  }),
+                   list.end());
+    }
+    QTimer::singleShot(0, this, [this, profileId, appId, capability, status] {
+        emit permissionCleared(profileId, appId, capability, status);
     });
 }

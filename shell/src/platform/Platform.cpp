@@ -20,7 +20,8 @@ Platform::Platform(std::unique_ptr<PlatformBackend> backend, QObject *parent)
         m_capabilities.clear();
         for (const CapabilityInfo &c : list) {
             m_capabilities.append(QVariantMap{{QStringLiteral("key"), c.key},
-                                              {QStringLiteral("defaultAllowed"), c.defaultAllowed}});
+                                              {QStringLiteral("defaultState"), c.defaultState},
+                                              {QStringLiteral("adminOnly"), c.adminOnly}});
         }
         emit capabilitiesChanged();
     });
@@ -40,6 +41,7 @@ Platform::Platform(std::unique_ptr<PlatformBackend> backend, QObject *parent)
         emit permissionsChanged();
     });
     connect(m_backend.get(), &PlatformBackend::permissionSet, this, &Platform::setPermissionFinished);
+    connect(m_backend.get(), &PlatformBackend::permissionCleared, this, &Platform::clearPermissionFinished);
 }
 
 Platform::~Platform() = default;
@@ -57,7 +59,7 @@ Platform *Platform::create(QQmlEngine *qmlEngine, QJSEngine *)
     return platform;
 }
 
-bool Platform::mayChange(const QString &profileId) const
+bool Platform::mayChange(const QString &profileId, const QString &key) const
 {
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
     if (!profiles || profileId.isEmpty())
@@ -73,7 +75,17 @@ bool Platform::mayChange(const QString &profileId) const
         if (g.toMap().value(QStringLiteral("id")).toString() == profileId)
             return false;
     }
-    return role == QLatin1String("admin") || profileId == profiles->activeProfile();
+    const bool admin = role == QLatin1String("admin");
+    if (!admin && profileId != profiles->activeProfile())
+        return false;
+    if (admin || key.isEmpty())
+        return true;
+    for (const QVariant &c : m_capabilities) {
+        const QVariantMap cap = c.toMap();
+        if (cap.value(QStringLiteral("key")).toString() == key)
+            return !cap.value(QStringLiteral("adminOnly")).toBool();
+    }
+    return true;
 }
 
 void Platform::refreshCapabilities()
@@ -88,13 +100,24 @@ void Platform::refreshPermissions(const QString &profileId)
 
 void Platform::setPermission(const QString &profileId, const QString &appId, const QString &capability, bool allowed)
 {
-    if (!mayChange(profileId)) {
+    if (!mayChange(profileId, capability)) {
         QTimer::singleShot(0, this, [this, profileId, appId, capability] {
             emit setPermissionFinished(profileId, appId, capability, QStringLiteral("not-allowed"));
         });
         return;
     }
     m_backend->setPermission(profileId, appId, capability, allowed);
+}
+
+void Platform::clearPermission(const QString &profileId, const QString &appId, const QString &capability)
+{
+    if (!mayChange(profileId, capability)) {
+        QTimer::singleShot(0, this, [this, profileId, appId, capability] {
+            emit clearPermissionFinished(profileId, appId, capability, QStringLiteral("not-allowed"));
+        });
+        return;
+    }
+    m_backend->clearPermission(profileId, appId, capability);
 }
 
 void Platform::mockReset()
