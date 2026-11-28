@@ -1417,7 +1417,7 @@ impl Importer {
         let job = format!("job-{next}");
         let mut record = JobRecord::queued(&job, kind, "");
         record.app = app;
-        record.name = self.installed_name(id);
+        record.set_name(&self.installed_name(id));
         st.jobs.push(record);
         self.shared.save(&mut st);
         (MethodStatus::Ok, job)
@@ -2029,7 +2029,7 @@ impl Importer {
             .to_string();
         self.shared.update(job, true, |r| {
             r.app = app;
-            r.name = name;
+            r.set_name(&name);
             r.bytes_total = total;
         });
         if cancel.load(Ordering::SeqCst) {

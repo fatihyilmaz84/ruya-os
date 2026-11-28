@@ -112,8 +112,9 @@ pub struct JobRecord {
     /// `play.<id>` once the manifest is read, else `""`.
     pub app: String,
     /// The app's display name (English, else the first language) once known, else `""`
-    /// (RUY-816: a toast after a restart says what the job was about).
-    pub name: String,
+    /// (RUY-816: a toast after a restart says what the job was about). Private: written only by
+    /// [`JobRecord::set_name`], read by [`JobRecord::name`] (RUY-1153).
+    name: String,
     /// Where it is.
     pub state: JobState,
     /// Set once finished.
@@ -137,6 +138,22 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
+    /// The app's display name, `""` when unknown.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The one writer of the name (RUY-1153): text that is not the record's own rule
+    /// ([`plain_text`] of at most [`MAX_NAME_BYTES`], the rule the job file is loaded with) gives
+    /// `""`, so no record is written that the next start would drop.
+    pub fn set_name(&mut self, name: &str) {
+        self.name = if plain_text(name, MAX_NAME_BYTES) {
+            name.to_owned()
+        } else {
+            String::new()
+        };
+    }
+
     /// A new queued job.
     pub fn queued(job: &str, kind: JobKind, path: &str) -> JobRecord {
         JobRecord {
@@ -528,6 +545,28 @@ mod tests {
         j.state = state;
         j.status = status;
         j
+    }
+
+    /// RUY-1153: the one writer of the name keeps only what the file's own load rule keeps, so
+    /// every record it writes reads back (none is dropped at the next start).
+    #[test]
+    fn a_name_that_is_not_plain_text_is_empty_and_the_record_reads_back() {
+        for (given, kept) in [
+            ("Mini", "Mini"),
+            ("Mi\u{202e}ni", ""),
+            ("Mi\u{2066}ni", ""),
+            ("Mi\nni", ""),
+            (&"n".repeat(MAX_NAME_BYTES + 1)[..], ""),
+        ] {
+            let mut j = job(5, JobState::Running, None);
+            j.set_name(given);
+            assert_eq!(j.name(), kept, "{given:?}");
+            assert_eq!(
+                decode(&encode(5, std::slice::from_ref(&j))),
+                (5, vec![j]),
+                "{given:?}"
+            );
+        }
     }
 
     #[test]

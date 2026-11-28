@@ -161,8 +161,8 @@ pub fn version_in(play_json: &[u8], id: &str) -> Option<String> {
 }
 
 /// The display name in a committed app's `play.json` bytes, when its `id` is `id` (case
-/// folded): English, else the first language. `None` when there is none or it is not plain text
-/// of at most [`crate::core::jobs::MAX_NAME_BYTES`] bytes.
+/// folded): English, else the first language. `None` when there is none. A job record takes it
+/// through `JobRecord::set_name`, the one place its rule is applied.
 pub fn name_in(play_json: &[u8], id: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(play_json).ok()?;
     if !v.get("id")?.as_str()?.eq_ignore_ascii_case(id) {
@@ -171,7 +171,7 @@ pub fn name_in(play_json: &[u8], id: &str) -> Option<String> {
     let names: ruya_play_format::manifest::Localized =
         serde_json::from_value(v.get("name")?.clone()).ok()?;
     let name = ruya_play_format::manifest::english(&names)?;
-    crate::core::jobs::plain_text(name, crate::core::jobs::MAX_NAME_BYTES).then(|| name.to_string())
+    Some(name.to_string())
 }
 
 /// A committed app's own `play.json` bytes (at most [`MAX_PLAY_JSON_BYTES`]), `None` when it
@@ -446,23 +446,6 @@ pub fn rollback_failures(journal: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// RUY-1153: the job name follows the job record's own rule (`jobs::plain_text`), so a name
-    /// with a direction override is not written into a record the next start would drop.
-    #[test]
-    fn a_name_that_is_not_plain_text_is_none() {
-        let json = |name: &str| {
-            serde_json::to_vec(&serde_json::json!({"id": "com.example.Game", "name": {"en": name}}))
-                .unwrap()
-        };
-        assert_eq!(
-            name_in(&json("Game"), "com.example.Game"),
-            Some("Game".to_string())
-        );
-        for bad in ["Ga\u{202e}me", "Ga\u{2066}me", "Ga\nme"] {
-            assert_eq!(name_in(&json(bad), "com.example.Game"), None, "{bad:?}");
-        }
-    }
 
     fn d(build: Option<u64>, signed: bool) -> Deployed {
         Deployed { build, signed }

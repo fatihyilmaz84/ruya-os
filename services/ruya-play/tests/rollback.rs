@@ -186,7 +186,7 @@ fn a_rollback_brings_the_kept_build_back() {
         (jobs[0].kind, jobs[0].app.as_str()),
         (JobKind::Rollback, "play.com.example.mini")
     );
-    assert_eq!(jobs[0].name, "Mini");
+    assert_eq!(jobs[0].name(), "Mini");
 }
 
 #[test]
