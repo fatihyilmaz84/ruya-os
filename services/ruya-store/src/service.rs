@@ -2742,15 +2742,24 @@ mod tests {
     /// libflatpak runs the cancellable's handlers inside the cancel, and its transaction thread
     /// may wait for them: PauseJob and CancelJob stop a running transaction with the store's lock
     /// released.
+    /// PauseJob and CancelJob, the two ways to stop a running transaction.
+    fn stops() -> [(&'static str, Action); 2] {
+        [("pause", Store::pause_job), ("cancel", Store::cancel_job)]
+    }
+
+    /// A store with an install queued whose transaction reports three steps, and the job's id.
+    fn transferring() -> (Arc<Store<FakeFlatpak>>, String) {
+        let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
+        let s = Arc::new(store(f));
+        let (_, a) = s.install(RACER, &mut |_| {});
+        (s, a)
+    }
+
     #[test]
     fn a_pause_or_a_cancel_stops_the_transaction_outside_the_stores_lock() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let actions: [(&str, Action); 2] =
-            [("pause", Store::pause_job), ("cancel", Store::cancel_job)];
-        for (what, action) in actions {
-            let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
-            let s = Arc::new(store(f));
-            let (_, a) = s.install(RACER, &mut |_| {});
+        for (what, action) in stops() {
+            let (s, a) = transferring();
             let free = Arc::new(AtomicBool::new(false));
             let (weak, flag) = (Arc::downgrade(&s), free.clone());
             s.flatpak.on_cancel(move || {
@@ -2768,12 +2777,8 @@ mod tests {
     /// every other change: a ResumeJob right after a pause can never be overtaken by it.
     #[test]
     fn the_last_record_of_a_run_is_sent_under_the_lock() {
-        let actions: [(&str, Action); 2] =
-            [("pause", Store::pause_job), ("cancel", Store::cancel_job)];
-        for (what, action) in actions {
-            let f = fake().with_transfer(1000, &[(10, 100), (40, 400), (100, 1000)]);
-            let s = Arc::new(store(f));
-            let (_, a) = s.install(RACER, &mut |_| {});
+        for (what, action) in stops() {
+            let (s, a) = transferring();
             act_at_step(&s, 0, &a, action);
             let mut held = Vec::new();
             s.run_next(&mut |e| {
