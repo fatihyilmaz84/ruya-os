@@ -118,6 +118,36 @@ Page {
     // launcher resolves a runner for, or refuses one (a native game has neither).
     readonly property bool compatShown: isPlay && installed && !working
         && ((item.playRunner ?? "") !== "" || (item.playResolveError ?? "") !== "" || (item.playResolveCode ?? "") !== "")
+    // The build Play1 keeps for a rollback (RUY-1245, RUY-1246): { version, build, ... } once it said so, else null (none kept,
+    // not a .play app, or not answered yet). One read when the page opens or the app changes, one after an install or a
+    // rollback ends, so a page costs a read per change, never one per frame or per row.
+    property var previous: null
+    function askPrevious() {
+        if (isPlay && installed && Play.available)
+            Play.readPrevious(appId)
+        else
+            previous = null
+    }
+    onInstalledChanged: askPrevious()
+    Connections {
+        target: Play
+        function onAvailableChanged() { page.askPrevious() }
+        function onPreviousRead(id, record) {
+            if (id === page.appId)
+                page.previous = record
+        }
+        function onAnswered(op, id, status) {
+            if (op === "previous" && id === page.appId && status !== "ok")
+                page.previous = null
+        }
+        // An install of another build changes which one is kept; a rollback's end is rollbackFinished (below).
+        function onJobFinished(key, status, kind) {
+            if (kind === "install")
+                page.askPrevious()
+        }
+    }
+    // Roll back to it: for a .play app that is installed and not running, as Uninstall (the dialog asks an admin's PIN).
+    readonly property bool rollbackShown: uninstallShown && previous !== null
     // The stored choice ("" until Library1 answered); asked when the row shows and whenever it changes.
     property string runnerChoice: ""
     function askRunnerChoice() {
@@ -293,6 +323,9 @@ Page {
     function phaseText() {
         if (!page.job)
             return qsTr("Waiting…")
+        // Play's job record has no kind: only a rollback this page asked for says so (the page's own `kind`).
+        if (page.kind === "rollback")
+            return qsTr("Rolling back…")
         switch (page.job.phase) {
         case "download": return qsTr("Downloading…")
         case "install": return qsTr("Installing…")
@@ -417,11 +450,16 @@ Page {
             keptAppId = liveAppId
         loadDetails()
         askRunnerChoice()
+        askPrevious()
         Usage.setWatching(page, visible)
         Qt.callLater(ensureFocus)
     }
     onHasUpdateChanged: loadDetails()      // an update just finished: its permissions are the app's now
-    onAppIdChanged: loadDetails()
+    onAppIdChanged: {
+        previous = null
+        loadDetails()
+        askPrevious()
+    }
 
     Connections {
         target: Store
@@ -518,6 +556,28 @@ Page {
         }
     }
 
+    // The same dialog asked Play to roll the app back (RUY-1246). The Shell toasts the result; the page follows the
+    // job as for an uninstall and reads what is kept again (a refusal may mean it was stale).
+    Connections {
+        target: page.uninstallConfirm
+        function onRollbackStarted(id) {
+            if (id !== page.appId)
+                return
+            page.errorText = ""
+            page.kind = "rollback"
+            page.requested = true
+        }
+        function onRollbackFinished(id, status) {
+            if (id !== page.appId)
+                return
+            page.requested = false
+            page.kind = ""
+            if (status === "ok")
+                page.previous = null          // none is kept any more; the read below confirms it
+            page.askPrevious()
+        }
+    }
+
     // ---- Focus: stops in reading order, rows of one to three; Up/Down between rows, Left/Right in a row ----
     // The rows of focus stops now on the page: the buttons, This app can, the facts two by two, Uninstall.
     function stopRows() {
@@ -546,6 +606,8 @@ Page {
             rows.push([compatRow])
         if (permissionsShown)
             rows.push([permissionsRow])
+        if (rollbackShown)
+            rows.push([rollbackRow])
         if (uninstallShown)
             rows.push([uninstallRow])
         return rows.filter(r => r.length > 0)
@@ -567,7 +629,7 @@ Page {
         rows[0][0].focus = true
     }
 
-    readonly property string stopKey: primaryKind + "#" + secondaryKeys + "#" + factKeys + "#" + trustShown + "#" + activityStop + "#" + screenshotsStop + "#" + aboutShown + "#" + permsListed + "#" + compatShown + "#" + permissionsShown + "#" + manageShown + "#" + uninstallShown
+    readonly property string stopKey: primaryKind + "#" + secondaryKeys + "#" + factKeys + "#" + trustShown + "#" + activityStop + "#" + screenshotsStop + "#" + aboutShown + "#" + permsListed + "#" + compatShown + "#" + permissionsShown + "#" + manageShown + "#" + uninstallShown + "#" + rollbackShown
     onStopKeyChanged: Qt.callLater(ensureFocus)
 
     function moveFocus(dx, dy) {
@@ -1114,6 +1176,19 @@ Page {
                     kind: "page"
                     label: qsTr("Permissions")
                     onActivated: page.openRequested("appPermissions", ({ appId: page.appId }))
+                    onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
+                }
+
+                // A .play app that was updated keeps its previous build (RUY-1245): one row to go back to it.
+                SettingRow {
+                    id: rollbackRow
+                    objectName: "detailRollback"
+                    visible: page.rollbackShown
+                    width: parent.width
+                    u: page.u
+                    kind: "action"
+                    label: PlayCopy.rollbackLabel(page.previous ? page.previous.version : "")
+                    onActivated: page.uninstallConfirm?.openRollback(page.appId, page.title, page.previous.version)
                     onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
                 }
 

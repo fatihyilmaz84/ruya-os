@@ -302,18 +302,18 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+249"/>
+        <location filename="../qml/AppDetailPage.qml" line="+279"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+85"/>
+        <location line="+88"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
     <message>
-        <location line="-85"/>
+        <location line="-88"/>
         <source>Community</source>
         <translation>Topluluk</translation>
     </message>
@@ -433,6 +433,11 @@ Bu geri alınamaz.</translation>
         <translation>Bekleniyor…</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Rolling back…</source>
+        <translation>Geri dönülüyor…</translation>
+    </message>
+    <message>
         <location line="+2"/>
         <source>Downloading…</source>
         <translation>İndiriliyor…</translation>
@@ -500,12 +505,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-7"/>
-        <location line="+375"/>
+        <location line="+404"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-374"/>
+        <location line="-403"/>
         <source>Steam app ID</source>
         <translation>Steam uygulama kimliği</translation>
     </message>
@@ -575,7 +580,7 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+243"/>
+        <location line="+272"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
@@ -615,7 +620,7 @@ Bu geri alınamaz.</translation>
         <translation>İzinler</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+25"/>
         <source>Uninstall…</source>
         <translation>Kaldır…</translation>
     </message>
@@ -630,7 +635,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-951"/>
+        <location line="-996"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -641,13 +646,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+689"/>
+        <location line="+721"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-589"/>
-        <location line="+589"/>
+        <location line="-618"/>
+        <location line="+618"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -668,7 +673,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-717"/>
+        <location line="-749"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -706,7 +711,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+406"/>
+        <location line="+438"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4601,22 +4606,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 · %%2</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>Close the game to roll it back.</source>
-        <translation>Geri almak için önce oyunu kapatın.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close the game to uninstall it.</source>
-        <translation>Kaldırmak için önce oyunu kapatın.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close the game to update it.</source>
-        <translation>Güncellemek için önce oyunu kapatın.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+15"/>
         <source>This package is damaged or incomplete. Copy it to the USB drive again.</source>
         <translation>Bu paket bozuk ya da eksik. USB belleğe yeniden kopyalayın.</translation>
     </message>
@@ -4636,17 +4626,32 @@ Bu geri alınamaz.</translation>
         <translation>İmzasız paketler için geliştirici modu gerekir. Bir yönetici bunu Ayarlar&apos;dan açabilir.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to roll it back.</source>
+        <translation>Geri almak için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>This game was removed for safety and can&apos;t be installed.</source>
         <translation>Bu oyun güvenlik için kaldırıldı ve kurulamaz.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to uninstall it.</source>
+        <translation>Kaldırmak için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>This game needs a newer RuyaOS. Update the system, then try again.</source>
         <translation>Bu oyun daha yeni bir RuyaOS gerektiriyor. Sistemi güncelleyip yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-6"/>
+        <source>Close the game to update it.</source>
+        <translation>Güncellemek için önce oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>There isn&apos;t enough space. Free %1, then try again.</source>
         <translation>Yeterli alan yok. %1 yer açıp yeniden deneyin.</translation>
     </message>
@@ -4716,6 +4721,63 @@ Bu geri alınamaz.</translation>
         <location line="+4"/>
         <source>Remove</source>
         <translation>Kaldır</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Roll back to %1</source>
+        <translation>%1 sürümüne geri dön</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Rolled back to %1</source>
+        <comment>Toast: the rollback finished</comment>
+        <translation>%1 sürümüne geri dönüldü</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Not rolled back</source>
+        <comment>Toast: the rollback failed</comment>
+        <translation>Geri dönülemedi</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Only an admin can roll a game back.</source>
+        <translation>Oyunu yalnızca bir yönetici eski sürüme döndürebilir.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another change to this game is running. Try again when it ends.</source>
+        <translation>Bu oyunda başka bir değişiklik sürüyor. Bitince yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There is no earlier version to go back to.</source>
+        <translation>Geri dönülecek eski bir sürüm yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version is from a different developer, so it can&apos;t be restored.</source>
+        <translation>Eski sürüm farklı bir geliştiriciden olduğu için geri yüklenemez.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version can&apos;t use this version&apos;s saved games, so it wasn&apos;t restored.</source>
+        <translation>Eski sürüm bu sürümün kayıtlı oyunlarını kullanamadığı için geri yüklenmedi.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The earlier version was removed for safety and can&apos;t be restored.</source>
+        <translation>Eski sürüm güvenlik nedeniyle kaldırıldı ve geri yüklenemez.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There isn&apos;t enough space. Free some, then try again.</source>
+        <translation>Yeterli alan yok. Biraz yer açın, sonra yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The game wasn&apos;t rolled back. Try again.</source>
+        <translation>Oyun eski sürüme döndürülemedi. Yeniden deneyin.</translation>
     </message>
 </context>
 <context>
@@ -6406,7 +6468,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırıldı.</translation>
     </message>
     <message>
-        <location line="+542"/>
+        <location line="+570"/>
         <location line="+14"/>
         <location line="+4"/>
         <source>Select</source>
@@ -6433,7 +6495,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2104"/>
+        <location line="-2132"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6470,7 +6532,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+766"/>
+        <location line="+794"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -7989,18 +8051,18 @@ Bu geri alınamaz.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+44"/>
-        <location line="+254"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
+        <location line="+284"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-254"/>
+        <location line="-284"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+45"/>
         <source>Uninstall and delete data</source>
         <translation>Kaldır ve verileri sil</translation>
     </message>
@@ -8010,19 +8072,32 @@ Bu geri alınamaz.</translation>
         <translation>Kaldır</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="+0"/>
+        <source>Roll back</source>
+        <translation>Geri dön</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Roll back %1?</source>
+        <translation>%1 eski sürüme dönsün mü?</translation>
+    </message>
+    <message>
+        <location line="+63"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+48"/>
-        <location line="+25"/>
-        <location line="+5"/>
+        <location line="-63"/>
         <source>Uninstall %1?</source>
         <translation>%1 kaldırılsın mı?</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+165"/>
+        <source>Goes back to version %1. Saved games and settings stay on this console.</source>
+        <translation>%1 sürümüne geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Saved data stays on this console.</source>
         <translation>Kayıtlı veriler bu konsolda kalır.</translation>
     </message>

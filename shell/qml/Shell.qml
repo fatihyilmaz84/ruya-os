@@ -2417,6 +2417,32 @@ FocusScope {
         Qt.callLater(settleUninstalled)
     }
 
+    // ---- Roll back a .play app (RUY-1246) ----
+    // The same dialog asks Play to go back to the build it kept. The game page follows the job; the Shell tells how it
+    // ended, so a player who left the page still learns it (success and failure both toast, with the game's name).
+    property var rollbackRuns: ({})             // appId -> { name, version }
+
+    function rollbackStarted(appId, name, version) {
+        const runs = Object.assign({}, rollbackRuns)
+        runs[appId] = { name: name, version: version }
+        rollbackRuns = runs
+    }
+
+    function rollbackFinished(appId, status) {
+        const run = rollbackRuns[appId]
+        if (!run)
+            return
+        const runs = Object.assign({}, rollbackRuns)
+        delete runs[appId]
+        rollbackRuns = runs
+        if (status === "ok") {
+            Notifications.show(PlayCopy.rolledBackToast(run.version), "success", "", "", Notifications.named(run.name))
+        } else {
+            Sfx.error()
+            Notifications.show(PlayCopy.notRolledBackToast(), "error", "", "", PlayCopy.rollbackStatusText(status))
+        }
+    }
+
     // The card of a finished uninstall is gone from the Library: the focus goes to the next card, else the
     // previous one, else the surface's own default. Only where the focus still is on that surface.
     function settleUninstalled() {
@@ -2786,6 +2812,8 @@ FocusScope {
         u: root.u
         onStarted: (appId, deleteData, context) => root.uninstallStarted(appId, context)
         onFinished: (appId, status) => root.uninstallFinished(appId, status)
+        onRollbackStarted: (appId, name, version) => root.rollbackStarted(appId, name, version)
+        onRollbackFinished: (appId, status) => root.rollbackFinished(appId, status)
     }
     // While it is open its rows follow the item's state and the note follows the Store.
     Binding {

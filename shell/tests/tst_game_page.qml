@@ -29,6 +29,7 @@ Item {
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
     SignalSpy { id: pidSpy; target: Session; signalName: "instanceOfPidFinished" }
+    SignalSpy { id: playAnsweredSpy; target: Play; signalName: "answered" }
 
     TestCase {
         id: tc
@@ -54,6 +55,10 @@ Item {
             launchedSpy.clear()
             launchSpy.clear()
             pidSpy.clear()
+            playAnsweredSpy.clear()
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
         }
 
         function cleanup() {
@@ -634,6 +639,158 @@ Item {
             tryVerify(() => !page().working, 15000)
         }
 
+        // ---- Roll back to the build Play1 kept (RUY-1246) ----
+
+        readonly property string hopperApp: "play.com.example.starhopper"
+
+        // The hopper is installed at build 3 and keeps build 2 (version "1.2.0" in the mock); `admin` as for start().
+        function keptHopper(admin) {
+            Library.resetMockForTests("play")
+            Play.mockSetInstalled("com.example.starhopper", 3)
+            Play.mockSetPrevious("com.example.starhopper", 2)
+            start(11, admin)
+        }
+
+        function toasts() {
+            const out = []
+            for (let i = 0; i < Notifications.model.count; ++i)
+                out.push({ text: Notifications.model.get(i).text, detail: Notifications.model.get(i).detail })
+            return out
+        }
+
+        function toastWith(text) { return toasts().find(t => t.text === text) }
+
+        // Play answered the page's read of what it keeps.
+        function previousAnswered() {
+            return playAnsweredSpy.signalArguments.some(a => a[0] === "previous" && a[1] === tc.hopperApp)
+        }
+
+        // Focus on the row, Accept: the card is up with Cancel focused.
+        function openRollbackCard() {
+            tryVerify(() => find("detailRollback").visible, 5000)
+            find("detailRollback").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("uninstallCancel").activeFocus, 2000)
+        }
+
+        function test_the_rollback_row_needs_a_kept_build() {
+            installedHopper()                                   // installed, nothing kept
+            openPage({ id: tc.hopper })
+            tryVerify(() => previousAnswered(), 5000)
+            verify(find("detailUninstall").visible)
+            verify(!find("detailRollback").visible, "no kept build, no row")
+            compare(page().previous, null)
+        }
+
+        function test_the_rollback_row_names_the_kept_version_and_sits_before_uninstall() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            tryVerify(() => find("detailRollback").visible, 5000)
+            compare(find("detailRollback").label, "Roll back to 1.2.0")
+            find("detailUninstall").forceActiveFocus()
+            keyClick(Qt.Key_Up)
+            verify(find("detailRollback").activeFocus, "Up from Uninstall… reaches it")
+            keyClick(Qt.Key_Down)
+            verify(find("detailUninstall").activeFocus, "and Down leaves it for Uninstall…")
+        }
+
+        function test_a_non_play_game_has_no_rollback_row() {
+            start()
+            openPage({ id: tc.puzzle })
+            verify(!find("detailRollback").visible)
+            compare(page().previous, null)
+        }
+
+        function test_back_from_the_rollback_card_returns_to_the_row() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            openRollbackCard()
+            compare(find("uninstallTitle").text, "Roll back " + page().title + "?")
+            verify(find("uninstallLine").text.includes("1.2.0"), "the card says which version: " + find("uninstallLine").text)
+            verify(!find("uninstallDeleteData").visible)
+            compare(find("uninstallGo").text, "Roll back")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("uninstallConfirm").shown, 2000)
+            tryVerify(() => find("detailRollback").activeFocus, 2000, "Back: the row has the focus")
+            verify(Play.jobs[tc.hopperApp] === undefined, "nothing was asked")
+        }
+
+        function test_an_admin_rolls_back_and_follows_the_job() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            Play.mockPauseAtPercent(40)
+            openRollbackCard()
+            keyClick(Qt.Key_Right)
+            verify(find("uninstallGo").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !find("uninstallConfirm").shown, 2000)
+            verify(!find("uninstallPinPad").shown, "an admin is not asked for a PIN")
+            tryVerify(() => page().job !== null && page().job.percent >= 40 && page().working, 15000, "Play's job is the page's job")
+            verify(!find("detailRollback").visible, "no second call while it runs")
+            verify(find("detailProgress").visible)
+            verify(find("detailPhase").text.startsWith("40"), find("detailPhase").text)
+            compare(find("detailPrimary").text, "Rolling back…", "the button says what runs")
+            Play.mockPauseJobs(false)
+            tryVerify(() => !page().working, 15000)
+            tryVerify(() => toastWith("Rolled back to 1.2.0") !== undefined, 5000)
+            compare(toastWith("Rolled back to 1.2.0").detail, page().title)
+            tryVerify(() => page().previous === null, 5000, "nothing is kept any more")
+            verify(!find("detailRollback").visible)
+            tryVerify(() => find("detailPrimary").activeFocus, 2000, "the focus is on a stop of the page")
+        }
+
+        function test_a_standard_profile_enters_an_admin_pin_to_roll_back() {
+            keptHopper(false)
+            openPage({ id: tc.hopper })
+            openRollbackCard()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            const pad = find("uninstallPinPad")
+            tryVerify(() => pad.shown && pad.activeFocus, 2000, "the admin's PIN pad")
+            verify(Play.jobs[tc.hopperApp] === undefined, "nothing runs before the PIN")
+            keyClick(Qt.Key_Escape)                              // Back on the PIN pad cancels everything
+            tryVerify(() => !find("uninstallConfirm").shown && !pad.shown, 2000)
+            tryVerify(() => find("detailRollback").activeFocus, 2000, "Back: the row has the focus")
+            verify(Play.jobs[tc.hopperApp] === undefined)
+            openRollbackCard()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => pad.shown && pad.activeFocus, 2000)
+            for (const ch of "1234")
+                keyClick(Qt.Key_0 + Number(ch))
+            keyClick(Qt.Key_Enter)
+            tryVerify(() => toastWith("Rolled back to 1.2.0") !== undefined, 15000)
+            tryVerify(() => page().previous === null, 5000)
+        }
+
+        // The service refuses a rollback the page offered (the row was stale): the sentence, the row goes.
+        function test_a_refused_rollback_says_why_and_the_row_follows_the_service() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            tryVerify(() => find("detailRollback").visible, 5000)
+            Play.mockSetPrevious("com.example.starhopper", 0)    // it was dropped behind the page's back
+            openRollbackCard()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastWith("Not rolled back") !== undefined, 5000)
+            compare(toastWith("Not rolled back").detail, "There is no earlier version to go back to.")
+            tryVerify(() => !page().working, 5000)
+            tryVerify(() => page().previous === null && !find("detailRollback").visible, 5000, "the page reads what Play keeps again")
+            tryVerify(() => find("detailPrimary").activeFocus, 2000, "the focus is on a stop of the page")
+        }
+
+        function test_a_rollback_that_fails_keeps_the_row() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            openRollbackCard()
+            Play.mockFailNext()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastWith("Not rolled back") !== undefined, 5000)
+            compare(toastWith("Not rolled back").detail, "The game wasn't rolled back. Try again.")
+            tryVerify(() => !page().working && find("detailRollback").visible, 5000, "still kept, still offered")
+        }
+
         // RUY-1265: Play refuses the removal of a game that started (its running-app guard): the page stays and says why;
         // Uninstall comes back, and the focus is where the page put it while the job hid the row (its first stop, Play),
         // as after any removal that did not finish.
@@ -651,6 +808,39 @@ Item {
             compare(tc.shell.currentPage, "appDetail", "the page stays: the game is still installed")
             tryVerify(() => find("detailUninstall").visible, 3000, "Uninstall is offered again")
             tryVerify(() => find("detailPrimary").activeFocus, 3000, "the focus is on the page's first stop")
+        }
+
+        // A rollback keeps the data and the newer build can come back: its pill is the neutral glass one; Uninstall's
+        // is the danger pill (04 §5 Dialog buttons).
+        function test_the_rollback_pill_is_neutral_and_the_uninstall_pill_is_danger() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            openRollbackCard()
+            verify(!find("uninstallGo").danger, "Roll back is not a danger pill")
+            verify(find("uninstallGo").color !== Theme.dangerFill)
+            keyClick(Qt.Key_Right)
+            compare(find("uninstallGo").color, Theme.focusFill, "focused: the neutral focus fill")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("detailRollback").activeFocus, 2000)
+            find("detailUninstall").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("uninstallCancel").activeFocus, 2000)
+            verify(find("uninstallGo").danger, "Uninstall stays a danger pill")
+            compare(find("uninstallGo").color, Theme.dangerFill)
+        }
+
+        // RUY-1265: Play refuses a rollback of a game that started: the sentence is the guard's, the game page stays.
+        function test_a_rollback_of_a_running_game_says_close_it_first() {
+            keptHopper(true)
+            openPage({ id: tc.hopper })
+            Play.mockSetRunning(tc.hopperApp, true)
+            openRollbackCard()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => toastWith("Not rolled back") !== undefined, 15000)
+            compare(toastWith("Not rolled back").detail, "Close the game to roll it back.")
+            compare(tc.shell.currentPage, "appDetail")
+            tryVerify(() => !page().working && find("detailRollback").visible, 5000, "still kept, still offered")
         }
 
         // ---- screenshots (dev.ps1 shots; English and Turkish, 1080p and 720p) ----
@@ -921,6 +1111,42 @@ Item {
                 tryVerify(() => find("detailUninstall").activeFocus, 2000)
                 settle()
                 grabImage(tc.shell).save(shotsDir + "/" + "109-game-page-play-uninstall-" + lang + ".png")
+                tc.shell.destroy()
+                wait(100)
+            }
+        }
+
+        // An updated .play game: the Roll back row in Manage, its card and the job in progress (RUY-1246).
+        function test_zz_screenshots_play_rollback() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                while (Notifications.model.count > 0)
+                    Notifications.dismiss(Notifications.model.get(0).toastId)
+                keptHopper(true)
+                openPage({ id: tc.hopper })
+                tryVerify(() => find("detailRollback").visible, 5000)
+                for (let i = 0; i < 20 && !find("detailRollback").activeFocus; ++i)
+                    keyClick(Qt.Key_Down)
+                tryVerify(() => find("detailRollback").activeFocus, 2000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/" + "110-game-page-play-rollback-" + lang + ".png")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => find("uninstallCancel").activeFocus, 2000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/" + "111-game-page-play-rollback-card-" + lang + ".png")
+                Play.mockPauseAtPercent(40)
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Return)
+                tryVerify(() => page().job !== null && page().job.percent >= 40, 15000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/" + "112-game-page-play-rollback-progress-" + lang + ".png")
+                Play.mockPauseJobs(false)
+                tryVerify(() => !page().working, 15000)
+                tryVerify(() => toastWith(PlayCopy.rolledBackToast("1.2.0")) !== undefined, 5000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/" + "113-game-page-play-rollback-done-" + lang + ".png")
                 tc.shell.destroy()
                 wait(100)
             }
