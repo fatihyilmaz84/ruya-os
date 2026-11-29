@@ -80,10 +80,13 @@
          with its file name: the shape of Platform1's OpenRom (ADR-048 A4, A10 point 9). A set is
          never split; an entry has at most 128 members (A10 point 3; the index refuses a larger
          one). Every fd is opened through the service's read-only view of the collection
-         (/run/ruya-gamedata/ro, a BindReadOnlyPaths of /var/lib/ruyaos/roms in its namespace) with
-         openat2 RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV and O_RDONLY | O_NOFOLLOW |
-         O_NONBLOCK | O_CLOEXEC, then checked on the fd itself (fstat, never a look at the path
-         before the open): a regular file, not group- or other-writable, owned by no uid an app can
+         (/run/ruya-gamedata/ro, a BindReadOnlyPaths of /var/lib/ruyaos/roms in its namespace) by
+         ruya-fs's one confined walk, never openat2 (ADR-048 A10 point 1: a member's path is plain
+         names; every folder is opened from the one above with O_NOFOLLOW | O_DIRECTORY, the member
+         with O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, and every fd so opened
+         must be on the view root's mount, by its unique mount id, so a mount or a bind inside the
+         view is refused; this needs Linux 6.8 or later), then checked on the fd itself (fstat,
+         never a look at the path before the open): a regular file, not group- or other-writable, owned by no uid an app can
          run as (a profile user's 1000-49999 or a guest's 50000-59999). When any member fails the
          open or that check, no fd is returned and the status is "failed" (the journal names the
          member and why). The service keeps no fd after its reply. Statuses: "ok",
