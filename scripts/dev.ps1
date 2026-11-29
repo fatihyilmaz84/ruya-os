@@ -1473,7 +1473,13 @@ function Test-Conformance {
     $at = $xml.IndexOf("  </interface>")
     $xml = $xml.Substring(0, $at) + $extra + $xml.Substring($at + "  </interface>".Length)
     [IO.File]::WriteAllText((Join-Path $fx "api\dbus\org.ruyaos.Platform1.xml"), $xml)
-    $names = @("Register", "SaveDone", "Background", "Resume", "Stopping", "Extra") | ForEach-Object { "``org.ruyaos.Platform1.Lifecycle.$_``" }
+    # The fixture's chapter documents every public element the real run listed (apis.json, from the
+    # one tag parser) and the extra one, so only the missing case can fail it.
+    # (Windows PowerShell's ConvertFrom-Json writes a JSON array as one object: piping the variable
+    # enumerates it.)
+    $listed = [IO.File]::ReadAllText($apis) | ConvertFrom-Json
+    $public = $listed | Where-Object { $_.file -like "*/org.ruyaos.Platform1.xml" }
+    $names = @($public | ForEach-Object { "``$($_.interface).$($_.member)``" }) + "``org.ruyaos.Platform1.Lifecycle.Extra``"
     [IO.File]::WriteAllText((Join-Path $fx "README.md"), "# Guide`n`n| Chapter |`n|---|`n| [A](a.md) |`n")
     [IO.File]::WriteAllText((Join-Path $fx "a.md"), "# A`n`n$($names -join ' ')`n`n## Sources`n`nChecked 2026-11-23.`n")
     & (Join-Path $PSScriptRoot "lint-dev-docs.ps1") -Dir $fx -Repo $fx *>&1 | Out-Null
