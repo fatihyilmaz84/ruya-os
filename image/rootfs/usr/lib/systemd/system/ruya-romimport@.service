@@ -1,0 +1,71 @@
+[Unit]
+Description=RuyaOS ROM import helper (one import job of ruya-gamedata)
+# ADR-048 point 4, A5 and A11 points 4 and 5 (RUY-1309). It answers only the ruya-gamedata user
+# (SO_PEERCRED; its uid looked up by name, root refused too) and works only on the two folder
+# descriptors it is sent: the drive's folder (read: the walk, the files, the archives) and the
+# job's staging folder /var/lib/ruyaos/romstage/<job>/ (2770 ruya-gamedata:ruya-romstage, made by
+# ruya-gamedata), where it writes each file it stages as <n> (0640). It takes no path, parses the
+# archives within A11's limits, runs no program and exits; ruya-gamedata's mover then checks and
+# copies the staged files into the collection.
+# One instance per connection: a failed one (a job ruya-gamedata gave up on) is logged and unloaded,
+# not left behind as a failed unit.
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/libexec/ruya-romimport
+StandardInput=socket
+# The socket carries the job's messages only; the one log line goes to the journal.
+StandardOutput=journal
+StandardError=journal
+# A static user, not DynamicUser= (A11 point 4: a stable uid the fd rule and the lints can name),
+# in the staging group that ruya-gamedata is in too (sysusers.d/ruyaos.conf).
+User=ruya-romimport
+Group=ruya-romimport
+SupplementaryGroups=ruya-romstage
+# The staged files are 0640: ruya-gamedata reads them through the group.
+UMask=0027
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# No bus, no network. Its view hides the state of every service (the collection and the staging
+# folder included: it gets its job's folder as a descriptor) and the drive mounts (it gets the
+# drive's folder as a descriptor).
+InaccessiblePaths=/run/dbus /var/lib/ruyaos -/run/media -/media -/mnt
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+# ~@network-io (A11 point 4) but the three calls the connection it was handed needs: getsockopt
+# (SO_PEERCRED), recvmsg (the request and its descriptors) and sendto (each message). With no
+# address family it cannot make a socket of any kind, so nothing else is reachable.
+SystemCallFilter=@system-service
+SystemCallFilter=~@network-io
+SystemCallFilter=getsockopt recvmsg sendto
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+# Nothing is executed: only the helper itself and the libraries it links may be mapped executable.
+NoExecPaths=/
+ExecPaths=/usr/libexec/ruya-romimport /usr/lib64 /usr/lib
+# A11 point 5: per job.
+MemoryMax=512M
+RuntimeMaxSec=1h
+# Single-threaded (the 7z decoder runs with one thread).
+TasksMax=1
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private

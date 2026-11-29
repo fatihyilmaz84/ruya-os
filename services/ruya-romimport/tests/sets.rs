@@ -1,0 +1,378 @@
+//! Multi-disc and multi-track sets end to end (ADR-048 point 4, A10 points 3 and 6; owner
+//! 2026-11-29, lead-57): each is ONE entry with its members and the primary hash, on the drive
+//! and in a zip or 7z; every refusal is a named problem and leaves nothing staged.
+
+mod common;
+
+use common::*;
+use ruya_romimport::digest;
+use ruya_romimport::problem::Problem;
+use ruya_romimport::wire::EntryKind;
+
+fn names(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn an_m3u_listing_two_discs_is_one_entry_whose_hash_is_the_first_discs_primary() {
+    let d1 = bytes("disc 1", 4096);
+    let d2 = bytes("disc 2", 4096);
+    let mut drive = FakeDrive::new();
+    drive
+        .file(
+            "PSX/Game/Game.m3u",
+            "Game (Disc 1).cue\nGame (Disc 2).cue\n",
+        )
+        .file(
+            "PSX/Game/Game (Disc 1).cue",
+            cue(&[("Game (Disc 1).bin", "MODE2/2352")]),
+        )
+        .file(
+            "PSX/Game/Game (Disc 2).cue",
+            cue(&[("Game (Disc 2).bin", "MODE2/2352")]),
+        )
+        .file("PSX/Game/Game (Disc 1).bin", d1.clone())
+        .file("PSX/Game/Game (Disc 2).bin", d2.clone());
+    let run = run(&drive);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    assert_eq!(
+        run.shapes(),
+        [(
+            "m3u".to_string(),
+            "PSX/Game/Game.m3u".to_string(),
+            String::new(),
+            names(&[
+                "Game.m3u",
+                "Game (Disc 1).cue",
+                "Game (Disc 1).bin",
+                "Game (Disc 2).cue",
+                "Game (Disc 2).bin"
+            ])
+        )],
+        "one entry, its discs' cues and bins its members, none an entry of its own"
+    );
+    let e = run.entries()[0];
+    assert_eq!(
+        e.sha1_hex(),
+        digest::of(&d1).sha1_hex(),
+        "A10.6: the first disc's primary"
+    );
+    for m in &e.members {
+        assert_eq!(
+            digest::of(&run.bytes(m.staged)),
+            m.hashes,
+            "{} is staged as hashed",
+            m.name
+        );
+    }
+    assert_eq!(run.bytes(e.members[4].staged), d2);
+    assert_eq!(run.done().entries, 1);
+}
+
+#[test]
+fn a_cue_with_three_bins_is_one_entry_whose_hash_is_its_first_data_track() {
+    let t2 = bytes("data", 2352);
+    let mut drive = FakeDrive::new();
+    drive
+        .file(
+            "g/Game.cue",
+            cue(&[
+                ("Game (Track 1).bin", "AUDIO"),
+                ("Game (Track 2).bin", "MODE1/2352"),
+                ("Game (Track 3).bin", "AUDIO"),
+            ]),
+        )
+        .file("g/Game (Track 1).bin", bytes("t1", 2352))
+        .file("g/Game (Track 2).bin", t2.clone())
+        .file("g/Game (Track 3).bin", bytes("t3", 2352));
+    let run = run(&drive);
+    let entries = run.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].kind, EntryKind::Cue);
+    assert_eq!(entries[0].members.len(), 4);
+    assert_eq!(entries[0].sha1_hex(), digest::of(&t2).sha1_hex());
+}
+
+#[test]
+fn a_99_track_disc_and_its_cue_are_100_members_and_import() {
+    let tracks: Vec<String> = (1..=99)
+        .map(|n| format!("Game (Track {n:02}).bin"))
+        .collect();
+    let spec: Vec<(&str, &str)> = tracks.iter().map(|t| (t.as_str(), "AUDIO")).collect();
+    let mut drive = FakeDrive::new();
+    drive.file("g/Game.cue", cue(&spec));
+    for t in &tracks {
+        drive.file(&format!("g/{t}"), bytes(t, 64));
+    }
+    let run = run(&drive);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    assert_eq!(run.entries()[0].members.len(), 100);
+}
+
+#[test]
+fn a_gdi_is_one_entry_whose_hash_is_its_first_data_track() {
+    let t1 = bytes("gd t1", 2352);
+    let mut drive = FakeDrive::new();
+    drive
+        .file("dc/Game.gdi", "3\n1 0 4 2352 track01.bin 0\n2 756 0 2352 track02.raw 0\n3 45000 4 2352 track03.bin 0\n")
+        .file("dc/track01.bin", t1.clone())
+        .file("dc/track02.raw", bytes("gd t2", 2352))
+        .file("dc/track03.bin", bytes("gd t3", 2352));
+    let run = run(&drive);
+    assert_eq!(
+        run.shapes(),
+        [(
+            "gdi".to_string(),
+            "dc/Game.gdi".to_string(),
+            String::new(),
+            names(&["Game.gdi", "track01.bin", "track02.raw", "track03.bin"])
+        )]
+    );
+    assert_eq!(run.entries()[0].sha1_hex(), digest::of(&t1).sha1_hex());
+}
+
+/// A folder of one descriptor and the files it may name; the problem it must get, and that
+/// nothing of the set is imported or left staged.
+fn refused(descriptor: (&str, &str), files: &[&str], want: Problem) {
+    let mut drive = FakeDrive::new();
+    drive.file(&format!("s/{}", descriptor.0), descriptor.1);
+    for f in files {
+        drive.file(&format!("s/{f}"), bytes(f, 100));
+    }
+    let run = run(&drive);
+    assert!(
+        run.problems()
+            .contains(&(want, format!("s/{}", descriptor.0), String::new())),
+        "{descriptor:?}: {:?}",
+        run.problems()
+    );
+    assert!(
+        run.entries().iter().all(|e| e.kind == EntryKind::File),
+        "{descriptor:?}: no set entry"
+    );
+    let kept: Vec<u32> = run
+        .entries()
+        .iter()
+        .flat_map(|e| e.members.iter().map(|m| m.staged))
+        .collect();
+    assert_eq!(
+        run.staged(),
+        kept,
+        "{descriptor:?}: only what entries keep stays staged"
+    );
+}
+
+#[test]
+fn a_missing_member_is_refused() {
+    let c = cue(&[("t1.bin", "MODE1/2352"), ("t2.bin", "AUDIO")]);
+    refused(("g.cue", &c), &["t1.bin"], Problem::MemberMissing);
+}
+
+#[test]
+fn a_member_path_with_dots_a_slash_or_a_drive_letter_is_refused() {
+    for name in [
+        "../t.bin",
+        "sub/t.bin",
+        "sub\\t.bin",
+        "C:t.bin",
+        "C:\\roms\\t.bin",
+        "/t.bin",
+    ] {
+        let c = cue(&[(name, "MODE1/2352")]);
+        refused(("g.cue", &c), &["t.bin"], Problem::MemberNotSibling);
+        refused(("g.m3u", name), &["t.bin"], Problem::MemberNotSibling);
+    }
+}
+
+#[test]
+fn a_cue_that_names_a_bin_outside_its_folder_is_refused() {
+    let mut drive = FakeDrive::new();
+    drive
+        .file("a/g.cue", cue(&[("../b/g.bin", "MODE1/2352")]))
+        .file("b/g.bin", bytes("g", 100));
+    let run = run(&drive);
+    assert!(run
+        .problems()
+        .contains(&(Problem::MemberNotSibling, "a/g.cue".into(), String::new())));
+    assert_eq!(run.shapes().len(), 1, "b/g.bin alone, as a file");
+    assert_eq!(run.shapes()[0].1, "b/g.bin");
+}
+
+#[test]
+fn a_member_that_is_a_link_is_refused() {
+    let mut drive = FakeDrive::new();
+    drive
+        .file("s/g.cue", cue(&[("t.bin", "MODE1/2352")]))
+        .link("s/t.bin");
+    let run = run(&drive);
+    assert!(run
+        .problems()
+        .contains(&(Problem::MemberLink, "s/g.cue".into(), String::new())));
+    assert!(run
+        .problems()
+        .contains(&(Problem::LinkOrDevice, "s/t.bin".into(), String::new())));
+    assert!(run.entries().is_empty());
+    assert!(run.staged().is_empty());
+}
+
+#[test]
+fn an_m3u_that_lists_itself_or_another_m3u_is_refused() {
+    refused(("g.m3u", "g.m3u\n"), &[], Problem::SetNested);
+    refused(("a.m3u", "b.m3u\n"), &["b.m3u"], Problem::SetNested);
+}
+
+#[test]
+fn a_duplicate_member_is_refused() {
+    let c = cue(&[("t.bin", "MODE1/2352"), ("T.BIN", "AUDIO")]);
+    refused(("g.cue", &c), &["t.bin"], Problem::MemberDuplicate);
+}
+
+#[test]
+fn an_entry_over_128_members_is_refused() {
+    let tracks: Vec<String> = (1..=128).map(|n| format!("t{n:03}.bin")).collect();
+    let spec: Vec<(&str, &str)> = tracks.iter().map(|t| (t.as_str(), "AUDIO")).collect();
+    let c = cue(&spec);
+    let files: Vec<&str> = tracks.iter().map(String::as_str).collect();
+    refused(("g.cue", &c), &files, Problem::TooManyMembers);
+}
+
+#[test]
+fn a_set_split_across_two_folders_is_not_guessed() {
+    let mut drive = FakeDrive::new();
+    drive
+        .file("a/Game.cue", cue(&[("Game.bin", "MODE1/2352")]))
+        .file("b/Game.bin", bytes("g", 100));
+    let run = run(&drive);
+    assert!(run
+        .problems()
+        .contains(&(Problem::MemberMissing, "a/Game.cue".into(), String::new())));
+    assert_eq!(
+        run.shapes(),
+        [(
+            "file".to_string(),
+            "b/Game.bin".to_string(),
+            String::new(),
+            names(&["Game.bin"])
+        )]
+    );
+}
+
+#[test]
+fn a_sets_member_that_is_also_a_loose_file_elsewhere_is_not_counted_twice() {
+    let bin = bytes("the bin", 2048);
+    let mut drive = FakeDrive::new();
+    drive
+        .file("a/Game.cue", cue(&[("Game.bin", "MODE1/2352")]))
+        .file("a/Game.bin", bin.clone())
+        // Walked first ("Backup" < "a"), yet the set keeps its track.
+        .file("Backup/Game.bin", bin);
+    let run = run(&drive);
+    assert_eq!(run.entries().len(), 1);
+    assert_eq!(run.entries()[0].kind, EntryKind::Cue);
+    assert!(run.problems().contains(&(
+        Problem::Duplicate,
+        "Backup/Game.bin".into(),
+        String::new()
+    )));
+    assert_eq!(
+        run.staged().len(),
+        2,
+        "the cue and its bin; the loose copy is removed"
+    );
+}
+
+#[test]
+fn the_same_set_in_two_folders_is_one_entry() {
+    let mut drive = FakeDrive::new();
+    for f in ["a", "b"] {
+        drive
+            .file(&format!("{f}/Game.cue"), cue(&[("Game.bin", "MODE1/2352")]))
+            .file(&format!("{f}/Game.bin"), bytes("bin", 100));
+    }
+    let run = run(&drive);
+    assert_eq!(run.entries().len(), 1);
+    assert_eq!(run.entries()[0].path, "a/Game.cue");
+    assert!(run
+        .problems()
+        .contains(&(Problem::Duplicate, "b/Game.cue".into(), String::new())));
+}
+
+#[test]
+fn a_zip_holding_a_set_imports_it_as_one_entry() {
+    let t1 = bytes("zip t1", 3000);
+    let z = zip(&[
+        Z::dir("Game"),
+        Z::file(
+            "Game/Game.cue",
+            cue(&[
+                ("Game (Track 1).bin", "MODE1/2352"),
+                ("Game (Track 2).bin", "AUDIO"),
+            ]),
+        ),
+        Z::file("Game/Game (Track 1).bin", t1.clone()),
+        Z::file("Game/Game (Track 2).bin", bytes("zip t2", 3000)),
+        Z::file("readme.txt", "hello"),
+    ]);
+    let mut drive = FakeDrive::new();
+    drive.file("roms/Game.zip", z);
+    let run = run(&drive);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    let mut shapes = run.shapes();
+    shapes.sort();
+    assert_eq!(
+        shapes,
+        [
+            (
+                "cue".to_string(),
+                "roms/Game.zip".to_string(),
+                "Game/Game.cue".to_string(),
+                names(&["Game.cue", "Game (Track 1).bin", "Game (Track 2).bin"])
+            ),
+            (
+                "file".to_string(),
+                "roms/Game.zip".to_string(),
+                "readme.txt".to_string(),
+                names(&["readme.txt"])
+            ),
+        ]
+    );
+    let set = run
+        .entries()
+        .into_iter()
+        .find(|e| e.kind == EntryKind::Cue)
+        .expect("the set");
+    assert_eq!(set.sha1_hex(), digest::of(&t1).sha1_hex());
+    assert_eq!(run.bytes(set.members[1].staged), t1);
+}
+
+#[test]
+fn a_7z_holding_a_multi_disc_set_imports_it_as_one_entry() {
+    let d1 = bytes("7z d1", 5000);
+    let m3u = "Game (Disc 1).cue\nGame (Disc 2).cue\n".to_string();
+    let c1 = cue(&[("Game (Disc 1).bin", "MODE2/2352")]);
+    let c2 = cue(&[("Game (Disc 2).bin", "MODE2/2352")]);
+    let d2 = bytes("7z d2", 5000);
+    let files: [(&str, &[u8]); 5] = [
+        ("Game/Game.m3u", m3u.as_bytes()),
+        ("Game/Game (Disc 1).cue", c1.as_bytes()),
+        ("Game/Game (Disc 2).cue", c2.as_bytes()),
+        ("Game/Game (Disc 1).bin", &d1),
+        ("Game/Game (Disc 2).bin", &d2),
+    ];
+    for solid in [false, true] {
+        let mut drive = FakeDrive::new();
+        drive.file("Game.7z", seven_z(&files, solid));
+        let run = run(&drive);
+        assert_eq!(run.codes(), Vec::<Problem>::new(), "solid {solid}");
+        let entries = run.entries();
+        assert_eq!(entries.len(), 1, "solid {solid}");
+        assert_eq!(entries[0].kind, EntryKind::M3u);
+        assert_eq!(
+            (entries[0].path.as_str(), entries[0].inner.as_str()),
+            ("Game.7z", "Game/Game.m3u")
+        );
+        assert_eq!(entries[0].members.len(), 5);
+        assert_eq!(entries[0].sha1_hex(), digest::of(&d1).sha1_hex());
+        assert_eq!(run.bytes(entries[0].members[4].staged), d2, "solid {solid}");
+    }
+}

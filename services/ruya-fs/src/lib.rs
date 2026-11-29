@@ -531,6 +531,18 @@ impl Dir {
         dir.write_name(name, data, PRIVATE_FILE)
     }
 
+    /// Create the regular file `name` in this folder and open it for writing, for a writer that
+    /// streams a file it names itself (the ROM import helper's staging, RUY-1309): one plain name
+    /// (no folder, `.` or `..`), created exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW`) with `mode`
+    /// (the process umask still applies; ignored off Linux). Anything already there, a link
+    /// included, is `AlreadyExists` and is left as it is.
+    pub fn create_new(&self, name: &str, mode: u32) -> io::Result<File> {
+        match names(Path::new(name))?.as_slice() {
+            [only] => self.inner.create(only, mode),
+            _ => Err(refuse(Path::new(name), "is not one plain name")),
+        }
+    }
+
     /// `mode` is the temporary file's, kept by the rename (the process umask still applies).
     fn write_name(&self, name: &OsStr, data: &[u8], mode: u32) -> io::Result<()> {
         let tmp = temp_name(name);

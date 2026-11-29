@@ -8,6 +8,12 @@ type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.s
                     to that user
   gd-call <socket> <member>   one call without arguments to GameData1 over the bus at <socket> ("-" for
                     the system bus): prints CALL ok or CALL <error name>
+  romimport <drive> <job>   one import job of the ROM import helper (RUY-1309, ADR-048 A11 point 4), as
+                    ruya-gamedata does it: makes <job> (2770), sends the request with the drive's and the
+                    job's folder descriptors to /run/ruya-romimport.sock and prints each message
+                    (PROBLEM, ARCHIVE, PROGRESS, ENTRY, DONE, FAILED, REFUSED; the wire of
+                    services/ruya-romimport/src/wire.rs), then STAGED <name> <mode> <user> <group> <size>
+                    for each file the job left in <job>; CONNECT <errno> when the socket refuses the caller
 Roles of the spike:
   gamedata <root>   owns org.ruyaos.SpikeGamedata: OpenRom(s id) -> (s status, a(sh) members), one
                     read-only fd per file of <root>/<id>/ (the stand-in for ruya-gamedata)
@@ -514,8 +520,151 @@ def role_gd_call(sock, member):
         print(f"CALL failed {type(e).__name__}: {e}")
 
 
+# The ROM import helper's wire (services/ruya-romimport/src/wire.rs) and its codes
+# (services/ruya-romimport/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds these
+# tables to the crate's).
+ROMIMPORT_SOCKET = "/run/ruya-romimport.sock"
+PROBLEMS = {
+    1: "unreadable",
+    2: "walk-incomplete",
+    3: "too-many-files",
+    4: "too-deep",
+    5: "path-too-long",
+    6: "bad-name",
+    7: "unsafe-path",
+    8: "link-or-device",
+    9: "archive-too-many-entries",
+    10: "member-too-large",
+    11: "archive-too-large",
+    12: "ratio-bomb",
+    13: "nested-archive",
+    14: "dictionary-too-large",
+    15: "bad-archive",
+    16: "unsupported-archive",
+    17: "set-bad",
+    18: "set-empty",
+    19: "member-missing",
+    20: "member-not-sibling",
+    21: "member-link",
+    22: "member-not-file",
+    23: "member-duplicate",
+    24: "member-shared",
+    25: "member-ambiguous",
+    26: "set-nested",
+    27: "too-many-members",
+    28: "duplicate",
+}
+FAILURES = {
+    1: "stage-failed",
+    2: "no-space",
+    3: "drive-unreadable",
+}
+REFUSALS = {
+    1: "bad-request",
+    2: "not-the-peer",
+}
+ENTRY_KINDS = {0: "file", 1: "cue", 2: "gdi", 3: "m3u"}
+
+
+class Wire:
+    """One message of the helper's wire, read front to back."""
+
+    def __init__(self, b):
+        self.b, self.at = b, 0
+
+    def take(self, n):
+        if self.at + n > len(self.b):
+            raise ValueError("cut short")
+        v = self.b[self.at:self.at + n]
+        self.at += n
+        return v
+
+    def u8(self):
+        return self.take(1)[0]
+
+    def num(self, fmt, n):
+        return struct.unpack("<" + fmt, self.take(n))[0]
+
+    def str(self):
+        return self.take(self.num("H", 2)).decode("utf-8")
+
+
+def romimport_line(msg):
+    """The probe's line for one message, and whether it ends the connection."""
+    w = Wire(msg)
+    if w.u8() != 1:
+        return "BADWIRE version", True
+    kind = w.u8()
+    if kind == 1:
+        code = w.u8()
+        return f"PROBLEM {PROBLEMS.get(code, code)} path={w.str()} inner={w.str()}", False
+    if kind == 2:
+        return f"ARCHIVE {w.str()}", False
+    if kind == 3:
+        return f"PROGRESS files={w.num('I', 4)} bytes={w.num('Q', 8)}", False
+    if kind == 4:
+        ek = ENTRY_KINDS.get(w.u8(), "?")
+        path, inner = w.str(), w.str()
+        primary, count = w.num("H", 2), w.num("H", 2)
+        members = []
+        for _ in range(count):
+            staged, name, size = w.num("I", 4), w.str(), w.num("Q", 8)
+            sha1 = w.take(20).hex()
+            w.take(4 + 16)
+            members.append((staged, name, size, sha1))
+        names = ",".join(m[1] for m in members)
+        staged = ",".join(str(m[0]) for m in members)
+        return f"ENTRY {ek} path={path} inner={inner} members={count} primary={members[primary][3]} names={names} staged={staged}", False
+    if kind == 5:
+        walked, entries, problems, size = w.num("I", 4), w.num("I", 4), w.num("I", 4), w.num("Q", 8)
+        return f"DONE walked={walked} entries={entries} problems={problems} bytes={size}", True
+    if kind == 6:
+        code = w.u8()
+        return f"FAILED {FAILURES.get(code, code)}", True
+    if kind == 7:
+        code = w.u8()
+        return f"REFUSED {REFUSALS.get(code, code)}", True
+    return f"BADWIRE kind {kind}", True
+
+
+def role_romimport(drive, job):
+    import grp
+    import pwd
+    os.mkdir(job, 0o2770)
+    os.chmod(job, 0o2770)
+    dfd = os.open(drive, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    jfd = os.open(job, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    try:
+        s.connect(ROMIMPORT_SOCKET)
+    except OSError as e:
+        print(f"CONNECT {errno.errorcode.get(e.errno, e.errno)}")
+        return
+    socket.send_fds(s, [bytes([1, 1])], [dfd, jfd])
+    os.close(dfd)
+    os.close(jfd)
+    s.settimeout(600)
+    while True:
+        msg = s.recv(65536)
+        if not msg:
+            print("EOF")
+            break
+        line, last = romimport_line(msg)
+        print(line)
+        if last:
+            break
+    s.close()
+    for name in sorted(os.listdir(job), key=lambda n: (len(n), n)):
+        st = os.lstat(os.path.join(job, name))
+        user = pwd.getpwuid(st.st_uid).pw_name
+        group = grp.getgrgid(st.st_gid).gr_name
+        print(f"STAGED {name} {st.st_mode & 0o7777:o} {user} {group} {st.st_size}")
+
+
 def main(a):
-    if a[0] == "gd-open":
+    if a[0] == "romimport":
+        role_romimport(a[1], a[2])
+    elif a[0] == "gd-open":
         role_gd_open(a[1], a[2] if len(a) > 2 else "")
     elif a[0] == "gd-call":
         role_gd_call(a[1], a[2])

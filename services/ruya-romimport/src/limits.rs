@@ -1,0 +1,68 @@
+//! The numbers of one import job (ADR-048 A11 point 5). Every refusal they cause is a named
+//! [`crate::problem::Problem`]. The counts and sizes a job checks are a [`Limits`], always
+//! [`Limits::A11`] in the helper; the tests run the same code with small numbers, because a
+//! 32 GiB archive is no host fixture. The name, path and depth caps are the wire's too and stay
+//! constants.
+
+use std::time::Duration;
+
+/// The counts and sizes of one job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// [`MAX_WALKED`].
+    pub walked: usize,
+    /// [`MAX_ARCHIVE_ENTRIES`].
+    pub archive_entries: usize,
+    /// [`MAX_MEMBER_BYTES`].
+    pub member_bytes: u64,
+    /// [`MAX_ARCHIVE_BYTES`].
+    pub archive_bytes: u64,
+    /// [`MAX_RATIO`].
+    pub ratio: u64,
+}
+
+impl Limits {
+    /// ADR-048 A11 point 5: what the helper runs with.
+    pub const A11: Limits = Limits {
+        walked: MAX_WALKED,
+        archive_entries: MAX_ARCHIVE_ENTRIES,
+        member_bytes: MAX_MEMBER_BYTES,
+        archive_bytes: MAX_ARCHIVE_BYTES,
+        ratio: MAX_RATIO,
+    };
+}
+
+/// Entries (files and folders) the walk of the drive looks at.
+pub const MAX_WALKED: usize = 100_000;
+/// Folder levels below the drive's root (and below an archive's root) that are read.
+pub const MAX_DEPTH: usize = 16;
+/// The longest name component, in bytes (the one file-name rule's cap).
+pub const MAX_NAME: usize = ruya_fs::MAX_FILE_NAME;
+/// The longest path, in bytes: on the drive from its root, in an archive from the archive's root.
+pub const MAX_PATH: usize = 1024;
+/// Entries (files and folders) in one archive.
+pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
+/// Bytes unpacked for one member of an archive, counted as they are written.
+pub const MAX_MEMBER_BYTES: u64 = 16 << 30;
+/// Bytes unpacked from one archive, counted as they are written.
+pub const MAX_ARCHIVE_BYTES: u64 = 32 << 30;
+/// The highest compression ratio of a member: bytes written per byte read from the archive.
+pub const MAX_RATIO: u64 = 1000;
+/// The largest LZMA or LZMA2 dictionary of a 7z archive.
+pub const MAX_DICTIONARY: u64 = 64 << 20;
+/// Members of one entry (ADR-048 A10 point 3: a 99-track disc and its cue fit).
+pub const MAX_MEMBERS: usize = ruya_ids::MAX_ENTRY_MEMBERS;
+/// What the staging file system keeps free (ADR-048 A11 point 5: 2 GiB on /var).
+pub const RESERVE_BYTES: u64 = 2 << 30;
+/// The largest set descriptor (cue, gdi, m3u) read; a 99-track cue is about 10 KiB.
+pub const MAX_DESCRIPTOR: u64 = 64 << 10;
+/// The wall clock of the walk (names and sizes only; the unit's `RuntimeMaxSec=1h` bounds the
+/// whole request).
+pub const WALK_TIME: Duration = Duration::from_secs(600);
+/// The largest 7z header (the archive's file list) read; 4096 entries with long names fit in
+/// well under 1 MiB.
+pub const MAX_7Z_HEADER: u64 = 4 << 20;
+/// Free space is looked at again after this many bytes of one file were written.
+pub const SPACE_CHECK_BYTES: u64 = 256 << 20;
+/// Progress is told at most this often.
+pub const PROGRESS_EVERY: Duration = Duration::from_secs(1);

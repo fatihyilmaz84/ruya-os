@@ -24,6 +24,27 @@ fn a_file_is_written_whole_and_replaced() {
 }
 
 #[test]
+fn create_new_makes_one_plain_name_exclusively() {
+    let (tmp, dir) = base();
+    {
+        let mut f = dir.create_new("7", 0o640).expect("create");
+        f.write_all(b"staged").expect("write");
+    }
+    assert_eq!(fs::read(tmp.path().join("7")).expect("read"), b"staged");
+    let again = dir.create_new("7", 0o640).expect_err("exists");
+    assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs::read(tmp.path().join("7")).expect("read"),
+        b"staged",
+        "left as it was"
+    );
+    for bad in ["a/b", "../x", "/x", "", "."] {
+        assert!(dir.create_new(bad, 0o640).is_err(), "{bad}");
+    }
+    assert!(!tmp.path().join("a").exists());
+}
+
+#[test]
 fn the_temporary_file_is_the_name_with_tmp_added() {
     assert_eq!(temp_name(OsStr::new("config.vdf")), "config.vdf.tmp");
     assert_eq!(temp_name(OsStr::new("f")), "f.tmp");

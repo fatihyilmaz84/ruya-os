@@ -4,7 +4,10 @@
 //! that expands too much, and content that does not match its declared size.
 //!
 //! The reader is written for this format rather than taken from a general zip crate, so that each
-//! rule above is a line here and a test in `tests/hostile.rs`.
+//! rule above is a line here and a test in `tests/hostile.rs`. It is the tree's one zip reader:
+//! the ROM import helper (`ruya-romimport`, RUY-1309) opens a player's ROM archives with it under
+//! its own [`ZipRules`] (its entry cap, and the expansion counted on the bytes it writes instead
+//! of on the declared sizes).
 
 use crate::limits::{expansion_exceeds, MAX_ZIP_ENTRIES};
 use crate::problem::{codes, Problem, Problems};
@@ -153,10 +156,35 @@ fn classify(made_by: u16, external: u32, dir_name: bool) -> Result<EntryKind, ()
     })
 }
 
+/// What a caller of [`ZipSource::with_rules`] sets; every other rule of the reader holds for all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZipRules {
+    /// The most entries the end record may declare (`zip.too_many_entries`, before the central
+    /// directory is read).
+    pub max_entries: usize,
+    /// Refuse an entry whose declared sizes expand too much (`zip.ratio`,
+    /// [`crate::limits::expansion_exceeds`]). A caller that counts the bytes it really unpacks
+    /// against what it really read sets it off.
+    pub declared_ratio: bool,
+}
+
+impl ZipRules {
+    /// A `.play.zip` (05 §4.3).
+    pub const PACKAGE: ZipRules = ZipRules {
+        max_entries: MAX_ZIP_ENTRIES,
+        declared_ratio: true,
+    };
+}
+
 impl<R: Read + Seek> ZipSource<R> {
     /// Read the central directory of `reader` and check the container. Returns every structural
     /// problem found; `Ok` means the entry list can be trusted.
-    pub fn new(mut reader: R) -> Result<Self, Vec<Problem>> {
+    pub fn new(reader: R) -> Result<Self, Vec<Problem>> {
+        Self::with_rules(reader, ZipRules::PACKAGE)
+    }
+
+    /// [`Self::new`] under `rules` instead of a package's.
+    pub fn with_rules(mut reader: R, rules: ZipRules) -> Result<Self, Vec<Problem>> {
         let len = reader
             .seek(SeekFrom::End(0))
             .map_err(|_| malformed("cannot measure it"))?;
@@ -268,11 +296,14 @@ impl<R: Read + Seek> ZipSource<R> {
                 "Zip files split over several parts are not accepted.",
             )]);
         }
-        if count > MAX_ZIP_ENTRIES as u64 {
+        if count > rules.max_entries as u64 {
             return Err(vec![Problem::new(
                 codes::ZIP_TOO_MANY_ENTRIES,
                 "",
-                format!("The zip file has {count} entries; at most {MAX_ZIP_ENTRIES}."),
+                format!(
+                    "The zip file has {count} entries; at most {}.",
+                    rules.max_entries
+                ),
             )]);
         }
         if cd_off.checked_add(cd_size) != Some(cd_end_limit) {
@@ -397,7 +428,7 @@ impl<R: Read + Seek> ZipSource<R> {
                 problems.add(codes::ZIP_MALFORMED, name, "A directory entry has content.");
                 continue;
             }
-            if expansion_exceeds(size, compressed) {
+            if rules.declared_ratio && expansion_exceeds(size, compressed) {
                 problems.add(
                     codes::ZIP_RATIO,
                     name,

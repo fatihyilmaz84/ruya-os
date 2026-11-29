@@ -1,0 +1,22 @@
+[Unit]
+Description=RuyaOS ROM import helper socket (unpacks and recognises a drive's ROMs for ruya-gamedata)
+# ADR-048 point 4, A5 and A11 point 4 (RUY-1309): ruya-gamedata holds the collection and parses
+# nothing it got from a drive; it hands this socket the drive's folder and its job's staging
+# folder as descriptors and gets the staged files' entries back. ruya-gamedata's user only: the
+# socket is 0600 ruya-gamedata, and the helper also refuses any peer whose uid is not
+# ruya-gamedata's, root too.
+Before=ruya-gamedata.service
+
+[Socket]
+ListenSequentialPacket=/run/ruya-romimport.sock
+SocketUser=ruya-gamedata
+SocketGroup=ruya-gamedata
+SocketMode=0600
+# One helper process per import job (ruya-romimport@.service); ruya-gamedata runs one job at a
+# time, the second connection is the margin for a job it gave up on. An import starts only after a
+# player action, so the default trigger limit is far above what it can ask.
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target
