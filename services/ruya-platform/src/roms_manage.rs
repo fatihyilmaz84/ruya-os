@@ -1599,7 +1599,7 @@ mod tests {
         let mut want = allowed.clone();
         want.remove("mine");
         assert_eq!(kept, want, "a mine that is no boolean is dropped");
-        for (key, _) in &job {
+        for key in job.keys() {
             if !allowed.contains(key.as_str()) {
                 assert!(!served[0].contains_key(key), "{key}");
             }
