@@ -3940,6 +3940,41 @@ ruya-update: download os-1795435200: 68 layers (1267414334 bytes) here, 10 layer
 grep -q '"ruya-update: download {}: {steps_cached} layers ({bytes_cached} bytes) here, {steps_total} layers ({bytes_total} bytes) to fetch"' "$here/../services/ruya-update/src/service.rs" \
     && pass "ruya-update still writes the journal line the download mode reads" || fail "ruya-update's download journal line changed: update cached_layers in vm-update-check.sh"
 
+# RUY-1356: Store and Update check that their state files are 0600, with one function kept the same in
+# both scripts; it runs here over a fake stat (the host's modes say nothing), and each call is there.
+echo "== vm-store-check.sh / vm-update-check.sh: the state files are 0600 (RUY-1356) =="
+pf_store="$(sed -n '/^private_files() {$/,/^}$/p' "$here/vm-store-check.sh")"
+pf_update="$(sed -n '/^private_files() {$/,/^}$/p' "$here/vm-update-check.sh")"
+[ -n "$pf_store" ] && [ "$pf_store" = "$pf_update" ] && grep -q 'stat -c %a "$f"' <<< "$pf_store" \
+    && pass "private_files is the same stat -c %a check in vm-store-check.sh and vm-update-check.sh" \
+    || fail "private_files differs between vm-store-check.sh and vm-update-check.sh (or is missing)"
+for script in vm-store-check.sh vm-update-check.sh; do
+    out="$(
+        eval "$(sed -n '/^private_files() {$/,/^}$/p' "$here/$script")"
+        ok() { echo "PASS: $*"; }
+        bad() { echo "FAIL: $*"; }
+        stat() { case "$3" in */private) echo 600 ;; */open) echo 644 ;; *) return 1 ;; esac; }
+        private_files /s/private /s/open /s/missing
+    )"
+    [ "$out" = "PASS: /s/private is mode 0600
+FAIL: /s/open is mode 644, not 600
+FAIL: /s/missing is mode missing, not 600" ] && pass "$script: private_files passes 0600 and fails 644 and a missing file" \
+        || fail "$script: private_files gave '$out'"
+done
+for want in 'private_files /var/lib/ruya-store/jobs' 'private_files /var/lib/ruya-store/downloads.json'; do
+    grep -qxF "    $want" "$here/vm-store-check.sh" && pass "vm-store-check.sh checks: $want" || fail "vm-store-check.sh lacks: $want"
+done
+for want in 'private_files /var/lib/ruya-update/download_job' 'private_files /var/lib/ruya-update/downloads.json' \
+    'private_files /var/lib/ruya-update/auto_restart /var/lib/ruya-update/last_check'; do
+    grep -qxF "    $want" "$here/vm-update-check.sh" && pass "vm-update-check.sh checks: $want" || fail "vm-update-check.sh lacks: $want"
+done
+# The files those lines name are the services' own.
+grep -q 'const JOB_FILE: &str = "download_job";' "$here/../services/ruya-update/src/service.rs" \
+    && grep -q 'const LEDGER_FILE: &str = "downloads.json";' "$here/../services/ruya-update/src/service.rs" \
+    && grep -q 'Some(dir.join("jobs"))' "$here/../services/ruya-store/src/main.rs" \
+    && pass "the checked file names are the ones ruya-store and ruya-update write" \
+    || fail "ruya-store or ruya-update renamed a state file: update private_files in the VM checks"
+
 # RUY-1129: vm-platform-check.sh identity and deputy (ADR-022 decision 4): the door's capabilities, the
 # helper's socket and bounding set (configured and live), its answer to the door's user and its refusal of
 # root and of a profile user, the door's own user (RUY-1137, ADR-047: its uids, its state, its allow-list,

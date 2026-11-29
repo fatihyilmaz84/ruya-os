@@ -17,6 +17,9 @@ blocking = "1"  # runs the blocking AddRemote off the executor; already in the t
 async-channel = "2"  # job events from the runner thread to the signal emitter; already in the tree through zbus
 ruya-jobs = { path = "../ruya-jobs" }  # the job record's rate, ETA and the download stats ledger (ADR-026, shared with ruya-update)
 ruya-calendar = { path = "../ruya-calendar" }  # the system zone's offset: the ledger's local day
+ruya-fs = { path = "../ruya-fs" }  # the atomic write of the state files and overrides (RUY-1356)
+serde = { version = "1", features = ["derive"] }  # the job table's lines (already in the tree)
+serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libflatpak = "0.7"  # transactions with bytes and a cancel (RUY-28: the CLI prints no bytes); MIT, over Fedora's flatpak-libs

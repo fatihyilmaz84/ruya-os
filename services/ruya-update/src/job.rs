@@ -6,6 +6,8 @@
 use crate::bootc::Progress;
 use ruya_jobs::rate::{eta_s, Rate};
 use ruya_jobs::record::State;
+use ruya_jobs::table::{Line, TableFile};
+use std::path::PathBuf;
 
 /// `percent` when every byte has arrived; the import and the deploy take it to `INSTALL_END`.
 pub const DOWNLOAD_END: u32 = 90;
@@ -313,6 +315,32 @@ impl Job {
         job.pause(&reason);
         Ok(job)
     }
+}
+
+/// The format of the kept job's file (`ruya_jobs::table`).
+pub const JOB_FORMAT: u64 = 1;
+
+/// The kept job is the one line of a `ruya_jobs::table` file ([`job_table`]): the module owns
+/// the frame and its damage policy, [`Job::to_json`] and [`Job::from_json`] the line.
+impl Line for Job {
+    fn decode(line: &str) -> Option<Job> {
+        Job::from_json(line).ok()
+    }
+
+    fn encode(&self) -> Option<String> {
+        Some(self.to_json())
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// The table at `path` that keeps the image job while it is paused or runs: a header
+/// `{"format":1,"counter":0}` (the job's name, `os-<seconds>`, is no `job-<n>`: the counter stays
+/// 0) and the job's line.
+pub fn job_table(path: impl Into<PathBuf>) -> TableFile {
+    TableFile::new(path, JOB_FORMAT)
 }
 
 #[cfg(test)]

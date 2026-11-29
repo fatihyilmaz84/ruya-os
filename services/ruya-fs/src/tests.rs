@@ -343,6 +343,20 @@ mod linux {
         assert_eq!(mode(&path), 0o600);
     }
 
+    #[test]
+    fn a_readable_write_is_0644_and_replaces_whole() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let path = tmp.path().join("org.example.App");
+        write_atomic(&path, b"private").expect("write");
+        write_atomic_readable(&path, b"[Context]").expect("replace");
+        assert_eq!(fs::read(&path).expect("read"), b"[Context]");
+        // 0644 less the process umask: a plain std write (0666 less the umask) shows that.
+        let probe = tmp.path().join("probe");
+        fs::write(&probe, b"x").expect("probe");
+        assert_eq!(mode(&path), mode(&probe) & 0o644);
+        assert!(!tmp.path().join("org.example.App.tmp").exists());
+    }
+
     /// A link named `planted` (in `base`) to a victim file; then `f` is written. The victim
     /// is untouched and `f` is a plain file with the new bytes.
     fn writes_over_a_planted_link(planted: &str) {
