@@ -142,6 +142,22 @@ impl Grants {
             .is_some_and(|h| h.keys.contains(key))
     }
 
+    /// The ROM ids the instance `id` holds this time, sorted (the ROM door's `ListRoms("held")`).
+    pub fn held_roms(&self, id: &Identity) -> Vec<String> {
+        self.held
+            .get(&instance(id))
+            .map(|h| h.roms.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The keys the instance `id` holds this time.
+    pub fn keys<'a>(&'a self, id: &Identity) -> impl Iterator<Item = &'a str> + 'a {
+        self.held
+            .get(&instance(id))
+            .into_iter()
+            .flat_map(|h| h.keys.iter().map(String::as_str))
+    }
+
     /// `key` was denied or cleared for `app_id` in `profile`: every instance of it loses that key.
     pub fn withdrawn(&mut self, profile: &str, app_id: &str, key: &str) {
         self.held.retain(|(p, _), h| {

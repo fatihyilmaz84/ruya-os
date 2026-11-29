@@ -3,7 +3,8 @@
 //! calls (`Manage`) read, set and clear the permissions and give launch grants. Pure apart from
 //! the injected reads (`identity.rs`) and the permission files (`store.rs`); time is passed in.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use ruya_flatpak::valid_app_id;
@@ -12,7 +13,7 @@ pub use ruya_profiles_client::Directory;
 
 use ruya_systems::Systems;
 
-use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIES};
+use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIES, ROMS_SYSTEM};
 use crate::grants::Grants;
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
 use crate::limits::{
@@ -66,6 +67,18 @@ impl Manager {
 /// A string argument's size and characters (`limits::text`); `InvalidArgument` otherwise.
 pub fn arg(s: &str, max: usize) -> Result<&str, Status> {
     limits::text(s, max).map_err(|_| Status::InvalidArgument)
+}
+
+/// Runs `f` on the shared core; `None` if a panic poisoned the lock (the call answers `failed`).
+/// The adapter and the ROM door's flows (`roms.rs`) take the core this way, never across an await.
+pub fn with<R>(core: &Mutex<Platform>, f: impl FnOnce(&mut Platform) -> R) -> Option<R> {
+    match core.lock() {
+        Ok(mut door) => Some(f(&mut door)),
+        Err(_) => {
+            eprintln!("ruya-platform: the core's lock is poisoned");
+            None
+        }
+    }
 }
 
 pub struct Platform {
@@ -137,10 +150,9 @@ impl Platform {
         &mut self.grants
     }
 
-    /// The gate of a call of `interface`, in this order: the connection's bucket (before any
-    /// read, so a flood costs nothing), the identity (cached per unique name; a new one may bind
-    /// a waiting launch grant), the instance's bucket, the profile (`gate`), the player's
-    /// permission for the interface's capability.
+    /// The gate of a call of `interface`: [`Platform::identify_caller`], then the player's
+    /// permission for the interface's capability. An interface no one key gates (a hooks-only
+    /// capability, `Registry::register_hooks`) is refused here: it checks its own keys.
     pub fn admit(
         &mut self,
         caller: &Caller<'_>,
@@ -151,6 +163,23 @@ impl Platform {
         let Some(key) = self.registry.key_of(interface) else {
             return Err(Status::NotAllowed);
         };
+        let id = self.identify_caller(caller, gate, now)?;
+        if self.state(&id.profile, &id.app_id, key)? != State::Allow {
+            return Err(Status::NotAllowed);
+        }
+        Ok(id)
+    }
+
+    /// Who calls, in this order: the connection's bucket (before any read, so a flood costs
+    /// nothing), the identity (cached per unique name; a new one may bind a waiting launch grant),
+    /// the instance's bucket, the profile (`gate`). Every call of an app passes it, through
+    /// [`Platform::admit`] or (the ROM door) directly.
+    pub fn identify_caller(
+        &mut self,
+        caller: &Caller<'_>,
+        gate: Gate,
+        now: Instant,
+    ) -> Result<Identity, Status> {
         if !self.by_name.take(&caller.name.to_owned(), now) {
             return Err(Status::RateLimited);
         }
@@ -188,9 +217,6 @@ impl Platform {
         if gate == Gate::ActiveProfile && id.profile != self.active {
             return Err(Status::NotAllowed);
         }
-        if self.state(&id.profile, &id.app_id, key)? != State::Allow {
-            return Err(Status::NotAllowed);
-        }
         Ok(id)
     }
 
@@ -211,11 +237,72 @@ impl Platform {
     /// instance (`grants.rs`). A ROM id the instance holds is no key: a pick never opens a
     /// library scope.
     pub fn may_use(&self, id: &Identity, key: &str) -> Result<bool, Status> {
-        Ok(match self.state(&id.profile, &id.app_id, key)? {
-            State::Allow => true,
-            State::Deny => false,
-            State::Ask => self.grants.holds_key(id, key),
-        })
+        Ok(self.use_states(id, &[key])?[0] == State::Allow)
+    }
+
+    /// The state of each of `keys` for the instance `id`, with one read of its permission file:
+    /// the player's choice, else the family's default, and an unset key the instance was granted
+    /// this time (`grants.rs`) is `Allow`. The ROM door tells a stored no (`Deny`) from a key
+    /// still to ask (`Ask`), which [`Platform::may_use`] folds into one `false`.
+    pub fn use_states(&self, id: &Identity, keys: &[&str]) -> Result<Vec<State>, Status> {
+        let choices = self.app_choices(&id.profile, &id.app_id)?;
+        Ok(keys
+            .iter()
+            .map(|key| match state_of(key, choices.get(*key).copied()) {
+                State::Ask if self.grants.holds_key(id, key) => State::Allow,
+                state => state,
+            })
+            .collect())
+    }
+
+    /// Does the instance `id` hold some `roms.<system>` key now, stored allowed or granted this
+    /// time? One read of its permission file; the ROM door asks it before it looks an entry's
+    /// system up, so an app with no such key costs no GameData1 call.
+    pub fn may_use_some_system(&self, id: &Identity) -> Result<bool, Status> {
+        let system_key = |key: &str| family(key).is_some_and(|f| f.key == ROMS_SYSTEM);
+        let choices = self.app_choices(&id.profile, &id.app_id)?;
+        Ok(choices
+            .iter()
+            .any(|(key, allowed)| *allowed && system_key(key))
+            || self.grants.keys(id).any(system_key))
+    }
+
+    /// The player's choices for (profile, app); a file that cannot be read fails closed.
+    fn app_choices(&self, profile: &str, app_id: &str) -> Result<BTreeMap<String, bool>, Status> {
+        match self.store.load(profile) {
+            Ok(mut apps) => Ok(apps.remove(app_id).unwrap_or_default()),
+            Err(err) => {
+                eprintln!("ruya-platform: permissions of {profile} not readable: {err}");
+                Err(Status::Failed)
+            }
+        }
+    }
+
+    /// The unique names identified as the instance `scope` of `profile`, sorted: where a signal
+    /// for that instance alone goes (the ROM door's `RomAccessResponse`).
+    pub fn names_of(&self, profile: &str, scope: &str) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .names
+            .iter()
+            .filter(|(_, id)| id.profile == profile && id.scope == scope)
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The systems of the image's systems file, `None` when it was not read
+    /// (`capabilities::known_system`).
+    pub fn systems(&self) -> Option<&Systems> {
+        self.systems.as_ref()
+    }
+
+    /// Is `profile` a temporary guest (Profiles1's ListGuests)? A guest keeps nothing: the ROM
+    /// door turns its Always into Only this time.
+    pub fn is_guest(&self, profile: &str) -> bool {
+        self.profiles
+            .as_ref()
+            .is_some_and(|dir| dir.guests.contains(profile))
     }
 
     /// Profiles1 said which profiles exist (with its admins and temporary guests) and which is

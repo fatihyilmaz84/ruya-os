@@ -9,6 +9,7 @@
 pub mod capabilities;
 pub mod dbus;
 pub mod door;
+pub mod gamedata;
 pub mod grants;
 pub mod identity;
 pub mod lifecycle;
@@ -17,6 +18,7 @@ pub mod limits;
 pub mod mock;
 pub mod procfs;
 pub mod registry;
+pub mod roms;
 pub mod status;
 pub mod store;
 

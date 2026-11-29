@@ -3,7 +3,10 @@
 //! permission) and tells every handler what it must forget (a connection that left, an instance
 //! that ended, a profile that was removed, a key denied or cleared). A new capability registers
 //! here; the door is not edited. Lifecycle (`lifecycle.rs`) is the first. A gating key is an exact
-//! family of the one key table (`capabilities.rs`), so its default is defined.
+//! family of the one key table (`capabilities.rs`), so its default is defined. A capability gated
+//! per call by more than one key (the ROM door, `roms.rs`: one key per scope) registers its hooks
+//! only ([`Registry::register_hooks`]): `admit` refuses its interface, it identifies the caller
+//! itself (`Platform::identify_caller`) and checks its keys with `Platform::use_states`.
 
 use std::any::Any;
 
@@ -26,7 +29,8 @@ pub trait Handler: Any + Send {
 
 struct Entry {
     interface: &'static str,
-    key: &'static str,
+    /// `None` for a hooks-only capability (`register_hooks`): no one key gates it.
+    key: Option<&'static str>,
     handler: Box<dyn Handler>,
 }
 
@@ -67,6 +71,7 @@ impl Registry {
             crate::lifecycle::KEY,
             Box::<crate::lifecycle::Lifecycle>::default(),
         )?;
+        registry.register_hooks(crate::roms::INTERFACE, Box::<crate::roms::Roms>::default())?;
         Ok(registry)
     }
 
@@ -76,12 +81,32 @@ impl Registry {
         key: &'static str,
         handler: Box<dyn Handler>,
     ) -> Result<(), RegistryError> {
+        if !family(key).is_some_and(|f| f.is_exact() && f.key == key) {
+            return Err(RegistryError::BadKey(key));
+        }
+        self.push(interface, Some(key), handler)
+    }
+
+    /// A capability that hears the door's hooks but is gated by no one key: `key_of` is `None` for
+    /// it, so `Platform::admit` refuses its interface (`not-allowed`) and it checks each call
+    /// itself.
+    pub fn register_hooks(
+        &mut self,
+        interface: &'static str,
+        handler: Box<dyn Handler>,
+    ) -> Result<(), RegistryError> {
+        self.push(interface, None, handler)
+    }
+
+    fn push(
+        &mut self,
+        interface: &'static str,
+        key: Option<&'static str>,
+        handler: Box<dyn Handler>,
+    ) -> Result<(), RegistryError> {
         let name = interface.strip_prefix("org.ruyaos.Platform1.");
         if !name.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric())) {
             return Err(RegistryError::BadInterface(interface));
-        }
-        if !family(key).is_some_and(|f| f.is_exact() && f.key == key) {
-            return Err(RegistryError::BadKey(key));
         }
         if self.entries.iter().any(|e| e.interface == interface) {
             return Err(RegistryError::Duplicate(interface));
@@ -99,7 +124,7 @@ impl Registry {
         self.entries
             .iter()
             .find(|e| e.interface == interface)
-            .map(|e| e.key)
+            .and_then(|e| e.key)
     }
 
     /// The handler of `interface` as its own type.
@@ -207,6 +232,33 @@ mod tests {
             r.handler_mut::<Probe>("org.ruyaos.Platform1.Quiet")
                 .is_none(),
             "another type"
+        );
+    }
+
+    /// A hooks-only capability hears every hook, has no gating key, and is one interface like the
+    /// others (a duplicate or a bad name is refused).
+    #[test]
+    fn a_hooks_only_capability_hears_the_hooks_and_no_key_gates_it() {
+        let mut r = Registry::default();
+        r.register_hooks("org.ruyaos.Platform1.Probe", Box::<Probe>::default())
+            .expect("registers");
+        assert_eq!(r.key_of("org.ruyaos.Platform1.Probe"), None);
+        r.instance_ended("p1", "app-flatpak-org.x.App-7.scope");
+        r.profile_gone("p2");
+        let probe = r
+            .handler_mut::<Probe>("org.ruyaos.Platform1.Probe")
+            .expect("typed access");
+        assert_eq!(
+            probe.seen,
+            ["ended p1 app-flatpak-org.x.App-7.scope", "profile p2"]
+        );
+        assert_eq!(
+            r.register("org.ruyaos.Platform1.Probe", "lifecycle", Box::new(Quiet)),
+            Err(RegistryError::Duplicate("org.ruyaos.Platform1.Probe"))
+        );
+        assert_eq!(
+            r.register_hooks("org.ruyaos.Profiles1", Box::new(Quiet)),
+            Err(RegistryError::BadInterface("org.ruyaos.Profiles1"))
         );
     }
 

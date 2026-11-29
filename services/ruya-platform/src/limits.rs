@@ -151,6 +151,26 @@ pub const MAX_ROM_ID: usize = 64;
 pub const MAX_SCOPE: usize = 255;
 pub const MAX_EVENT: usize = 16;
 
+/// The ROM door's limits (ADR-048 A10 point 4, A11 points 1 and 2; `roms.rs`).
+/// A request id (`AnswerAccess`, `CancelRomAccess`): the door makes 32 hex digits; this bounds the
+/// text first.
+pub const MAX_REQUEST: usize = 64;
+/// A request's `scope` and `ListRoms`' scope (`pick`, `hash`, `system`, `all`, `held` or a system
+/// id).
+pub const MAX_ROM_SCOPE: usize = ruya_ids::MAX_SYSTEM_ID;
+/// The SHA-1s of one `hash` request.
+pub const MAX_SHA1S: usize = 16;
+/// The records of one `ListRoms` page, and of one GameData1 `ListEntries` page.
+pub const MAX_PAGE: u32 = 500;
+/// The fds the door holds in flight at once, every instance together; beyond it `OpenRom` is
+/// `rate-limited` and every fd of that call is closed.
+pub const MAX_FDS_IN_FLIGHT: usize = 512;
+/// How long a request waits for its answer before it ends `cancelled`.
+pub const REQUEST_FOR: Duration = Duration::from_secs(600);
+/// After this many requests the player cancelled or denied, an instance's every further request
+/// ends `cancelled` at once until it ends.
+pub const MAX_REFUSALS: u32 = 3;
+
 #[cfg(test)]
 mod tests {
     use super::*;

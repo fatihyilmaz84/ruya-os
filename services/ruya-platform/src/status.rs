@@ -11,12 +11,16 @@ pub enum Status {
     NotRegistered,
     Saved,
     Timeout,
+    Cancelled,
+    Busy,
+    NotFound,
+    Unavailable,
     Failed,
 }
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 10] = [
+    pub const ALL: [Status; 14] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
@@ -26,6 +30,10 @@ impl Status {
         Status::NotRegistered,
         Status::Saved,
         Status::Timeout,
+        Status::Cancelled,
+        Status::Busy,
+        Status::NotFound,
+        Status::Unavailable,
         Status::Failed,
     ];
 
@@ -40,6 +48,10 @@ impl Status {
             Status::NotRegistered => "not-registered",
             Status::Saved => "saved",
             Status::Timeout => "timeout",
+            Status::Cancelled => "cancelled",
+            Status::Busy => "busy",
+            Status::NotFound => "not-found",
+            Status::Unavailable => "unavailable",
             Status::Failed => "failed",
         }
     }
