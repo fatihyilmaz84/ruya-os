@@ -31,6 +31,7 @@
 //! 0600, flushed, renamed over the file, the folder flushed. The temporary name is fixed, so the
 //! caller serialises its writes to one table (one lock around the save, as every service has).
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -138,10 +139,11 @@ pub fn parse<T: Line>(bytes: &[u8], format: u64) -> Result<Loaded<T>, Unreadable
         )));
     }
     let mut jobs: Vec<T> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut dropped = 0;
     for line in lines {
         match T::decode(line) {
-            Some(job) if !jobs.iter().any(|j| j.id() == job.id()) => {
+            Some(job) if seen.insert(job.id().to_string()) => {
                 counter = counter.max(job_number(job.id()).unwrap_or(0));
                 jobs.push(job);
             }
