@@ -696,6 +696,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// A hooks-only capability (`Registry::register_hooks`): no one key admits `interface`, even
+    /// for an app the door identifies, and `Registry::served()` serves its handler `H`.
+    pub fn assert_hooks_only<H: crate::registry::Handler>(
+        door: &mut Platform,
+        caller: &Caller<'_>,
+        interface: &str,
+        now: Instant,
+    ) {
+        assert_eq!(door.registry_mut().key_of(interface), None);
+        assert_eq!(
+            door.admit(caller, interface, Gate::ActiveProfile, now)
+                .err(),
+            Some(Status::NotAllowed)
+        );
+        assert!(Registry::served()
+            .expect("registers")
+            .handler_mut::<H>(interface)
+            .is_some());
+    }
+
     /// Profiles1's directory of `ids`, with no admin and no temporary guest.
     pub fn known(ids: &[&str]) -> Directory {
         directory(ids, &[], &[])

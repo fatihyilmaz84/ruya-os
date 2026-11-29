@@ -1616,16 +1616,11 @@ mod tests {
     #[test]
     fn the_manager_interface_is_admitted_by_no_one_key_and_is_served() {
         let (t, apps) = setup(&[(1, MANAGER, "1")]);
-        let mut door = t.door();
-        assert_eq!(door.registry_mut().key_of(INTERFACE), None);
-        assert_eq!(
-            door.admit(&apps[0].caller(), INTERFACE, Gate::ActiveProfile, t.now)
-                .err(),
-            Some(Status::NotAllowed)
+        crate::door::tests::assert_hooks_only::<RomsManage>(
+            &mut t.door(),
+            &apps[0].caller(),
+            INTERFACE,
+            t.now,
         );
-        assert!(crate::registry::Registry::served()
-            .expect("registers")
-            .handler_mut::<RomsManage>(INTERFACE)
-            .is_some());
     }
 }
