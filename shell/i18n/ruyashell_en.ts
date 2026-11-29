@@ -3076,18 +3076,17 @@ This can&apos;t be undone.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+14"/>
-        <location line="+91"/>
+        <location line="+95"/>
         <source>Games</source>
         <translation>Games</translation>
     </message>
     <message>
-        <location line="-80"/>
-        <location line="+4"/>
+        <location line="-83"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-3"/>
+        <location line="+4"/>
         <source>Options</source>
         <translation>Options</translation>
     </message>
@@ -3105,7 +3104,18 @@ This can&apos;t be undone.</translation>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="-8"/>
+        <source>Resume</source>
+        <translation>Resume</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open</source>
+        <comment>Hint: start an app</comment>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Show</source>
         <translation>Show</translation>
     </message>
@@ -6474,11 +6484,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-209"/>
         <location line="+211"/>
+        <location line="+832"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-211"/>
+        <location line="-1043"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -6554,18 +6565,23 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+571"/>
-        <location line="+14"/>
-        <location line="+4"/>
+        <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-16"/>
+        <location line="-14"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
+        <source>Open</source>
+        <comment>Hint: start an app</comment>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Options</source>
         <translation>Options</translation>
     </message>
@@ -6575,7 +6591,7 @@ This can&apos;t be undone.</translation>
         <translation>The chosen sound theme can&apos;t be used. The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-253"/>
+        <location line="-257"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -6618,7 +6634,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+797"/>
-        <location line="+13"/>
+        <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
         <translation>Sections</translation>
