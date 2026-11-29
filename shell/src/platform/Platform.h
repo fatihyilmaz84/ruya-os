@@ -45,8 +45,9 @@ public:
     // an admin any profile's, a guest nobody's and nobody changes a guest's (its choices would die
     // with it: it has the defaults only). With `key`, an admin-only family (ADR-048 A3: the
     // `adminOnly` of `capabilities`, matched by equality) needs an admin signed in as well. A key
-    // the last ListCapabilities did not list as admin only follows the rule without it (a pane
-    // lists the families first; the service refuses an admin-only key from a non-admin itself).
+    // the last ListCapabilities did not list as admin only follows the rule without it (the
+    // service refuses an admin-only key from a non-admin itself). Fails closed: while that list is
+    // empty (not loaded yet) the answer is always false, so a pane lists the families first.
     Q_INVOKABLE bool mayChange(const QString &profileId, const QString &key = QString()) const;
 
     Q_INVOKABLE void refreshCapabilities();

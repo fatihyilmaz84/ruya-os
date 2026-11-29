@@ -6,9 +6,9 @@
 
 // In-memory Platform1.Manage as the service serves it: the service's families (lifecycle allowed
 // while unset, the ROM families asking, roms.manage admin only), choices allowed, denied or
-// cleared per profile. Answers asynchronously, like D-Bus. It takes a key of a listed family by its
-// text before the "<" and checks no parameter (the service's key table does; the shell parses no
-// key), and leaves the admin rule to Platform::mayChange.
+// cleared per profile. Answers asynchronously, like D-Bus. It accepts exactly the keys the
+// service's table does (the exact keys, `rom.` plus a lowercase SHA-1, `roms.` plus a system id),
+// and leaves the admin rule to Platform::mayChange.
 class MockPlatformBackend final : public PlatformBackend
 {
     Q_OBJECT

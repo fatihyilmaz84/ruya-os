@@ -62,7 +62,9 @@ Platform *Platform::create(QQmlEngine *qmlEngine, QJSEngine *)
 bool Platform::mayChange(const QString &profileId, const QString &key) const
 {
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
-    if (!profiles || profileId.isEmpty())
+    // Fail closed: without the families (not loaded yet, or the service did not answer) the
+    // admin-only flag is unknown, so nobody may change anything.
+    if (!profiles || profileId.isEmpty() || m_capabilities.isEmpty())
         return false;
     // A temporary guest is the active profile (it is not in `profiles`, so `active` is empty) or a
     // guest-role profile is: it has the defaults only. A target that is a temporary guest has them
@@ -122,8 +124,14 @@ void Platform::clearPermission(const QString &profileId, const QString &appId, c
 
 void Platform::mockReset()
 {
-    if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get()))
+    if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get())) {
         mock->reset();
+        // Back to the unloaded state: no families listed yet (mayChange fails closed on it).
+        if (!m_capabilities.isEmpty()) {
+            m_capabilities.clear();
+            emit capabilitiesChanged();
+        }
+    }
 }
 
 void Platform::mockRefreshDelayed(int ms, const QString &profileId)
