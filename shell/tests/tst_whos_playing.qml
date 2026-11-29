@@ -386,7 +386,7 @@ Item {
             signIn()
             keyClick(Qt.Key_Up)
             tryVerify(() => find("sectionNav").activeFocus, 2000)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("page_settings") !== null && find("page_settings").activeFocus, 2000)

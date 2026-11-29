@@ -194,7 +194,7 @@ Item {
                     for (const st of states) {
                         bench.nav.u = u
                         bench.nav.section = st[1]
-                        bench.nav.currentIndex = st[2] ? 4 : 0
+                        bench.nav.currentIndex = st[2] ? 5 : 0
                         if (st[2]) bench.nav.forceActiveFocus(); else bench.forceActiveFocus()
                         wait(300)
                         grabImage(bench).save(shotsDir + "/gear-" + lang + "-" + (u === 1 ? "1080" : "720")

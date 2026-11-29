@@ -94,7 +94,7 @@ Item {
 
         function openSettings() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Settings
             tryCompare(tc.shell, "currentPage", "settings")
@@ -326,7 +326,7 @@ Item {
         function test_a_replaced_page_goes_after_the_glide() {
             Theme.motionFactor = 1.0           // real time: the subject is an order relative to the glide's duration (T-463; flaked at 0.1)
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 3; ++i)
+            for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Store
             tryCompare(tc.shell, "currentPage", "store")

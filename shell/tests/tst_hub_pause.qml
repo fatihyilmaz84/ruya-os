@@ -525,7 +525,7 @@ Item {
             start()
             verify(DeviceSettings.pauseGamesInHub, "on by default")
             keyClick(Qt.Key_Up)                              // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                          // Settings
             tryCompare(tc.shell, "currentPage", "settings")
@@ -990,7 +990,7 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             start()
             keyClick(Qt.Key_Up)                              // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                          // Settings
             tryCompare(tc.shell, "currentPage", "settings")

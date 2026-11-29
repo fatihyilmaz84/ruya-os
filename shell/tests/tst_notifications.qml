@@ -81,7 +81,7 @@ Item {
         function toBell() {
             keyClick(Qt.Key_Up)
             tryVerify(() => find("sectionNav").activeFocus, 2000, "the nav has focus")
-            for (let i = 0; i < 5; ++i)
+            for (let i = 0; i < 6; ++i)
                 keyClick(Qt.Key_Right)
             tryVerify(() => bellFocused(), 2000, "Right along the nav reaches the bell")
         }
@@ -764,7 +764,7 @@ Item {
         function test_bell_on_section_pages() {
             keyClick(Qt.Key_Up)
             tryVerify(() => find("sectionNav").activeFocus, 2000)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                 // the gear: Settings
             tryCompare(tc.shell, "currentPage", "settings")
@@ -787,7 +787,7 @@ Item {
             post("Ada's", tc.t0)
             keyClick(Qt.Key_Up)
             tryVerify(() => find("sectionNav").activeFocus, 2000)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                 // the gear: Settings
             tryCompare(tc.shell, "currentPage", "settings")

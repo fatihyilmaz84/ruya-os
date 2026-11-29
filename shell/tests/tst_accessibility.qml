@@ -77,7 +77,7 @@ Item {
 
         function openStore() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 3; ++i)
+            for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Right)
             compare(find("sectionNav").currentKey, "store")
             keyClick(Qt.Key_Return)
@@ -147,7 +147,7 @@ Item {
             signInAsAda()
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "settings")
@@ -469,7 +469,7 @@ Item {
 
         function openProfilesPane() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "settings")

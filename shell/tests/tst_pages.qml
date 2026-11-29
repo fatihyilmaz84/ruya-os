@@ -101,6 +101,7 @@ Item {
         function test_each_section_opens_its_page_data() {
             return [
                 { tag: "games", focusName: "gamesGrid" },   // T-113: real page
+                { tag: "apps", focusName: "appsGrid" },     // RUY-1150: real page
                 { tag: "media", focusName: "pagePlaceholder" },
                 { tag: "store", focusName: "storeCards_featured" },   // T-111
                 { tag: "settings", focusName: "categoryList" },   // T-103: real page
@@ -273,6 +274,7 @@ Item {
         function test_nav_on_each_section_page_data() {
             return [
                 { tag: "games", focusName: "gamesGrid" },
+                { tag: "apps", focusName: "appsGrid" },
                 { tag: "media", focusName: "pagePlaceholder" },
                 { tag: "store", focusName: "storeCards_featured" },
                 { tag: "settings", focusName: "categoryList" },
@@ -326,9 +328,15 @@ Item {
             openSection("games")
             tryVerify(() => find("gamesGrid").activeFocus)
             keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "apps")
+            tryVerify(() => find("appsGrid").activeFocus, 2000)
+            compare(find("sectionNav").section, "apps")
+            keyClick(Qt.Key_PageDown)
             tryCompare(tc.shell, "currentPage", "media")
             tryVerify(() => find("pagePlaceholder").activeFocus, 2000)
             compare(find("sectionNav").section, "media")
+            keyClick(Qt.Key_PageUp)
+            tryCompare(tc.shell, "currentPage", "apps")
             keyClick(Qt.Key_PageUp)
             tryCompare(tc.shell, "currentPage", "games")
             tryVerify(() => find("gamesGrid").activeFocus, 2000)

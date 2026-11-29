@@ -147,13 +147,16 @@ Item {
         }
 
         function test_each_kind_has_its_icon() {
+            // At most two chips fit beside the nav (the Apps pill, RUY-1150, took the third's room): kinds in pairs.
             Batteries.mockClear()
             Batteries.mockSet("h", 70, "discharging", "headset", "WH-1000XM4")
             Batteries.mockSet("k", 71, "discharging", "keyboard", "Ruya Keys")
-            Batteries.mockSet("m", 72, "discharging", "mouse", "Ruya Mouse")
-            tryVerify(() => chip("m") !== null && chip("k") !== null && chip("h") !== null)
+            tryVerify(() => chip("k") !== null && chip("h") !== null)
             compare(kindIcon("h"), "headphones")
             compare(kindIcon("k"), "keyboard")
+            Batteries.mockRemove("h")
+            Batteries.mockSet("m", 72, "discharging", "mouse", "Ruya Mouse")
+            tryVerify(() => chip("m") !== null && chip("h") === null)
             compare(kindIcon("m"), "mouse")
             Batteries.mockRemove("m")
             Batteries.mockRemove("k")
@@ -188,29 +191,32 @@ Item {
             compare(inChip("pad-1", "batteryPercent").color, Theme.text, "charging at 9 % is not a warning")
         }
 
-        function test_lowest_first_and_a_plus_n_beyond_three() {
+        function test_lowest_first_and_a_plus_n_beyond_the_slots() {
             Batteries.mockPopulate()
             // mouse 12, pad-2 41, pad-1 62 (charging), headset 78, keyboard 94. The slots go to pads and
             // headsets first, the lowest first (T-301); beside the "N more" chip (whose words are wider than the
-            // old "+N") two chips fit here, the three only when nothing is left over.
+            // old "+N") one chip fits here (two with the nav of before the Apps pill, RUY-1150), the two only when
+            // nothing is left over.
             tryCompare(find("batteryMore"), "visible", true)
-            tryCompare(find("batteryMore"), "count", 3)
-            tryVerify(() => chipIds().length === 2)
-            compare(chipIds(), ["pad-2", "pad-1"], "the lowest pads and headsets, lowest first, not the mouse at 12")
+            tryCompare(find("batteryMore"), "count", 4)
+            tryVerify(() => chipIds().length === 1)
+            compare(chipIds(), ["pad-2"], "the lowest pad or headset, not the mouse at 12")
+            compare(chip("pad-1"), null)
             compare(chip("headset-1"), null)
             compare(chip("mouse-1"), null)
             compare(chip("keyboard-1"), null)
             compare(find("batteryMore").Accessible.name,
-                    "3 more devices with a battery: WH-1000XM4 78 percent, Ruya Mouse 12 percent, Ruya Keyboard 94 percent")
+                    "4 more devices with a battery: DualSense Wireless Controller 62 percent, WH-1000XM4 78 percent, Ruya Mouse 12 percent, Ruya Keyboard 94 percent")
             // Drop one: the count follows.
             Batteries.mockRemove("mouse-1")
-            tryCompare(find("batteryMore"), "count", 2)
-            compare(chipIds(), ["pad-2", "pad-1"])
-            // Down to three devices: all three are chips and nothing is left for the "N more" chip.
+            tryCompare(find("batteryMore"), "count", 3)
+            compare(chipIds(), ["pad-2"])
+            // Down to two devices: both are chips and nothing is left for the "N more" chip.
             Batteries.mockRemove("keyboard-1")
+            Batteries.mockRemove("headset-1")
             tryCompare(find("batteryMore"), "visible", false)
-            tryVerify(() => chip("headset-1") !== null)
-            compare(chipIds(), ["pad-2", "pad-1", "headset-1"])
+            tryVerify(() => chip("pad-1") !== null)
+            compare(chipIds(), ["pad-2", "pad-1"])
         }
 
         function test_equal_levels_put_the_discharging_one_first() {

@@ -577,7 +577,7 @@ Item {
             tc.shell.destroy()
 
             signIn(component)
-            openSection(3, "store")
+            openSection(4, "store")
             tryVerify(() => find("storeCards_featured") && find("storeCards_featured").activeFocus, 2000)
             const rows = find("storeRows")
             verify(listEnd(rows) <= find("hintBar").y + 0.5, label + ": the Store rows end at " + listEnd(rows) + ", the hint bar starts at " + find("hintBar").y)
@@ -603,7 +603,7 @@ Item {
         function test_store_cards_use_the_compact_size() {
             signIn()
             const u = tc.shell.u
-            openSection(3, "store")
+            openSection(4, "store")
             const row = find("storeCards_featured")
             tryVerify(() => row && row.activeFocus, 2000)
             const card = row.currentItem
@@ -728,7 +728,7 @@ Item {
                 tc.shell.destroy()
 
                 signIn()
-                openSection(3, "store")
+                openSection(4, "store")
                 tryVerify(() => find("storeCards_featured").activeFocus, 2000)
                 shoot(out + "store-" + theme)
                 keyClick(Qt.Key_Right)
