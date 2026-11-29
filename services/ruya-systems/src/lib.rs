@@ -62,7 +62,7 @@ struct FileDoc {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // a system: exactly id, name, libretro
+#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions
 struct SystemDoc {
     id: String,
     name: String,
