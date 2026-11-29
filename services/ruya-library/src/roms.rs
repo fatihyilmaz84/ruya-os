@@ -222,7 +222,10 @@ mod tests {
     #[test]
     fn a_set_with_an_absent_member_is_unavailable() {
         let item = item_of(&record(3, "Away", &["a.cue", "a.bin"], false), &names()).unwrap();
-        assert!(!crate::games::available(&item), "its installation is not available");
+        assert!(
+            !crate::games::available(&item),
+            "its installation is not available"
+        );
         assert!(!item.rom.unwrap().available);
         // A record that does not say so is not shown as there.
         let mut silent = record(4, "Silent", &["s.bin"], true);
