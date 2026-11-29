@@ -3570,14 +3570,14 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Connect the drive this game is on.</source>
-        <translation>Bu oyunun bulunduğu sürücüyü takın.</translation>
+        <location line="+9"/>
+        <source>Open ROM Manager to play.</source>
+        <translation>ROM Yöneticisi&apos;ni açın.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Open ROM Manager to play.</source>
-        <translation>Oynamak için ROM Yöneticisi&apos;ni açın.</translation>
+        <source>Connect this game&apos;s drive.</source>
+        <translation>Oyunun sürücüsünü takın.</translation>
     </message>
     <message>
         <location line="+26"/>

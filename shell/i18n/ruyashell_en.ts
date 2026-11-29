@@ -3576,14 +3576,14 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Connect the drive this game is on.</source>
-        <translation>Connect the drive this game is on.</translation>
+        <location line="+9"/>
+        <source>Open ROM Manager to play.</source>
+        <translation>Open ROM Manager to play.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Open ROM Manager to play.</source>
-        <translation>Open ROM Manager to play.</translation>
+        <source>Connect this game&apos;s drive.</source>
+        <translation>Connect this game&apos;s drive.</translation>
     </message>
     <message>
         <location line="+26"/>

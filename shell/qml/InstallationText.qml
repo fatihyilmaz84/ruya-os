@@ -40,7 +40,8 @@ QtObject {
     function romPlayReason(item) {
         if (language === undefined || item?.source !== "rom")
             return ""
-        return unavailable(item) ? qsTr("Connect the drive this game is on.") : qsTr("Open ROM Manager to play.")
+        // One toast line: short enough for its width in Turkish too (04 §6).
+        return unavailable(item) ? qsTr("Connect this game's drive.") : qsTr("Open ROM Manager to play.")
     }
 
     // The installation Play uses has its files missing (a ROM set with a member on an absent drive).

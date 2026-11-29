@@ -189,7 +189,7 @@ Item {
             verify(!find("fact_discs"), "one disc: no Discs fact")
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 2)
-            compare(lastToast().text, "Connect the drive this game is on.")
+            compare(lastToast().text, "Connect this game's drive.")
             compare(Session.running.length, 0)
         }
 
