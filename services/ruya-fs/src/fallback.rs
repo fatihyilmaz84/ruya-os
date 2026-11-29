@@ -3,6 +3,7 @@
 //! between the look and the call can win; only the Linux handles ([`crate`] on Linux) close that.
 //! Modes and folder flushes are Unix notions and do nothing here; links cannot be made.
 
+use crate::walk::Meta;
 use crate::{Found, Kind};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -113,10 +114,18 @@ impl Dir {
         ))
     }
 
-    pub(crate) fn entries(&self) -> io::Result<Vec<OsString>> {
-        fs::read_dir(&self.path)?
-            .map(|e| e.map(|e| e.file_name()))
-            .collect()
+    pub(crate) fn entry_iter(&self) -> io::Result<impl Iterator<Item = io::Result<OsString>>> {
+        Ok(fs::read_dir(&self.path)?.map(|e| e.map(|e| e.file_name())))
+    }
+
+    pub(crate) fn meta(&self, name: &OsStr) -> io::Result<Meta> {
+        Ok(Meta::from_metadata(&fs::symlink_metadata(
+            self.path.join(name),
+        )?))
+    }
+
+    pub(crate) fn own_meta(&self) -> io::Result<Meta> {
+        Ok(Meta::from_metadata(&fs::metadata(&self.path)?))
     }
 
     pub(crate) fn mode(&self) -> io::Result<u32> {

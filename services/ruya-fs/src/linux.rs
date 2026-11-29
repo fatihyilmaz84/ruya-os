@@ -4,6 +4,7 @@
 //! opened cannot redirect anything, and an entry that is a link is never followed (`O_NOFOLLOW`,
 //! `AT_SYMLINK_NOFOLLOW`).
 
+use crate::walk::Meta;
 use crate::{Found, Kind};
 use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -37,7 +38,32 @@ fn kind_of(st_mode: u32) -> Kind {
     }
 }
 
+/// A `struct stat` number as `u64`: its type differs by architecture (signed or not, 32 or 64
+/// bits); a negative one cannot be, and is 0.
+fn wide(n: impl TryInto<u64>) -> u64 {
+    n.try_into().unwrap_or(0)
+}
+
+fn meta_of(st: &rfs::Stat) -> Meta {
+    Meta {
+        kind: kind_of(st.st_mode),
+        bytes: wide(st.st_blocks).saturating_mul(512),
+        dev: wide(st.st_dev),
+        ino: wide(st.st_ino),
+        links: wide(st.st_nlink),
+    }
+}
+
 impl Dir {
+    /// The folder an open descriptor names; anything else is refused (`shown` is its name for
+    /// the message). The descriptor is used as it comes: no flag is changed.
+    pub(crate) fn from_fd(fd: OwnedFd, shown: &Path) -> io::Result<Dir> {
+        if kind_of(rfs::fstat(&fd)?.st_mode) != Kind::Dir {
+            return Err(crate::not_a_folder(&shown.display().to_string()));
+        }
+        Ok(Dir { fd })
+    }
+
     /// The trusted folder at `path` (links in `path` itself are the caller's to trust).
     pub(crate) fn open(path: &Path) -> io::Result<Dir> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
@@ -181,17 +207,32 @@ impl Dir {
         Ok(rfs::symlinkat(target, &self.fd, name)?)
     }
 
-    /// The names in this folder (`.` and `..` left out).
-    pub(crate) fn entries(&self) -> io::Result<Vec<OsString>> {
-        let mut names = Vec::new();
-        for entry in rfs::Dir::read_from(&self.fd)? {
-            let entry = entry?;
-            let bytes = entry.file_name().to_bytes();
-            if bytes != b"." && bytes != b".." {
-                names.push(OsStr::from_bytes(bytes).to_os_string());
-            }
-        }
-        Ok(names)
+    /// The names in this folder (`.` and `..` left out), one at a time.
+    pub(crate) fn entry_iter(&self) -> io::Result<impl Iterator<Item = io::Result<OsString>>> {
+        Ok(
+            rfs::Dir::read_from(&self.fd)?.filter_map(|entry| match entry {
+                Err(e) => Some(Err(io::Error::from(e))),
+                Ok(entry) => {
+                    let bytes = entry.file_name().to_bytes();
+                    (bytes != b"." && bytes != b"..")
+                        .then(|| Ok(OsStr::from_bytes(bytes).to_os_string()))
+                }
+            }),
+        )
+    }
+
+    /// What `name` is and weighs, not following a link.
+    pub(crate) fn meta(&self, name: &OsStr) -> io::Result<Meta> {
+        Ok(meta_of(&rfs::statat(
+            &self.fd,
+            name,
+            AtFlags::SYMLINK_NOFOLLOW,
+        )?))
+    }
+
+    /// What this folder itself is and weighs.
+    pub(crate) fn own_meta(&self) -> io::Result<Meta> {
+        Ok(meta_of(&rfs::fstat(&self.fd)?))
     }
 
     /// This folder's permission bits.

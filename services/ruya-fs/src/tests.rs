@@ -252,6 +252,66 @@ mod linux {
         assert!(err.to_string().contains("not a regular file"), "{err}");
     }
 
+    fn fd_of(path: &Path) -> std::os::fd::OwnedFd {
+        std::os::fd::OwnedFd::from(fs::File::open(path).expect("open"))
+    }
+
+    #[test]
+    fn from_fd_takes_a_folder_descriptor() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        fs::create_dir(tmp.path().join("d")).expect("dir");
+        fs::write(tmp.path().join("d/f"), "data").expect("file");
+        let dir = Dir::from_fd(fd_of(tmp.path())).expect("a folder");
+        assert!(dir.path().starts_with("/proc/self/fd/"), "{:?}", dir.path());
+        assert_eq!(dir.read(Path::new("d/f"), 100).expect("read"), b"data");
+        assert_eq!(
+            dir.kind(Path::new("d")).expect("kind"),
+            Some(Kind::Dir),
+            "paths below it work"
+        );
+        dir.write(Path::new("d/g"), b"new").expect("write");
+        assert_eq!(fs::read(tmp.path().join("d/g")).expect("read"), b"new");
+    }
+
+    #[test]
+    fn a_folder_descriptor_still_names_the_folder_after_it_was_moved() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        fs::create_dir(tmp.path().join("vol")).expect("dir");
+        fs::write(tmp.path().join("vol/f"), "data").expect("file");
+        let dir = Dir::from_fd(fd_of(&tmp.path().join("vol"))).expect("a folder");
+        fs::rename(tmp.path().join("vol"), tmp.path().join("moved")).expect("rename");
+        fs::create_dir(tmp.path().join("vol")).expect("another folder at the old path");
+        assert_eq!(dir.read(Path::new("f"), 100).expect("read"), b"data");
+    }
+
+    #[test]
+    fn from_fd_refuses_what_is_not_a_folder() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        fs::write(tmp.path().join("f"), "x").expect("file");
+        let err = Dir::from_fd(fd_of(&tmp.path().join("f"))).expect_err("a file");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("is not a folder"), "{err}");
+        // A pipe: a FIFO opened for both ends does not block.
+        let fifo = tmp.path().join("pipe");
+        mkfifo(&fifo);
+        let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NONBLOCK;
+        let pipe = rustix::fs::openat(rustix::fs::CWD, &fifo, flags, rustix::fs::Mode::empty())
+            .expect("open the pipe");
+        let err = Dir::from_fd(pipe).expect_err("a pipe");
+        assert!(err.to_string().contains("is not a folder"), "{err}");
+        // A link opened as a link (O_PATH | O_NOFOLLOW) is not a folder either.
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("l")).expect("link");
+        let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::NOFOLLOW;
+        let link = rustix::fs::openat(
+            rustix::fs::CWD,
+            tmp.path().join("l"),
+            flags,
+            rustix::fs::Mode::empty(),
+        )
+        .expect("open the link");
+        assert!(Dir::from_fd(link).is_err());
+    }
+
     #[test]
     fn a_copy_skips_a_fifo_without_blocking() {
         let tmp = tempfile::tempdir().expect("tmp");

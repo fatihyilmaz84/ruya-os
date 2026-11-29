@@ -12,19 +12,19 @@
 //! knows and counts an unknown one with the rest. Folder names match without regard to case
 //! (FAT keeps the case it was given, Windows does not care).
 //!
-//! The walk never follows a symlink, never enters a directory on another device (another mount),
-//! counts a hard-linked file once, counts allocated blocks like `sysusage.rs`, and stops at
-//! [`Limits`]: depth 6, 200 000 entries, 10 s of wall clock (a fake clock in the tests). A bound
-//! that was hit, a directory that could not be read, a name that is not UTF-8 and a cancel all
-//! make the result `partial` (the numbers are then "at least"). The walk uses an explicit stack
-//! (a deep tree cannot overflow the thread's) and checks the cancel flag at every directory and
-//! every [`CHECK_EVERY`] entries.
+//! The traversal is `ruya_fs::walk` (RUY-1305), the one bounded walker the ROM import shares: it
+//! never follows a symlink, never enters a directory on another device (another mount), counts a
+//! hard-linked file once (allocated blocks, like `sysusage.rs`), and stops at the [`Limits`] this
+//! file passes in: depth 6, 200 000 entries, 10 s of wall clock (a fake clock in the tests). A
+//! bound that was hit, a directory that could not be read, a name that is not UTF-8 and a cancel
+//! all make the result `partial` (the numbers are then "at least"). What is left here is the
+//! accounting: [`scan_with`] is the visitor that puts each entry into a category.
 //!
 //! [`Scans`] is the state around it: one scan at a time, the result cached per volume until the
 //! volume changes or leaves, run on the blocking pool by the D-Bus adapter.
 
 use crate::log;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -32,6 +32,9 @@ use std::time::Duration;
 
 use crate::storage::Volume;
 use crate::sysusage::Clock;
+use ruya_fs::walk::{self, join, Meta};
+pub use ruya_fs::walk::{Limits, Listing, ScanSource, CHECK_EVERY};
+use ruya_fs::Kind;
 
 /// Directory levels below the mount point that are listed (the mount point is level 0).
 pub const MAX_DEPTH: usize = 6;
@@ -39,24 +42,12 @@ pub const MAX_DEPTH: usize = 6;
 pub const MAX_ENTRIES: usize = 200_000;
 /// Wall clock for one scan.
 pub const MAX_TIME: Duration = Duration::from_secs(10);
-/// The cancel flag and the clock are looked at this often inside one big directory.
-pub const CHECK_EVERY: usize = 64;
-
-/// The bounds of one scan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Limits {
-    pub depth: usize,
-    pub entries: usize,
-    pub time: Duration,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Limits {
-            depth: MAX_DEPTH,
-            entries: MAX_ENTRIES,
-            time: MAX_TIME,
-        }
+/// The bounds of one scan of a drive.
+pub fn drive_limits() -> Limits {
+    Limits {
+        depth: MAX_DEPTH,
+        entries: MAX_ENTRIES,
+        time: MAX_TIME,
     }
 }
 
@@ -174,58 +165,6 @@ pub fn classify(rel: &[&str], is_dir: bool) -> Option<usize> {
 
 // ---- the source -------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    File,
-    Dir,
-    Symlink,
-    /// A device node, a socket, a fifo: counted, never opened.
-    Other,
-}
-
-/// What `stat` (no symlink followed) says about an entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Meta {
-    pub kind: Kind,
-    /// Allocated bytes (`st_blocks * 512`).
-    pub bytes: u64,
-    /// The device and inode: a directory on another device is another mount, a file with more
-    /// than one link counts once.
-    pub dev: u64,
-    pub ino: u64,
-    pub links: u64,
-}
-
-/// The names in a directory. `skipped` counts those that cannot be represented (not UTF-8);
-/// `truncated` is set when the listing stopped early (more entries than the cap, or `stop`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Listing {
-    pub names: Vec<String>,
-    pub skipped: usize,
-    pub truncated: bool,
-}
-
-/// What the walk reads from. **Only names and sizes**: there is no method that opens or reads a
-/// file, so nothing that walks a volume can. Adding one needs a decision, not a drive-by.
-pub trait ScanSource: Send + Sync {
-    /// The entries of a directory (not `.` and `..`), at most `max` of them (skipped names
-    /// count): a directory with millions of entries must never be read whole, so a source
-    /// stops iterating at the cap and sets `truncated`. It also looks at `stop` every
-    /// [`CHECK_EVERY`] entries (cancel, clock) and stops, truncated, when it says so.
-    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String>;
-    /// `lstat`: the entry itself, a symlink is not followed.
-    fn stat(&self, path: &str) -> Result<Meta, String>;
-}
-
-impl<T: ScanSource + ?Sized> ScanSource for Box<T> {
-    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
-        (**self).list(dir, max, stop)
-    }
-    fn stat(&self, path: &str) -> Result<Meta, String> {
-        (**self).stat(path)
-    }
-}
-
 // ---- the walk ---------------------------------------------------------------------------------
 
 /// Bytes and files of one category.
@@ -266,19 +205,6 @@ pub fn printable(name: &str) -> String {
     out
 }
 
-struct Dir {
-    path: String,
-    rel: Vec<String>,
-}
-
-fn join(dir: &str, name: &str) -> String {
-    if dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
 /// Walks the tree under `root`. The only error is a root that cannot be read at all.
 pub fn scan<S: ScanSource, C: Clock>(
     source: &S,
@@ -298,94 +224,18 @@ pub fn scan_with<S: ScanSource, C: Clock>(
     cancel: &AtomicBool,
     table: &[Category],
 ) -> Result<Scan, String> {
-    let started = clock.now();
-    let root_meta = source.stat(root)?;
-    if root_meta.kind != Kind::Dir {
-        return Err("the mount point is not a directory".to_owned());
-    }
     let mut bytes = vec![0u64; table.len()];
     let mut files = vec![0u64; table.len()];
-    let mut other = root_meta.bytes;
-    let mut partial = false;
-    let mut cancelled = false;
-    let mut entries = 0usize;
-    let mut logged = false;
-    let mut seen: HashSet<(u64, u64)> = HashSet::new();
-    let mut pending = vec![Dir {
-        path: root.to_owned(),
-        rel: Vec::new(),
-    }];
-    let cancelled_now = || cancel.load(Ordering::Relaxed);
-    let out_of_time = || clock.now().saturating_sub(started) >= limits.time;
-    let stopped = |cancelled: &mut bool, partial: &mut bool| {
-        if cancelled_now() {
-            *cancelled = true;
-            *partial = true;
-            return true;
-        }
-        if out_of_time() {
-            *partial = true;
-            return true;
-        }
-        false
-    };
-    // What a source checks inside one big directory.
-    let stop_listing = || cancelled_now() || out_of_time();
-    'dirs: while let Some(dir) = pending.pop() {
-        if stopped(&mut cancelled, &mut partial) {
-            break;
-        }
-        // At most what the entry bound still allows, plus one to tell that there was more.
-        let room = limits.entries.saturating_sub(entries).saturating_add(1);
-        let listing = match source.list(&dir.path, room, &stop_listing) {
-            Ok(listing) => listing,
-            // The root itself is the one failure that is an error.
-            Err(err) if dir.rel.is_empty() => return Err(err),
-            Err(err) => {
-                partial = true;
-                if !logged {
-                    logged = true;
-                    let leaf = dir.rel.last().map(|n| printable(n)).unwrap_or_default();
-                    log::warn(&format!(
-                        "drive scan: cannot read a directory ({leaf}): {err}"
-                    ));
-                }
-                continue;
-            }
-        };
-        if listing.skipped > 0 || listing.truncated {
-            partial = true;
-        }
-        // A listing cut short by cancel or the clock ends the walk (one that hit the cap ends at
-        // the entry bound below).
-        if listing.truncated && stopped(&mut cancelled, &mut partial) {
-            break;
-        }
-        for name in &listing.names {
-            if entries >= limits.entries {
-                partial = true;
-                break 'dirs;
-            }
-            entries += 1;
-            if entries % CHECK_EVERY == 0 && stopped(&mut cancelled, &mut partial) {
-                break 'dirs;
-            }
-            let path = join(&dir.path, name);
-            let Ok(meta) = source.stat(&path) else {
-                partial = true;
-                continue;
-            };
-            let mut rel: Vec<&str> = dir.rel.iter().map(String::as_str).collect();
-            rel.push(name);
+    let mut other = 0u64;
+    let walked = walk::walk(
+        source,
+        &|| clock.now(),
+        root,
+        limits,
+        cancel,
+        &mut |rel, meta| {
             let is_dir = meta.kind == Kind::Dir;
-            if is_dir && meta.dev != root_meta.dev {
-                // Another mount is not this drive's content.
-                continue;
-            }
-            if !is_dir && meta.links > 1 && !seen.insert((meta.dev, meta.ino)) {
-                continue;
-            }
-            match classify_in(table, &rel, is_dir) {
+            match classify_in(table, rel, is_dir) {
                 Some(i) => {
                     bytes[i] = bytes[i].saturating_add(meta.bytes);
                     if !is_dir {
@@ -394,17 +244,16 @@ pub fn scan_with<S: ScanSource, C: Clock>(
                 }
                 None => other = other.saturating_add(meta.bytes),
             }
-            if is_dir {
-                if dir.rel.len() >= limits.depth {
-                    // Not listed: what is below is unknown.
-                    partial = true;
-                } else {
-                    let mut below = dir.rel.clone();
-                    below.push(name.clone());
-                    pending.push(Dir { path, rel: below });
-                }
-            }
-        }
+        },
+    )?;
+    // The root's own blocks are "other".
+    other = other.saturating_add(walked.root.bytes);
+    if let Some(bad) = &walked.unreadable {
+        let leaf = bad.rel.last().map(|n| printable(n)).unwrap_or_default();
+        log::warn(&format!(
+            "drive scan: cannot read a directory ({leaf}): {}",
+            bad.error
+        ));
     }
     let mut categories: Vec<Total> = table
         .iter()
@@ -422,8 +271,8 @@ pub fn scan_with<S: ScanSource, C: Clock>(
         .iter()
         .fold(other, |sum, t| sum.saturating_add(t.bytes));
     Ok(Scan {
-        partial,
-        cancelled,
+        partial: walked.partial,
+        cancelled: walked.cancelled,
         used_bytes: used,
         categories,
         other_bytes: other,
@@ -432,66 +281,22 @@ pub fn scan_with<S: ScanSource, C: Clock>(
 
 // ---- the real source --------------------------------------------------------------------------
 
-/// `read_dir` and `symlink_metadata`.
+/// `read_dir` and `symlink_metadata` on a path (the mount point of a volume).
 pub struct FsSource;
-
-#[cfg(unix)]
-fn meta_of(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
-    use std::os::unix::fs::MetadataExt;
-    (m.blocks().saturating_mul(512), m.dev(), m.ino(), m.nlink())
-}
-
-#[cfg(not(unix))]
-fn meta_of(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
-    // No inodes here: the apparent size, no hard-link or mount handling (development hosts only).
-    (m.len(), 0, 0, 1)
-}
 
 impl ScanSource for FsSource {
     fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
-        let mut listing = Listing::default();
-        let mut seen = 0usize;
-        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-            // Never read a directory whole: a hostile one has millions of entries.
-            if seen >= max {
-                listing.truncated = true;
-                break;
-            }
-            seen += 1;
-            if seen % CHECK_EVERY == 0 && stop() {
-                listing.truncated = true;
-                break;
-            }
-            match entry {
-                Ok(entry) => match entry.file_name().into_string() {
-                    Ok(name) => listing.names.push(name),
-                    Err(_) => listing.skipped += 1,
-                },
-                Err(_) => listing.skipped += 1,
-            }
-        }
-        Ok(listing)
+        let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+        Ok(walk::list_capped(
+            entries.map(|e| e.map(|e| e.file_name())),
+            max,
+            stop,
+        ))
     }
 
     fn stat(&self, path: &str) -> Result<Meta, String> {
         let m = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        let (bytes, dev, ino, links) = meta_of(&m);
-        let kind = if m.is_dir() {
-            Kind::Dir
-        } else if m.file_type().is_symlink() {
-            Kind::Symlink
-        } else if m.is_file() {
-            Kind::File
-        } else {
-            Kind::Other
-        };
-        Ok(Meta {
-            kind,
-            bytes,
-            dev,
-            ino,
-            links,
-        })
+        Ok(Meta::from_metadata(&m))
     }
 }
 
@@ -622,7 +427,7 @@ impl FakeTree {
     /// A symlink; the tree has nothing behind it, so a walk that follows it would find nothing
     /// (the tests give it a target of its own to prove it is not followed).
     pub fn link(self, rel: &str) -> Self {
-        self.insert(rel, FakeNode::Entry, Self::meta(Kind::Symlink, 0, 1, 1))
+        self.insert(rel, FakeNode::Entry, Self::meta(Kind::Link, 0, 1, 1))
     }
 
     /// A directory on another device (another mount), with a file inside that must not be seen.
@@ -874,7 +679,7 @@ pub struct Scans<S: ScanSource, C: Clock> {
 
 impl<S: ScanSource, C: Clock> Scans<S, C> {
     pub fn new(source: S, clock: C) -> Self {
-        Self::with_limits(source, clock, Limits::default())
+        Self::with_limits(source, clock, drive_limits())
     }
 
     pub fn with_limits(source: S, clock: C, limits: Limits) -> Self {
@@ -1073,7 +878,7 @@ mod tests {
     const MB: u64 = 1_000_000;
 
     fn run(tree: &FakeTree) -> Scan {
-        scan_at(tree, Limits::default())
+        scan_at(tree, drive_limits())
     }
 
     fn scan_at(tree: &FakeTree, limits: Limits) -> Scan {
@@ -1152,7 +957,7 @@ mod tests {
             &tree,
             &clock,
             "/m",
-            &Limits::default(),
+            &drive_limits(),
             &AtomicBool::new(false),
             EXTRA,
         )
@@ -1219,7 +1024,7 @@ mod tests {
         }
         let limits = Limits {
             entries: 5,
-            ..Limits::default()
+            ..drive_limits()
         };
         let scan = scan_at(&tree, limits);
         assert!(scan.partial);
@@ -1228,7 +1033,7 @@ mod tests {
             &tree,
             Limits {
                 entries: 10,
-                ..Limits::default()
+                ..drive_limits()
             },
         );
         assert!(!all.partial);
@@ -1249,7 +1054,7 @@ mod tests {
             &tree,
             &clock,
             "/m",
-            &Limits::default(),
+            &drive_limits(),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -1263,7 +1068,7 @@ mod tests {
             &tree,
             &quiet,
             "/m",
-            &Limits::default(),
+            &drive_limits(),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -1319,7 +1124,7 @@ mod tests {
             &tree,
             &clock,
             "/nothing",
-            &Limits::default(),
+            &drive_limits(),
             &AtomicBool::new(false)
         )
         .is_err());
@@ -1348,7 +1153,7 @@ mod tests {
                 }
             });
         let clock = FakeClock::default();
-        let scan = scan(&tree, &clock, "/m", &Limits::default(), &cancel).unwrap();
+        let scan = scan(&tree, &clock, "/m", &drive_limits(), &cancel).unwrap();
         assert!(scan.cancelled);
         assert!(scan.partial);
         // Root, then one directory; the other two were never listed.
@@ -1364,7 +1169,7 @@ mod tests {
         }
         let clock = FakeClock::default();
         // Cancelled before the first directory: nothing is read.
-        let scan = scan(&tree, &clock, "/m", &Limits::default(), &cancel).unwrap();
+        let scan = scan(&tree, &clock, "/m", &drive_limits(), &cancel).unwrap();
         assert!(scan.cancelled);
         assert!(tree.lists().is_empty());
         // Set during the first listing: stops after CHECK_EVERY entries, not 1000.
@@ -1374,7 +1179,7 @@ mod tests {
         for i in 0..1000 {
             tree = tree.file(&format!("f{i}"), 1);
         }
-        let scan = super::scan(&tree, &clock, "/m", &Limits::default(), &cancel);
+        let scan = super::scan(&tree, &clock, "/m", &drive_limits(), &cancel);
         // The flag was raised by the very first list call, which is already the first check
         // passed; the entries loop stops at the next look.
         let scan = scan.unwrap();
@@ -1451,7 +1256,7 @@ mod tests {
             &OnlyListAndStat,
             &clock,
             "/m",
-            &Limits::default(),
+            &drive_limits(),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -1469,6 +1274,26 @@ mod tests {
         ] {
             assert!(!production.contains(banned), "drive_scan.rs uses {banned}");
         }
+    }
+
+    /// RUY-1305: the traversal lives in `ruya_fs::walk`; this file only counts what the walker
+    /// hands it. A second loop over `list` and `stat` would be a second walker with its own
+    /// bounds.
+    #[test]
+    fn drive_scan_has_no_walker_of_its_own() {
+        let code = include_str!("drive_scan.rs");
+        let production = code.split("#[cfg(test)]").next().unwrap_or("");
+        for walking in ["source.list(", "pending.pop()", "seen.insert((meta"] {
+            assert!(
+                !production.contains(walking),
+                "drive_scan.rs walks a tree itself ({walking}); use ruya_fs::walk"
+            );
+        }
+        assert_eq!(
+            production.matches("walk::walk(").count(),
+            1,
+            "scan_with is the one caller of the shared walker"
+        );
     }
 
     // ---- Scans --------------------------------------------------------------------------------
@@ -1737,7 +1562,7 @@ mod tests {
             &FsSource,
             &clock,
             root.to_str().unwrap(),
-            &Limits::default(),
+            &drive_limits(),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -1755,7 +1580,7 @@ mod tests {
         }
         let limits = Limits {
             entries: 100,
-            ..Limits::default()
+            ..drive_limits()
         };
         let scan = scan_at(&tree, limits);
         assert!(scan.partial);
@@ -1779,7 +1604,7 @@ mod tests {
             tree = tree.file(&format!("f{i}"), 1);
         }
         let clock = FakeClock::default();
-        let scan = super::scan(&tree, &clock, "/m", &Limits::default(), &cancel).unwrap();
+        let scan = super::scan(&tree, &clock, "/m", &drive_limits(), &cancel).unwrap();
         // The only directory: the cancel is still reported, not lost with the listing.
         assert!(scan.cancelled && scan.partial);
         assert!(tree.largest_listing() < 1000, "{}", tree.largest_listing());

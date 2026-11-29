@@ -17,6 +17,12 @@
 //!   flushed; missing folders above it are made 0700;
 //! - [`Dir::kind`] and [`Dir::entries`]: what an entry is, and what a folder holds (names and
 //!   kinds), a link reported as a link;
+//! - [`Dir::list`] and [`Dir::stat`]: the bounded read the walker ([`walk`]) is built on, a folder's
+//!   names with a cap and a stop check, one entry's size, device and inode, a link not followed;
+//! - [`Dir::from_fd`] (Linux): a folder handed over as an open file descriptor;
+//! - [`walk::walk`]: one bounded walk (depth, entries, wall clock, cancel; never over a link or a
+//!   mount, hard links once) over a [`walk::ScanSource`], [`walk::DirSource`] being the one that
+//!   reads below a [`Dir`] (RUY-1305);
 //! - [`Dir::make_dirs`]: private folders (0700);
 //! - [`Dir::remove`]: a tree removed entry by entry (`unlinkat`, `AT_REMOVEDIR` for a folder), each
 //!   folder made 0700 before it is emptied so a read-only one does not stop it; a link is removed,
@@ -41,6 +47,9 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
+
+pub mod walk;
+use walk::{list_capped, Listing, Meta};
 
 #[cfg(not(target_os = "linux"))]
 mod fallback;
@@ -159,6 +168,12 @@ fn names(rel: &Path) -> io::Result<Vec<&OsStr>> {
         .collect()
 }
 
+/// Every name in a folder (a folder this crate empties or copies is read whole; [`Dir::list`] is
+/// the bounded read).
+fn all_names(inner: &imp::Dir) -> io::Result<Vec<OsString>> {
+    inner.entry_iter()?.collect()
+}
+
 fn ignore_missing(r: io::Result<()>) -> io::Result<()> {
     match r {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -181,6 +196,21 @@ impl Dir {
         Ok(Dir {
             inner: imp::Dir::open(path)?,
             path: path.to_path_buf(),
+        })
+    }
+
+    /// The folder an open file descriptor names (a `Dir` the caller was handed, e.g. a volume's
+    /// root over D-Bus). It is taken over: closed with the `Dir`, and also when refused. A
+    /// descriptor that is not a folder (a file, a pipe, a socket, a link opened with `O_PATH`)
+    /// is refused with [`not_a_folder`]. [`Self::path`] is `/proc/self/fd/<n>` for the number
+    /// the descriptor has now, for messages only: it is never opened.
+    #[cfg(target_os = "linux")]
+    pub fn from_fd(fd: std::os::fd::OwnedFd) -> io::Result<Dir> {
+        use std::os::fd::AsRawFd as _;
+        let path = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        Ok(Dir {
+            inner: imp::Dir::from_fd(fd, &path)?,
+            path,
         })
     }
 
@@ -282,12 +312,34 @@ impl Dir {
     pub fn entries(&self, rel: &Path) -> io::Result<Vec<(OsString, Kind)>> {
         let dir = self.walk(rel)?;
         let mut out = Vec::new();
-        for name in dir.inner.entries()? {
+        for name in all_names(&dir.inner)? {
             if let Some(kind) = dir.inner.kind(&name)? {
                 out.push((name, kind));
             }
         }
         Ok(out)
+    }
+
+    /// The names in the folder `rel` (this folder when `rel` is empty), at most `max` of them
+    /// and never the whole folder read first: `stop` is asked every [`walk::CHECK_EVERY`]
+    /// entries and the listing ends, `truncated`, when it says so or the cap is reached. A name
+    /// that is not UTF-8 is counted in `skipped`, not returned. A link among the folders of
+    /// `rel` is [`NotFollowed`], `NotFound` when it is missing.
+    pub fn list(&self, rel: &Path, max: usize, stop: &dyn Fn() -> bool) -> io::Result<Listing> {
+        let dir = self.walk(rel)?;
+        Ok(list_capped(dir.inner.entry_iter()?, max, stop))
+    }
+
+    /// What `rel` is and weighs (an empty `rel` is this folder), a link at its end described and
+    /// not followed: kind, allocated bytes, device, inode, number of links. A link among the
+    /// folders above it is [`NotFollowed`]; `NotFound` when nothing is there. Off Linux there are
+    /// no blocks or inodes (the apparent size, device and inode 0).
+    pub fn stat(&self, rel: &Path) -> io::Result<Meta> {
+        let names = names(rel)?;
+        match names.split_last() {
+            None => self.inner.own_meta(),
+            Some((last, parents)) => self.walk_names(parents)?.inner.meta(last),
+        }
     }
 
     /// Open the regular file `rel` for reading. A link at any step is [`NotFollowed`]; a FIFO, a
@@ -391,7 +443,7 @@ impl Dir {
                     // Writable before it is emptied: a read-only folder (a template's, a save's)
                     // would stop the removal otherwise.
                     sub.inner.set_mode(PRIVATE_DIR)?;
-                    for entry in sub.inner.entries()? {
+                    for entry in all_names(&sub.inner)? {
                         sub.remove_name(&entry, depth + 1, max)?;
                     }
                     ignore_missing(self.inner.remove_dir(name))
@@ -480,7 +532,7 @@ impl Dir {
         let to = dst.child(dst_name)?;
         // Writable while it fills; the source's mode (a read-only folder too) once it is full.
         to.inner.set_mode(PRIVATE_DIR)?;
-        for entry in self.inner.entries()? {
+        for entry in all_names(&self.inner)? {
             self.copy_name(&entry, &to, &entry, depth + 1, max)?;
         }
         to.inner.set_mode(self.inner.mode()?)
