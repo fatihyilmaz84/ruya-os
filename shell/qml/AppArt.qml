@@ -91,7 +91,7 @@ Rectangle {
 
     Text {
         objectName: "artMonogram"
-        visible: art.monogram && !art.iconShown
+        visible: art.monogram && !art.iconShown && !image.visible   // not under a loaded picture: a card drawn at `peekOpacity` shows what lies beneath it
         anchors.centerIn: parent
         textFormat: Text.PlainText
         text: CapsText.initial(art.appName)

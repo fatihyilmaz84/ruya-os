@@ -167,6 +167,7 @@ Item {
             const withPicture = find("appCard_flatpak:org.example.MediaHub")
             tryVerify(() => findChild(withPicture, "artImage").visible, 5000, "the picture has loaded")
             verify(!findChild(withPicture, "artIcon").visible, "a picture covers the tint, no icon")
+            verify(!findChild(withPicture, "artMonogram").visible, "no letter under a loaded picture (a peek card shows through)")
             const bare = find("appCard_flatpak:org.example.Notes")
             verify(!findChild(bare, "artIcon").visible)
             verify(findChild(bare, "artMonogram").visible, "an app with no art keeps the letter")
