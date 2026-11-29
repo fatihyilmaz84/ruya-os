@@ -664,7 +664,7 @@ impl<B: Bootc> Update<B> {
 
     /// The image job's record: None when there has been none since the service started.
     pub fn job_record(&self, now_ms: u64) -> Option<JobRecord> {
-        self.lock().job.as_ref().map(|j| j.record(now_ms))
+        self.lock().job.as_ref().map(|j| j.to_record(now_ms))
     }
 
     /// GetDownloadStats: per local day, newest first, at most `days` (1..90).
@@ -2107,7 +2107,7 @@ mod tests {
         let thread = download_until_held(u);
         assert_eq!(u.pause_download(), Status::Ok);
         thread.join().expect("thread");
-        assert_eq!(job(u).state, "paused");
+        assert_eq!(job(u).state.as_str(), "paused");
     }
 
     /// A service whose download (400 of 1000 bytes) the user paused.
@@ -2150,7 +2150,10 @@ mod tests {
             (j.id.as_str(), j.title.as_str()),
             ("os-1000", "RuyaOS 0.0.20")
         );
-        assert_eq!((j.state, j.phase, j.percent), ("running", "download", 0));
+        assert_eq!(
+            (j.state.as_str(), j.phase, j.percent),
+            ("running", "download", 0)
+        );
         let mut seen = Vec::new();
         u.run_download(&clk(), &mut || {
             let j = u.job_record(0).expect("a job");
@@ -2167,7 +2170,7 @@ mod tests {
             ]
         );
         let j = job(&u);
-        assert_eq!((j.state, j.status.as_str()), ("finished", "ok"));
+        assert_eq!((j.state.as_str(), j.status.as_str()), ("finished", "ok"));
         assert_eq!(
             (j.bytes_done, j.bytes_total, j.finished),
             (1000, 1000, 1000)
@@ -2218,7 +2221,10 @@ mod tests {
         );
         thread.join().expect("the download thread");
         let j = job(&u);
-        assert_eq!((j.state, j.percent, j.bytes_done), ("paused", 36, 400));
+        assert_eq!(
+            (j.state.as_str(), j.percent, j.bytes_done),
+            ("paused", 36, 400)
+        );
         assert!(j.resumable);
         assert_eq!((j.rate_bps, j.eta_s), (0, 0));
         let r = u.record();
@@ -2230,7 +2236,7 @@ mod tests {
         assert_eq!(u.pause_download(), Status::WrongState, "nothing runs");
 
         assert_eq!(u.resume_download(2000), Status::Ok);
-        assert_eq!(job(&u).state, "running");
+        assert_eq!(job(&u).state.as_str(), "running");
         let mut percents = Vec::new();
         u.run_download(&clk(), &mut || percents.push(job(&u).percent));
         assert!(
@@ -2254,7 +2260,7 @@ mod tests {
         assert_eq!(u.begin_download(1500), Status::Ok);
         let j = job(&u);
         assert_eq!(
-            (j.id.as_str(), j.state, j.bytes_done),
+            (j.id.as_str(), j.state.as_str(), j.bytes_done),
             ("os-1000", "running", 400)
         );
     }
@@ -2265,7 +2271,7 @@ mod tests {
         assert_eq!(u.begin_download(1000), Status::Ok);
         assert_eq!(u.pause_download(), Status::Ok);
         u.run_download(&clk(), &mut || {});
-        assert_eq!(job(&u).state, "paused");
+        assert_eq!(job(&u).state.as_str(), "paused");
         assert_eq!(u.record().staged, "");
     }
 
@@ -2282,7 +2288,10 @@ mod tests {
         );
         thread.join().expect("thread");
         let j = job(&u);
-        assert_eq!((j.state, j.status.as_str()), ("finished", "cancelled"));
+        assert_eq!(
+            (j.state.as_str(), j.status.as_str()),
+            ("finished", "cancelled")
+        );
         assert_eq!(j.finished, 1000);
         let r = u.record();
         assert_eq!((r.state, r.staged.as_str()), (State::Idle, ""));
@@ -2309,7 +2318,10 @@ mod tests {
         let u = found_paused();
         assert_eq!(u.cancel_download(&clk()), Status::Ok);
         let j = job(&u);
-        assert_eq!((j.state, j.status.as_str()), ("finished", "cancelled"));
+        assert_eq!(
+            (j.state.as_str(), j.status.as_str()),
+            ("finished", "cancelled")
+        );
         assert_eq!(u.resume_download(1000), Status::WrongState);
     }
 
@@ -2332,14 +2344,17 @@ mod tests {
         assert!(!job(&u).resumable);
         assert_eq!(u.pause_download(), Status::Unsupported);
         assert_eq!(u.cancel_download(&clk()), Status::Unsupported);
-        assert_eq!(job(&u).state, "running", "untouched");
+        assert_eq!(job(&u).state.as_str(), "running", "untouched");
         // End the held pull the way nothing in the service would: bootc stopped on its own.
         if let Some(stop) = u.lock().stop.clone() {
             stop.request();
         }
         thread.join().expect("thread");
         let j = job(&u);
-        assert_eq!((j.state, j.status.as_str()), ("finished", "failed"));
+        assert_eq!(
+            (j.state.as_str(), j.status.as_str()),
+            ("finished", "failed")
+        );
         assert_eq!(u.record().error, "bootc was stopped");
     }
 
@@ -2360,7 +2375,7 @@ mod tests {
         u.run_download(&clk(), &mut || {});
         let j = job(&u);
         assert_eq!(
-            (j.state, j.status.as_str(), j.bytes_done),
+            (j.state.as_str(), j.status.as_str(), j.bytes_done),
             ("finished", "failed", 300)
         );
         assert_eq!(u.record().state, State::Failed);
@@ -2410,7 +2425,7 @@ mod tests {
         assert_eq!(u.begin_download(1000), Status::Ok);
         drop(u);
         let again = Update::new(FakeBootc::new(host()), Some(dir.path().to_owned()));
-        assert_eq!(again.job_record(0).expect("kept").state, "paused");
+        assert_eq!(again.job_record(0).expect("kept").state.as_str(), "paused");
     }
 
     #[test]
@@ -2446,7 +2461,7 @@ mod tests {
         let reboot = FakeReboot::default();
         u.report_activity(1060, true);
         u.tick(&clock, &reboot, &mut || {});
-        assert_eq!(job(&u).state, "paused", "an app still runs");
+        assert_eq!(job(&u).state.as_str(), "paused", "an app still runs");
         u.report_activity(1070, false);
         clock.set(1120, 12 * 60);
         u.tick(&clock, &reboot, &mut || {});
@@ -2460,7 +2475,7 @@ mod tests {
         let u = found_paused();
         let clock = FakeClock::new(1060, 12 * 60);
         u.tick(&clock, &FakeReboot::default(), &mut || {});
-        assert_eq!(job(&u).state, "paused");
+        assert_eq!(job(&u).state.as_str(), "paused");
     }
 
     #[test]

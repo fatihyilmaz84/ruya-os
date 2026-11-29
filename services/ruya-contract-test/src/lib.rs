@@ -486,6 +486,20 @@ where
         .collect()
 }
 
+/// Every key of a served `a{sv}` record as `key signature value`, sorted by key (the value in
+/// GVariant text form): what a golden test of a record compares, so a change of a value or a type
+/// on the wire fails it (RUY-1312). A `HashMap` record reads in the same order as a `BTreeMap`.
+pub fn record_lines<'a, I>(record: I) -> Vec<String>
+where
+    I: IntoIterator<Item = (&'a String, &'a zbus::zvariant::OwnedValue)>,
+{
+    let sorted: BTreeMap<&String, &zbus::zvariant::OwnedValue> = record.into_iter().collect();
+    sorted
+        .into_iter()
+        .map(|(k, v)| format!("{k} {} {}", v.value_signature(), **v))
+        .collect()
+}
+
 /// The test of served records: panics, listing every difference, when a record in `served`
 /// (a label and key -> signature) does not match the record `name` of `file`, or when a key of
 /// the contract is served by none of them (so the samples must cover every key, optional ones

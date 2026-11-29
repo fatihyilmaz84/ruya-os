@@ -2,6 +2,7 @@
 //! status a job finishes with (05 §7.3, lead-29).
 
 use crate::core::codes;
+use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 use ruya_play_format::Problem;
 use ruya_play_trust::codes as trust;
 
@@ -56,7 +57,7 @@ impl JobStatus {
     /// The contract's word.
     pub fn as_str(self) -> &'static str {
         match self {
-            JobStatus::Ok => "ok",
+            JobStatus::Ok => STATUS_OK,
             JobStatus::InvalidPackage => "invalid-package",
             JobStatus::BadSignature => "bad-signature",
             JobStatus::DifferentDeveloper => "different-developer",
@@ -66,8 +67,8 @@ impl JobStatus {
             JobStatus::DiskFull => "disk-full",
             JobStatus::Offline => "offline",
             JobStatus::AppRunning => "app-running",
-            JobStatus::Cancelled => "cancelled",
-            JobStatus::Failed => "failed",
+            JobStatus::Cancelled => STATUS_CANCELLED,
+            JobStatus::Failed => STATUS_FAILED,
         }
     }
 

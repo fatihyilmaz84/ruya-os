@@ -1,0 +1,242 @@
+//! The served ADR-026 v2 job record (RUY-1312): the one place that knows its keys, their D-Bus
+//! types and the `a{sv}` they make (`Store1`'s `ListJobs` and `JobChanged`, `Play1`'s and
+//! `Update1`'s `GetDownloadJob` and `JobChanged`; the contracts' "Job record (a{sv})" blocks).
+//!
+//! What a service keeps: its queue and its own job type, its kind and phase words (handed over as
+//! `&'static str`), its extra status words, and its title rule. Each builds a [`JobRecord`] in its
+//! `to_record()` and serves [`JobRecord::dict`].
+
+use std::collections::BTreeMap;
+
+use zvariant::{OwnedValue, Str};
+
+/// `status` of a job that did what it was asked.
+pub const STATUS_OK: &str = "ok";
+/// `status` of a job that failed for a reason the service has no own word for.
+pub const STATUS_FAILED: &str = "failed";
+/// `status` of a job a cancel reached in time.
+pub const STATUS_CANCELLED: &str = "cancelled";
+
+/// `reason` of a job paused by the download policy while an app runs (RUY-31), not by the player.
+pub const REASON_PLAYING: &str = "playing";
+/// `reason` of a job the service stopped under while it was queued or running (it is finished,
+/// `failed`).
+pub const REASON_INTERRUPTED: &str = "interrupted";
+
+/// Where a job is (`state`). Each service uses the states it has: Play's jobs never pause, the
+/// OS image job is never queued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Waiting for its turn (`position` says where).
+    Queued,
+    Running,
+    /// Stopped; it runs again after a resume.
+    Paused,
+    /// Done; `status` says how.
+    Finished,
+}
+
+impl State {
+    /// The contract's word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Queued => "queued",
+            State::Running => "running",
+            State::Paused => "paused",
+            State::Finished => "finished",
+        }
+    }
+
+    /// The state named `word` (as [`State::as_str`] writes it).
+    pub fn parse(word: &str) -> Option<State> {
+        [
+            State::Queued,
+            State::Running,
+            State::Paused,
+            State::Finished,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == word)
+    }
+}
+
+/// The served record: the keys every service serves, then the extras one service adds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobRecord {
+    pub id: String,
+    /// The service: "store", "play", "update".
+    pub source: &'static str,
+    /// The service's kind word.
+    pub kind: &'static str,
+    /// The app id, "" for the OS image.
+    pub app: String,
+    /// What the job is about, by the service's own title rule.
+    pub title: String,
+    pub state: State,
+    /// "" unless finished, then a `STATUS_*` or the service's own word.
+    pub status: String,
+    /// "", a `REASON_*` or the service's own word.
+    pub reason: String,
+    /// The service's phase word ("" for none).
+    pub phase: &'static str,
+    /// 0-100.
+    pub percent: u32,
+    pub bytes_done: u64,
+    /// 0 = unknown.
+    pub bytes_total: u64,
+    /// 0 = unknown.
+    pub rate_bps: u64,
+    /// 0 = unknown.
+    pub eta_s: u32,
+    /// 1-based among the queued jobs, 0 otherwise.
+    pub position: u32,
+    /// The job can be paused.
+    pub resumable: bool,
+    /// Unix seconds; 0 = not yet.
+    pub started: i64,
+    pub finished: i64,
+    /// Store: why Flatpak failed the job, in its words ("" otherwise). Served when `Some`.
+    pub detail: Option<String>,
+    /// Play: the package path of an install ("" otherwise). Served when `Some`.
+    pub path: Option<String>,
+}
+
+/// An `a{sv}` with sorted keys: replies (and busctl output, logs) read the same every time.
+/// Clients must not rely on the order: a{sv} has none.
+pub type Dict = BTreeMap<String, OwnedValue>;
+
+fn text(s: &str) -> OwnedValue {
+    OwnedValue::from(Str::from(s.to_owned()))
+}
+
+impl JobRecord {
+    /// The record as it goes on the wire: every common key always, an extra when it is `Some`.
+    pub fn dict(&self) -> Dict {
+        let mut d = Dict::new();
+        let mut put = |key: &str, value: OwnedValue| {
+            d.insert(key.to_owned(), value);
+        };
+        put("id", text(&self.id));
+        put("source", text(self.source));
+        put("kind", text(self.kind));
+        put("app", text(&self.app));
+        put("title", text(&self.title));
+        put("state", text(self.state.as_str()));
+        put("status", text(&self.status));
+        put("reason", text(&self.reason));
+        put("phase", text(self.phase));
+        put("percent", OwnedValue::from(self.percent));
+        put("bytes_done", OwnedValue::from(self.bytes_done));
+        put("bytes_total", OwnedValue::from(self.bytes_total));
+        put("rate_bps", OwnedValue::from(self.rate_bps));
+        put("eta_s", OwnedValue::from(self.eta_s));
+        put("position", OwnedValue::from(self.position));
+        put("resumable", OwnedValue::from(self.resumable));
+        put("started", OwnedValue::from(self.started));
+        put("finished", OwnedValue::from(self.finished));
+        if let Some(detail) = &self.detail {
+            put("detail", text(detail));
+        }
+        if let Some(path) = &self.path {
+            put("path", text(path));
+        }
+        d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zvariant::Value;
+
+    fn record() -> JobRecord {
+        JobRecord {
+            id: "job-1".to_owned(),
+            source: "store",
+            kind: "install",
+            app: "org.example.Racer".to_owned(),
+            title: "Racer".to_owned(),
+            state: State::Running,
+            status: String::new(),
+            reason: String::new(),
+            phase: "download",
+            percent: 40,
+            bytes_done: 4,
+            bytes_total: 10,
+            rate_bps: 2,
+            eta_s: 3,
+            position: 0,
+            resumable: true,
+            started: 100,
+            finished: 0,
+            detail: None,
+            path: None,
+        }
+    }
+
+    #[test]
+    fn the_dict_has_every_common_key_with_its_type() {
+        let d = record().dict();
+        let sigs: Vec<String> = d
+            .iter()
+            .map(|(k, v)| format!("{k}:{}", v.value_signature()))
+            .collect();
+        assert_eq!(
+            sigs,
+            [
+                "app:s",
+                "bytes_done:t",
+                "bytes_total:t",
+                "eta_s:u",
+                "finished:x",
+                "id:s",
+                "kind:s",
+                "percent:u",
+                "phase:s",
+                "position:u",
+                "rate_bps:t",
+                "reason:s",
+                "resumable:b",
+                "source:s",
+                "started:x",
+                "state:s",
+                "status:s",
+                "title:s",
+            ]
+        );
+        assert_eq!(&*d["state"], &Value::from("running"));
+        assert_eq!(&*d["rate_bps"], &Value::from(2u64));
+    }
+
+    #[test]
+    fn an_extra_is_served_only_when_set() {
+        let mut r = record();
+        r.detail = Some(String::new());
+        r.path = Some("/run/media/x.play".to_owned());
+        let d = r.dict();
+        assert_eq!(d.len(), 20);
+        assert_eq!(&*d["detail"], &Value::from(""));
+        assert_eq!(&*d["path"], &Value::from("/run/media/x.play"));
+    }
+
+    #[test]
+    fn states_read_back_their_words() {
+        for s in [
+            State::Queued,
+            State::Running,
+            State::Paused,
+            State::Finished,
+        ] {
+            assert_eq!(State::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(State::parse("done"), None);
+        assert_eq!(
+            (STATUS_OK, STATUS_FAILED, STATUS_CANCELLED),
+            ("ok", "failed", "cancelled")
+        );
+        assert_eq!(
+            (REASON_PLAYING, REASON_INTERRUPTED),
+            ("playing", "interrupted")
+        );
+    }
+}

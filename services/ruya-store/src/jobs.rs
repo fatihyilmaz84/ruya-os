@@ -7,6 +7,10 @@
 use crate::app::{valid_branch, valid_remote_name, JobStatus};
 use crate::flatpak::{FlatpakError, Operation, Phase};
 use ruya_flatpak::valid_app_id;
+use ruya_jobs::record::{JobRecord, REASON_INTERRUPTED, REASON_PLAYING};
+
+/// `source` of the Store's records.
+pub const SOURCE: &str = "store";
 
 /// Finished jobs kept besides the active ones.
 pub const FINISHED_KEPT: usize = 20;
@@ -75,36 +79,9 @@ impl JobKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobState {
-    Queued,
-    Running,
-    /// Stopped by PauseJob (or the download policy): it keeps its place in the table, not in the
-    /// queue, and runs again after ResumeJob.
-    Paused,
-    Finished,
-}
-
-impl JobState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            JobState::Queued => "queued",
-            JobState::Running => "running",
-            JobState::Paused => "paused",
-            JobState::Finished => "finished",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "queued" => JobState::Queued,
-            "running" => JobState::Running,
-            "paused" => JobState::Paused,
-            "finished" => JobState::Finished,
-            _ => return None,
-        })
-    }
-}
+/// Where a job is: the served record's states, all four (a job stopped by PauseJob or the download
+/// policy keeps its place in the table, not in the queue, and runs again after ResumeJob).
+pub use ruya_jobs::record::State as JobState;
 
 /// `reason` of the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -123,8 +100,8 @@ impl Reason {
     pub fn as_str(self) -> &'static str {
         match self {
             Reason::None => "",
-            Reason::Interrupted => "interrupted",
-            Reason::Playing => "playing",
+            Reason::Interrupted => REASON_INTERRUPTED,
+            Reason::Playing => REASON_PLAYING,
             Reason::Restarted => "restarted",
         }
     }
@@ -217,6 +194,32 @@ impl JobInfo {
 
     pub fn resumable(&self) -> bool {
         self.kind.resumable()
+    }
+
+    /// The served record v2 (`ruya_jobs::record`), with the failure `detail` always.
+    pub fn to_record(&self) -> JobRecord {
+        JobRecord {
+            id: self.id.clone(),
+            source: SOURCE,
+            kind: self.kind.as_str(),
+            app: self.app.clone(),
+            title: self.title.clone(),
+            state: self.state,
+            status: self.status.map_or("", |s| s.as_str()).to_owned(),
+            reason: self.reason.as_str().to_owned(),
+            phase: self.phase.as_str(),
+            percent: self.percent,
+            bytes_done: self.bytes_done,
+            bytes_total: self.bytes_total,
+            rate_bps: self.rate_bps,
+            eta_s: self.eta_s,
+            position: self.position,
+            resumable: self.resumable(),
+            started: self.started,
+            finished: self.finished,
+            detail: Some(self.detail.clone()),
+            path: None,
+        }
     }
 
     /// The transaction a paused job runs again (installs and updates; nothing else pauses).

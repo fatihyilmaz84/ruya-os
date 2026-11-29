@@ -17,6 +17,7 @@ use crate::job::JobRecord;
 use crate::schedule::{Clock, SystemClock};
 use crate::service::{Record, Status, Update};
 use ruya_jobs::ledger::Day;
+use ruya_jobs::record::Dict as JobDict;
 
 pub const BUS_NAME: &str = "org.ruyaos.Update1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Update1";
@@ -119,28 +120,10 @@ fn dict(entries: Vec<(&str, Value<'_>)>) -> Dict {
         .collect()
 }
 
-/// The Job record of the contract (GetDownloadJob, JobChanged).
-pub fn job_dict(j: &JobRecord) -> Dict {
-    dict(vec![
-        ("id", Value::from(j.id.clone())),
-        ("source", Value::from(j.source)),
-        ("kind", Value::from(j.kind)),
-        ("app", Value::from(j.app.clone())),
-        ("title", Value::from(j.title.clone())),
-        ("state", Value::from(j.state)),
-        ("status", Value::from(j.status.clone())),
-        ("reason", Value::from(j.reason.clone())),
-        ("phase", Value::from(j.phase)),
-        ("percent", Value::from(j.percent)),
-        ("bytes_done", Value::from(j.bytes_done)),
-        ("bytes_total", Value::from(j.bytes_total)),
-        ("rate_bps", Value::from(j.rate_bps)),
-        ("eta_s", Value::from(j.eta_s)),
-        ("position", Value::from(j.position)),
-        ("resumable", Value::from(j.resumable)),
-        ("started", Value::from(j.started)),
-        ("finished", Value::from(j.finished)),
-    ])
+/// The Job record of the contract (GetDownloadJob, JobChanged), built by `ruya_jobs::record`
+/// (sorted keys).
+pub fn job_dict(j: &JobRecord) -> JobDict {
+    j.dict()
 }
 
 /// One entry of GetDownloadStats.
@@ -213,7 +196,7 @@ impl UpdateIface {
         status.as_str().to_owned()
     }
 
-    fn get_download_job(&self) -> (String, Dict) {
+    fn get_download_job(&self) -> (String, JobDict) {
         let job = self
             .update
             .job_record(SystemClock.monotonic_ms())
@@ -288,7 +271,7 @@ impl UpdateIface {
     async fn status_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn job_changed(emitter: &SignalEmitter<'_>, job: Dict) -> zbus::Result<()>;
+    async fn job_changed(emitter: &SignalEmitter<'_>, job: JobDict) -> zbus::Result<()>;
 }
 
 /// Turns the changes into signals, in order: StatusChanged for each, JobChanged when the job's

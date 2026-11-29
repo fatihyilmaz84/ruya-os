@@ -314,7 +314,8 @@
       the answer (same rules as Store1.ListJobs).
 
       Store1's job record v2 (ADR-026, RUY-28: org.ruyaos.Store1.xml, "Job record") with source
-      "play", plus the package path. A .play job cannot be paused and measures no rate.
+      "play", plus the package path. A .play job cannot be paused and measures no rate. Built by
+      the record all three services serve (`ruya_jobs::record`, RUY-1312).
 
       Job record (a{sv}), keys:
         id          s   the job name returned by Install/Verify/Remove/Rollback

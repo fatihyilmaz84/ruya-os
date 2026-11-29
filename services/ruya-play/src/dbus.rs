@@ -86,35 +86,9 @@ pub fn source_record(c: &sources::Candidate) -> Dict {
 }
 
 /// The job record of `ListJobs` and `JobChanged`: Store1's job record v2 (ADR-026, RUY-28) with
-/// source "play", plus the package `path`. A `.play` job is not paused and measures no rate:
-/// `resumable` is false, `rate_bps` and `eta_s` are 0 (unknown). `position` is its place among
-/// the queued jobs (`positions`).
+/// source "play", plus the package `path` ([`JobRecord::to_record`]).
 pub fn job_record(r: &JobRecord, position: u32) -> Dict {
-    let status = match (r.state, r.status) {
-        (JobState::Finished, Some(s)) => s.as_str(),
-        _ => "",
-    };
-    dict(vec![
-        ("id", Value::from(r.job.clone())),
-        ("source", Value::from("play")),
-        ("kind", Value::from(r.kind.as_str().to_string())),
-        ("path", Value::from(r.path.clone())),
-        ("app", Value::from(r.app.clone())),
-        ("title", Value::from(r.name().to_owned())),
-        ("state", Value::from(r.state.as_str().to_string())),
-        ("status", Value::from(status.to_string())),
-        ("reason", Value::from(r.reason().to_string())),
-        ("percent", Value::from(r.percent.min(100))),
-        ("phase", Value::from(r.phase.as_str().to_string())),
-        ("bytes_done", Value::from(r.bytes_done)),
-        ("bytes_total", Value::from(r.bytes_total)),
-        ("rate_bps", Value::from(0u64)),
-        ("eta_s", Value::from(0u32)),
-        ("position", Value::from(position)),
-        ("resumable", Value::from(false)),
-        ("started", Value::from(r.started)),
-        ("finished", Value::from(r.finished)),
-    ])
+    r.to_record(position).dict()
 }
 
 /// Each job's place among the queued jobs of the table (1-based, in the order they run), 0 for

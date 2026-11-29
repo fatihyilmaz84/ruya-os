@@ -16,12 +16,15 @@
 
 use crate::core::codes;
 use crate::core::status::{JobStatus, Phase};
+use ruya_jobs::record::{self as served, State, REASON_INTERRUPTED};
 use ruya_play_format::Problem;
 use ruya_play_trust::time::UnixSeconds;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+/// `source` of Play's records.
+pub const SOURCE: &str = "play";
 /// Finished jobs kept besides the active ones (the contract's "last 20").
 pub const FINISHED_KEPT: usize = 20;
 /// The format of the file this console writes.
@@ -80,14 +83,20 @@ pub enum JobState {
     Finished,
 }
 
-impl JobState {
-    /// The contract's word.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            JobState::Queued => "queued",
-            JobState::Running => "running",
-            JobState::Finished => "finished",
+impl From<JobState> for State {
+    fn from(state: JobState) -> State {
+        match state {
+            JobState::Queued => State::Queued,
+            JobState::Running => State::Running,
+            JobState::Finished => State::Finished,
         }
+    }
+}
+
+impl JobState {
+    /// The contract's word (the served record's, `ruya_jobs::record::State`).
+    pub fn as_str(self) -> &'static str {
+        State::from(self).as_str()
     }
 
     fn parse(word: &str) -> Option<JobState> {
@@ -183,9 +192,43 @@ impl JobRecord {
     /// `"interrupted"` or `""` (the contract's `reason`).
     pub fn reason(&self) -> &'static str {
         if self.interrupted {
-            "interrupted"
+            REASON_INTERRUPTED
         } else {
             ""
+        }
+    }
+
+    /// The served record v2 (`ruya_jobs::record`) with source "play" and the package `path`;
+    /// `position` is its place among the queued jobs ([`positions`](crate::dbus::positions)). A
+    /// `.play` job is not paused and measures no rate: `resumable` is false, `rate_bps` and
+    /// `eta_s` are 0 (unknown). The title is the app's name ([`JobRecord::name`]); `status` is
+    /// served once finished; `percent` is clamped to 100.
+    pub fn to_record(&self, position: u32) -> served::JobRecord {
+        let status = match (self.state, self.status) {
+            (JobState::Finished, Some(s)) => s.as_str(),
+            _ => "",
+        };
+        served::JobRecord {
+            id: self.job.clone(),
+            source: SOURCE,
+            kind: self.kind.as_str(),
+            app: self.app.clone(),
+            title: self.name.clone(),
+            state: self.state.into(),
+            status: status.to_owned(),
+            reason: self.reason().to_owned(),
+            phase: self.phase.as_str(),
+            percent: self.percent.min(100),
+            bytes_done: self.bytes_done,
+            bytes_total: self.bytes_total,
+            rate_bps: 0,
+            eta_s: 0,
+            position,
+            resumable: false,
+            started: self.started,
+            finished: self.finished,
+            detail: None,
+            path: Some(self.path.clone()),
         }
     }
 
@@ -291,7 +334,7 @@ impl RawJob {
     fn of(j: &JobRecord) -> RawJob {
         RawJob {
             job: j.job.clone(),
-            source: "play".into(),
+            source: SOURCE.into(),
             kind: j.kind.as_str().into(),
             path: j.path.clone(),
             app: j.app.clone(),
@@ -324,7 +367,7 @@ impl RawJob {
             _ => return None,
         };
         // A finished job has a result, an active one has none.
-        let ok = self.source == "play"
+        let ok = self.source == SOURCE
             && (state == JobState::Finished) == status.is_some()
             && plain_text(&self.path, MAX_PATH_BYTES)
             && valid_app(&self.app)
