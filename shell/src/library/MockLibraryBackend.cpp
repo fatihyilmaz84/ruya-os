@@ -265,6 +265,28 @@ void MockLibraryBackend::reset(const QString &scenario)
         // "unlisted": one more Flatpak app that the Store's catalogue does not know (RUY-16: no Details row).
         if (scenario == QLatin1String("unlisted"))
             m_items.append(item("flatpak:org.example.Unlisted", "app", "Unlisted App", 1762000000));
+        // "apps": nine more apps, eleven with the default two: three rows of four at 1080p (the Apps section's peek
+        // row, RUY-1150). Some carry a picture (a tile) or only an icon, the rest neither; four have been used.
+        if (scenario == QLatin1String("apps")) {
+            const QString bundled = QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/");
+            auto picture = [&](const char *role, const char *file) {
+                return QMap<QString, QString>{{QLatin1String(role), bundled + QLatin1String(file)}};
+            };
+            LibraryItem hub = item("flatpak:org.example.MediaHub", "app", "Media Hub", 1761900000);
+            hub.art = picture("tile", "aurora.jpg");
+            LibraryItem files = item("flatpak:org.example.Files", "app", "Files", 1761500000);
+            files.art = picture("icon", "ember.jpg");
+            LibraryItem weather = item("flatpak:org.example.Weather", "app", "Weather", 1761000000);
+            weather.art = picture("icon", "lagoon.jpg");
+            LibraryItem music = item("flatpak:org.example.Music", "app", "Music Player", 1760500000);
+            music.art = picture("tile", "dusk.jpg");
+            m_items.append({hub, files, weather, music,
+                            item("flatpak:org.example.Calculator", "app", "Calculator", 0),
+                            item("flatpak:org.example.Notes", "app", "Notes", 0),
+                            item("flatpak:org.example.Terminal", "app", "Terminal", 0),
+                            item("flatpak:org.example.Clock", "app", "Clock", 0),
+                            item("flatpak:org.example.Photos", "app", "Photo Viewer", 0)});
+        }
         // "play": one .play app with every field and the image roles (RUY-852; the real art is on the VM). It
         // has no screenshots, preview or trailer: the mock ships no image or video for them (RUY-886); "playart:<dir>"
         // has them.

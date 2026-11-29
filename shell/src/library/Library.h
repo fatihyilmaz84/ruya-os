@@ -27,6 +27,8 @@ class Library : public QObject
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     // The items with kind "game".
     Q_PROPERTY(QVariantList games READ games NOTIFY itemsChanged)
+    // The items with kind "app" (the Apps section; a game is never in it, an app never in `games`).
+    Q_PROPERTY(QVariantList apps READ apps NOTIFY itemsChanged)
     // The eight most recently played items (lastPlayed > 0), newest first.
     Q_PROPERTY(QVariantList recent READ recent NOTIFY itemsChanged)
     // True once the service has answered (always, for the mock).
@@ -40,7 +42,7 @@ class Library : public QObject
     // does NotificationCentre's; "" = nobody, and Library1 refuses the calls as "invalid").
     Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY profileChanged)
     // Library1 ActiveProfile (ADR-045): whose Steam items the service lists, "" for nobody. While it is
-    // not `profile` (and `profile` is not ""), items, games and recent hold no Steam item, so no profile
+    // not `profile` (and `profile` is not ""), items, games, apps and recent hold no Steam item, so no profile
     // sees another's games during a switch; the list is read again when it changes.
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
 
@@ -52,6 +54,7 @@ public:
 
     QVariantList items() const { return m_items; }
     QVariantList games() const { return m_games; }
+    QVariantList apps() const { return m_apps; }
     QVariantList recent() const { return m_recent; }
     bool isAvailable() const { return m_available; }
     bool isMock() const { return m_backend->isMock(); }
@@ -98,7 +101,7 @@ public:
     // not evaluated again when the list changes (AppName).
     Q_INVOKABLE QVariantMap itemForApp(const QString &appId) const;
 
-    // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
+    // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "apps" (the default items and nine more apps, a few with art: the Apps section, RUY-1150) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
     // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile is
     // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
@@ -136,7 +139,7 @@ signals:
     void installationCallFinished(const QString &call, const QString &status);
 
 private:
-    // items, games and recent from the last list, its Steam items left out while the service's active
+    // items, games, apps and recent from the last list, its Steam items left out while the service's active
     // profile is not the signed-in one. itemsChanged after every list, otherwise only when they differ.
     void rebuild(bool listed);
     // The runner calls name a .play installation (Library1); QML names the game. The game's preferred
@@ -149,6 +152,7 @@ private:
     QList<LibraryItem> m_listed; // the last list, sorted
     QVariantList m_items;
     QVariantList m_games;
+    QVariantList m_apps;
     QVariantList m_recent;
     QVariantList m_runners;
     QString m_profile;
