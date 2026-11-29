@@ -10,7 +10,9 @@ use ruya_flatpak::valid_app_id;
 use ruya_ids::{valid_entry_id, valid_profile_id};
 pub use ruya_profiles_client::Directory;
 
-use crate::capabilities::{family, state_of, Family, State, FAMILIES};
+use ruya_systems::Systems;
+
+use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIES};
 use crate::grants::Grants;
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
 use crate::limits::{
@@ -82,6 +84,10 @@ pub struct Platform {
     registry: Registry,
     /// What instances hold "only this time" (`grants.rs`), never written.
     grants: Grants,
+    /// The systems of the image's systems file, which decide the `roms.<system>` keys
+    /// (`capabilities::known_system`); `None` until [`Platform::with_systems`]: those keys are
+    /// refused.
+    systems: Option<Systems>,
 }
 
 impl Platform {
@@ -102,7 +108,15 @@ impl Platform {
             by_instance: Buckets::new(CALLER_RATE),
             registry,
             grants: Grants::default(),
+            systems: None,
         }
+    }
+
+    /// The door that knows `systems` (the systems file read at start). Without them every
+    /// `roms.<system>` write fails closed (`capabilities::known_system`).
+    pub fn with_systems(mut self, systems: Systems) -> Platform {
+        self.systems = Some(systems);
+        self
     }
 
     /// The active profile as Profiles1 last answered (`""` for nobody).
@@ -335,18 +349,26 @@ impl Platform {
         if let Err(status) = self.may_change(profile, app_id, capability, by) {
             return status;
         }
+        if let Err(status) = known_system(capability, self.systems.as_ref()) {
+            eprintln!(
+                "ruya-platform: {profile} {app_id} {capability} refused: {}",
+                if status == Status::Failed {
+                    "the systems file was not read"
+                } else {
+                    "not a system of the systems file"
+                }
+            );
+            return status;
+        }
         match self.store.set(profile, app_id, capability, allowed) {
             Ok(()) => {}
-            Err(WriteError::Full) => {
-                eprintln!(
-                    "ruya-platform: {profile} {app_id} {capability} refused: {}",
-                    WriteError::Full
-                );
-                return Status::LimitReached;
-            }
             Err(WriteError::Io(err)) => {
                 eprintln!("ruya-platform: permission of {profile} not written: {err}");
                 return Status::Failed;
+            }
+            Err(limit) => {
+                eprintln!("ruya-platform: {profile} {app_id} {capability} refused: {limit}");
+                return Status::LimitReached;
             }
         }
         eprintln!("ruya-platform: {profile} {app_id} {capability} = {allowed}");
@@ -425,6 +447,7 @@ impl Platform {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::capabilities::sample_systems;
     use crate::identity::fake::{FakeProcfs, FakeUsers, Process};
     use crate::lifecycle::{self, Lifecycle};
     use std::time::Duration;
@@ -520,7 +543,8 @@ pub(crate) mod tests {
                 )
                 .expect("registers");
             let store = Store::open(&dir.path().join("platform")).expect("opens");
-            let door = Platform::new(Box::new(self.procfs), Box::new(self.users), store, registry);
+            let door = Platform::new(Box::new(self.procfs), Box::new(self.users), store, registry)
+                .with_systems(sample_systems());
             Fixture { door, dir, now }
         }
     }
@@ -687,6 +711,93 @@ pub(crate) mod tests {
             door.clear_permission("p1", APP, "roms.all", Manager::Shell),
             Status::Ok,
             "nothing set is ok"
+        );
+    }
+
+    #[test]
+    fn a_roms_system_key_must_be_a_system_of_the_file() {
+        let mut f = World::new().door();
+        assert_eq!(
+            f.door
+                .set_permission("p1", APP, "roms.snes", true, Manager::Shell),
+            Status::Ok
+        );
+        let before = std::fs::read(f.file("p1")).expect("a file");
+        for unknown in ["roms.n64", "roms.nes2"] {
+            assert_eq!(
+                f.door
+                    .set_permission("p1", APP, unknown, true, Manager::Shell),
+                Status::InvalidArgument,
+                "{unknown}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(f.file("p1")).expect("a file"),
+            before,
+            "nothing written"
+        );
+        for key in ["roms.all", "roms.manage", "lifecycle"] {
+            assert_eq!(
+                f.door.set_permission("p1", APP, key, true, Manager::Root),
+                Status::Ok,
+                "{key} is no system"
+            );
+        }
+        assert_eq!(
+            f.door
+                .clear_permission("p1", APP, "roms.n64", Manager::Shell),
+            Status::Ok,
+            "clearing a key of a system that is not there is fine"
+        );
+    }
+
+    #[test]
+    fn without_the_systems_file_every_roms_system_write_fails_closed() {
+        let mut f = World::new().door();
+        f.door.systems = None;
+        for key in ["roms.snes", "roms.nes", "roms.n64"] {
+            assert_eq!(
+                f.door.set_permission("p1", APP, key, true, Manager::Shell),
+                Status::Failed,
+                "{key}"
+            );
+        }
+        assert!(!f.file("p1").exists(), "nothing written");
+        assert_eq!(
+            f.door
+                .set_permission("p1", APP, "roms.all", true, Manager::Shell),
+            Status::Ok,
+            "the other keys do not need the file"
+        );
+    }
+
+    #[test]
+    fn the_513th_key_of_an_app_is_limit_reached_but_an_existing_key_changes() {
+        let mut f = World::new().door();
+        let door = &mut f.door;
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.snes", true, Manager::Shell),
+            Status::Ok
+        );
+        // Up to the cap with keys the store takes (the systems check is on top of it).
+        for n in 0..crate::store::MAX_APP_KEYS - 1 {
+            door.store
+                .set("p1", APP, &format!("roms.k{n}"), true)
+                .expect("writes");
+        }
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.all", true, Manager::Shell),
+            Status::LimitReached
+        );
+        assert_eq!(
+            door.set_permission("p1", APP, "roms.snes", false, Manager::Shell),
+            Status::Ok,
+            "a key that is set may change"
+        );
+        assert_eq!(
+            door.set_permission("p1", "org.example.Chess", "roms.all", true, Manager::Shell),
+            Status::Ok,
+            "per app"
         );
     }
 

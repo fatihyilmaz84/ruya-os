@@ -6,6 +6,9 @@
 //! an unset key never turns into a silent no.
 
 use ruya_ids::{valid_sha1, valid_system_id};
+use ruya_systems::Systems;
+
+use crate::Status;
 
 /// What a key is while the player has not chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,10 @@ impl Family {
 
 /// The family of one ROM by its primary hash, the keys capped per (profile, app) (`store.rs`).
 pub const ROM: &str = "rom.<sha1>";
+/// The family of one system's keys (`roms.nes`): the systems of the image's systems file
+/// (`known_system`).
+pub const ROMS_SYSTEM: &str = "roms.<system>";
+const ROMS_PREFIX: &str = "roms.";
 /// The ROM Manager's own capability (admin only).
 pub const ROMS_MANAGE: &str = "roms.manage";
 
@@ -109,9 +116,9 @@ pub const FAMILIES: &[Family] = &[
     },
     // `all` and `manage` are no system ids (ruya-ids), so these three never overlap.
     Family {
-        key: "roms.<system>",
+        key: ROMS_SYSTEM,
         form: Form::Param {
-            prefix: "roms.",
+            prefix: ROMS_PREFIX,
             valid: valid_system_id,
         },
         unset: Unset::Ask,
@@ -142,6 +149,36 @@ pub fn family(key: &str) -> Option<&'static Family> {
 /// Is `key` one ROM's (`rom.<sha1>`), a key the per-app cap counts?
 pub fn is_rom_key(key: &str) -> bool {
     family(key).is_some_and(|f| f.key == ROM)
+}
+
+/// May a choice for `key` be written, given the systems the image knows (`systems.toml`)? The
+/// grammar says what a key looks like (`family`); a `roms.<system>` key must also name a system
+/// of the file, else `InvalidArgument`. Every other key passes. The one place the systems
+/// decide a key, whoever writes it (`Manage.SetPermission` now, the ROM door's answer to a
+/// request later). `None`, the file not read at start, fails closed: `Failed` for every
+/// `roms.<system>` key, never "every system is known". Clearing a key is not checked: a system
+/// that left the file may still be cleared.
+pub fn known_system(key: &str, systems: Option<&Systems>) -> Result<(), Status> {
+    if !family(key).is_some_and(|f| f.key == ROMS_SYSTEM) {
+        return Ok(());
+    }
+    let Some(systems) = systems else {
+        return Err(Status::Failed);
+    };
+    match key.strip_prefix(ROMS_PREFIX) {
+        Some(system) if systems.contains(system) => Ok(()),
+        _ => Err(Status::InvalidArgument),
+    }
+}
+
+/// A few systems for the tests and the developer mock (`nes`, `snes`, `psx`), so neither reads
+/// the image's file.
+#[cfg(any(test, feature = "dev-mock"))]
+pub fn sample_systems() -> Systems {
+    let block =
+        |id: &str| format!("[[system]]\nid = \"{id}\"\nname = \"{id}\"\nlibretro = \"{id}\"\n");
+    let text: String = ["nes", "snes", "psx"].into_iter().map(block).collect();
+    Systems::parse(&text).expect("the sample parses")
 }
 
 /// The state of `key` for a stored `choice`; a key that is no family's is denied (fail closed).
@@ -243,6 +280,42 @@ mod tests {
         assert!(is_rom_key(&format!("rom.{SHA1}")));
         for other in ["roms.snes", "roms.all", "lifecycle", "rom.x"] {
             assert!(!is_rom_key(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_roms_system_key_must_name_a_known_system() {
+        let known = sample_systems();
+        assert_eq!(known_system("roms.nes", Some(&known)), Ok(()));
+        assert_eq!(known_system("roms.snes", Some(&known)), Ok(()));
+        for unknown in ["roms.n64", "roms.nes2", "roms.ps_2"] {
+            assert_eq!(
+                known_system(unknown, Some(&known)),
+                Err(Status::InvalidArgument),
+                "{unknown}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_other_keys_are_no_business_of_the_systems() {
+        let known = sample_systems();
+        for key in [
+            "lifecycle",
+            "roms.all",
+            ROMS_MANAGE,
+            &format!("rom.{SHA1}"),
+            "captures",
+        ] {
+            assert_eq!(known_system(key, Some(&known)), Ok(()), "{key}");
+            assert_eq!(known_system(key, None), Ok(()), "{key}: even unread");
+        }
+    }
+
+    #[test]
+    fn no_systems_file_fails_closed_for_every_system_key() {
+        for key in ["roms.nes", "roms.snes", "roms.zz"] {
+            assert_eq!(known_system(key, None), Err(Status::Failed), "{key}");
         }
     }
 

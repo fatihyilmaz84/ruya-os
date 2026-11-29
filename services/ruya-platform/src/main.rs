@@ -2,7 +2,9 @@
 //! (ADR-047), with the player's permissions in one file per profile that only that user reads,
 //! under /var/lib/ruyaos/platform/profiles. With
 //! `--session` (development) it serves on the session bus, keeps its files in the temporary
-//! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory.
+//! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory and
+//! `RUYA_PLATFORM_SYSTEMS` the systems file (`/usr/share/ruyaos/systems.toml`) that decides which
+//! `roms.<system>` keys exist.
 //! Off Linux nobody can be identified, so every app call is refused.
 
 use std::error::Error;
@@ -18,6 +20,7 @@ use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
+use ruya_systems::{Systems, SYSTEMS_FILE};
 
 const DEFAULT_DIR: &str = "/var/lib/ruyaos/platform";
 
@@ -56,7 +59,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     let store = Store::open(&dir)?;
     let registry = Registry::served()?;
     let (procfs, users) = readers();
-    let core: Shared = Arc::new(Mutex::new(Platform::new(procfs, users, store, registry)));
+    let mut platform = Platform::new(procfs, users, store, registry);
+    // The systems file decides the `roms.<system>` keys. Unreadable: log it once and go on, those
+    // keys are refused (fail closed) and nothing else needs the file.
+    let systems_file = std::env::var_os("RUYA_PLATFORM_SYSTEMS")
+        .map_or_else(|| PathBuf::from(SYSTEMS_FILE), PathBuf::from);
+    match Systems::read(&systems_file) {
+        Ok(systems) => platform = platform.with_systems(systems),
+        Err(err) => eprintln!("ruya-platform: roms.<system> keys are refused: {err}"),
+    }
+    let core: Shared = Arc::new(Mutex::new(platform));
     let checks = Checks {
         enforce: !session,
         shell_uid: ruya_users::uid_of(ruya_users::SHELL_USER),

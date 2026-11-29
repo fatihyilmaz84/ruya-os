@@ -24,7 +24,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::status::Status;
-use crate::systems::{display_text, Systems};
+use ruya_systems::{display_text, Systems};
 
 /// The index file in the service's state folder.
 pub const INDEX_FILE: &str = "index.json";

@@ -11,7 +11,7 @@ use ruya_gamedata::collection::Collection;
 use ruya_gamedata::dbus::{GameDataIface, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::open::{self, ViewOpener};
-use ruya_gamedata::systems::{self, Systems};
+use ruya_systems::{Systems, SYSTEMS_FILE};
 
 fn main() {
     if let Err(err) = run() {
@@ -44,7 +44,7 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 fn run() -> Result<(), Box<dyn Error>> {
     close_to_peers()?;
     let session = std::env::args().any(|a| a == "--session");
-    let systems = Systems::read(&path_from("RUYA_GAMEDATA_SYSTEMS", systems::SYSTEMS_FILE))?;
+    let systems = Systems::read(&path_from("RUYA_GAMEDATA_SYSTEMS", SYSTEMS_FILE))?;
     let state = path_from("RUYA_GAMEDATA_STATE", index::STATE_DIR);
     let index = match Index::read(&state, &systems) {
         Ok((index, left_out)) => {

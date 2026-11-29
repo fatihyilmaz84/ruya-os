@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::index::{Entry, Filter, Index};
 use crate::layout;
 use crate::status::Status;
-use crate::systems::{System, Systems};
+use ruya_systems::{System, Systems};
 
 /// Opens the members of one entry, every one or none.
 pub trait Opener {

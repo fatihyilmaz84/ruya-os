@@ -4283,6 +4283,8 @@ elif method == "SetPermission":
     key = rest[3]
     if key == "bios.psx":
         print('s "ok"' if "bios_ok" in bugs else 's "invalid-argument"')
+    elif key == "roms.zzzzz":
+        print('s "ok"' if "system_ok" in bugs else 's "invalid-argument"')
     elif key == "roms.manage" and shell and os.environ.get("FAKE_ROLE") != "admin":
         print('s "ok"' if "manage_ok" in bugs else 's "not-allowed"')
     else:
@@ -4333,6 +4335,7 @@ perms() { # FAKE_BUG and FAKE_ROLE in the environment
 out="$(perms)"
 for want in "ListCapabilities as the shell: the five families" "SetPermission rom.0123456789abcdef0123456789abcdef01234567 as the shell: ok" \
     "ListPermissions lists it allowed" "a cleared key is unset again" "bios.psx is no key: invalid-argument" \
+    "SetPermission roms.nes as the shell: ok" "roms.zzzzz is no system: invalid-argument" \
     "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
     "GrantLaunch as root: ok" "the grant is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
     "A's run ended: ruya-session told the door, the grant is gone" "ALL CHECKS PASSED"; do
@@ -4342,7 +4345,7 @@ expect_lacks "platform perms: no FAIL when all is well" "$out" "FAIL"
 out="$(FAKE_ROLE=admin perms)"
 expect_contains "platform perms: an admin signed in may set roms.manage as the shell" "$out" "PASS: roms.manage as the shell with an admin signed in: ok"
 for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a cleared key is still listed" \
-    "bios_ok:FAIL: SetPermission bios.psx" "manage_ok:FAIL: roms.manage as the shell, standard p1" \
+    "bios_ok:FAIL: SetPermission bios.psx" "system_ok:FAIL: SetPermission roms.zzzzz" "manage_ok:FAIL: roms.manage as the shell, standard p1" \
     "shell_grants:FAIL: GrantLaunch as the shell" "bound:FAIL: no 'the launch grant of" "ended:FAIL: no 'ended, 1 grant(s) dropped'"; do
     out="$(FAKE_BUG="${case%%:*}" perms)"
     expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"

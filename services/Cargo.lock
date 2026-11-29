@@ -1195,10 +1195,10 @@ dependencies = [
  "ruya-contract-test",
  "ruya-fs",
  "ruya-ids",
+ "ruya-systems",
  "serde",
  "serde_json",
  "tempfile",
- "toml 0.8.23",
  "zbus",
 ]
 
@@ -1304,6 +1304,7 @@ dependencies = [
  "ruya-keyfile",
  "ruya-platform-identify",
  "ruya-profiles-client",
+ "ruya-systems",
  "ruya-users",
  "serde",
  "serde_json",
@@ -1470,6 +1471,17 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "ruya-systems"
+version = "0.1.0"
+dependencies = [
+ "ruya-fs",
+ "ruya-ids",
+ "serde",
+ "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]
