@@ -2,6 +2,8 @@
 
 #include "LibraryBackend.h"
 
+#include <QSet>
+
 // In-memory library: ten items (Steam and Flatpak, games and apps, varied last_played), in the
 // order of the contract. The scenario "empty" has no item. rescan() answers and changes nothing.
 // Steam items are per profile (ADR-045): the mock's three profiles (p1 Player One, p2 Ada, p3 Sam) and
@@ -51,7 +53,8 @@ public:
 
     // Tests only. scenario: "", "empty", "unplayed" or "art:<dir>" (the default items, each with
     // art.tile and art.icon = a picture of <dir>, see mockArtPath), or "installations" (the default items
-    // and a .play "Turbo Racer", the title of the Flatpak one, never played: RUY-137). Every scenario lists
+    // and a .play "Turbo Racer", the title of the Flatpak one, never played: RUY-137), or "roms" (the default
+    // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144). Every scenario lists
     // the pinned runner again and forgets the runner choices, the links and the preferences.
     void reset(const QString &scenario);
     // Tests only: drops the item and announces the change (Library1's ItemsChanged after an app went).
@@ -82,5 +85,6 @@ private:
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation
     QMap<QString, QString> m_versions;                  // installation id -> its display version
+    QSet<QString> m_unavailable;                        // installations whose files are absent (a ROM on a drive)
     int m_pending = 0; // ListItems and ListRunners replies not delivered yet
 };

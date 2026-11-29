@@ -57,8 +57,8 @@ struct LibraryResolution
 // One installation of a game (Library1 "Installation record", RUY-137): what one source installed.
 struct LibraryInstallation
 {
-    QString id;      // its item id ("steam:<appid>", "flatpak:<id>"), the id the runner calls take
-    QString source;  // "steam" | "flatpak"
+    QString id;      // its item id ("steam:<appid>", "flatpak:<id>", "rom:<entry-id>"), the id the runner calls take
+    QString source;  // "steam" | "flatpak" | "rom"
     QString launch;
     bool play = false;     // a .play app
     QString runner;        // a .play app's "<family> <version>"; "" when none
@@ -88,8 +88,8 @@ struct LibraryItem
     QString id;
     QString kind = QStringLiteral("game"); // "game" | "app"
     QString title;
-    QString source;                        // "steam" | "flatpak"
-    QString launch;
+    QString source;                        // "steam" | "flatpak" | "rom"
+    QString launch;                        // "" for a ROM (no Play yet, RUY-453)
     QMap<QString, QString> art;            // role ("tile", "hero", "icon") -> path or URL
     qlonglong lastPlayed = 0;              // unix seconds, 0 if unknown
 
@@ -107,6 +107,14 @@ struct LibraryItem
     QStringList playScreenshots;           // 1080p screenshot paths in order; empty when none
     // The launcher's own runner resolution for the package's default choice (RUY-903).
     LibraryResolution resolution;
+
+    // A ROM entry of the console's collection (RUY-144, Library1 "extra keys of a ROM"): one item per
+    // entry, a multi-disc set included.
+    QString romSystem;                     // systems.toml id ("psx")
+    QString romSystemName;                 // its display name ("PlayStation")
+    QString romRegion;                     // "" when unknown
+    int romMembers = 0;                    // its files
+    int romDiscs = 0;                      // its discs, at least 1 for a ROM
 
     // RUY-137: the game's installations in the contract's fixed order (one preferred), how sure the
     // grouping is ("single" | "id" | "confirmed") and the ids of the other games with the same title.
@@ -169,6 +177,13 @@ struct LibraryItem
             out.insert(QStringLiteral("playSignerKeyId"), playSignerKeyId);
             out.insert(QStringLiteral("playScreenshots"), playScreenshots);
             resolution.insertInto(out);
+        }
+        if (source == QLatin1String("rom")) { // the keys of a ROM exist only for one
+            out.insert(QStringLiteral("romSystem"), romSystem);
+            out.insert(QStringLiteral("romSystemName"), romSystemName);
+            out.insert(QStringLiteral("romRegion"), romRegion);
+            out.insert(QStringLiteral("romMembers"), romMembers);
+            out.insert(QStringLiteral("romDiscs"), romDiscs);
         }
         return out;
     }

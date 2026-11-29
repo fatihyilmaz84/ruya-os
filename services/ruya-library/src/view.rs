@@ -1,7 +1,8 @@
-//! What `ListItems` serves (ADR-045): the Flatpak items of the system installation plus the Steam
-//! items of the active profile, as the games they make under that profile's links (RUY-137,
-//! `games.rs`). Each profile's Steam items are kept (a put for a profile that is not active
-//! changes nothing visible); a switch of the active profile shows its list. Pure.
+//! What `ListItems` serves (ADR-045): the Flatpak items of the system installation and the ROM
+//! collection's entries (both console-wide, RUY-144) plus the Steam items of the active profile, as
+//! the games they make under that profile's links (RUY-137, `games.rs`). Each profile's Steam items
+//! are kept (a put for a profile that is not active changes nothing visible); a switch of the
+//! active profile shows its list. Pure.
 
 use std::collections::HashMap;
 
@@ -21,6 +22,8 @@ pub struct View {
     /// The signed-in profile (`SetActiveProfile`), "" for nobody.
     active: String,
     flatpak: Vec<Item>,
+    /// The ROM collection's entries (`roms.rs`), every profile's.
+    roms: Vec<Item>,
     steam: HashMap<String, Vec<Item>>,
     /// The active profile's links and preferences.
     choices: GameChoices,
@@ -52,20 +55,25 @@ impl View {
     }
 
     /// The games `profile` would see with `choices`: the active profile's view for it, else the
-    /// Flatpak items and its own Steam items (the installation calls take any profile).
+    /// console's items and its own Steam items (the installation calls take any profile).
     pub fn games_of(&self, profile: &str, choices: &GameChoices) -> Vec<Game> {
-        let steam = self.steam.get(profile).cloned().unwrap_or_default();
-        games::group(&catalog::merge(steam, self.flatpak.clone()), choices)
+        games::group(&self.merged_for(profile), choices)
     }
 
     pub fn active(&self) -> &str {
         &self.active
     }
 
+    /// The installations `profile` sees: its Steam items, the Flatpak items and the ROM items.
+    fn merged_for(&self, profile: &str) -> Vec<Item> {
+        let steam = self.steam.get(profile).cloned().unwrap_or_default();
+        let console = self.flatpak.iter().chain(&self.roms).cloned().collect();
+        catalog::merge(steam, console)
+    }
+
     /// Merges and groups again; true when the served list changed.
     fn remerge(&mut self) -> bool {
-        let steam = self.steam.get(&self.active).cloned().unwrap_or_default();
-        self.merged = catalog::merge(steam, self.flatpak.clone());
+        self.merged = self.merged_for(&self.active);
         let fresh = games::group(&self.merged, &self.choices);
         let changed = fresh != self.games;
         self.games = fresh;
@@ -104,15 +112,22 @@ impl View {
         self.flatpak = items;
         self.remerge()
     }
+
+    /// The ROM items of a new read of the collection. True when the served list changed.
+    pub fn set_roms(&mut self, items: Vec<Item>) -> bool {
+        self.roms = items;
+        self.remerge()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile_items::{item, Game};
+    use crate::profile_items::item;
+    use crate::profile_items::Game as SteamGame;
 
     fn steam(appid: &str) -> Item {
-        item(&Game {
+        item(&SteamGame {
             appid: appid.into(),
             name: format!("Game {appid}"),
             last_played: 0,
@@ -171,6 +186,82 @@ mod tests {
         let theirs = view.games_of("p2", &linked("flatpak:org.example.App", "steam:20"));
         assert_eq!(theirs.len(), 1);
         assert_eq!(view.games().len(), 2, "the served list is p1's");
+    }
+
+    fn rom(n: u8, title: &str) -> Item {
+        let mut item = steam("0");
+        item.id = ruya_ids::rom_item(&ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES]));
+        item.title = title.into();
+        item.source = catalog::Source::Rom;
+        item.launch = String::new();
+        item.rom = Some(crate::roms::RomInfo {
+            system: "psx".into(),
+            system_name: "PlayStation".into(),
+            region: None,
+            members: 2,
+            discs: 1,
+            available: true,
+        });
+        item
+    }
+
+    /// RUY-144: the ROM items are the console's, in every profile's view and nobody's, and each
+    /// profile groups them under its own links.
+    #[test]
+    fn rom_items_are_every_profiles_and_grouped_by_the_active_ones_links() {
+        let mut view = View::new(flatpak());
+        let set = rom(1, "Ashen Odyssey");
+        assert!(view.set_roms(vec![set.clone()]));
+        assert!(
+            ids(&view).contains(&set.id.as_str()),
+            "nobody's view has it"
+        );
+        view.put("p1", vec![steam("10")]);
+        assert!(view.set_active("p1", linked(&set.id, "steam:10")));
+        assert_eq!(view.games().len(), 2, "the Flatpak app and the linked game");
+        let game = view.games().iter().find(|g| g.holds(&set.id)).unwrap();
+        assert_eq!(game.installations.len(), 2);
+        assert!(view.set_active_plain("p2"));
+        assert!(view
+            .games()
+            .iter()
+            .any(|g| g.id == set.id && g.installations.len() == 1));
+        assert!(!view.set_roms(vec![set.clone()]), "the same read again");
+        assert!(view.set_roms(Vec::new()), "a collection emptied");
+        assert!(!ids(&view).contains(&set.id.as_str()));
+    }
+
+    /// RUY-144: a new read of the collection keeps a profile's preference and link, because an
+    /// entry keeps its id (GameData1's opaque entry id); and two entries with one title stay two
+    /// games, each suggesting the other.
+    #[test]
+    fn a_rescan_keeps_preferences_and_a_title_never_merges() {
+        let mut view = View::new(flatpak());
+        let first = rom(2, "Same");
+        let mut choices = linked(&first.id, "flatpak:org.example.App");
+        choices
+            .preferred
+            .insert(first.id.clone(), "flatpak:org.example.App".into());
+        view.set_roms(vec![first.clone()]);
+        view.set_active("p1", choices);
+        let before = view.games().to_vec();
+        // The same entry read again (a new list), and two more entries of one title.
+        view.set_roms(vec![rom(2, "Same"), rom(3, "Twin"), rom(4, "Twin")]);
+        let linked_game = view.games().iter().find(|g| g.holds(&first.id)).unwrap();
+        assert_eq!(
+            linked_game, &before[0],
+            "the link and the preference survive the read"
+        );
+        assert_eq!(linked_game.preferred().id, "flatpak:org.example.App");
+        let twins: Vec<&Game> = view
+            .games()
+            .iter()
+            .filter(|g| g.preferred().title == "Twin")
+            .collect();
+        assert_eq!(twins.len(), 2, "one title is two games");
+        assert!(twins
+            .iter()
+            .all(|g| g.installations.len() == 1 && g.suggestions.len() == 1));
     }
 
     #[test]

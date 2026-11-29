@@ -360,6 +360,7 @@ mod tests {
             last_played: 0,
             play: play.then(PlayInfo::default),
             declared: Vec::new(),
+            rom: None,
         }
     }
 

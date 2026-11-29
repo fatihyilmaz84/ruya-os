@@ -4,16 +4,24 @@
 //! The service reads no home: the Steam items of each profile come from ruya-session
 //! (`PutProfileItems`, ADR-045), which runs this binary as `ruya-library profile-scan` as the
 //! profile's user. The profiles' runner choices are kept in `RUYA_LIBRARY_STATE` (else
-//! /var/lib/ruyaos/library, or a folder in the temporary directory with `--session`).
+//! /var/lib/ruyaos/library, or a folder in the temporary directory with `--session`). The ROM
+//! collection's entries come from GameData1.ListEntries (RUY-144), read on its own thread; the
+//! systems' names from `RUYA_LIBRARY_SYSTEMS` (else /usr/share/ruyaos/systems.toml).
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use ruya_library::dbus::{LibraryIface, Sources, BUS_NAME, OBJECT_PATH};
+use ruya_library::dbus::{
+    gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, OBJECT_PATH,
+};
 use ruya_library::flatpak::{AppLister, FixtureLister};
+use ruya_library::roms::{self, SystemNames};
 use ruya_library::watch::{fingerprint, Fingerprint, Watcher};
 use ruya_library::{profile_items, steam};
+use ruya_systems::{Systems, SYSTEMS_FILE};
+use zbus::{MatchRule, MessageStream};
 
 /// The reader mode (ADR-045): run as the profile's user, it prints the JSON v1 document of the
 /// Steam games below `$HOME` and exits 0. It has no bus and writes nothing.
@@ -91,13 +99,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             PathBuf::from,
         ),
     };
-    let iface = LibraryIface::new(sources);
+    let (rom_wanted, rom_queue) = mpsc::channel();
+    let iface = LibraryIface::new(sources).with_rom_reader(rom_wanted.clone());
     // Nothing on the session bus is root: the uid check of the root-only calls is off (logged).
     let iface = if session {
         iface.without_caller_check()
     } else {
         iface
     };
+    let names = system_names();
 
     futures_lite::future::block_on(async {
         let builder = if session {
@@ -116,9 +126,114 @@ fn run() -> Result<(), Box<dyn Error>> {
             let root = root.clone();
             std::thread::spawn(move || watch_installation(&connection, &root, baseline));
         }
+        {
+            let connection = connection.clone();
+            std::thread::spawn(move || read_roms(&connection, &rom_queue, &names));
+        }
+        follow_gamedata(&connection, &rom_wanted).await;
         std::future::pending::<()>().await;
         Ok::<(), Box<dyn Error>>(())
     })
+}
+
+/// The systems' display names (the one systems file, `RUYA_LIBRARY_SYSTEMS` overrides its path).
+/// Without a readable file every system reads as its id (logged): the ROM items still show.
+fn system_names() -> SystemNames {
+    let path = std::env::var_os("RUYA_LIBRARY_SYSTEMS")
+        .map_or_else(|| PathBuf::from(SYSTEMS_FILE), PathBuf::from);
+    match Systems::read(&path) {
+        Ok(systems) => SystemNames::new(
+            systems
+                .list()
+                .iter()
+                .map(|s| (s.id.as_str(), s.name.as_str())),
+        ),
+        Err(err) => {
+            eprintln!("ruya-library: no system names ({err}): ROM items show the system id");
+            SystemNames::default()
+        }
+    }
+}
+
+/// Asks for a read of the ROM collection now and whenever GameData1's bus name gets a new owner
+/// (ruya-gamedata started or restarted). The match is set up before the first ask, so a start in
+/// between is not missed. Returns when the bus closes.
+async fn follow_gamedata(connection: &zbus::Connection, wanted: &Sender<()>) {
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .and_then(|b| b.arg(0, GAMEDATA_NAME))
+        .map(|b| b.build());
+    let stream = match rule {
+        Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
+        Err(err) => Err(err),
+    };
+    let _ = wanted.send(());
+    let mut stream = match stream {
+        Ok(stream) => stream,
+        Err(err) => {
+            return eprintln!("ruya-library: cannot follow GameData1, ROMs read on a switch: {err}")
+        }
+    };
+    while let Some(message) = futures_lite::StreamExt::next(&mut stream).await {
+        let new_owner = message.ok().and_then(|m| {
+            m.body()
+                .deserialize::<(String, String, String)>()
+                .ok()
+                .map(|(_, _, new)| new)
+        });
+        if new_owner.is_some_and(|new| !new.is_empty()) && wanted.send(()).is_err() {
+            return;
+        }
+    }
+}
+
+/// Reads the ROM collection each time it is asked to (asks that queued meanwhile are one read):
+/// every page of GameData1.ListEntries, then the items into the view and `ItemsChanged` when the
+/// list changed. A read that fails keeps the list it had (logged once each way). Runs on its own
+/// thread: the calls block.
+fn read_roms(connection: &zbus::Connection, queue: &Receiver<()>, names: &SystemNames) {
+    let mut answering = true;
+    while queue.recv().is_ok() {
+        while queue.try_recv().is_ok() {}
+        let read = roms::read_all(|offset, limit| {
+            futures_lite::future::block_on(gamedata_page(connection, offset, limit))
+        });
+        let records = match read {
+            Ok(records) => records,
+            Err(err) => {
+                if answering {
+                    eprintln!("ruya-library: the ROM collection is not readable, list kept: {err}");
+                }
+                answering = false;
+                continue;
+            }
+        };
+        if !answering {
+            eprintln!("ruya-library: the ROM collection answers again");
+        }
+        answering = true;
+        let (items, left_out) = roms::items(&records, names);
+        eprintln!(
+            "ruya-library: {} ROM entries ({left_out} left out)",
+            items.len()
+        );
+        futures_lite::future::block_on(async {
+            match connection
+                .object_server()
+                .interface::<_, LibraryIface>(OBJECT_PATH)
+                .await
+            {
+                Ok(iface) => {
+                    if iface.get().await.set_roms(items) {
+                        LibraryIface::announce(iface.signal_emitter()).await;
+                    }
+                }
+                Err(err) => eprintln!("ruya-library: interface not found: {err}"),
+            }
+        });
+    }
 }
 
 /// Each profile's runner choices (the unit's StateDirectory, RUY-959).

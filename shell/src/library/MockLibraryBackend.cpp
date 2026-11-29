@@ -40,10 +40,27 @@ bool before(const LibraryItem &a, const LibraryItem &b)
     return t != 0 ? t < 0 : a.id < b.id;
 }
 
-// Library1's fixed order of a game's installations: a .play app, a Flatpak app, a Steam game, then id.
+// Library1's fixed order of a game's installations: a .play app, a Flatpak app, a Steam game, a ROM, then id.
 int rank(const LibraryItem &i)
 {
-    return i.source == QLatin1String("steam") ? 2 : i.play ? 0 : 1;
+    return i.source == QLatin1String("rom") ? 3 : i.source == QLatin1String("steam") ? 2 : i.play ? 0 : 1;
+}
+
+// A ROM entry of the console's collection as Library1 serves it (RUY-144): one item per entry, a set
+// included; no launch spec and no art (the neutral placeholder) yet.
+LibraryItem rom(const char *entry, const char *title, const char *system, const char *systemName,
+                int members, int discs)
+{
+    LibraryItem i;
+    i.id = QStringLiteral("rom:") + QLatin1String(entry);
+    i.kind = QStringLiteral("game");
+    i.title = QString::fromUtf8(title);
+    i.source = QStringLiteral("rom");
+    i.romSystem = QLatin1String(system);
+    i.romSystemName = QString::fromUtf8(systemName);
+    i.romMembers = members;
+    i.romDiscs = discs;
+    return i;
 }
 
 // A title as the suggestions compare it: its letters and digits, lower case.
@@ -244,6 +261,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
+    m_unavailable.clear();
     listRunners();
     // "art:<dir>": the default library, each item with a picture from <dir> (tests only, T-281).
     const bool withArt = scenario.startsWith(QLatin1String("art:"));
@@ -380,6 +398,17 @@ void MockLibraryBackend::reset(const QString &scenario)
             m_versions.insert(p.id, QStringLiteral("1.4.2"));
             m_items.append(p);
         }
+        // "roms": two entries of the ROM collection (RUY-144) beside the default library, nothing played yet (a ROM
+        // has no Play, so no last played; the Home row is the fallback, ordered by title, a ROM first): a two-disc
+        // PlayStation set (an m3u and two cue/bin discs, five files, ONE item) and a Super Nintendo cartridge whose
+        // drive is absent (its installation unavailable).
+        if (scenario == QLatin1String("roms")) {
+            m_items.append(rom("0123456789abcdef0123456789abcdef", "Ashen Odyssey", "psx", "PlayStation", 5, 2));
+            LibraryItem kart = rom("fedcba9876543210fedcba9876543210", "Cosmic Kart", "snes", "Super Nintendo", 1, 1);
+            kart.romRegion = QStringLiteral("Europe");
+            m_unavailable.insert(kart.id);
+            m_items.append(kart);
+        }
         // "chess": Open Chess, installed with an update in the Store's mock, is in the library too (the game page's
         // update state, RUY-524).
         if (scenario == QLatin1String("chess"))
@@ -403,8 +432,8 @@ void MockLibraryBackend::reset(const QString &scenario)
                 m_items[i].art.insert(QStringLiteral("icon"), mockArtPath(dir, i));
             }
         }
-        // "unplayed": all installed, nothing started yet (a fresh image, Home's fallback row).
-        if (scenario == QLatin1String("unplayed")) {
+        // "unplayed": all installed, nothing started yet (a fresh image, Home's fallback row); "roms" too.
+        if (scenario == QLatin1String("unplayed") || scenario == QLatin1String("roms")) {
             for (LibraryItem &i : m_items)
                 i.lastPlayed = 0;
         }
@@ -485,6 +514,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
             i.play = m.play;
             i.runner = m.resolution.runner;
             i.version = m_versions.value(m.id);
+            i.available = !m_unavailable.contains(m.id);
             i.preferred = n == preferred;
             game.installations.append(i);
         }

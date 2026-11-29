@@ -1,0 +1,235 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// ROM games in the library (RUY-144, ADR-048 point 7) against the mock's "roms" scenario: the default library, nothing
+// played, plus two entries of the ROM collection, a two-disc PlayStation set (five files, ONE item) and a Super Nintendo
+// cartridge whose drive is absent. They show on Home, in Games and on the game page with "ROM Manager" as their source;
+// Play is not startable (no Session1 path) and the game page's Play is dimmed with its reason. Controller keys only.
+// Signs in as "Ada" (p2, no PIN).
+Item {
+    id: host
+    width: 1280
+    height: 720
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+
+    SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
+    SignalSpy { id: sessionSpy; target: Session; signalName: "launchFinished" }
+
+    TestCase {
+        id: tc
+        name: "LibraryRoms"
+        when: windowShown
+
+        readonly property string setId: "rom:0123456789abcdef0123456789abcdef"
+        readonly property string kartId: "rom:fedcba9876543210fedcba9876543210"
+        property Shell shell: null
+
+        function find(name) { return findChild(tc.shell, name) }
+
+        // Signs Ada in with the "roms" library: the Home row is the fallback (nothing played), its first card the set,
+        // which has no Play, so Details holds the focus.
+        function start() {
+            Library.resetMockForTests("roms")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            verify(tc.shell)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => Library.items.length === 12, 2000, "ten items and two ROM entries")
+            tryVerify(() => find("homeDetails").activeFocus, 2000, "a ROM hero has no Play: Details takes the focus")
+        }
+
+        function openGames() {
+            keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => find("gamesGrid").activeFocus, 2000, "the grid has focus")
+        }
+
+        function lastToast() { return Notifications.model.get(Notifications.model.count - 1) }
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            launchSpy.clear()
+            sessionSpy.clear()
+            Session.mockReset()
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
+        }
+
+        function cleanup() {
+            host.width = 1280
+            host.height = 720
+            DeviceSettings.language = "en"
+        }
+
+        // One item per entry, a set included; "ROM Manager" as the source; nothing Session1 could start.
+        function test_a_rom_entry_is_one_game_that_nothing_starts() {
+            start()
+            const set = Library.item(tc.setId)
+            compare(set.source, "rom")
+            compare(set.kind, "game")
+            compare(set.romDiscs, 2)
+            compare(set.romMembers, 5)
+            compare(Library.items.filter(i => i.id.startsWith("rom:")).length, 2, "five files are one item")
+            verify(Library.games.some(g => g.id === tc.setId), "a ROM is a game")
+            compare(Library.sessionAppId(tc.setId), "", "no Session1 launch path")
+            compare(Library.sessionAppIds(tc.setId).length, 0)
+            compare(tc.shell.gameAppIn(tc.setId, ["org.example.Racer", ""]), "", "never reads as running")
+            compare(tc.shell.gameRows(tc.setId).map(r => r.id).includes("play"), false, "no Play row in its menu")
+            compare(InstallationText.sourceName("rom"), "ROM Manager")
+            compare(InstallationText.romLine(set), "PlayStation · 2 discs")
+            compare(InstallationText.romLine(Library.item(tc.kartId)), "Super Nintendo", "one disc: the system alone")
+            compare(InstallationText.romLine(Library.item("steam:620")), "", "not a ROM")
+            verify(InstallationText.unavailable(Library.item(tc.kartId)))
+            verify(!InstallationText.unavailable(set))
+        }
+
+        // Home: the ROM is the hero (the fallback row by title), its source the meta line; no Play pill; Accept on
+        // Details opens its page, Back returns to Details.
+        function test_home_shows_a_rom_with_its_source_and_no_play() {
+            start()
+            compare(find("heroTitle").text, "Ashen Odyssey")
+            compare(find("heroMeta").text, "ROM Manager")
+            verify(!find("homePlay").visible, "no Play for a ROM")
+            const kart = find("recentCard_" + tc.kartId)
+            verify(kart, "the unavailable cartridge is on the row")
+            compare(kart.stateText, "Unavailable")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            compare(tc.shell.currentParams.id, tc.setId)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+            tryVerify(() => find("homeDetails").activeFocus, 2000, "Back lands on Details again")
+            compare(launchSpy.count, 0)
+        }
+
+        // Games: the set's card says its system and disc count, the cartridge's card its state; the ROM Manager
+        // filter shows the two; Accept opens the page and starts nothing.
+        function test_games_shows_rom_cards_and_filters_them() {
+            start()
+            openGames()
+            const grid = find("gamesGrid")
+            compare(grid.count, 10, "eight games and two ROMs")
+            compare(grid.ids[0], tc.setId, "unplayed: by title")
+            const set = find("gameCard_" + tc.setId)
+            compare(set.detail, "PlayStation · 2 discs")
+            compare(set.stateText, "")
+            verify(findChild(set, "artCardDetail").visible)
+            const kart = find("gameCard_" + tc.kartId)
+            compare(kart.detail, "Super Nintendo")
+            compare(kart.stateText, "Unavailable")
+            compare(kart.Accessible.name, "Cosmic Kart, Super Nintendo, Unavailable")
+            verify(!findChild(find("gameCard_steam:730"), "artCardDetail").visible, "no detail line for another game")
+            keyClick(Qt.Key_Up)
+            verify(find("gamesFilter").activeFocus)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(find("gamesFilter").value, "rom")
+            tryCompare(grid, "count", 2)
+            keyClick(Qt.Key_Down)
+            verify(grid.activeFocus, "Down returns to the grid")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            compare(tc.shell.currentParams.id, tc.setId)
+            wait(50)
+            compare(launchSpy.count, 0, "nothing launched")
+            compare(sessionSpy.count, 0)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => grid.activeFocus && grid.ids[grid.currentIndex] === tc.setId, 2000, "Back lands on the card it left")
+        }
+
+        // The game page: source ROM Manager, the system line, the facts; Play is there, dimmed and focused, and Accept
+        // says why instead of starting anything; an absent drive says so.
+        function test_the_game_page_dims_play_and_says_why() {
+            start()
+            tc.shell.openPage("appDetail", { id: tc.setId })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            const play = find("detailPrimary")
+            tryVerify(() => play && play.activeFocus, 2000, "Play takes the focus")
+            compare(play.text, "Play")
+            verify(play.dimmed, "dimmed: not startable now")
+            compare(find("detailSource").text, "ROM Manager")
+            verify(find("detailSource").visible)
+            compare(find("detailDeveloper").text, "PlayStation · 2 discs")
+            verify(!find("detailUnavailable").visible)
+            verify(!find("detailNoLaunch").visible, "not the Steam message")
+            compare(find("fact_system").value, "PlayStation")
+            compare(find("fact_discs").value, "2")
+            verify(!find("detailPermissionsSection").visible, "no Store permissions for a ROM")
+            const shown = Notifications.shownCount
+            keyClick(Qt.Key_Return)
+            tryCompare(Notifications, "shownCount", shown + 1)
+            compare(lastToast().text, "Open ROM Manager to play.")
+            compare(lastToast().kind, "info")
+            compare(launchSpy.count, 0)
+            compare(sessionSpy.count, 0)
+            verify(play.activeFocus, "the focus stays on Play")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+
+            tc.shell.openPage("appDetail", { id: tc.kartId })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
+            verify(find("detailUnavailable").visible, "the drive is absent")
+            compare(find("detailUnavailable").text, "Unavailable")
+            compare(find("fact_region").value, "Europe")
+            verify(!find("fact_discs"), "one disc: no Discs fact")
+            keyClick(Qt.Key_Return)
+            tryCompare(Notifications, "shownCount", shown + 2)
+            compare(lastToast().text, "Connect this game's drive.")
+            compare(Session.running.length, 0)
+        }
+
+        function settle() { wait(900) }
+
+        function test_zz_screenshots_english_1080() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1920
+            host.height = 1080
+            start()
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/roms-home-1080.png")
+            openGames()
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/roms-games-1080.png")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/roms-detail-1080.png")
+        }
+
+        function test_zz_screenshots_turkish_720() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = "tr"
+            start()
+            openGames()
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)                       // the unavailable cartridge
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/roms-games-tr-720.png")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
+            keyClick(Qt.Key_Return)                      // the reason toast
+            tryVerify(() => Notifications.model.count > 0, 2000)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/roms-detail-tr-720.png")
+        }
+    }
+}

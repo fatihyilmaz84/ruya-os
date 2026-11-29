@@ -2,8 +2,8 @@
  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <!--
   org.ruyaos.Library1 — everything installed that can be started: Steam games (read from Steam's
-  library files, read-only) and installed Flatpak apps, as one list of games, each with its
-  installations (RUY-137, below).
+  library files, read-only), installed Flatpak apps and the ROM collection's entries (GameData1,
+  below), as one list of games, each with its installations (RUY-137, below).
   Served by ruya-library (T-112) at /org/ruyaos/Library1 on the system bus, as the system user
   ruya-library (T-163). It reads the system Flatpak installation itself and never a profile's home
   (ProtectHome=yes): Steam games come per profile from ruya-session (ADR-045, below). The service
@@ -36,18 +36,37 @@
     - "launch" is built by ruya-library ("steam://rungameid/<appid>"), never read from the document.
   Unknown keys are ignored, at both levels. Reserved for later versions of the reader, ignored by
   v1: "art" (an item's pictures, RUY-958) and "facts" (appinfo facts, RUY-1070).
+  ROM games (ADR-048 point 7, A8; RUY-144). The console's one ROM collection is ruya-gamedata's
+  (org.ruyaos.GameData1, internal); ruya-library reads it with GameData1.ListEntries only (its
+  per-method allow-list, image/security-baseline.json "method_callers"), in pages of 500, at start,
+  when GameData1's bus name gets a new owner (a restart), on every SetActiveProfile and on Rescan.
+  Until GameData1 sends a change signal (RUY-1310) that is all: an import shows after the next of
+  those. A read that fails keeps the last list (logged once each way). ROM items are console-wide
+  (every profile's view, nobody's too, like the Flatpak items) and are grouped under the active
+  profile's links and preferences like every other installation.
+    - one item per collection entry: a multi-disc or cue/bin set is ONE item, never one per file;
+    - its id is "rom:<entry-id>" (GameData1's opaque entry id, stable across moves and rescans, so
+      a link, a preference or a recent naming it survives a new read);
+    - a ROM declares no identification key, so it is never one game with another installation by a
+      key, and never by title (a same title is only a suggestion, as for every game);
+    - its title is the entry's, cleaned as every outside text is (control characters stripped,
+      trimmed, cut at 120 characters); an entry whose title is empty after that is left out;
+    - "launch" is "": Play of a ROM game is not built (the launcher-app door, RUY-453, and Play
+      with, RUY-838); Session1 refuses a "rom:" id;
+    - "art" is empty until the artwork helper exists (ADR-048 A5).
+
   Contract between shell (Qt/QML) and services (Rust); see docs/specs/03-services-and-apps.md §5.
 
   Every record is an a{sv} dictionary, so fields can be added later without breaking clients
   (unknown keys are ignored).
 
   Games and installations (RUY-137, ADR-028). An installation is what one source installed: a Steam
-  game, a Flatpak app, a .play app (later a ROM, or a game an app publishes). Its id is the item id
-  it always had ("steam:<appid>", "flatpak:<id>"), so Session1's records, the runner choices and
-  last_played keep naming it. Installations are one game only
-    - by an identical identification key (a Steam app id, a Flatpak application id, later the
-      content hash of GameData1.Identify): confidence "id". No source carries another source's id
-      today, so this needs a source that declares one (an app-provided game, RUY-452);
+  game, a Flatpak app, a .play app, a ROM entry (later a game an app publishes). Its id is the item
+  id it always had ("steam:<appid>", "flatpak:<id>", "rom:<entry-id>"), so Session1's records, the
+  runner choices and last_played keep naming it. Installations are one game only
+    - by an identical identification key (a Steam app id, a Flatpak application id): confidence
+      "id". No source carries another source's id today, so this needs a source that declares one
+      (an app-provided game, RUY-452); a ROM declares none;
     - by the player's link (LinkInstallations): confidence "confirmed";
   never by title. Two games with the same title (its letters and digits, case-insensitive) stay two
   and name each other in "suggestions", for the question "Are these the same game?".
@@ -57,7 +76,7 @@
   is unchanged. Play uses the game's preferred installation: the one SetPreferredInstallation chose
   (or the one Play used for `a`'s game when LinkInstallations made it: a link never changes what Play
   starts), else the first available in the fixed order (a .play app, a Flatpak app, a Steam game,
-  then id). A game's link and preference are kept under its link's anchor, also while that
+  a ROM, then id). A game's link and preference are kept under its link's anchor, also while that
   installation is missing, so a link made meanwhile changes neither for good.
   Links and preferences are each profile's (stored with its runner choices, below); ListItems
   groups by ActiveProfile's. A link or a preference naming an installation that is not installed
@@ -67,14 +86,16 @@
   its preferred installation's (a .play app's extra keys too).
 
   Item record (a{sv}), keys:
-    id           s    the game's id (above): "steam:<appid>" or "flatpak:<application id>"; stable
-    kind         s    "game" or "app". Steam items are always "game". A Flatpak item is a "game" when
+    id           s    the game's id (above): "steam:<appid>", "flatpak:<application id>" or
+                      "rom:<entry-id>"; stable
+    kind         s    "game" or "app". Steam and ROM items are always "game". A Flatpak item is a "game" when
                       "Game" is in the Categories of the [Desktop Entry] group of its exported
                       desktop entry (system installation), else "app" (also without such a file)
-    title        s    display name (a .play app: the name in play.json, English else the first language)
-    source       s    "steam" or "flatpak"
+    title        s    display name (a .play app: the name in play.json, English else the first
+                      language; a ROM: the collection entry's title)
+    source       s    "steam", "flatpak" or "rom"
     launch       s    opaque launch spec for the session service: "steam://rungameid/<appid>"
-                      for Steam, "flatpak:<application id>" for Flatpak
+                      for Steam, "flatpak:<application id>" for Flatpak, "" for a ROM (no Play yet)
     art          a{ss} artwork by role ("tile", "hero", "icon") -> file path or URL; may be empty.
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
                       video) and "trailer" (a video); each is present only when the package has it
@@ -87,14 +108,16 @@
                       when there are none
 
   Installation record (a{sv}), keys:
-    id           s    its item id ("steam:<appid>", "flatpak:<application id>"); the id the runner
-                      calls and Session1 take
-    source       s    "steam" or "flatpak" (a .play app is "flatpak" with play true)
+    id           s    its item id ("steam:<appid>", "flatpak:<application id>", "rom:<entry-id>");
+                      the id the runner calls and Session1 take
+    source       s    "steam", "flatpak" or "rom" (a .play app is "flatpak" with play true)
     launch       s    its launch spec, as an item's
     play         b    true for a .play app; absent for any other
     runner       s    a .play app's play_runner ("<family> <version>"); absent when it has none
     version      s    its display version (a .play app's play.json version); absent when unknown
-    available    b    it can start now; always true until games on other drives (RUY-139)
+    available    b    its files are there now: a ROM's GameData1 "available" (false when any member
+                      of its set is on a drive that is absent: the set opens whole or not at all);
+                      always true for the other sources until games on other drives (RUY-139)
     preferred    b    Play uses it
 
   A .play app (RUY-852) is a Flatpak app "play.<id>" that ruya-play installed; ruya-library reads its
@@ -142,6 +165,16 @@
                       These six are the launcher's own resolution (ruya-play-launch, ADR-037)
                       run against the deployment and the image's runners, the package's default
                       choice; they say nothing of a per-game choice (ResolveRunner below)
+
+  Item record (a{sv}), extra keys of a ROM (non-breaking; every one is absent for any other item):
+    rom_system   s    its system id (systems.toml, ADR-048 A8: "psx", "snes")
+    rom_system_name s the system's display name from /usr/share/ruyaos/systems.toml ("PlayStation");
+                      the id itself when the file does not name it
+    rom_region   s    the region the identification database names; absent when unknown
+    rom_members  u    how many files the entry holds (a cue and its bins, an m3u and its discs)
+    rom_discs    u    how many discs the set is, at least 1: the number of cue and gdi members when
+                      it has any (one per disc), else with an m3u member the members but the m3u
+                      (each a disc image), else 1 (a single file, or one disc and its tracks)
 
   Order (of the games): last_played descending, then title (case-insensitive), then id.
 
@@ -203,8 +236,9 @@
       <arg name="items" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Read the Flatpak list again and ask for the active profile's Steam items again
-         (ProfileScanWanted, when a profile is active). Returns after the Flatpak scan;
+    <!-- Read the Flatpak list again, ask for the active profile's Steam items again
+         (ProfileScanWanted, when a profile is active) and read the ROM collection again
+         (GameData1.ListEntries, after the reply). Returns after the Flatpak scan;
          ItemsChanged follows if the list differs from before. -->
     <method name="Rescan"/>
 
@@ -223,7 +257,8 @@
     </method>
 
     <!-- Root only (ruya-session): the signed-in profile, "" for nobody. ActiveProfile changes
-         (PropertiesChanged) and ItemsChanged follows when the merged list differs. "ok",
+         (PropertiesChanged) and ItemsChanged follows when the merged list differs. The ROM
+         collection is read again after the reply (ItemsChanged again when it changed). "ok",
          "invalid" (not "" and not a profile id) or "not_allowed". -->
     <method name="SetActiveProfile">
       <annotation name="org.ruyaos.Caller" value="root"/>

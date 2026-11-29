@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::flatpak::{self, AppLister};
 use crate::games::Key;
 use crate::play::{self, PlayInfo};
+use crate::roms::RomInfo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -25,6 +26,8 @@ impl Kind {
 pub enum Source {
     Steam,
     Flatpak,
+    /// An entry of the console's ROM collection (GameData1, ADR-048 point 7; `roms.rs`).
+    Rom,
 }
 
 impl Source {
@@ -32,6 +35,7 @@ impl Source {
         match self {
             Source::Steam => "steam",
             Source::Flatpak => "flatpak",
+            Source::Rom => "rom",
         }
     }
 }
@@ -54,6 +58,8 @@ pub struct Item {
     /// Identification keys its source declares beside the one its own id is (`games::keys`): none
     /// from Steam and Flatpak today; an app-provided game declares its Steam app id (RUY-452).
     pub declared: Vec<Key>,
+    /// Set for a ROM entry (`roms.rs`); `None` for every other source.
+    pub rom: Option<RomInfo>,
 }
 
 /// Last played first, then title (case-insensitive), then id, so equal titles keep a fixed order.
@@ -129,6 +135,7 @@ mod tests {
             last_played,
             play: None,
             declared: Vec::new(),
+            rom: None,
         }
     }
 

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use zbus::interface;
@@ -47,6 +48,8 @@ pub struct LibraryIface {
     choices: Choices,
     /// The uid check of the root-only calls (`view::may_put`); off only with `--session`.
     check_caller: bool,
+    /// Asks the ROM reader (`main.rs`, its own thread) to read GameData1 again; `None` in tests.
+    rom_reader: Option<Sender<()>>,
 }
 
 /// The Flatpak items of one scan of `sources`.
@@ -68,7 +71,32 @@ impl LibraryIface {
             sources: Arc::new(sources),
             view: Mutex::new(view),
             check_caller: true,
+            rom_reader: None,
         }
+    }
+
+    /// The ROM reader's queue (RUY-144): SetActiveProfile and Rescan ask it for a new read of the
+    /// collection. The read runs on the reader's thread, never in the call.
+    pub fn with_rom_reader(mut self, reader: Sender<()>) -> Self {
+        self.rom_reader = Some(reader);
+        self
+    }
+
+    /// Asks for a new read of the ROM collection (several asks before the reader wakes are one
+    /// read). Until GameData1 sends a change signal (RUY-1310) this and its name's new owner are
+    /// what bring an import into the list.
+    fn want_roms(&self) {
+        if let Some(reader) = &self.rom_reader {
+            if reader.send(()).is_err() {
+                eprintln!("ruya-library: the ROM reader has stopped");
+            }
+        }
+    }
+
+    /// The ROM items of a new read of the collection (`roms.rs`): true when the served list
+    /// changed; the caller then sends `ItemsChanged` with `announce`.
+    pub fn set_roms(&self, items: Vec<Item>) -> bool {
+        self.store(|view| view.set_roms(items))
     }
 
     /// Development (`--session`): the root-only calls take any caller, since nothing on the
@@ -274,6 +302,39 @@ impl LibraryIface {
     }
 }
 
+/// GameData1, the ROM collection (internal, ADR-048): ruya-library calls its `ListEntries` only
+/// (its `method_callers` entry in image/security-baseline.json).
+pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
+pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
+
+/// One `GameData1.ListEntries` page of the whole collection (an empty filter): its records, or why
+/// not (a bus error, a status that is not "ok"). A plain method call, no proxy: a proxy's property
+/// cache could ask `GetAll`, which the allow-list does not hold.
+pub async fn gamedata_page(
+    connection: &Connection,
+    offset: u32,
+    limit: u32,
+) -> Result<Vec<Dict>, String> {
+    let filter: HashMap<&str, Value<'_>> = HashMap::new();
+    let reply = connection
+        .call_method(
+            Some(GAMEDATA_NAME),
+            GAMEDATA_PATH,
+            Some(GAMEDATA_NAME),
+            "ListEntries",
+            &(filter, offset, limit),
+        )
+        .await
+        .map_err(|err| err.to_string())?;
+    let (status, entries): (String, Vec<Dict>) =
+        reply.body().deserialize().map_err(|err| err.to_string())?;
+    if status == "ok" {
+        Ok(entries)
+    } else {
+        Err(format!("ListEntries answered {status}"))
+    }
+}
+
 /// The `a{sv}` record `ListItems` serves for one game (public for the contract test): the record of
 /// its preferred installation under the game's id and latest play, with its installations.
 pub fn record(game: &Game) -> Dict {
@@ -353,6 +414,16 @@ fn item_entries(item: &Item, id: &str, last_played: i64) -> Vec<(&'static str, V
         }
         entries.extend(resolution_entries(&play.resolution));
     }
+    // A ROM adds its own keys (RUY-144); others have none of them.
+    if let Some(rom) = &item.rom {
+        entries.push(("rom_system", Value::from(rom.system.clone())));
+        entries.push(("rom_system_name", Value::from(rom.system_name.clone())));
+        if let Some(region) = &rom.region {
+            entries.push(("rom_region", Value::from(region.clone())));
+        }
+        entries.push(("rom_members", Value::from(rom.members)));
+        entries.push(("rom_discs", Value::from(rom.discs)));
+    }
     entries
 }
 
@@ -416,6 +487,7 @@ impl LibraryIface {
         if self.store(|view| view.set_flatpak(fresh)) {
             Self::announce(&emitter).await;
         }
+        self.want_roms();
         // The Steam items are read as the profile (ADR-045): ruya-session runs the reader.
         let active = self.active();
         if !active.is_empty() {
@@ -485,6 +557,8 @@ impl LibraryIface {
         if changed {
             Self::announce(&emitter).await;
         }
+        // Until GameData1 signals a change (RUY-1310), a profile switch is when an import shows.
+        self.want_roms();
         Status::Ok.as_str().to_owned()
     }
 
@@ -609,6 +683,7 @@ mod tests {
             last_played: 0,
             play,
             declared: Vec::new(),
+            rom: None,
         }
     }
 

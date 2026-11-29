@@ -202,6 +202,7 @@ fn no_method_caller_may_call_the_shell_only_methods() {
             );
         }
     }
-    // Control: the door's two forwarded methods are there, so the loop did look at the table.
-    assert_eq!(listed_gamedata, 2);
+    // Control: the door's two forwarded methods and the library's ListEntries (RUY-144) are
+    // there, so the loop did look at the table.
+    assert_eq!(listed_gamedata, 3);
 }

@@ -27,7 +27,8 @@ pub enum Key {
     SteamAppId(String),
     /// A Flatpak application id (a Flatpak or `.play` app's own).
     FlatpakId(String),
-    /// The hash `GameData1.Identify` gives a file (a ROM), once it exists.
+    /// A content hash a source declares. A ROM entry declares none (RUY-144: one game per entry,
+    /// so two entries with one hash stay two games); no source declares one yet.
     ContentHash(String),
 }
 
@@ -36,7 +37,7 @@ pub fn keys(item: &Item) -> Vec<Key> {
     let own = match ruya_ids::parse_item(&item.id) {
         Some(ItemId::Steam(appid)) => Some(Key::SteamAppId(appid.to_owned())),
         Some(ItemId::Flatpak(id)) => Some(Key::FlatpakId(id.to_owned())),
-        // A ROM's key is the content hash its source declares, not its entry id.
+        // A ROM entry is a game of its own: its entry id is no identification key (RUY-144).
         Some(ItemId::Rom(_)) | None => None,
     };
     own.into_iter()
@@ -132,12 +133,13 @@ impl Game {
 }
 
 /// The fixed order of a game's installations, and the fallback for Play: a `.play` app, then a
-/// Flatpak app, then a Steam game, then by id.
+/// Flatpak app, then a Steam game, then a ROM, then by id.
 fn rank(item: &Item) -> u8 {
     match (item.source, item.play.is_some()) {
         (Source::Flatpak, true) => 0,
         (Source::Flatpak, false) => 1,
         (Source::Steam, _) => 2,
+        (Source::Rom, _) => 3,
     }
 }
 
@@ -145,9 +147,11 @@ fn installation_order(a: &Item, b: &Item) -> Ordering {
     rank(a).cmp(&rank(b)).then_with(|| a.id.cmp(&b.id))
 }
 
-/// Whether an installation can start now. Always true until drives can go missing (RUY-139).
-pub fn available(_item: &Item) -> bool {
-    true
+/// Whether an installation's files are there now: a ROM's GameData1 `available` (false when a
+/// member of its set is on an absent drive); always true for the other sources until drives can go
+/// missing (RUY-139).
+pub fn available(item: &Item) -> bool {
+    item.rom.as_ref().map_or(true, |rom| rom.available)
 }
 
 /// A title as suggestions compare it: its letters and digits, lower case.
@@ -508,6 +512,7 @@ mod tests {
             last_played,
             play: id.starts_with("flatpak:play.").then(PlayInfo::default),
             declared: Vec::new(),
+            rom: None,
         }
     }
 

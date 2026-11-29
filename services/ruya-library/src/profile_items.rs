@@ -119,6 +119,7 @@ pub fn item(g: &Game) -> Item {
         last_played: g.last_played,
         play: None,
         declared: Vec::new(),
+        rom: None,
     }
 }
 

@@ -2,7 +2,8 @@
 //! command is behind `AppLister` (Linux only); the D-Bus front end is `dbus.rs`. The Steam reader
 //! (`steam.rs`) runs only as `ruya-library profile-scan`, as a profile's user (ADR-045); its
 //! document is `profile_items.rs` and the per-profile view `view.rs`; the games its installations
-//! make, with the player's links (RUY-137), are `games.rs`.
+//! make, with the player's links (RUY-137), are `games.rs`. The ROM collection's entries (GameData1,
+//! ADR-048) become items in `roms.rs`.
 
 pub mod catalog;
 pub mod choices;
@@ -11,6 +12,7 @@ pub mod flatpak;
 pub mod games;
 pub mod play;
 pub mod profile_items;
+pub mod roms;
 pub mod runners;
 pub mod steam;
 pub mod view;

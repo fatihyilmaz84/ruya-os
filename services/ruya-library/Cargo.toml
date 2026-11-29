@@ -1,6 +1,6 @@
 [package]
 name = "ruya-library"
-description = "RuyaOS library: installed games and apps (Steam, Flatpak) as one list (org.ruyaos.Library1)"
+description = "RuyaOS library: installed games and apps (Steam, Flatpak, the ROM collection) as one list (org.ruyaos.Library1)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,7 +18,9 @@ ruya-flatpak = { path = "../ruya-flatpak" }  # PLAY_REMOTE, the remote a .play a
 ruya-play-launch = { path = "../ruya-play-launch" }  # dry_run: the launcher's own runner resolution, so the item says what the launch will say (pulls in ruya-play-format)
 ruya-play-format = { path = "../ruya-play-format" }  # Override, the runner choice dry_run takes (already built for ruya-play-launch)
 blocking = "1"  # runs the scan (file and process I/O) off the executor; already in the tree through zbus
+ruya-systems = { path = "../ruya-systems" }  # the systems' display names of ROM items: the one reader of systems.toml (RUY-144)
 
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
+ruya-gamedata = { path = "../ruya-gamedata" }  # its served Entry record, decoded by roms.rs in a test (RUY-144): both ends of ListEntries agree
 tempfile = "3"
