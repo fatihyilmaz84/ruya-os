@@ -9,10 +9,11 @@ use std::sync::Mutex;
 
 use crate::bootc::{tag_of, with_tag, Bootc, HostStatus, Progress, Pull, PullEnd, Stop};
 use crate::job::{
-    Job, JobRecord, JobState, REASON_PLAYING, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
+    job_table, Job, JobRecord, JobState, REASON_PLAYING, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
 };
 use crate::schedule::{parse_seconds, Clock, Reboot, Schedule};
 use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
+use ruya_jobs::table::TableFile;
 
 /// Statuses of the method replies (stable API, `api/dbus/org.ruyaos.Update1.xml`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +91,8 @@ const CHANNELS: [&str; 2] = ["stable", "beta"];
 const CHANNEL_FILE: &str = "channel";
 const AUTO_RESTART_FILE: &str = "auto_restart";
 const LAST_CHECK_FILE: &str = "last_check";
-/// The image job while it is paused or runs (so a restart finds it paused).
+/// The image job while it is paused or runs (so a restart finds it paused): a one-line
+/// `ruya_jobs::table` file (`job::job_table`).
 const JOB_FILE: &str = "download_job";
 /// The download ledger (GetDownloadStats; `ruya_jobs::ledger::KEEP_DAYS` days).
 const LEDGER_FILE: &str = "downloads.json";
@@ -137,6 +139,9 @@ pub struct Update<B: Bootc> {
     bootc: B,
     /// Where the channel is remembered; None in development.
     dir: Option<PathBuf>,
+    /// The kept image job's table in `dir`; written and removed under the `inner` lock (the
+    /// table's writes are serialised).
+    job_table: Option<TableFile>,
     inner: Mutex<Inner>,
     /// One `bootc` command at a time.
     commands: Mutex<()>,
@@ -160,12 +165,10 @@ fn load_channel(dir: &std::path::Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Writes one small state file atomically (tmp + rename).
+/// Writes one small state file, `text` and a line feed (`ruya_fs::write_atomic`: 0600, synced;
+/// the folder is made at start, `Update::new`).
 fn save_file(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{name}.tmp"));
-    fs::write(&tmp, format!("{text}\n"))?;
-    fs::rename(tmp, dir.join(name))
+    ruya_fs::write_atomic(&dir.join(name), format!("{text}\n").as_bytes())
 }
 
 fn save_channel(dir: &std::path::Path, channel: &str) -> std::io::Result<()> {
@@ -186,25 +189,11 @@ fn load_auto_restart(dir: &std::path::Path) -> bool {
     }
 }
 
-/// The kept image job, paused. One that cannot be read is ignored (a state file never stops the
-/// service); the next pause replaces it.
-fn load_job(dir: &std::path::Path) -> Option<Job> {
-    let path = dir.join(JOB_FILE);
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => {
-            eprintln!("ruya-update: ignoring {}: {e}", path.display());
-            return None;
-        }
-    };
-    match Job::from_json(text.trim()) {
-        Ok(job) => Some(job),
-        Err(e) => {
-            eprintln!("ruya-update: ignoring {}: {e}", path.display());
-            None
-        }
-    }
+/// The kept image job, paused, from its table (the first job of it). A file that cannot be read
+/// as a whole is moved to `download_job.corrupt` (`ruya_jobs::table`: a state file never stops
+/// the service), a line that does not decode is dropped; either way there is no kept job.
+fn load_job(table: &mut TableFile) -> Option<Job> {
+    table.load::<Job>().jobs.into_iter().next()
 }
 
 /// A job id that differs from the last job's: "os-<unix seconds it began>".
@@ -237,7 +226,15 @@ impl<B: Bootc> Update<B> {
             .as_deref()
             .and_then(|d| fs::read_to_string(d.join(LAST_CHECK_FILE)).ok())
             .map_or(0, |text| parse_seconds(&text));
-        let job = dir.as_deref().and_then(load_job);
+        // The atomic writes do not make the folder (the image's StateDirectory= does; a dev
+        // `RUYA_UPDATE_STATE` may not exist yet).
+        if let Some(d) = dir.as_deref() {
+            if let Err(e) = fs::create_dir_all(d) {
+                eprintln!("ruya-update: cannot make {}: {e}", d.display());
+            }
+        }
+        let mut kept = dir.as_deref().map(|d| job_table(d.join(JOB_FILE)));
+        let job = kept.as_mut().and_then(load_job);
         // A paused download is an update waiting: Download (or ResumeDownload) continues it.
         let available = job.as_ref().map(|j| j.version.clone()).unwrap_or_default();
         let (ledger, ledger_problem) =
@@ -252,6 +249,7 @@ impl<B: Bootc> Update<B> {
         Update {
             bootc,
             dir,
+            job_table: kept,
             inner: Mutex::new(Inner {
                 state: State::Idle,
                 available,
@@ -681,20 +679,17 @@ impl<B: Bootc> Update<B> {
     }
 
     fn keep_job(&self, job: &Job) {
-        if let Some(dir) = &self.dir {
-            if let Err(e) = save_file(dir, JOB_FILE, &job.to_json()) {
+        if let Some(table) = &self.job_table {
+            if let Err(e) = table.save(0, std::slice::from_ref(job)) {
                 eprintln!("ruya-update: cannot keep the download job: {e}");
             }
         }
     }
 
     fn forget_job(&self) {
-        if let Some(dir) = &self.dir {
-            match fs::remove_file(dir.join(JOB_FILE)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    eprintln!("ruya-update: cannot remove the kept download job: {e}");
-                }
-                _ => {}
+        if let Some(table) = &self.job_table {
+            if let Err(e) = table.remove() {
+                eprintln!("ruya-update: cannot remove the kept download job: {e}");
             }
         }
     }
@@ -2428,13 +2423,82 @@ mod tests {
         assert_eq!(again.job_record(0).expect("kept").state.as_str(), "paused");
     }
 
+    /// RUY-1356: a kept job that cannot be read as a whole is moved aside (it was ignored and
+    /// overwritten before, `a_bad_kept_job_is_ignored`): the job-table policy of RUY-1330.
     #[test]
-    fn a_bad_kept_job_is_ignored() {
+    fn a_bad_kept_job_is_quarantined() {
+        let good = {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let u = found_in(Some(dir.path()), vec![]);
+            assert_eq!(u.begin_download(1000), Status::Ok);
+            fs::read(dir.path().join(JOB_FILE)).expect("the kept job")
+        };
+        let cases: [(&str, Option<Vec<u8>>); 5] = [
+            ("truncated", Some(good[..good.len().min(12)].to_vec())),
+            ("not a table", Some(b"{garbage".to_vec())),
+            (
+                "the old one-object file",
+                Some(b"{\"id\":\"os-1000\",\"version\":\"0.0.20\"}\n".to_vec()),
+            ),
+            ("binary", Some(vec![0xff, 0xfe, 0x00, 0x9c, 0x01])),
+            ("a folder", None),
+        ];
+        for (what, bytes) in cases {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let file = dir.path().join(JOB_FILE);
+            match &bytes {
+                Some(b) => fs::write(&file, b).expect("write"),
+                None => {
+                    fs::create_dir(&file).expect("mkdir");
+                    fs::write(file.join("inside"), b"kept").expect("write");
+                }
+            }
+            let u = Update::new(FakeBootc::new(host()), Some(dir.path().to_owned()));
+            assert!(u.job_record(0).is_none(), "{what}: no kept job");
+            assert_eq!(u.record().available, "", "{what}");
+            let corrupt = dir.path().join("download_job.corrupt");
+            match &bytes {
+                Some(b) => assert_eq!(&fs::read(&corrupt).expect("kept aside"), b, "{what}"),
+                None => assert_eq!(fs::read(corrupt.join("inside")).expect("moved"), b"kept"),
+            }
+            assert!(!file.exists(), "{what}: moved, not left in place");
+        }
+    }
+
+    #[test]
+    fn the_kept_job_is_a_one_line_table() {
         let dir = tempfile::tempdir().expect("tempdir");
-        fs::write(dir.path().join(JOB_FILE), "{garbage").expect("write");
-        let u = Update::new(FakeBootc::new(host()), Some(dir.path().to_owned()));
-        assert!(u.job_record(0).is_none());
-        assert_eq!(u.record().available, "");
+        let u = found_in(Some(dir.path()), vec![]);
+        assert_eq!(u.begin_download(1000), Status::Ok);
+        let text = fs::read_to_string(dir.path().join(JOB_FILE)).expect("kept");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert_eq!(lines[0], "{\"format\":1,\"counter\":0}");
+        let kept = Job::from_json(lines[1]).expect("the job's line");
+        assert_eq!(kept.id, "os-1000");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_state_files_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mode = |name: &str| {
+            fs::metadata(dir.path().join(name))
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0)
+        };
+        let u = found_in(
+            Some(dir.path()),
+            vec![run(vec![bytes_ev(400, 1000)], FakeEnd::HoldForStop)],
+        );
+        paused(&u);
+        assert_eq!(u.set_auto_restart(false, true), Status::Ok);
+        for name in [JOB_FILE, LAST_CHECK_FILE, LEDGER_FILE, AUTO_RESTART_FILE] {
+            assert_eq!(mode(name), 0o600, "{name}");
+        }
+        assert_eq!(u.set_channel("beta", true, &clk()), Status::Ok);
+        assert_eq!(mode(CHANNEL_FILE), 0o600);
     }
 
     #[test]

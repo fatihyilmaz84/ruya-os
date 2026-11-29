@@ -1464,7 +1464,10 @@ dependencies = [
  "ruya-calendar",
  "ruya-contract-test",
  "ruya-flatpak",
+ "ruya-fs",
  "ruya-jobs",
+ "serde",
+ "serde_json",
  "tempfile",
  "zbus",
 ]
@@ -1498,6 +1501,7 @@ dependencies = [
  "libc",
  "ruya-calendar",
  "ruya-contract-test",
+ "ruya-fs",
  "ruya-jobs",
  "serde_json",
  "tempfile",

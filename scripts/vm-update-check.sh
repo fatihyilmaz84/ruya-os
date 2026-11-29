@@ -15,6 +15,14 @@ ifc=org.ruyaos.Update1
 fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
+# Every state file the service writes is mode 0600 (ruya_fs::write_atomic, RUY-1356); the same in
+# vm-store-check.sh and vm-update-check.sh (test-vm-checks.sh holds them in step).
+private_files() {
+    for f in "$@"; do
+        m="$(stat -c %a "$f" 2>/dev/null)"
+        [ "$m" = 600 ] && ok "$f is mode 0600" || bad "$f is mode ${m:-missing}, not 600"
+    done
+}
 
 status() { busctl --system call "$svc" "$path" "$ifc" GetStatus --json=short; }
 # one key of the record, e.g. field state -> checking
@@ -115,6 +123,7 @@ if [ "${1:-check}" = download ]; then
     [ "$(jfield resumable)" = true ] && ok "still resumable" || bad "a paused job is not resumable"
     [ "$(field state)" = idle ] && ok "state idle while paused" || bad "state $(field state) while paused"
     [ "$(deployments)" = "$before" ] && ok "nothing staged while paused" || bad "deployments changed while paused: $(deployments)"
+    private_files /var/lib/ruya-update/download_job
     systemctl restart ruya-update && sleep 3
     [ "$(jfield id)" = "$id2" ] && [ "$(jfield state)" = paused ] && ok "a service restart keeps the job paused" || bad "after a restart: job $(jfield id) $(jfield state)"
     [ "$(call ResumeDownload)" = ok ] && ok "ResumeDownload: ok" || bad "ResumeDownload not ok"
@@ -144,6 +153,7 @@ if [ "${1:-check}" = download ]; then
     stats="$(busctl --system call "$svc" "$path" "$ifc" GetDownloadStats u 1 --json=short)"
     echo "$stats" | python3 -c "import json,sys; d=json.load(sys.stdin)['data']; sys.exit(0 if d[0]=='ok' and d[1] and d[1][0]['bytes']['data']>0 else 1)" \
         && ok "GetDownloadStats counts today's bytes" || bad "GetDownloadStats: $stats"
+    private_files /var/lib/ruya-update/downloads.json
     [ "$fail" = 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
     exit "$fail"
 fi
@@ -157,6 +167,7 @@ settings_checks() {
     [ "$(call SetAutoRestart b false)" = ok ] && ok "SetAutoRestart false (root): ok" || bad "SetAutoRestart false not ok"
     [ "$(field auto_restart)" = false ] && ok "auto_restart is off in the record" || bad "auto_restart still on"
     [ "$(cat /var/lib/ruya-update/auto_restart)" = off ] && ok "stored in /var/lib/ruya-update" || bad "no stored setting"
+    private_files /var/lib/ruya-update/auto_restart /var/lib/ruya-update/last_check
     systemctl restart ruya-update && sleep 3
     [ "$(field auto_restart)" = false ] && ok "the setting survives a service restart" || bad "setting lost over a restart"
     [ "$(call SetAutoRestart b true)" = ok ] && [ "$(field auto_restart)" = true ] && ok "SetAutoRestart true: back on" || bad "could not turn it back on"

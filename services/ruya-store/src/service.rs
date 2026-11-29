@@ -17,6 +17,7 @@ use crate::queue::{self as jobqueue, Monotone, MoveRefused, Queue};
 use ruya_flatpak::valid_app_id;
 use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
 use ruya_jobs::rate::{eta_s, Rate};
+use ruya_jobs::table::TableFile;
 
 /// The download stats are written at most this often while bytes come in (and at every job
 /// that ends or pauses), in milliseconds of the ticker's monotonic clock.
@@ -160,8 +161,9 @@ impl Clock for SystemClock {
 pub struct Store<F: Flatpak> {
     flatpak: F,
     state: Mutex<State>,
-    /// Where the job table is kept across restarts; `None` keeps it in memory only.
-    jobs_file: Option<PathBuf>,
+    /// Where the job table is kept across restarts (`ruya_jobs::table`); `None` keeps it in
+    /// memory only. Saved under the `state` lock (the table's writes are serialised).
+    jobs_file: Option<TableFile>,
     /// This console's API level (`RUYA_API_LEVEL`); an app asking for more is not `compatible`.
     api_level: u32,
     /// Whether this console's Flatpak has `--device=input` (read once, `flatpak --version`).
@@ -246,12 +248,20 @@ impl<F: Flatpak> Store<F> {
 
     /// Like `new`, with the job table kept in `path`: what a previous run wrote is loaded (its
     /// unfinished jobs are settled by `recover`) and job names continue after its last one.
-    /// The download stats are kept beside it (`downloads.json`, `ruya_jobs::ledger`). A job left
-    /// paused waits for its ResumeJob, as before the restart (`with_boot` says whether its objects
-    /// survived).
+    /// A table that cannot be read as a whole is moved to `jobs.corrupt` and the service starts
+    /// empty (`ruya_jobs::table`). The download stats are kept beside it (`downloads.json`,
+    /// `ruya_jobs::ledger`). A job left paused waits for its ResumeJob, as before the restart
+    /// (`with_boot` says whether its objects survived). The folder is made when missing (the
+    /// atomic writes do not make it).
     pub fn with_jobs_file(flatpak: F, path: PathBuf) -> Self {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let (counter, jobs) = jobs::decode(&text);
+        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let Err(err) = std::fs::create_dir_all(folder) {
+                eprintln!("ruya-store: cannot make {}: {err}", folder.display());
+            }
+        }
+        let mut table = jobs::table_file(&path);
+        let loaded = table.load::<JobInfo>();
+        let (counter, jobs) = (loaded.counter, loaded.jobs);
         let stale = jobs
             .iter()
             .filter(|j| matches!(j.state, JobState::Queued | JobState::Running))
@@ -284,7 +294,7 @@ impl<F: Flatpak> Store<F> {
                 ledger_problem,
                 ..State::default()
             }),
-            jobs_file: Some(path),
+            jobs_file: Some(table),
             api_level: crate::level::api_level(),
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
@@ -1232,7 +1242,7 @@ impl<F: Flatpak> Store<F> {
         let Some(path) = &self.stats_file else {
             return;
         };
-        if let Err(err) = replace_file(path, &state.ledger.to_json()) {
+        if let Err(err) = ruya_fs::write_atomic(path, state.ledger.to_json().as_bytes()) {
             eprintln!("ruya-store: writing {} failed: {err}", path.display());
         }
     }
@@ -1241,12 +1251,14 @@ impl<F: Flatpak> Store<F> {
     /// its trace after a restart is lost.
     fn changed_jobs(&self, state: &mut State) {
         jobs::trim(&mut state.jobs);
-        let Some(path) = &self.jobs_file else {
+        let Some(table) = &self.jobs_file else {
             return;
         };
-        let text = jobs::encode(state.queue.counter(), &state.jobs);
-        if let Err(err) = replace_file(path, &text) {
-            eprintln!("ruya-store: writing {} failed: {err}", path.display());
+        if let Err(err) = table.save(state.queue.counter(), &state.jobs) {
+            eprintln!(
+                "ruya-store: writing {} failed: {err}",
+                table.path().display()
+            );
         }
     }
 
@@ -1471,21 +1483,13 @@ fn send_jobs(state: &State, ids: &[String], emit: &mut dyn FnMut(Event)) {
     }
 }
 
-/// Replaces the file at `path` with `text` whole: written to a hidden file beside it, synced, then
-/// renamed over it. Synced before the rename: after a power cut the name must never point at a
-/// file whose data did not reach the disk (the rename can be persisted before the data). The job
-/// table and an override written back (`flatpak_cli`) go through it.
-pub(crate) fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = path.with_file_name(format!(".{name}.tmp"));
-    write_synced(&tmp, text).and_then(|()| std::fs::rename(&tmp, path))
-}
-
 /// Every app's override keyfile in Flatpak's overrides directory, by app id (`Flatpak::overrides`):
-/// the files `replace_file` and `flatpak override` write, read whole. No directory is no override.
-/// A name that is not an app id (the `.<id>.tmp` a write is still making) is not an override. A file
+/// the files `flatpak_cli::write_override` (`ruya_fs::write_atomic_readable`) and `flatpak
+/// override` write, read whole. No directory is no override. A name that is not an app id is not
+/// an override. The `<id>.tmp` a cut write leaves is read under its own name, never as `<id>`'s
+/// override (no app of that name is installed; the next write of `<id>` removes it). A file
 /// that cannot be read is left out and logged: one broken file does not hide the others. Only
-/// the Linux `flatpak_cli` calls it; it lives here beside `replace_file` so the Windows tests run it.
+/// the Linux `flatpak_cli` calls it; it lives here so the Windows tests run it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn read_overrides(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     let entries = match std::fs::read_dir(dir) {
@@ -1509,13 +1513,6 @@ pub(crate) fn read_overrides(dir: &Path) -> Result<BTreeMap<String, String>, Str
         }
     }
     Ok(found)
-}
-
-fn write_synced(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = std::fs::File::create(path)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
 }
 
 /// `https://` or `file://`; nothing that could be read as an option or a different scheme.
@@ -3189,7 +3186,74 @@ mod tests {
         let mut job = JobInfo::queued("job-7", &op, "");
         job.state = state;
         job.percent = 40;
-        std::fs::write(file, jobs::encode(7, &[job])).unwrap();
+        jobs::table_file(file).save(7, &[job]).unwrap();
+    }
+
+    #[test]
+    fn a_job_table_that_cannot_be_read_is_moved_aside_and_the_service_starts_empty() {
+        let good = {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            left_behind(&file, JobKind::Install, JobState::Queued, "org.ruya.Racer");
+            std::fs::read(&file).unwrap()
+        };
+        let cases: [(&str, Option<Vec<u8>>); 4] = [
+            ("truncated", Some(good[..good.len().min(12)].to_vec())),
+            (
+                "a header of another format",
+                Some(b"ruya-store-jobs 3\ncounter\t7\n".to_vec()),
+            ),
+            ("binary", Some(vec![0xff, 0xfe, 0x00, 0x9c, 0x01])),
+            ("a folder", None),
+        ];
+        for (what, bytes) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("jobs");
+            match &bytes {
+                Some(b) => std::fs::write(&file, b).unwrap(),
+                None => {
+                    std::fs::create_dir(&file).unwrap();
+                    std::fs::write(file.join("inside"), b"kept").unwrap();
+                }
+            }
+            let s = file_store(fake(), &file);
+            assert!(s.list_jobs().is_empty(), "{what}: an empty start");
+            let corrupt = dir.path().join("jobs.corrupt");
+            match &bytes {
+                Some(b) => assert_eq!(&std::fs::read(&corrupt).unwrap(), b, "{what}: kept aside"),
+                None => assert_eq!(
+                    std::fs::read(corrupt.join("inside")).unwrap(),
+                    b"kept",
+                    "{what}"
+                ),
+            }
+            // The service goes on: names start over and the table is written fresh.
+            let (status, id) = s.install("org.ruya.Racer", &mut |_| {});
+            assert_eq!((status, id.as_str()), (Status::Ok, "job-1"), "{what}");
+            let loaded = jobs::table_file(&file).load::<JobInfo>();
+            assert_eq!(loaded.jobs.len(), 1, "{what}: a fresh table");
+            assert!(!loaded.quarantined, "{what}");
+        }
+    }
+
+    #[test]
+    fn the_state_folder_is_made_and_the_job_table_and_the_ledger_are_0600() {
+        let dir = tempfile::tempdir().unwrap();
+        // The atomic writes make no folder: the service makes it at start.
+        let file = dir.path().join("state").join("jobs");
+        let f = fake().with_transfer(1000, &[(100, 1000)]);
+        let (s, _) = clocked(file_store(f, &file));
+        s.install(RACER, &mut |_| {});
+        assert_eq!(finished(&drain(&s)).len(), 1);
+        for path in [file.clone(), file.with_file_name(LEDGER_FILE)] {
+            assert!(path.is_file(), "{}", path.display());
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{}", path.display());
+            }
+        }
     }
 
     #[test]
@@ -3379,7 +3443,7 @@ mod tests {
         let f = fake().with_installed("ruyaos", "org.ruya.Racer", 1);
         let s = Store::with_jobs_file(f, file.clone());
         s.sync(&mut |_| {});
-        let (_, on_disk) = jobs::decode(&std::fs::read_to_string(&file).unwrap());
+        let on_disk = jobs::table_file(&file).load::<JobInfo>().jobs;
         assert_eq!(on_disk[0].status, Some(JobStatus::Ok));
     }
 
@@ -4148,8 +4212,8 @@ directory=launcher
     #[test]
     fn the_overrides_are_read_from_their_directory_in_one_pass() {
         let dir = tempfile::tempdir().unwrap();
-        // Written by Flatpak or `replace_file`; the half-written copy, a stray file and a folder
-        // are no app's override.
+        // Written by Flatpak or `write_override`; a hidden file, a stray file and a folder are no
+        // app's override, and the half-written `<id>.tmp` of a cut write is not `<id>`'s.
         std::fs::write(
             dir.path().join("org.ruya.Stream"),
             "[Context]\nshared=!network;\n",
@@ -4157,6 +4221,7 @@ directory=launcher
         .unwrap();
         std::fs::write(dir.path().join("org.ruya.Racer"), "").unwrap();
         std::fs::write(dir.path().join(".org.ruya.Puzzle.tmp"), "[Context]\n").unwrap();
+        std::fs::write(dir.path().join("org.ruya.Chess.tmp"), "[Cont").unwrap();
         std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
         std::fs::create_dir(dir.path().join("org.ruya.Folder")).unwrap();
         assert_eq!(
@@ -4167,6 +4232,8 @@ directory=launcher
                     "[Context]\nshared=!network;\n".to_owned()
                 ),
                 ("org.ruya.Racer".to_owned(), String::new()),
+                // Under its own name: no installed app is looked up by it.
+                ("org.ruya.Chess.tmp".to_owned(), "[Cont".to_owned()),
             ])
         );
         // No override was ever written: no directory yet.

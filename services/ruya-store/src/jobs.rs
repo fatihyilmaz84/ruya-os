@@ -1,13 +1,21 @@
 //! The job table (`ListJobs`, `JobChanged`): what is queued, running or paused and the last
-//! finished jobs, with the job record v2 of ADR-026 (bytes, rate, ETA, queue position), kept in a
-//! small text file so a restarted service still knows them. The file is read as untrusted input:
-//! a line that does not parse is dropped, and every app id, remote, branch and boot id passes its
-//! check again.
+//! finished jobs, with the job record v2 of ADR-026 (bytes, rate, ETA, queue position), kept so a
+//! restarted service still knows them.
+//!
+//! The file (`/var/lib/ruya-store/jobs`) is a `ruya_jobs::table` file of [`JOBS_FORMAT`]: a
+//! header `{"format":1,"counter":N}`, then one job per line ([`RawJob`]). The table module owns
+//! the frame and its damage policy (a file that cannot be read as a whole is moved to
+//! `jobs.corrupt` and the service starts empty; a newer format keeps the table in memory only,
+//! RUY-1330). A line is untrusted input: one that breaks a rule of [`RawJob::info`] is dropped,
+//! and every app id, remote, branch and boot id passes its check again.
 
 use crate::app::{valid_branch, valid_remote_name, JobStatus};
 use crate::flatpak::{FlatpakError, Operation, Phase};
 use ruya_flatpak::valid_app_id;
 use ruya_jobs::record::{JobRecord, REASON_INTERRUPTED, REASON_PLAYING};
+use ruya_jobs::table::{job_number, Line, TableFile};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// `source` of the Store's records.
 pub const SOURCE: &str = "store";
@@ -21,10 +29,9 @@ const TITLE_MAX: usize = 256;
 /// The longest failure detail kept (Flatpak's message; longer ones are cut).
 const DETAIL_MAX: usize = 512;
 
-const HEADER_V1: &str = "ruya-store-jobs 1";
-const HEADER_V2: &str = "ruya-store-jobs 2";
-/// v3 adds the failure detail (RUY-1316).
-const HEADER: &str = "ruya-store-jobs 3";
+/// The format of the Store's job table (`ruya_jobs::table`); a change an older reader must not
+/// misread raises it.
+pub const JOBS_FORMAT: u64 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
@@ -297,182 +304,136 @@ pub fn trim(jobs: &mut Vec<JobInfo>) {
     });
 }
 
-/// The number in "job-12".
-pub fn job_number(id: &str) -> Option<u64> {
-    id.strip_prefix("job-")?.parse().ok()
+/// One job line of the file, JSON. Every key is needed; a key this service does not know is
+/// ignored (RUY-900). Fields are as in [`JobInfo`]; `job` is its id.
+#[derive(Serialize, Deserialize)]
+struct RawJob {
+    job: String,
+    app: String,
+    title: String,
+    kind: String,
+    state: String,
+    status: String,
+    reason: String,
+    detail: String,
+    percent: u32,
+    bytes_done: u64,
+    bytes_total: u64,
+    started: i64,
+    finished: i64,
+    remote: String,
+    branch: String,
+    boot: String,
 }
 
-/// The file's content: the highest job number handed out (names are never reused), then one line
-/// per job. Fields are tab-separated; none can contain a tab (ids, remotes and branches are
-/// validated, the title is cleaned, the rest are fixed words and numbers).
-pub fn encode(counter: u64, jobs: &[JobInfo]) -> String {
-    let mut text = format!("{HEADER}\ncounter\t{counter}\n");
-    for j in jobs {
-        text.push_str(&format!(
-            "job\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            j.id,
-            j.app,
-            j.kind.as_str(),
-            j.state.as_str(),
-            j.status.map_or("", |s| s.as_str()),
-            j.reason.as_str(),
-            j.percent.min(100),
-            j.bytes_done,
-            j.bytes_total,
-            j.started,
-            j.finished,
-            j.remote,
-            j.branch,
-            j.boot,
-            clean_title(&j.title),
-            one_line(&j.detail, DETAIL_MAX),
-        ));
-    }
-    text
-}
-
-/// The counter and the jobs of a file written by `encode` (or by an older service, without the
-/// v2 fields or the v3 detail); nothing for a file that is not one. The counter is at least the
-/// highest number of any job read.
-pub fn decode(text: &str) -> (u64, Vec<JobInfo>) {
-    let mut lines = text.lines();
-    let version = match lines.next() {
-        Some(HEADER) => 3,
-        Some(HEADER_V2) => 2,
-        Some(HEADER_V1) => 1,
-        _ => return (0, Vec::new()),
-    };
-    let mut counter = 0u64;
-    let mut jobs: Vec<JobInfo> = Vec::new();
-    for line in lines {
-        let f: Vec<&str> = line.split('\t').collect();
-        if let ["counter", n] = f.as_slice() {
-            counter = counter.max(n.parse().unwrap_or(0));
-            continue;
+impl RawJob {
+    fn of(j: &JobInfo) -> RawJob {
+        RawJob {
+            job: j.id.clone(),
+            app: j.app.clone(),
+            title: clean_title(&j.title),
+            kind: j.kind.as_str().into(),
+            state: j.state.as_str().into(),
+            status: j.status.map_or("", |s| s.as_str()).into(),
+            reason: j.reason.as_str().into(),
+            detail: one_line(&j.detail, DETAIL_MAX),
+            percent: j.percent.min(100),
+            bytes_done: j.bytes_done,
+            bytes_total: j.bytes_total,
+            started: j.started,
+            finished: j.finished,
+            remote: j.remote.clone(),
+            branch: j.branch.clone(),
+            boot: j.boot.clone(),
         }
-        let job = match version {
-            1 => job_v1(&f),
-            2 => job_v2(&f),
-            _ => job_v3(&f),
+    }
+
+    /// The job of a line; `None` when it breaks a rule: a name that is not `job-<n>`, an unknown
+    /// kind, state, status or reason, a finished job without a result or an active one with one,
+    /// an app id, remote, branch or boot id that fails its check, a remote or branch on a job
+    /// that is no install, a pause of a kind that does not download, or a detail on a job that
+    /// did not fail.
+    fn info(self) -> Option<JobInfo> {
+        job_number(&self.job)?;
+        let kind = JobKind::parse(&self.kind)?;
+        let state = JobState::parse(&self.state)?;
+        let status = if self.status.is_empty() {
+            None
+        } else {
+            Some(JobStatus::parse(&self.status)?)
         };
-        let Some(job) = job else {
-            continue;
-        };
-        if jobs.iter().any(|j| j.id == job.id) {
-            continue;
-        }
-        if let Some(number) = job_number(&job.id) {
-            counter = counter.max(number);
-        }
-        jobs.push(job);
-    }
-    (counter, jobs)
-}
-
-/// The fields every version has: id, app, kind, state, status, reason, percent.
-fn job_common(f: &[&str]) -> Option<JobInfo> {
-    let [id, app, kind, state, status, reason, percent, ..] = f else {
-        return None;
-    };
-    job_number(id)?;
-    let kind = JobKind::parse(kind)?;
-    let state = JobState::parse(state)?;
-    let status = if status.is_empty() {
-        None
-    } else {
-        Some(JobStatus::parse(status)?)
-    };
-    // A finished job has a result, an active one has none.
-    if (state == JobState::Finished) != status.is_some() || !valid_app_id(app) {
-        return None;
-    }
-    // Only a job that downloads can be paused.
-    if state == JobState::Paused && !kind.resumable() {
-        return None;
-    }
-    Some(JobInfo {
-        id: (*id).to_owned(),
-        app: (*app).to_owned(),
-        title: (*app).to_owned(),
-        kind,
-        state,
-        status,
-        reason: Reason::parse(reason)?,
-        detail: String::new(),
-        percent: percent.parse::<u32>().unwrap_or(0).min(100),
-        phase: kind.phase(),
-        bytes_done: 0,
-        bytes_total: 0,
-        rate_bps: 0,
-        eta_s: 0,
-        position: 0,
-        started: 0,
-        finished: 0,
-        remote: String::new(),
-        branch: String::new(),
-        boot: String::new(),
-    })
-}
-
-fn job_v1(f: &[&str]) -> Option<JobInfo> {
-    let ["job", rest @ ..] = f else {
-        return None;
-    };
-    if rest.len() != 7 {
-        return None;
-    }
-    let job = job_common(rest)?;
-    // v1 knew no pause.
-    (job.state != JobState::Paused).then_some(job)
-}
-
-fn job_v2(f: &[&str]) -> Option<JobInfo> {
-    let ["job", rest @ ..] = f else {
-        return None;
-    };
-    let [_, _, _, _, _, _, _, bytes_done, bytes_total, started, finished, remote, branch, boot, title] =
-        rest
-    else {
-        return None;
-    };
-    let mut job = job_common(rest)?;
-    job.bytes_done = bytes_done.parse().ok()?;
-    job.bytes_total = bytes_total.parse().ok()?;
-    job.started = started.parse().ok()?;
-    job.finished = finished.parse().ok()?;
-    if job.kind == JobKind::Install {
-        if !valid_remote_name(remote) || !valid_branch(branch) {
+        // A finished job has a result, an active one has none.
+        if (state == JobState::Finished) != status.is_some() || !valid_app_id(&self.app) {
             return None;
         }
-        job.remote = (*remote).to_owned();
-        job.branch = (*branch).to_owned();
-    } else if !remote.is_empty() || !branch.is_empty() {
-        return None;
+        // Only a job that downloads can be paused.
+        if state == JobState::Paused && !kind.resumable() {
+            return None;
+        }
+        if kind == JobKind::Install {
+            if !valid_remote_name(&self.remote) || !valid_branch(&self.branch) {
+                return None;
+            }
+        } else if !self.remote.is_empty() || !self.branch.is_empty() {
+            return None;
+        }
+        if !valid_boot(&self.boot) {
+            return None;
+        }
+        // Only a job that failed has a detail.
+        let failed = status.is_some_and(|s| s != JobStatus::Ok && s != JobStatus::Cancelled);
+        if !failed && !self.detail.is_empty() {
+            return None;
+        }
+        Some(JobInfo {
+            title: if self.title.is_empty() {
+                self.app.clone()
+            } else {
+                clean_title(&self.title)
+            },
+            id: self.job,
+            app: self.app,
+            kind,
+            state,
+            status,
+            reason: Reason::parse(&self.reason)?,
+            detail: one_line(&self.detail, DETAIL_MAX),
+            percent: self.percent.min(100),
+            phase: kind.phase(),
+            bytes_done: self.bytes_done,
+            bytes_total: self.bytes_total,
+            rate_bps: 0,
+            eta_s: 0,
+            position: 0,
+            started: self.started,
+            finished: self.finished,
+            remote: self.remote,
+            branch: self.branch,
+            boot: self.boot,
+        })
     }
-    if !valid_boot(boot) {
-        return None;
-    }
-    job.boot = (*boot).to_owned();
-    if !title.is_empty() {
-        job.title = clean_title(title);
-    }
-    Some(job)
 }
 
-/// v2's fields, then the failure detail, which only a job that finished with a failure has.
-fn job_v3(f: &[&str]) -> Option<JobInfo> {
-    let [v2 @ .., detail] = f else {
-        return None;
-    };
-    let mut job = job_v2(v2)?;
-    let failed = job
-        .status
-        .is_some_and(|s| s != JobStatus::Ok && s != JobStatus::Cancelled);
-    if !failed && !detail.is_empty() {
-        return None;
+/// A job is one line of the table: `ruya_jobs::table` owns the frame, [`RawJob`] the line.
+impl Line for JobInfo {
+    fn decode(line: &str) -> Option<JobInfo> {
+        serde_json::from_str::<RawJob>(line)
+            .ok()
+            .and_then(RawJob::info)
     }
-    job.detail = one_line(detail, DETAIL_MAX);
-    Some(job)
+
+    fn encode(&self) -> Option<String> {
+        serde_json::to_string(&RawJob::of(self)).ok()
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// The job table at `path` (`/var/lib/ruya-store/jobs`), of [`JOBS_FORMAT`].
+pub fn table_file(path: impl Into<PathBuf>) -> TableFile {
+    TableFile::new(path, JOBS_FORMAT)
 }
 
 #[cfg(test)]
@@ -497,6 +458,17 @@ mod tests {
 
     fn update(id: &str) -> Operation {
         Operation::Update { id: id.into() }
+    }
+
+    /// The file's content (`ruya_jobs::table`'s frame, the Store's lines).
+    fn encode(counter: u64, jobs: &[JobInfo]) -> String {
+        ruya_jobs::table::encode(JOBS_FORMAT, counter, jobs)
+    }
+
+    /// The counter and the jobs of a table that parses as a whole.
+    fn decode(text: &str) -> (u64, Vec<JobInfo>) {
+        let loaded = ruya_jobs::table::parse::<JobInfo>(text.as_bytes(), JOBS_FORMAT).unwrap();
+        (loaded.counter, loaded.jobs)
     }
 
     #[test]
@@ -552,34 +524,6 @@ mod tests {
     }
 
     #[test]
-    fn a_v1_file_is_still_read() {
-        let text = "ruya-store-jobs 1\ncounter\t4\n\
-                    job\tjob-3\torg.example.Racer\tinstall\tfinished\tfailed\tinterrupted\t40\n\
-                    job\tjob-4\torg.example.Racer\tupdate\tqueued\t\t\t0\n";
-        let (counter, jobs) = decode(text);
-        assert_eq!(counter, 4);
-        assert_eq!(jobs.len(), 2);
-        assert_eq!(jobs[0].reason, Reason::Interrupted);
-        assert_eq!(
-            (jobs[0].bytes_done, jobs[0].title.as_str()),
-            (0, "org.example.Racer")
-        );
-        assert_eq!(jobs[1].kind, JobKind::Update);
-    }
-
-    #[test]
-    fn a_v2_file_is_still_read_without_a_detail() {
-        let text = "ruya-store-jobs 2\ncounter\t2\n\
-                    job\tjob-2\torg.example.Racer\tremove\tfinished\tfailed\t\t0\t0\t0\t0\t9\t\t\t\tRacer\n";
-        let (counter, jobs) = decode(text);
-        assert_eq!((counter, jobs.len()), (2, 1));
-        assert_eq!(
-            (jobs[0].status, jobs[0].detail.as_str()),
-            (Some(JobStatus::Failed), "")
-        );
-    }
-
-    #[test]
     fn a_failure_detail_is_one_bounded_line_and_a_new_run_clears_it() {
         let mut j = job(1, JobState::Running, None);
         j.fail(&FlatpakError::Network("a\tb\nc".into()), 5);
@@ -602,38 +546,79 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_file_gives_what_is_readable() {
-        assert_eq!(decode(""), (0, Vec::new()));
-        assert_eq!(decode("something else\ncounter\t5\n"), (0, Vec::new()));
-        let good = encode(2, &[job(2, JobState::Queued, None)]);
-        // Each line a v3 one (an empty detail last) with one defect.
-        let line = |fields: &str| format!("job\t{fields}\t\n");
-        let tail = "\t0\t0\t0\t0\t0";
-        let text = [
-            good,
-            line(&format!("job-x\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR")),
-            line(&format!("job-5\t--user\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR")),
-            line(&format!("job-6\torg.example.Racer\tfly\tqueued\t\t{tail}\truyaos\tstable\t\tR")),
-            line(&format!("job-7\torg.example.Racer\tinstall\tfinished\t\t{tail}\truyaos\tstable\t\tR")),
-            line(&format!("job-8\torg.example.Racer\tinstall\tqueued\tok\t{tail}\truyaos\tstable\t\tR")),
-            line(&format!("job-9\torg.example.Racer\tinstall\tqueued\t\t{tail}\t--x\tstable\t\tR")),
-            line(&format!("job-10\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\t../b\t\tR")),
-            line(&format!("job-11\torg.example.Racer\tremove\tpaused\t\t{tail}\t\t\t\tR")),
-            line(&format!("job-12\torg.example.Racer\tinstall\tpaused\t\tbored{tail}\truyaos\tstable\t\tR")),
-            line(&format!("job-13\torg.example.Racer\tinstall\tpaused\t\t{tail}\truyaos\tstable\t/etc\tR")),
-            line("job-14\torg.example.Racer\tinstall\tqueued\t\t\t0\tmany\t0\t0\t0\truyaos\tstable\t\tR"),
-            line(&format!("job-15\torg.example.Racer\tupdate\tqueued\t\t{tail}\truyaos\t\t\tR")),
-            line(&format!("job-16\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR\textra")),
-            line(&format!("job-2\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR")),
+    fn a_damaged_line_loses_only_that_line() {
+        use serde_json::{json, Value};
+        let good = job(2, JobState::Queued, None);
+        let base: Value = serde_json::from_str(&good.encode().unwrap()).unwrap();
+        // The good job's line with some keys changed (`Null` removes the key).
+        let with = |changes: &[(&str, Value)]| {
+            let mut v = base.clone();
+            for (key, value) in changes {
+                if value.is_null() {
+                    v.as_object_mut().unwrap().remove(*key);
+                } else {
+                    v[*key] = value.clone();
+                }
+            }
+            v.to_string()
+        };
+        let lines = [
+            with(&[("job", json!("job-x"))]),
+            with(&[("job", json!("job-+5"))]),
+            with(&[("job", json!("job-5")), ("app", json!("--user"))]),
+            with(&[("job", json!("job-6")), ("kind", json!("fly"))]),
+            // Finished without a result, active with one.
+            with(&[("job", json!("job-7")), ("state", json!("finished"))]),
+            with(&[("job", json!("job-8")), ("status", json!("ok"))]),
+            with(&[("job", json!("job-9")), ("remote", json!("--x"))]),
+            with(&[("job", json!("job-10")), ("branch", json!("../b"))]),
+            // A remove cannot pause.
+            with(&[
+                ("job", json!("job-11")),
+                ("kind", json!("remove")),
+                ("state", json!("paused")),
+                ("remote", json!("")),
+                ("branch", json!("")),
+            ]),
+            with(&[("job", json!("job-12")), ("reason", json!("bored"))]),
+            with(&[
+                ("job", json!("job-13")),
+                ("state", json!("paused")),
+                ("boot", json!("/etc")),
+            ]),
+            with(&[("job", json!("job-14")), ("bytes_done", json!("many"))]),
+            // An update has no remote.
+            with(&[
+                ("job", json!("job-15")),
+                ("kind", json!("update")),
+                ("branch", json!("")),
+            ]),
+            with(&[("job", json!("job-16")), ("percent", json!(-1))]),
+            with(&[("job", json!("job-17")), ("title", Value::Null)]),
             // A detail on a job that did not fail.
-            format!("job\tjob-17\torg.example.Racer\tinstall\tqueued\t\t{tail}\truyaos\tstable\t\tR\tboom\n"),
-            format!("job\tjob-18\torg.example.Racer\tinstall\tfinished\tok\t{tail}\truyaos\tstable\t\tR\tboom\n"),
-            "half a line\n".to_owned(),
-        ]
-        .concat();
-        let (counter, jobs) = decode(&text);
-        assert_eq!(jobs.len(), 1, "{jobs:?}");
-        assert_eq!(counter, 2);
+            with(&[("job", json!("job-18")), ("detail", json!("boom"))]),
+            with(&[
+                ("job", json!("job-19")),
+                ("state", json!("finished")),
+                ("status", json!("ok")),
+                ("detail", json!("boom")),
+            ]),
+            // The same job twice: the first line wins.
+            with(&[("title", json!("Again"))]),
+            "half a line".to_owned(),
+        ];
+        let text = format!(
+            "{}{}\n",
+            encode(2, std::slice::from_ref(&good)),
+            lines.join("\n")
+        );
+        let loaded = ruya_jobs::table::parse::<JobInfo>(text.as_bytes(), JOBS_FORMAT).unwrap();
+        assert_eq!(loaded.jobs, vec![good], "{:?}", loaded.jobs);
+        assert_eq!(loaded.dropped, lines.len());
+        assert_eq!(loaded.counter, 2, "a dropped line hands out no number");
+        // A key a newer image added is ignored (RUY-900).
+        let later = with(&[("job", json!("job-3")), ("later", json!(true))]);
+        assert_eq!(decode(&format!("{}{later}\n", encode(2, &[]))).1.len(), 1);
     }
 
     #[test]

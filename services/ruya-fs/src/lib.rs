@@ -89,8 +89,11 @@ pub(crate) enum Found<T> {
 
 /// The mode of every folder this crate makes.
 pub const PRIVATE_DIR: u32 = 0o700;
-/// The mode of every file [`Dir::write`] makes.
+/// The mode of every file [`Dir::write`] and [`write_atomic`] make.
 pub const PRIVATE_FILE: u32 = 0o600;
+/// The mode of a file other users must read, written by [`write_atomic_readable`] (a Flatpak
+/// override: `flatpak run` reads it as the player).
+pub const READABLE_FILE: u32 = 0o644;
 
 /// The error of a call that met a link on its path: the link is not followed, and the caller
 /// decides whether that is fatal.
@@ -525,10 +528,11 @@ impl Dir {
     /// (a link there is replaced, not followed), then the folder is flushed.
     pub fn write(&self, rel: &Path, data: &[u8]) -> io::Result<()> {
         let (dir, name) = self.parent_of(rel, true)?;
-        dir.write_name(name, data)
+        dir.write_name(name, data, PRIVATE_FILE)
     }
 
-    fn write_name(&self, name: &OsStr, data: &[u8]) -> io::Result<()> {
+    /// `mode` is the temporary file's, kept by the rename (the process umask still applies).
+    fn write_name(&self, name: &OsStr, data: &[u8], mode: u32) -> io::Result<()> {
         let tmp = temp_name(name);
         match self.inner.kind(&tmp)? {
             Some(Kind::Dir) => return Err(refuse(&self.path.join(&tmp), "is a folder")),
@@ -536,7 +540,7 @@ impl Dir {
             None => {}
         }
         {
-            let mut f = self.inner.create(&tmp, PRIVATE_FILE)?;
+            let mut f = self.inner.create(&tmp, mode)?;
             f.write_all(data)?;
             f.sync_all()?;
         }
@@ -742,8 +746,18 @@ pub fn open_file(path: &Path) -> io::Result<File> {
 }
 
 /// [`Dir::write`] for `path` in a folder that is itself trusted (a service's own state folder):
-/// only the file and its temporary file are protected from links.
+/// only the file and its temporary file are protected from links. The folder is not made.
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_atomic_mode(path, data, PRIVATE_FILE)
+}
+
+/// [`write_atomic`] of a file other users must read ([`READABLE_FILE`]); everything else the
+/// same. Only for a file whose reader is another user by design (a Flatpak override).
+pub fn write_atomic_readable(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_atomic_mode(path, data, READABLE_FILE)
+}
+
+fn write_atomic_mode(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     let Some(name) = path.file_name() else {
         return Err(refuse(path, "names no file"));
     };
@@ -751,7 +765,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    Dir::open(folder)?.write_name(name, data)
+    Dir::open(folder)?.write_name(name, data, mode)
 }
 
 #[cfg(test)]

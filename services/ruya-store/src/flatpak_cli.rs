@@ -231,9 +231,12 @@ impl Flatpak for FlatpakCli {
         if keyfile.is_empty() {
             return reset_override(id);
         }
-        // Where `flatpak override --system` keeps it; replaced whole, never half written.
+        // Where `flatpak override --system` keeps it; replaced whole, never half written. 0644 as
+        // Flatpak writes it: `flatpak run` reads it as the player.
         fs::create_dir_all(&self.overrides_dir)
-            .and_then(|()| crate::service::replace_file(&self.overrides_dir.join(id), keyfile))
+            .and_then(|()| {
+                ruya_fs::write_atomic_readable(&self.overrides_dir.join(id), keyfile.as_bytes())
+            })
             .map_err(|e| format!("{}: {e}", self.overrides_dir.join(id).display()))
     }
 

@@ -22,6 +22,14 @@ uid="$(id -u ruya-shell)"
 fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
+# Every state file the service writes is mode 0600 (ruya_fs::write_atomic, RUY-1356); the same in
+# vm-store-check.sh and vm-update-check.sh (test-vm-checks.sh holds them in step).
+private_files() {
+    for f in "$@"; do
+        m="$(stat -c %a "$f" 2>/dev/null)"
+        [ "$m" = 600 ] && ok "$f is mode 0600" || bad "$f is mode ${m:-missing}, not 600"
+    done
+}
 
 # A call as another user over the system bus.
 as_shell() { runuser -u ruya-shell -- "$@"; }
@@ -538,6 +546,7 @@ downloads)
     case "$stats" in 'saa{sv} "ok" 1 '*) ok "GetDownloadStats: today has bytes";; *) bad "GetDownloadStats 1: $stats";; esac
     case "$(dl_call GetDownloadStats u 0)" in 'saa{sv} "invalid" 0') ok "GetDownloadStats 0: invalid";; *) bad "GetDownloadStats 0";; esac
     [ -s /var/lib/ruya-store/downloads.json ] && ok "the ledger is in the state directory" || bad "/var/lib/ruya-store/downloads.json is missing"
+    private_files /var/lib/ruya-store/downloads.json
     trap - EXIT
     dl_clean
     ;;
@@ -1050,6 +1059,7 @@ else:
     esac
     [ -s /var/lib/ruya-store/jobs ] && ok "the job table is kept in the state directory" || bad "/var/lib/ruya-store/jobs is missing or empty"
     ls -l /var/lib/ruya-store/jobs 2>/dev/null
+    private_files /var/lib/ruya-store/jobs
     [ "$(jfield finished)" -ge 1 ] 2>/dev/null && ok "ListJobs lists finished jobs" || bad "no finished job listed"
     pkill -f "probe2[.]qml" 2>/dev/null
     flatpak uninstall --system -y "$app" >/dev/null 2>&1 || true   # an install cut short may have left it
