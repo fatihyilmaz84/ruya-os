@@ -37,6 +37,7 @@ Item {
         function cleanup() {
             size(1280, 720)
             DeviceSettings.theme = "dreamglass"
+            DeviceSettings.overscan = 0.05
         }
 
         // Open the page of `section` ("games" or "apps") with the grid focused, in a library of `items` items.
@@ -165,6 +166,27 @@ Item {
                       "the grid scrolls the card back above the shade")
             checkFocusedClear(grid, "resized to 720p")
             checkScrolledByWholeRows(grid, "resized to 720p")
+        }
+
+        // A row whole in the clip but reaching into the fade of the shade is a peek row too: the safe area is set so that
+        // the third row of the Apps grid ends 30 design px above the content's bottom edge, inside the shade's reach.
+        function test_a_row_that_reaches_into_the_shade_is_a_peek() {
+            size(1920, 1080)
+            const grid = start("apps", 19, "apps")
+            const rowBottom = grid.topMargin - grid.glowPadV + 2 * grid.cellHeight + grid.cardHeight   // in the content area
+            const wanted = rowBottom + 30 * grid.u
+            const contentHeight = () => grid.height - 2 * grid.glowPadV
+            DeviceSettings.overscan = DeviceSettings.overscan + (contentHeight() - wanted) / (2 * host.height)
+            tryVerify(() => Math.abs(contentHeight() - wanted) < 1, 2000, "the content area is " + wanted + " high")
+            const card = findChild(grid, grid.cardPrefix + grid.ids[2 * grid.columns])
+            const bottom = () => card.mapToItem(null, 0, card.height).y
+            const contentBottom = () => grid.mapToItem(null, 0, grid.height - grid.glowPadV).y
+            verify(bottom() < contentBottom() - 1, "the row is whole in the clip")
+            verify(bottom() > shadeTop() + 1, "and reaches into the shade's fade")
+            tryCompare(card, "opacity", Theme.peekOpacity, 2000)
+            compare(grid.currentIndex, 0)
+            tryCompare(findChild(grid, grid.cardPrefix + grid.ids[grid.columns]), "opacity", 1, 2000)
+            checkFocusedClear(grid, "the first row")
         }
 
         // ---- screenshots (dev.ps1 shots): the focused card on the last row, the caption clear of the shade ----
