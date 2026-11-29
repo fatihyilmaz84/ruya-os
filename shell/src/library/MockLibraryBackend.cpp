@@ -287,6 +287,18 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Clock", "app", "Clock", 0),
                             item("flatpak:org.example.Photos", "app", "Photo Viewer", 0)});
         }
+        // "manygames": eight more games, sixteen with the default eight: four rows of four at 1080p (the Games grid
+        // that scrolls by rows, RUY-1336).
+        if (scenario == QLatin1String("manygames")) {
+            m_items.append({item("flatpak:org.example.Game9", "game", "Game Nine", 1749000000),
+                            item("flatpak:org.example.Game10", "game", "Game Ten", 1748000000),
+                            item("flatpak:org.example.Game11", "game", "Game Eleven", 1747000000),
+                            item("flatpak:org.example.Game12", "game", "Game Twelve", 1746000000),
+                            item("flatpak:org.example.Game13", "game", "Game Thirteen", 1745000000),
+                            item("flatpak:org.example.Game14", "game", "Game Fourteen", 1744000000),
+                            item("flatpak:org.example.Game15", "game", "Game Fifteen", 1743000000),
+                            item("flatpak:org.example.Game16", "game", "Game Sixteen", 1742000000)});
+        }
         // "play": one .play app with every field and the image roles (RUY-852; the real art is on the VM). It
         // has no screenshots, preview or trailer: the mock ships no image or video for them (RUY-886); "playart:<dir>"
         // has them.
