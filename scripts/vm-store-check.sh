@@ -370,7 +370,7 @@ perms_clean() {
 }
 
 # --- playmanaged (RUY-1244): the Store leaves a .play app to Play1
-# The console's own remote, where ruya-play installs every .play app from (`ruya_play_art::PLAY_REMOTE`).
+# The console's own remote, where ruya-play installs every .play app from (`ruya_flatpak::PLAY_REMOTE`).
 play_remote=ruyaos-play-local
 # The status of a Store1 job call (busctl: `ss "play-managed" ""`), on stdin.
 store_status_of() { sed -n 's/^ss "\([^"]*\)".*/\1/p'; }

@@ -1245,6 +1245,7 @@ dependencies = [
  "blocking",
  "futures-lite",
  "ruya-contract-test",
+ "ruya-flatpak",
  "ruya-fs",
  "ruya-ids",
  "ruya-play-art",
@@ -1460,7 +1461,6 @@ dependencies = [
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-jobs",
- "ruya-play-art",
  "tempfile",
  "zbus",
 ]

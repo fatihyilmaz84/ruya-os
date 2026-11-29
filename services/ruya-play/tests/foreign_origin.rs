@@ -6,10 +6,10 @@
 mod common;
 
 use common::*;
+use ruya_flatpak::PLAY_REMOTE;
 use ruya_play::core::installed::MemoryInstalled;
 use ruya_play::core::reconcile::{self, Action};
 use ruya_play::MethodStatus;
-use ruya_play_art::PLAY_REMOTE;
 use std::path::Path;
 
 const SPOOF: &str = "com.example.spoof";

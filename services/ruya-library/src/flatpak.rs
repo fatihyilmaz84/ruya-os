@@ -246,7 +246,7 @@ pub fn play_origin_ids(output: &str) -> std::collections::HashSet<String> {
         .filter_map(|line| {
             let mut cols = line.split('\t').map(str::trim);
             let id = cols.next().filter(|id| !id.is_empty())?;
-            (cols.nth(1) == Some(ruya_play_art::PLAY_REMOTE)).then(|| id.to_owned())
+            (cols.nth(1) == Some(ruya_flatpak::PLAY_REMOTE)).then(|| id.to_owned())
         })
         .collect()
 }

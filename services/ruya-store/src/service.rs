@@ -696,12 +696,14 @@ impl<F: Flatpak> Store<F> {
     }
 
     /// Adds a software source. Only for an admin (`is_admin`, decided by the caller); a remote
-    /// without signature verification is never added.
+    /// without signature verification is never added, and neither is one named like the remote
+    /// `ruya-play` installs every `.play` app from (compared exactly, as flatpak does: an admin
+    /// remote added first would be kept by ruya-play's `remote-add --if-not-exists`).
     pub fn add_remote(&self, name: &str, url: &str, is_admin: bool) -> Status {
         if !is_admin {
             return Status::Forbidden;
         }
-        if !valid_remote_name(name) || !valid_remote_url(url) {
+        if !valid_remote_name(name) || name == ruya_flatpak::PLAY_REMOTE || !valid_remote_url(url) {
             return Status::Invalid;
         }
         match self.flatpak.add_remote(name, url) {
@@ -2292,6 +2294,16 @@ mod tests {
             Status::Invalid
         );
         assert!(s.flatpak.added().is_empty());
+        // The reserved name (RUY-1270), with a valid signed URL: refused, nothing added.
+        assert_eq!(
+            s.add_remote(
+                ruya_flatpak::PLAY_REMOTE,
+                "https://example.org/beta.flatpakrepo",
+                true
+            ),
+            Status::Invalid
+        );
+        assert!(s.flatpak.added().is_empty());
         assert_eq!(
             s.add_remote("beta", "https://example.org/beta.flatpakrepo", true),
             Status::Ok
@@ -3511,7 +3523,7 @@ mod tests {
     // ---- A `.play` app (RUY-854): a normal system-installation app from the console's own remote ----
 
     const PLAY: &str = "play.com.example.game";
-    const PLAY_REMOTE: &str = ruya_play_art::PLAY_REMOTE;
+    const PLAY_REMOTE: &str = ruya_flatpak::PLAY_REMOTE;
     /// What the importer's generated metadata holds for a package that asks for the network, all
     /// devices and USB drives (05 section 8): the always-granted lines and the three requests.
     const PLAY_META: &str = "[Application]
