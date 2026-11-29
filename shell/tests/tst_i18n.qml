@@ -94,7 +94,7 @@ Item {
             keyClick(Qt.Key_Enter)
             tryCompare(Profiles, "activeProfile", "p1")
             keyClick(Qt.Key_Up)                        // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                    // Settings
             tryCompare(tc.shell, "currentPage", "settings")
@@ -176,10 +176,14 @@ Item {
             compare(nav.currentKey, "games")
             compare(find("navPill_games").Accessible.name, "Games")
             keyClick(Qt.Key_Right)
-            compare(nav.currentIndex, 2)
+            compare(nav.currentKey, "apps")
+            compare(find("navPill_apps").Accessible.name, "Apps")
+            keyClick(Qt.Key_Right)
+            compare(nav.currentIndex, 3)
             DeviceSettings.language = "tr"
             tryCompare(find("navPill_media").Accessible, "name", "Medya")
-            compare(nav.currentIndex, 2, "the language change keeps the selected pill")
+            compare(find("navPill_apps").Accessible.name, "Uygulamalar")
+            compare(nav.currentIndex, 3, "the language change keeps the selected pill")
             DeviceSettings.language = "en"
             tryCompare(find("navPill_media").Accessible, "name", "Media")
         }
@@ -206,7 +210,7 @@ Item {
             const nav = find("sectionNav")
             tryVerify(() => find("homePlay").activeFocus)
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Left)
             compare(nav.currentKey, "settings")
             keyClick(Qt.Key_Return)                    // Settings
@@ -251,7 +255,7 @@ Item {
             keyClick(Qt.Key_Enter)
             tryCompare(Profiles, "activeProfile", "p1")
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Settings
             tryCompare(tc.shell, "currentPage", "settings")

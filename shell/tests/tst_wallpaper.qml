@@ -86,7 +86,7 @@ Item {
 
         function openSettingsDisplay() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Settings
             tryCompare(tc.shell, "currentPage", "settings")
@@ -753,7 +753,7 @@ Item {
 
             // High: a page blurs the one shared copy.
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "settings")
@@ -800,7 +800,7 @@ Item {
             compare(find("backdropReduced").live, false, "the texture is not re-rendered on Home (T-434)")
 
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Settings
             tryCompare(tc.shell, "currentPage", "settings")

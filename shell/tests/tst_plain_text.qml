@@ -139,7 +139,7 @@ Item {
 
         function openSettings() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Settings
             tryCompare(tc.shell, "currentPage", "settings")
@@ -294,7 +294,7 @@ Item {
 
         function openStore() {
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 3; ++i)
+            for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "store")

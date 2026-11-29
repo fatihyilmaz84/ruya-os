@@ -298,7 +298,7 @@ Item {
             compare(glide.focus, false)
             compare(nav.activeFocus, true)
             compare(glide.targetX, pills.x + findChild(nav, "navPill_home").x, "starts on the focused pill")
-            for (const key of ["games", "media", "store", "settings"]) {
+            for (const key of ["games", "apps", "media", "store", "settings"]) {
                 keyClick(Qt.Key_Right)
                 compare(nav.currentKey, key)
                 const pill = findChild(nav, "navPill_" + key)
@@ -350,7 +350,7 @@ Item {
             const glide = findChild(f.nav, "navGlide")
             tryVerify(() => glide.active && glide.primed)
             tryVerify(() => !glide.gliding)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             compare(f.nav.currentKey, "settings")
             verify(glide.x < glide.targetX, "on its way, not there yet: " + glide.x + " vs " + glide.targetX)

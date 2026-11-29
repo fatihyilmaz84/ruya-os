@@ -12,6 +12,7 @@ Item {
     property string itemId
     property string title
     property string picture      // path or URL, may be empty
+    property string icon         // the item's own icon, drawn on the tint when there is no picture (an app, 04 §5.6)
     property bool focused: false
     // Its Options menu is open (04 §5, 02 §1.7): the card keeps its lift (scale, shadow, sheen, glow) but
     // not the ring, so the menu's ring is the only one on screen. The owner sets it before the menu takes
@@ -74,6 +75,7 @@ Item {
         appId: card.itemId
         appName: card.title
         picture: card.picture
+        icon: card.icon
         glowing: true
 
         CardFocusLayers {

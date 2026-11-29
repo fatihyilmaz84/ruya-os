@@ -220,11 +220,13 @@ qt_add_qml_module(ruyashell
         qml/Page.qml
         qml/ComingSoon.qml
         qml/GamesPage.qml
+        qml/AppsPage.qml
         qml/MediaPage.qml
         qml/StorePage.qml
         qml/AppDetailPage.qml
         qml/AppArt.qml
         qml/ArtCard.qml
+        qml/ArtGrid.qml
         qml/HeroBlock.qml
         qml/HoldRing.qml
         qml/AcceptHold.qml

@@ -12,6 +12,9 @@ Rectangle {
     property string appId
     property string appName
     property string picture      // path from the app record (tile or hero), may be empty
+    // The app's own icon (RUY-1150, 04 §5.6): drawn, 128 u, centred with its top 26 u from the art's top, on the tint
+    // while there is no picture, in place of the letter. "" for art that never takes an icon (the letter stays).
+    property string icon
     property bool monogram: true // the letter; off for full-screen art (the Home hero)
     property real monogramSize: Theme.typeHero   // the letter's size (a type token); smaller art takes a smaller one (the Hub's running strip)
     property bool shimmer: true  // the gleam while loading; off for the Home hero (it fades in over the backdrop)
@@ -78,9 +81,17 @@ Rectangle {
         GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Theme.artBottom(art.hue) }
     }
 
+    // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
+    function urlOf(path) {
+        return path.length === 0 ? "" : path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
+    }
+
+    // Shown once the icon has loaded and no picture covers the tint.
+    readonly property bool iconShown: icon.length > 0 && iconImage.status === Image.Ready && !image.visible
+
     Text {
         objectName: "artMonogram"
-        visible: art.monogram
+        visible: art.monogram && !art.iconShown && !image.visible   // not under a loaded picture: a card drawn at `peekOpacity` shows what lies beneath it
         anchors.centerIn: parent
         textFormat: Text.PlainText
         text: CapsText.initial(art.appName)
@@ -120,13 +131,25 @@ Rectangle {
     }
 
     Image {
+        id: iconImage
+        objectName: "artIcon"
+        visible: art.iconShown
+        width: 128 * art.u // token-ok: component-local, 04 §5.6 (a second component that needs it makes it a token)
+        height: width
+        x: (art.width - width) / 2
+        y: 26 * art.u // token-ok: component-local, clears the caption (04 §5.6)
+        source: art.urlOf(art.icon)
+        sourceSize: Qt.size(width, height)
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+    }
+
+    Image {
         id: image
         objectName: "artImage"
         anchors.fill: parent
         visible: status === Image.Ready
-        // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
-        source: art.picture.length > 0 ? (art.picture.startsWith("/") ? "file://" + art.picture
-                                          : /^[A-Za-z]:\//.test(art.picture) ? "file:///" + art.picture : art.picture) : ""
+        source: art.urlOf(art.picture)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         // Decoded at the size asked (0x0: the file's size); PreserveAspectCrop then yields exactly that (RUY-451).

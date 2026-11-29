@@ -231,12 +231,17 @@ Item {
             tryVerify(() => find("sectionNav").activeFocus, 2000, "the nav is where it was")
             compare(find("sectionNav").currentKey, "games")
             keyClick(Qt.Key_PageDown)
+            tryCompare(tc.shell, "currentPage", "apps")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("sectionNav").activeFocus, 2000)
+            compare(find("sectionNav").currentKey, "apps")
+            keyClick(Qt.Key_PageDown)
             tryCompare(tc.shell, "currentPage", "media")
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("sectionNav").activeFocus, 2000)
             compare(find("sectionNav").currentKey, "media")
             keyClick(Qt.Key_PageUp)
-            tryCompare(tc.shell, "currentPage", "games")
+            tryCompare(tc.shell, "currentPage", "apps")
         }
 
         function test_nav_accept_opens_and_home_pill_returns_to_play() {
@@ -247,6 +252,7 @@ Item {
             tryVerify(() => find("homePlay").activeFocus, 2000, "Accept on Home focuses Play")
             compare(tc.shell.currentPage, "")
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)

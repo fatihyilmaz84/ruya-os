@@ -222,7 +222,7 @@ Item {
         function openSettings() {
             keyClick(Qt.Key_Up)                        // the section nav
             tryVerify(() => find("sectionNav").activeFocus, 2000, "the section nav has focus")
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("page_settings") !== null && find("page_settings").activeFocus, 2000, "Settings has focus")

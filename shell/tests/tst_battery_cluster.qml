@@ -143,15 +143,15 @@ Item {
                 openShell(size[0], size[1])
                 tryVerify(() => find("batteryMore").visible, 2000, "chips and an \"N more\" chip")
                 checkCluster(size, "five devices", ["WH-1000XM4", "Ruya Keyboard"])
-                // The "N more" chip carries words since T-301, so it is wider than the old "+N" and two chips
-                // (not three) fit beside it for a short name at every size.
+                // The "N more" chip carries words since T-301, so it is wider than the old "+N" and fewer chips
+                // fit beside it for a short name at every size: two before the Apps pill (RUY-1150), one now.
                 // RUY-658: the budget re-picks the chips when the clock text or the layout changes; wait on the
                 // settled chip count and "N more" instead of reading them once (the count flaked under load at 4K).
-                tryVerify(() => chipIds().length === 2 && find("batteryMore").count === 3, 5000,
-                          "two chips and an \"N more\" chip for 'Ada' at " + size[1] + "p")
-                compare(chipIds().length, 2, "two chips and an \"N more\" chip for 'Ada' at " + size[1] + "p")
-                compare(find("batteryMore").count, 3)
-                tryCompare(findChild(find("batteryMore"), "batteryMoreLabel"), "text", "3 more", 2000, "with its words")
+                tryVerify(() => chipIds().length === 1 && find("batteryMore").count === 4, 5000,
+                          "one chip and an \"N more\" chip for 'Ada' at " + size[1] + "p")
+                compare(chipIds().length, 1, "one chip and an \"N more\" chip for 'Ada' at " + size[1] + "p")
+                compare(find("batteryMore").count, 4)
+                tryCompare(findChild(find("batteryMore"), "batteryMoreLabel"), "text", "4 more", 2000, "with its words")
                 tc.shell.destroy()
                 wait(50)
             }
@@ -234,11 +234,11 @@ Item {
             Batteries.mockSet("hs", 70, "discharging", "headset", "WH-1000XM4")
             openShell(1920, 1080)
             tryVerify(() => find("batteryMore").visible, 2000, "two devices do not fit the three slots")
-            // As many as fit (two beside the "N more" chip for 'Ada'), the lowest pad or headset first,
-            // although the mouse and the keyboard are lower still.
-            compare(chipIds(), ["batteryChip_hs", "batteryChip_padB"],
+            // As many as fit (one beside the "N more" chip for 'Ada', two before the Apps pill, RUY-1150), the
+            // lowest pad or headset first, although the mouse and the keyboard are lower still.
+            compare(chipIds(), ["batteryChip_hs"],
                     "pads and headsets, lowest first, although the mouse and the keyboard are lower")
-            compare(find("batteryMore").count, 3)
+            compare(find("batteryMore").count, 4)
             const name = find("batteryMore").Accessible.name
             verify(name.indexOf("Travel Mouse") >= 0 && name.indexOf("Ruya Keyboard") >= 0, "the chip names them: " + name)
             // With only mice and keyboards the lowest still come first.
@@ -304,6 +304,7 @@ Item {
             Bluetooth.mockReset()
             tryVerify(() => Bluetooth.devices.find(d => d.id === tc.padA) === undefined, 2000)
             tryCompare(find("batteryChip_padA").Accessible, "name", "Wireless Controller (00:04) battery 80 percent")
+            Batteries.mockRemove("padB")                  // two chips fit, not three (the Apps pill, RUY-1150)
             Batteries.mockSet("wired", 90, "discharging", "controller", "Wireless Controller", "playstation")
             tryVerify(() => find("batteryChip_wired") !== null, 2000)
             compare(find("batteryChip_wired").Accessible.name, "Wireless Controller battery 90 percent")
@@ -406,7 +407,8 @@ Item {
         function test_the_chip_shrinks_to_plus_n_in_a_narrow_room() {
             Batteries.mockPopulate()
             const compact = []
-            for (const width of [narrowestRoom(), 1384, 1464, 1920]) {
+            const narrow = narrowestRoom()
+            for (const width of [narrow, narrow + 30, narrow + 110, 1920]) {
                 openShell(width, 1080)
                 tryVerify(() => find("batteryMore").visible, 2000, "the chip at " + width)
                 find("statusClock").text = "88:88"   // the widest time of day, not the minute the test runs in
@@ -430,13 +432,13 @@ Item {
             compare(compact[compact.length - 1], false, "wide: the words")
         }
 
-        // The narrowest 1080p window (from 1354 px, in 2 px steps) where the "+N" chip alone fits beside the
+        // The narrowest 1080p window (from 1354 px up to 1520 px since the Apps pill, RUY-1150, widened the nav; 2 px steps) where the "+N" chip alone fits beside the
         // shortest name with the widest clock (the range moved by the bell's 64 px at 1080p, RUY-413: the
         // bell's slot, 8 + 76 + 16 u, less the 36 u of padding it replaces). Below it the pill may reach into the nav's gap by design
         // (Shell.qml, fitChips' last case), and where that starts depends on the host's font rendering: a
         // fixed 1290 fitted on Windows but not on Fedora (CI red whenever the clock read wide, lead-9).
         function narrowestRoom() {
-            for (let width = 1354; width <= 1384; width += 2) {
+            for (let width = 1354; width <= 1520; width += 2) {
                 openShell(width, 1080)
                 tryVerify(() => find("batteryMore").visible, 2000, "the chip at " + width)
                 find("statusClock").text = "88:88"
@@ -447,14 +449,14 @@ Item {
                 if (fits)
                     return width
             }
-            fail("the cluster fits in no 1080p window up to 1384 px")
+            fail("the cluster fits in no 1080p window up to 1520 px")
             return 0
         }
 
         function openMore() {
             keyClick(Qt.Key_Up)                                    // the nav, on Home
             tryVerify(() => find("sectionNav").activeFocus, 2000, "the nav has focus")
-            for (let i = 0; i < 5; ++i)
+            for (let i = 0; i < 6; ++i)
                 keyClick(Qt.Key_Right)                             // ... to the last pill, the bell (RUY-1136)
             tryCompare(find("sectionNav"), "currentKey", "notifications")
             keyClick(Qt.Key_Right)                                 // ... and on to the chip

@@ -92,7 +92,7 @@ Item {
 
         function openSettingsList() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)                      // Settings
             tryCompare(tc.shell, "currentPage", "settings")

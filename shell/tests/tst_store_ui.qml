@@ -49,7 +49,7 @@ Item {
 
         function openStore() {
             keyClick(Qt.Key_Up)                          // the section nav
-            for (let i = 0; i < 3; ++i)
+            for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Right)
             compare(find("sectionNav").currentKey, "store")
             keyClick(Qt.Key_Return)

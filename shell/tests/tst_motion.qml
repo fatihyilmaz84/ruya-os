@@ -71,9 +71,9 @@ Item {
                 keyClick(Qt.Key_Up)                    // the section nav
             tryVerify(() => find("sectionNav").activeFocus, 2000, "the section nav has focus")
             // Right to the gear and no further: the bell is the pill after it (RUY-1136).
-            for (let i = 0; i < 4 && find("sectionNav").currentIndex < 4; ++i)
+            for (let i = 0; i < 5 && find("sectionNav").currentIndex < 5; ++i)
                 keyClick(Qt.Key_Right)
-            tryCompare(find("sectionNav"), "currentIndex", 4)
+            tryCompare(find("sectionNav"), "currentIndex", 5)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("page_settings") !== null && find("page_settings").activeFocus, 2000, "Settings has focus")
         }
