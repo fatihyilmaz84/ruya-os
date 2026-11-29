@@ -1203,7 +1203,25 @@ if tool == "getent":
         gid = uid + 1 if bug == "gid" else uid
         print("ruya-%s:x:%d:%d:RuyaOS profile (guest):/var/home/ruya-%s:/usr/sbin/nologin" % (name, uid, gid, name))
         sys.exit(0)
+    if db == "passwd" and name in st.get("leftover", {}):
+        print(st["leftover"][name])
+        sys.exit(0)
+    if db == "passwd" and name in st["profile_users"]:
+        uid = st["profile_users"][name]
+        print("ruya-%s:x:%d:%d:RuyaOS profile:/var/home/ruya-%s:/usr/sbin/nologin" % (name, uid, uid, name))
+        sys.exit(0)
     sys.exit(2)
+
+# useradd / userdel by hand (the check's leftover user, RUY-1347): the user name is the last argument.
+if tool in ("useradd", "userdel"):
+    name = args[-1][5:]
+    left = st.setdefault("leftover", {})
+    if tool == "useradd":
+        left[name] = "ruya-%s:x:1500:1500:RuyaOS profile:/var/home/ruya-%s:/usr/sbin/nologin" % (name, name)
+    else:
+        left.pop(name, None)
+    save()
+    sys.exit(0)
 
 a = [x for x in args if not x.startswith("--")]
 if a[0] == "get-property":
@@ -1259,6 +1277,18 @@ elif method == "CreateProfile":
     if role == "guest" and bug not in ("guest_ok", "guest_user"):
         reply("ssuu", "not-allowed", "", 0, 0)
     else:
+        # RUY-1347: an id whose user exists is skipped; no_skip answers failed as useradd refused
+        # it, adopt hands out the leftover's id, touch_leftover rewrites the leftover user.
+        left = st.get("leftover", {})
+        while "p%d" % (st["next_id"] + 1) in left and bug not in ("no_skip", "adopt"):
+            st["next_id"] += 1
+        if "p%d" % (st["next_id"] + 1) in left and bug == "no_skip":
+            reply("ssuu", "failed", "", 0, 0)
+            save()
+            sys.exit(0)
+        if bug == "touch_leftover":
+            for n in left:
+                left[n] = left[n].replace("RuyaOS profile", "changed")
         st["next_id"] += 1
         pid = "p%d" % st["next_id"]
         if role == "guest" and bug == "guest_user":
@@ -1268,6 +1298,11 @@ elif method == "CreateProfile":
             st["profile_users"][pid] = 1000 + st["next_id"]
             st["profiles"].append([pid, rest[2], "#3a5bd9", role, False])
             reply("ssuu", "ok", pid, 0, 0)
+elif method == "DeleteProfile":
+    # rest = admin_id, admin_pin, id
+    st["profiles"] = [p for p in st["profiles"] if p[0] != rest[2]]
+    st["profile_users"].pop(rest[2], None)
+    reply("s", "ok")
 elif method == "ListProfiles":
     rows = list(st["profiles"])
     if bug == "listed":
@@ -1278,7 +1313,7 @@ elif method == "ListGuests":
 save()
 PYEOF
 mkdir -p "$tmp/prof-bin"
-for t in busctl getent; do
+for t in busctl getent useradd userdel; do
     printf '#!/bin/sh\nexec python3 "$PROF_PY" "$PROF_STATE" "$PROF_HOMES" %s "$@"\n' "$t" > "$tmp/prof-bin/$t"
     chmod +x "$tmp/prof-bin/$t"
 done
@@ -1309,11 +1344,16 @@ echo "vm-profiles-check.sh create: the guest role is refused and makes no user"
 out="$(runprof create)"; rc=$?
 expect_contains "create, a good service: the guest is not-allowed" "$out" "PASS: CreateProfile role guest: not-allowed"
 expect_contains "create, a good service: no user made" "$out" "PASS: CreateProfile role guest made no user"
+expect_contains "create, a good service: the leftover's id is skipped" "$out" "PASS: CreateProfile over the leftover ruya-p5: ok as p6"
+expect_contains "create, a good service: the leftover stays" "$out" "PASS: the leftover ruya-p5 is untouched"
 expect_lacks "create, a good service: no FAIL" "$out" "FAIL"
 [ "$rc" = 0 ] && pass "create, a good service: exit 0" || fail "create, a good service: exit $rc"
 for case in \
     "guest_ok|FAIL: CreateProfile role guest answered 'ok'" \
-    "guest_user|FAIL: CreateProfile role guest made the user(s)"; do
+    "guest_user|FAIL: CreateProfile role guest made the user(s)" \
+    "no_skip|FAIL: CreateProfile over the leftover ruya-p5 answered 'failed'" \
+    "adopt|FAIL: CreateProfile over the leftover ruya-p5 answered 'ok' 'p5'" \
+    "touch_leftover|FAIL: the leftover ruya-p5 changed or is gone"; do
     bug="${case%%|*}"; needle="${case#*|}"
     out="$(FAKE_BUG="$bug" runprof create)"; rc=$?
     expect_contains "create, bug $bug: caught" "$out" "$needle"

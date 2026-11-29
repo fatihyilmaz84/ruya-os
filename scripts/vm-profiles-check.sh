@@ -21,7 +21,10 @@
 # "Check Kid" over the bus as root (no UI), then prints the state and the modes of the account
 # files useradd rewrote (T-126: the unit's UMask must not leak into them). It also asks for a
 # profile with role guest (RUY-716, RUY-728): FAIL (exit 1) unless the answer is not-allowed and
-# no new ruya-p* user appeared.
+# no new ruya-p* user appeared. Then (RUY-1347) it makes the user of the next id by hand (as an
+# older install left ruya-p1 on the Dell) and asks for a standard profile: FAIL unless the answer is
+# ok with the id after it, the leftover user is untouched and the new user exists; the profile and
+# the leftover are removed again.
 # guests (RUY-125, after create): temporary guests with PASS/FAIL lines and exit 1 on a failure:
 # three CreateGuest are ok and a fourth not-allowed, each user has a uid in 50000-59999 and the
 # comment "RuyaOS profile (guest)" and gid == uid, ListProfiles never lists one, VerifyPin with a wrong PIN leaves
@@ -114,6 +117,31 @@ create)
     if [ "$st" = not-allowed ]; then pass "CreateProfile role guest: not-allowed"; else fail "CreateProfile role guest answered '$st', want not-allowed: $out"; fi
     made="$(comm -13 <(echo "$before") <(profile_users) | tr '\n' ' ')"
     if [ -z "${made// /}" ]; then pass "CreateProfile role guest made no user"; else fail "CreateProfile role guest made the user(s) $made"; fi
+    # RUY-1347: the next id's user exists already (left by an older install, as on the Dell after
+    # RUY-1130): the service skips that id instead of answering failed, and the leftover stays.
+    last="$(call ListProfiles | first_fields | sed -n 's/^p\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)"
+    taken="p$(( ${last:-0} + 1 ))"
+    want="p$(( ${last:-0} + 2 ))"
+    echo "--- CreateProfile over a leftover user ruya-$taken (RUY-1347): expect ok as $want"
+    useradd --create-home --home-dir "/var/home/ruya-$taken" --user-group --shell /usr/sbin/nologin \
+        --comment "RuyaOS profile" -K UID_MAX=49999 -K GID_MAX=49999 "ruya-$taken"
+    leftover="$(getent passwd "ruya-$taken" | tr -d '\r')"
+    if [ -n "$leftover" ]; then
+        out="$(call CreateProfile sssss "$admin" 1234 "Check Taken" standard "")"
+        echo "$out"
+        st="$(echo "$out" | field 0)"
+        id="$(echo "$out" | field 1)"
+        if [ "$st" = ok ] && [ "$id" = "$want" ]; then pass "CreateProfile over the leftover ruya-$taken: ok as $want"
+        else fail "CreateProfile over the leftover ruya-$taken answered '$st' '$id', want ok $want: $out"; fi
+        if [ "$(getent passwd "ruya-$taken" | tr -d '\r')" = "$leftover" ]; then pass "the leftover ruya-$taken is untouched"
+        else fail "the leftover ruya-$taken changed or is gone"; fi
+        if getent passwd "ruya-$want" >/dev/null; then pass "the user ruya-$want was made"; else fail "no user ruya-$want"; fi
+        # Leave the state as before: the profile and the leftover go.
+        [ "$st" = ok ] && call DeleteProfile sss "$admin" 1234 "$id" >/dev/null
+        userdel --remove "ruya-$taken"
+    else
+        fail "could not make the leftover user ruya-$taken"
+    fi
     bash "$0" state
     echo "--- account files (expect 644 passwd/group, 0 shadow/gshadow)"
     stat -c '%a %U:%G %n' /etc/passwd /etc/group /etc/shadow /etc/gshadow

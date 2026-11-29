@@ -221,6 +221,9 @@ void MockProfilesBackend::createProfile(const QString &adminId, const QString &a
         });
     };
 
+    // Tests: a service that could not make the Unix user (RUY-1347); nothing changes.
+    if (guestCallFails(QStringLiteral("createProfile")))
+        return reply(m_guestFailStatus);
     const bool firstBoot = m_entries.isEmpty();
     if (!isValidRole(role))
         return reply(QStringLiteral("invalid"));

@@ -4,7 +4,8 @@ import QtQuick
 // One user-facing message per Profiles1 status (api/dbus/org.ruyaos.Profiles1.xml), shared by
 // Settings -> Profiles and the first-boot setup.
 QtObject {
-    function describe(status, attemptsLeft, retryAfterSecs) {
+    // The sentence of a status the player can act on; "" for `failed` and any status not listed.
+    function known(status, attemptsLeft, retryAfterSecs) {
         switch (status) {
         case "wrong-pin":
             return attemptsLeft > 0 ? qsTr("Wrong PIN. %n attempt(s) left.", "", attemptsLeft) : qsTr("Wrong PIN.")
@@ -20,7 +21,23 @@ QtObject {
         case "not-allowed":
             return qsTr("Only an admin can do that.")
         default:
-            return qsTr("Something went wrong. Please try again.")
+            return ""
         }
+    }
+
+    function describe(status, attemptsLeft, retryAfterSecs) {
+        return known(status, attemptsLeft, retryAfterSecs) || qsTr("Something went wrong. Please try again.")
+    }
+
+    // A CreateProfile that did not make the profile (RUY-1347): `failed` and any other status
+    // without a sentence say what happened and what to do, no code (04 section 6); `detail` has it.
+    function describeCreate(status, attemptsLeft, retryAfterSecs) {
+        return known(status, attemptsLeft, retryAfterSecs) || qsTr("The profile could not be created. Try again.")
+    }
+
+    // The details line under such a message: the status itself, for a support question; "" for a
+    // status that has its own sentence.
+    function detail(status) {
+        return status && !known(status, 0, 0) ? qsTr("Details: %1").arg(status) : ""
     }
 }

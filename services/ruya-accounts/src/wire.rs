@@ -12,7 +12,9 @@
 //!
 //! `<id>` is a profile id (`ruya_ids::valid_profile_id`: no `/`, no `.`, so never a path), the
 //! user is always `ruya-<id>`; `<uid>` is decimal without a leading zero, in `GUEST_UIDS`. Nothing
-//! else is accepted: no options, no paths, no free text. The reply is `ok` or `error <code>`.
+//! else is accepted: no options, no paths, no free text. The reply is `ok` or `error <code>`, the
+//! codes of [`Code`]: `not-allowed`, `bad-request`, `not-a-profile-user`, `exists` (a `create`
+//! whose user or group name is taken: nothing was made, RUY-1347) and `failed`.
 
 use ruya_ids::valid_profile_id;
 
@@ -194,29 +196,36 @@ pub enum Code {
     BadRequest,
     /// `delete` or `remove-guest` named a user without the profile marker it needs.
     NotAProfileUser,
+    /// `create` named a user or a group that exists already (`useradd` refused the name): nothing
+    /// was made, and the existing user is not touched (RUY-1347). `ruya-profiles` then tries the
+    /// next profile id.
+    Exists,
     /// The command failed or the user database could not be asked.
     Failed,
 }
 
 impl Code {
+    /// Every code, once.
+    pub const ALL: [Code; 5] = [
+        Code::NotAllowed,
+        Code::BadRequest,
+        Code::NotAProfileUser,
+        Code::Exists,
+        Code::Failed,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Code::NotAllowed => "not-allowed",
             Code::BadRequest => "bad-request",
             Code::NotAProfileUser => "not-a-profile-user",
+            Code::Exists => "exists",
             Code::Failed => "failed",
         }
     }
 
     fn parse(s: &str) -> Option<Code> {
-        [
-            Code::NotAllowed,
-            Code::BadRequest,
-            Code::NotAProfileUser,
-            Code::Failed,
-        ]
-        .into_iter()
-        .find(|c| c.as_str() == s)
+        Code::ALL.into_iter().find(|c| c.as_str() == s)
     }
 }
 
@@ -365,17 +374,13 @@ mod tests {
 
     #[test]
     fn replies_read_back_and_nothing_else_does() {
-        for reply in [
-            Reply::Ok,
-            Reply::Error(Code::NotAllowed),
-            Reply::Error(Code::BadRequest),
-            Reply::Error(Code::NotAProfileUser),
-            Reply::Error(Code::Failed),
-        ] {
+        let replies = std::iter::once(Reply::Ok).chain(Code::ALL.into_iter().map(Reply::Error));
+        for reply in replies {
             let bytes = reply.encode();
             assert!(bytes.len() <= MAX_REPLY);
             assert_eq!(Reply::decode(&bytes), Some(reply));
         }
+        assert_eq!(Reply::Error(Code::Exists).encode(), b"error exists\n");
         for bad in [
             &b""[..],
             b"ok",
