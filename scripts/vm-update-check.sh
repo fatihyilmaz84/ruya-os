@@ -5,6 +5,8 @@
 # image under that tag (docs/dev-setup.md, "Update check"). Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-update-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-update-check.sh [check|download|security|settings|reboot]
+# vm-queue.ps1 never runs check, download, settings or reboot (SKIPPED, VmManualChecks in vm-queue-lib.ps1, RUY-1373):
+# the prepared VM is not the one the queue boots, so run them by hand.
 # Boot the VM without a saved profile (plain smoke-test.ps1 -Keep): "Rollback by the shell is
 # forbidden" assumes no admin profile is active. After "check", restart from Settings (or
 # `systemctl reboot`) and compare the version row.

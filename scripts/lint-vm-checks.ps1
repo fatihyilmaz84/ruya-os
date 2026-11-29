@@ -160,7 +160,17 @@ try {
     # the manual checks are never run by the queue; the default queue lists none of them
     $manual = Get-CheckSkip "vm-session-check.sh steam-pause" $Scripts $Repo
     if (-not $manual -or $manual -notlike "*Steam*") { $problems.Add("vm-queue rules: 'vm-session-check.sh steam-pause' should be SKIPPED (needs Steam), got: $manual") }
-    # the real scripts, the answers the hard-coded list of vm-queue.ps1 gave (the default queue and the
+    # vm-update-check.sh needs a prepared VM (registry, bootc switch, reboot, no profile): the modes that need it,
+    # bare call included (its default mode is check), are SKIPPED; security and parse need nothing (RUY-1373)
+    foreach ($u in @("vm-update-check.sh", "vm-update-check.sh check", "vm-update-check.sh download", "vm-update-check.sh settings", "vm-update-check.sh reboot")) {
+        $m = Get-CheckSkip $u $Scripts $Repo
+        if (-not $m -or $m -notlike "*registry*") { $problems.Add("vm-queue rules: '$u' should be SKIPPED (needs the update prep), got: $m") }
+    }
+    foreach ($u in @("vm-update-check.sh security", "vm-update-check.sh parse")) {
+        $m = Get-CheckSkip $u $Scripts $Repo
+        if ($m) { $problems.Add("vm-queue rules: '$u' needs no prep and should run, got: $m") }
+    }
+    # the real scripts,the answers the hard-coded list of vm-queue.ps1 gave (the default queue and the
     # modes around it); a bare vm-platform-check.sh and vm-runner-check.sh run `check`, which needs it
     foreach ($e in @(
         @("vm-x11-check.sh", $true), @("vm-x11-check.sh check", $true), @("vm-x11-check.sh clean", $true),

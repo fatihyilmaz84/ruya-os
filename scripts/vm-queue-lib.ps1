@@ -312,8 +312,13 @@ function Keyline([string[]]$Text) {
 }
 
 # Checks the queue never runs, with the reason (RUY-1318): they need a person or a machine the queue does not have.
+$script:VmUpdatePrep = "needs the VM tracking <wsl-ip>:5000/ruyaos:stable (bootc switch, reboot) with a newer image in the registry and no profile signed in: prepare it and run it by hand (docs/dev-setup.md, 'Update check'; the script's header)"
 $script:VmManualChecks = @{
     "vm-session-check.sh steam-pause" = "needs Steam running with a game on a signed-in profile (the Dell, by hand: see the script's header); the VM has no Steam"
+    "vm-update-check.sh check" = $script:VmUpdatePrep
+    "vm-update-check.sh download" = $script:VmUpdatePrep
+    "vm-update-check.sh settings" = $script:VmUpdatePrep
+    "vm-update-check.sh reboot" = $script:VmUpdatePrep
 }
 
 # Why a check cannot run, or $null when it can. $Check is "<script> [mode ...]".
@@ -323,7 +328,9 @@ function Get-CheckSkip([string]$Check, [string]$ScriptsDir, [string]$Repo) {
     $mode = if ($parts.Count -ge 2) { $parts[1] } else { "" }
     $path = Join-Path $ScriptsDir $name
     if (-not (Test-Path $path)) { return "$name does not exist" }
-    if ($script:VmManualChecks.ContainsKey("$name $mode")) { return $script:VmManualChecks["$name $mode"] }
+    # a bare call runs the script's default mode
+    $runs = if ($mode -or -not $name.EndsWith(".sh")) { $mode } else { "$((Get-VmDispatchedModes $path).default)" }
+    if ($script:VmManualChecks.ContainsKey("$name $runs")) { return $script:VmManualChecks["$name $runs"] }
     if ($name.EndsWith(".sh") -and $mode) {
         $modes = Get-VmModes $path
         if ($null -eq $modes) { return "$name has no '# modes:' line" }

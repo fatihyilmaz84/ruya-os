@@ -761,6 +761,28 @@ pad_event_fd() {
     return 1
 }
 
+# pad_diagnostics <since>: what a "no winebus winedevice held a virtual pad" failure needs to be read (RUY-1373): the
+# virtual pads that exist now (phys ruya-input/pad<n> under $sysinput) with their node's mode and ACL, and
+# ruya-inputd's journal since <since> ("YYYY-MM-DD HH:MM:SS", taken before the launch).
+sysinput=/sys/class/input
+pad_diagnostics() {
+    local d n found=""
+    echo "--- virtual pads under $sysinput (phys ruya-input/pad*)"
+    for d in "$sysinput"/event*; do
+        [ -e "$d" ] || continue
+        case "$(cat "$d/device/phys" 2>/dev/null)" in
+            ruya-input/pad*)
+                found=1; n="${d##*/}"
+                echo "$n: phys $(cat "$d/device/phys") name $(cat "$d/device/name" 2>/dev/null)"
+                ls -l "/dev/input/$n" 2>&1
+                getfacl -p "/dev/input/$n" 2>&1 ;;
+        esac
+    done
+    [ -n "$found" ] || echo "no ruya-input/pad* node"
+    echo "--- journalctl -u ruya-inputd --since \"$1\""
+    journalctl -u ruya-inputd --since "$1" --no-pager 2>&1 | tail -n 60
+}
+
 # winebus_pids: the processes that have Wine's winebus mapped (the winedevice that hosts it).
 winebus_pids() {
     local m
@@ -1437,6 +1459,7 @@ launch_windows_checks() {
     echo "--- first launch: a new prefix, the setup step, check.exe"
     # The game has no window for SetRoute: ask for the virtual pad as the shell does. A refusal is a FAIL line;
     # the launch goes on (its winebus check then says what is missing).
+    lsince="$(date '+%Y-%m-%d %H:%M:%S')"
     prepare_pads "$app"
     start_app "$app" 1 || return
     # The first launch makes the prefix (GE-Proton) and runs the setup step: minutes in a VM.
@@ -1445,8 +1468,12 @@ launch_windows_checks() {
         # The game ended by itself: the watcher either found the pad in a winebus process, or never will.
         kill "$lwatch" 2>/dev/null; lwatch=""
         got="$(cat "$work/winebus.txt" 2>/dev/null)"
-        [ -n "$got" ] && ok "the winebus winedevice (pid ${got% *}) holds the virtual pad's ${got#* }" \
-            || bad "no winebus winedevice held a virtual pad's /dev/input/event* during the launch ($(cat "$work/pad.log" 2>&1 | head -2 | tr '\n' ' '))"
+        if [ -n "$got" ]; then
+            ok "the winebus winedevice (pid ${got% *}) holds the virtual pad's ${got#* }"
+        else
+            bad "no winebus winedevice held a virtual pad's /dev/input/event* during the launch ($(cat "$work/pad.log" 2>&1 | head -2 | tr '\n' ' '))"
+            pad_diagnostics "$lsince"
+        fi
     fi
     if [ ! -f "$report" ]; then
         bad "no $report; check.txt is at: $(find "$data" -name check.txt 2>/dev/null | head -3)"
@@ -1740,14 +1767,27 @@ verdict() { [ "$fail" = 0 ] && echo "$1: PASS" || echo "$1: FAIL"; }
 finish_label=""
 finish() { finish_label="$1"; exit "$fail"; }
 
+# The mount points of the check drives live under /run/media/ruya-shell, which udisks creates 0750 with an ACL for the
+# shell. A root `mkdir -p` that makes the parent first leaves it 0755 and udisks keeps it, so `vm-storage-check.ps1 scan`
+# fails "nobody can list /run/media/ruya-shell" (RUY-1373): remember whether this run made it and remove it at the end.
+made_media=""
+make_media_dirs() {
+    [ -d "$(dirname "$usb")" ] || made_media=1
+    mkdir -p "$work" "$usb" "$loose"
+}
+drop_media_dirs() {
+    umount "$usb" "$loose" 2>/dev/null
+    rmdir "$usb" "$loose" 2>/dev/null
+    [ -z "$made_media" ] || rmdir "$(dirname "$usb")" 2>/dev/null
+}
+
 cleanup() {
     launch_cleanup
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
     [ -n "${appid:-}" ] && remove_app "play.$appid"
     [ -n "${before_dev:-}" ] && dev_mode "$before_dev" >/dev/null 2>&1
-    umount "$usb" "$loose" 2>/dev/null
-    rmdir "$usb" "$loose" 2>/dev/null
+    drop_media_dirs
     rm -rf "$work" "$state/incoming/vm-play-check.play.zip" "$state/incoming/vm-play-check-next.play.zip"
     # An exit inside the EXIT trap sets the script's status.
     [ -z "$finish_label" ] || verdict "$finish_label"
@@ -1785,7 +1825,7 @@ chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
 trap cleanup EXIT
 appid="$(id_of "$zip")"
 before_dev="$(call GetDeveloperMode | parse status)"
-mkdir -p "$work" "$usb" "$loose"
+make_media_dirs
 
 if [ "$mode" = verify ]; then
     dev_mode true >/dev/null
