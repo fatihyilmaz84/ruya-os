@@ -437,41 +437,52 @@ mod tests {
     #[test]
     fn the_sigterm_waits_for_the_save_of_a_registered_app() {
         let (saved_tx, saved_rx) = async_channel::bounded::<()>(1);
-        // Each scope's Stopping is answered "saved" once the test lets one save, and `answered`
-        // tells the test when it has been (no sleep: the test waits on these two channels).
+        // Each scope's Stopping is answered "saved" once the test lets one save. No sleep: the
+        // test waits on two channels the fake fills. `polled` gets a unit each time a Stopping
+        // future was polled and is still waiting; `answered` one when it got its save.
+        let (polled_tx, polled_rx) = async_channel::unbounded::<()>();
         let (answered_tx, answered_rx) = async_channel::unbounded::<()>();
         let (notify, calls) = fake(move |event| {
             let saved = saved_rx.clone();
+            let polled = polled_tx.clone();
             let answered = answered_tx.clone();
             match event {
                 "stopping" => Box::pin(async move {
-                    let status = saved
-                        .recv()
-                        .await
-                        .map(|()| "saved".to_owned())
-                        .map_err(|_| zbus::Error::Failure("closed".into()));
+                    let mut recv = Box::pin(saved.recv());
+                    let got = futures_lite::future::poll_fn(|cx| {
+                        let poll = recv.as_mut().poll(cx);
+                        if poll.is_pending() {
+                            let _ = polled.try_send(());
+                        }
+                        poll
+                    })
+                    .await;
                     let _ = answered.try_send(());
-                    status
+                    got.map(|()| "saved".to_owned())
+                        .map_err(|_| zbus::Error::Failure("closed".into()))
                 }),
                 _ => reply("ok"),
             }
         });
         let (shared, unit, spy) = running(notify, SAVE_WAIT, NOTIFY_SLACK);
         assert_eq!(lock(&shared).stop(&unit, Instant::now()), Status::Ok);
-        // Both scopes were told Stopping and wait for a save: the stop can only follow the
-        // answers, which only this test gives.
+        // Both scopes were told Stopping and wait for a save (each polled once and waiting): the
+        // stop can only follow the answers, which only this test gives.
         wait_for_calls(&calls, 2);
+        for _ in 0..2 {
+            polled_rx.recv_blocking().unwrap();
+        }
         assert!(!spy.calls().contains(&format!("stop {unit}")), "saving");
         let start = Instant::now();
-        // The stop waits for both scopes' answers.
+        // One scope saves; the core polls the other again and finds it waiting. Only then the
+        // second save is given, so it cannot reach a future a stopping core has already left.
         saved_tx.send_blocking(()).unwrap();
-        answered_rx.recv_blocking().unwrap();
-        assert!(
-            !spy.calls().contains(&format!("stop {unit}")),
-            "one scope saving"
-        );
+        polled_rx.recv_blocking().unwrap();
         saved_tx.send_blocking(()).unwrap();
         assert!(stopped_after(&spy, &unit, start) < Duration::from_secs(1));
+        // The stop followed both answers: a core that stops once one scope has answered drops
+        // the other scope's future, which then never answers.
+        assert_eq!(answered_rx.len(), 2, "the stop waited for both scopes");
     }
 
     #[test]
