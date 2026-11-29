@@ -1263,6 +1263,27 @@ start_app() {
     wait_signal AppStarted "$1" "$2" 60 >/dev/null && ok "AppStarted arrived (launch $2)" || { bad "no AppStarted within 60 s (launch $2)"; return 1; }
 }
 
+# RUY-1342: prepare_pads <app id>: what the shell does before Session1.Launch (Shell.qml launchApp, RUY-837):
+# Input1.PreparePads(app id, lprof). check.exe has no window, so SetRoute "app" never comes, and without this
+# nothing asks ruya-inputd for the profile's virtual pad. It first waits for the held pad to be seated (the
+# probe's "joined" line: only a seated pad has a virtual pad). ruya-inputd destroys prepared pads that no
+# SetRoute binds within 60 s ("prepared pads for <app id> were not used in 60 s"), so call it right before
+# start_app.
+# --- prepare_pads begin (test-vm-checks.sh sources these lines)
+insvc=org.ruyaos.Input1
+inpath=/org/ruyaos/Input1
+prepare_pads() {
+    local n=0 out
+    if [ -n "$lpad" ]; then
+        until grep -q '^joined ' "$work/pad.log" 2>/dev/null || [ "$n" -ge 15 ]; do sleep 1; n=$((n + 1)); done
+        grep -q '^joined ' "$work/pad.log" 2>/dev/null \
+            || { bad "the held pad was not seated within 15 s ($(head -2 "$work/pad.log" 2>&1 | tr '\n' ' '))"; return 1; }
+    fi
+    out="$(as_shell busctl --system call "$insvc" "$inpath" "$insvc" PreparePads ss "$1" "$lprof")"
+    [ "$out" = 's "ok"' ] && ok "Input1.PreparePads of $1 answered ok" || { bad "Input1.PreparePads of $1: $out"; return 1; }
+}
+# --- prepare_pads end
+
 # stop_app: Session1.Stop of the running instance (linst).
 stop_app() {
     case "$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Stop s "$linst")" in
@@ -1411,6 +1432,9 @@ launch_windows_checks() {
         bad "no $pdir/vm-input-probe.py: copy it next to this script (the winebus pad check)"
     fi
     echo "--- first launch: a new prefix, the setup step, check.exe"
+    # The game has no window for SetRoute: ask for the virtual pad as the shell does. A refusal is a FAIL line;
+    # the launch goes on (its winebus check then says what is missing).
+    prepare_pads "$app"
     start_app "$app" 1 || return
     # The first launch makes the prefix (GE-Proton) and runs the setup step: minutes in a VM.
     expect_exit "$app" 1 600 '0 quit' "check.exe ends by itself" || return

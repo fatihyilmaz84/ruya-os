@@ -213,6 +213,24 @@ assert_fstate() {
     return 1
 }
 # --- wait_fstate end
+# RUY-1342: wait_unit_gone <user> <unit> <seconds>: waits until the unit is inactive (or failed) in the user's
+# manager, then PASS/FAIL with the state it read last. After a Stop the unit is still "deactivating" for a
+# while, and ListRunning hides such a Stopping instance (session.rs), so a wait on ListRunning ends too
+# early: a Launch of the same app in that window answers already-running (the Stop outlasts LAUNCH_WAIT, 8 s).
+# --- wait_unit_gone begin (test-vm-checks.sh sources these lines)
+unit_state() { systemctl --user -M "$1@.host" is-active "$2" </dev/null 2>&1 | cat; }
+wait_unit_gone() {
+    local n=0 got
+    while :; do
+        got="$(unit_state "$1" "$2")"
+        case "$got" in inactive|failed) ok "$2 is gone ($got, after $n s)"; return 0;; esac
+        [ "$n" -ge "$3" ] && break
+        sleep 1; n=$((n + 1))
+    done
+    bad "$2 is still '$got' after $n s"
+    return 1
+}
+# --- wait_unit_gone end
 # The app's loaded, active Flatpak scopes in user $1's manager (exact names).
 app_scope_names() {
     systemctl --user -M "$1@.host" list-units --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | cat \
@@ -736,11 +754,11 @@ restart)
     out="$(launch "$sleeper" "$pid")"; inst2="$(echo "$out" | unit_of)"
     [ -n "$inst2" ] && ok "a new Launch works again ($inst2)" || bad "Launch after the stop: $out"
     stop_app "$inst2" >/dev/null
-    n=0; until ! running | grep -q "$inst2" || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    wait_unit_gone "$user" "$inst2" 30
     out="$(launch_item "flatpak:$sleeper" "$pid")"; inst_item="$(echo "$out" | unit_of)"
     [ -n "$inst_item" ] && ok "LaunchItem flatpak:$sleeper launches as Launch does ($inst_item)" || bad "LaunchItem after the stop: $out"
     stop_app "$inst_item" >/dev/null
-    n=0; until ! running | grep -q "$inst_item" || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    wait_unit_gone "$user" "$inst_item" 30
 
     echo "--- Stop, then Launch at once (T-340): no already-running, no taken unit name"
     out="$(launch "$sleeper" "$pid")"; inst4="$(echo "$out" | unit_of)"
@@ -756,7 +774,7 @@ restart)
     inst4="$(echo "$out" | unit_of)"
     sleep 3
     stop_app "$inst4" >/dev/null
-    n=0; until ! running | grep -q "$inst4" || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    wait_unit_gone "$user" "$inst4" 30
 
     echo "--- an adopted app killed from outside (real exit status, T-340)"
     out="$(launch "$sleeper" "$pid")"; inst3="$(echo "$out" | unit_of)"

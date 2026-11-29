@@ -95,8 +95,10 @@ restart_unit() {
     return 1
 }
 
-# The view's file system type and options in the service's own mount namespace.
-view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target "$view" 2>&1 | tr -d '\r'; }
+# The view's file system type and options in the service's own mount namespace. findmnt --target prints every
+# mount stacked on the path, the one underneath first; the top one is the one the service sees (RUY-1342: a drive
+# mounted over the view prints the read-only view and then the drive).
+view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target "$view" 2>&1 | tr -d '\r' | tail -1; }
 
 # write_index <entry spec>...: the index the planted entries need; each spec is
 # <id>:<name>[,<name>...] for files below $coll/$sys/<id>/ (their sha1 is read from <root>, the
@@ -230,6 +232,9 @@ check_policy() {
 # The status line of a probe run; the journal since $since.
 status_of() { echo "$1" | grep '^OPEN' | head -1; }
 journal_since() { journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r'; }
+# The OpenEntry lines of one entry: `expect` shows the first three lines of what it is given when it fails, and the
+# journal since the restart starts with systemd's Stopping lines (RUY-1342: they hid the errno of a refused open).
+open_journal() { journal_since | grep -a "OpenEntry $1"; }
 
 check_fd() {
     local out i names j
@@ -266,7 +271,7 @@ check_fd() {
         out="$(probe gd-open "${i%%:*}")"
         j="${i#*:}"
         expect "${j%%:*} is refused: failed, nothing handed out" "$out" '^OPEN status=failed members=0 fds=0'
-        expect "the journal says why ${j%%:*} stayed: ${j#*:}" "$(journal_since)" "OpenEntry ${i%%:*}: no fd handed out: $sys/${i%%:*}/${j%%:*}: .*${j#*:}"
+        expect "the journal says why ${j%%:*} stayed: ${j#*:}" "$(open_journal "${i%%:*}")" "OpenEntry ${i%%:*}: no fd handed out: $sys/${i%%:*}/${j%%:*}: .*${j#*:}"
     done
     expect "the left-out entry is not found" "$(probe gd-open "$big")" '^OPEN status=not-found'
     expect "an id no entry has is not found" "$(probe gd-open "$ghost")" '^OPEN status=not-found'
