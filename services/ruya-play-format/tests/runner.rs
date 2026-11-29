@@ -7,7 +7,8 @@ mod common;
 use common::*;
 use ruya_play_format::problem::Problems;
 use ruya_play_format::runner::{
-    parse_runner, runner_hash, BundledRunner, Entry, Pin, Prune, RunnerEntry, RunnerJson,
+    parse_runner, runner_files, runner_hash, BundledRunner, Entry, Pin, Prune, RunnerEntry,
+    RunnerJson,
 };
 use ruya_play_format::FileEntry;
 use ruya_play_format::{validate, Problem, ValidateOptions};
@@ -527,6 +528,75 @@ fn every_entry_is_a_regular_file_of_the_copy() {
             "runner.entry_missing"
         };
         assert_rejected_at(check(&package(&r)), code, &at);
+    }
+}
+
+/// Records the paths `validate` opens.
+struct Opens {
+    inner: ruya_play_format::MemorySource,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl ruya_play_format::Source for Opens {
+    fn entries(&self) -> Result<Vec<ruya_play_format::Entry>, Vec<Problem>> {
+        self.inner.entries()
+    }
+    fn open(&self, path: &str) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        self.seen.lock().unwrap().push(path.to_string());
+        self.inner.open(path)
+    }
+}
+
+#[test]
+fn runner_files_are_exactly_what_validate_reads_besides_the_root_files() {
+    // RUY-1341: the importer's helper hands the service the files runner_files names; validate
+    // over them must find every file it reads.
+    let mut big = Fx::wine_with_runner(&serde_json::to_vec(&wine_runner_json()).unwrap());
+    big.files.last_mut().unwrap().1.resize(64 * 1024 + 1, b' ');
+    let mut linked = Fx::wine_full();
+    linked
+        .links
+        .push(("components/wine/runner.json".into(), "bin/wine".into()));
+    for (what, fx, expect) in [
+        ("with runner.json", package(&wine_runner_json()), vec![FILE]),
+        ("without", Fx::wine_full(), vec![]),
+        ("too big", big, vec![]),
+        ("a link", linked, vec![]),
+        ("native", Fx::minimal(), vec![]),
+    ] {
+        let mut problems = Problems::new();
+        let files = ruya_play_format::table::parse_table(&fx.table(), &mut problems);
+        let index = ruya_play_format::table::TableIndex::new(&files);
+        let manifest = ruya_play_format::manifest::parse_manifest(
+            &fx.manifest_bytes(),
+            &files,
+            &index,
+            false,
+            &mut problems,
+        )
+        .unwrap();
+        let named: Vec<&str> = runner_files(&manifest, &index)
+            .iter()
+            .map(|f| f.path())
+            .collect();
+        assert_eq!(named, expect, "{what}");
+        let source = Opens {
+            inner: fx.mem(),
+            seen: Default::default(),
+        };
+        let opts = ValidateOptions {
+            verify_content: false,
+            ..ValidateOptions::default()
+        };
+        let _ = validate(&source, &opts);
+        let read: Vec<String> = source
+            .seen
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .filter(|p| !p.starts_with("play."))
+            .collect();
+        assert_eq!(read, expect, "{what}");
     }
 }
 

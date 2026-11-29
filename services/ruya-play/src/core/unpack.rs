@@ -475,6 +475,22 @@ pub fn rehash_with(
     Ok(out)
 }
 
+/// The folder below `root` that holds the one file `path`, opened from folder handle to folder
+/// handle as [`rehash`] opens it (each part a plain component; a link on the way is an error
+/// [`staging::is_changed`] names, a missing folder `NotFound`), and the file's name. For one file;
+/// a pass over the table keeps its folders open instead ([`DirStack`]).
+pub fn open_parent<'p>(root: &Dir, path: &'p str) -> io::Result<(Dir, &'p str)> {
+    let (folders, leaf) = match path.rsplit_once('/') {
+        Some((folders, leaf)) => (Some(folders), leaf),
+        None => (None, path),
+    };
+    let mut dir = root.try_clone()?;
+    for c in folders.into_iter().flat_map(|f| f.split('/')) {
+        dir = dir.open_dir(c)?;
+    }
+    Ok((dir, leaf))
+}
+
 /// `staging::join_checked`, as a problem.
 pub fn staged_path(tree: &Dir, rel: &str) -> Result<std::path::PathBuf, Problem> {
     staging::join_checked(tree.path(), rel).map_err(|e| staging_problem(rel, &e))

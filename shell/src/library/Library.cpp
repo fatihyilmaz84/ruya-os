@@ -104,6 +104,7 @@ void Library::rebuild(bool listed)
     const bool hideSteam = !m_profile.isEmpty() && m_backend->activeProfile() != m_profile;
     QVariantList items;
     QVariantList games;
+    QVariantList apps;
     QVariantList recent;
     for (const LibraryItem &i : std::as_const(m_listed)) {
         if (hideSteam && i.hasSteam())
@@ -112,6 +113,8 @@ void Library::rebuild(bool listed)
         items.append(v);
         if (i.kind == QLatin1String("game"))
             games.append(v);
+        else if (i.kind == QLatin1String("app"))
+            apps.append(v);
         if (i.lastPlayed > 0 && recent.size() < RecentCount)
             recent.append(v);
     }
@@ -119,6 +122,7 @@ void Library::rebuild(bool listed)
         return;
     m_items = items;
     m_games = games;
+    m_apps = apps;
     m_recent = recent;
     emit itemsChanged();
 }

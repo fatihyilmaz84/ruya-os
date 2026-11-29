@@ -2,7 +2,7 @@
 //! and tested on any host: the systems (`ruya-systems`, the data file `/usr/share/ruyaos/systems.toml`),
 //! the layout of the collection (`layout.rs`), the index of its entries and its pages
 //! (`index.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
-//! (`collection.rs`). The fd door itself, `openat2` and `fstat` through the read-only view, is
+//! (`collection.rs`). The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat` through the read-only view, is
 //! Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
 
 pub mod collection;

@@ -68,6 +68,7 @@ FocusScope {
         page.backRequested.connect(root.closePage)
         page.openRequested.connect(root.openPage)
         page.optionRows = root.optionRows
+        page.itemRunState = root.itemRunState
         page.uninstallConfirm = uninstallConfirm
         page.runOption = (itemId, action) => root.runOption("page", itemId, action)
         page.optionsOpenFor = Qt.binding(() => root.optionsOn && root.optionsPage === page ? root.optionsItemId : "")
@@ -1494,6 +1495,7 @@ FocusScope {
 
     readonly property var builtinPages: ({
         games: gamesPage,
+        apps: appsPage,
         media: mediaPage,
         store: storePage,
         appDetail: appDetailPage,
@@ -2086,6 +2088,15 @@ FocusScope {
             return ""
         return Library.sessionAppIds(id).find(a => appIds.includes(a)) ?? ""
     }
+    // "running", "closing" or "" for item `id` of the signed-in profile (any installation): a card's pill, and the Apps page
+    // lists running ones first (`Page.itemRunState`). Reads the same lists as the bindings of Home's row.
+    function itemRunState(id) {
+        return gameAppIn(id, closingAppIds) !== "" ? "closing" : gameAppIn(id, runningAppIds) !== "" ? "running" : ""
+    }
+    // A surface whose items are the cards of an `ArtGrid` page (the Games and the Apps page).
+    function isGridSurface(surface) {
+        return surface === "games" || surface === "apps"
+    }
     // The game runs or closes for the signed-in profile (any installation).
     function gameBusy(id) {
         return gameAppIn(id, runningAppIds.concat(closingAppIds)) !== ""
@@ -2143,8 +2154,8 @@ FocusScope {
 
     // ---- The Options menu (02 §1.7, designed RUY-4) ----
     // One menu in the modal layer for every surface that has one. A surface asks `openOptions(surface, id,
-    // anchor, kind)`: "recent" (Home's Recent row), "hero" (its Play / Details pills) and "games" (the Games
-    // grid, a page asking through `Page.optionsRequested`) all show a game or app card's rows (`gameRows`).
+    // anchor, kind)`: "recent" (Home's Recent row), "hero" (its Play / Details pills) and "games" and "apps" (the
+    // Games and Apps grids, a page asking through `Page.optionsRequested`) all show a game or app card's rows (`gameRows`).
     // While it is open the rows are bound to the item's state (a game starts, the Store answers), and the
     // menu closes by itself when the item goes.
     property string optionsSurface: ""
@@ -2268,7 +2279,7 @@ FocusScope {
         optionsKind = kind
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
-        optionsMenu.overArt = surface === "hero" || surface === "recent" || surface === "games"
+        optionsMenu.overArt = surface === "hero" || surface === "recent" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true
     }
@@ -2317,7 +2328,7 @@ FocusScope {
             // The card's place in its list, kept for the focus after it has gone.
             uninstallConfirm.open(appId, item.title, {
                 itemId: id, surface: surface, page: optionsPage, title: item.title,
-                index: surface === "games" && optionsPage ? optionsPage.indexOfItem(id) : recentIds.indexOf(id)
+                index: isGridSurface(surface) && optionsPage ? optionsPage.indexOfItem(id) : recentIds.indexOf(id)
             })
             break
         default: {
@@ -2454,7 +2465,7 @@ FocusScope {
                 waiting.push(run)
                 continue
             }
-            if (run.surface === "games") {
+            if (isGridSurface(run.surface)) {
                 if (run.page && hasAncestor(activeItem, run.page))
                     run.page.focusAfterRemoval(run.index)
             } else if (home.shown && (heroBlock.activeFocus || recentRow.activeFocus)) {
@@ -2554,6 +2565,7 @@ FocusScope {
     }
 
     Component { id: gamesPage; GamesPage {} }
+    Component { id: appsPage; AppsPage {} }
     Component { id: mediaPage; MediaPage {} }
     Component { id: storePage; StorePage {} }
     Component { id: appDetailPage; AppDetailPage {} }

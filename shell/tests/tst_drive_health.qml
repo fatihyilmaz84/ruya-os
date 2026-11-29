@@ -82,7 +82,7 @@ Item {
 
         function openSystemPane() {
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "settings")
@@ -191,7 +191,7 @@ Item {
 
         function test_the_system_category_carries_the_drive_mark() {
             keyClick(Qt.Key_Up)
-            for (let i = 0; i < 4; ++i)
+            for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "settings")

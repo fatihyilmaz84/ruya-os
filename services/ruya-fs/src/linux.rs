@@ -6,12 +6,12 @@
 
 use crate::walk::Meta;
 use crate::{Found, Kind};
-use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags};
+use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags, StatxFlags};
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -23,6 +23,36 @@ pub(crate) struct Dir {
 
 fn dir_flags() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+/// How a file is opened for reading: no link at the end, a FIFO or a device without blocking and
+/// never as the controlling terminal, never inherited.
+pub(crate) fn read_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC
+}
+
+/// `STATX_MNT_ID_UNIQUE` (`linux/stat.h`, Linux 6.8): rustix 1.1 names only `STATX_MNT_ID`, whose
+/// ids are reused after an unmount.
+const STATX_MNT_ID_UNIQUE: u32 = 0x4000;
+
+/// The unique id of the mount an open descriptor is on (`statx(fd, "", AT_EMPTY_PATH,
+/// STATX_MNT_ID_UNIQUE)`); a kernel that does not report one (before 6.8) is an `Unsupported`
+/// error, never a guess. Not `st_dev`: a bind mount of another folder of the same file system keeps
+/// the same device.
+pub(crate) fn mount_id(fd: impl AsFd) -> io::Result<u64> {
+    let st = rfs::statx(
+        fd,
+        "",
+        AtFlags::EMPTY_PATH,
+        StatxFlags::from_bits_retain(STATX_MNT_ID_UNIQUE),
+    )?;
+    if st.stx_mask & STATX_MNT_ID_UNIQUE == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the kernel reports no unique mount id (STATX_MNT_ID_UNIQUE, Linux 6.8 or later)",
+        ));
+    }
+    Ok(st.stx_mnt_id)
 }
 
 fn mode(bits: u32) -> Mode {
@@ -146,21 +176,34 @@ impl Dir {
         }
     }
 
+    /// The entry `name` for reading, whatever it is: nothing looks at it first, and
+    /// [`read_flags`] open a FIFO or a device without blocking or making it the controlling
+    /// terminal, so what it is is decided on the handle. `None`: a link, not followed
+    /// (`O_NOFOLLOW`).
+    pub(crate) fn open_entry(&self, name: &OsStr) -> io::Result<Option<File>> {
+        match rfs::openat(&self.fd, name, read_flags(), Mode::empty()) {
+            Ok(fd) => Ok(Some(File::from(fd))),
+            Err(Errno::LOOP) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// The regular file `name` for reading (the caller looked at its kind first).
     /// `O_NONBLOCK`, so a FIFO swapped in since is refused at once; the kind is checked again on
     /// the handle.
     pub(crate) fn open_read(&self, name: &OsStr) -> io::Result<Found<File>> {
-        let flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-        let fd = match rfs::openat(&self.fd, name, flags, Mode::empty()) {
-            Ok(fd) => fd,
-            Err(Errno::LOOP) => return Ok(Found::Link),
-            Err(e) => return Err(e.into()),
+        let Some(file) = self.open_entry(name)? else {
+            return Ok(Found::Link);
         };
-        if kind_of(rfs::fstat(&fd)?.st_mode) != Kind::File {
+        if kind_of(rfs::fstat(&file)?.st_mode) != Kind::File {
             return Ok(Found::Other);
         }
-        Ok(Found::It(File::from(fd)))
+        Ok(Found::It(file))
+    }
+
+    /// The id of the mount this folder is on ([`mount_id`]).
+    pub(crate) fn mount_id(&self) -> io::Result<u64> {
+        mount_id(&self.fd)
     }
 
     /// A new file `name` (`O_CREAT | O_EXCL | O_NOFOLLOW`: nothing that is there is opened) with

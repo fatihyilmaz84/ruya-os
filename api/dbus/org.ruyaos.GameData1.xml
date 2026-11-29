@@ -8,7 +8,10 @@
   (its own system user, no capability, no network) on the system bus at /org/ruyaos/GameData1.
   The bus policy (org.ruyaos.GameData1.conf): root and ruya-shell call every method; ruya-platform,
   the ROM door of Platform1 (RUY-1155), calls only ListEntries and OpenEntry (ADR-047, its
-  per-method allow-list in security-baseline.json "method_callers"). There is no profile argument
+  per-method allow-list in security-baseline.json "method_callers"). CountEntries and EntriesOn
+  (ADR-048 A11 point 3, RUY-1313) are the shell's: never in ruya-platform's allow-list, so no
+  sandbox, and no app through the door, can count the collection or ask where an entry is
+  (scripts/lint-bus-policies.ps1 refuses the allow). There is no profile argument
   and no per-profile state: the collection is shared by every profile (ADR-048 point 2); a
   profile's grants are Platform1's.
 
@@ -27,7 +30,9 @@
     "invalid-argument"  an argument is not of its form: an entry id that is not 32 lowercase hex
                         digits, a filter key that is not "system", "sha1s" or "ids", a filter value
                         of another type, a system id outside the grammar, a sha1 that is not 40
-                        lowercase hex digits, more than 500 sha1s or ids
+                        lowercase hex digits, more than 500 sha1s or ids; EntriesOn: a volume id that
+                        is empty, longer than 256 bytes or not plain text, an id that is not 32
+                        lowercase hex digits, more than 500 ids
     "not-found"         OpenEntry: no entry has that id
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
@@ -76,14 +81,50 @@
       <arg name="entries" type="aa{sv}" direction="out"/>
     </method>
 
+    <!-- How many entries `filter` takes and how many bytes they hold: the same filter as
+         ListEntries (system, sha1s, ids; every key given must hold; an empty filter is the whole
+         collection), checked the same way ("invalid-argument" for another key or type, a bad value,
+         more than 500 sha1s or ids). An entry is one set: a multi-disc or cue/bin entry counts ONCE
+         in `entries`, and `bytes` sums the sizes of ALL its members (the size the import card
+         shows, ADR-048 A11 point 3). Shell and root only (never ruya-platform). A request that
+         takes nothing is "ok" with 0 and 0. Statuses: "ok", "invalid-argument", "failed". -->
+    <method name="CountEntries">
+      <arg name="filter" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="entries" type="u" direction="out"/>
+      <arg name="bytes" type="t" direction="out"/>
+    </method>
+
+    <!-- Which of `ids` are on `volume`: the unplug warning asks it for the entries a held app has
+         open (ADR-048 A11 point 3; only this service knows where the files are, and the Entry
+         record carries no volume id). `volume` is a Devices1 volume id, or "internal", the id of
+         the internal collection (/var/lib/ruyaos/roms; no Devices1 volume has that id). The
+         answer holds the ids that name an entry and are on that volume, each once, in the order
+         asked; an id no entry has is left out, not an error, and so is every id when the volume
+         holds nothing (an unknown volume is "ok" and empty). An entry is on a volume only when
+         ALL its members are: a set with one member elsewhere is not on it (the entry cannot
+         open without all of them). Today every entry is on "internal" and on no other
+         volume (an in-place drive is RUY-1155's). No path or volume detail is in the answer.
+         Shell and root only (never ruya-platform). Statuses: "ok", "invalid-argument",
+         "failed". -->
+    <method name="EntriesOn">
+      <arg name="volume" type="s" direction="in"/>
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="on" type="as" direction="out"/>
+    </method>
+
     <!-- Read-only fds of every member of the entry, one per member in the record's order, each
          with its file name: the shape of Platform1's OpenRom (ADR-048 A4, A10 point 9). A set is
          never split; an entry has at most 128 members (A10 point 3; the index refuses a larger
          one). Every fd is opened through the service's read-only view of the collection
-         (/run/ruya-gamedata/ro, a BindReadOnlyPaths of /var/lib/ruyaos/roms in its namespace) with
-         openat2 RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV and O_RDONLY | O_NOFOLLOW |
-         O_NONBLOCK | O_CLOEXEC, then checked on the fd itself (fstat, never a look at the path
-         before the open): a regular file, not group- or other-writable, owned by no uid an app can
+         (/run/ruya-gamedata/ro, a BindReadOnlyPaths of /var/lib/ruyaos/roms in its namespace) by
+         ruya-fs's one confined walk, never openat2 (ADR-048 A10 point 1: a member's path is plain
+         names; every folder is opened from the one above with O_NOFOLLOW | O_DIRECTORY, the member
+         with O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, and every fd so opened
+         must be on the view root's mount, by its unique mount id, so a mount or a bind inside the
+         view is refused; this needs Linux 6.8 or later), then checked on the fd itself (fstat,
+         never a look at the path before the open): a regular file, not group- or other-writable, owned by no uid an app can
          run as (a profile user's 1000-49999 or a guest's 50000-59999). When any member fails the
          open or that check, no fd is returned and the status is "failed" (the journal names the
          member and why). The service keeps no fd after its reply. Statuses: "ok",

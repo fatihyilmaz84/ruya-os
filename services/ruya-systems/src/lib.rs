@@ -1,6 +1,7 @@
 //! The systems the collection knows (ADR-048 A8, A10 point 7): one data file,
 //! `/usr/share/ruyaos/systems.toml`, with an id, a display name and the libretro database name per
-//! system, and nothing else (no BIOS: owner decision (a)). The id grammar is `ruya_ids`'s
+//! system, and an optional list of file `extensions` (ADR-048 A11 point 6), and nothing else (no
+//! BIOS: owner decision (a)). The id grammar is `ruya_ids`'s
 //! (`valid_system_id`: `[a-z0-9_]{1,32}`, `all` and `manage` reserved); this crate is the one
 //! reader of the file, shared by `ruya-gamedata` (its `ListSystems`) and `ruya-platform` (the
 //! `roms.<system>` keys it accepts); neither has a second parser (a test holds that).
@@ -10,7 +11,11 @@
 //! id = "nes"
 //! name = "Nintendo Entertainment System"
 //! libretro = "Nintendo - Nintendo Entertainment System"
+//! extensions = ["nes"]   # optional: lowercase [a-z0-9]{1,8}, each once per system
 //! ```
+//!
+//! An extension may be listed under several systems (`pbp` names the PlayStation and the PSP);
+//! `Systems::unidentified` is the rule for a file no database entry matched.
 
 use std::path::Path;
 
@@ -22,6 +27,8 @@ pub const SYSTEMS_FILE: &str = "/usr/share/ruyaos/systems.toml";
 pub const MAX_SYSTEMS_FILE: usize = 64 * 1024;
 /// The longest display name or libretro database name, in bytes.
 pub const MAX_NAME: usize = 128;
+/// The longest file extension, in bytes (`[a-z0-9]{1,MAX_EXTENSION}`).
+pub const MAX_EXTENSION: usize = 8;
 
 /// One system of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +36,18 @@ pub struct System {
     pub id: String,
     pub name: String,
     pub libretro: String,
+    /// The file extensions that name this system (lowercase, without the dot), in the file's order.
+    /// Another system may list the same one.
+    pub extensions: Vec<String>,
+}
+
+/// What to do with a file no database entry matched (ADR-048 A11 point 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unidentified {
+    /// Imported as unidentified under the one system its extension names.
+    Under { system: String, title: String },
+    /// Its extension names no system, or several: listed in the ROM Manager as needing a system.
+    NeedsSystem { title: String },
 }
 
 /// The systems, in the file's order.
@@ -43,11 +62,22 @@ struct FileDoc {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // a system: exactly id, name, libretro
+#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions
 struct SystemDoc {
     id: String,
     name: String,
     libretro: String,
+    #[serde(default)]
+    extensions: Vec<String>,
+}
+
+/// An extension of the file's `extensions` or of a file name: `[a-z0-9]{1,MAX_EXTENSION}`.
+pub fn valid_extension(ext: &str) -> bool {
+    !ext.is_empty()
+        && ext.len() <= MAX_EXTENSION
+        && ext
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 /// A display string of the service's files (the systems' names, an entry's title and region): not
@@ -59,9 +89,10 @@ pub fn display_text(text: &str, max: usize) -> bool {
 
 impl Systems {
     /// The systems of the text of a systems file; every rule broken is the error: larger than
-    /// `MAX_SYSTEMS_FILE`, not TOML, a key that is not `id`, `name` or `libretro`, an id outside
+    /// `MAX_SYSTEMS_FILE`, not TOML, a key that is not `id`, `name`, `libretro` or `extensions`, an id outside
     /// `ruya_ids::valid_system_id` (so also `all` and `manage`), an id written twice, a name that is
-    /// not `display_text`, or no system at all.
+    /// not `display_text`, an extension outside `valid_extension` or listed twice by one system, or no
+    /// system at all.
     pub fn parse(text: &str) -> Result<Systems, String> {
         if text.len() > MAX_SYSTEMS_FILE {
             return Err(format!(
@@ -89,10 +120,25 @@ impl Systems {
                     ));
                 }
             }
+            for (n, ext) in s.extensions.iter().enumerate() {
+                if !valid_extension(ext) {
+                    return Err(format!(
+                        "system {}: the extension {ext:?} is not [a-z0-9]{{1,{MAX_EXTENSION}}}",
+                        s.id
+                    ));
+                }
+                if s.extensions[..n].contains(ext) {
+                    return Err(format!(
+                        "system {}: the extension {ext:?} is written twice",
+                        s.id
+                    ));
+                }
+            }
             systems.push(System {
                 id: s.id,
                 name: s.name,
                 libretro: s.libretro,
+                extensions: s.extensions,
             });
         }
         if systems.is_empty() {
@@ -122,6 +168,33 @@ impl Systems {
     /// True when `id` is one of the systems.
     pub fn contains(&self, id: &str) -> bool {
         self.0.iter().any(|s| s.id == id)
+    }
+
+    /// The systems that list `ext` (lowercase, without the dot), in the file's order.
+    pub fn for_extension(&self, ext: &str) -> Vec<&System> {
+        self.0
+            .iter()
+            .filter(|s| s.extensions.iter().any(|e| e == ext))
+            .collect()
+    }
+
+    /// The rule for a file that matched no database entry (ADR-048 A11 point 6): its title is its
+    /// file stem (the name without its last extension); its system is the one its extension (any
+    /// case) names. No extension, an extension no system lists and one several list all give
+    /// `NeedsSystem`. A name that only starts with a dot (`.nes`) has no extension.
+    pub fn unidentified(&self, file_name: &str) -> Unidentified {
+        let (title, ext) = match file_name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => (stem, ext.to_ascii_lowercase()),
+            _ => (file_name, String::new()),
+        };
+        let title = title.to_owned();
+        match self.for_extension(&ext)[..] {
+            [only] => Unidentified::Under {
+                system: only.id.clone(),
+                title,
+            },
+            _ => Unidentified::NeedsSystem { title },
+        }
     }
 }
 
@@ -228,6 +301,146 @@ libretro = "Nintendo - Super Nintendo Entertainment System"
     fn no_system_at_all_is_refused() {
         assert!(Systems::parse("").is_err());
         assert!(Systems::parse("# nothing\n").is_err());
+    }
+
+    /// A file of systems, each `(id, extensions as TOML)`.
+    fn with_extensions(systems: &[(&str, &str)]) -> Systems {
+        let text: String = systems
+            .iter()
+            .map(|(id, ext)| {
+                format!(
+                    "[[system]]
+id = \"{id}\"
+name = \"N\"
+libretro = \"L\"
+extensions = {ext}
+"
+                )
+            })
+            .collect();
+        Systems::parse(&text).unwrap()
+    }
+
+    #[test]
+    fn extensions_are_read_and_default_to_none() {
+        let s = with_extensions(&[("snes", r#"["sfc", "smc"]"#), ("nes", "[]")]);
+        assert_eq!(s.list()[0].extensions, ["sfc", "smc"]);
+        assert!(s.list()[1].extensions.is_empty());
+        // A system without the key has none either.
+        assert!(Systems::parse(GOOD).unwrap().list()[0]
+            .extensions
+            .is_empty());
+    }
+
+    #[test]
+    fn an_extension_outside_the_grammar_or_written_twice_is_refused() {
+        let long = format!("\"{}\"", "a".repeat(MAX_EXTENSION + 1));
+        for bad in [
+            "\"NES\"",
+            "\".nes\"",
+            "\"\"",
+            "\"a-b\"",
+            "\"n s\"",
+            "\"\\u00e9\"",
+            &long,
+        ] {
+            let text = format!(
+                "{}extensions = [{bad}]
+",
+                one("nes")
+            );
+            let err = Systems::parse(&text).unwrap_err();
+            assert!(err.contains("is not [a-z0-9]{1,8}"), "{bad}: {err}");
+        }
+        // The longest one is legal.
+        let text = format!(
+            "{}extensions = [\"{}\"]
+",
+            one("nes"),
+            "a".repeat(MAX_EXTENSION)
+        );
+        assert!(Systems::parse(&text).is_ok());
+        let twice = format!(
+            "{}extensions = [\"nes\", \"nes\"]
+",
+            one("nes")
+        );
+        let err = Systems::parse(&twice).unwrap_err();
+        assert!(err.contains("written twice"), "{err}");
+        // A string list only.
+        assert!(Systems::parse(&format!(
+            "{}extensions = \"nes\"
+",
+            one("nes")
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn the_same_extension_under_several_systems_is_legal() {
+        let s = with_extensions(&[("psx", r#"["pbp"]"#), ("psp", r#"["pbp", "cso"]"#)]);
+        let ids: Vec<&str> = s
+            .for_extension("pbp")
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(ids, ["psx", "psp"]);
+        assert_eq!(s.for_extension("cso").len(), 1);
+        assert!(s.for_extension("zip").is_empty());
+    }
+
+    fn under(system: &str, title: &str) -> Unidentified {
+        Unidentified::Under {
+            system: system.into(),
+            title: title.into(),
+        }
+    }
+
+    fn needs(title: &str) -> Unidentified {
+        Unidentified::NeedsSystem {
+            title: title.into(),
+        }
+    }
+
+    /// ADR-048 A11 point 6: the one system the extension names, the file stem as the title; no
+    /// system or several: it needs a system.
+    #[test]
+    fn an_unidentified_file_goes_under_the_one_system_its_extension_names() {
+        let s = with_extensions(&[
+            ("nes", r#"["nes"]"#),
+            ("psx", r#"["pbp"]"#),
+            ("psp", r#"["pbp", "cso"]"#),
+            ("gb", "[]"),
+        ]);
+        assert_eq!(
+            s.unidentified("Super Game (USA).nes"),
+            under("nes", "Super Game (USA)")
+        );
+        // The extension is read in any case; only the last one counts, the rest is the title.
+        assert_eq!(s.unidentified("a.b.NES"), under("nes", "a.b"));
+        assert_eq!(s.unidentified("Game.cso"), under("psp", "Game"));
+        // Several systems name pbp, none names zip or gb: it needs a system, and keeps its stem.
+        assert_eq!(s.unidentified("Game.pbp"), needs("Game"));
+        assert_eq!(s.unidentified("Game.zip"), needs("Game"));
+        assert_eq!(s.unidentified("Game.gb"), needs("Game"));
+        // No extension, a name that only starts with a dot, and an extension beyond the grammar.
+        assert_eq!(s.unidentified("Game"), needs("Game"));
+        assert_eq!(s.unidentified(".nes"), needs(".nes"));
+        assert_eq!(s.unidentified("Game."), needs("Game"));
+        assert_eq!(s.unidentified("Game.nes-old"), needs("Game"));
+    }
+
+    #[test]
+    fn the_image_file_names_an_extension_for_nes_and_leaves_pbp_ambiguous() {
+        let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
+        let s = Systems::parse(text).unwrap();
+        assert_eq!(s.unidentified("Zelda.nes"), under("nes", "Zelda"));
+        assert_eq!(s.unidentified("Zelda.sfc"), under("snes", "Zelda"));
+        assert_eq!(s.unidentified("Game.pbp"), needs("Game"));
+        assert!(
+            s.for_extension("chip8").is_empty(),
+            "chip8 is another ticket's"
+        );
     }
 
     #[test]

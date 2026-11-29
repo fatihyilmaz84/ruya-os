@@ -879,9 +879,59 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>AppsPage</name>
+    <message>
+        <location filename="../qml/AppsPage.qml" line="+12"/>
+        <location line="+74"/>
+        <source>Apps</source>
+        <translation>Uygulamalar</translation>
+    </message>
+    <message>
+        <location line="-56"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Resume</source>
+        <translation>Devam et</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open</source>
+        <comment>Hint: start an app</comment>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Options</source>
+        <translation>Seçenekler</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Sections</source>
+        <translation>Bölümler</translation>
+    </message>
+    <message>
+        <location line="+73"/>
+        <source>No apps yet. Apps you install from the Store show up here.</source>
+        <translation>Henüz uygulama yok. Mağaza’dan kurduğunuz uygulamalar burada görünür.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Open Store</source>
+        <translation>Mağazayı aç</translation>
+    </message>
+</context>
+<context>
     <name>ArtCard</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+29"/>
+        <location filename="../qml/ArtCard.qml" line="+30"/>
         <source>Closing</source>
         <translation>Kapanıyor</translation>
     </message>
@@ -3021,12 +3071,12 @@ Bu geri alınamaz.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+14"/>
-        <location line="+120"/>
+        <location line="+91"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
     <message>
-        <location line="-85"/>
+        <location line="-80"/>
         <location line="+4"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -3050,7 +3100,7 @@ Bu geri alınamaz.</translation>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+49"/>
         <source>Show</source>
         <translation>Göster</translation>
     </message>
@@ -3070,7 +3120,7 @@ Bu geri alınamaz.</translation>
         <translation>Flatpak</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+41"/>
         <source>No games yet — visit the Store</source>
         <translation>Henüz oyun yok — Mağaza&apos;yı ziyaret et</translation>
     </message>
@@ -5906,6 +5956,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Apps</source>
+        <translation>Uygulamalar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Media</source>
         <translation>Medya</translation>
     </message>
@@ -6261,7 +6316,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+799"/>
+        <location filename="../qml/Shell.qml" line="+800"/>
         <source>Could not %1.</source>
         <translation>%1 işlemi yapılamadı.</translation>
     </message>
@@ -6355,7 +6410,7 @@ Bu geri alınamaz.</translation>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi.</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+68"/>
         <source>Wallpaper could not be loaded</source>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
@@ -6382,41 +6437,41 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+199"/>
+        <location line="+208"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+202"/>
+        <location line="-209"/>
+        <location line="+211"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-202"/>
+        <location line="-211"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+199"/>
+        <location line="+208"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-193"/>
-        <location line="+198"/>
+        <location line="-202"/>
+        <location line="+207"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-179"/>
+        <location line="-188"/>
         <source>Recent</source>
         <translation>Son oynananlar</translation>
     </message>
     <message>
-        <location line="+178"/>
+        <location line="+187"/>
         <source>Close game</source>
         <translation>Oyunu kapat</translation>
     </message>
@@ -6442,7 +6497,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kurulumunu ayır</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>Uninstall…</source>
         <translation>Kaldır…</translation>
     </message>
@@ -6468,7 +6523,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırıldı.</translation>
     </message>
     <message>
-        <location line="+570"/>
+        <location line="+571"/>
         <location line="+14"/>
         <location line="+4"/>
         <source>Select</source>
@@ -6495,7 +6550,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2132"/>
+        <location line="-2145"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6526,13 +6581,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1059"/>
+        <location line="+1069"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+794"/>
+        <location line="+797"/>
         <location line="+13"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -8051,18 +8106,18 @@ Bu geri alınamaz.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
-        <location line="+284"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+58"/>
+        <location line="+290"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-284"/>
+        <location line="-290"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+51"/>
         <source>Uninstall and delete data</source>
         <translation>Kaldır ve verileri sil</translation>
     </message>

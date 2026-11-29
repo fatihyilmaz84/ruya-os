@@ -1,60 +1,75 @@
 # The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153), read by ruya-gamedata at
-# start: one [[system]] per system, with exactly three keys. `id` is [a-z0-9_]{1,32} (`all` and
+# start: one [[system]] per system, with three keys and an optional fourth. `id` is [a-z0-9_]{1,32} (`all` and
 # `manage` are reserved) and names the collection's folder (/var/lib/ruyaos/roms/<id>/), the
 # consent key `roms.<id>`, `x-ruya-systems` and `requires.rom.system`, so an id is never renamed.
 # `name` is the display name, `libretro` the libretro-database name of the system (owner decision
 # (b), RUY-1151: identification data, fetched later). No BIOS: apps bring their own (owner decision
-# (a)). The file is data: a new system is a new block here.
+# (a)). `extensions` (optional) lists the file extensions that name the system: lowercase
+# [a-z0-9]{1,8}, no dot. A file no database entry matched is imported under the one system its
+# extension names; an extension no system lists, or several do (`pbp` is the PlayStation's and the
+# PSP's), leaves it needing a system in the ROM Manager (ADR-048 A11 point 6). Disc images (cue,
+# chd, iso) name several systems, so they are not listed. The file is data: a new system is a new
+# block here.
 
 [[system]]
 id = "nes"
 name = "Nintendo Entertainment System"
 libretro = "Nintendo - Nintendo Entertainment System"
+extensions = ["nes"]
 
 [[system]]
 id = "snes"
 name = "Super Nintendo Entertainment System"
 libretro = "Nintendo - Super Nintendo Entertainment System"
+extensions = ["sfc", "smc"]
 
 [[system]]
 id = "n64"
 name = "Nintendo 64"
 libretro = "Nintendo - Nintendo 64"
+extensions = ["z64", "n64", "v64"]
 
 [[system]]
 id = "gb"
 name = "Game Boy"
 libretro = "Nintendo - Game Boy"
+extensions = ["gb"]
 
 [[system]]
 id = "gbc"
 name = "Game Boy Color"
 libretro = "Nintendo - Game Boy Color"
+extensions = ["gbc"]
 
 [[system]]
 id = "gba"
 name = "Game Boy Advance"
 libretro = "Nintendo - Game Boy Advance"
+extensions = ["gba"]
 
 [[system]]
 id = "nds"
 name = "Nintendo DS"
 libretro = "Nintendo - Nintendo DS"
+extensions = ["nds"]
 
 [[system]]
 id = "mastersystem"
 name = "Sega Master System"
 libretro = "Sega - Master System - Mark III"
+extensions = ["sms"]
 
 [[system]]
 id = "megadrive"
 name = "Sega Mega Drive / Genesis"
 libretro = "Sega - Mega Drive - Genesis"
+extensions = ["md", "gen", "smd"]
 
 [[system]]
 id = "gamegear"
 name = "Sega Game Gear"
 libretro = "Sega - Game Gear"
+extensions = ["gg"]
 
 [[system]]
 id = "saturn"
@@ -65,11 +80,13 @@ libretro = "Sega - Saturn"
 id = "dreamcast"
 name = "Sega Dreamcast"
 libretro = "Sega - Dreamcast"
+extensions = ["gdi", "cdi"]
 
 [[system]]
 id = "psx"
 name = "PlayStation"
 libretro = "Sony - PlayStation"
+extensions = ["pbp"]
 
 [[system]]
 id = "ps2"
@@ -80,13 +97,16 @@ libretro = "Sony - PlayStation 2"
 id = "psp"
 name = "PlayStation Portable"
 libretro = "Sony - PlayStation Portable"
+extensions = ["pbp", "cso"]
 
 [[system]]
 id = "pcengine"
 name = "PC Engine / TurboGrafx-16"
 libretro = "NEC - PC Engine - TurboGrafx 16"
+extensions = ["pce"]
 
 [[system]]
 id = "atari2600"
 name = "Atari 2600"
 libretro = "Atari - 2600"
+extensions = ["a26"]

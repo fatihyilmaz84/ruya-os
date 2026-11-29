@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace clean
+# modes: check service policy fd inplace xdev clean
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -13,7 +13,8 @@
 #            ListSystems answers ok with at least 10 systems; prints its exposure (vm-security-check.sh
 #            holds it to the baseline)
 #   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries and OpenEntry
-#            (an answer from the service, not AccessDenied) and not ListSystems; the signed-in profile's
+#            (an answer from the service, not AccessDenied) and not ListSystems, CountEntries or
+#            EntriesOn (the shell's, RUY-1313; root and ruya-shell get an answer); the signed-in profile's
 #            user is AccessDenied; a sandbox's bus (xdg-dbus-proxy with Flatpak's filter for an app whose
 #            one bus permission is --system-talk-name=org.ruyaos.Platform1) answers ServiceUnknown
 #   fd       plants entries in the collection and the index (the service restarted around it), then
@@ -26,7 +27,11 @@
 #            service's view read-write (ADR-048 A10 point 2: later mounts propagate in with their own
 #            flags), and the fd rule is then the guard: a 0666 file and a profile-owned file on it are
 #            refused, a good file's fd does not reopen for writing as nobody (EACCES)
-#   clean    removes what fd and inplace planted (they also clean up at the end and on exit)
+#   xdev     mounts made below the collection after the service started never lend it an fd (ADR-048 A10
+#            point 1, RUY-1344: every fd is held to the view root's unique mount id, not st_dev): a folder
+#            from outside roms/ (same file system) bound onto roms/<sys>/<entry> and a file bound over a
+#            member are refused ("failed", nothing handed out) and the journal names the other mount
+#   clean    removes what fd, inplace and xdev planted (they also clean up at the end and on exit)
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
@@ -54,12 +59,15 @@ id_of() { printf 'c0ffee%026x' "$1"; }
 good="$(id_of 1)"; set3="$(id_of 2)"; wr="$(id_of 3)"; own="$(id_of 4)"; guest="$(id_of 5)"
 link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
 ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
+xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
 # A uid of the profile range and one of the guest range (ruya_accounts::account: 1000-49999, 50000-59999).
 profile_uid=1000
 guest_uid=50000
 fail=0
 planted=0
 mounted=0
+# The bind mounts xdev made, unmounted (last first) before anything is removed.
+bound=""
 proxy_pid=""
 pass() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -148,8 +156,10 @@ unplant() {
     local id
     [ -n "$proxy_pid" ] && kill "$proxy_pid" 2>/dev/null; proxy_pid=""
     if [ "$mounted" = 1 ]; then umount "$coll" && mounted=0; fi
+    for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
+    bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file"; do
         rm -rf "${coll:?}/$sys/$id"
     done
     rmdir "$coll/$sys" 2>/dev/null
@@ -210,6 +220,12 @@ check_policy() {
     expect "ruya-platform may call OpenEntry (the service answers it)" "$out" '^sa\(sh\) "invalid-argument"'
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListSystems)"
     expect "ruya-platform may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
+    expect "ruya-shell may call CountEntries (an empty filter)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)" '^sut "ok" [0-9]+ [0-9]+$'
+    expect "ruya-shell may call EntriesOn (the internal volume)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)" '^sas "ok" [0-9]+'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)"
+    expect "ruya-platform may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
+    expect "ruya-platform may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
     user="$(signed_in_user)"
     if [ -n "$user" ]; then
         expect "$user (a profile user) may not call GameData1" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" ListSystems)" 'Access denied|AccessDenied'
@@ -267,7 +283,7 @@ check_fd() {
     out="$(probe gd-open "$set3")"
     expect "a set of three: three fds in the index's order" "$out" '^OPEN status=ok members=3 fds=3 names=disc.cue,track01.bin,track02.bin$'
     for i in "$wr:wr.nes:group- or other-writable" "$own:own.nes:owned by uid $profile_uid, a uid an app can run as" \
-        "$guest:guest.nes:owned by uid $guest_uid, a uid an app can run as" "$link:link.nes:symbolic links" "$fifo:fifo.nes:not a regular file \(Fifo\)"; do
+        "$guest:guest.nes:owned by uid $guest_uid, a uid an app can run as" "$link:link.nes:a link on its path; links are not followed" "$fifo:fifo.nes:not a regular file \(Fifo\)"; do
         out="$(probe gd-open "${i%%:*}")"
         j="${i#*:}"
         expect "${j%%:*} is refused: failed, nothing handed out" "$out" '^OPEN status=failed members=0 fds=0'
@@ -312,14 +328,46 @@ check_inplace() {
     unplant
 }
 
+check_xdev() {
+    local outside
+    echo "--- xdev: a mount below the collection is never crossed"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    # Outside roms/ but on the same file system as the collection (a bind keeps st_dev; the mount id differs).
+    outside="$work/outside"
+    rm -rf "$outside"; private_dir "$outside" && chown "$gd_user:$gd_user" "$outside"
+    head -c 16 /dev/urandom > "$outside/x.nes"; chown "$gd_user:$gd_user" "$outside/x.nes"; chmod 0644 "$outside/x.nes"
+    head -c 16 /dev/urandom > "$outside/y.nes"; chown "$gd_user:$gd_user" "$outside/y.nes"; chmod 0644 "$outside/y.nes"
+    backup_index
+    entry "$coll" "$xd_dir" && entry "$coll" "$xd_file" || { bad "cannot make the entries"; return; }
+    file "$coll" "$xd_file" y.nes
+    write_index "$coll" "$xd_dir:x.nes" "$xd_file:y.nes" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    # After the start, as a drive would come: the binds propagate into the service's view.
+    mount --bind "$outside" "$coll/$sys/$xd_dir" || { bad "cannot bind $outside onto $coll/$sys/$xd_dir"; return; }
+    bound="$coll/$sys/$xd_dir $bound"
+    mount --bind "$outside/y.nes" "$coll/$sys/$xd_file/y.nes" || { bad "cannot bind a file over $coll/$sys/$xd_file/y.nes"; return; }
+    bound="$coll/$sys/$xd_file/y.nes $bound"
+    expect "a folder bound onto an entry is refused: failed, nothing handed out" "$(probe gd-open "$xd_dir")" '^OPEN status=failed members=0 fds=0'
+    expect "the journal names the other mount: the entry folder" "$(open_journal "$xd_dir")" \
+        "OpenEntry $xd_dir: no fd handed out: $sys/$xd_dir/x.nes: $sys/$xd_dir is on another mount \(mount id [0-9]+, the folder's is [0-9]+\)"
+    expect "a file bound over a member is refused: failed, nothing handed out" "$(probe gd-open "$xd_file")" '^OPEN status=failed members=0 fds=0'
+    expect "the journal names the other mount: the member" "$(open_journal "$xd_file")" \
+        "OpenEntry $xd_file: no fd handed out: $sys/$xd_file/y.nes: $sys/$xd_file/y.nes is on another mount \(mount id [0-9]+, the folder's is [0-9]+\)"
+    unplant
+    rm -rf "$outside"
+}
+
 case "$mode" in
 clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
-check|service|policy|fd|inplace) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|clean]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|clean]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
 [ "$mode" = check ] || [ "$mode" = fd ] && check_fd
 [ "$mode" = check ] || [ "$mode" = inplace ] && check_inplace
+[ "$mode" = check ] || [ "$mode" = xdev ] && check_xdev
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Section nav (04 §5, §5.5): a glass pill of section pills (Home, Games, Media, Store, Settings) and the notification
+// Section nav (04 §5, §5.5): a glass pill of section pills (Home, Games, Apps, Media, Store, Settings) and the notification
 // bell, the last section (RUY-1136) but drawn apart, on its own glass pill at `bellX`, which Shell sets to the left edge
 // of the status tray (RUY-1170). `keys` stays the one list and `stepSection` the one order. The current section is
 // filled with `primaryFill`; the focused pill carries the
@@ -20,7 +20,7 @@ FocusScope {
 
     property real u: 1
     // Keys only: labels follow the language. The last two are icons: the Settings gear and the bell.
-    property var keys: ["home", "games", "media", "store", "settings", "notifications"]
+    property var keys: ["home", "games", "apps", "media", "store", "settings", "notifications"]
     property string section: "home"      // the section on screen
     property int currentIndex: 0         // the pill that has (or last had) focus
     // The bell is the last key. Its own glass pill lies at `bellX` (the pill's left edge in this item's coordinates; Shell
@@ -53,6 +53,7 @@ FocusScope {
         switch (key) {
         case "home": return qsTr("Home")
         case "games": return qsTr("Games")
+        case "apps": return qsTr("Apps")
         case "media": return qsTr("Media")
         case "store": return qsTr("Store")
         case "settings": return qsTr("Settings")
