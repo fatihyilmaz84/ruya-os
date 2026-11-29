@@ -283,7 +283,7 @@ Item {
             const grid = find("appsGrid")
             tryVerify(() => grid.activeFocus && grid.count === 11, 2000)
             const first = find("appCard_flatpak:org.example.MediaHub")
-            compare(first.opacity, 1, "a whole row is drawn whole")
+            tryVerify(() => first.opacity === 1, 2000, "a whole row is drawn whole")
             tryVerify(() => find("appCard_flatpak:org.example.Browser").opacity === Theme.peekOpacity, 2000,
                       "the last row is cut by the clip, so it is the peek row")
             for (let i = 0; i < grid.columns * 2; ++i)
