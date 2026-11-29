@@ -9,6 +9,11 @@ use ruya_play::core::fakes::FnHooks;
 use ruya_play::core::jobs::{self, JobKind, JobRecord};
 use ruya_play::{JobState, JobStatus, Step};
 
+/// A Play job table as the service writes it.
+fn encode(counter: u64, list: &[JobRecord]) -> String {
+    ruya_jobs::table::encode(jobs::JOBS_FORMAT, counter, list)
+}
+
 /// Run the game install and stop the service hard after the last file (a panic stands for the
 /// power cut): the staging directory and a `running` job stay behind.
 fn crash_after_unpack() -> tempfile::TempDir {
@@ -30,8 +35,9 @@ fn crash_after_unpack() -> tempfile::TempDir {
         left.contains(&"job-1/tree/payload/game".to_string()),
         "{left:?}"
     );
-    let (_, on_disk) = jobs::load(&h.cfg.jobs_file()).unwrap();
-    assert_eq!(on_disk[0].state, JobState::Running);
+    let on_disk = jobs::table_file(h.cfg.jobs_file()).load::<JobRecord>();
+    assert!(!on_disk.quarantined);
+    assert_eq!(on_disk.jobs[0].state, JobState::Running);
     let Harness { root, .. } = h;
     root
 }
@@ -83,13 +89,32 @@ fn a_queued_job_is_settled_too_and_finished_ones_stay() {
     let queued = JobRecord::queued("job-4", JobKind::Install, "/run/media/usb/a.play");
     let mut done = JobRecord::queued("job-3", JobKind::Install, "/run/media/usb/b.play");
     done.finish(JobStatus::Revoked, "revoked.key", 7);
-    std::fs::write(cfg.jobs_file(), jobs::encode(4, &[done.clone(), queued])).unwrap();
+    std::fs::write(cfg.jobs_file(), encode(4, &[done.clone(), queued])).unwrap();
     let h = Harness::open_in(root, Setup::default());
     let jobs = h.importer.list_jobs();
     assert_eq!(jobs[0], done);
     assert_eq!(jobs[1].status, Some(JobStatus::Failed));
     assert!(jobs[1].interrupted);
     assert_eq!(h.importer.queue_install(&pkg_path("x"), true).1, "job-5");
+}
+
+/// RUY-1330: a table that cannot be read as a whole (here a folder where the file belongs) no
+/// longer stops the service (`staging.io` before): it is moved to `jobs.corrupt` as it was, the
+/// service starts empty and writes a fresh table at the next job.
+#[test]
+fn a_table_that_cannot_be_read_is_moved_aside_and_the_service_starts_empty() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = ruya_play::Config::under(root.path());
+    std::fs::create_dir_all(cfg.jobs_file().join("inside")).unwrap();
+    let h = Harness::open_in(root, Setup::with(Pkg::signed(&game())));
+    assert!(h.importer.list_jobs().is_empty());
+    assert!(h.cfg.state.join("jobs.corrupt").join("inside").is_dir());
+    assert_eq!(
+        h.importer.queue_install(&pkg_path("game.play"), true).1,
+        "job-1"
+    );
+    let text = std::fs::read_to_string(h.cfg.jobs_file()).unwrap();
+    assert!(text.starts_with("{\"format\":1,\"counter\":1}\n"), "{text}");
 }
 
 #[test]
@@ -151,7 +176,7 @@ fn a_counter_at_its_end_hands_out_no_name_and_does_not_panic() {
     std::fs::create_dir_all(&cfg.state).unwrap();
     let mut last = JobRecord::queued("job-7", JobKind::Install, "/run/media/usb/a.play");
     last.finish(JobStatus::Ok, "", 7);
-    std::fs::write(cfg.jobs_file(), jobs::encode(u64::MAX, &[last])).unwrap();
+    std::fs::write(cfg.jobs_file(), encode(u64::MAX, &[last])).unwrap();
     let h = Harness::open_in(root, Setup::with(Pkg::signed(&game())));
     assert_eq!(
         h.importer.queue_install(&pkg_path("game.play"), true),

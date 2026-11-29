@@ -2640,6 +2640,11 @@ lj() { bash "$here/vm-play-check.sh" lastjob "$@" | tr -d '\r'; }
 printf '%s\n' '{"format":1,"counter":1}' '{"job":"job-1","kind":"rollback","state":"finished","status":"ok","error":""}' > "$jl"
 [ "$(lj "$jl" rollback)" = "ok -" ] && pass "play: lastjob writes - for an empty error" || fail "play: lastjob rollback reads '$(lj "$jl" rollback)'"
 [ "$(lj "$jl" verify)" = none ] && pass "play: lastjob of a kind without a job is none" || fail "play: lastjob verify reads '$(lj "$jl" verify)'"
+# RUY-1330: the job table's header is the one ruya_jobs::table writes, and the VM checks its mode.
+grep -qF 'format!("{{\"format\":{format},\"counter\":{counter}}}\n")' "$here/../services/ruya-jobs/src/table.rs" \
+    && pass "play: the job table header the checks write is the table module's" || fail "play: ruya_jobs::table writes another header than {\"format\":N,\"counter\":N}"
+grep -q 'jmode="$(stat -c %a "$state/state/jobs")"' "$here/vm-play-check.sh" && grep -q '\[ "$jmode" = 600 \]' "$here/vm-play-check.sh" \
+    && pass "play: vm-play-check checks the job table is 0600" || fail "play: vm-play-check does not check the job table's mode"
 # The words the running mode waits for are the service's own.
 grep -q 'JobStatus::AppRunning => "app-running"' "$here/../services/ruya-play/src/core/status.rs" \
     && grep -q 'pub const APP_RUNNING: &str = "app.running";' "$here/../services/ruya-play/src/core/codes.rs" \

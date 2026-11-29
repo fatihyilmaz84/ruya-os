@@ -15,7 +15,6 @@
 //! not misread raises `format`, which such a reader refuses as `installed.corrupt`.
 
 use crate::core::codes;
-use crate::core::jobs::write_atomic;
 use ruya_play_format::Problem;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -292,7 +291,7 @@ impl FileInstalled {
 
     /// Save `next` and keep it.
     fn save(&mut self, next: BTreeMap<String, Installed>) -> Result<(), Problem> {
-        write_atomic(&self.path, &encode(&next)).map_err(|e| io_problem(&e))?;
+        ruya_fs::write_atomic(&self.path, &encode(&next)).map_err(|e| io_problem(&e))?;
         self.records = next;
         Ok(())
     }

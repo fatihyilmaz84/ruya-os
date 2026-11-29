@@ -1230,6 +1230,7 @@ name = "ruya-jobs"
 version = "0.1.0"
 dependencies = [
  "ruya-calendar",
+ "ruya-fs",
  "serde_json",
  "tempfile",
  "zvariant",
@@ -1336,6 +1337,7 @@ dependencies = [
  "rustix",
  "ruya-contract-test",
  "ruya-flatpak",
+ "ruya-fs",
  "ruya-ids",
  "ruya-jobs",
  "ruya-play-art",

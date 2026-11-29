@@ -42,6 +42,7 @@ use crate::core::status::{status_of, JobStatus, MethodStatus, Phase};
 use crate::core::unpack::{self, staging_problem};
 use crate::core::verify;
 use crate::service::commit::{METADATA_GENERATION, TRUST_RECORD_IN_APP};
+use ruya_jobs::table::TableFile;
 use ruya_play_format::limits::ROOT_FILES;
 use ruya_play_format::manifest::english;
 use ruya_play_format::Problem;
@@ -206,7 +207,7 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
-    jobs_file: PathBuf,
+    jobs_file: TableFile,
 }
 
 impl Shared {
@@ -214,15 +215,15 @@ impl Shared {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Trim and write the table. A failed write is logged: the job still runs, only its trace
-    /// after a restart is lost (the `ruya-store` rule).
+    /// Trim and write the table (under the state lock, so writes are serialised). A failed write
+    /// is logged: the job still runs, only its trace after a restart is lost (the `ruya-store`
+    /// rule).
     fn save(&self, state: &mut State) {
         jobs::trim(&mut state.jobs);
-        let text = jobs::encode(state.counter, &state.jobs);
-        if let Err(e) = jobs::write_atomic(&self.jobs_file, text.as_bytes()) {
+        if let Err(e) = self.jobs_file.save(state.counter, &state.jobs) {
             eprintln!(
                 "ruya-play: writing {} failed: {e}",
-                self.jobs_file.display()
+                self.jobs_file.path().display()
             );
         }
     }
@@ -715,13 +716,11 @@ impl Importer {
             // Leftovers outside our folders only cost space; the service still starts.
             eprintln!("ruya-play: removing the helpers' leftovers failed: {e}");
         }
-        let (counter, mut list) = jobs::load(&cfg.jobs_file()).map_err(|e| {
-            Problem::new(
-                codes::STAGING_IO,
-                "jobs",
-                format!("The job table could not be read ({e})."),
-            )
-        })?;
+        // Never fails: a damaged table is moved aside (or kept in memory only) by the table
+        // module, and the service starts with what it could read (RUY-1330).
+        let mut jobs_file = jobs::table_file(cfg.jobs_file());
+        let loaded = jobs_file.load::<JobRecord>();
+        let (counter, mut list) = (loaded.counter, loaded.jobs);
         let settled = jobs::settle(&mut list, deps.clock.now());
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -730,7 +729,7 @@ impl Importer {
                 cancels: HashMap::new(),
                 no_return: HashSet::new(),
             }),
-            jobs_file: cfg.jobs_file(),
+            jobs_file,
         });
         if settled > 0 {
             let mut st = shared.lock();

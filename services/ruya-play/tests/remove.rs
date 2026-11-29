@@ -327,7 +327,12 @@ fn jobs_carry_the_apps_name_and_old_tables_read_without_one() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(!old.contains("Mini"));
-    let (_, jobs) = ruya_play::core::jobs::decode(&old);
+    let jobs = ruya_jobs::table::parse::<ruya_play::JobRecord>(
+        old.as_bytes(),
+        ruya_play::core::jobs::JOBS_FORMAT,
+    )
+    .unwrap()
+    .jobs;
     assert_eq!(jobs.len(), 2);
     assert!(jobs.iter().all(|j| j.name().is_empty()));
 }
