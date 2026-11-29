@@ -4,24 +4,26 @@
 //! `bytes_done`, `bytes_total`, `started`, `finished`, `error`) plus the contract's own (`path`,
 //! `app`, `status`, `reason`, `percent`).
 //!
-//! The file (`<state>/jobs`) is JSON Lines: a header `{"format":1,"counter":N}`, then one job per
-//! line. It is read as untrusted input like `ruya-store`'s: a line that does not parse or breaks a
-//! rule is dropped, a file that is not one gives an empty table, and nothing in it is ever resumed:
-//! a job left queued or running is settled once to `failed` with the reason `interrupted`.
+//! The file (`<state>/jobs`) is a `ruya_jobs::table` file of format [`JOBS_FORMAT`]: a header
+//! `{"format":1,"counter":N}`, then one job per line ([`RawJob`]). The table module owns the
+//! frame and its damage policy (a line that does not parse or breaks a rule is dropped; a file
+//! that cannot be read as a whole is moved to `jobs.corrupt` and the service starts empty; a
+//! newer format keeps the table in memory only, RUY-1330). Nothing in it is ever resumed: a job
+//! left queued or running is settled once to `failed` with the reason `interrupted`.
 //!
 //! **Forward-compatible (RUY-900):** a key this service does not know, in the header or on a job
 //! line, is ignored, so a file written by a newer image still reads after a bootc rollback. A
 //! field may only be added with a safe default for a reader that does not know it; a change an
-//! older reader must not misread raises `format` (a file of another format is an empty table).
+//! older reader must not misread raises `format`.
 
 use crate::core::codes;
 use crate::core::status::{JobStatus, Phase};
 use ruya_jobs::record::{self as served, State, REASON_INTERRUPTED};
+use ruya_jobs::table::{job_number, Line, TableFile};
 use ruya_play_format::Problem;
 use ruya_play_trust::time::UnixSeconds;
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::PathBuf;
 
 /// `source` of Play's records.
 pub const SOURCE: &str = "play";
@@ -29,8 +31,6 @@ pub const SOURCE: &str = "play";
 pub const FINISHED_KEPT: usize = 20;
 /// The format of the file this console writes.
 pub const JOBS_FORMAT: u64 = 1;
-/// Most bytes read from the file.
-pub const MAX_JOBS_FILE_BYTES: u64 = 1024 * 1024;
 /// Most bytes of a package path in a record.
 pub const MAX_PATH_BYTES: usize = 4096;
 /// Most bytes of an app's display name in a record.
@@ -248,15 +248,6 @@ impl JobRecord {
     }
 }
 
-/// The number in `job-12`.
-pub fn job_number(job: &str) -> Option<u64> {
-    let digits = job.strip_prefix("job-")?;
-    if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-
 /// Drop the oldest finished jobs beyond [`FINISHED_KEPT`]; active jobs stay.
 pub fn trim(jobs: &mut Vec<JobRecord>) {
     let finished = jobs.iter().filter(|j| !j.is_active()).count();
@@ -281,12 +272,6 @@ pub fn settle(jobs: &mut [JobRecord], now: UnixSeconds) -> usize {
         n += 1;
     }
     n
-}
-
-#[derive(Serialize, Deserialize)]
-struct Header {
-    format: u64,
-    counter: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -396,88 +381,28 @@ impl RawJob {
     }
 }
 
-/// The file's content: the highest job number handed out, then one line per job.
-pub fn encode(counter: u64, jobs: &[JobRecord]) -> String {
-    let header = Header {
-        format: JOBS_FORMAT,
-        counter,
-    };
-    let mut text = serde_json::to_string(&header).unwrap_or_default();
-    text.push('\n');
-    for j in jobs {
-        if let Ok(line) = serde_json::to_string(&RawJob::of(j)) {
-            text.push_str(&line);
-            text.push('\n');
-        }
-    }
-    text
-}
-
-/// The counter and the jobs of a file written by [`encode`]; nothing for a file that is not one.
-/// The counter is at least the highest number of any job read; a job named twice keeps its first
-/// line.
-pub fn decode(text: &str) -> (u64, Vec<JobRecord>) {
-    let mut lines = text.lines();
-    let Some(Ok(header)) = lines.next().map(serde_json::from_str::<Header>) else {
-        return (0, Vec::new());
-    };
-    if header.format != JOBS_FORMAT {
-        return (0, Vec::new());
-    }
-    let mut counter = header.counter;
-    let mut jobs: Vec<JobRecord> = Vec::new();
-    for line in lines {
-        let Some(job) = serde_json::from_str::<RawJob>(line)
+/// One line of the job table: the frame (header, counter, dedup, damage) is
+/// `ruya_jobs::table`'s; a line that breaks a rule of [`RawJob::record`] is dropped, an unknown
+/// key on it is ignored (RUY-900).
+impl Line for JobRecord {
+    fn decode(line: &str) -> Option<JobRecord> {
+        serde_json::from_str::<RawJob>(line)
             .ok()
             .and_then(RawJob::record)
-        else {
-            continue;
-        };
-        if jobs.iter().any(|j| j.job == job.job) {
-            continue;
-        }
-        counter = counter.max(job_number(&job.job).unwrap_or(0));
-        jobs.push(job);
     }
-    (counter, jobs)
+
+    fn encode(&self) -> Option<String> {
+        serde_json::to_string(&RawJob::of(self)).ok()
+    }
+
+    fn id(&self) -> &str {
+        &self.job
+    }
 }
 
-/// Read the file at `path`: an absent file is an empty table; at most [`MAX_JOBS_FILE_BYTES`] are
-/// read (a longer file is cut, its last line then fails to parse and is dropped).
-pub fn load(path: &Path) -> io::Result<(u64, Vec<JobRecord>)> {
-    let file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, Vec::new())),
-        Err(e) => return Err(e),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_JOBS_FILE_BYTES).read_to_end(&mut bytes)?;
-    Ok(decode(&String::from_utf8_lossy(&bytes)))
-}
-
-/// Write `text` to `path` atomically: a temporary file next to it, flushed, then renamed over it,
-/// so after a power cut the name never points at a file whose data did not reach the disk.
-pub fn write_atomic(path: &Path, text: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    {
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
-        let mut file = o.open(&tmp)?;
-        file.write_all(text)?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)?;
-    #[cfg(unix)]
-    if let Some(dir) = path.parent() {
-        // The rename itself reaches the disk with the folder.
-        std::fs::File::open(dir)?.sync_all()?;
-    }
-    Ok(())
+/// The job table at `path` (`<state>/jobs`), of [`JOBS_FORMAT`].
+pub fn table_file(path: impl Into<PathBuf>) -> TableFile {
+    TableFile::new(path, JOBS_FORMAT)
 }
 
 /// The most problems [`problem_log_lines`] writes for one job.
@@ -535,6 +460,17 @@ pub fn problem_log_lines(job: &str, status: JobStatus, problems: &[Problem]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruya_jobs::table::{self, Unreadable};
+
+    fn encode(counter: u64, jobs: &[JobRecord]) -> String {
+        table::encode(JOBS_FORMAT, counter, jobs)
+    }
+
+    /// The counter and the jobs of a table that parses as a whole.
+    fn decode(text: &str) -> (u64, Vec<JobRecord>) {
+        let loaded = table::parse::<JobRecord>(text.as_bytes(), JOBS_FORMAT).unwrap();
+        (loaded.counter, loaded.jobs)
+    }
 
     #[test]
     fn a_job_app_is_empty_or_a_play_flatpak_id() {
@@ -639,7 +575,29 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_file_gives_what_is_readable() {
+    fn a_format_newer_than_this_image_is_left_for_it() {
+        // RUY-900, rolled back then forward: the newer image still needs its table.
+        let newer = encode(3, &[job(3, JobState::Queued, None)]).replacen(
+            "{\"format\":1,",
+            "{\"format\":2,",
+            1,
+        );
+        assert!(newer.starts_with("{\"format\":2,"), "{newer}");
+        assert_eq!(
+            table::parse::<JobRecord>(newer.as_bytes(), JOBS_FORMAT),
+            Err(Unreadable::Newer(2))
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = table_file(dir.path().join("jobs"));
+        std::fs::write(file.path(), &newer).unwrap();
+        assert!(file.load::<JobRecord>().jobs.is_empty());
+        assert!(file.memory_only());
+        file.save(4, &[job(4, JobState::Queued, None)]).unwrap();
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), newer);
+    }
+
+    #[test]
+    fn a_damaged_line_loses_only_that_line() {
         let good = encode(2, &[job(1, JobState::Queued, None)]);
         let mut text = good.clone();
         text.push_str("{not json\n");
@@ -659,25 +617,33 @@ mod tests {
         app.app = "org.evil\tapp".into();
         text.push_str(encode(0, &[app]).lines().nth(1).unwrap());
         text.push('\n');
-        let (counter, jobs) = decode(&text);
-        assert_eq!(counter, 2);
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(decode("ruya-store-jobs 1\n"), (0, Vec::new()));
-        assert_eq!(decode("{\"format\":2,\"counter\":3}\n"), (0, Vec::new()));
+        let loaded = table::parse::<JobRecord>(text.as_bytes(), JOBS_FORMAT).unwrap();
+        assert_eq!(loaded.counter, 2);
+        assert_eq!(loaded.jobs, vec![job(1, JobState::Queued, None)]);
+        assert_eq!(loaded.dropped, 5);
+    }
+
+    /// RUY-1330: a file that is not a Play table as a whole is moved to `jobs.corrupt` as it was
+    /// and the service starts empty (it used to read as an empty table and be overwritten).
+    #[test]
+    fn a_file_that_is_not_a_table_is_moved_aside() {
+        for whole in ["ruya-store-jobs 1\n", "{\"format\":0,\"counter\":3}\n"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut file = table_file(dir.path().join("jobs"));
+            std::fs::write(file.path(), whole).unwrap();
+            let loaded = file.load::<JobRecord>();
+            assert!(loaded.quarantined && loaded.jobs.is_empty(), "{whole}");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("jobs.corrupt")).unwrap(),
+                whole
+            );
+        }
     }
 
     #[test]
     fn the_counter_is_at_least_the_highest_job() {
         let text = encode(1, &[job(9, JobState::Queued, None)]);
         assert_eq!(decode(&text).0, 9);
-    }
-
-    #[test]
-    fn job_names_are_job_and_a_number() {
-        assert_eq!(job_number("job-12"), Some(12));
-        for bad in ["job-", "job-1a", "job--1", "12", "job-+1"] {
-            assert_eq!(job_number(bad), None, "{bad}");
-        }
     }
 
     #[test]

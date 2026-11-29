@@ -1028,6 +1028,9 @@ PY
     set -- $(verify_wait "play.$appid")
     [ "$1 $2" = "ok invalid-package" ] && ok "a changed file makes Verify finish invalid-package" || bad "Verify after damaging $victim: $*"
     grep -q 'package.hash_mismatch' "$state/state/jobs" && ok "the job table records package.hash_mismatch" || bad "state/jobs has no package.hash_mismatch"
+    # RUY-1330: the table is written by ruya_jobs::table through ruya_fs::write_atomic, 0600.
+    jmode="$(stat -c %a "$state/state/jobs")"
+    [ "$jmode" = 600 ] && ok "the job table is mode 0600" || bad "state/jobs is mode $jmode, not 600"
     truncate -s "$size" "$app/$victim"
     : > "$app/zz-extra-file"
     set -- $(verify_wait "play.$appid")
