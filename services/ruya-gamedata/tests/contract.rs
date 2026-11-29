@@ -119,3 +119,89 @@ fn the_filter_reads_its_three_keys() {
         assert_eq!(filter_of(&bad), Err(Status::InvalidArgument), "{bad:?}");
     }
 }
+
+/// CountEntries takes ListEntries' filter from the bus (same keys, same refusals, RUY-1313) and
+/// counts a set once, with every member's bytes: Disc has 120 + 4096, Plain 1.
+#[test]
+fn count_entries_takes_the_list_filter_and_answers_the_set_once() {
+    let iface = GameDataIface::new(collection(), ViewOpener::new(Path::new("/nonexistent")));
+    let count = |f: &HashMap<String, OwnedValue>| iface.count_reply(f);
+    assert_eq!(count(&dict(&[])), ("ok".into(), 2, 120 + 4096 + 1));
+    assert_eq!(
+        count(&dict(&[("ids", Value::from(vec![ENTRY_A.to_owned()]))])),
+        ("ok".into(), 1, 120 + 4096)
+    );
+    assert_eq!(
+        count(&dict(&[("sha1s", Value::from(vec!["c".repeat(40)]))])),
+        ("ok".into(), 1, 1)
+    );
+    // The cue's sha1 is a member's, not the record's: it takes nothing.
+    assert_eq!(
+        count(&dict(&[("sha1s", Value::from(vec!["a".repeat(40)]))])),
+        ("ok".into(), 0, 0)
+    );
+    assert_eq!(
+        count(&dict(&[("system", Value::from("psx"))])),
+        ("ok".into(), 2, 120 + 4096 + 1)
+    );
+    // Every filter ListEntries refuses is refused the same way, with no count.
+    let too_many: Vec<String> = (0..=500).map(|_| ENTRY_A.to_owned()).collect();
+    for bad in [
+        dict(&[("region", Value::from("Europe"))]),
+        dict(&[("system", Value::from(7u32))]),
+        dict(&[("system", Value::from("PSX"))]),
+        dict(&[("ids", Value::from(too_many))]),
+    ] {
+        assert_eq!(count(&bad), ("invalid-argument".into(), 0, 0), "{bad:?}");
+    }
+}
+
+/// EntriesOn over the bus's types: the internal collection's volume holds every entry, no other
+/// volume holds any, and the answer is ids only.
+#[test]
+fn entries_on_answers_ids_only_for_the_internal_volume() {
+    let iface = GameDataIface::new(collection(), ViewOpener::new(Path::new("/nonexistent")));
+    let ask = vec![ENTRY_B.to_owned(), "0".repeat(32), ENTRY_A.to_owned()];
+    assert_eq!(
+        iface.entries_on_reply("internal", &ask),
+        ("ok".into(), vec![ENTRY_B.to_owned(), ENTRY_A.to_owned()])
+    );
+    assert_eq!(
+        iface.entries_on_reply("/org/freedesktop/UDisks2/block_devices/sdb1", &ask),
+        ("ok".into(), vec![])
+    );
+    assert_eq!(
+        iface.entries_on_reply("", &ask),
+        ("invalid-argument".into(), vec![])
+    );
+    assert_eq!(
+        iface.entries_on_reply("internal", &["../x".to_owned()]),
+        ("invalid-argument".into(), vec![])
+    );
+}
+
+/// CountEntries and EntriesOn are the shell's (ADR-048 A11 point 3): no per-method allow-list of
+/// security-baseline.json (ruya-platform's, ruya-link's) may name them. The lint holds the bus
+/// policy to that table; this holds the table to the two methods.
+#[test]
+fn no_method_caller_may_call_the_shell_only_methods() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+    let callers = baseline["method_callers"].as_object().unwrap();
+    let mut listed_gamedata = 0;
+    for (user, entry) in callers {
+        for m in entry["methods"].as_array().into_iter().flatten() {
+            if m["destination"] != "org.ruyaos.GameData1" {
+                continue;
+            }
+            listed_gamedata += 1;
+            let member = m["member"].as_str().unwrap();
+            assert!(
+                !["CountEntries", "EntriesOn"].contains(&member),
+                "{user} may not call {member}: it is the shell's"
+            );
+        }
+    }
+    // Control: the door's two forwarded methods are there, so the loop did look at the table.
+    assert_eq!(listed_gamedata, 2);
+}

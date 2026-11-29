@@ -821,6 +821,9 @@ if ($SelfTest) {
         @{ Name = "ruya-link owning a name"; From = $linkAllow; To = '<allow own="org.x.A1"/>'; Expect = 1 },
         # RUY-1137: a widened allow-list is refused; every allow of a caller is one declared method, exactly.
         @{ Name = "a caller allowed a method the table does not declare (a widened allow-list)"; From = $linkAllow; To = $linkAllow + $linkAllow.Replace('send_member="Get"', 'send_member="Put"'); Expect = 1 },
+        # RUY-1313: GameData1's CountEntries and EntriesOn are the shell's; the fixture's ruya-platform (the ROM door) is
+        # allowed Properties.GetAll only, so an allow of a further method of the service's own interface is refused.
+        @{ Name = "ruya-platform allowed a shell-only method of the service (a CountEntries or EntriesOn allow)"; From = $platCall; To = $platCall + $platCall.Replace('send_interface="org.freedesktop.DBus.Properties" send_member="GetAll"', 'send_interface="org.x.A1" send_member="CountEntries"'); Expect = 1 },
         @{ Name = "a caller allowed a declared member on every interface (no send_interface)"; From = $linkAllow; To = $linkAllow.Replace(' send_interface="org.x.A1"', ''); Expect = 1 },
         @{ Name = "a caller allowed a declared member on every path (no send_path)"; From = $linkAllow; To = $linkAllow.Replace(' send_path="/org/x/A1"', ''); Expect = 1 },
         @{ Name = "a caller allowed a declared member of any message type (no send_type)"; From = $linkAllow; To = $linkAllow.Replace(' send_type="method_call"', ''); Expect = 1 },

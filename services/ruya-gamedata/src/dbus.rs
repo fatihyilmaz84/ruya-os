@@ -1,5 +1,5 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
-//! `layout.rs` and `fdrule.rs`; this file converts the filter and the records.
+//! `layout.rs` and `fdrule.rs`; this file converts the filter, the records and the id lists.
 
 use std::collections::HashMap;
 
@@ -36,6 +36,20 @@ impl GameDataIface {
             .map(|s| (s.id.clone(), s.name.clone(), s.libretro.clone()))
             .collect();
         (Status::Ok.as_str().to_owned(), systems)
+    }
+
+    pub fn count_reply(&self, filter: &HashMap<String, OwnedValue>) -> (String, u32, u64) {
+        match filter_of(filter).and_then(|f| self.collection.count(&f)) {
+            Ok((entries, bytes)) => (Status::Ok.as_str().to_owned(), entries, bytes),
+            Err(status) => (status.as_str().to_owned(), 0, 0),
+        }
+    }
+
+    pub fn entries_on_reply(&self, volume: &str, ids: &[String]) -> (String, Vec<String>) {
+        match self.collection.entries_on(volume, ids) {
+            Ok(on) => (Status::Ok.as_str().to_owned(), on),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
     }
 
     fn entries_reply(
@@ -127,6 +141,14 @@ macro_rules! gamedata_interface {
                 limit: u32,
             ) -> (String, Vec<Dict>) {
                 self.entries_reply(&filter, offset, limit)
+            }
+
+            fn count_entries(&self, filter: HashMap<String, OwnedValue>) -> (String, u32, u64) {
+                self.count_reply(&filter)
+            }
+
+            fn entries_on(&self, volume: String, ids: Vec<String>) -> (String, Vec<String>) {
+                self.entries_on_reply(&volume, &ids)
             }
 
             $($linux_only)*

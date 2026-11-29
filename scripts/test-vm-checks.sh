@@ -4074,6 +4074,9 @@ if tool == "busctl":
               else 'sa(sss) "ok" 2 "nes" "N" "L"' if allowed else denied)
     elif member == "ListEntries":
         print(denied if "platform_denied" in bugs else 'saa{sv} "ok" 0')
+    elif member in ("CountEntries", "EntriesOn"):
+        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_shell_only" in bugs)
+        print(denied if not allowed else 'sut "ok" 0 0' if member == "CountEntries" else 'sas "ok" 0')
     elif member == "OpenEntry":
         print('sa(sh) "invalid-argument" 0')
     sys.exit(0)
@@ -4187,12 +4190,14 @@ done
 out="$(roms policy)"
 for want in "PASS: root may call ListSystems" "PASS: ruya-shell may call ListSystems" "PASS: ruya-platform may call ListEntries" \
     "PASS: ruya-platform may call OpenEntry" "PASS: ruya-platform may not call ListSystems" "PASS: ruya-p1 (a profile user) may not call GameData1" \
-    "PASS: a sandbox cannot reach GameData1" "ALL CHECKS PASSED"; do
+    "PASS: a sandbox cannot reach GameData1" "PASS: ruya-shell may call CountEntries" "PASS: ruya-shell may call EntriesOn" \
+    "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "ALL CHECKS PASSED"; do
     expect_contains "roms policy: $want" "$out" "$want"
 done
 expect_lacks "roms policy: no FAIL when all is well" "$out" "FAIL"
 for case in "platform_all:FAIL: ruya-platform may not call ListSystems" "profile_allowed:FAIL: ruya-p1 (a profile user) may not call GameData1" \
-    "platform_denied:FAIL: ruya-platform may call ListEntries" "sandbox_reaches:FAIL: a sandbox cannot reach GameData1"; do
+    "platform_denied:FAIL: ruya-platform may call ListEntries" "sandbox_reaches:FAIL: a sandbox cannot reach GameData1" \
+    "platform_shell_only:FAIL: ruya-platform may not call CountEntries"; do
     out="$(FAKE_BUG="${case%%:*}" roms policy)"
     expect_contains "roms policy: ${case%%:*} FAILs" "$out" "${case#*:}"
 done

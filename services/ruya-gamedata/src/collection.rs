@@ -2,9 +2,10 @@
 //! entry to open. The opening is behind `Opener` (`open::ViewOpener` on Linux, a fake in tests), so
 //! the order of the checks and the all-or-nothing answer are tested on any host.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::index::{Entry, Filter, Index};
+use crate::index::{Entry, Filter, Index, Member, MAX_PAGE};
 use crate::layout;
 use crate::status::Status;
 use ruya_systems::{System, Systems};
@@ -17,6 +18,18 @@ pub trait Opener {
     /// why) when any of them cannot be opened or may not leave (`fdrule::may_leave`), and then no
     /// fd is kept.
     fn open_all(&self, members: &[PathBuf]) -> Result<Vec<Self::Fd>, String>;
+}
+
+/// The volume id of the internal collection (/var/lib/ruyaos/roms). A Devices1 volume id is a
+/// udisks object path, so none is this.
+pub const INTERNAL_VOLUME: &str = "internal";
+/// The longest volume id `EntriesOn` takes, in bytes.
+pub const MAX_VOLUME_ID: usize = 256;
+
+/// Where a member file is, until the collection has locations (RUY-1155): every member of every
+/// entry is in the internal collection and nowhere else.
+fn member_on(_member: &Member, volume: &str) -> bool {
+    volume == INTERNAL_VOLUME
 }
 
 /// The collection as the service holds it: the systems (read once at start) and the index (`Err`
@@ -45,6 +58,40 @@ impl Collection {
     /// One page of entries (`Index::page`).
     pub fn entries(&self, filter: &Filter, offset: u32, limit: u32) -> Result<Vec<&Entry>, Status> {
         Ok(self.index()?.page(filter, offset, limit))
+    }
+
+    /// How many entries `filter` takes and the bytes of all their members; a set is one entry.
+    /// The count is saturated at `u32::MAX` (the index holds far fewer).
+    pub fn count(&self, filter: &Filter) -> Result<(u32, u64), Status> {
+        let (entries, bytes) = self.index()?.count(filter);
+        Ok((u32::try_from(entries).unwrap_or(u32::MAX), bytes))
+    }
+
+    /// The ids of `ids` that name an entry and are on `volume`, each once, in the order asked
+    /// (`Entry::is_on`: every member). `InvalidArgument` for a volume id that is empty, longer than
+    /// `MAX_VOLUME_ID` or not plain text, for an id that is not an entry id, or for more than
+    /// `MAX_PAGE` ids. An id no entry has, or a volume that holds nothing, is not an error.
+    pub fn entries_on(&self, volume: &str, ids: &[String]) -> Result<Vec<String>, Status> {
+        if volume.is_empty()
+            || volume.len() > MAX_VOLUME_ID
+            || !ruya_ids::plain_text(volume)
+            || ids.len() > MAX_PAGE
+            || !ids.iter().all(|id| ruya_ids::valid_entry_id(id))
+        {
+            return Err(Status::InvalidArgument);
+        }
+        let index = self.index()?;
+        let mut seen = HashSet::new();
+        Ok(ids
+            .iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .filter(|id| {
+                index
+                    .get(id)
+                    .is_some_and(|entry| entry.is_on(volume, member_on))
+            })
+            .cloned()
+            .collect())
     }
 
     /// The members of entry `id` with their opened fds, in the record's order: `InvalidArgument`
@@ -152,6 +199,105 @@ mod tests {
         assert!(opener.asked.borrow().is_empty());
     }
 
+    fn filter(system: Option<&str>, ids: Option<Vec<String>>) -> Filter {
+        Filter::new(system.map(str::to_owned), None, ids).unwrap()
+    }
+
+    /// A three-disc set is ONE entry whose bytes are all three members' (RUY-1313, owner 2026-11-29).
+    #[test]
+    fn a_set_counts_once_and_its_bytes_are_all_its_members() {
+        // Members are 0, 10 and 20 bytes (index.rs `entry_json`): 30 for the set, 0 for one file.
+        let c = collection(&[
+            entry_json(1, "psx", "Set", 3),
+            entry_json(2, "psx", "One", 1),
+            entry_json(3, "nes", "Other", 2),
+        ]);
+        assert_eq!(c.count(&Filter::default()), Ok((3, 30 + 10)));
+        assert_eq!(c.count(&filter(Some("psx"), None)), Ok((2, 30)));
+        assert_eq!(c.count(&filter(Some("nes"), None)), Ok((1, 10)));
+        assert_eq!(c.count(&filter(None, Some(vec![id(1)]))), Ok((1, 30)));
+        // The filter is ListEntries' own: nothing taken is 0 and 0.
+        assert_eq!(c.count(&filter(Some("psx"), Some(vec![id(3)]))), Ok((0, 0)));
+        assert_eq!(c.count(&filter(Some("n64"), None)), Ok((0, 0)));
+        let page = c.entries(&filter(Some("psx"), None), 0, 10).unwrap();
+        assert_eq!(page.len(), 2);
+    }
+
+    #[test]
+    fn the_bytes_of_a_huge_collection_saturate() {
+        let big = entry_json(1, "nes", "Big", 1)
+            .replace(r#""size": 0"#, &format!(r#""size": {}"#, u64::MAX));
+        let c = collection(&[big, entry_json(2, "nes", "Small", 3)]);
+        assert_eq!(c.count(&Filter::default()), Ok((2, u64::MAX)));
+    }
+
+    #[test]
+    fn entries_on_answers_the_entries_the_volume_holds_in_the_order_asked() {
+        let c = collection(&[entry_json(1, "nes", "A", 1), entry_json(2, "psx", "B", 3)]);
+        // Every entry is in the internal collection and on no other volume (no locations yet).
+        let ask = vec![id(2), id(9), id(1), id(2)];
+        assert_eq!(c.entries_on(INTERNAL_VOLUME, &ask), Ok(vec![id(2), id(1)]));
+        assert_eq!(
+            c.entries_on("/org/freedesktop/UDisks2/block_devices/sdb1", &ask),
+            Ok(vec![])
+        );
+        assert_eq!(c.entries_on(INTERNAL_VOLUME, &[]), Ok(vec![]));
+    }
+
+    #[test]
+    fn entries_on_refuses_what_is_not_of_its_form() {
+        let c = collection(&[entry_json(1, "nes", "A", 1)]);
+        let too_many: Vec<String> = (0..=MAX_PAGE).map(|_| id(1)).collect();
+        let cases: Vec<(String, Vec<String>)> = vec![
+            (String::new(), vec![id(1)]),
+            ("v".repeat(MAX_VOLUME_ID + 1), vec![id(1)]),
+            ("a\x07b".into(), vec![id(1)]),
+            (INTERNAL_VOLUME.into(), vec!["../x".into()]),
+            (INTERNAL_VOLUME.into(), vec!["AB".repeat(16)]),
+            (INTERNAL_VOLUME.into(), too_many),
+        ];
+        for (volume, ids) in cases {
+            assert_eq!(
+                c.entries_on(&volume, &ids),
+                Err(Status::InvalidArgument),
+                "{volume:?} {} ids",
+                ids.len()
+            );
+        }
+        // At the limits it answers.
+        let at_limit: Vec<String> = (0..MAX_PAGE).map(|_| id(1)).collect();
+        assert_eq!(
+            c.entries_on(&"v".repeat(MAX_VOLUME_ID), &at_limit),
+            Ok(vec![])
+        );
+    }
+
+    /// ADR-048 A11 point 3, owner 2026-11-29: a set is on a volume only when ALL its members are.
+    /// Nothing places a member elsewhere yet, so the rule is tested where locations will plug in.
+    #[test]
+    fn a_set_is_on_a_volume_only_when_all_its_members_are() {
+        let c = collection(&[entry_json(1, "psx", "Three discs", 3)]);
+        let set = c.index().unwrap().get(&id(1)).unwrap();
+        // Disc 2 (m1.bin) is on the drive "usb", the others on "internal".
+        let place = |m: &Member, volume: &str| match m.name.as_str() {
+            "m1.bin" => volume == "usb",
+            _ => volume == "internal",
+        };
+        assert!(
+            !set.is_on("usb", place),
+            "one disc on the drive is not the set"
+        );
+        assert!(
+            !set.is_on("internal", place),
+            "two discs inside is not the set"
+        );
+        // Every member on one volume: the set is on it, and only on it.
+        let all_usb = |_: &Member, volume: &str| volume == "usb";
+        assert!(set.is_on("usb", all_usb));
+        assert!(!set.is_on("internal", all_usb));
+        assert!(set.is_on(INTERNAL_VOLUME, member_on));
+    }
+
     #[test]
     fn an_unusable_index_fails_every_entry_call() {
         let c = Collection::new(systems(), Err("garbled".into()));
@@ -161,6 +307,8 @@ mod tests {
             c.entries(&Filter::default(), 0, 10).map(|p| p.len()),
             Err(Status::Failed)
         );
+        assert_eq!(c.count(&Filter::default()), Err(Status::Failed));
+        assert_eq!(c.entries_on(INTERNAL_VOLUME, &[id(1)]), Err(Status::Failed));
         assert_eq!(c.systems().len(), 2);
     }
 }
