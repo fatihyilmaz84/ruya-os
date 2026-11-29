@@ -178,7 +178,9 @@ Item {
             const contentHeight = () => grid.height - 2 * grid.glowPadV
             DeviceSettings.overscan = DeviceSettings.overscan + (contentHeight() - wanted) / (2 * host.height)
             tryVerify(() => Math.abs(contentHeight() - wanted) < 1, 2000, "the content area is " + wanted + " high")
-            const card = findChild(grid, grid.cardPrefix + grid.ids[2 * grid.columns])
+            const cardName = grid.cardPrefix + grid.ids[2 * grid.columns]
+            tryVerify(() => findChild(grid, cardName) !== null, 2000, "the third row's card is created")
+            const card = findChild(grid, cardName)
             const bottom = () => card.mapToItem(null, 0, card.height).y
             const contentBottom = () => grid.mapToItem(null, 0, grid.height - grid.glowPadV).y
             verify(bottom() < contentBottom() - 1, "the row is whole in the clip")
