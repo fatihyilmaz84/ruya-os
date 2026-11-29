@@ -55,6 +55,11 @@
 #                          probe looks at /dev/bus/usb; the override's devices entries are read in any order
 #   - vm-input-check.sh    the `uinput` mode (RUY-1063): no probe or no vm_uinput_trust.py fails, the probe gets both
 #                          profiles with the module next to it, a probe FAIL fails
+#   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
+#                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
+#                          inactive (wait_unit_gone), not for ListRunning; vm-play-check.sh launch-windows asks
+#                          Input1.PreparePads before its first launch (prepare_pads); vm-roms-check.sh judges the top
+#                          mount of the view only, and its fd step prints the entry's own OpenEntry journal lines
 #   - the input udev rules (RUY-1063, test-udev-input-rules.py): /dev/uinput, ruya-inputd's marked devices, foreign
 #                          ones (a phys ruya-input/pad1 included), foreign at add and own after the marker, root's
 #                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN
@@ -531,6 +536,11 @@ out="$(python3 "$here/test-vm-input-probe.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-input-probe.py exit 0" || fail "test-vm-input-probe.py exit $rc"
+echo "vm-platform-probe.py: the helper command reads a refusal after a failed send (RUY-1342)"
+out="$(python3 "$here/test-vm-platform-probe.py" 2>&1)"; rc=$?
+echo "$out"
+fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
+[ "$rc" = 0 ] && pass "test-vm-platform-probe.py exit 0" || fail "test-vm-platform-probe.py exit $rc"
 echo "the input udev rules: own, foreign and trusted devices (RUY-1063)"
 out="$(python3 "$here/test-udev-input-rules.py" 2>&1)"; rc=$?
 echo "$out" | sed 's/^/    /'
@@ -666,6 +676,7 @@ expect_contains "closed stdout: the linger is still taken back" "$out" "loginctl
 dropsrc="$tmp/drop.sh"
 { sed -n '/^# --- drop_test_apps begin/,/^# --- drop_test_apps end/p' "$here/vm-session-check.sh"
   sed -n '/^# --- wait_fstate begin/,/^# --- wait_fstate end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- wait_unit_gone begin/,/^# --- wait_unit_gone end/p' "$here/vm-session-check.sh"
   sed -n '/^# --- refused_client_ends begin/,/^# --- refused_client_ends end/p' "$here/vm-session-check.sh"; } > "$dropsrc"
 [ -s "$dropsrc" ] && pass "vm-session-check.sh has the drop_test_apps and refused_client_ends blocks" || fail "no drop_test_apps block"
 mkdir -p "$tmp/drop-bin"
@@ -775,6 +786,27 @@ expect_contains "assert_fstate: a FAIL returns 1 after one read" "$out" "rc=1 re
 out="$(rundrop 'reads="$work/fstate-reads"; : > "$reads"; fstate() { echo x >> "$reads"; [ "$(wc -l < "$reads")" -ge 2 ] && echo thawing || echo frozen; }; assert_fstate u unit frozen "unit stays frozen" "after Thaw"; echo "rc=$? reads=$(wc -l < "$reads")"')"
 expect_contains "assert_fstate: a PASS prints the ok text" "$out" "PASS: unit stays frozen"
 expect_contains "assert_fstate: a PASS returns 0 after one read" "$out" "rc=0 reads=1"
+# RUY-1342: after a Stop the unit is "deactivating" for a while (ListRunning no longer lists it), and a Launch
+# then answers already-running: the restart mode waits for the unit to be inactive, not for ListRunning.
+# The fake manager answers deactivating twice, then inactive; asks with the user's manager (-M user@.host).
+SYSTEMCTL_FAKE='systemctl() { echo "systemctl $*" >> "$work/sc.log"; case "$*" in "--user -M ruya-p1@.host is-active u.service") echo x >> "$work/sc.n"; [ "$(wc -l < "$work/sc.n")" -ge 3 ] && echo "${FAKE_END:-inactive}" || echo deactivating;; *) echo "unexpected: $*";; esac; }; sleep() { :; }; : > "$work/sc.n"; : > "$work/sc.log"'
+scrun() { rundrop "$SYSTEMCTL_FAKE"'; wait_unit_gone ruya-p1 u.service '"$1"'; echo "rc=$?"; cat "$work/sc.log"'; } # <seconds>; FAKE_END in the environment
+out="$(scrun 5)"
+expect_contains "wait_unit_gone: deactivating, then inactive passes after the third read" "$out" "PASS: u.service is gone (inactive, after 2 s)"
+expect_contains "wait_unit_gone: it asks the user's manager about the unit" "$out" "systemctl --user -M ruya-p1@.host is-active u.service"
+expect_contains "wait_unit_gone: a gone unit returns 0" "$out" "rc=0"
+out="$(FAKE_END=failed scrun 5)"
+expect_contains "wait_unit_gone: a failed unit is gone too" "$out" "PASS: u.service is gone (failed, after 2 s)"
+out="$(FAKE_END=deactivating scrun 3)"
+expect_contains "wait_unit_gone: a unit that stays deactivating fails, naming the state read" "$out" "FAIL: u.service is still 'deactivating' after 3 s"
+expect_contains "wait_unit_gone: a unit that stays deactivating returns 1" "$out" "rc=1"
+out="$(FAKE_END=active scrun 3)"
+expect_contains "wait_unit_gone: an active unit is not gone" "$out" "FAIL: u.service is still 'active' after 3 s"
+# Every wait after a Stop in the restart mode goes through it (not through ListRunning, which hides Stopping).
+[ "$(grep -c 'wait_unit_gone "$user" "\$inst' "$here/vm-session-check.sh")" -eq 3 ] \
+    && pass "vm-session-check.sh restart: the three waits after a Stop ask the unit" || fail "vm-session-check.sh restart: a wait after a Stop does not use wait_unit_gone"
+grep -q 'until ! running | grep -q' "$here/vm-session-check.sh" \
+    && fail "vm-session-check.sh: a wait on ListRunning (which hides Stopping instances) is back" || pass "vm-session-check.sh: no wait on ListRunning (RUY-1342)"
 # restart/check/kill clean up the display check's app too: it needs the runtime they remove. RUY-736:
 # and the stubborn app of `kill` (installed from the same remote). RUY-888: and the saver of `shutdown`.
 for c in 'vm-session-check.sh'; do
@@ -3229,6 +3261,38 @@ echo "$got" | grep -q 'FAIL: check.txt says edition=2 after the rollback, want 1
 got="$(lwr_run lostsave)"
 echo "$got" | grep -q 'FAIL: launches is 1 after the rollback, not 4' && echo "$got" | grep -q 'FAIL: beside.txt after the rollback' && pass "launch-windows rollback step: a save that restarted at 1 FAILs (prefix and game tree)" || fail "launch-windows rollback step: a lost save was not caught: $got"
 grep -c 'launch_windows_rollback "\$app"' "$here/vm-play-check.sh" | grep -qx 1 && [ "$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh" | grep -A1 'launch_windows_rollback' | tail -1 | sed 's/^ *//')" = 'offline off "$work" && lrouted=0 || bad "the default routes could not be restored"' ] && pass "vm-play-check.sh launch-windows runs the rollback step inside its offline window, no new mode" || fail "vm-play-check.sh: the rollback step is not called once before the routes come back"
+# RUY-1342: check.exe has no window, so SetRoute "app" never makes the profile's virtual pad: launch-windows
+# asks for it with Input1.PreparePads(app, profile) as the shell does, once the held pad is seated, and
+# asserts the answer. The fake as_shell prints the call and answers PP_REPLY.
+pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then its exit code
+    local w="$tmp/pp"; rm -rf "$w"; mkdir -p "$w"
+    [ "$1" = - ] || printf '%s\n' "$1" > "$w/pad.log"
+    (
+        work="$w"; lprof=p7; lpad=""; [ "$1" = - ] || lpad=123
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }
+        sleep() { :; }
+        eval "$(sed -n '/^# --- prepare_pads begin/,/^# --- prepare_pads end/p' "$here/vm-play-check.sh")"
+        as_shell() { echo "call $*" >&2; echo "$PP_REPLY"; }
+        prepare_pads play.x; echo "rc=$?"
+    ) 2>&1
+}
+got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
+expect_contains "launch-windows: PreparePads goes to Input1 as ss with the app and the profile" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads ss play.x p7"
+expect_contains "launch-windows: an ok answer passes" "$got" "PASS: Input1.PreparePads of play.x answered ok"
+expect_contains "launch-windows: an ok answer returns 0" "$got" "rc=0"
+got="$(PP_REPLY='s "not-allowed"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
+expect_contains "launch-windows: a refused PreparePads FAILs with the reply" "$got" 'FAIL: Input1.PreparePads of play.x: s "not-allowed"'
+expect_contains "launch-windows: a refused PreparePads returns 1" "$got" "rc=1"
+got="$(PP_REPLY='s "ok"' pp_run "pad ready /dev/input/event9")"
+expect_contains "launch-windows: a pad that was never seated FAILs, quoting the probe's log" "$got" "FAIL: the held pad was not seated within 15 s (pad ready /dev/input/event9 )"
+expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads ss"
+got="$(PP_REPLY='s "ok"' pp_run -)"
+expect_contains "launch-windows: without the pad probe PreparePads is still asked" "$got" "PASS: Input1.PreparePads of play.x answered ok"
+lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
+[ "$(echo "$lwc" | grep -A1 '^    prepare_pads "\$app"$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
+    && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
+grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="app_id" type="s"' && grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="profile" type="s"' \
+    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 head -2 "$here/vm-play-check.sh" | grep -q '^# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid running signals sysrunner verify winpkg withid$' && pass "vm-play-check.sh: the mode list is the header's (the rollback step added no mode; RUY-1265 added lastjob and running)" || fail "vm-play-check.sh: the header's mode list changed"
 
 echo "== vm-library-check.sh runners: Library1 ListRunners and the runner choice (RUY-959) =="
@@ -4058,6 +4122,8 @@ if tool == "stat":
     sys.exit(0)
 if tool == "nsenter":
     if os.path.exists(os.path.join(rt, "mounted")) and "no_propagation" not in bugs:
+        # findmnt --target prints every stacked mount, the one underneath first (RUY-1342).
+        print("xfs ro,relatime,seclabel")
         print("tmpfs rw,nosuid,nodev,relatime,size=16384k,mode=700,uid=980,gid=980")
     else:
         print("xfs rw,relatime" if "view_rw" in bugs else "xfs ro,relatime,seclabel")
@@ -4084,11 +4150,18 @@ if tool == "journalctl":
     ids = {n: "c0ffee%026x" % n for n in range(1, 22)}
     if "no_leftout" not in bugs:
         print('ruya-gamedata: index: left out entry 7 ("%s"): 129 members, not 1 to 128' % ids[8])
+    # The restart's own lines come first, as in the real journal (RUY-1342).
+    print("systemd: Stopping ruya-gamedata.service - RuyaOS game data...")
+    print("systemd: ruya-gamedata.service: Deactivated successfully.")
+    print("systemd: Stopped ruya-gamedata.service - RuyaOS game data.")
     why = {3: "wr.nes: group- or other-writable (mode 0666)", 4: "own.nes: owned by uid 1000, a uid an app can run as",
            5: "guest.nes: owned by uid 50000, a uid an app can run as", 6: "link.nes: a link on its path; links are not followed",
            7: "fifo.nes: not a regular file (Fifo)",
            20: "x.nes: nes/%s is on another mount (mount id 77, the folder's is 41); it is not crossed" % ids[20],
            21: "y.nes: nes/%s/y.nes is on another mount (mount id 78, the folder's is 41); it is not crossed" % ids[21]}
+    for k in (5, 20, 21):  # the real reason is not the one the check expects
+        if "errno_%d" % k in bugs:
+            why[k] = "other.nes: Operation not permitted (os error 1)"
     for n, w in why.items():
         if not ("silent_" + str(n)) in bugs:
             print("ruya-gamedata: OpenEntry %s: no fd handed out: nes/%s/%s" % (ids[n], ids[n], w))
@@ -4232,6 +4305,16 @@ for case in "wr_leaves:FAIL: wr.nes is refused" "own_leaves:FAIL: own.nes is ref
     out="$(FAKE_BUG="${case%%:*}" roms fd)"
     expect_contains "roms fd: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
+# RUY-1342: a refused open that the journal explains otherwise prints that line, not the restart's Stopping lines.
+out="$(FAKE_BUG=errno_5 roms fd)"
+expect_contains "roms fd: a journal reason that is not the expected one is printed" "$out" "other.nes: Operation not permitted (os error 1)"
+expect_lacks "roms fd: the failure does not show the restart's Stopping lines" "$out" "Stopping ruya-gamedata"
+# The same for xdev (RUY-1344's check_xdev reads the journal through open_journal too).
+for k in 20 21; do
+    out="$(FAKE_BUG=errno_$k roms xdev)"
+    expect_contains "roms xdev: a journal reason that is not the expected one is printed (entry $k)" "$out" "other.nes: Operation not permitted (os error 1)"
+    expect_lacks "roms xdev: the failure does not show the restart's Stopping lines (entry $k)" "$out" "Stopping ruya-gamedata"
+done
 # A real index is kept: planted around, put back byte for byte.
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 roms fd >/dev/null
@@ -4243,6 +4326,8 @@ for want in "PASS: the drive reached the service's view read-write" "PASS: a 066
     expect_contains "roms inplace: $want" "$out" "$want"
 done
 expect_lacks "roms inplace: no FAIL when all is well" "$out" "FAIL"
+# RUY-1342: findmnt prints the mount underneath (xfs ro) and then the drive; only the top one is the view.
+expect_lacks "roms inplace: the mount underneath the drive is not what is judged" "$out" "xfs ro"
 [ ! -f "$rt/mounted" ] && pass "roms inplace: the drive is unmounted afterwards" || fail "roms inplace: the drive is still mounted"
 for case in "no_propagation:FAIL: the drive mounted after the start is not the service's view read-write" "ip_wr_leaves:FAIL: a 0666 file on the drive is refused" \
     "drive_writable:FAIL: its fd does not reopen for writing as nobody"; do

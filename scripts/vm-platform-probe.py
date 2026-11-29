@@ -10,7 +10,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
   register      one Register, prints "register <status>" or "register error <error name>".
   helper SOCK UID  one request to the identity helper's socket (RUY-1129, ADR-022 decision 4) with this
                 process's own pidfd, for UID: connects, holds the connection 2 s first (so the check can read
-                the waiting helper's capabilities), then prints "helper files pid <pid> info <code>",
+                the waiting helper's capabilities), then sends (a helper that refused the peer has already
+                closed: the send fails and the queued refusal is read all the same), then prints "helper files pid <pid> info <code>",
                 "helper refused <code>" or "helper error <exception>". The codes are the wire's
                 (services/ruya-platform-identify/src/wire.rs).
 """
@@ -98,7 +99,13 @@ def helper(sock_path, uid):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         s.connect(sock_path)
         time.sleep(2)
-        socket.send_fds(s, [struct.pack("<BI", 1, uid)], [os.pidfd_open(os.getpid())])
+        try:
+            socket.send_fds(s, [struct.pack("<BI", 1, uid)], [os.pidfd_open(os.getpid())])
+        except (BrokenPipeError, ConnectionResetError):
+            # The helper refuses a peer that is not ruya-platform without reading its request, and closes
+            # (ruya-platform-identify serve.rs, ADR-047): after the 2 s above the send meets a closed peer.
+            # The refusal was queued first and a SOCK_SEQPACKET socket keeps it: read it below.
+            pass
         r = s.recv(1 << 17)
     except OSError as e:
         return "helper error %s" % type(e).__name__
