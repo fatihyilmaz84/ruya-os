@@ -816,6 +816,21 @@ Item {
             setup().adminName = "Owner"
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12-setup-admin.png")
+            // RUY-1347: a create the service could not finish, with its details line.
+            find("setupCreateRow").forceActiveFocus()
+            Profiles.mockFailGuests("createProfile", "failed", 1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown, 2000)
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(find("setupMessageDetail"), "text", "Details: failed", 3000)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12b-setup-admin-failed.png")
+            DeviceSettings.language = "tr"
+            setup().tell(ProfileStatus.describeCreate("failed", 0, 0), ProfileStatus.detail("failed"))
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12c-setup-admin-failed-tr.png")
+            DeviceSettings.language = "en"
             // T-295: the Done step when the zone could not be set.
             find("setupCreateRow").forceActiveFocus()
             keyClick(Qt.Key_Return)
