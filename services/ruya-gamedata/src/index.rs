@@ -69,6 +69,19 @@ impl Entry {
     pub fn primary(&self) -> &Member {
         &self.members[self.primary]
     }
+
+    /// The bytes of every member: a set is one entry and its size is all of it.
+    pub fn bytes(&self) -> u64 {
+        self.members
+            .iter()
+            .fold(0, |sum, m| sum.saturating_add(m.size))
+    }
+
+    /// True when every member is on `volume`, as `member_on` says. A set with one member
+    /// elsewhere is not on the volume: the entry cannot open without all of its members.
+    pub fn is_on(&self, volume: &str, member_on: impl Fn(&Member, &str) -> bool) -> bool {
+        self.members.iter().all(|m| member_on(m, volume))
+    }
 }
 
 #[derive(Deserialize)]
@@ -228,6 +241,16 @@ impl Index {
             .skip(offset as usize)
             .take(limit)
             .collect()
+    }
+
+    /// How many entries `filter` takes and the bytes of all their members (a set counts once).
+    pub fn count(&self, filter: &Filter) -> (u64, u64) {
+        self.entries
+            .iter()
+            .filter(|e| filter.takes(e))
+            .fold((0, 0), |(n, bytes), e| {
+                (n + 1, bytes.saturating_add(e.bytes()))
+            })
     }
 
     pub fn len(&self) -> usize {

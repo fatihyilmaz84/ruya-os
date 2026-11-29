@@ -13,7 +13,8 @@
 #            ListSystems answers ok with at least 10 systems; prints its exposure (vm-security-check.sh
 #            holds it to the baseline)
 #   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries and OpenEntry
-#            (an answer from the service, not AccessDenied) and not ListSystems; the signed-in profile's
+#            (an answer from the service, not AccessDenied) and not ListSystems, CountEntries or
+#            EntriesOn (the shell's, RUY-1313; root and ruya-shell get an answer); the signed-in profile's
 #            user is AccessDenied; a sandbox's bus (xdg-dbus-proxy with Flatpak's filter for an app whose
 #            one bus permission is --system-talk-name=org.ruyaos.Platform1) answers ServiceUnknown
 #   fd       plants entries in the collection and the index (the service restarted around it), then
@@ -208,6 +209,12 @@ check_policy() {
     expect "ruya-platform may call OpenEntry (the service answers it)" "$out" '^sa\(sh\) "invalid-argument"'
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListSystems)"
     expect "ruya-platform may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
+    expect "ruya-shell may call CountEntries (an empty filter)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)" '^sut "ok" [0-9]+ [0-9]+$'
+    expect "ruya-shell may call EntriesOn (the internal volume)" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)" '^sas "ok" [0-9]+'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)"
+    expect "ruya-platform may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
+    expect "ruya-platform may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
     user="$(signed_in_user)"
     if [ -n "$user" ]; then
         expect "$user (a profile user) may not call GameData1" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" ListSystems)" 'Access denied|AccessDenied'
