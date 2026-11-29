@@ -505,7 +505,7 @@ Item {
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Right)                   // Counter Strike
             compare(find("recentRow").currentItem.itemId, "steam:730")
-            compare(hintVerbs(), "accept Select|options Options|tabPrev_tabNext Sections", "a Guest's Steam card has Details: the Options hint")
+            compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections", "a Guest's Steam card has Details: the Options hint")
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             compare(rowIds(), ["details"])
@@ -519,7 +519,7 @@ Item {
             toRecent()
             keyClick(Qt.Key_Right)
             compare(find("recentRow").currentItem.itemId, "steam:730")
-            compare(hintVerbs(), "accept Select|options Options|tabPrev_tabNext Sections")
+            compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections")
             keyClick(Qt.Key_Menu)
             compare(rowIds(), ["details", "activity"])
         }
@@ -535,19 +535,33 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "games")
             tryVerify(() => find("gamesGrid").activeFocus, 2000)
-            compare(hintVerbs(), "accept Select|back Back|options Options|tabPrev_tabNext Sections")
+            compare(hintVerbs(), "accept Open|back Back|options Options|tabPrev_tabNext Sections")
             keyClick(Qt.Key_Right)
-            compare(hintVerbs(), "accept Select|back Back|options Options|tabPrev_tabNext Sections", "a Steam game's activity row is a menu")
+            compare(hintVerbs(), "accept Open|back Back|options Options|tabPrev_tabNext Sections", "a Steam game's activity row is a menu")
+        }
+
+        // RUY-1337: A on a Recent card starts the item like a card grid (Open) and resumes it while it runs; on the
+        // hero's pills (Play, Details) it stays Select.
+        function test_home_recent_card_says_open_then_resume() {
+            start()
+            compare(hintVerbs(), "accept Select|options Options|tabPrev_tabNext Sections", "the hero's pills choose")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("recentRow").activeFocus, 2000)
+            compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
+            compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections")
+            launchBare("org.example.Racer")
+            tryVerify(() => tc.shell.heroRunning, 2000)
+            tryVerify(() => hintVerbs() === "accept Resume|options Options|tabPrev_tabNext Sections", 2000)
         }
 
         // RUY-524: a Guest's Steam card has Details, so it keeps the Options hint too (it was an empty menu).
         function test_games_hints_keep_options_for_a_guests_steam_card() {
             start(2, "p3")
             openGames()
-            compare(hintVerbs(), "accept Select|back Back|options Options|tabPrev_tabNext Sections")
+            compare(hintVerbs(), "accept Open|back Back|options Options|tabPrev_tabNext Sections")
             keyClick(Qt.Key_Right)                   // Counter Strike: only Details for Guest
             compare(find("gamesGrid").currentItem.itemId, "steam:730")
-            compare(hintVerbs(), "accept Select|back Back|options Options|tabPrev_tabNext Sections")
+            compare(hintVerbs(), "accept Open|back Back|options Options|tabPrev_tabNext Sections")
         }
 
         function test_the_store_down_leaves_out_the_store_rows_and_shows_the_note() {
