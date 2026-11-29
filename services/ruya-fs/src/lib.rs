@@ -20,6 +20,10 @@
 //! - [`Dir::list`] and [`Dir::stat`]: the bounded read the walker ([`walk`]) is built on, a folder's
 //!   names with a cap and a stop check, one entry's size, device and inode, a link not followed;
 //! - [`Dir::from_fd`] (Linux): a folder handed over as an open file descriptor;
+//! - [`Dir::open_file_on_mount`] (Linux): the fd door's open (ADR-048 A10 point 1), the same walk
+//!   with every descriptor held to the folder's own mount by its unique mount id ([`OtherMount`]),
+//!   and the last name opened whatever it is, for the caller's rule on the handle. No service uses
+//!   `openat2` (`services/clippy.toml`): `RestrictSUIDSGID` answers it with ENOSYS;
 //! - [`walk::walk`]: one bounded walk (depth, entries, wall clock, cancel; never over a link or a
 //!   mount, hard links once) over a [`walk::ScanSource`], [`walk::DirSource`] being the one that
 //!   reads below a [`Dir`] (RUY-1305);
@@ -114,6 +118,42 @@ impl NotFollowed {
     }
 }
 
+/// The error of an open below a [`Dir`] that met another mount ([`Dir::open_file_on_mount`]):
+/// `rel`, the names from the folder up to that point, is on mount `mount`, the folder on `root`.
+/// Nothing on another mount is opened past that point.
+#[derive(Debug)]
+pub struct OtherMount {
+    pub rel: PathBuf,
+    pub mount: u64,
+    pub root: u64,
+}
+
+impl fmt::Display for OtherMount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} is on another mount (mount id {}, the folder's is {}); it is not crossed",
+            self.rel.display(),
+            self.mount,
+            self.root
+        )
+    }
+}
+
+impl std::error::Error for OtherMount {}
+
+impl OtherMount {
+    /// The `io::Error` that carries it.
+    pub fn error(self) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidInput, self)
+    }
+
+    /// The [`OtherMount`] that `err` carries, if it is one.
+    pub fn of(err: &io::Error) -> Option<&OtherMount> {
+        err.get_ref().and_then(|e| e.downcast_ref::<OtherMount>())
+    }
+}
+
 /// The error of a path where a folder should be but something else is.
 pub fn not_a_folder(path: &str) -> io::Error {
     io::Error::new(
@@ -166,6 +206,37 @@ fn names(rel: &Path) -> io::Result<Vec<&OsStr>> {
             _ => Err(refuse(rel, "not a plain relative path")),
         })
         .collect()
+}
+
+/// The names of `rel` for [`Dir::open_file_on_mount`], read from its bytes: [`Path::components`]
+/// drops a `.` and an empty name in the middle without a word, so this refuses `..`, `.`, an
+/// empty name (`a//b`, a trailing `/`), an absolute path and an empty `rel` before anything is
+/// opened.
+#[cfg(target_os = "linux")]
+fn plain_names(rel: &Path) -> io::Result<Vec<&OsStr>> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let names: Vec<&OsStr> = rel
+        .as_os_str()
+        .as_bytes()
+        .split(|b| *b == b'/')
+        .map(OsStr::from_bytes)
+        .collect();
+    if names
+        .iter()
+        .any(|n| n.is_empty() || *n == OsStr::new(".") || *n == OsStr::new(".."))
+    {
+        return Err(refuse(rel, "not a path of plain names"));
+    }
+    Ok(names)
+}
+
+/// Whether this kernel reports unique mount ids (`STATX_MNT_ID_UNIQUE`, Linux 6.8): without them
+/// [`Dir::open_file_on_mount`] refuses every open (`Unsupported`).
+#[cfg(target_os = "linux")]
+pub fn unique_mount_ids() -> bool {
+    imp::Dir::open(Path::new("/"))
+        .and_then(|root| root.mount_id())
+        .is_ok()
 }
 
 /// Every name in a folder (a folder this crate empties or copies is read whole; [`Dir::list`] is
@@ -243,9 +314,20 @@ impl Dir {
     }
 
     fn walk_names(&self, names: &[&OsStr]) -> io::Result<Dir> {
+        self.walk_names_with(names, &mut |_| Ok(()))
+    }
+
+    /// The one walk: each folder of `names` opened from the one above ([`Self::child`]), `step`
+    /// asked about each as soon as it is open (its error ends the walk).
+    fn walk_names_with(
+        &self,
+        names: &[&OsStr],
+        step: &mut dyn FnMut(&Dir) -> io::Result<()>,
+    ) -> io::Result<Dir> {
         let mut cur = self.try_clone()?;
         for name in names {
             cur = cur.child(name)?;
+            step(&cur)?;
         }
         Ok(cur)
     }
@@ -347,6 +429,57 @@ impl Dir {
     pub fn open_file(&self, rel: &Path) -> io::Result<File> {
         let (dir, name) = self.parent_of(rel, false)?;
         dir.open_name(name)
+    }
+
+    /// Open `rel` for reading without leaving this folder's mount (ADR-048 A10 point 1, the fd
+    /// door's one open; no `openat2`, which `RestrictSUIDSGID` answers with ENOSYS). `rel` is
+    /// plain names only: `..`, `.`, an empty name and an absolute path are refused before any
+    /// open. Each folder is opened from the one above (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+    /// O_CLOEXEC`), the last name with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY |
+    /// O_CLOEXEC`, and every descriptor so opened, the last one's included, must be on this
+    /// folder's mount by its unique mount id: else [`OtherMount`] (a bind of another folder of
+    /// the same file system included), and a kernel without unique mount ids is `Unsupported`. A
+    /// link anywhere is [`NotFollowed`]; a file where a folder belongs is [`not_a_folder`].
+    /// Whatever the last name is (a FIFO, a device, a folder) is opened and returned without
+    /// blocking: what may leave is the caller's rule, run on the handle. A hard link is not
+    /// refused (it is a file on this mount; its owner and mode are the caller's to judge).
+    #[cfg(target_os = "linux")]
+    pub fn open_file_on_mount(&self, rel: &Path) -> io::Result<File> {
+        self.open_on_mount(rel, &mut |_| {})
+    }
+
+    /// [`Self::open_file_on_mount`], `between` told the names walked so far after each folder
+    /// passed (the tests swap a folder there).
+    #[cfg(target_os = "linux")]
+    fn open_on_mount(&self, rel: &Path, between: &mut dyn FnMut(&Path)) -> io::Result<File> {
+        let names = plain_names(rel)?;
+        let Some((last, parents)) = names.split_last() else {
+            return Err(refuse(rel, "names nothing below the folder"));
+        };
+        let root = self.inner.mount_id()?;
+        let same_mount = |at: &Path, mount: u64| {
+            if mount == root {
+                Ok(())
+            } else {
+                Err(OtherMount {
+                    rel: at.to_path_buf(),
+                    mount,
+                    root,
+                }
+                .error())
+            }
+        };
+        let dir = self.walk_names_with(parents, &mut |dir| {
+            let at = dir.path.strip_prefix(&self.path).unwrap_or(&dir.path);
+            same_mount(at, dir.inner.mount_id()?)?;
+            between(at);
+            Ok(())
+        })?;
+        let Some(file) = dir.inner.open_entry(last)? else {
+            return Err(NotFollowed::error(&dir.shown(last)));
+        };
+        same_mount(rel, imp::mount_id(&file)?)?;
+        Ok(file)
     }
 
     /// The kind is read first, so a FIFO or a device is not even opened; the open itself refuses

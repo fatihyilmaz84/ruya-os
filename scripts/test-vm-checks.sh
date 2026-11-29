@@ -4081,12 +4081,14 @@ if tool == "busctl":
         print('sa(sh) "invalid-argument" 0')
     sys.exit(0)
 if tool == "journalctl":
-    ids = {n: "c0ffee%026x" % n for n in range(1, 20)}
+    ids = {n: "c0ffee%026x" % n for n in range(1, 22)}
     if "no_leftout" not in bugs:
         print('ruya-gamedata: index: left out entry 7 ("%s"): 129 members, not 1 to 128' % ids[8])
     why = {3: "wr.nes: group- or other-writable (mode 0666)", 4: "own.nes: owned by uid 1000, a uid an app can run as",
-           5: "guest.nes: owned by uid 50000, a uid an app can run as", 6: "link.nes: Too many levels of symbolic links (os error 40)",
-           7: "fifo.nes: not a regular file (Fifo)"}
+           5: "guest.nes: owned by uid 50000, a uid an app can run as", 6: "link.nes: a link on its path; links are not followed",
+           7: "fifo.nes: not a regular file (Fifo)",
+           20: "x.nes: nes/%s is on another mount (mount id 77, the folder's is 41); it is not crossed" % ids[20],
+           21: "y.nes: nes/%s/y.nes is on another mount (mount id 78, the folder's is 41); it is not crossed" % ids[21]}
     for n, w in why.items():
         if not ("silent_" + str(n)) in bugs:
             print("ruya-gamedata: OpenEntry %s: no fd handed out: nes/%s/%s" % (ids[n], ids[n], w))
@@ -4138,6 +4140,10 @@ if tool == "probe":
         ok(["good.nes"])
     elif n in (18, 19):
         ok(["x.nes"], "0666") if "ip_wr_leaves" in bugs and n == 18 else print(refused)
+    elif n == 20:
+        ok(["x.nes"]) if "xd_dir_leaves" in bugs else print(refused)
+    elif n == 21:
+        ok(["y.nes"]) if "xd_file_leaves" in bugs else print(refused)
     sys.exit(0)
 PYEOF
 for t in systemctl busctl id stat nsenter journalctl systemd-analyze; do
@@ -4149,8 +4155,16 @@ printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--re
 printf '#!/bin/sh\nexit 0\n' > "$rt/bin/chown"; chmod +x "$rt/bin/chown"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/mkfifo"; chmod +x "$rt/bin/mkfifo"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/ln"; chmod +x "$rt/bin/ln"
-printf '#!/bin/sh\n: > "%s/mounted"\n' "$rt" > "$rt/bin/mount"; chmod +x "$rt/bin/mount"
-printf '#!/bin/sh\nrm -f "%s/mounted"\n' "$rt" > "$rt/bin/umount"; chmod +x "$rt/bin/umount"
+# A bind (xdev) is one line in $rt/binds, the drive (inplace) the file $rt/mounted.
+cat > "$rt/bin/mount" <<SHIMEOF
+#!/bin/sh
+case "\$1" in --bind) echo "\$3" >> "$rt/binds" ;; *) : > "$rt/mounted" ;; esac
+SHIMEOF
+cat > "$rt/bin/umount" <<SHIMEOF
+#!/bin/sh
+if grep -qxF "\$1" "$rt/binds" 2>/dev/null; then grep -vxF "\$1" "$rt/binds" > "$rt/binds.new"; mv "$rt/binds.new" "$rt/binds"; else rm -f "$rt/mounted"; fi
+SHIMEOF
+chmod +x "$rt/bin/mount" "$rt/bin/umount"
 printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-dbus-proxy"
 # ls of the fake /proc/<pid>/root: closed to the service's own uid (not dumpable) unless FAKE_BUG=dumpable.
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
@@ -4166,7 +4180,7 @@ roms() { # <mode>; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted"
+    rm -f "$rt/mounted" "$rt/binds"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
 }
@@ -4234,6 +4248,20 @@ for case in "no_propagation:FAIL: the drive mounted after the start is not the s
     "drive_writable:FAIL: its fd does not reopen for writing as nobody"; do
     out="$(FAKE_BUG="${case%%:*}" roms inplace)"
     expect_contains "roms inplace: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
+# RUY-1344: xdev, a folder bound onto an entry and a file bound over a member after the start.
+out="$(roms xdev)"
+for want in "PASS: a folder bound onto an entry is refused" "PASS: the journal names the other mount: the entry folder" \
+    "PASS: a file bound over a member is refused" "PASS: the journal names the other mount: the member" "ALL CHECKS PASSED"; do
+    expect_contains "roms xdev: $want" "$out" "$want"
+done
+expect_lacks "roms xdev: no FAIL when all is well" "$out" "FAIL"
+[ ! -s "$rt/binds" ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/work/outside" ] && pass "roms xdev: the binds are unmounted and the planted files gone" \
+    || fail "roms xdev: left behind: binds '$(cat "$rt/binds" 2>/dev/null | tr '\n' ' ')', $(ls "$rt/coll" "$rt/work" 2>&1 | tr '\n' ' ')"
+for case in "xd_dir_leaves:FAIL: a folder bound onto an entry is refused" "xd_file_leaves:FAIL: a file bound over a member is refused" \
+    "silent_20:FAIL: the journal names the other mount: the entry folder" "silent_21:FAIL: the journal names the other mount: the member"; do
+    out="$(FAKE_BUG="${case%%:*}" roms xdev)"
+    expect_contains "roms xdev: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
 
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
