@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, record_lines, record_signatures,
 };
-use ruya_store::app::App;
+use ruya_store::app::{App, JobStatus};
 use ruya_store::appstream::Screenshot;
 use ruya_store::dbus::{day_record, job_record, record, DynFlatpak, StoreIface};
-use ruya_store::flatpak::{FakeFlatpak, Operation};
-use ruya_store::jobs::{JobInfo, JobState};
+use ruya_store::flatpak::{FakeFlatpak, FlatpakError, Operation, Phase};
+use ruya_store::jobs::{JobInfo, JobState, Reason};
 use ruya_store::service::Store;
 
 #[test]
@@ -114,5 +114,152 @@ fn store1_job_and_day_records_have_the_documented_keys() {
         "org.ruyaos.Store1.xml",
         "Day",
         &[("a day", record_signatures(&day_record(&day)))],
+    );
+}
+
+fn install(id: &str) -> JobInfo {
+    JobInfo::queued(
+        id,
+        &Operation::Install {
+            id: "org.example.Racer".into(),
+            remote: "ruyaos".into(),
+            branch: "stable".into(),
+        },
+        "Racer\tDeluxe",
+    )
+}
+
+/// RUY-1312: the whole served Job record (every key, its signature and its value) of a queued
+/// install, an update the download policy paused, a failed install with Flatpak's words and a
+/// finished one. The signatures-only test above misses a changed value; this one holds the wire
+/// still while the record moves into `ruya_jobs`.
+#[test]
+fn store1_job_record_is_served_unchanged() {
+    let mut queued = install("job-1");
+    queued.position = 1;
+    assert_eq!(
+        record_lines(&job_record(&queued)),
+        [
+            "app s \"org.example.Racer\"",
+            "bytes_done t uint64 0",
+            "bytes_total t uint64 0",
+            "detail s \"\"",
+            "eta_s u uint32 0",
+            "finished x int64 0",
+            "id s \"job-1\"",
+            "kind s \"install\"",
+            "percent u uint32 0",
+            "phase s \"install\"",
+            "position u uint32 1",
+            "rate_bps t uint64 0",
+            "reason s \"\"",
+            "resumable b true",
+            "source s \"store\"",
+            "started x int64 0",
+            "state s \"queued\"",
+            "status s \"\"",
+            "title s \"Racer Deluxe\"",
+        ]
+    );
+    let mut paused = JobInfo::queued(
+        "job-2",
+        &Operation::Update {
+            id: "org.example.Racer".into(),
+        },
+        "",
+    );
+    paused.state = JobState::Paused;
+    paused.reason = Reason::Playing;
+    paused.phase = Phase::Download;
+    paused.percent = 40;
+    paused.bytes_done = 1 << 20;
+    paused.bytes_total = 1 << 22;
+    paused.started = 1_700_000_000;
+    assert_eq!(
+        record_lines(&job_record(&paused)),
+        [
+            "app s \"org.example.Racer\"",
+            "bytes_done t uint64 1048576",
+            "bytes_total t uint64 4194304",
+            "detail s \"\"",
+            "eta_s u uint32 0",
+            "finished x int64 0",
+            "id s \"job-2\"",
+            "kind s \"update\"",
+            "percent u uint32 40",
+            "phase s \"download\"",
+            "position u uint32 0",
+            "rate_bps t uint64 0",
+            "reason s \"playing\"",
+            "resumable b true",
+            "source s \"store\"",
+            "started x int64 1700000000",
+            "state s \"paused\"",
+            "status s \"\"",
+            "title s \"org.example.Racer\"",
+        ]
+    );
+    let mut failed = install("job-3");
+    failed.state = JobState::Running;
+    failed.started = 1_700_000_100;
+    failed.percent = 12;
+    failed.rate_bps = 5_000;
+    failed.eta_s = 30;
+    failed.fail(
+        &FlatpakError::Network("Could not connect\nto ruyaos".into()),
+        1_700_000_200,
+    );
+    assert_eq!(
+        record_lines(&job_record(&failed)),
+        [
+            "app s \"org.example.Racer\"",
+            "bytes_done t uint64 0",
+            "bytes_total t uint64 0",
+            "detail s \"Could not connect to ruyaos\"",
+            "eta_s u uint32 0",
+            "finished x int64 1700000200",
+            "id s \"job-3\"",
+            "kind s \"install\"",
+            "percent u uint32 12",
+            "phase s \"install\"",
+            "position u uint32 0",
+            "rate_bps t uint64 0",
+            "reason s \"\"",
+            "resumable b true",
+            "source s \"store\"",
+            "started x int64 1700000100",
+            "state s \"finished\"",
+            "status s \"network\"",
+            "title s \"Racer Deluxe\"",
+        ]
+    );
+    let mut done = install("job-4");
+    done.started = 1_700_000_300;
+    done.bytes_done = 2_000;
+    done.bytes_total = 2_000;
+    done.finish(JobStatus::Ok, 1_700_000_400);
+    assert_eq!(
+        record_lines(&job_record(&done)),
+        [
+            "app s \"org.example.Racer\"",
+            "bytes_done t uint64 2000",
+            "bytes_total t uint64 2000",
+            "detail s \"\"",
+            "eta_s u uint32 0",
+            "finished x int64 1700000400",
+            "id s \"job-4\"",
+            "kind s \"install\"",
+            "percent u uint32 100",
+            "phase s \"install\"",
+            "position u uint32 0",
+            "rate_bps t uint64 0",
+            "reason s \"\"",
+            "resumable b true",
+            "source s \"store\"",
+            "started x int64 1700000300",
+            "state s \"finished\"",
+            "status s \"ok\"",
+            "title s \"Racer Deluxe\"",
+        ]
     );
 }

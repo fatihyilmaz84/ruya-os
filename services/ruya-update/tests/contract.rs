@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, record_lines, record_signatures,
 };
 use ruya_jobs::ledger::Day;
 use ruya_update::bootc::{Bootc, Deployment, FakeBootc, FakeEnd, FakeRun, HostStatus, Progress};
 use ruya_update::dbus::{day_dict, job_dict, record, DynBootc, UpdateIface};
+use ruya_update::job::Job;
 use ruya_update::schedule::FakeClock;
 use ruya_update::service::Update;
 
@@ -80,5 +81,109 @@ fn the_records_have_the_documented_keys() {
         "org.ruyaos.Update1.xml",
         "Day",
         &[("day", record_signatures(&day_dict(&day)))],
+    );
+}
+
+fn bytes(bytes: u64, bytes_total: u64) -> Progress {
+    Progress::Bytes {
+        bytes,
+        bytes_total,
+        bytes_cached: 0,
+        steps: 0,
+        steps_total: 1,
+        steps_cached: 0,
+    }
+}
+
+/// RUY-1312: the whole served Job record (every key, its signature and its value) of a running
+/// job with a rate, a paused one and a finished one. The signatures-only test above misses a
+/// changed value; this one holds the wire still while the record moves into `ruya_jobs`.
+#[test]
+fn the_job_record_is_served_unchanged() {
+    let mut running = Job::new("os-1", "0.0.20", 100);
+    running.progress(&bytes(0, 100_000_000), 0);
+    running.progress(&bytes(10_000_000, 100_000_000), 1000);
+    assert_eq!(
+        record_lines(&job_dict(&running.record(1000))),
+        [
+            "app s \"\"",
+            "bytes_done t uint64 10000000",
+            "bytes_total t uint64 100000000",
+            "eta_s u uint32 9",
+            "finished x int64 0",
+            "id s \"os-1\"",
+            "kind s \"os\"",
+            "percent u uint32 9",
+            "phase s \"download\"",
+            "position u uint32 0",
+            "rate_bps t uint64 10000000",
+            "reason s \"\"",
+            "resumable b true",
+            "source s \"update\"",
+            "started x int64 100",
+            "state s \"running\"",
+            "status s \"\"",
+            "title s \"RuyaOS 0.0.20\"",
+        ]
+    );
+    let mut paused = Job::new("os-2", "0.0.21", 200);
+    paused.progress(&bytes(400, 1000), 0);
+    paused.pause("playing");
+    assert_eq!(
+        record_lines(&job_dict(&paused.record(5000))),
+        [
+            "app s \"\"",
+            "bytes_done t uint64 400",
+            "bytes_total t uint64 1000",
+            "eta_s u uint32 0",
+            "finished x int64 0",
+            "id s \"os-2\"",
+            "kind s \"os\"",
+            "percent u uint32 36",
+            "phase s \"download\"",
+            "position u uint32 0",
+            "rate_bps t uint64 0",
+            "reason s \"playing\"",
+            "resumable b true",
+            "source s \"update\"",
+            "started x int64 200",
+            "state s \"paused\"",
+            "status s \"\"",
+            "title s \"RuyaOS 0.0.21\"",
+        ]
+    );
+    let mut finished = Job::new("os-3", "0.0.22", 300);
+    finished.progress(&bytes(1000, 1000), 0);
+    finished.progress(
+        &Progress::Steps {
+            task: "importing".to_owned(),
+            steps: 1,
+            steps_total: 1,
+        },
+        500,
+    );
+    finished.finish("ok", 400);
+    assert_eq!(
+        record_lines(&job_dict(&finished.record(1000))),
+        [
+            "app s \"\"",
+            "bytes_done t uint64 1000",
+            "bytes_total t uint64 1000",
+            "eta_s u uint32 0",
+            "finished x int64 400",
+            "id s \"os-3\"",
+            "kind s \"os\"",
+            "percent u uint32 100",
+            "phase s \"install\"",
+            "position u uint32 0",
+            "rate_bps t uint64 0",
+            "reason s \"\"",
+            "resumable b false",
+            "source s \"update\"",
+            "started x int64 300",
+            "state s \"finished\"",
+            "status s \"ok\"",
+            "title s \"RuyaOS 0.0.22\"",
+        ]
     );
 }
