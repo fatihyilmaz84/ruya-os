@@ -191,7 +191,8 @@ Item {
             compare(inChip("pad-1", "batteryPercent").color, Theme.text, "charging at 9 % is not a warning")
         }
 
-        function test_lowest_first_and_a_plus_n_beyond_the_slots() {
+        // (The name says three, the slots the nav leaves are now one beside "N more": RUY-1150; kept so the test keeps its identity.)
+        function test_lowest_first_and_a_plus_n_beyond_three() {
             Batteries.mockPopulate()
             // mouse 12, pad-2 41, pad-1 62 (charging), headset 78, keyboard 94. The slots go to pads and
             // headsets first, the lowest first (T-301); beside the "N more" chip (whose words are wider than the
