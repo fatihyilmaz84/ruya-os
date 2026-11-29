@@ -26,10 +26,15 @@ Item {
     property bool closing: false         // Close game was asked and the game has not ended yet (T-458)
     property bool installing: false
     property int installPercent: 0
+    // Its files are not there now (a ROM set with a member on an absent drive, RUY-144): the pill says so.
+    property bool unavailable: false
+    // One caption line under the title (a ROM game's system and disc count, 04 §5.6); "" for none.
+    property string detail
 
     readonly property string stateText: closing ? qsTr("Closing")
                                       : running ? qsTr("Running")
-                                      : installing ? qsTr("Installing %1 %").arg(installPercent) : ""
+                                      : installing ? qsTr("Installing %1 %").arg(installPercent)
+                                      : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected") : ""
 
     implicitWidth: Theme.cardWidthShelf * u
     implicitHeight: Theme.cardArtHeight(width)      // stays 16:9 when a grid or row sets the width
@@ -38,7 +43,7 @@ Item {
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
 
     Accessible.role: Accessible.Button
-    Accessible.name: stateText.length > 0 ? title + ", " + stateText : title
+    Accessible.name: [title, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
 
     // Accept feedback, run by the owner. It shrinks the art, not the card, so it does not fight
     // the focus scale; skipped under reduced motion (the launch toast that follows is the feedback).
@@ -101,11 +106,25 @@ Item {
         Text {
             objectName: "artCardTitle"
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.spaceS * card.u }
+            // Above the detail line when there is one.
+            anchors.bottomMargin: Theme.spaceS * card.u + (detailLine.visible ? detailLine.height : 0)
             textFormat: Text.PlainText
             text: card.title
             color: Theme.text
             font.pixelSize: Theme.typeCaption * card.u
             font.weight: Theme.weightDemiBold
+            elide: Text.ElideRight
+        }
+
+        Text {
+            id: detailLine
+            objectName: "artCardDetail"
+            visible: card.detail.length > 0
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.spaceS * card.u }
+            textFormat: Text.PlainText
+            text: card.detail
+            color: Theme.text
+            font.pixelSize: Theme.typeCaption * card.u
             elide: Text.ElideRight
         }
 
@@ -116,7 +135,7 @@ Item {
             visible: card.stateText.length > 0
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
             text: card.stateText
-            kind: card.closing ? "neutral" : card.running ? "success" : "info"
+            kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info" : "neutral"
         }
     }
 

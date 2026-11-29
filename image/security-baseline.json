@@ -124,6 +124,12 @@
   ],
   "method_callers": {
     "_comment": "The per-method callers of internal services (ADR-029, ADR-047): a user that is neither root nor ruya-shell and may call exactly these methods, each allowed in the destination's bus policy as send_destination + send_type=method_call + send_path + send_interface + send_member, all exact. A method is a <method> of api/dbus/<destination>.xml not marked org.ruyaos.Caller root, or a property read (org.freedesktop.DBus.Properties Get/GetAll: a bus policy cannot narrow which property is read, so every property of that object is audited when the read is added). What a caller receives is not listed here: it is the signals its unit follows (signal_followers). Read by scripts/lint-bus-policies.ps1 (rules 2 and 7: an allow outside this table, a widened allow and a stale entry are refused).",
+    "ruya-library": {
+      "reason": "ADR-048 point 7 (RUY-144): Library1 serves the ROM collection's entries as games, so Home, Games, search and Ruya Web read one list. ruya-library (its own user, no capability, no network) reads the collection with GameData1.ListEntries only: never CountEntries or EntriesOn (the shell's, A11 point 3) and never OpenEntry (no ROM fd reaches it); services/ruya-library/tests/contract.rs holds this entry to that one method.",
+      "methods": [
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ListEntries", "reason": "roms.rs: pages of 500 of the whole collection at start, on GameData1's new owner, on SetActiveProfile and on Rescan. Answers the Entry records only (ids, titles, systems, regions, hashes, member names and sizes, available), never a path or an fd." }
+      ]
+    },
     "ruya-link": {
       "reason": "ADR-029 (owner, 2026-11-10): the companion link's service calls internal services only under a per-method allow-list; no method is on it yet (Input1.conf and Play1.conf say so).",
       "methods": []

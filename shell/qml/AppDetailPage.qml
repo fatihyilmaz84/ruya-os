@@ -29,6 +29,9 @@ Page {
     readonly property var app: appId === "" ? ({}) : (Store.catalogue.find(a => a.id === appId) ?? ({}))
     readonly property bool hasRecord: app.id !== undefined
     readonly property bool isSteam: hasItem && item.source === "steam"
+    // A ROM entry of the console's collection (RUY-144): no Store record, no Session1 launch yet. Its Play is shown
+    // dimmed and says why (InstallationText.romPlayReason) until Play with exists (RUY-453, RUY-838).
+    readonly property bool isRom: hasItem && item.source === "rom"
     // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
     readonly property var installations: hasItem ? (item.installations ?? []) : []
     readonly property bool isApp: hasItem && item.kind === "app"
@@ -44,8 +47,8 @@ Page {
     readonly property bool trustShown: playInfo !== null
     readonly property var playTrailer: (playArt.trailer ?? "") !== ""
         ? { video: playArt.trailer, poster: playArt.cover || playArt.hero || playArt.card || "", name: title, seconds: 0 } : null
-    // An item the Library lists but Session1 cannot start (a Steam game).
-    readonly property bool noLaunch: hasItem && Library.sessionAppId(item.id) === ""
+    // An item the Library lists but Session1 cannot start (a Steam game). A ROM has its own dimmed Play instead.
+    readonly property bool noLaunch: hasItem && !isRom && Library.sessionAppId(item.id) === ""
     // The job of the service that owns the app (the Store, or Play for a .play app: the Uninstall dialog knows which).
     readonly property var job: appId === "" ? null : (uninstallConfirm?.jobOf(appId) ?? null)
     readonly property bool installed: hasRecord ? (app.installed ?? false) : hasItem
@@ -66,7 +69,7 @@ Page {
     readonly property var rowIds: hasItem && optionRows ? optionRows("page", item.id).map(r => r.id) : []
     readonly property bool running: rowIds.includes("close")
     readonly property bool canResume: rowIds.includes("resume")
-    readonly property bool closing: hasItem && !noLaunch && !running && !rowIds.includes("play")
+    readonly property bool closing: hasItem && !noLaunch && !isRom && !running && !rowIds.includes("play")
 
     // The permissions are read from the service when the page opens; Install and Update wait for
     // them, because the PIN gate depends on them.
@@ -97,7 +100,7 @@ Page {
         function onDataChanged() { page.ledgerTick++ }
     }
     readonly property bool activityShown: Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest"
-        && !isSteam && activityKey !== "" && (installed || (Usage.ready && (ledger.total ?? 0) > 0))
+        && !isSteam && !isRom && activityKey !== "" && (installed || (Usage.ready && (ledger.total ?? 0) > 0))
     readonly property bool activityStop: activityShown && Usage.ready && (ledger.total ?? 0) > 0
     onVisibleChanged: Usage.setWatching(page, visible)
     // Screenshots (RUY-533): the record's pictures, or four placeholders while GetApp is pending.
@@ -189,6 +192,8 @@ Page {
         // commit) and the Store refuses to install it (play-managed, RUY-1244).
         if (!installed)
             return hasRecord && !isPlay ? "install" : ""
+        if (isRom)
+            return "play"       // dimmed: Accept says why (romPlayReason)
         if (noLaunch)
             return ""
         if (!hasItem)       // installed, but the Library does not list it (yet): nothing to start, an update is the verb
@@ -233,6 +238,7 @@ Page {
         case "closing": return true
         case "install":
         case "update": return !compatible
+        case "play": return isRom
         }
         return false
     }
@@ -257,7 +263,9 @@ Page {
             break
         case "play":
         case "resume":
-            if (hasItem && !noLaunch && !closing)
+            if (isRom)
+                Notifications.show(InstallationText.romPlayReason(item), "info")
+            else if (hasItem && !noLaunch && !closing)
                 Library.launch(item.id)
             break
         case "close":
@@ -361,6 +369,13 @@ Page {
             add("source", qsTr("Source"), qsTr("Steam"))
             add("steamId", qsTr("Steam app ID"), item.id.slice(item.id.indexOf(":") + 1))
             add("lastPlayed", qsTr("Last played"), (item.lastPlayed ?? 0) > 0 ? dayText(item.lastPlayed) : "")
+            return out
+        }
+        if (isRom) {    // RUY-144: what the collection knows of the entry; never a path
+            add("source", qsTr("Source"), InstallationText.sourceName("rom"))
+            add("system", qsTr("System"), item.romSystemName)
+            add("region", qsTr("Region"), item.romRegion)
+            add("discs", qsTr("Discs"), (item.romDiscs ?? 1) > 1 ? item.romDiscs : "")
             return out
         }
         const bytes = n => (n ?? 0) > 0 ? Storage.formatBytes(n) : ""
@@ -755,15 +770,22 @@ Page {
                         id: badges
                         spacing: Theme.spaceXs * page.u
                         height: 36 * page.u
-                        visible: page.hasRecord || page.isSteam || page.running || page.hasUpdate
+                        visible: page.hasRecord || page.isSteam || page.isRom || page.running || page.hasUpdate
 
                         Badge {
                             id: sourceBadge
                             objectName: "detailSource"
-                            visible: page.hasRecord || page.isSteam
+                            visible: page.hasRecord || page.isSteam || page.isRom
                             u: page.u
-                            text: page.hasRecord ? page.sourceText(page.app.source ?? "") : qsTr("Steam")
+                            text: page.hasRecord ? page.sourceText(page.app.source ?? "")
+                                                 : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam")
                             kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral"
+                        }
+                        Badge {
+                            objectName: "detailUnavailable"
+                            visible: page.isRom && InstallationText.unavailable(page.item)
+                            u: page.u
+                            text: qsTr("Unavailable", "A card's state pill: the game's files are not connected")
                         }
                         Badge {
                             id: ageBadge
@@ -798,7 +820,7 @@ Page {
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         // A game installed more than once says which installation Play uses (RUY-137).
-                        text: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : "",
+                        text: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : InstallationText.romLine(page.item),
                                page.installations.length > 1 ? InstallationText.playUses(page.installations) : ""].filter(t => t !== "").join(" · ")
                         color: Theme.text
                         font.pixelSize: Theme.typeBody * page.u

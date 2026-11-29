@@ -81,7 +81,8 @@ Page {
             options: [
                 { value: "all", label: qsTr("All") },
                 { value: "steam", label: qsTr("Steam") },
-                { value: "flatpak", label: qsTr("Flatpak") }
+                { value: "flatpak", label: qsTr("Flatpak") },
+                { value: "rom", label: InstallationText.sourceName("rom") }
             ]
             value: page.sourceFilter
             onEdited: v => page.sourceFilter = v

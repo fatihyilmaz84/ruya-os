@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean installations installjudge play playid playjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: check choicejudge clean installations installjudge play playid playjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -59,6 +59,16 @@
 #             to it, as for `play`). Needs a profile (vm-goto.ps1 home, admin PIN 1234).
 #             `installjudge linked <a> <b> <preferred>` | `installjudge apart <a> <b>` judges ListItems as
 #             busctl --json=short on stdin (host fixtures)
+#   roms      RUY-144 (ADR-048 point 7): vm-roms-check.sh seed plants a two-disc set (an m3u, two cues and
+#             their bins) and a single file in GameData1 and restarts ruya-gamedata; within 30 s Library1
+#             (as ruya-shell) lists each entry as exactly ONE game "rom:<entry-id>" of one installation:
+#             source rom, kind game, launch "" (no Play yet), available, the set with rom_members 5 and
+#             rom_discs 2, the file 1 and 1, rom_system nes with a display name; the journal has the
+#             library's "N ROM entries (0 left out)" line; after vm-roms-check.sh clean (another restart)
+#             both leave the list. vm-roms-check.sh must be next to this script (vm-queue.ps1 copies it);
+#             its policy mode checks that ruya-library may call ListEntries only.
+#             `romsjudge present|gone <set id> <single id>` judges ListItems as busctl --json=short on stdin
+#             (host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
@@ -681,6 +691,88 @@ installations_check() {
     [ "$out" = 's "invalid"' ] && ok "a second unlink has nothing to separate: invalid" || bad "the second UnlinkInstallation: $out"
 }
 
+# RUY-144: roms_judge <present|gone> <set id> <single id> reads ListItems (busctl --json=short) on stdin.
+# present: each entry is exactly one game "rom:<id>" of one installation (source rom, nothing to launch,
+# available), the set with its five members and two discs, the single file one of each, both under the
+# system "nes" with a display name; gone: no record holds either.
+roms_judge() {
+    python3 -c '
+import json, sys
+mode, set_id, one_id = sys.argv[1:4]
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+except (ValueError, AttributeError):
+    recs = None
+def installs(r):
+    return [{k: val(x) for k, x in i.items()} for i in (r.get("installations") or [])]
+def holding(x):
+    return [r for r in recs if any(i.get("id") == x for i in installs(r))]
+why = []
+if recs is None:
+    why.append("no ListItems reply")
+elif mode == "gone":
+    for e in (set_id, one_id):
+        if holding("rom:" + e):
+            why.append("rom:%s is still listed" % e)
+elif mode == "present":
+    for e, members, discs in ((set_id, 5, 2), (one_id, 1, 1)):
+        rid = "rom:" + e
+        h = holding(rid)
+        if len(h) != 1:
+            why.append("%d records hold %s" % (len(h), rid))
+            continue
+        r = h[0]
+        got = (r.get("id"), r.get("source"), r.get("kind"), r.get("launch"))
+        if got != (rid, "rom", "game", ""):
+            why.append("%s is %s, want (%s, rom, game, \"\")" % (rid, got, rid))
+        if (r.get("rom_members"), r.get("rom_discs")) != (members, discs):
+            why.append("%s has %s members and %s discs, want %d and %d" % (rid, r.get("rom_members"), r.get("rom_discs"), members, discs))
+        if r.get("rom_system") != "nes" or not r.get("rom_system_name"):
+            why.append("%s system %s, name %s" % (rid, r.get("rom_system"), r.get("rom_system_name")))
+        ins = installs(r)
+        if [(i.get("id"), i.get("source"), i.get("available")) for i in ins] != [(rid, "rom", True)]:
+            why.append("%s installations %s" % (rid, ins))
+else:
+    why.append("unknown mode %s" % mode)
+print("FAIL: " + "; ".join(why) if why else "PASS")
+' "$@"
+}
+
+# roms_are <present|gone> <set> <one> <seconds>: until roms_judge passes; prints its last line.
+roms_are() {
+    local n=0 last
+    while :; do
+        last="$(list_items_json 2>/dev/null | roms_judge "$1" "$2" "$3")"
+        [ "$last" = PASS ] || [ "$n" -ge "$4" ] && break
+        sleep 1; n=$((n + 1))
+    done
+    echo "$last"
+    [ "$last" = PASS ]
+}
+
+roms_seeded=0
+roms_here="$(cd "$(dirname "$0")" && pwd)"
+# roms: entries vm-roms-check.sh seeds in GameData1 show in Library1 as games, one per entry.
+roms_check() {
+    local out ids set_id one_id
+    [ -f "$roms_here/vm-roms-check.sh" ] || { bad "vm-roms-check.sh is not next to this script"; exit 1; }
+    systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
+    ids="$(bash "$roms_here/vm-roms-check.sh" seedids)"; set_id="${ids% *}"; one_id="${ids#* }"
+    roms_seeded=1
+    out="$(bash "$roms_here/vm-roms-check.sh" seed 2>&1)"
+    echo "$out" | sed 's/^/  vm-roms-check.sh seed: /'
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds a two-disc set and a single file" || { bad "the seed failed"; exit 1; }
+    # ruya-gamedata restarted around the seed: its new owner makes ruya-library read the collection again.
+    out="$(roms_are present "$set_id" "$one_id" 30)" && ok "Library1 lists the set as ONE game (5 files, 2 discs) and the single file as another, source rom, nothing to launch" \
+        || bad "the ROM items: $out"
+    out="$(journalctl -u ruya-library -b -o cat --no-pager 2>&1 | grep -a 'ROM entries' | tail -1)"
+    echo "$out" | grep -qE '^ruya-library: [0-9]+ ROM entries \(0 left out\)' && ok "the library logged its read: $out" || bad "no read in the journal: '$out'"
+    out="$(bash "$roms_here/vm-roms-check.sh" clean 2>&1)"; roms_seeded=0
+    out="$(roms_are gone "$set_id" "$one_id" 30)" && ok "the games leave when the entries go (GameData1 restarted)" || bad "after the clean: $out"
+}
+
 clean_all() {
     flatpak uninstall --system -y "$game" "$notes" "$rt" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
@@ -707,6 +799,7 @@ on_exit() {
     # installations stopped between its link and its unlink: the profile keeps no link to the test apps.
     [ -n "${installs_linked:-}" ] && install_call UnlinkInstallation ss ${installs_linked} >/dev/null
     steam_clean
+    [ "${roms_seeded:-0}" = 1 ] && bash "$roms_here/vm-roms-check.sh" clean >/dev/null 2>&1
     [ -n "${play_id:-}" ] && play_clean
     if [ "$need_clean" = 1 ] && { [ "$keep_on_success" = 0 ] || [ "$fail" != 0 ]; }; then
         echo "--- clean up (trap)"
@@ -741,6 +834,13 @@ installations)
     ;;
 installjudge)
     install_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"
+    ;;
+roms)
+    roms_check
+    ;;
+romsjudge)
+    out="$(roms_judge "${2:-}" "${3:-}" "${4:-}")"
+    [ "$out" = PASS ] && ok "roms_judge $2: the records agree" || bad "roms_judge $2: ${out#FAIL: }"
     ;;
 steam)
     steam_check

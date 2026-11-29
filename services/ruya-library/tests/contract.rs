@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, record_signatures,
 };
-use ruya_library::catalog::scan;
+use ruya_library::catalog::{scan, Source};
 use ruya_library::dbus::{
     installation_record, record, resolution_record, runner_record, LibraryIface, Sources,
 };
 use ruya_library::flatpak::FixtureLister;
 use ruya_library::games::{group, GameChoices};
 use ruya_library::profile_items::{self, Game};
+use ruya_library::roms::RomInfo;
 use ruya_library::runners::{Resolution, Runner};
 
 mod common;
@@ -77,6 +78,23 @@ fn library1_item_records_have_the_documented_keys() {
     racer.id = "flatpak:org.example.Racer".into();
     racer.title = "Turbo Racer".into();
     items.push(racer);
+    // RUY-144: a ROM set with a region and one without, absent from the internal collection.
+    for (n, region, available) in [(1u8, Some("Europe"), true), (2, None, false)] {
+        let mut rom = items[0].clone();
+        rom.id = ruya_ids::rom_item(&ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES]));
+        rom.source = Source::Rom;
+        rom.play = None;
+        rom.launch = String::new();
+        rom.rom = Some(RomInfo {
+            system: "psx".into(),
+            system_name: "PlayStation".into(),
+            region: region.map(str::to_owned),
+            members: 3,
+            discs: 2,
+            available,
+        });
+        items.push(rom);
+    }
     let mut choices = GameChoices::default();
     choices.links.insert(
         "flatpak:org.example.App".into(),
@@ -147,6 +165,44 @@ fn the_installation_calls_are_for_the_shell_and_root() {
     assert!(default.contains("<deny send_destination=\"org.ruyaos.Library1\"/>"));
     let shell = &policy[policy.find("<policy user=\"ruya-shell\">").unwrap()..];
     assert!(shell.contains("<allow send_destination=\"org.ruyaos.Library1\"/>"));
+}
+
+/// RUY-144: ruya-library calls GameData1's ListEntries and nothing else of an internal service
+/// (its per-method allow-list): never CountEntries or EntriesOn (the shell's, ADR-048 A11 point 3)
+/// and never OpenEntry (no ROM fd reaches the library). The lint holds the bus policy to this
+/// table; this holds the table to the one method, and the source to the table.
+#[test]
+fn the_library_may_call_list_entries_only() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+    let methods = baseline["method_callers"]["ruya-library"]["methods"]
+        .as_array()
+        .expect("ruya-library has a method_callers entry");
+    let calls: Vec<(String, String)> = methods
+        .iter()
+        .map(|m| {
+            (
+                m["destination"].as_str().unwrap().to_owned(),
+                m["member"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [("org.ruyaos.GameData1".to_owned(), "ListEntries".to_owned())]
+    );
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for entry in std::fs::read_dir(src).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for member in ["CountEntries", "EntriesOn", "OpenEntry", "ListSystems"] {
+            assert!(
+                !text.contains(member),
+                "{} names GameData1.{member}",
+                path.display()
+            );
+        }
+    }
 }
 
 /// RUY-959: the Runner record of ListRunners and the Resolution record of ResolveRunner, through

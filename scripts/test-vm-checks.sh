@@ -4180,16 +4180,25 @@ if tool == "busctl":
     member = args[args.index("org.ruyaos.GameData1", args.index("org.ruyaos.GameData1") + 1) + 1]
     denied = "Call failed: Access denied"
     if member == "ListSystems":
-        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_all" in bugs) or (who == "ruya-p1" and "profile_allowed" in bugs)
+        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_all" in bugs) or (who == "ruya-p1" and "profile_allowed" in bugs) \
+            or (who == "ruya-library" and "library_all" in bugs)
         print('sa(sss) "ok" 17 "nes" "Nintendo Entertainment System" "Nintendo - Nintendo Entertainment System"' if allowed and "few_systems" not in bugs
               else 'sa(sss) "ok" 2 "nes" "N" "L"' if allowed else denied)
     elif member == "ListEntries":
-        print(denied if "platform_denied" in bugs else 'saa{sv} "ok" 0')
+        # The index's entries (the seed's two; none for the other modes' calls before a plant).
+        import json
+        try:
+            n = len(json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["entries"])
+        except (OSError, ValueError, KeyError):
+            n = 0
+        refused = (who == "ruya-platform" and "platform_denied" in bugs) or (who == "ruya-library" and "library_denied" in bugs)
+        print(denied if refused else 'saa{sv} "ok" %d' % (n if "seed_lost" not in bugs else 0))
     elif member in ("CountEntries", "EntriesOn"):
-        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_shell_only" in bugs)
+        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_shell_only" in bugs) or (who == "ruya-library" and "library_shell_only" in bugs)
         print(denied if not allowed else 'sut "ok" 0 0' if member == "CountEntries" else 'sas "ok" 0')
     elif member == "OpenEntry":
-        print('sa(sh) "invalid-argument" 0')
+        allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
+        print('sa(sh) "invalid-argument" 0' if allowed else denied)
     sys.exit(0)
 if tool == "journalctl":
     ids = {n: "c0ffee%026x" % n for n in range(1, 22)}
@@ -4323,13 +4332,17 @@ out="$(roms policy)"
 for want in "PASS: root may call ListSystems" "PASS: ruya-shell may call ListSystems" "PASS: ruya-platform may call ListEntries" \
     "PASS: ruya-platform may call OpenEntry" "PASS: ruya-platform may not call ListSystems" "PASS: ruya-p1 (a profile user) may not call GameData1" \
     "PASS: a sandbox cannot reach GameData1" "PASS: ruya-shell may call CountEntries" "PASS: ruya-shell may call EntriesOn" \
-    "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "ALL CHECKS PASSED"; do
+    "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" \
+    "PASS: ruya-library may call ListEntries" "PASS: ruya-library may not call CountEntries" "PASS: ruya-library may not call EntriesOn" \
+    "PASS: ruya-library may not call OpenEntry" "PASS: ruya-library may not call ListSystems" "ALL CHECKS PASSED"; do
     expect_contains "roms policy: $want" "$out" "$want"
 done
 expect_lacks "roms policy: no FAIL when all is well" "$out" "FAIL"
 for case in "platform_all:FAIL: ruya-platform may not call ListSystems" "profile_allowed:FAIL: ruya-p1 (a profile user) may not call GameData1" \
     "platform_denied:FAIL: ruya-platform may call ListEntries" "sandbox_reaches:FAIL: a sandbox cannot reach GameData1" \
-    "platform_shell_only:FAIL: ruya-platform may not call CountEntries"; do
+    "platform_shell_only:FAIL: ruya-platform may not call CountEntries" \
+    "library_denied:FAIL: ruya-library may call ListEntries" "library_shell_only:FAIL: ruya-library may not call CountEntries" \
+    "library_open:FAIL: ruya-library may not call OpenEntry" "library_all:FAIL: ruya-library may not call ListSystems"; do
     out="$(FAKE_BUG="${case%%:*}" roms policy)"
     expect_contains "roms policy: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
@@ -4393,6 +4406,44 @@ for case in "xd_dir_leaves:FAIL: a folder bound onto an entry is refused" "xd_fi
     out="$(FAKE_BUG="${case%%:*}" roms xdev)"
     expect_contains "roms xdev: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
+# RUY-144: seed leaves a two-disc set (five members, ONE entry) and a single file for vm-library-check.sh roms;
+# seedids names them; clean removes them and puts the real index back.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+ids="$(roms seedids)"
+[ "$ids" = "c0ffee$(printf '%026x' 22) c0ffee$(printf '%026x' 23)" ] && pass "roms seedids: the set's id, then the file's" || fail "roms seedids: '$ids'"
+out="$(roms seed)"
+expect_contains "roms seed: the two entries are listed" "$out" "PASS: the seeded entries are listed: two, the set once"
+expect_contains "roms seed: ends passed" "$out" "ALL CHECKS PASSED"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d" % (e["id"][-2:], len(e["members"])) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+[ "$seeded" = "16:5 17:1" ] && pass "roms seed: the index holds the set with five members and the file, and is left" || fail "roms seed: index '$seeded'"
+[ -f "$rt/coll/nes/${ids%% *}/d2.bin" ] && [ -d "$rt/work/index-backup" ] && pass "roms seed: the files and the real index's backup are left" \
+    || fail "roms seed: left nothing: $(ls -R "$rt/coll" "$rt/work" 2>&1 | tr '\n' ' ')"
+out="$(roms clean)"
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/work/index-backup" ] \
+    && pass "roms clean: the seed is gone and the real index is back" || fail "roms clean: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
+out="$(FAKE_BUG=seed_lost roms seed)"
+expect_contains "roms seed: entries GameData1 does not list FAIL" "$out" "FAIL: the seeded entries are listed"
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a failed seed cleans up itself" \
+    || fail "roms seed: a failed seed left '$(cat "$rt/state/index.json")'"
+rm -f "$rt/state/index.json"
+# RUY-144: vm-library-check.sh romsjudge reads ListItems (busctl --json=short): each seeded entry one game.
+rj_rec() { # <entry> <members> <discs> [source] [available] [launch]
+    printf '{"id":{"type":"s","data":"rom:%s"},"kind":{"type":"s","data":"game"},"source":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"rom_system":{"type":"s","data":"nes"},"rom_system_name":{"type":"s","data":"Nintendo Entertainment System"},"rom_members":{"type":"u","data":%s},"rom_discs":{"type":"u","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"available":{"type":"b","data":%s},"preferred":{"type":"b","data":true}}]}}' \
+        "$1" "${4:-rom}" "${6:-}" "$2" "$3" "$1" "${4:-rom}" "${6:-}" "${5:-true}"
+}
+rj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" romsjudge "${@:2}" 2>&1; }
+S=c0ffee$(printf '%026x' 22); O=c0ffee$(printf '%026x' 23)
+good="$(ij_list "$(rj_rec "$S" 5 2)" "$(rj_rec "$O" 1 1)")"
+expect_contains "vm-library-check.sh romsjudge present: one game per entry passes" "$(rj "$good" present "$S" "$O")" "PASS: roms_judge present"
+split="$(ij_list "$(rj_rec "$S" 5 2)" "$(rj_rec "$S" 1 1)" "$(rj_rec "$O" 1 1)")"
+expect_contains "vm-library-check.sh romsjudge present: a set listed twice fails" "$(rj "$split" present "$S" "$O")" "2 records hold rom:$S"
+expect_contains "vm-library-check.sh romsjudge present: a missing entry fails" "$(rj "$(ij_list "$(rj_rec "$S" 5 2)")" present "$S" "$O")" "0 records hold rom:$O"
+expect_contains "vm-library-check.sh romsjudge present: a wrong disc count fails" "$(rj "$(ij_list "$(rj_rec "$S" 5 5)" "$(rj_rec "$O" 1 1)")" present "$S" "$O")" "5 members and 5 discs, want 5 and 2"
+expect_contains "vm-library-check.sh romsjudge present: a launch spec fails" "$(rj "$(ij_list "$(rj_rec "$S" 5 2 rom true flatpak:x)" "$(rj_rec "$O" 1 1)")" present "$S" "$O")" "FAIL: roms_judge present"
+expect_contains "vm-library-check.sh romsjudge present: an unavailable entry fails" "$(rj "$(ij_list "$(rj_rec "$S" 5 2)" "$(rj_rec "$O" 1 1 rom false)")" present "$S" "$O")" "rom:$O installations"
+expect_contains "vm-library-check.sh romsjudge gone: none listed passes" "$(rj "$(ij_list)" gone "$S" "$O")" "PASS: roms_judge gone"
+expect_contains "vm-library-check.sh romsjudge gone: one left fails" "$(rj "$(ij_list "$(rj_rec "$O" 1 1)")" gone "$S" "$O")" "rom:$O is still listed"
+expect_contains "vm-library-check.sh romsjudge: no reply fails" "$(rj "" present "$S" "$O")" "no ListItems reply"
 
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
 # cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch

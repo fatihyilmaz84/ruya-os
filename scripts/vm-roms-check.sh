@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev clean
+# modes: check service policy fd inplace xdev clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -14,7 +14,8 @@
 #            holds it to the baseline)
 #   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries and OpenEntry
 #            (an answer from the service, not AccessDenied) and not ListSystems, CountEntries or
-#            EntriesOn (the shell's, RUY-1313; root and ruya-shell get an answer); the signed-in profile's
+#            EntriesOn (the shell's, RUY-1313; root and ruya-shell get an answer); ruya-library may call
+#            ListEntries and none of the other four (RUY-144, Library1's ROM items); the signed-in profile's
 #            user is AccessDenied; a sandbox's bus (xdg-dbus-proxy with Flatpak's filter for an app whose
 #            one bus permission is --system-talk-name=org.ruyaos.Platform1) answers ServiceUnknown
 #   fd       plants entries in the collection and the index (the service restarted around it), then
@@ -31,7 +32,11 @@
 #            point 1, RUY-1344: every fd is held to the view root's unique mount id, not st_dev): a folder
 #            from outside roms/ (same file system) bound onto roms/<sys>/<entry> and a file bound over a
 #            member are refused ("failed", nothing handed out) and the journal names the other mount
-#   clean    removes what fd, inplace and xdev planted (they also clean up at the end and on exit)
+#   clean    removes what fd, inplace, xdev and seed planted (the first three also clean up at the end and on exit)
+#   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
+#            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
+#            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
+#   seedids  prints the two entries' ids, the set's first (no change on the system)
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
@@ -60,6 +65,7 @@ good="$(id_of 1)"; set3="$(id_of 2)"; wr="$(id_of 3)"; own="$(id_of 4)"; guest="
 link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
 ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
+seed_set="$(id_of 22)"; seed_one="$(id_of 23)"
 # A uid of the profile range and one of the guest range (ruya_accounts::account: 1000-49999, 50000-59999).
 profile_uid=1000
 guest_uid=50000
@@ -159,7 +165,7 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one"; do
         rm -rf "${coll:?}/$sys/$id"
     done
     rmdir "$coll/$sys" 2>/dev/null
@@ -226,6 +232,17 @@ check_policy() {
     expect "ruya-platform may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
     expect "ruya-platform may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
+    # RUY-144: ruya-library reads the collection for Library1 with ListEntries, and nothing else.
+    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 0 0 1)"
+    expect "ruya-library may call ListEntries (its allow-list)" "$out" '^saa\{sv\} "ok"'
+    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" CountEntries 'a{sv}' 0)"
+    expect "ruya-library may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
+    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
+    expect "ruya-library may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
+    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" OpenEntry s not-an-id)"
+    expect "ruya-library may not call OpenEntry (no ROM fd reaches it)" "$out" 'Access denied|AccessDenied'
+    out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" ListSystems)"
+    expect "ruya-library may not call ListSystems (not on its list)" "$out" 'Access denied|AccessDenied'
     user="$(signed_in_user)"
     if [ -n "$user" ]; then
         expect "$user (a profile user) may not call GameData1" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" ListSystems)" 'Access denied|AccessDenied'
@@ -359,10 +376,28 @@ check_xdev() {
     rm -rf "$outside"
 }
 
+# seed: a two-disc set and a single file, left in the collection for vm-library-check.sh roms (RUY-144).
+seed() {
+    local m
+    echo "--- seed: a two-disc set and a single file, left for Library1"
+    backup_index
+    entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
+    for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do file "$coll" "$seed_set" "$m"; done
+    file "$coll" "$seed_one" one.nes
+    write_index "$coll" "$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin" "$seed_one:one.nes" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    expect "the seeded entries are listed: two, the set once" "$(call ListEntries 'a{sv}uu' 0 0 10)" '^saa\{sv\} "ok" 2( |$)'
+    # Left for the library check: `clean` (or a failed seed, through the exit trap) removes them.
+    [ "$fail" = 0 ] && planted=0
+}
+
 case "$mode" in
 clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
+seedids) echo "$seed_set $seed_one"; exit 0 ;;
+seed) seed; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|clean]"; exit 2 ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy

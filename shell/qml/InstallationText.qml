@@ -10,15 +10,43 @@ import RuyaShell
 QtObject {
     readonly property string language: DeviceSettings.language
 
-    // A source's name: a product name, the same in every language.
+    // A source's name: a product name, the same in every language; the ROM collection is named after the app
+    // that manages it (RUY-144), and that name is translated.
     function sourceName(source) {
         if (language === undefined)
             return ""
         switch (source) {
         case "steam": return "Steam"
         case "flatpak": return "Flatpak"
+        case "rom": return qsTr("ROM Manager", "A game's source: the console's ROM collection")
         }
         return source ?? ""
+    }
+
+    // A ROM game's line (RUY-144, 04 §5.6): its system and, for a set, its disc count ("PlayStation · 2 discs").
+    // "" for any other item.
+    function romLine(item) {
+        if (language === undefined || item?.source !== "rom")
+            return ""
+        const system = item.romSystemName ?? ""
+        const discs = item.romDiscs ?? 1
+        if (discs < 2)
+            return system
+        return qsTr("%1 · %n discs", "A ROM game: its system, then how many discs the set is", discs).arg(system)
+    }
+
+    // Why a ROM game cannot start now (RUY-144): its drive is absent, else Play is the ROM Manager's until Play with
+    // exists (RUY-453, RUY-838). "" for any other item.
+    function romPlayReason(item) {
+        if (language === undefined || item?.source !== "rom")
+            return ""
+        return unavailable(item) ? qsTr("Connect the drive this game is on.") : qsTr("Open ROM Manager to play.")
+    }
+
+    // The installation Play uses has its files missing (a ROM set with a member on an absent drive).
+    function unavailable(item) {
+        const preferred = preferredOf(item?.installations)
+        return preferred !== undefined && preferred.available === false
     }
 
     // An installation's name: a .play app says .play (it is a Flatpak underneath).

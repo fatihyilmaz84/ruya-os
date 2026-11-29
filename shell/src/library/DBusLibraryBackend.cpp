@@ -142,6 +142,13 @@ LibraryItem toItem(const QVariantMap &d)
         i.playScreenshots = d.value(QStringLiteral("play_screenshots")).toStringList();
         i.resolution = toResolution(d);
     }
+    if (i.source == QLatin1String("rom")) { // RUY-144: a ROM entry's keys
+        i.romSystem = d.value(QStringLiteral("rom_system")).toString();
+        i.romSystemName = d.value(QStringLiteral("rom_system_name")).toString();
+        i.romRegion = d.value(QStringLiteral("rom_region")).toString();
+        i.romMembers = d.value(QStringLiteral("rom_members")).toInt();
+        i.romDiscs = d.value(QStringLiteral("rom_discs")).toInt();
+    }
     const QVariant installs = d.value(QStringLiteral("installations"));
     if (installs.canConvert<QDBusArgument>())
         i.installations = records<LibraryInstallation>(installs, toInstallation);

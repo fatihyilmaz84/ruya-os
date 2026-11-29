@@ -2035,6 +2035,7 @@ FocusScope {
                 running: root.gameAppIn(modelData, root.runningAppIds) !== ""
                          && root.gameAppIn(modelData, root.closingAppIds) === ""
                 closing: root.gameAppIn(modelData, root.closingAppIds) !== ""
+                unavailable: InstallationText.unavailable(entry)
             }
 
             onCurrentIndexChanged: {
