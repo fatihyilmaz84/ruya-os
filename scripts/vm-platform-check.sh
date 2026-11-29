@@ -34,7 +34,8 @@
 #   - Session1.Stop of A sends Stopping and A's SaveDone answers it (the stop waits for it).
 # Mode `perms` (RUY-1154, ADR-048 A3 and A10): ListCapabilities as the shell lists the five families
 # (a(ssb)); as the shell a ROM key is set, listed, cleared and gone from the list, and a key of no family
-# (bios.psx) is invalid-argument; roms.manage as the shell is not-allowed unless the signed-in profile is
+# (bios.psx) is invalid-argument; a roms.<system> key is checked against the image's systems.toml (roms.nes
+# is ok, roms.zzzzz is invalid-argument, RUY-1295); roms.manage as the shell is not-allowed unless the signed-in profile is
 # an admin, as root it is ok; GrantLaunch is root only (the shell gets AccessDenied); a launch grant
 # given before A starts binds to A's instance (the door's journal) and is dropped when A's run ends
 # (ruya-session's NotifyLifecycle "ended", the journal's "ended, 1 grant(s) dropped").
@@ -333,6 +334,13 @@ check_perm_calls() {
     echo "$out" | grep -qF "\"$key\"" && bad "a cleared key is still listed: $out" || ok "a cleared key is unset again (not listed)"
     out="$(manage_as_shell SetPermission sssb "$pid" "$appa" bios.psx true)"
     [ "$out" = 's "invalid-argument"' ] && ok "bios.psx is no key: invalid-argument" || bad "SetPermission bios.psx: $out"
+    # RUY-1295: a system key must name a system of systems.toml (nes is in the image's file, zzzzz is not).
+    out="$(manage_as_shell SetPermission sssb "$pid" "$appa" roms.nes true)"
+    [ "$out" = 's "ok"' ] && ok "SetPermission roms.nes as the shell: ok (a system of systems.toml)" || bad "SetPermission roms.nes: $out"
+    out="$(manage_as_shell ClearPermission sss "$pid" "$appa" roms.nes)"
+    [ "$out" = 's "ok"' ] && ok "ClearPermission roms.nes as the shell: ok" || bad "ClearPermission roms.nes: $out"
+    out="$(manage_as_shell SetPermission sssb "$pid" "$appa" roms.zzzzz true)"
+    [ "$out" = 's "invalid-argument"' ] && ok "roms.zzzzz is no system: invalid-argument" || bad "SetPermission roms.zzzzz: $out"
     # ListProfiles' (id, name, colour, role, has PIN): the signed-in profile's role.
     role="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"$pid\" \"[^\"]*\" \"[^\"]*\" \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/')"
     out="$(manage_as_shell SetPermission sssb "$pid" "$appa" roms.manage true)"

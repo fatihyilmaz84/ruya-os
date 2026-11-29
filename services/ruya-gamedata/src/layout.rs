@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::status::Status;
-use crate::systems::Systems;
+use ruya_systems::Systems;
 
 /// The internal collection (the unit's StateDirectory).
 pub const COLLECTION_DIR: &str = "/var/lib/ruyaos/roms";

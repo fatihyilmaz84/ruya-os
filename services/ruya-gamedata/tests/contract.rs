@@ -12,7 +12,7 @@ use ruya_gamedata::dbus::{entry_record, filter_of, GameDataIface};
 use ruya_gamedata::index::{Filter, Index};
 use ruya_gamedata::open::ViewOpener;
 use ruya_gamedata::status::Status;
-use ruya_gamedata::systems::Systems;
+use ruya_systems::Systems;
 use zbus::zvariant::{OwnedValue, Value};
 
 const SYSTEMS: &str =

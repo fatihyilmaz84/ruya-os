@@ -45,7 +45,10 @@
     "rom.<sha1>"      one ROM by its primary hash: 40 lowercase hex digits; at most 256 of these
                       per (profile, app), a 257th SetPermission is "limit-reached"
     "roms.<system>"   every ROM of one system: a system id, [a-z0-9_]{1,32} ("all" and "manage"
-                      are reserved words)
+                      are reserved words) that the image's systems file lists
+                      (/usr/share/ruyaos/systems.toml): a SetPermission of another system is
+                      "invalid-argument", and with that file unreadable when the service started
+                      it is "failed" for every such key
     "roms.all"        every ROM of the collection
     "roms.manage"     the ROM Manager's own interface (planned); admin only: from ruya-shell a
                       set or a clear of it is "not-allowed" unless Profiles1's active profile is an
@@ -73,8 +76,10 @@
     "invalid-argument"  an argument is too long, has a control character or is not of its form
                         (a profile id, an app id, a capability, a scope, an event), or names a
                         profile that does not exist
-    "limit-reached"     SetPermission: the app already has 256 "rom.<sha1>" choices in this
-                        profile; nothing was written and nothing was dropped to make room
+    "limit-reached"     SetPermission: the app already has 256 "rom.<sha1>" choices or 512 choices
+                        in all in this profile, or the profile's permission file would pass 1 MiB;
+                        nothing was written and nothing was dropped to make room (a key that is
+                        set may still change)
     "not-registered"    SaveDone or NotifyLifecycle for an instance that did not Register; a
                         waiting "stopping" whose registration ended (its last connection left,
                         its profile was removed, the player turned the capability off)
@@ -160,9 +165,11 @@
     <!-- Sets one choice, allowed (true) or denied (false), written at once. Denying ends what the
          app holds of it (Lifecycle: its registrations; the instance grants of that key). "ok",
          "invalid-argument" (a malformed profile or app id, a key that is no family's, no such
-         profile), "not-allowed" (also: an admin-only key from ruya-shell while no admin is signed
-         in; a temporary guest), "limit-reached" (a 257th "rom.<sha1>" of the app in the profile),
-         "failed". -->
+         profile; a "roms.<system>" of a system the systems file does not list), "not-allowed"
+         (also: an admin-only key from ruya-shell while no admin is signed in; a temporary guest),
+         "limit-reached" (a 257th "rom.<sha1>" or a 513th key of the app in the profile, or a
+         permission file that would pass 1 MiB), "failed" (also: a "roms.<system>" while the
+         systems file was not read when the service started). -->
     <method name="SetPermission">
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>

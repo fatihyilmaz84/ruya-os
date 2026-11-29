@@ -8,11 +8,11 @@ rust-version.workspace = true
 
 [dependencies]
 ruya-ids = { path = "../ruya-ids" }  # the system-id and entry-id rules (RUY-1276)
+ruya-systems = { path = "../ruya-systems" }  # the systems file: the one parser, shared with ruya-platform (RUY-1295)
 ruya-accounts = { path = "../ruya-accounts" }  # may_be_profile_uid: the uids an app can run as, the owners the fd rule refuses
-ruya-fs = { path = "../ruya-fs" }  # the collection's writes (0700 folders, never through a link) and the capped reads of the two files
-serde = { version = "1", features = ["derive"] }  # systems.toml and the index, unknown fields refused (already in the tree)
+ruya-fs = { path = "../ruya-fs" }  # the collection's writes (0700 folders, never through a link) and the capped read of the index
+serde = { version = "1", features = ["derive"] }  # the index, unknown fields refused (already in the tree)
 serde_json = "1"  # the index file (already in the tree)
-toml = "0.8"  # systems.toml (already in the tree through ruya-profiles and ruya-devices)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 ruya-bus = { path = "../ruya-bus" }  # serving GameData1 on the system or session bus, the one way
 

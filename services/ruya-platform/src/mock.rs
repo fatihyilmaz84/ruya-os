@@ -23,6 +23,7 @@ use std::sync::Mutex;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
+use crate::capabilities::sample_systems;
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, Directory};
 use crate::identity::{FileError, Procfs, Reply, Users};
@@ -297,7 +298,8 @@ pub fn core(
         Box::new(users),
         store,
         Registry::served()?,
-    );
+    )
+    .with_systems(sample_systems());
     door.follow_profiles(scenario.directory(), scenario.active(), Instant::now());
     Ok(Arc::new(Mutex::new(door)))
 }

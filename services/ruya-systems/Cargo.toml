@@ -1,0 +1,16 @@
+[package]
+name = "ruya-systems"
+description = "RuyaOS systems: the one reader of /usr/share/ruyaos/systems.toml, the systems the ROM collection knows (ADR-048 A8)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-ids = { path = "../ruya-ids" }  # the system-id grammar and the plain-text rule
+ruya-fs = { path = "../ruya-fs" }  # the capped read of the file, never through a link
+serde = { version = "1", features = ["derive"] }  # the file's blocks, unknown fields refused (already in the tree)
+toml = "0.8"  # systems.toml (already in the tree through ruya-profiles and ruya-devices)
+
+[dev-dependencies]
+tempfile = "3"

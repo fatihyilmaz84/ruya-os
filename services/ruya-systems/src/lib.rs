@@ -1,8 +1,9 @@
 //! The systems the collection knows (ADR-048 A8, A10 point 7): one data file,
 //! `/usr/share/ruyaos/systems.toml`, with an id, a display name and the libretro database name per
 //! system, and nothing else (no BIOS: owner decision (a)). The id grammar is `ruya_ids`'s
-//! (`valid_system_id`: `[a-z0-9_]{1,32}`, `all` and `manage` reserved); this module is the one
-//! reader of the file.
+//! (`valid_system_id`: `[a-z0-9_]{1,32}`, `all` and `manage` reserved); this crate is the one
+//! reader of the file, shared by `ruya-gamedata` (its `ListSystems`) and `ruya-platform` (the
+//! `roms.<system>` keys it accepts); neither has a second parser (a test holds that).
 //!
 //! ```toml
 //! [[system]]
