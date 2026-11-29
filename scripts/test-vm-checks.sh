@@ -2666,6 +2666,31 @@ printf '#!/bin/sh\nprintf "%%s\\n" "ruya-play: serving org.ruyaos.Play1" "ruya-p
 wpl() { PATH="$wp:$PATH" bash -c "$(sed -n '/^wait_play_log() {/,/^}/p' "$here/vm-play-check.sh"); wait_play_log \"\$@\"; echo rc=\$?" _ "$@"; }
 [ "$(wpl t '^ruya-play: play.com.x not recommitted: it is running' 3)" = "rc=0" ] && pass "play: wait_play_log finds a line of the journal" || fail "play: wait_play_log did not find the line"
 [ "$(wpl t '^ruya-play: recommitted play.com.x$' 1)" = "rc=1" ] && pass "play: wait_play_log gives up when the line never comes" || fail "play: wait_play_log did not give up"
+# RUY-1373: the check drives' mount points. A root `mkdir -p` that makes /run/media/ruya-shell leaves it 0755 and udisks keeps
+# it, so the storage check's scan fails: the run removes the parent when it made it, and only then.
+md="$tmp/media-dirs"; mkdir -p "$md/shims"
+printf '#!/bin/sh\nexit 0\n' > "$md/shims/umount"; chmod +x "$md/shims/umount"
+mdrun() { # mdrun <parent exists: 0|1> [leftover file in a drive's mount point]: prints "parent=<present|gone> usb=<present|gone>"
+    rm -rf "$md/run" "$md/work"; [ "$1" = 1 ] && mkdir -p "$md/run/media/ruya-shell"
+    PATH="$md/shims:$PATH" bash -c "work='$md/work'; usb='$md/run/media/ruya-shell/PLAYCHECK'; loose='$md/run/media/ruya-shell/PLAYLOOSE'
+        $(sed -n '/^made_media=/p; /^make_media_dirs() {/,/^}/p; /^drop_media_dirs() {/,/^}/p' "$here/vm-play-check.sh")
+        make_media_dirs; [ -n '${2:-}' ] && touch \"\$usb/left-over\"; drop_media_dirs
+        [ -d '$md/run/media/ruya-shell' ] && echo -n parent=present || echo -n parent=gone; [ -d \"\$usb\" ] && echo ' usb=present' || echo ' usb=gone'"
+}
+[ "$(mdrun 0)" = "parent=gone usb=gone" ] && pass "play: the run removes /run/media/ruya-shell when it made it (udisks makes it 0750 with an ACL)" || fail "play: the run left the 0755 mount-point parent behind: $(mdrun 0)"
+[ "$(mdrun 1)" = "parent=present usb=gone" ] && pass "play: the run keeps a /run/media/ruya-shell that was there before it" || fail "play: the run removed a mount-point parent it did not make: $(mdrun 1)"
+[ "$(mdrun 0 left)" = "parent=present usb=present" ] && pass "play: a mount point that is not empty (still mounted) stays, with its parent" || fail "play: the run removed a non-empty mount point or its parent: $(mdrun 0 left)"
+# RUY-1373: launch-windows prints the virtual pads and inputd's journal when no winebus process held one.
+pd="$tmp/pad-diag"; mkdir -p "$pd/shims" "$pd/sys/event3/device" "$pd/sys/event4/device"
+echo ruya-input/pad0 > "$pd/sys/event3/device/phys"; echo "Ruya Virtual Pad" > "$pd/sys/event3/device/name"; echo usb-0000:00:14.0-1/input0 > "$pd/sys/event4/device/phys"
+printf '#!/bin/sh\necho "getfacl $*"\n' > "$pd/shims/getfacl"; printf '#!/bin/sh\necho "journalctl $*"\n' > "$pd/shims/journalctl"; chmod +x "$pd/shims/getfacl" "$pd/shims/journalctl"
+pdrun() { PATH="$pd/shims:$PATH" bash -c "$(sed -n '/^sysinput=/p; /^pad_diagnostics() {/,/^}/p' "$here/vm-play-check.sh"); sysinput='$1'; pad_diagnostics '2026-11-29 10:00:00'" 2>&1; }
+got="$(pdrun "$pd/sys")"
+echo "$got" | grep -q '^event3: phys ruya-input/pad0 name Ruya Virtual Pad$' && echo "$got" | grep -q '^getfacl -p /dev/input/event3$' && ! echo "$got" | grep -q 'event4' \
+    && pass "play: pad_diagnostics lists the virtual pad's node with its ACL, not a physical one" || fail "play: pad_diagnostics printed: $got"
+echo "$got" | grep -q '^journalctl -u ruya-inputd --since 2026-11-29 10:00:00 --no-pager$' && pass "play: pad_diagnostics prints ruya-inputd's journal since the launch" || fail "play: pad_diagnostics lacks the journal: $got"
+pdrun "$pd/none" | grep -q '^no ruya-input/pad\* node$' && pass "play: pad_diagnostics says so when no virtual pad exists" || fail "play: pad_diagnostics is silent without a virtual pad"
+grep -q 'pad_diagnostics "\$lsince"' "$here/vm-play-check.sh" && pass "play: launch-windows calls pad_diagnostics when no winebus process held a virtual pad" || fail "play: launch-windows never calls pad_diagnostics"
 grep -q 'eprintln!("ruya-play: serving {BUS_NAME}")' "$main_rs" && grep -q 'eprintln!("ruya-play: reconcile: {a:?}")' "$main_rs" && grep -q 'Recommit { id: \\"$id\\" }' "$here/vm-play-check.sh" && pass "play: the second start's check reads the reconcile's own log lines" || fail "play: vm-play-check.sh and main.rs disagree on the reconcile log lines"
 grep -q 'trap cleanup EXIT' "$here/vm-play-check.sh" && pass "vm-play-check.sh cleans up on exit" || fail "vm-play-check.sh: no EXIT trap"
 grep -q 'mount -o loop,nosuid,nodev,noexec' "$here/vm-play-check.sh" && pass "vm-play-check.sh mounts its drive as ruya-devices does" || fail "vm-play-check.sh: the check drive is not mounted nosuid,nodev,noexec"

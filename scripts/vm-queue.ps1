@@ -18,7 +18,9 @@
 # every `# needs: profile` check queued after it finds nobody signed in. Queue the signing-out checks LAST; the queue prints
 # a WARN line (and keeps it in the summary) for each check that comes after one that signs out.
 # Never queued, because they need a person or a machine the queue lacks (SKIPPED with the reason): `vm-session-check.sh
-# steam-pause` (a signed-in profile with Steam and a running game: the Dell, by hand). `vm-reboot-check.ps1 -PadShutdown`
+# steam-pause` (a signed-in profile with Steam and a running game: the Dell, by hand) and `vm-update-check.sh check|download|settings|reboot`
+# (a VM that tracks the dev registry after a bootc switch and reboot, a newer image there, no profile: docs/dev-setup.md,
+# "Update check"; RUY-1373). `vm-reboot-check.ps1 -PadShutdown`
 # is a reboot, not a queue entry: run `vm-session-check.sh display` first and NOT display-clean (it removes the Wayland
 # test app the pad half launches); the script checks the app is installed and says so before it reboots anything.
 param(
