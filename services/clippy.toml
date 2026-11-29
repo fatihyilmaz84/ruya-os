@@ -1,0 +1,8 @@
+# Clippy's settings for every crate of the workspace (dev.ps1 rust runs clippy on both targets
+# with -D warnings).
+disallowed-methods = [
+    # RUY-1344, ADR-048 A10 point 1: under systemd's RestrictSUIDSGID=yes (every hardened unit) the
+    # seccomp filter answers openat2 with ENOSYS, because it cannot read openat2's mode. Open below
+    # a folder with ruya_fs::Dir (open_file_on_mount for the fd door) instead.
+    { path = "rustix::fs::openat2", reason = "RestrictSUIDSGID answers openat2 with ENOSYS; use ruya_fs::Dir (open_file_on_mount)", allow-invalid = true },
+]
