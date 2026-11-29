@@ -848,6 +848,8 @@ mod tests {
                 "Library1.xml Item",
                 "Library1.xml Resolution",
                 "Library1.xml Runner",
+                "Platform1.xml Entry",
+                "Platform1.xml Request",
                 "Play1.xml Inspect",
                 "Play1.xml Job",
                 "Session1.xml Day",

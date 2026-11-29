@@ -1,0 +1,670 @@
+//! The ROM door on D-Bus (`org.ruyaos.Platform1.Roms`, RUY-1357): a thin adapter over the pure
+//! core (`roms.rs`). It converts the bus's types, calls the core, sends what the core's outbox
+//! holds ([`send_notices`]) and is GameData1's client ([`GameDataClient`]). Three orders matter
+//! here and nowhere else:
+//! - `RequestRomAccess` replies with the request's id first; its notices, and the lookup of a
+//!   `hash` the stored keys allow, run only once that reply was sent (zbus's
+//!   `ResponseDispatchNotifier`, on the door's own executor), and the core keeps the request's
+//!   response back until then (`roms::replied`), whoever drains it.
+//! - `OpenRom` replies with the fds GameData1 gave, unchanged; each member holds its call's seat
+//!   (`roms::Held`), so the fds close when the reply was sent and only then is the seat released.
+//!   GameData1's reply message, with its own copies of the fds, is dropped right after it was
+//!   read.
+//! - Requests run out ([`watch_requests`]): the timer sleeps until the next deadline.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_executor::Executor;
+use serde::{Serialize, Serializer};
+use zbus::message::Header;
+use zbus::names::BusName;
+use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
+use zbus::zvariant::{OwnedValue, Signature, Type, Value};
+use zbus::{interface, Connection};
+
+use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
+use crate::door::with;
+use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
+use crate::roms::{self, ArgValue, Args, Held, Lookup, Notice, Opened, Pending};
+use crate::Status;
+
+/// An `a{sv}` as the bus carries it: a request's `args`, an Entry record, a Request record.
+pub type Dict = HashMap<String, OwnedValue>;
+
+/// A member's fd as the bus carries it. zvariant has no fd type off Unix: there the door serves no
+/// `OpenRom` (as ruya-gamedata serves no `OpenEntry`), and the type has no value.
+#[cfg(target_os = "linux")]
+pub type BusFd = zbus::zvariant::OwnedFd;
+#[cfg(not(target_os = "linux"))]
+pub type BusFd = std::convert::Infallible;
+
+/// A GameData1 the adapter can serve from: the bus client, or the developer mock's collection.
+pub trait BusGameData: GameData<Record = Dict, Fd = BusFd> + Send + Sync + 'static {}
+impl<T: GameData<Record = Dict, Fd = BusFd> + Send + Sync + 'static> BusGameData for T {}
+
+pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
+pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
+
+/// `ListEntries`' filter as GameData1 takes it: the keys that are set.
+fn filter_dict(filter: &Filter) -> HashMap<&'static str, Value<'static>> {
+    let mut dict = HashMap::new();
+    if let Some(system) = &filter.system {
+        dict.insert("system", Value::from(system.clone()));
+    }
+    if let Some(sha1s) = &filter.sha1s {
+        dict.insert("sha1s", Value::from(sha1s.clone()));
+    }
+    if let Some(ids) = &filter.ids {
+        dict.insert("ids", Value::from(ids.clone()));
+    }
+    dict
+}
+
+/// The door's reading of an Entry record (id, system, the primary SHA-1); the record itself is
+/// kept to be forwarded unchanged. `None` for a record without them.
+pub fn entry_of(record: Dict) -> Option<Entry<Dict>> {
+    let text = |key: &str| {
+        record
+            .get(key)
+            .and_then(|v| <&str>::try_from(&**v).ok())
+            .map(str::to_owned)
+    };
+    let (id, system) = (text("id")?, text("system")?);
+    let hashes: HashMap<String, String> = record
+        .get("hashes")
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| HashMap::try_from(v).ok())?;
+    let sha1 = hashes.get("sha1")?.clone();
+    Some(Entry {
+        id,
+        system,
+        sha1,
+        record,
+    })
+}
+
+/// GameData1 on the door's own connection (the two methods its `method_callers` allow-list
+/// names). A call that fails on the bus, a status it does not know or a record it cannot read is
+/// `failed` (fail closed).
+pub struct GameDataClient {
+    conn: Connection,
+}
+
+impl GameDataClient {
+    pub fn new(conn: Connection) -> GameDataClient {
+        GameDataClient { conn }
+    }
+
+    async fn call<B>(&self, member: &str, body: &B) -> Result<zbus::Message, GameDataStatus>
+    where
+        B: Serialize + zbus::zvariant::DynamicType,
+    {
+        self.conn
+            .call_method(
+                Some(GAMEDATA_NAME),
+                GAMEDATA_PATH,
+                Some(GAMEDATA_NAME),
+                member,
+                body,
+            )
+            .await
+            .map_err(|err| {
+                eprintln!("ruya-platform: GameData1.{member}: {err}");
+                GameDataStatus::Failed
+            })
+    }
+}
+
+/// GameData1's status: `Ok(())` for "ok", else its error.
+fn answered(member: &str, status: &str) -> Result<(), GameDataStatus> {
+    match GameDataStatus::parse(status) {
+        GameDataStatus::Ok => Ok(()),
+        other => {
+            eprintln!("ruya-platform: GameData1.{member}: {status}");
+            Err(other)
+        }
+    }
+}
+
+impl GameData for GameDataClient {
+    type Record = Dict;
+    type Fd = BusFd;
+
+    async fn list_entries(
+        &self,
+        filter: &Filter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
+        let reply = self
+            .call("ListEntries", &(filter_dict(filter), offset, limit))
+            .await?;
+        let (status, records): (String, Vec<Dict>) = reply.body().deserialize().map_err(|err| {
+            eprintln!("ruya-platform: GameData1.ListEntries: not its shape: {err}");
+            GameDataStatus::Failed
+        })?;
+        answered("ListEntries", &status)?;
+        records
+            .into_iter()
+            .map(entry_of)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                eprintln!(
+                    "ruya-platform: GameData1.ListEntries: a record without id, system or sha1"
+                );
+                GameDataStatus::Failed
+            })
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        let reply = self.call("OpenEntry", &(id,)).await?;
+        // Each OwnedFd read is a copy of the message's own fd: the message is dropped right
+        // here, so only the copies the reply forwards stay open.
+        let read: Result<(String, Vec<(String, BusFd)>), _> = reply.body().deserialize();
+        drop(reply);
+        let (status, members) = read.map_err(|err| {
+            eprintln!("ruya-platform: GameData1.OpenEntry: not its shape: {err}");
+            GameDataStatus::Failed
+        })?;
+        answered("OpenEntry", &status)?;
+        Ok(members)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+}
+
+/// A request's `args` (a{sv}) for the core: a string, a boolean and a string array are what the
+/// grammar takes; any other value is `Other` (the core answers `invalid-argument`).
+pub fn args_of(dict: &Dict) -> Args {
+    dict.iter()
+        .map(|(key, value)| (key.clone(), arg_value(value)))
+        .collect()
+}
+
+fn arg_value(value: &Value<'_>) -> ArgValue {
+    match value {
+        Value::Str(s) => ArgValue::Str(s.as_str().to_owned()),
+        Value::Bool(b) => ArgValue::Bool(*b),
+        _ if value.value_signature() == "as" => value
+            .try_clone()
+            .ok()
+            .and_then(|v| Vec::<String>::try_from(v).ok())
+            .map_or(ArgValue::Other, ArgValue::Strs),
+        _ => ArgValue::Other,
+    }
+}
+
+/// The scope's arguments as the shell is shown them (AccessRequested, the Request record).
+pub fn args_dict(args: &Args) -> Dict {
+    args.iter()
+        .filter_map(|(key, value)| {
+            let value = match value {
+                ArgValue::Str(s) => Value::from(s.clone()),
+                ArgValue::Bool(b) => Value::from(*b),
+                ArgValue::Strs(l) => Value::from(l.clone()),
+                ArgValue::Other => return None,
+            };
+            OwnedValue::try_from(value).ok().map(|v| (key.clone(), v))
+        })
+        .collect()
+}
+
+/// The Request record of `ListAccessRequests` (Platform1.xml): AccessRequested's arguments.
+pub fn request_record(p: &Pending) -> Dict {
+    let entries = [
+        ("request", Value::from(p.request.clone())),
+        ("profile", Value::from(p.profile.clone())),
+        ("app", Value::from(p.app.clone())),
+        ("scope", Value::from(p.scope.clone())),
+        ("args", Value::from(args_dict(&p.args))),
+    ];
+    entries
+        .into_iter()
+        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .collect()
+}
+
+/// A member's fd goes on the bus as the fd itself (`h`); its seat share is not sent.
+impl<F: Serialize> Serialize for Held<F> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.fd().serialize(serializer)
+    }
+}
+
+impl<F: Type> Type for Held<F> {
+    const SIGNATURE: &'static Signature = F::SIGNATURE;
+}
+
+/// Sends what the core's outbox held: each `RomAccessResponse` to the instance's connections
+/// alone (unicast: the message names its destination), `AccessRequested` and `AccessClosed` as
+/// Manage's broadcasts, which the bus policy lets only root and ruya-shell receive.
+pub async fn send_notices<G: BusGameData>(conn: &Connection, notices: Vec<Notice>) {
+    for notice in notices {
+        let Ok(emitter) = SignalEmitter::new(conn, OBJECT_PATH) else {
+            continue;
+        };
+        let sent = match &notice {
+            Notice::Response {
+                names,
+                request,
+                status,
+                roms,
+            } => {
+                for name in names {
+                    let Ok(dest) = BusName::try_from(name.as_str()) else {
+                        continue;
+                    };
+                    let to = emitter.clone().set_destination(dest);
+                    let sent =
+                        RomsIface::<G>::rom_access_response(&to, request, status.as_str(), roms)
+                            .await;
+                    if let Err(err) = sent {
+                        eprintln!("ruya-platform: RomAccessResponse not sent to {name}: {err}");
+                    }
+                }
+                Ok(())
+            }
+            Notice::Requested(p) => {
+                ManageIface::<G>::access_requested(
+                    &emitter,
+                    &p.request,
+                    &p.profile,
+                    &p.app,
+                    &p.scope,
+                    &args_dict(&p.args),
+                )
+                .await
+            }
+            Notice::Closed(request) => ManageIface::<G>::access_closed(&emitter, request).await,
+        };
+        if let Err(err) = sent {
+            eprintln!("ruya-platform: {notice:?} not sent: {err}");
+        }
+    }
+}
+
+/// Drains the core's outbox and sends it.
+pub async fn send_pending<G: BusGameData>(core: &Shared, conn: &Connection) {
+    let notices = with(core, roms::drain).unwrap_or_default();
+    send_notices::<G>(conn, notices).await;
+}
+
+/// Ends every request whose 600 s ran out, for as long as the door runs: it sleeps until the
+/// next deadline, or until `opened` says a request was opened (none may have been waiting).
+pub async fn watch_requests<G: BusGameData>(
+    conn: Connection,
+    core: Shared,
+    opened: async_channel::Receiver<()>,
+) {
+    loop {
+        match with(&core, roms::next_deadline).flatten() {
+            Some(at) => {
+                futures_lite::future::or(
+                    async {
+                        async_io::Timer::at(at).await;
+                    },
+                    async {
+                        let _ = opened.recv().await;
+                    },
+                )
+                .await
+            }
+            None => {
+                if opened.recv().await.is_err() {
+                    return;
+                }
+            }
+        }
+        with(&core, |door| roms::expire(door, Instant::now()));
+        send_pending::<G>(&core, &conn).await;
+    }
+}
+
+/// `org.ruyaos.Platform1.Roms` over the core and `G`, its GameData1. `after` runs what follows a
+/// reply (zbus `ResponseDispatchNotifier`); `opened` wakes [`watch_requests`].
+pub struct RomsIface<G> {
+    core: Shared,
+    gd: Arc<G>,
+    after: Arc<Executor<'static>>,
+    opened: async_channel::Sender<()>,
+}
+
+impl<G: BusGameData> RomsIface<G> {
+    pub fn new(
+        core: Shared,
+        gd: Arc<G>,
+        after: Arc<Executor<'static>>,
+        opened: async_channel::Sender<()>,
+    ) -> Self {
+        RomsIface {
+            core,
+            gd,
+            after,
+            opened,
+        }
+    }
+
+    /// Once `sent` fires (the reply went out): the request's response may go (`replied`), the
+    /// outbox is sent, then a stored allow's lookup runs and its outcome is sent.
+    fn after_reply(
+        &self,
+        conn: &Connection,
+        sent: impl std::future::Future<Output = ()> + Send + 'static,
+        request: Option<String>,
+        lookup: Option<Lookup>,
+    ) {
+        let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
+        self.after
+            .spawn(async move {
+                sent.await;
+                if let Some(request) = request {
+                    with(&core, |door| roms::replied(door, &request));
+                }
+                send_pending::<G>(&core, &conn).await;
+                if let Some(lookup) = lookup {
+                    roms::finish_lookup(&core, &*gd, lookup).await;
+                    send_pending::<G>(&core, &conn).await;
+                }
+            })
+            .detach();
+    }
+
+    async fn request(
+        &self,
+        scope: &str,
+        args: &Dict,
+        header: &Header<'_>,
+        conn: &Connection,
+    ) -> Opened {
+        let args = args_of(args);
+        as_app(&self.core, header, conn, Opened::refused, |door, caller| {
+            roms::request_access(door, caller, scope, &args, Instant::now())
+        })
+        .await
+    }
+
+    async fn list(
+        &self,
+        scope: &str,
+        offset: u32,
+        limit: u32,
+        header: &Header<'_>,
+        conn: &Connection,
+    ) -> Result<Vec<Dict>, Status> {
+        let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
+        let caller = app.caller();
+        let page = roms::list_roms(
+            &self.core,
+            &*self.gd,
+            &caller,
+            scope,
+            offset,
+            limit,
+            Instant::now(),
+        )
+        .await;
+        app.settle(&self.core, conn).await;
+        page
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn open(
+        &self,
+        id: &str,
+        header: &Header<'_>,
+        conn: &Connection,
+    ) -> Result<Vec<(String, Held<BusFd>)>, Status> {
+        let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
+        let caller = app.caller();
+        let set = roms::open_rom(&self.core, &*self.gd, &caller, id, Instant::now()).await;
+        app.settle(&self.core, conn).await;
+        Ok(set?.into_members())
+    }
+}
+
+/// A status and a list, the shape of ListRoms and OpenRom.
+fn listed<T>(answer: Result<Vec<T>, Status>) -> (String, Vec<T>) {
+    match answer {
+        Ok(list) => (Status::Ok.as_str().to_owned(), list),
+        Err(status) => (status.as_str().to_owned(), Vec::new()),
+    }
+}
+
+/// The Roms interface. zvariant has no fd type off Unix, so the host build serves no OpenRom; the
+/// contract test lists it as not built there, and OpenRomArt (declared only) everywhere. One macro
+/// holds the shared methods, so both builds serve the same code (as ruya-gamedata's interface).
+macro_rules! roms_interface {
+    ($($linux_only:tt)*) => {
+        #[interface(name = "org.ruyaos.Platform1.Roms")]
+        impl<G: BusGameData> RomsIface<G> {
+            /// The id is replied first; everything of the request is sent after that reply.
+            async fn request_rom_access(
+                &self,
+                scope: &str,
+                args: Dict,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                let opened = self.request(scope, &args, &header, conn).await;
+                let (request, sent) = ResponseDispatchNotifier::new(opened.request.clone());
+                if opened.status == Status::Ok {
+                    let _ = self.opened.try_send(());
+                    self.after_reply(conn, sent, Some(opened.request), opened.lookup);
+                }
+                (opened.status.as_str().to_owned(), request)
+            }
+
+            async fn cancel_rom_access(
+                &self,
+                request: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> ResponseDispatchNotifier<String> {
+                let status = as_app(&self.core, &header, conn, |s| s, |door, caller| {
+                    roms::cancel_access(door, caller, request, Instant::now())
+                })
+                .await;
+                let (reply, sent) = ResponseDispatchNotifier::new(status.as_str().to_owned());
+                self.after_reply(conn, sent, None, None);
+                reply
+            }
+
+            async fn list_roms(
+                &self,
+                scope: &str,
+                offset: u32,
+                limit: u32,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<Dict>) {
+                listed(self.list(scope, offset, limit, &header, conn).await)
+            }
+
+            #[zbus(signal)]
+            pub async fn rom_access_response(
+                emitter: &SignalEmitter<'_>,
+                request: &str,
+                status: &str,
+                roms: &[String],
+            ) -> zbus::Result<()>;
+
+            $($linux_only)*
+        }
+    };
+}
+
+#[cfg(target_os = "linux")]
+roms_interface! {
+    /// The members' fds drop once the reply was sent, and only then their seat.
+    async fn open_rom(
+        &self,
+        id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<(String, Held<BusFd>)>) {
+        listed(self.open(id, &header, conn).await)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+roms_interface! {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owned(v: Value<'_>) -> OwnedValue {
+        OwnedValue::try_from(v).expect("no fd")
+    }
+
+    #[test]
+    fn args_are_read_by_type() {
+        let mut dict = Dict::new();
+        dict.insert("system".into(), owned(Value::from("snes")));
+        dict.insert("several".into(), owned(Value::from(true)));
+        dict.insert("sha1s".into(), owned(Value::from(vec!["a".to_owned()])));
+        dict.insert("other".into(), owned(Value::from(7u32)));
+        let args = args_of(&dict);
+        assert_eq!(args["system"], ArgValue::Str("snes".into()));
+        assert_eq!(args["several"], ArgValue::Bool(true));
+        assert_eq!(args["sha1s"], ArgValue::Strs(vec!["a".into()]));
+        assert_eq!(args["other"], ArgValue::Other);
+        // What the shell is shown reads back the same.
+        let mut known = args.clone();
+        known.remove("other");
+        assert_eq!(args_of(&args_dict(&known)), known);
+    }
+
+    /// RUY-1357 criterion 4 (Linux, CI): the fds of an OpenRom round trip, counted in
+    /// /proc/self/fd, are all closed once the reply (a real zbus message with its own copies) is
+    /// gone, on success and on every error path; the door keeps none. Only fds of this test's
+    /// files are counted, so other tests running beside it do not disturb the count.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_door_keeps_no_fd_after_an_open_rom() {
+        use crate::door::tests::{World, APP};
+        use crate::gamedata::fake::entry;
+        use crate::roms::{open_rom, Roms, INTERFACE};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Mutex;
+
+        struct Files {
+            dir: tempfile::TempDir,
+            fail: AtomicBool,
+        }
+        impl GameData for Files {
+            type Record = Dict;
+            type Fd = BusFd;
+            async fn list_entries(
+                &self,
+                _: &Filter,
+                _: u32,
+                _: u32,
+            ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
+                Ok(Vec::new())
+            }
+            async fn open_entry(&self, _: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+                let opened: Vec<(String, BusFd)> = ["a.cue", "a (1).bin", "a (2).bin"]
+                    .iter()
+                    .map(|name| {
+                        let file = std::fs::File::open(self.dir.path().join(name)).expect("opens");
+                        (
+                            (*name).to_owned(),
+                            BusFd::from(std::os::fd::OwnedFd::from(file)),
+                        )
+                    })
+                    .collect();
+                if self.fail.load(Ordering::SeqCst) {
+                    return Err(GameDataStatus::Failed);
+                }
+                Ok(opened)
+            }
+        }
+        let files = Files {
+            dir: tempfile::tempdir().expect("temp dir"),
+            fail: AtomicBool::new(false),
+        };
+        for name in ["a.cue", "a (1).bin", "a (2).bin"] {
+            std::fs::write(files.dir.path().join(name), name).expect("written");
+        }
+        let open_here = || {
+            std::fs::read_dir("/proc/self/fd")
+                .expect("/proc/self/fd")
+                .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+                .filter(|target| target.starts_with(files.dir.path()))
+                .count()
+        };
+
+        let mut w = World::new();
+        let (app, other) = (w.app(1, APP, "1"), w.app(1, APP, "2"));
+        let mut f = w.door();
+        f.door
+            .registry_mut()
+            .register_hooks(INTERFACE, Box::<Roms>::default())
+            .expect("registers");
+        assert_eq!(f.door.grant_launch("p1", APP, &entry(2), f.now), Status::Ok);
+        let now = f.now;
+        let core = Mutex::new(f.door);
+        let before = open_here();
+
+        let set =
+            futures_lite::future::block_on(open_rom(&core, &files, &app.caller(), &entry(2), now))
+                .expect("its launch rom");
+        let members = set.into_members();
+        assert_eq!(open_here(), before + 3, "the reply's fds");
+        let reply = zbus::Message::signal("/org/ruyaos/Platform1", "org.ruyaos.Test", "Reply")
+            .expect("a message")
+            .build(&("ok", &members))
+            .expect("built with its fds");
+        drop(members);
+        assert_eq!(
+            open_here(),
+            before + 3,
+            "the message's copies until it was sent"
+        );
+        drop(reply);
+        assert_eq!(open_here(), before, "success: the door keeps none");
+
+        // Errors: GameData1 failed after opening; no grant at all; the instance holds none.
+        files.fail.store(true, Ordering::SeqCst);
+        let failed =
+            futures_lite::future::block_on(open_rom(&core, &files, &app.caller(), &entry(2), now));
+        assert_eq!(failed.err(), Some(Status::Failed));
+        assert_eq!(open_here(), before, "failed: nothing kept");
+        files.fail.store(false, Ordering::SeqCst);
+        let refused = futures_lite::future::block_on(open_rom(
+            &core,
+            &files,
+            &other.caller(),
+            &entry(2),
+            now,
+        ));
+        assert_eq!(refused.err(), Some(Status::NotAllowed));
+        assert_eq!(open_here(), before, "not-allowed: nothing kept");
+    }
+
+    #[test]
+    fn a_record_without_its_keys_is_not_an_entry() {
+        let mut record = Dict::new();
+        record.insert("id".into(), owned(Value::from("0".repeat(32))));
+        record.insert("system".into(), owned(Value::from("snes")));
+        assert!(entry_of(record.clone()).is_none(), "no hashes");
+        let hashes: HashMap<String, String> = [("sha1".to_owned(), "ab".repeat(20))].into();
+        record.insert("hashes".into(), owned(Value::from(hashes)));
+        let entry = entry_of(record).expect("an entry");
+        assert_eq!(
+            (
+                entry.id.as_str(),
+                entry.system.as_str(),
+                entry.sha1.as_str()
+            ),
+            ("0".repeat(32).as_str(), "snes", "ab".repeat(20).as_str())
+        );
+    }
+}

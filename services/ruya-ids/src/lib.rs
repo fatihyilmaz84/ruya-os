@@ -47,6 +47,11 @@ pub const MAX_SYSTEM_ID: usize = 32;
 const RESERVED_SYSTEM_IDS: [&str; 2] = ["all", "manage"];
 /// The random bytes of a ROM entry id.
 pub const ENTRY_ID_BYTES: usize = 16;
+/// The most member files a ROM entry has (ADR-048 A10 point 3: a 99-track disc and its cue fit;
+/// one D-Bus message carries at most 253 fds, and neither OpenEntry nor OpenRom splits a set).
+/// ruya-gamedata's index refuses a larger entry; Platform1's door reserves this many fds per
+/// OpenRom in flight.
+pub const MAX_ENTRY_MEMBERS: usize = 128;
 
 /// What a Library1 item id names (ADR-041): the source and the id inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

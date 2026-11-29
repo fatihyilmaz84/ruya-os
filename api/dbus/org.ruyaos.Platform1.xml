@@ -6,23 +6,31 @@
   DRAFT (RUY-1098, lead-44 split of RUY-157). Served by ruya-platform (root) on the system bus at
   /org/ruyaos/Platform1. The crate, this contract and its tests are built (RUY-1098); the unit
   ruya-platform.service and the bus policy org.ruyaos.Platform1.conf are in the image (RUY-157:
-  profile users may call only Lifecycle and receive only its signals; Manage is root and
-  ruya-shell, NotifyLifecycle root only); scripts/vm-platform-check.sh checks it in the VM. The
-  design is docs/specs/03-services-and-apps.md §4.4 and docs/developers/api-surface.md.
+  profile users may call only Lifecycle and Roms and receive only their signals; Manage is root
+  and ruya-shell, NotifyLifecycle and GrantLaunch root only, and Manage's signals reach no profile
+  user); scripts/vm-platform-check.sh checks it in the VM. The design is
+  docs/specs/03-services-and-apps.md §4.4 and docs/developers/api-surface.md.
 
-  Two interfaces:
+  Three interfaces:
     org.ruyaos.Platform1.Lifecycle  public (every element tagged org.ruyaos.Stability
                                     experimental, Since 0): what a sandboxed app calls through its
                                     one bus permission, system-talk-name org.ruyaos.Platform1.
+    org.ruyaos.Platform1.Roms       public (every element tagged experimental, Since 0): the ROM
+                                    door (ADR-048 A10, A11; RUY-1357): an app asks for ROMs, the
+                                    player answers in the shell, and the app lists and opens what it
+                                    was given as read-only fds. Same permission, same identity.
     org.ruyaos.Platform1.Manage     internal, untagged: the shell (the per-app permission pane,
-                                    T-220) and root (ruya-session, RUY-1099). The service checks the
-                                    caller's uid itself as well (defence in depth; off in the
-                                    session-bus dev mode): ListCapabilities, ListPermissions,
-                                    SetPermission and ClearPermission root or ruya-shell,
-                                    NotifyLifecycle and GrantLaunch root only (org.ruyaos.Caller
-                                    "root").
+                                    T-220; the ROM request card and picker) and root (ruya-session,
+                                    RUY-1099). The service checks the caller's uid itself as well
+                                    (defence in depth; off in the session-bus dev mode):
+                                    ListCapabilities, ListPermissions, SetPermission,
+                                    ClearPermission, AnswerAccess, ListAccessRequests and HeldOpen
+                                    root or ruya-shell, NotifyLifecycle and GrantLaunch root only
+                                    (org.ruyaos.Caller "root"). Its two signals, AccessRequested and
+                                    AccessClosed, are broadcasts the bus policy lets only root and
+                                    ruya-shell receive.
 
-  Identity (Lifecycle): the caller is identified from its connection, never from an argument
+  Identity (Lifecycle, Roms): the caller is identified from its connection, never from an argument
   (ADR-022, RUY-157 step 1). GetConnectionCredentials gives ProcessFD (a pidfd of the caller's
   xdg-dbus-proxy), ProcessID and UnixUserID; the pidfd must be alive and name ProcessID; the
   process's /proc/<pid>/root/.flatpak-info names the app ([Application] name) and the instance
@@ -67,10 +75,11 @@
     "ok"                success
     "not-an-app"        the caller is not a sandboxed app of a signed-up profile (above)
     "not-allowed"       the player turned the capability off for this app and profile; the app's
-                        profile is not the active one (Register); the call does not fit the state
-                        (SaveDone without a Stopping before it); Manage: the caller may not manage,
-                        or may not change that key of that profile (an admin-only key, a temporary
-                        guest)
+                        profile is not the active one (Register, the Roms methods); the call does
+                        not fit the state (SaveDone without a Stopping before it); Roms: the
+                        instance holds no grant for that scope or id (whether or not it exists),
+                        or the request is not its own; Manage: the caller may not manage, or may
+                        not change that key of that profile (an admin-only key, a temporary guest)
     "rate-limited"      too many calls from this connection or this instance; Register: the
                         instance already has 8 registered connections
     "invalid-argument"  an argument is too long, has a control character or is not of its form
@@ -79,25 +88,31 @@
     "limit-reached"     SetPermission: the app already has 256 "rom.<sha1>" choices or 512 choices
                         in all in this profile, or the profile's permission file would pass 1 MiB;
                         nothing was written and nothing was dropped to make room (a key that is
-                        set may still change while the file does not grow past 1 MiB)
+                        set may still change while the file does not grow past 1 MiB);
+                        AnswerAccess: an "always" could not be stored for those reasons (the
+                        player's answer counted only this time), or the instance holds as many
+                        ROMs as it may this time (256)
     "not-registered"    SaveDone or NotifyLifecycle for an instance that did not Register; a
                         waiting "stopping" whose registration ended (its last connection left,
                         its profile was removed, the player turned the capability off)
     "saved"             NotifyLifecycle "stopping": the instance called SaveDone
     "timeout"           NotifyLifecycle "stopping": the deadline passed without a SaveDone
-    "cancelled"         the ROM door (planned, RUY-1357; ADR-048 A11): a ROM request ended without
-                        access, for any reason the app is not told apart (the player cancelled or
-                        chose Don't allow, a stored no, no match and the player imported none, the
-                        instance's earlier refusals, the time ran out)
-    "busy"              the ROM door (planned): the instance has a ROM request open already, or an
-                        OpenRom in flight
-    "not-found"         the ROM door (planned): OpenRom of an id the instance holds whose entry has
-                        since been deleted
-    "unavailable"       the ROM door (planned): a held id whose drive is absent; declared, never
-                        returned until in-place locations exist (ADR-048 A11 point 10)
-    "failed"           internal error (the permission file could not be read or written; a
+    "cancelled"         RomAccessResponse (ADR-048 A11): a ROM request ended without access, for
+                        any reason the app is not told apart (the player cancelled or chose Don't
+                        allow, a stored no, no match and the player imported none, the instance's
+                        earlier refusals, the app's CancelRomAccess, the instance ended, the time
+                        ran out)
+    "busy"              the ROM door: the instance has a ROM request open already, or an OpenRom
+                        in flight
+    "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
+                        deleted
+    "unavailable"       the ROM door: a held id whose drive is absent; declared, never returned
+                        until in-place locations exist (ADR-048 A11 point 10)
+    "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"
-                        while the systems file was not read when the service started)
+                        while the systems file was not read when the service started; the ROM
+                        door: GameData1 did not answer, or the instance holds as many ROMs as it
+                        may this time)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -145,6 +160,129 @@
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="deadline_ms" type="u"/>
     </signal>
+  </interface>
+
+  <interface name="org.ruyaos.Platform1.Roms">
+    <!-- Asks the player for ROMs (ADR-048 A11). The answer is only whether the request was opened:
+         "ok" and its `request` id (32 lowercase hex digits, opaque), sent before anything else of
+         the request. The request's outcome comes later, only as RomAccessResponse to this
+         instance's connections. `scope` and `args` (an unknown or missing key, or a value of
+         another type, is "invalid-argument"):
+           "pick"    system s (required), several b (default false): the shell's picker over one
+                     system, one ROM or up to 256
+           "hash"    system s, sha1s as: 1 to 16 distinct SHA-1s, 40 lowercase hex digits each,
+                     matched against an entry's primary hash (its record's hashes.sha1)
+           "system"  system s: every ROM of that system
+           "all"     no key: the whole collection
+         `system` is a system id of the image's systems file. For "hash", "system" and "all" the
+         player's stored choices are read first, before the collection is looked at: a stored no
+         ends the request as cancelled (RomAccessResponse), an allow grants it without asking
+         ("hash": the matching entries; with none the player is asked as for an unset key), and
+         unset asks the player. "pick" always opens the picker. One request per instance at a
+         time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
+         or when the instance ends. After the player cancelled or denied three requests of an
+         instance, every further request of it ends as cancelled at once. The answer itself is one
+         of "ok", "not-an-app", "invalid-argument",
+         "not-allowed" (the app's profile is not the active one), "busy", "rate-limited",
+         "failed". -->
+    <method name="RequestRomAccess">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="scope" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Ends the instance's own open request: it ends as cancelled (RomAccessResponse) and the
+         shell closes its card. An id that is not an open request of this instance, unknown or
+         another's, is "not-allowed" alike. Allowed from a profile that is not the active one (the
+         app may still tidy up). "ok", "not-an-app", "invalid-argument", "not-allowed",
+         "rate-limited", "failed". -->
+    <method name="CancelRomAccess">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="request" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The outcome of a request, sent to the instance's connections alone (unicast, never
+         broadcast), always after RequestRomAccess answered its id. `status` is one of three:
+         "ok" (access granted: `roms` holds the entry ids this instance holds now for a "pick" or a
+         "hash", empty for "system" and "all", whose ROMs ListRoms lists), "cancelled" (no access,
+         for any reason: the app is not told which, so it learns nothing of the collection) or
+         "failed" (an internal error, or the instance holds as many ROMs as it may this time).
+         `roms` is empty unless "ok". -->
+    <signal name="RomAccessResponse">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="request" type="s"/>
+      <arg name="status" type="s"/>
+      <arg name="roms" type="as"/>
+    </signal>
+
+    <!-- One page of the ROMs the instance may open, ordered by system, then title, then id:
+         `scope` "held" (the entries it holds this time: a pick, a hash match, the ROM it was
+         started with), a system id (that system's entries, with "roms.<system>" or "roms.all"
+         allowed) or "all" (the collection, with "roms.all" allowed). `offset` skips that many, at
+         most `limit` are returned (capped at 500); a page past the end is "ok" and empty. Each
+         entry is exactly GameData1's Entry record, forwarded unchanged:
+
+         Entry record (a{sv}), keys:
+           id         s         the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
+           title      s         the display title (the import's, else the primary member's name)
+           system     s         its system id (systems.toml)
+           region     s         the region, as the identification database names it; absent when
+                                unknown
+           hashes     a{ss}     the primary member's hashes by algorithm: "sha1" always, "crc32"
+                                and "md5" when known, lowercase hex (ADR-048 A10 point 6: the file
+                                itself; for cue/gdi the first data track; for m3u the first disc's
+                                primary)
+           members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
+                                in bytes, its hashes as above)
+           available  b         the entry can be opened now; always true for the internal
+                                collection (a drive's entries are later, RUY-1155)
+
+         Outside a grant "not-allowed", whether or not the system has entries. "ok",
+         "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListRoms">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="scope" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="roms" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Read-only fds of every member of the entry `id`, one per member in the record's order,
+         each with its file name (a multi-disc or cue/bin set is one entry and is never split; at
+         most 128 members). The service keeps no fd after its reply; the app's fds stay valid until
+         it closes them, also when the permission is taken back later. One OpenRom in flight per
+         instance (a second is "busy"), and the door holds at most 512 fds in flight for every app
+         together ("rate-limited"). An id the instance holds no grant for is "not-allowed", whether
+         or not it exists. "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (an
+         id the instance holds whose entry has since been deleted), "unavailable" (declared: a
+         held id whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
+    <method name="OpenRom">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="members" type="a(sh)" direction="out"/>
+    </method>
+
+    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod): a
+         read-only fd of the entry's box art, with OpenRom's grant rules. "ok", "not-an-app",
+         "invalid-argument", "not-allowed", "not-found", "unavailable", "rate-limited",
+         "failed". -->
+    <method name="OpenRomArt">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="art" type="h" direction="out"/>
+    </method>
   </interface>
 
   <interface name="org.ruyaos.Platform1.Manage">
@@ -242,6 +380,75 @@
       <arg name="event" type="s" direction="in"/>
       <arg name="value_ms" type="t" direction="in"/>
       <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- A ROM request the player has to answer (ADR-048 A11 point 3): the card or the picker for
+         `app` of `profile`, with the request's `scope` and its `args` as RequestRomAccess takes
+         them, every key written ("pick": system and several; "hash": system and sha1s; "system":
+         system; "all": none). Sent once per request, as a broadcast that the bus policy lets only
+         root and ruya-shell receive; the shell answers it with AnswerAccess. -->
+    <signal name="AccessRequested">
+      <arg name="request" type="s"/>
+      <arg name="profile" type="s"/>
+      <arg name="app" type="s"/>
+      <arg name="scope" type="s"/>
+      <arg name="args" type="a{sv}"/>
+    </signal>
+
+    <!-- A request the shell was shown ended without its answer (the app's CancelRomAccess, the
+         instance ended, its profile was removed, the 600 s ran out): close its card. -->
+    <signal name="AccessClosed">
+      <arg name="request" type="s"/>
+    </signal>
+
+    <!-- The player's answer to an open request. `choice`: "always" (stored for the profile: the
+         keys of the request, "rom.<sha1>" of each chosen entry's primary hash, "roms.<system>" or
+         "roms.all"; a "pick" has no key, so it counts only this time, and so does a temporary
+         guest's), "once" (only this time: kept in memory for this instance, never written),
+         "deny" (stored as a no: the same keys; a "pick" stores nothing) or "cancel" (nothing
+         stored). `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
+         checked with GameData1 (its system, and for "hash" its primary SHA-1 against the
+         request's); empty for "system", "all", "deny" and "cancel". The app then hears
+         RomAccessResponse: granted with those ids for "always" and "once", cancelled for "deny"
+         and "cancel". The answer: "ok", "invalid-argument" (an unknown request or one not
+         waiting for the player, another choice, ids that do not fit the scope or are not the
+         request's entries:
+         nothing is granted and the request stays open), "not-allowed" (the caller may not
+         manage), "limit-reached" (an "always" was granted only this time: the store's caps, as
+         SetPermission; or the instance holds as many ROMs as it may: the app hears "failed"),
+         "failed" (GameData1 did not answer: the request stays open). -->
+    <method name="AnswerAccess">
+      <arg name="request" type="s" direction="in"/>
+      <arg name="choice" type="s" direction="in"/>
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The open requests waiting for the player, oldest first: what a restarted shell shows again
+         (a request outlives the shell; only its 600 s or its instance's end close it). Each is a
+         Request record, the arguments of AccessRequested:
+
+         Request record (a{sv}), keys:
+           request  s      the request id
+           profile  s      the profile of the app that asked
+           app      s      the app id
+           scope    s      "pick", "hash", "system" or "all"
+           args     a{sv}  the scope's arguments, every key written (as AccessRequested)
+
+         "ok", "not-allowed", "failed". -->
+    <method name="ListAccessRequests">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="requests" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- What each running app instance was handed by OpenRom: (profile, app id, instance: its
+         scope unit name, entry ids). A record ends with the instance (NotifyLifecycle "ended") or
+         its profile, not when a permission is taken back (the fds stay valid). The shell's unplug
+         warning asks GameData1 which of these ids are on a drive. "ok", "not-allowed",
+         "failed". -->
+    <method name="HeldOpen">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="held" type="a(sssas)" direction="out"/>
     </method>
   </interface>
 </node>

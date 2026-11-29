@@ -1,13 +1,21 @@
 //! An app for the runner: a child process (`ruya-platform-conformance peer`) that is one app of
-//! the mock's scenario (`RUYA_MOCK_APP`), opens connections and calls Lifecycle on them as the
-//! runner says on stdin, and reports every reply and every Lifecycle signal on stdout:
+//! the mock's scenario (`RUYA_MOCK_APP`), opens connections and calls Lifecycle and Roms on them
+//! as the runner says on stdin, and reports every reply and every Lifecycle and Roms signal on
+//! stdout:
 //!
-//!     open            -> opened <n>
-//!     call <n> <M>    -> reply <n> <status>  |  error <n> <D-Bus error name>
-//!     close <n>       -> closed <n>
-//!     (any time)         signal <n> <Member> [<argument>] unicast|broadcast
+//!     open                      -> opened <n>
+//!     call <n> <M>              -> reply <n> <status>  |  error <n> <D-Bus error name>
+//!     request <n> <scope> <json> -> reply <n> <status> <request>   (RequestRomAccess; json: the
+//!                                  args object, strings, booleans and string arrays)
+//!     cancel <n> <request>      -> reply <n> <status>              (CancelRomAccess)
+//!     list <n> <scope>          -> reply <n> <status> <ids>        (ListRoms, the first page)
+//!     open-rom <n> <id>         -> reply <n> <status> <names>      (OpenRom; every fd must be a
+//!                                  regular file opened read-only, else error <n> not-read-only)
+//!     art <n> <id>              -> reply <n> <status>  |  error ... (OpenRomArt)
+//!     close <n>                 -> closed <n>
+//!     (any time)                   signal <n> <Member> [<arguments>] unicast|broadcast
 //!
-//! [`Peer`] is the runner's side.
+//! A list of ids or names is joined with `|`, `-` when empty. [`Peer`] is the runner's side.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -16,11 +24,18 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use std::collections::HashMap as Map;
+
 use futures_lite::StreamExt;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::INTERFACE;
 use ruya_platform::mock::APP_ENV;
+use ruya_platform::roms::INTERFACE as ROMS;
+use zbus::zvariant::Value;
 use zbus::{Connection, MatchRule, MessageStream};
+
+/// The peer's commands that call Roms.
+const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "open-rom", "art"];
 
 /// How long the runner waits for a reply or a signal it expects.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -34,11 +49,21 @@ fn say(out: &Out, line: &str) {
     }
 }
 
+/// A list on one line: joined with `|`, `-` when empty.
+pub fn joined(items: &[String]) -> String {
+    if items.is_empty() {
+        "-".to_owned()
+    } else {
+        items.join("|")
+    }
+}
+
 /// The signal of `msg` as a line, `None` for anything else.
 fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
     let header = msg.header();
+    let interface = header.interface().map(|i| i.as_str().to_owned());
     if header.message_type() != zbus::message::Type::Signal
-        || header.interface().map(|i| i.as_str()) != Some(INTERFACE)
+        || !(interface.as_deref() == Some(INTERFACE) || interface.as_deref() == Some(ROMS))
     {
         return None;
     }
@@ -46,6 +71,13 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
     let arg = match member.as_str() {
         "Resume" => format!(" {}", msg.body().deserialize::<u64>().ok()?),
         "Stopping" => format!(" {}", msg.body().deserialize::<u32>().ok()?),
+        "RomAccessResponse" => {
+            let (request, status, roms) = msg
+                .body()
+                .deserialize::<(String, String, Vec<String>)>()
+                .ok()?;
+            format!(" {request} {status} {}", joined(&roms))
+        }
         _ => String::new(),
     };
     let to = match header.destination() {
@@ -62,10 +94,10 @@ async fn open(n: usize, out: Out) -> zbus::Result<Connection> {
         .unique_name()
         .map(|u| u.as_str().to_owned())
         .unwrap_or_default();
+    // Every signal of the door's object: `signal_line` keeps Lifecycle's and Roms'.
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(BUS_NAME)?
-        .interface(INTERFACE)?
         .path(OBJECT_PATH)?
         .build();
     let mut stream = MessageStream::for_match_rule(rule, &conn, None).await?;
@@ -95,6 +127,135 @@ async fn call(conn: &Connection, member: &str) -> String {
     }
 }
 
+/// A Roms call's reply as `reply <words>`, or `error <name>`; `read` turns the body into words.
+async fn roms_call<B>(
+    conn: &Connection,
+    member: &str,
+    body: &B,
+    read: impl FnOnce(&zbus::Message) -> Result<String, String>,
+) -> String
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    match conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(ROMS), member, body)
+        .await
+    {
+        Ok(msg) => match read(&msg) {
+            Ok(words) => format!("reply {words}"),
+            Err(err) => format!("error {err}"),
+        },
+        Err(zbus::Error::MethodError(name, _, _)) => format!("error {}", name.as_str()),
+        Err(err) => format!("error {err}"),
+    }
+}
+
+/// RequestRomAccess' args from a JSON object: strings, booleans and string arrays.
+fn args_of(json: &str) -> Result<Map<String, Value<'static>>, String> {
+    let object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(json).map_err(|e| format!("bad-args:{e}"))?;
+    object
+        .into_iter()
+        .map(|(key, value)| {
+            let value = match value {
+                serde_json::Value::String(s) => Value::from(s),
+                serde_json::Value::Bool(b) => Value::from(b),
+                serde_json::Value::Array(items) => Value::from(
+                    items
+                        .into_iter()
+                        .map(|i| i.as_str().map(str::to_owned).ok_or("bad-args:not-strings"))
+                        .collect::<Result<Vec<String>, _>>()?,
+                ),
+                _ => return Err("bad-args:type".to_owned()),
+            };
+            Ok((key, value))
+        })
+        .collect()
+}
+
+fn body<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
+    msg: &zbus::Message,
+) -> Result<T, String> {
+    msg.body()
+        .deserialize::<T>()
+        .map_err(|e| format!("not-its-shape:{e}"))
+}
+
+/// OpenRom's members: their names, once every fd was checked to be a regular file opened
+/// read-only (ADR-048 A4). The fds close when this returns.
+#[cfg(target_os = "linux")]
+fn members_of(msg: &zbus::Message) -> Result<String, String> {
+    use std::os::fd::{AsFd, AsRawFd};
+    let (status, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) = body(msg)?;
+    for (name, fd) in &members {
+        let owned = fd
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|e| format!("bad-fd:{e}"))?;
+        // SAFETY: F_GETFL only reads the flags of an fd this function owns.
+        let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFL) };
+        let read_only = flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDONLY;
+        let file = std::fs::File::from(owned);
+        let regular = file.metadata().map(|m| m.is_file()).unwrap_or(false);
+        if !regular || !read_only {
+            return Err(format!("not-read-only:{name}"));
+        }
+    }
+    let names: Vec<String> = members.into_iter().map(|(name, _)| name).collect();
+    Ok(format!("{status} {}", joined(&names)))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn members_of(_msg: &zbus::Message) -> Result<String, String> {
+    Err("no-fds-off-linux".to_owned())
+}
+
+/// The Roms commands: the reply line's words after `reply`/`error`.
+async fn roms_command(conn: &Connection, words: &[&str]) -> String {
+    match words {
+        ["request", _, scope, json] => match args_of(json) {
+            Ok(args) => {
+                roms_call(conn, "RequestRomAccess", &(*scope, args), |m| {
+                    let (status, request): (String, String) = body(m)?;
+                    Ok(format!(
+                        "{status} {}",
+                        if request.is_empty() { "-" } else { &request }
+                    ))
+                })
+                .await
+            }
+            Err(err) => format!("error {err}"),
+        },
+        ["cancel", _, request] => {
+            roms_call(conn, "CancelRomAccess", &(*request,), body::<String>).await
+        }
+        ["list", _, scope] => {
+            roms_call(conn, "ListRoms", &(*scope, 0u32, 500u32), |m| {
+                let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
+                    body(m)?;
+                let ids: Vec<String> = roms
+                    .iter()
+                    .filter_map(|r| {
+                        r.get("id")
+                            .and_then(|v| <&str>::try_from(&**v).ok())
+                            .map(str::to_owned)
+                    })
+                    .collect();
+                Ok(format!("{status} {}", joined(&ids)))
+            })
+            .await
+        }
+        ["open-rom", _, id] => roms_call(conn, "OpenRom", &(*id,), members_of).await,
+        ["art", _, id] => {
+            roms_call(conn, "OpenRomArt", &(*id,), |m| {
+                body::<(String,)>(m).map(|b| b.0)
+            })
+            .await
+        }
+        _ => "error unknown-command".to_owned(),
+    }
+}
+
 /// The peer process: commands on stdin until it closes.
 pub fn serve() -> ExitCode {
     let out: Out = Arc::new(Mutex::new(std::io::stdout()));
@@ -118,6 +279,21 @@ pub fn serve() -> ExitCode {
                 let n = conn_at(words.get(1));
                 let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
                     Some(c) => futures_lite::future::block_on(call(c, member)),
+                    None => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            [command, n, ..] if ROMS_COMMANDS.contains(command) => {
+                // The JSON of `request` is one word only when it has no space: keep it whole.
+                let words: Vec<&str> = if *command == "request" {
+                    line.splitn(4, ' ').collect()
+                } else {
+                    words.clone()
+                };
+                let n = n.parse::<usize>().ok();
+                let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
+                    Some(c) => futures_lite::future::block_on(roms_command(c, &words)),
                     None => "error no-such-connection".into(),
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
@@ -225,13 +401,19 @@ impl Peer {
 
     /// Calls `member` on connection `n`: the status, or `error <name>` for a D-Bus error.
     pub fn call(&mut self, n: usize, member: &str) -> Result<String, String> {
-        self.send(&format!("call {n} {member}"))?;
+        self.command(&format!("call {n} {member}"))
+    }
+
+    /// Sends a call command (`call`, or a Roms one: module doc): the reply's words after
+    /// `reply <n>`, or `error <name>` for an error.
+    pub fn command(&mut self, command: &str) -> Result<String, String> {
+        self.send(command)?;
         let line = self.answer()?;
         let mut words = line.splitn(3, ' ');
         match (words.next(), words.next(), words.next()) {
-            (Some("reply"), _, Some(status)) => Ok(status.to_owned()),
+            (Some("reply"), _, Some(rest)) => Ok(rest.to_owned()),
             (Some("error"), _, Some(name)) => Ok(format!("error {name}")),
-            _ => Err(format!("{member}: {line}")),
+            _ => Err(format!("{command}: {line}")),
         }
     }
 
