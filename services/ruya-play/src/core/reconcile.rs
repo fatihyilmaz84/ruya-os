@@ -202,7 +202,7 @@ fn origin_in(active: &Dir) -> Option<String> {
 /// Opens the deployment folder of the app `play.<id>` (`app/play.<id>/current/active`, where
 /// Flatpak's own `current` and `active` are links, resolved once here) and returns it only when it
 /// is one this service made, i.e. its `deploy` file, read through the opened folder, names
-/// [`ruya_play_art::PLAY_REMOTE`]. `.play` is a real top-level domain, so a Flathub app can be
+/// [`ruya_flatpak::PLAY_REMOTE`]. `.play` is a real top-level domain, so a Flathub app can be
 /// named `play.<something>`; nothing else in this service may adopt, verify or read it. A missing
 /// or unreadable `deploy` file, a name that is not a [`plain_id`] and any other origin (a prefix
 /// of ours too) are not ours. The one origin check of every reader of `app/play.*`: the caller
@@ -217,7 +217,7 @@ pub fn open_ours(installation: &Path, id: &str) -> Option<Dir> {
         .join("current")
         .join("active");
     let active = Dir::open_root(&std::fs::canonicalize(link).ok()?).ok()?;
-    (origin_in(&active).as_deref() == Some(ruya_play_art::PLAY_REMOTE)).then_some(active)
+    (origin_in(&active).as_deref() == Some(ruya_flatpak::PLAY_REMOTE)).then_some(active)
 }
 
 /// Is the deployed app `play.<id>` one this service made? See [`open_ours`].
@@ -557,7 +557,7 @@ mod tests {
                 "play.com.example.hub" => "flathub",
                 "play.com.example.evil" => "ruyaos-play-local-evil",
                 "play.com.example.nodeploy" => "",
-                _ => ruya_play_art::PLAY_REMOTE,
+                _ => ruya_flatpak::PLAY_REMOTE,
             };
             let files = root
                 .path()

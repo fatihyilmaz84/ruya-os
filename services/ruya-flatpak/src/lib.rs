@@ -6,6 +6,12 @@
 pub mod oars;
 pub mod scope;
 
+/// The system Flatpak remote `ruya-play` installs every `.play` app from. Only apps that came
+/// from it carry files the console wrote (art, `trust.json`); `ruya-library` trusts nothing from
+/// another remote (`.play` is a real top-level domain: Flathub may ship a `play.*` app).
+/// `ruya-store` refuses to add a remote of this name (`Store1.AddRemote`, RUY-1270).
+pub const PLAY_REMOTE: &str = "ruyaos-play-local";
+
 /// A Flatpak application id: reverse-DNS, ASCII letters, digits, `_` and `-`, at least two dots,
 /// no empty element, none starting with a digit, at most 255 characters (Flatpak's own limit).
 /// Everything that reaches the `flatpak` command line has passed this.

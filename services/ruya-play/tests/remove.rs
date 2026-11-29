@@ -254,7 +254,7 @@ fn only_an_app_of_ours_is_unknown_or_removed() {
         .iter()
         .all(|j| j.kind != JobKind::Remove));
     // Turned foreign between the queueing and the run: never uninstalled.
-    write_deploy(&h.cfg.flatpak, ID, ruya_play_art::PLAY_REMOTE);
+    write_deploy(&h.cfg.flatpak, ID, ruya_flatpak::PLAY_REMOTE);
     let (status, _) = h.importer.queue_remove(ID);
     assert_eq!(status, MethodStatus::Ok);
     write_deploy(&h.cfg.flatpak, ID, "flathub");

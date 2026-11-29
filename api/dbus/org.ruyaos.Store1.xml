@@ -29,7 +29,9 @@
                         admin; high-risk permissions need the admin PIN at install, which the shell
                         checks via Profiles1)
     "invalid"           malformed argument (for the permission calls also: an unknown key, or a
-                        key the app does not ask for: an override never grants)
+                        key the app does not ask for: an override never grants; for AddRemote
+                        also the reserved name "ruyaos-play-local", the remote ruya-play installs
+                        every .play app from)
     "not-withdrawable"  WithdrawPermission/RestorePermission of a key the console leaves alone
     "unknown-job"       PauseJob/ResumeJob/CancelJob/MoveJob: no job with that id in the table
     "wrong-state"       PauseJob of a job that is not running or queued, ResumeJob of a job that is
@@ -309,7 +311,8 @@
       <arg name="remotes" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Admin only (no UI yet). Unsigned remotes are refused with status "invalid". -->
+    <!-- Admin only (no UI yet). Unsigned remotes and the reserved name
+         "ruyaos-play-local" are refused with status "invalid". -->
     <method name="AddRemote">
       <arg name="name" type="s" direction="in"/>
       <arg name="url" type="s" direction="in"/>

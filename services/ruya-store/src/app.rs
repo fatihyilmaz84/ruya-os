@@ -154,7 +154,7 @@ impl App {
         } else {
             &self.remote
         };
-        from == ruya_play_art::PLAY_REMOTE
+        from == ruya_flatpak::PLAY_REMOTE
     }
 
     /// Name, summary or id contains the query, ignoring case. "" matches everything.

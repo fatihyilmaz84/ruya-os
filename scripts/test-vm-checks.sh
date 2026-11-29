@@ -1093,9 +1093,9 @@ expect_contains "vm-store-check.sh playmanaged: a queued job is not a refusal" \
 expect_contains "vm-store-check.sh playmanaged: a failed call has no status" \
     "[$(echo 'Call failed: Access denied' | store_status_of)]" '[]'
 grep -q '^play_remote=ruyaos-play-local$' "$here/vm-store-check.sh" \
-    && grep -q 'pub const PLAY_REMOTE: &str = "ruyaos-play-local";' "$here/../services/ruya-play-art/src/lib.rs" \
-    && pass "vm-store-check.sh playmanaged: the stand-in remote is ruya_play_art::PLAY_REMOTE" \
-    || fail "vm-store-check.sh playmanaged: play_remote differs from ruya_play_art::PLAY_REMOTE"
+    && grep -q 'pub const PLAY_REMOTE: &str = "ruyaos-play-local";' "$here/../services/ruya-flatpak/src/lib.rs" \
+    && pass "vm-store-check.sh playmanaged: the stand-in remote is ruya_flatpak::PLAY_REMOTE" \
+    || fail "vm-store-check.sh playmanaged: play_remote differs from ruya_flatpak::PLAY_REMOTE"
 # The clean-up removes only the stand-in this check made (by its URL), never the console's real remote, and the
 # check traps EXIT so a killed run leaves none.
 play_remote=ruyaos-play-local; pwork=/var/lib/ruya-store-perms-test

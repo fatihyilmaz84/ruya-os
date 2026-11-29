@@ -240,7 +240,7 @@ fn an_app_that_turns_foreign_between_queue_and_run_is_refused() {
 fn a_deployment_without_files_is_unknown_app() {
     let (h, _) = harness();
     // Ours (a `deploy` naming our remote) but no `files/` folder.
-    write_deploy(&h.cfg.flatpak, ID, ruya_play_art::PLAY_REMOTE);
+    write_deploy(&h.cfg.flatpak, ID, ruya_flatpak::PLAY_REMOTE);
     assert_eq!(
         h.importer.queue_verify(ID),
         (MethodStatus::UnknownApp, String::new())

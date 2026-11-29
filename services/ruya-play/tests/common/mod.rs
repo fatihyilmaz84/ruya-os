@@ -721,7 +721,7 @@ pub fn mode(_path: &Path, _bits: u32) {}
 pub fn deploy(h: &Harness, id: &str, fx: &Fx) -> PathBuf {
     let files = files_dir(h, id);
     std::fs::create_dir_all(&files).unwrap();
-    write_deploy(&h.cfg.flatpak, id, ruya_play_art::PLAY_REMOTE);
+    write_deploy(&h.cfg.flatpak, id, ruya_flatpak::PLAY_REMOTE);
     for (p, d) in &fx.files {
         let full = files.join(p);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -792,7 +792,7 @@ pub fn installed_with(perms: serde_json::Value, new: Fx) -> Harness {
     write_deploy(
         &h.cfg.flatpak,
         "com.example.mini",
-        ruya_play_art::PLAY_REMOTE,
+        ruya_flatpak::PLAY_REMOTE,
     );
     let play_json = serde_json::json!({"format": 1, "id": "com.example.mini", "build": 1, "permissions": perms});
     std::fs::write(files.join("play.json"), play_json.to_string()).unwrap();
