@@ -3009,12 +3009,16 @@ FocusScope {
             return (top.glyphFamily ?? "") === "" ? own
                 : own.map(h => Object.assign({ family: top.glyphFamily, confirmMode: top.glyphConfirmMode }, h))
         }
+        // Accept on a Recent card starts the item (resumes it while it runs), like a card grid (RUY-1337); on the
+        // hero's pills it chooses between Play and Details.
+        const recentCard = home.shown && !libraryEmpty && recentRow.activeFocus
+        const accept = { action: "accept", text: !recentCard ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }
         if (homeOptionsAvailable) {
-            return [{ action: "accept", text: qsTr("Select") },
+            return [accept,
                     { action: "options", text: qsTr("Options") },
                     { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
         }
-        return [{ action: "accept", text: qsTr("Select") },
+        return [accept,
                 { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
     }
     readonly property PinPad pinPadInPicker: picker.pinPadItem

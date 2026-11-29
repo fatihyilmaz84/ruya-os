@@ -21,12 +21,16 @@ Page {
         .map(g => g.id)
 
     // On the filter row A steps the choice: the row's own hints (Change, Next) and the section switch (RUY-542).
+    // A on a card opens the game (resumes it while it runs), the verb the Apps page uses (RUY-1337); the empty page
+    // has the Store button to select.
+    readonly property string acceptVerb: Library.games.length === 0 ? qsTr("Select")
+        : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app")
     hints: filterRow.activeFocus ? filterRow.hints.concat([{ actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
-         : grid.optionsOffered ? [{ action: "accept", text: qsTr("Select") },
+         : grid.optionsOffered ? [{ action: "accept", text: page.acceptVerb },
                                   { action: "options", text: qsTr("Options") },
                                   { action: "back", text: qsTr("Back") },
                                   { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
-                               : [{ action: "accept", text: qsTr("Select") },
+                               : [{ action: "accept", text: page.acceptVerb },
                                   { action: "back", text: qsTr("Back") },
                                   { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
 
