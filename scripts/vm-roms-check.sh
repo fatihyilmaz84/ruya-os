@@ -95,6 +95,9 @@ put_helpers() {
 # restart_unit: restart the service and wait until it answers on the bus (at most 10 s).
 restart_unit() {
     local i
+    # Six restarts in a few seconds (fd, inplace, xdev and their clean-ups) pass systemd's start limit (5 in 10 s):
+    # without this the unit stays failed and every later mode finds it dead (lead-58, the 0.0.112 queue).
+    systemctl reset-failed "$unit" 2>/dev/null
     systemctl restart "$unit" || return 1
     for i in $(seq 1 50); do
         call ListSystems | grep -q '"ok"' && return 0
@@ -167,7 +170,8 @@ unplant() {
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
     rm -rf "$work/index-backup"
     planted=0
-    restart_unit >/dev/null 2>&1 || echo "WARN: $unit did not come back after the clean-up"
+    # A check must never report green while it leaves the service dead for the next one.
+    restart_unit >/dev/null 2>&1 || { echo "FAIL: $unit did not come back after the clean-up"; exit 1; }
 }
 trap unplant EXIT
 
