@@ -251,6 +251,7 @@ Item {
             verify(!ids.includes("play"), "no Open while it runs")
             compare(menu().rows.find(r => r.id === "close").label, "Close app")
             verify(grid.currentItem.anchored, "the card keeps its lift")
+            compare(findChild(menu(), "optionsSheet").color, Theme.panel, "opaque over the Apps art, as over the Games art")
             keyClick(Qt.Key_Escape)
             verify(grid.activeFocus)
             compare(tc.shell.currentPage, "apps", "Back closed the menu only")

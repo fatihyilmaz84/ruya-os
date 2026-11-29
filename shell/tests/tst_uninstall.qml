@@ -588,6 +588,72 @@ Item {
             tryVerify(() => grid.activeFocus && grid.currentItem.itemId === "steam:730", 2000, "the previous card")
         }
 
+        // ---- the Apps page (RUY-1150): the same focus rule through the Shell's "apps" surface ----
+
+        readonly property string player: "flatpak:org.example.Player"
+        readonly property string browser: "flatpak:org.example.Browser"
+        readonly property string playerApp: "org.example.Player"
+        readonly property string browserApp: "org.example.Browser"
+
+        // The mock Store knows the two apps but has them not installed (Uninstall needs it): install them and wait.
+        function installTheApps() {
+            Store.install(tc.playerApp)
+            Store.install(tc.browserApp)
+            tryVerify(() => Store.app(tc.playerApp).installed && Store.app(tc.browserApp).installed, 10000, "both apps installed")
+        }
+
+        function openApps() {
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(find("sectionNav").currentKey, "apps")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "apps")
+            tryVerify(() => find("appsGrid").activeFocus, 2000)
+            wait(50)                                    // the Return that opened it is released
+        }
+
+        function test_apps_focus_goes_to_the_next_card_and_then_to_open_the_store() {
+            start()
+            installTheApps()
+            openApps()
+            const grid = find("appsGrid")
+            compare(grid.currentItem.itemId, tc.player, "Open Player is the first card")
+            compare(grid.count, 2)
+            keyClick(Qt.Key_Menu)
+            chooseUninstall()
+            goAndPin("1234")
+            tryVerify(() => Store.app(tc.playerApp).installed === false, 5000)
+            tryVerify(() => toastTexts().indexOf("Open Player was uninstalled.") >= 0, 2000)
+            Library.mockRemoveItem(tc.player)
+            tryVerify(() => grid.count === 1, 2000)
+            tryVerify(() => grid.activeFocus && grid.currentIndex === 0 && grid.currentItem.itemId === tc.browser, 2000, "the next card")
+            // The last app goes: the Open Store button has the focus.
+            keyClick(Qt.Key_Menu)
+            chooseUninstall()
+            goAndPin("1234")
+            tryVerify(() => Store.app(tc.browserApp).installed === false, 5000)
+            Library.mockRemoveItem(tc.browser)
+            tryVerify(() => find("appsOpenStore").activeFocus, 2000, "Open Store")
+            compare(tc.shell.currentPage, "apps", "the focus stayed on the Apps page")
+        }
+
+        function test_apps_the_last_card_hands_the_focus_to_the_previous_one() {
+            start()
+            installTheApps()
+            openApps()
+            const grid = find("appsGrid")
+            keyClick(Qt.Key_Right)
+            compare(grid.currentItem.itemId, tc.browser, "Web Browser is the last card")
+            keyClick(Qt.Key_Menu)
+            chooseUninstall()
+            goAndPin("1234")
+            tryVerify(() => Store.app(tc.browserApp).installed === false, 5000)
+            Library.mockRemoveItem(tc.browser)
+            tryVerify(() => grid.count === 1, 2000)
+            tryVerify(() => grid.activeFocus && grid.currentItem.itemId === tc.player, 2000, "the previous card")
+        }
+
         // ---- the dialog owns the rule of which service removes an app (RUY-925) ----
 
         readonly property string hopper: "play.com.example.starhopper"
