@@ -362,29 +362,9 @@ fn screenshots(list: &[Screenshot]) -> Value<'static> {
     Value::Array(out)
 }
 
-/// The job record v2 (ListJobs, JobChanged): every key, always.
+/// The job record v2 (ListJobs, JobChanged): every key, always (`ruya_jobs::record`).
 pub fn job_record(job: &JobInfo) -> Dict {
-    dict(vec![
-        ("id", Value::from(job.id.clone())),
-        ("source", Value::from("store")),
-        ("kind", Value::from(job.kind.as_str())),
-        ("app", Value::from(job.app.clone())),
-        ("title", Value::from(job.title.clone())),
-        ("state", Value::from(job.state.as_str())),
-        ("status", Value::from(job.status.map_or("", |s| s.as_str()))),
-        ("reason", Value::from(job.reason.as_str())),
-        ("detail", Value::from(job.detail.clone())),
-        ("phase", Value::from(job.phase.as_str())),
-        ("percent", Value::from(job.percent)),
-        ("bytes_done", Value::from(job.bytes_done)),
-        ("bytes_total", Value::from(job.bytes_total)),
-        ("rate_bps", Value::from(job.rate_bps)),
-        ("eta_s", Value::from(job.eta_s)),
-        ("position", Value::from(job.position)),
-        ("resumable", Value::from(job.resumable())),
-        ("started", Value::from(job.started)),
-        ("finished", Value::from(job.finished)),
-    ])
+    job.to_record().dict()
 }
 
 /// One day of GetDownloadStats.

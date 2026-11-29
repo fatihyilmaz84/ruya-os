@@ -104,7 +104,7 @@ fn the_job_record_is_served_unchanged() {
     running.progress(&bytes(0, 100_000_000), 0);
     running.progress(&bytes(10_000_000, 100_000_000), 1000);
     assert_eq!(
-        record_lines(&job_dict(&running.record(1000))),
+        record_lines(&job_dict(&running.to_record(1000))),
         [
             "app s \"\"",
             "bytes_done t uint64 10000000",
@@ -130,7 +130,7 @@ fn the_job_record_is_served_unchanged() {
     paused.progress(&bytes(400, 1000), 0);
     paused.pause("playing");
     assert_eq!(
-        record_lines(&job_dict(&paused.record(5000))),
+        record_lines(&job_dict(&paused.to_record(5000))),
         [
             "app s \"\"",
             "bytes_done t uint64 400",
@@ -164,7 +164,7 @@ fn the_job_record_is_served_unchanged() {
     );
     finished.finish("ok", 400);
     assert_eq!(
-        record_lines(&job_dict(&finished.record(1000))),
+        record_lines(&job_dict(&finished.to_record(1000))),
         [
             "app s \"\"",
             "bytes_done t uint64 1000",

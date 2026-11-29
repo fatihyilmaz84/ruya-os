@@ -1232,6 +1232,7 @@ dependencies = [
  "ruya-calendar",
  "serde_json",
  "tempfile",
+ "zvariant",
 ]
 
 [[package]]
@@ -1334,6 +1335,7 @@ dependencies = [
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-ids",
+ "ruya-jobs",
  "ruya-play-art",
  "ruya-play-format",
  "ruya-play-trust",

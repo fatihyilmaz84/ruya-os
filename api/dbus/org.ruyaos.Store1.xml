@@ -50,7 +50,8 @@
 
   Job record v2 (ADR-026, RUY-28; ListJobs and JobChanged). Update1 and Play1 use the same record,
   with their own source; the shell's Downloads model merges the three by `source`. Unknown numbers
-  are 0, never a guess.
+  are 0, never a guess. One builder serves it in all three (`ruya_jobs::record`, RUY-1312): the
+  keys below except `detail`, which only Store1 adds (Play1 adds `path`).
 
   Job record (a{sv}), keys:
     id           s   the job name returned by Install/Uninstall/Update/Rollback

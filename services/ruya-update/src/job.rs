@@ -5,6 +5,7 @@
 
 use crate::bootc::Progress;
 use ruya_jobs::rate::{eta_s, Rate};
+use ruya_jobs::record::State;
 
 /// `percent` when every byte has arrived; the import and the deploy take it to `INSTALL_END`.
 pub const DOWNLOAD_END: u32 = 90;
@@ -16,13 +17,13 @@ pub const INSTALL_END: u32 = 99;
 pub const SOURCE: &str = "update";
 pub const KIND: &str = "os";
 
-/// The finished job's `status` (stable API).
-pub const STATUS_OK: &str = "ok";
-pub const STATUS_FAILED: &str = "failed";
-pub const STATUS_CANCELLED: &str = "cancelled";
-/// `reason` of a job the download policy paused (RUY-31); "" for the user's own pause.
-pub const REASON_PLAYING: &str = "playing";
+/// The finished job's `status` (stable API) and the `reason` of a job the download policy paused
+/// (RUY-31; "" for the user's own pause): the served record's shared words (RUY-1312).
+pub use ruya_jobs::record::{
+    JobRecord, REASON_PLAYING, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
+};
 
+/// The states the image job has (it is never queued).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
     Running,
@@ -30,13 +31,19 @@ pub enum JobState {
     Finished,
 }
 
+impl From<JobState> for State {
+    fn from(state: JobState) -> State {
+        match state {
+            JobState::Running => State::Running,
+            JobState::Paused => State::Paused,
+            JobState::Finished => State::Finished,
+        }
+    }
+}
+
 impl JobState {
     pub fn as_str(self) -> &'static str {
-        match self {
-            JobState::Running => "running",
-            JobState::Paused => "paused",
-            JobState::Finished => "finished",
-        }
+        State::from(self).as_str()
     }
 }
 
@@ -91,29 +98,6 @@ pub struct Job {
     tasks: Vec<String>,
     run_seen_bytes: bool,
     rate: Rate,
-}
-
-/// The served record: every key of the contract's Job record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JobRecord {
-    pub id: String,
-    pub source: &'static str,
-    pub kind: &'static str,
-    pub app: String,
-    pub title: String,
-    pub state: &'static str,
-    pub status: String,
-    pub reason: String,
-    pub phase: &'static str,
-    pub percent: u32,
-    pub bytes_done: u64,
-    pub bytes_total: u64,
-    pub rate_bps: u64,
-    pub eta_s: u32,
-    pub position: u32,
-    pub resumable: bool,
-    pub started: i64,
-    pub finished: i64,
 }
 
 impl Job {
@@ -235,7 +219,8 @@ impl Job {
         }
     }
 
-    pub fn record(&self, now_ms: u64) -> JobRecord {
+    /// The served record (`ruya_jobs::record`); the title is "RuyaOS <version>".
+    pub fn to_record(&self, now_ms: u64) -> JobRecord {
         let running = self.state == JobState::Running;
         let rate_bps = if running { self.rate.bps(now_ms) } else { 0 };
         let total = self.bytes_total.unwrap_or(0);
@@ -250,7 +235,7 @@ impl Job {
             kind: KIND,
             app: String::new(),
             title: format!("RuyaOS {}", self.version),
-            state: self.state.as_str(),
+            state: self.state.into(),
             status: self.status.clone(),
             reason: self.reason.clone(),
             phase: self.phase.as_str(),
@@ -263,6 +248,8 @@ impl Job {
             resumable: self.resumable(),
             started: self.started,
             finished: self.finished,
+            detail: None,
+            path: None,
         }
     }
 
@@ -354,19 +341,19 @@ mod tests {
     #[test]
     fn bytes_fill_the_first_ninety_percent() {
         let mut job = Job::new("os-1", "0.0.20", 100);
-        assert_eq!(job.record(0).percent, 0);
+        assert_eq!(job.to_record(0).percent, 0);
         assert_eq!(
-            job.record(0).bytes_total,
+            job.to_record(0).bytes_total,
             0,
             "unknown before the first event"
         );
         job.progress(&bytes(500, 1000), 0);
-        let r = job.record(0);
+        let r = job.to_record(0);
         assert_eq!((r.percent, r.bytes_done, r.bytes_total), (45, 500, 1000));
         assert_eq!(r.phase, "download");
         assert!(r.resumable);
         job.progress(&bytes(1000, 1000), 1000);
-        assert_eq!(job.record(1000).percent, DOWNLOAD_END);
+        assert_eq!(job.to_record(1000).percent, DOWNLOAD_END);
     }
 
     #[test]
@@ -375,7 +362,7 @@ mod tests {
         job.progress(&bytes(1000, 1000), 0);
         let seen = job.progress(&steps("importing", 0, 1), 0);
         assert!(seen.phase_changed);
-        let r = job.record(0);
+        let r = job.to_record(0);
         assert_eq!((r.phase, r.percent, r.resumable), ("install", 90, false));
         assert_eq!(r.eta_s, 0, "the import's length is not reported");
         job.progress(&steps("importing", 1, 1), 0);
@@ -385,9 +372,9 @@ mod tests {
         job.progress(&steps("deploying", 3, 3), 0);
         assert_eq!(job.percent, INSTALL_END);
         job.finish(STATUS_OK, 200);
-        let r = job.record(0);
+        let r = job.to_record(0);
         assert_eq!(
-            (r.state, r.status.as_str(), r.percent),
+            (r.state.as_str(), r.status.as_str(), r.percent),
             ("finished", "ok", 100)
         );
         assert_eq!(r.finished, 200);
@@ -452,8 +439,11 @@ mod tests {
         job.progress(&bytes(400, 1000), 0);
         assert_eq!(job.percent, 36);
         job.pause("");
-        let r = job.record(0);
-        assert_eq!((r.state, r.percent, r.bytes_done), ("paused", 36, 400));
+        let r = job.to_record(0);
+        assert_eq!(
+            (r.state.as_str(), r.percent, r.bytes_done),
+            ("paused", 36, 400)
+        );
         assert_eq!(r.rate_bps, 0);
         job.resume();
         // The resumed run has fewer bytes to fetch (whole layers were kept, the one in flight
@@ -467,14 +457,14 @@ mod tests {
             "fixed by the job's first event"
         );
         job.progress(&bytes(100, 700), 11_000);
-        assert_eq!(job.record(11_000).bytes_done, 500);
+        assert_eq!(job.to_record(11_000).bytes_done, 500);
         assert_eq!(job.percent, 45);
         job.progress(&bytes(700, 700), 12_000);
         assert_eq!(
             job.percent, DOWNLOAD_END,
             "capped: the lost layer was fetched twice"
         );
-        assert_eq!(job.record(12_000).bytes_done, 1100);
+        assert_eq!(job.to_record(12_000).bytes_done, 1100);
     }
 
     #[test]
@@ -482,19 +472,22 @@ mod tests {
         let mut job = Job::new("os-1", "0.0.20", 100);
         job.progress(&bytes(0, 100_000_000), 0);
         job.progress(&bytes(10_000_000, 100_000_000), 1000);
-        let r = job.record(1000);
+        let r = job.to_record(1000);
         assert_eq!(r.rate_bps, 10_000_000);
         assert_eq!(r.eta_s, 9);
-        assert_eq!(job.record(20_000).rate_bps, 0, "stalled");
-        assert_eq!(job.record(20_000).eta_s, 0);
+        assert_eq!(job.to_record(20_000).rate_bps, 0, "stalled");
+        assert_eq!(job.to_record(20_000).eta_s, 0);
     }
 
     #[test]
     fn the_record_has_the_contracts_constants() {
-        let r = Job::new("os-7", "0.0.20", 100).record(0);
+        let r = Job::new("os-7", "0.0.20", 100).to_record(0);
         assert_eq!((r.source, r.kind, r.app.as_str()), ("update", "os", ""));
         assert_eq!(r.title, "RuyaOS 0.0.20");
-        assert_eq!((r.state, r.position, r.started), ("running", 0, 100));
+        assert_eq!(
+            (r.state.as_str(), r.position, r.started),
+            ("running", 0, 100)
+        );
         assert_eq!(JobState::Paused.as_str(), "paused");
         assert_eq!(JobState::Finished.as_str(), "finished");
         assert_eq!(
@@ -509,8 +502,8 @@ mod tests {
         job.progress(&bytes(400, 1000), 0);
         job.pause(REASON_PLAYING);
         let back = Job::from_json(&job.to_json()).expect("reads");
-        let r = back.record(0);
-        assert_eq!(r, job.record(0));
+        let r = back.to_record(0);
+        assert_eq!(r, job.to_record(0));
         assert_eq!(r.reason, "playing");
         // A job kept while it ran (the service stopped under it) is paused.
         let mut running = Job::new("os-2", "0.0.20", 100);

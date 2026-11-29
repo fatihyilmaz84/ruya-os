@@ -100,6 +100,9 @@
   and Rollback end a paused job as cancelled (it was for the other channel, or would stage the
   newer image over the rollback).
 
+  Store1's job record v2 with source "update" and no extra key, built by the record all three
+  services serve (`ruya_jobs::record`, RUY-1312).
+
   Job record (a{sv}), keys (GetDownloadJob, JobChanged):
     id           s   "os-<unix seconds it began>" (a "-2" suffix when the last job had that id);
                      the same over a pause and resume
