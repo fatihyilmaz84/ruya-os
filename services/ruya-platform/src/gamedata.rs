@@ -1,0 +1,265 @@
+//! The ROM door's view of `org.ruyaos.GameData1` (ADR-048 A10 point 9, internal): the two methods
+//! ruya-platform may call (`ListEntries`, `OpenEntry`; its `method_callers` allow-list), as a
+//! trait the door's flows (`roms.rs`) take, so the pure tests use a fake and the adapter (RUY-1357)
+//! the bus. The records and the fds are opaque to the door: it reads an entry's id, system and
+//! primary SHA-1 to check a grant and forwards the record and the fds unchanged.
+
+use std::future::Future;
+
+/// GameData1's status strings, the ones its header lists (`api/dbus/org.ruyaos.GameData1.xml`).
+/// A status the client does not know, or a call that failed on the bus, is `Failed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameDataStatus {
+    Ok,
+    InvalidArgument,
+    NotFound,
+    Failed,
+}
+
+impl GameDataStatus {
+    /// Every status, in the order of GameData1's header.
+    pub const ALL: [GameDataStatus; 4] = [
+        GameDataStatus::Ok,
+        GameDataStatus::InvalidArgument,
+        GameDataStatus::NotFound,
+        GameDataStatus::Failed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GameDataStatus::Ok => "ok",
+            GameDataStatus::InvalidArgument => "invalid-argument",
+            GameDataStatus::NotFound => "not-found",
+            GameDataStatus::Failed => "failed",
+        }
+    }
+
+    /// The status GameData1 answered; an unknown string is `Failed` (fail closed).
+    pub fn parse(status: &str) -> GameDataStatus {
+        GameDataStatus::ALL
+            .into_iter()
+            .find(|s| s.as_str() == status)
+            .unwrap_or(GameDataStatus::Failed)
+    }
+}
+
+/// `ListEntries`' filter: every key given must hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub system: Option<String>,
+    /// Entries whose primary SHA-1 (the record hash, A10 point 6) is one of these.
+    pub sha1s: Option<Vec<String>>,
+    pub ids: Option<Vec<String>>,
+}
+
+/// One entry of a `ListEntries` page: what the door reads of it, and the record it forwards
+/// unchanged (`ListRoms`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry<R> {
+    pub id: String,
+    pub system: String,
+    /// `hashes.sha1`, the primary member's.
+    pub sha1: String,
+    pub record: R,
+}
+
+/// The calls of GameData1 the door makes. Each answers its entries or members, else the status it
+/// gave (never `Ok`).
+pub trait GameData: Sync {
+    /// The Entry record (a{sv}) as the bus carries it.
+    type Record: Send;
+    /// One read-only fd of a member; closed when dropped.
+    type Fd: Send;
+
+    fn list_entries(
+        &self,
+        filter: &Filter,
+        offset: u32,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<Entry<Self::Record>>, GameDataStatus>> + Send;
+
+    /// Every member of the entry `id` in the record's order: (file name, fd).
+    fn open_entry(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<(String, Self::Fd)>, GameDataStatus>> + Send;
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    //! A collection in memory: entries with their members, a counter of every call, and fds that
+    //! count themselves, so a test sees what the door asked and whether it kept an fd.
+
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// A member's fd: counts the live ones in `live`.
+    #[derive(Debug)]
+    pub struct FakeFd {
+        pub member: String,
+        live: Arc<AtomicUsize>,
+    }
+
+    impl Drop for FakeFd {
+        fn drop(&mut self) {
+            self.live.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct FakeEntry {
+        pub id: String,
+        pub system: String,
+        pub sha1: String,
+        pub members: Vec<String>,
+    }
+
+    #[derive(Default)]
+    pub struct FakeGameData {
+        pub entries: Mutex<Vec<FakeEntry>>,
+        pub lists: AtomicUsize,
+        pub opens: AtomicUsize,
+        /// The filters `list_entries` was given.
+        pub filters: Mutex<Vec<Filter>>,
+        pub live: Arc<AtomicUsize>,
+        /// Every call answers this status instead, when set.
+        pub fail: Mutex<Option<GameDataStatus>>,
+        /// Runs once inside the next `open_entry`, while the door waits for it (a withdrawal, an
+        /// instance's end): it can take the core's lock only because the door does not hold it.
+        pub on_open: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    }
+
+    /// The entry id of `n` (32 hex digits).
+    pub fn entry(n: u8) -> String {
+        ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES])
+    }
+
+    /// The SHA-1 of `n` (40 hex digits).
+    pub fn sha1(n: u8) -> String {
+        format!("{n:02x}").repeat(20)
+    }
+
+    impl FakeGameData {
+        /// An entry `entry(n)` of `system` with primary SHA-1 `sha1(n)` and `members` members.
+        pub fn add(&self, n: u8, system: &str, members: usize) {
+            let members = (0..members).map(|m| format!("disc {m}.bin")).collect();
+            self.entries.lock().expect("fake").push(FakeEntry {
+                id: entry(n),
+                system: system.to_owned(),
+                sha1: sha1(n),
+                members,
+            });
+        }
+
+        pub fn remove(&self, n: u8) {
+            self.entries
+                .lock()
+                .expect("fake")
+                .retain(|e| e.id != entry(n));
+        }
+
+        pub fn calls(&self) -> usize {
+            self.lists.load(Ordering::SeqCst) + self.opens.load(Ordering::SeqCst)
+        }
+
+        pub fn live_fds(&self) -> usize {
+            self.live.load(Ordering::SeqCst)
+        }
+
+        fn failing(&self) -> Option<GameDataStatus> {
+            *self.fail.lock().expect("fake")
+        }
+    }
+
+    impl GameData for FakeGameData {
+        /// The record is the entry itself.
+        type Record = FakeEntry;
+        type Fd = FakeFd;
+
+        async fn list_entries(
+            &self,
+            filter: &Filter,
+            offset: u32,
+            limit: u32,
+        ) -> Result<Vec<Entry<FakeEntry>>, GameDataStatus> {
+            self.lists.fetch_add(1, Ordering::SeqCst);
+            self.filters.lock().expect("fake").push(filter.clone());
+            if let Some(status) = self.failing() {
+                return Err(status);
+            }
+            let takes = |e: &FakeEntry| {
+                filter.system.as_ref().map_or(true, |s| *s == e.system)
+                    && filter.sha1s.as_ref().map_or(true, |l| l.contains(&e.sha1))
+                    && filter.ids.as_ref().map_or(true, |l| l.contains(&e.id))
+            };
+            Ok(self
+                .entries
+                .lock()
+                .expect("fake")
+                .iter()
+                .filter(|e| takes(e))
+                .skip(offset as usize)
+                .take(limit.min(crate::limits::MAX_PAGE) as usize)
+                .map(|e| Entry {
+                    id: e.id.clone(),
+                    system: e.system.clone(),
+                    sha1: e.sha1.clone(),
+                    record: e.clone(),
+                })
+                .collect())
+        }
+
+        async fn open_entry(&self, id: &str) -> Result<Vec<(String, FakeFd)>, GameDataStatus> {
+            self.opens.fetch_add(1, Ordering::SeqCst);
+            let meanwhile = self.on_open.lock().expect("fake").take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
+            if let Some(status) = self.failing() {
+                return Err(status);
+            }
+            let entries = self.entries.lock().expect("fake");
+            let Some(e) = entries.iter().find(|e| e.id == id) else {
+                return Err(GameDataStatus::NotFound);
+            };
+            Ok(e.members
+                .iter()
+                .map(|m| {
+                    self.live.fetch_add(1, Ordering::SeqCst);
+                    (
+                        m.clone(),
+                        FakeFd {
+                            member: m.clone(),
+                            live: self.live.clone(),
+                        },
+                    )
+                })
+                .collect())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GameDataStatus;
+
+    /// The client knows GameData1's header statuses, each once and in its order (the one reader,
+    /// `ruya_contract_test::status_drift`).
+    #[test]
+    fn the_client_knows_gamedata1s_statuses() {
+        let xml = include_str!("../../../api/dbus/org.ruyaos.GameData1.xml");
+        let known: Vec<&str> = GameDataStatus::ALL.iter().map(|s| s.as_str()).collect();
+        let drift = ruya_contract_test::status_drift(xml, &known);
+        assert!(drift.is_empty(), "{}", drift.join("; "));
+    }
+
+    #[test]
+    fn an_unknown_status_is_failed() {
+        for s in GameDataStatus::ALL {
+            assert_eq!(GameDataStatus::parse(s.as_str()), s);
+        }
+        assert_eq!(GameDataStatus::parse("busy"), GameDataStatus::Failed);
+        assert_eq!(GameDataStatus::parse(""), GameDataStatus::Failed);
+    }
+}

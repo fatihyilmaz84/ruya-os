@@ -12,7 +12,7 @@ use zbus::names::{BusName, UniqueName};
 use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
-use crate::door::{may_manage, may_notify, Manager};
+use crate::door::{may_manage, may_notify, with, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
 use crate::{Platform, Status};
@@ -31,17 +31,6 @@ pub struct Checks {
     pub enforce: bool,
     /// The uid of `ruya-shell`, `None` when it could not be found (then root only).
     pub shell_uid: Option<u32>,
-}
-
-/// Runs `f` on the core; `None` if a panic poisoned the lock (the call answers `failed`).
-fn with<R>(core: &Shared, f: impl FnOnce(&mut Platform) -> R) -> Option<R> {
-    match core.lock() {
-        Ok(mut door) => Some(f(&mut door)),
-        Err(_) => {
-            eprintln!("ruya-platform: the core's lock is poisoned");
-            None
-        }
-    }
 }
 
 async fn credentials(

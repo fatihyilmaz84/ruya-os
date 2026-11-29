@@ -1,0 +1,2289 @@
+//! The ROM door's pure core (`org.ruyaos.Platform1.Roms`, ADR-048 A1, A10 and A11; the D-Bus
+//! surface is RUY-1357). An app instance asks for ROMs with a request; the request's answer comes
+//! later, to that instance alone; with a grant it lists and opens ROMs as read-only fds that the
+//! door forwards from GameData1 and closes right after its reply.
+//!
+//! - **What a request reveals** (A11 point 1). `RequestRomAccess` answers at once only for reasons
+//!   that do not depend on the collection (`not-an-app`, `invalid-argument`, `busy`,
+//!   `rate-limited`, `failed`, `not-allowed` for a profile that is not the active one); else it
+//!   opens a request (`ok` and its id). The request then ends `ok`, `cancelled` or `failed`
+//!   ([`Notice::Response`]). For `hash`, `system` and `all` the stored keys are read first and no
+//!   GameData1 call is made before them: a stored no ends the request `cancelled` at once; an
+//!   allow looks the collection up (`hash`; `system` and `all` are `ok` at once, entries or not);
+//!   an unset key asks the shell ([`Notice::Requested`]). `pick` always asks the shell. The door
+//!   calls GameData1 only after a stored allow or after the player's answer, to check its ids.
+//! - **One request per instance** (`busy`), ended by the player's answer, the app's cancel, the
+//!   instance's end, the profile's removal, or [`REQUEST_FOR`]. After [`MAX_REFUSALS`] cancels or
+//!   denies by the player every further request of the instance ends `cancelled` at once. A
+//!   request outlives the shell: a restarted shell reads [`list_access_requests`].
+//! - **ListRoms and OpenRom** outside a grant are `not-allowed` whether or not the id exists;
+//!   `not-found` only for an id the instance holds whose entry has gone. One `OpenRom` in flight
+//!   per instance (`busy`), at most [`MAX_FDS_IN_FLIGHT`] fds in flight in all (`rate-limited`,
+//!   and every fd of that call closed: a set is never split). A successful `OpenRom` leaves a
+//!   held-open record (instance, entry id) that ends with the instance or the profile, never with
+//!   a withdrawn grant (the fds stay valid) or a connection that left.
+//!
+//! The flows that call GameData1 (`finish_lookup`, `answer_access`, `list_roms`, `open_rom`) take
+//! the core's lock only between the calls, never across one. Everything the adapter sends
+//! (`RomAccessResponse`, `AccessRequested`, `AccessClosed`) waits in an outbox: [`drain`] after
+//! every call that may have changed it, the hooks' (an instance's end, a profile's) included.
+
+use std::any::Any;
+use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, Hasher};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use ruya_ids::{valid_entry_id, valid_sha1, valid_system_id, MAX_SYSTEM_ID};
+use ruya_systems::Systems;
+
+use crate::capabilities::{known_system, State};
+use crate::door::{arg, with, Gate, Manager, Platform};
+use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
+use crate::grants::MAX_PER_INSTANCE;
+use crate::identity::{Caller, Identity};
+use crate::limits::{
+    MAX_FDS_IN_FLIGHT, MAX_PAGE, MAX_REFUSALS, MAX_REQUEST, MAX_ROM_ID, MAX_ROM_SCOPE, MAX_SHA1S,
+    REQUEST_FOR,
+};
+use crate::registry::Handler;
+use crate::Status;
+
+pub const INTERFACE: &str = "org.ruyaos.Platform1.Roms";
+
+/// (profile, scope): one app instance, as `grants.rs` keys it.
+type Instance = (String, String);
+
+fn instance(id: &Identity) -> Instance {
+    (id.profile.clone(), id.scope.clone())
+}
+
+/// One value of a request's `args` (a{sv}) as the adapter read it; any other type is `Other`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArgValue {
+    Str(String),
+    Bool(bool),
+    Strs(Vec<String>),
+    Other,
+}
+
+pub type Args = BTreeMap<String, ArgValue>;
+
+/// A request's scope with its arguments (A11 point 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// The shell's picker over one system; `several` lets the player pick up to
+    /// [`MAX_PER_INSTANCE`] entries, else one.
+    Pick { system: String, several: bool },
+    /// The entries whose primary SHA-1 is one of `sha1s` (1 to [`MAX_SHA1S`], distinct).
+    Hash { system: String, sha1s: Vec<String> },
+    /// Every entry of one system.
+    System { system: String },
+    /// The whole collection.
+    All,
+}
+
+/// A system id of the systems file: `invalid-argument` for another, `failed` when the file was
+/// not read (`capabilities::known_system`, the one place the systems decide).
+fn system_id(s: &str, systems: Option<&Systems>) -> Result<String, Status> {
+    let s = arg(s, MAX_SYSTEM_ID)?;
+    if !valid_system_id(s) {
+        return Err(Status::InvalidArgument);
+    }
+    known_system(&system_key(s), systems)?;
+    Ok(s.to_owned())
+}
+
+fn system_key(system: &str) -> String {
+    format!("roms.{system}")
+}
+
+fn rom_key(sha1: &str) -> String {
+    format!("rom.{sha1}")
+}
+
+const ALL_KEY: &str = "roms.all";
+
+impl Scope {
+    /// `RequestRomAccess`' `scope` and `args`: an unknown scope, an unknown or missing key, a
+    /// value of another type or form is `invalid-argument`.
+    pub fn parse(scope: &str, args: &Args, systems: Option<&Systems>) -> Result<Scope, Status> {
+        let scope = arg(scope, MAX_ROM_SCOPE)?;
+        let keys: &[&str] = match scope {
+            "pick" => &["system", "several"],
+            "hash" => &["system", "sha1s"],
+            "system" => &["system"],
+            "all" => &[],
+            _ => return Err(Status::InvalidArgument),
+        };
+        if args.keys().any(|k| !keys.contains(&k.as_str())) {
+            return Err(Status::InvalidArgument);
+        }
+        let system = || match args.get("system") {
+            Some(ArgValue::Str(s)) => system_id(s, systems),
+            _ => Err(Status::InvalidArgument),
+        };
+        Ok(match scope {
+            "pick" => Scope::Pick {
+                system: system()?,
+                several: match args.get("several") {
+                    None => false,
+                    Some(ArgValue::Bool(b)) => *b,
+                    Some(_) => return Err(Status::InvalidArgument),
+                },
+            },
+            "hash" => {
+                let Some(ArgValue::Strs(sha1s)) = args.get("sha1s") else {
+                    return Err(Status::InvalidArgument);
+                };
+                let distinct: BTreeSet<&String> = sha1s.iter().collect();
+                if sha1s.is_empty()
+                    || sha1s.len() > MAX_SHA1S
+                    || distinct.len() != sha1s.len()
+                    || !sha1s.iter().all(|s| valid_sha1(s))
+                {
+                    return Err(Status::InvalidArgument);
+                }
+                Scope::Hash {
+                    system: system()?,
+                    sha1s: sha1s.clone(),
+                }
+            }
+            "system" => Scope::System { system: system()? },
+            _ => Scope::All,
+        })
+    }
+
+    /// The scope's name, as `AccessRequested` and `ListAccessRequests` carry it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Scope::Pick { .. } => "pick",
+            Scope::Hash { .. } => "hash",
+            Scope::System { .. } => "system",
+            Scope::All => "all",
+        }
+    }
+
+    /// The arguments, every key written (a default included): what the shell is shown.
+    pub fn args(&self) -> Args {
+        let s = |v: &str| ArgValue::Str(v.to_owned());
+        let mut args = Args::new();
+        match self {
+            Scope::Pick { system, several } => {
+                args.insert("system".into(), s(system));
+                args.insert("several".into(), ArgValue::Bool(*several));
+            }
+            Scope::Hash { system, sha1s } => {
+                args.insert("system".into(), s(system));
+                args.insert("sha1s".into(), ArgValue::Strs(sha1s.clone()));
+            }
+            Scope::System { system } => {
+                args.insert("system".into(), s(system));
+            }
+            Scope::All => {}
+        }
+        args
+    }
+
+    fn system(&self) -> Option<&str> {
+        match self {
+            Scope::Pick { system, .. } | Scope::Hash { system, .. } | Scope::System { system } => {
+                Some(system)
+            }
+            Scope::All => None,
+        }
+    }
+
+    /// The key a library scope's answer stores or grants (`roms.<system>`, `roms.all`).
+    fn library_key(&self) -> Option<String> {
+        match self {
+            Scope::System { system } => Some(system_key(system)),
+            Scope::All => Some(ALL_KEY.to_owned()),
+            Scope::Pick { .. } | Scope::Hash { .. } => None,
+        }
+    }
+
+    /// The keys a "Don't allow" stores: one per SHA-1 of a `hash`, the library key of `system`
+    /// and `all`, none for a `pick` (a pick has no key).
+    fn deny_keys(&self) -> Vec<String> {
+        match self {
+            Scope::Hash { sha1s, .. } => sha1s.iter().map(|s| rom_key(s)).collect(),
+            _ => self.library_key().into_iter().collect(),
+        }
+    }
+}
+
+/// What the stored keys say of a request, before any GameData1 call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    /// A stored no: `cancelled` at once.
+    Deny,
+    /// A library scope allowed: `ok` at once.
+    Allow,
+    /// A `hash` allowed: look the collection up.
+    Lookup,
+    /// Unset: the shell asks the player.
+    Ask,
+}
+
+/// The probe of `scope` from the states of its keys, read with one `use_states`.
+fn probe(door: &Platform, id: &Identity, scope: &Scope) -> Result<Probe, Status> {
+    let allowed = |s: &State| *s == State::Allow;
+    Ok(match scope {
+        Scope::Pick { .. } => Probe::Ask,
+        Scope::Hash { system, sha1s } => {
+            let mut keys: Vec<String> = sha1s.iter().map(|s| rom_key(s)).collect();
+            keys.push(system_key(system));
+            keys.push(ALL_KEY.to_owned());
+            let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+            let states = door.use_states(id, &refs)?;
+            let (roms, library) = states.split_at(sha1s.len());
+            if roms.contains(&State::Deny) {
+                Probe::Deny
+            } else if roms.iter().all(allowed) || library.iter().any(allowed) {
+                Probe::Lookup
+            } else {
+                Probe::Ask
+            }
+        }
+        Scope::System { system } => {
+            let key = system_key(system);
+            let states = door.use_states(id, &[&key, ALL_KEY])?;
+            if states.iter().any(allowed) {
+                Probe::Allow
+            } else if states[0] == State::Deny {
+                Probe::Deny
+            } else {
+                Probe::Ask
+            }
+        }
+        Scope::All => match door.use_states(id, &[ALL_KEY])?[0] {
+            State::Allow => Probe::Allow,
+            State::Deny => Probe::Deny,
+            State::Ask => Probe::Ask,
+        },
+    })
+}
+
+/// Request ids: opaque, 32 hex digits, from a keyed hash of a counter (SipHash keyed from the
+/// system's random source by `RandomState`), so an app cannot count other apps' requests by its
+/// own ids.
+#[derive(Debug, Default)]
+struct RequestIds {
+    key: RandomState,
+    next: u64,
+}
+
+impl RequestIds {
+    fn next(&mut self) -> String {
+        self.next += 1;
+        let half = |part: u8| {
+            let mut h = self.key.build_hasher();
+            h.write_u8(part);
+            h.write_u64(self.next);
+            h.finish()
+        };
+        format!("{:016x}{:016x}", half(0), half(1))
+    }
+}
+
+#[derive(Debug, Default)]
+struct FlightState {
+    /// The fds the door holds, every call together.
+    fds: usize,
+    /// The instances with an `OpenRom` in flight, each with the ticket of its seat.
+    opening: BTreeMap<Instance, u64>,
+    next: u64,
+}
+
+/// The `OpenRom`s in flight: one per instance and [`MAX_FDS_IN_FLIGHT`] fds in all. Its own small
+/// lock, so a [`Seat`] is released on drop without the core's; the core's lock may be held while
+/// this one is taken, never the other way round.
+#[derive(Debug, Clone, Default)]
+pub struct Flights(Arc<Mutex<FlightState>>);
+
+impl Flights {
+    /// The counters are plain numbers, kept right by every path (no panic while held), so a
+    /// poisoned lock is taken over as it is.
+    fn state(&self) -> MutexGuard<'_, FlightState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The instance's seat, `None` when it has an `OpenRom` in flight already.
+    fn seat(&self, instance: &Instance) -> Option<Seat> {
+        let mut st = self.state();
+        if st.opening.contains_key(instance) {
+            return None;
+        }
+        st.next += 1;
+        let ticket = st.next;
+        st.opening.insert(instance.clone(), ticket);
+        Some(Seat {
+            flights: self.clone(),
+            instance: instance.clone(),
+            ticket,
+            fds: 0,
+        })
+    }
+
+    /// The instances that ended: a call still in flight for one of them hands out nothing.
+    fn end_where(&self, gone: impl Fn(&Instance) -> bool) {
+        self.state().opening.retain(|i, _| !gone(i));
+    }
+
+    /// The fds in flight now.
+    pub fn fds(&self) -> usize {
+        self.state().fds
+    }
+}
+
+/// One `OpenRom` in flight: its instance's place and the fds it carries, released when dropped
+/// (after the reply, or on any error).
+#[derive(Debug)]
+pub struct Seat {
+    flights: Flights,
+    instance: Instance,
+    ticket: u64,
+    fds: usize,
+}
+
+impl Seat {
+    /// Is the instance still the one that took the seat (it did not end meanwhile)?
+    fn current(&self) -> bool {
+        self.flights.state().opening.get(&self.instance) == Some(&self.ticket)
+    }
+
+    /// Counts `n` more fds in flight; false, and nothing counted, past [`MAX_FDS_IN_FLIGHT`].
+    fn carry(&mut self, n: usize) -> bool {
+        let mut st = self.flights.state();
+        if st.fds + n > MAX_FDS_IN_FLIGHT {
+            return false;
+        }
+        st.fds += n;
+        self.fds += n;
+        true
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut st = self.flights.state();
+        st.fds -= self.fds;
+        if st.opening.get(&self.instance) == Some(&self.ticket) {
+            st.opening.remove(&self.instance);
+        }
+    }
+}
+
+/// A successful `OpenRom`: the set's members in the entry's order (file name, read-only fd) and
+/// their seat. The adapter replies with the members and drops the seat after the reply was sent;
+/// the fds close when dropped, before the seat is released.
+#[derive(Debug)]
+pub struct OpenedSet<F> {
+    members: Vec<(String, F)>,
+    seat: Seat,
+}
+
+impl<F> OpenedSet<F> {
+    pub fn members(&self) -> &[(String, F)] {
+        &self.members
+    }
+
+    /// The members for the reply, and the seat to drop once it was sent.
+    pub fn into_parts(self) -> (Vec<(String, F)>, Seat) {
+        (self.members, self.seat)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// A `hash` allowed by the stored keys, its lookup not back yet; the shell has not seen it.
+    Lookup,
+    /// Waiting for the player (`AnswerAccess`).
+    Shell,
+    /// The player answered; its ids are being checked with GameData1.
+    Verifying,
+}
+
+#[derive(Debug)]
+struct Request {
+    who: Identity,
+    scope: Scope,
+    until: Instant,
+    phase: Phase,
+    /// `AccessRequested` was sent: its end without an answer is told (`AccessClosed`).
+    shown: bool,
+}
+
+/// A request the shell has to answer (`AccessRequested`, `ListAccessRequests`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub request: String,
+    pub profile: String,
+    pub app: String,
+    pub scope: String,
+    pub args: Args,
+}
+
+/// What the adapter sends ([`drain`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// `RomAccessResponse(request, status, roms)`, unicast to `names`, the instance's connections.
+    Response {
+        names: Vec<String>,
+        request: String,
+        status: Status,
+        roms: Vec<String>,
+    },
+    /// `Manage.AccessRequested`, to the shell.
+    Requested(Pending),
+    /// `Manage.AccessClosed(request)`, to the shell: the request ended without its answer.
+    Closed(String),
+}
+
+#[derive(Debug)]
+enum Out {
+    Response {
+        instance: Instance,
+        request: String,
+        status: Status,
+        roms: Vec<String>,
+    },
+    Requested(Pending),
+    Closed(String),
+}
+
+/// What an instance has open (`Manage.HeldOpen`): the entry ids an `OpenRom` handed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldOpen {
+    pub profile: String,
+    pub app: String,
+    /// The instance's scope unit (`Identity.scope`).
+    pub instance: String,
+    pub ids: Vec<String>,
+}
+
+/// The ROM door's state, a hooks-only capability of the registry.
+#[derive(Debug, Default)]
+pub struct Roms {
+    requests: BTreeMap<String, Request>,
+    /// The player's cancels and denies per instance.
+    refusals: BTreeMap<Instance, u32>,
+    /// (app id, entry ids) per instance.
+    held_open: BTreeMap<Instance, (String, BTreeSet<String>)>,
+    flights: Flights,
+    outbox: Vec<Out>,
+    ids: RequestIds,
+}
+
+impl Roms {
+    fn has_open(&self, inst: &Instance) -> bool {
+        self.requests.values().any(|r| instance(&r.who) == *inst)
+    }
+
+    fn refused(&self, inst: &Instance) -> u32 {
+        self.refusals.get(inst).copied().unwrap_or(0)
+    }
+
+    fn open(&mut self, who: &Identity, scope: Scope, phase: Phase, now: Instant) -> String {
+        let mut request = self.ids.next();
+        while self.requests.contains_key(&request) {
+            request = self.ids.next();
+        }
+        self.requests.insert(
+            request.clone(),
+            Request {
+                who: who.clone(),
+                scope,
+                until: now + REQUEST_FOR,
+                phase,
+                shown: false,
+            },
+        );
+        request
+    }
+
+    fn in_phase(&self, request: &str, phase: Phase) -> Option<&Request> {
+        self.requests.get(request).filter(|r| r.phase == phase)
+    }
+
+    fn set_phase(&mut self, request: &str, phase: Phase) {
+        if let Some(r) = self.requests.get_mut(request) {
+            r.phase = phase;
+        }
+    }
+
+    /// The request ends with `status` and `roms`, told to its instance.
+    fn respond(&mut self, request: &str, status: Status, roms: Vec<String>) {
+        let Some(r) = self.requests.remove(request) else {
+            return;
+        };
+        eprintln!(
+            "ruya-platform: {} {} rom request {request} ({}): {}",
+            r.who.profile,
+            r.who.scope,
+            r.scope.name(),
+            status.as_str()
+        );
+        self.outbox.push(Out::Response {
+            instance: instance(&r.who),
+            request: request.to_owned(),
+            status,
+            roms,
+        });
+    }
+
+    /// The request goes to the shell (the card or the picker).
+    fn ask_shell(&mut self, request: &str) {
+        let Some(r) = self.requests.get_mut(request) else {
+            return;
+        };
+        r.phase = Phase::Shell;
+        r.shown = true;
+        let pending = pending_of(request, r);
+        self.outbox.push(Out::Requested(pending));
+    }
+
+    /// The request ends without the player's answer: `cancelled`, and the shell is told when it
+    /// had been shown it.
+    fn close(&mut self, request: &str) {
+        let shown = self.requests.get(request).is_some_and(|r| r.shown);
+        self.respond(request, Status::Cancelled, Vec::new());
+        if shown {
+            self.outbox.push(Out::Closed(request.to_owned()));
+        }
+    }
+
+    /// The player cancelled or denied the request: one more refusal of its instance.
+    fn refuse(&mut self, request: &str) {
+        if let Some(r) = self.requests.get(request) {
+            *self.refusals.entry(instance(&r.who)).or_default() += 1;
+        }
+        self.respond(request, Status::Cancelled, Vec::new());
+    }
+
+    /// The instances `gone` ended: their requests (`cancelled`, the shell told), their refusals,
+    /// their held-open records, their calls in flight.
+    fn end_where(&mut self, gone: impl Fn(&Instance) -> bool) {
+        let ended: Vec<String> = self
+            .requests
+            .iter()
+            .filter(|(_, r)| gone(&instance(&r.who)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for request in ended {
+            self.close(&request);
+        }
+        self.refusals.retain(|i, _| !gone(i));
+        self.held_open.retain(|i, _| !gone(i));
+        self.flights.end_where(&gone);
+    }
+
+    /// The fds in flight now (for the tests and the log).
+    pub fn fds_in_flight(&self) -> usize {
+        self.flights.fds()
+    }
+}
+
+fn pending_of(request: &str, r: &Request) -> Pending {
+    Pending {
+        request: request.to_owned(),
+        profile: r.who.profile.clone(),
+        app: r.who.app_id.clone(),
+        scope: r.scope.name().to_owned(),
+        args: r.scope.args(),
+    }
+}
+
+impl Handler for Roms {
+    // A connection that left ends nothing: a request belongs to its instance, whose other
+    // connections still get the answer, and an fd handed out stays valid.
+    fn profile_gone(&mut self, profile: &str) {
+        self.end_where(|(p, _)| p == profile);
+    }
+    fn instance_ended(&mut self, profile: &str, scope: &str) {
+        self.end_where(|(p, s)| p == profile && s == scope);
+    }
+    // A withdrawn key ends no request and no held-open record: the fds already handed out stay
+    // valid until closed (ADR-048 A4); new calls see the withdrawal.
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+fn handler(door: &mut Platform) -> Result<&mut Roms, Status> {
+    door.registry_mut()
+        .handler_mut::<Roms>(INTERFACE)
+        .ok_or(Status::Failed)
+}
+
+/// What the adapter sends now: every response (with the instance's connections as they are now),
+/// request and closed notice since the last drain, in order.
+pub fn drain(door: &mut Platform) -> Vec<Notice> {
+    let out = match handler(door) {
+        Ok(roms) => std::mem::take(&mut roms.outbox),
+        Err(_) => return Vec::new(),
+    };
+    out.into_iter()
+        .map(|o| match o {
+            Out::Response {
+                instance: (profile, scope),
+                request,
+                status,
+                roms,
+            } => Notice::Response {
+                names: door.names_of(&profile, &scope),
+                request,
+                status,
+                roms,
+            },
+            Out::Requested(p) => Notice::Requested(p),
+            Out::Closed(r) => Notice::Closed(r),
+        })
+        .collect()
+}
+
+/// A `hash` request's lookup, run after `RequestRomAccess` replied ([`finish_lookup`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    request: String,
+    filter: Filter,
+}
+
+/// `RequestRomAccess`' answer: the status and the request id (empty unless `ok`), and the lookup
+/// a stored allow asks for, which the adapter runs after its reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub status: Status,
+    pub request: String,
+    pub lookup: Option<Lookup>,
+}
+
+impl Opened {
+    fn refused(status: Status) -> Opened {
+        Opened {
+            status,
+            request: String::new(),
+            lookup: None,
+        }
+    }
+}
+
+/// `Roms.RequestRomAccess(scope, args)` from `caller`, under the core's lock; no GameData1 call.
+pub fn request_access(
+    door: &mut Platform,
+    caller: &Caller<'_>,
+    scope: &str,
+    args: &Args,
+    now: Instant,
+) -> Opened {
+    match open_request(door, caller, scope, args, now) {
+        Ok(opened) => opened,
+        Err(status) => Opened::refused(status),
+    }
+}
+
+fn open_request(
+    door: &mut Platform,
+    caller: &Caller<'_>,
+    scope: &str,
+    args: &Args,
+    now: Instant,
+) -> Result<Opened, Status> {
+    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+    let scope = Scope::parse(scope, args, door.systems())?;
+    let inst = instance(&who);
+    let roms = handler(door)?;
+    if roms.has_open(&inst) {
+        return Err(Status::Busy);
+    }
+    // The nag rule does not depend on the collection, so it comes before the keys.
+    let probe = if roms.refused(&inst) >= MAX_REFUSALS {
+        Probe::Deny
+    } else {
+        probe(door, &who, &scope)?
+    };
+    let filter = match &scope {
+        Scope::Hash { system, sha1s } => Some(Filter {
+            system: Some(system.clone()),
+            sha1s: Some(sha1s.clone()),
+            ids: None,
+        }),
+        _ => None,
+    };
+    let roms = handler(door)?;
+    let phase = if probe == Probe::Lookup {
+        Phase::Lookup
+    } else {
+        Phase::Shell
+    };
+    let request = roms.open(&who, scope, phase, now);
+    let mut lookup = None;
+    match probe {
+        Probe::Deny => roms.respond(&request, Status::Cancelled, Vec::new()),
+        Probe::Allow => roms.respond(&request, Status::Ok, Vec::new()),
+        Probe::Ask => roms.ask_shell(&request),
+        Probe::Lookup => {
+            lookup = filter.map(|filter| Lookup {
+                request: request.clone(),
+                filter,
+            })
+        }
+    }
+    Ok(Opened {
+        status: Status::Ok,
+        request,
+        lookup,
+    })
+}
+
+/// The lookup of a `hash` request the stored keys allow: a match is `ok` with those entries,
+/// granted to the instance this time (so `ListRoms("held")` and `OpenRom` see them); no match goes
+/// to the shell like an unset key (the card offers Import).
+pub async fn finish_lookup<G: GameData>(core: &Mutex<Platform>, gd: &G, lookup: Lookup) {
+    let found = gd.list_entries(&lookup.filter, 0, MAX_PAGE).await;
+    with(core, |door| lookup_done(door, &lookup, found));
+}
+
+fn lookup_done<R>(
+    door: &mut Platform,
+    lookup: &Lookup,
+    found: Result<Vec<Entry<R>>, GameDataStatus>,
+) {
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    // The request may have ended while the lookup ran (cancelled, timed out, its instance gone).
+    let Some(who) = roms
+        .in_phase(&lookup.request, Phase::Lookup)
+        .map(|r| r.who.clone())
+    else {
+        return;
+    };
+    let entries = match found {
+        Ok(entries) => entries,
+        Err(_) => {
+            roms.respond(&lookup.request, Status::Failed, Vec::new());
+            return;
+        }
+    };
+    let ids: BTreeSet<String> = entries
+        .into_iter()
+        .filter(|e| {
+            lookup.filter.system.as_deref() == Some(e.system.as_str())
+                && lookup
+                    .filter
+                    .sha1s
+                    .as_ref()
+                    .is_some_and(|s| s.contains(&e.sha1))
+        })
+        .map(|e| e.id)
+        .collect();
+    if ids.is_empty() {
+        roms.ask_shell(&lookup.request);
+        return;
+    }
+    let ids: Vec<String> = ids.into_iter().collect();
+    let granted = door.grants_mut().grant_roms(&who, &ids);
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    if granted {
+        roms.respond(&lookup.request, Status::Ok, ids);
+    } else {
+        roms.respond(&lookup.request, Status::Failed, Vec::new());
+    }
+}
+
+/// The player's answer (`AnswerAccess`' `choice`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Always,
+    Once,
+    Deny,
+    Cancel,
+}
+
+impl Choice {
+    pub fn parse(choice: &str) -> Result<Choice, Status> {
+        match choice {
+            "always" => Ok(Choice::Always),
+            "once" => Ok(Choice::Once),
+            "deny" => Ok(Choice::Deny),
+            "cancel" => Ok(Choice::Cancel),
+            _ => Err(Status::InvalidArgument),
+        }
+    }
+}
+
+enum Step {
+    Done(Status),
+    Verify(Filter),
+}
+
+/// `Manage.AnswerAccess(request, choice, ids)` from the shell or root (`by`; the adapter checked
+/// it may manage). The ids are the pick or the hash match; each is checked with one GameData1
+/// `ListEntries` (its system, and for `hash` its primary SHA-1 against the request's); a mismatch
+/// is `invalid-argument` and grants nothing (the request stays open). `always` stores the keys
+/// through `Platform::set_permission` (a pick has none, so it is `once`; a guest's is `once`; a
+/// key the store refuses, a 257th `rom.*` say, is `once` and answers `limit-reached`).
+pub async fn answer_access<G: GameData>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    request: &str,
+    choice: &str,
+    ids: &[String],
+    by: Manager,
+) -> Status {
+    let (request, choice) = match (arg(request, MAX_REQUEST), Choice::parse(choice)) {
+        (Ok(request), Ok(choice)) => (request, choice),
+        _ => return Status::InvalidArgument,
+    };
+    let distinct: BTreeSet<&String> = ids.iter().collect();
+    if ids.len() > MAX_PER_INSTANCE
+        || distinct.len() != ids.len()
+        || !ids.iter().all(|id| valid_entry_id(id))
+    {
+        return Status::InvalidArgument;
+    }
+    let step = with(core, |door| answer_begin(door, request, choice, ids, by));
+    let filter = match step {
+        Some(Step::Verify(filter)) => filter,
+        Some(Step::Done(status)) => return status,
+        None => return Status::Failed,
+    };
+    let found = gd.list_entries(&filter, 0, MAX_PAGE).await;
+    with(core, |door| {
+        answer_end(door, request, choice, ids, found, by)
+    })
+    .unwrap_or(Status::Failed)
+}
+
+fn answer_begin(
+    door: &mut Platform,
+    request: &str,
+    choice: Choice,
+    ids: &[String],
+    by: Manager,
+) -> Step {
+    let roms = match handler(door) {
+        Ok(roms) => roms,
+        Err(status) => return Step::Done(status),
+    };
+    let Some(r) = roms.in_phase(request, Phase::Shell) else {
+        return Step::Done(Status::InvalidArgument);
+    };
+    let fits = match (choice, &r.scope) {
+        (Choice::Deny | Choice::Cancel, _) => ids.is_empty(),
+        (_, Scope::Pick { several, .. }) => !ids.is_empty() && (*several || ids.len() == 1),
+        (_, Scope::Hash { .. }) => !ids.is_empty(),
+        (_, Scope::System { .. } | Scope::All) => ids.is_empty(),
+    };
+    if !fits {
+        return Step::Done(Status::InvalidArgument);
+    }
+    if ids.is_empty() {
+        return Step::Done(apply(door, request, choice, &[], &[], by));
+    }
+    roms.set_phase(request, Phase::Verifying);
+    Step::Verify(Filter {
+        ids: Some(ids.to_vec()),
+        ..Filter::default()
+    })
+}
+
+fn answer_end<R>(
+    door: &mut Platform,
+    request: &str,
+    choice: Choice,
+    ids: &[String],
+    found: Result<Vec<Entry<R>>, GameDataStatus>,
+    by: Manager,
+) -> Status {
+    let roms = match handler(door) {
+        Ok(roms) => roms,
+        Err(status) => return status,
+    };
+    let Some(r) = roms.in_phase(request, Phase::Verifying) else {
+        // It ended while its ids were checked (timed out, cancelled, its instance gone).
+        return Status::InvalidArgument;
+    };
+    let entries = match found {
+        Ok(entries) => entries,
+        Err(_) => {
+            roms.set_phase(request, Phase::Shell);
+            return Status::Failed;
+        }
+    };
+    let system = r.scope.system();
+    let of_request = |e: &Entry<R>| {
+        Some(e.system.as_str()) == system
+            && match &r.scope {
+                Scope::Hash { sha1s, .. } => sha1s.contains(&e.sha1),
+                _ => true,
+            }
+    };
+    let matched: BTreeSet<&str> = entries
+        .iter()
+        .filter(|e| of_request(e))
+        .map(|e| e.id.as_str())
+        .collect();
+    let asked: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+    if matched != asked {
+        roms.set_phase(request, Phase::Shell);
+        return Status::InvalidArgument;
+    }
+    let sha1s: Vec<String> = entries
+        .iter()
+        .filter(|e| asked.contains(e.id.as_str()))
+        .map(|e| e.sha1.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    apply(door, request, choice, ids, &sha1s, by)
+}
+
+/// Writes `keys` for the request's (profile, app) through the one writer, `set_permission`; the
+/// first refusal stops the writes and is answered. A guest keeps nothing: nothing is written.
+fn store(
+    door: &mut Platform,
+    who: &Identity,
+    keys: &[String],
+    allowed: bool,
+    by: Manager,
+) -> Status {
+    if door.is_guest(&who.profile) {
+        return Status::Ok;
+    }
+    for key in keys {
+        let status = door.set_permission(&who.profile, &who.app_id, key, allowed, by);
+        if status != Status::Ok {
+            return status;
+        }
+    }
+    Status::Ok
+}
+
+/// The answer, its `ids` checked: `matched` are the primary SHA-1s of the entries the player chose
+/// (what an `always` of a `hash` stores).
+fn apply(
+    door: &mut Platform,
+    request: &str,
+    choice: Choice,
+    ids: &[String],
+    matched: &[String],
+    by: Manager,
+) -> Status {
+    let Ok(roms) = handler(door) else {
+        return Status::Failed;
+    };
+    let Some(r) = roms.requests.get(request) else {
+        return Status::InvalidArgument;
+    };
+    let (who, scope) = (r.who.clone(), r.scope.clone());
+    match choice {
+        Choice::Cancel => {
+            if let Ok(roms) = handler(door) {
+                roms.refuse(request);
+            }
+            Status::Ok
+        }
+        Choice::Deny => {
+            // Written before the answer; a refused write (the store's caps) writes nothing more and
+            // the app still hears only `cancelled`.
+            let status = store(door, &who, &scope.deny_keys(), false, by);
+            if let Ok(roms) = handler(door) {
+                roms.refuse(request);
+            }
+            status
+        }
+        Choice::Once | Choice::Always => {
+            grant(door, request, &who, &scope, choice, ids, matched, by)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn grant(
+    door: &mut Platform,
+    request: &str,
+    who: &Identity,
+    scope: &Scope,
+    choice: Choice,
+    ids: &[String],
+    matched: &[String],
+    by: Manager,
+) -> Status {
+    let always = choice == Choice::Always && !door.is_guest(&who.profile);
+    let mut status = Status::Ok;
+    let (granted, roms) = match scope {
+        Scope::Pick { .. } | Scope::Hash { .. } => {
+            if always && matches!(scope, Scope::Hash { .. }) {
+                let keys: Vec<String> = matched.iter().map(|s| rom_key(s)).collect();
+                status = store(door, who, &keys, true, by);
+            }
+            (door.grants_mut().grant_roms(who, ids), ids.to_vec())
+        }
+        Scope::System { .. } | Scope::All => {
+            let key = scope.library_key().unwrap_or_default();
+            let stored = always && {
+                status = store(door, who, std::slice::from_ref(&key), true, by);
+                status == Status::Ok
+            };
+            (stored || door.grants_mut().grant_key(who, &key), Vec::new())
+        }
+    };
+    let Ok(r) = handler(door) else {
+        return Status::Failed;
+    };
+    if granted {
+        r.respond(request, Status::Ok, roms);
+        status
+    } else {
+        // The instance holds as many as it may (grants.rs): nothing more this time.
+        r.respond(request, Status::Failed, Vec::new());
+        Status::LimitReached
+    }
+}
+
+/// `Roms.CancelRomAccess(request)` from `caller`: its own open request ends `cancelled` (the shell
+/// is told). Another instance's request and an unknown id are the same `not-allowed`.
+pub fn cancel_access(
+    door: &mut Platform,
+    caller: &Caller<'_>,
+    request: &str,
+    now: Instant,
+) -> Status {
+    let who = match door.identify_caller(caller, Gate::AnyProfile, now) {
+        Ok(who) => who,
+        Err(status) => return status,
+    };
+    let Ok(request) = arg(request, MAX_REQUEST) else {
+        return Status::InvalidArgument;
+    };
+    let roms = match handler(door) {
+        Ok(roms) => roms,
+        Err(status) => return status,
+    };
+    if !roms
+        .requests
+        .get(request)
+        .is_some_and(|r| instance(&r.who) == instance(&who))
+    {
+        return Status::NotAllowed;
+    }
+    roms.close(request);
+    Status::Ok
+}
+
+/// `Manage.ListAccessRequests`: every request the shell has to answer, oldest first by deadline.
+pub fn list_access_requests(door: &mut Platform) -> Result<Vec<Pending>, Status> {
+    let roms = handler(door)?;
+    let mut open: Vec<(&Instant, Pending)> = roms
+        .requests
+        .iter()
+        .filter(|(_, r)| r.shown && r.phase == Phase::Shell)
+        .map(|(id, r)| (&r.until, pending_of(id, r)))
+        .collect();
+    open.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.request.cmp(&b.1.request)));
+    Ok(open.into_iter().map(|(_, p)| p).collect())
+}
+
+/// `Manage.HeldOpen`: per instance, the entries an `OpenRom` handed it.
+pub fn held_open(door: &mut Platform) -> Result<Vec<HeldOpen>, Status> {
+    Ok(handler(door)?
+        .held_open
+        .iter()
+        .map(|((profile, scope), (app, ids))| HeldOpen {
+            profile: profile.clone(),
+            app: app.clone(),
+            instance: scope.clone(),
+            ids: ids.iter().cloned().collect(),
+        })
+        .collect())
+}
+
+/// Ends every request whose time ran out at `now` (`cancelled`, the shell told).
+pub fn expire(door: &mut Platform, now: Instant) {
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    let late: Vec<String> = roms
+        .requests
+        .iter()
+        .filter(|(_, r)| r.until <= now)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for request in late {
+        roms.close(&request);
+    }
+}
+
+/// When the next request runs out, for the adapter's timer.
+pub fn next_deadline(door: &mut Platform) -> Option<Instant> {
+    handler(door).ok()?.requests.values().map(|r| r.until).min()
+}
+
+/// `Roms.ListRoms(scope, offset, limit)` from `caller`: one page (at most [`MAX_PAGE`]) of the
+/// records GameData1 gives, forwarded unchanged. `held` is the entries the instance holds this
+/// time (a pick, a hash, a launch), a system id that system's (`roms.<system>` or `roms.all`),
+/// `all` the collection (`roms.all`); outside a grant `not-allowed`, before any GameData1 call.
+pub async fn list_roms<G: GameData>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    caller: &Caller<'_>,
+    scope: &str,
+    offset: u32,
+    limit: u32,
+    now: Instant,
+) -> Result<Vec<G::Record>, Status> {
+    let filter =
+        with(core, |door| list_filter(door, caller, scope, now)).ok_or(Status::Failed)??;
+    let limit = limit.min(MAX_PAGE);
+    let Some(filter) = filter.filter(|_| limit > 0) else {
+        return Ok(Vec::new());
+    };
+    match gd.list_entries(&filter, offset, limit).await {
+        Ok(entries) => Ok(entries.into_iter().map(|e| e.record).collect()),
+        Err(_) => Err(Status::Failed),
+    }
+}
+
+/// The filter of a `ListRoms` scope the instance may list; `None` when it holds nothing.
+fn list_filter(
+    door: &mut Platform,
+    caller: &Caller<'_>,
+    scope: &str,
+    now: Instant,
+) -> Result<Option<Filter>, Status> {
+    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+    let scope = arg(scope, MAX_ROM_SCOPE)?;
+    let allowed = |s: &State| *s == State::Allow;
+    match scope {
+        "held" => {
+            let ids = door.grants().held_roms(&who);
+            Ok((!ids.is_empty()).then(|| Filter {
+                ids: Some(ids),
+                ..Filter::default()
+            }))
+        }
+        "all" => {
+            if door.may_use(&who, ALL_KEY)? {
+                Ok(Some(Filter::default()))
+            } else {
+                Err(Status::NotAllowed)
+            }
+        }
+        system => {
+            let system = system_id(system, door.systems())?;
+            let key = system_key(&system);
+            if door.use_states(&who, &[&key, ALL_KEY])?.iter().any(allowed) {
+                Ok(Some(Filter {
+                    system: Some(system),
+                    ..Filter::default()
+                }))
+            } else {
+                Err(Status::NotAllowed)
+            }
+        }
+    }
+}
+
+/// Why the instance may open an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Basis {
+    /// It holds the id this time (a pick, a hash, a launch grant).
+    Held,
+    /// `roms.all`.
+    All,
+    /// `roms.<system>` of the entry's system, looked up first.
+    System(String),
+}
+
+impl Basis {
+    fn holds(&self, door: &Platform, who: &Identity, rom: &str) -> Result<bool, Status> {
+        match self {
+            Basis::Held => Ok(door.grants().holds_rom(who, rom)),
+            Basis::All => door.may_use(who, ALL_KEY),
+            Basis::System(system) => door.may_use(who, &system_key(system)),
+        }
+    }
+}
+
+/// `Roms.OpenRom(id)` from `caller`: the set's read-only fds in the entry's order, forwarded from
+/// GameData1 `OpenEntry`. Outside a grant `not-allowed` (an id that does not exist too); with no
+/// grant at all, before any GameData1 call. `not-found` only for a held id whose entry has gone.
+/// Every fd is closed on every error path; on success they are closed when the [`OpenedSet`] is
+/// dropped after the reply.
+pub async fn open_rom<G: GameData>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    caller: &Caller<'_>,
+    id: &str,
+    now: Instant,
+) -> Result<OpenedSet<G::Fd>, Status> {
+    let rom = arg(id, MAX_ROM_ID)?;
+    let (who, mut seat, basis) =
+        with(core, |door| open_begin(door, caller, rom, now)).ok_or(Status::Failed)??;
+    let basis = match basis {
+        Some(basis) => basis,
+        None => {
+            // Only the entry's system tells whether one of the instance's `roms.<system>` keys
+            // covers it: one lookup, then that key.
+            let filter = Filter {
+                ids: Some(vec![rom.to_owned()]),
+                ..Filter::default()
+            };
+            let entries = gd
+                .list_entries(&filter, 0, 1)
+                .await
+                .map_err(|_| Status::Failed)?;
+            let Some(system) = entries.into_iter().find(|e| e.id == rom).map(|e| e.system) else {
+                return Err(Status::NotAllowed);
+            };
+            let basis = Basis::System(system);
+            if !with(core, |door| basis.holds(door, &who, rom)).ok_or(Status::Failed)?? {
+                return Err(Status::NotAllowed);
+            }
+            basis
+        }
+    };
+    let members = match gd.open_entry(rom).await {
+        Ok(members) => members,
+        Err(GameDataStatus::NotFound) if basis == Basis::Held => return Err(Status::NotFound),
+        Err(GameDataStatus::NotFound) => return Err(Status::NotAllowed),
+        Err(_) => return Err(Status::Failed),
+    };
+    if !seat.carry(members.len()) {
+        eprintln!(
+            "ruya-platform: {} {}: OpenRom refused, {MAX_FDS_IN_FLIGHT} fds in flight",
+            who.profile, who.scope
+        );
+        return Err(Status::RateLimited);
+    }
+    with(core, |door| open_end(door, &who, rom, &basis, &seat)).ok_or(Status::Failed)??;
+    Ok(OpenedSet { members, seat })
+}
+
+/// The caller, its seat (`busy` when it has one) and the basis of its grant: `None` when only the
+/// entry's system can tell (the instance holds some `roms.<system>`); `not-allowed` when it holds
+/// nothing that could open it.
+fn open_begin(
+    door: &mut Platform,
+    caller: &Caller<'_>,
+    rom: &str,
+    now: Instant,
+) -> Result<(Identity, Seat, Option<Basis>), Status> {
+    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+    if !valid_entry_id(rom) {
+        return Err(Status::InvalidArgument);
+    }
+    let seat = handler(door)?
+        .flights
+        .seat(&instance(&who))
+        .ok_or(Status::Busy)?;
+    let basis = if door.grants().holds_rom(&who, rom) {
+        Some(Basis::Held)
+    } else if door.may_use(&who, ALL_KEY)? {
+        Some(Basis::All)
+    } else if door.may_use_some_system(&who)? {
+        None
+    } else {
+        return Err(Status::NotAllowed);
+    };
+    Ok((who, seat, basis))
+}
+
+/// After `OpenEntry`: the grant still holds (a withdrawal while it ran is seen) and the instance
+/// did not end; then the held-open record.
+fn open_end(
+    door: &mut Platform,
+    who: &Identity,
+    rom: &str,
+    basis: &Basis,
+    seat: &Seat,
+) -> Result<(), Status> {
+    if !basis.holds(door, who, rom)? {
+        return Err(Status::NotAllowed);
+    }
+    if !seat.current() {
+        return Err(Status::Failed);
+    }
+    handler(door)?
+        .held_open
+        .entry(instance(who))
+        .or_insert_with(|| (who.app_id.clone(), BTreeSet::new()))
+        .1
+        .insert(rom.to_owned());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::door::tests::{directory, App, World, APP, OTHER};
+    use crate::gamedata::fake::{entry, sha1, FakeEntry, FakeFd, FakeGameData};
+    use futures_lite::future::block_on;
+    use std::time::Duration;
+
+    /// The door with the ROM door registered, p1 active, over a fake collection: entry 1 (snes,
+    /// one member), 2 (snes, a 3-member set), 3 (nes, one member), 4 (psx, a 128-member set).
+    struct T {
+        core: Arc<Mutex<Platform>>,
+        gd: FakeGameData,
+        now: Instant,
+        _dir: tempfile::TempDir,
+    }
+
+    fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
+        let mut w = World::new();
+        let apps = apps.iter().map(|(n, a, i)| w.app(*n, a, i)).collect();
+        let mut f = w.door();
+        f.door
+            .registry_mut()
+            .register_hooks(INTERFACE, Box::<Roms>::default())
+            .expect("registers");
+        let gd = FakeGameData::default();
+        gd.add(1, "snes", 1);
+        gd.add(2, "snes", 3);
+        gd.add(3, "nes", 1);
+        gd.add(4, "psx", 128);
+        let t = T {
+            core: Arc::new(Mutex::new(f.door)),
+            gd,
+            now: f.now,
+            _dir: f.dir,
+        };
+        (t, apps)
+    }
+
+    fn strs(v: &[String]) -> ArgValue {
+        ArgValue::Strs(v.to_vec())
+    }
+
+    fn args(pairs: &[(&str, ArgValue)]) -> Args {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect()
+    }
+
+    fn sys(system: &str) -> Args {
+        args(&[("system", ArgValue::Str(system.into()))])
+    }
+
+    fn hash(system: &str, sha1s: &[String]) -> Args {
+        args(&[
+            ("system", ArgValue::Str(system.into())),
+            ("sha1s", strs(sha1s)),
+        ])
+    }
+
+    fn pick(system: &str, several: bool) -> Args {
+        args(&[
+            ("system", ArgValue::Str(system.into())),
+            ("several", ArgValue::Bool(several)),
+        ])
+    }
+
+    impl T {
+        fn door(&self) -> std::sync::MutexGuard<'_, Platform> {
+            self.core.lock().expect("core")
+        }
+
+        fn at(&self, secs: u64) -> Instant {
+            self.now + Duration::from_secs(secs)
+        }
+
+        fn request(&self, a: &App, scope: &str, args: &Args) -> Opened {
+            request_access(&mut self.door(), &a.caller(), scope, args, self.now)
+        }
+
+        fn request_at(&self, a: &App, scope: &str, args: &Args, now: Instant) -> Opened {
+            request_access(&mut self.door(), &a.caller(), scope, args, now)
+        }
+
+        fn notices(&self) -> Vec<Notice> {
+            drain(&mut self.door())
+        }
+
+        fn answer(&self, request: &str, choice: &str, ids: &[String]) -> Status {
+            block_on(answer_access(
+                &self.core,
+                &self.gd,
+                request,
+                choice,
+                ids,
+                Manager::Shell,
+            ))
+        }
+
+        fn open(&self, a: &App, id: &str) -> Result<OpenedSet<FakeFd>, Status> {
+            self.open_at(a, id, self.now)
+        }
+
+        fn open_at(&self, a: &App, id: &str, now: Instant) -> Result<OpenedSet<FakeFd>, Status> {
+            block_on(open_rom(&self.core, &self.gd, &a.caller(), id, now))
+        }
+
+        fn list(&self, a: &App, scope: &str) -> Result<Vec<FakeEntry>, Status> {
+            block_on(list_roms(
+                &self.core,
+                &self.gd,
+                &a.caller(),
+                scope,
+                0,
+                MAX_PAGE,
+                self.now,
+            ))
+        }
+
+        fn set(&self, profile: &str, app: &str, key: &str, allowed: bool) {
+            assert_eq!(
+                self.door()
+                    .set_permission(profile, app, key, allowed, Manager::Root),
+                Status::Ok,
+                "{key}"
+            );
+        }
+
+        fn state(&self, profile: &str, app: &str, key: &str) -> State {
+            self.door().state(profile, app, key).expect("readable")
+        }
+
+        fn held_open(&self) -> Vec<HeldOpen> {
+            held_open(&mut self.door()).expect("served")
+        }
+
+        fn in_flight(&self) -> usize {
+            handler(&mut self.door()).expect("served").fds_in_flight()
+        }
+    }
+
+    /// The one response among `notices` (its status and ids), and the names it goes to.
+    fn response(notices: &[Notice]) -> (Status, Vec<String>, Vec<String>) {
+        let found: Vec<_> = notices
+            .iter()
+            .filter_map(|n| match n {
+                Notice::Response {
+                    names,
+                    status,
+                    roms,
+                    ..
+                } => Some((*status, roms.clone(), names.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "one response: {notices:?}");
+        found[0].clone()
+    }
+
+    fn requested(notices: &[Notice]) -> bool {
+        notices.iter().any(|n| matches!(n, Notice::Requested(_)))
+    }
+
+    fn member_names(set: &OpenedSet<FakeFd>) -> Vec<String> {
+        set.members().iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    // ---- D1a criterion 1: what a request reveals (`rom-request-reveals-nothing`) ----
+
+    /// Owned, absent and stored-deny SHA-1s answer identically: `ok` and a request id at once, no
+    /// lookup, no GameData1 call, and in the end `cancelled` with no ids. The stored no is read
+    /// before any lookup (no timing oracle on the collection).
+    #[test]
+    fn rom_request_reveals_nothing() {
+        let (t, apps) = setup(&[
+            (1, APP, "1"),
+            (1, APP, "2"),
+            (1, OTHER, "3"),
+            (1, OTHER, "4"),
+        ]);
+        let (owned, absent) = (sha1(2), sha1(99));
+        t.set("p1", OTHER, &rom_key(&owned), false);
+        t.set("p1", OTHER, &rom_key(&absent), false);
+        let cases = [
+            ("owned, unset", &apps[0], &owned, false),
+            ("absent, unset", &apps[1], &absent, false),
+            ("owned, stored deny", &apps[2], &owned, true),
+            ("absent, stored deny", &apps[3], &absent, true),
+        ];
+        let mut ends = Vec::new();
+        for (case, app, sha, denied) in cases {
+            let opened = t.request(app, "hash", &hash("snes", std::slice::from_ref(sha)));
+            assert_eq!(opened.status, Status::Ok, "{case}");
+            assert_eq!(opened.request.len(), 32, "{case}");
+            assert_eq!(opened.lookup, None, "{case}: nothing to look up");
+            assert_eq!(
+                t.gd.calls(),
+                0,
+                "{case}: no GameData1 call before the answer"
+            );
+            let mut notices = t.notices();
+            if !denied {
+                assert!(requested(&notices), "{case}: the shell asks: {notices:?}");
+                assert_eq!(t.answer(&opened.request, "cancel", &[]), Status::Ok);
+                notices = t.notices();
+            }
+            let (status, roms, names) = response(&notices);
+            assert_eq!(
+                names,
+                std::slice::from_ref(&app.name),
+                "{case}: to the instance alone"
+            );
+            ends.push((status, roms));
+            assert_eq!(t.gd.calls(), 0, "{case}");
+        }
+        assert!(
+            ends.iter().all(|e| *e == (Status::Cancelled, Vec::new())),
+            "{ends:?}"
+        );
+    }
+
+    /// One stored no among the SHA-1s is `cancelled` without a lookup, even with the others and
+    /// the system allowed; only an allow looks the collection up, and then once.
+    #[test]
+    fn any_stored_no_wins_and_only_an_allow_looks_up() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        t.set("p1", APP, &rom_key(&sha1(1)), true);
+        t.set("p1", APP, &rom_key(&sha1(2)), false);
+        t.set("p1", APP, "roms.snes", true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(2)]));
+        assert_eq!((opened.status, opened.lookup.clone()), (Status::Ok, None));
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+        assert_eq!(t.gd.calls(), 0);
+        let opened = t.request(&apps[1], "hash", &hash("snes", &[sha1(1)]));
+        assert_eq!(t.gd.calls(), 0, "the lookup runs after the reply");
+        assert!(t.notices().is_empty());
+        let lookup = opened.lookup.expect("a stored allow looks up");
+        block_on(finish_lookup(&t.core, &t.gd, lookup));
+        assert_eq!(t.gd.calls(), 1);
+        let (status, roms, _) = response(&t.notices());
+        assert_eq!((status, roms), (Status::Ok, vec![entry(1)]));
+    }
+
+    /// A `hash` allowed by the system key with no match goes to the shell like an unset key (the
+    /// card offers Import); a `system` or `all` allow is `ok` at once with no call.
+    #[test]
+    fn an_allowed_hash_with_no_match_asks_and_a_library_allow_is_ok_at_once() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        t.set("p1", APP, "roms.snes", true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(99)]));
+        block_on(finish_lookup(
+            &t.core,
+            &t.gd,
+            opened.lookup.expect("looks up"),
+        ));
+        let notices = t.notices();
+        assert!(requested(&notices), "{notices:?}");
+        assert_eq!(t.answer(&opened.request, "cancel", &[]), Status::Ok);
+        t.notices();
+        let calls = t.gd.calls();
+        t.request(&apps[1], "system", &sys("snes"));
+        assert_eq!(response(&t.notices()).0, Status::Ok);
+        t.set("p1", APP, "roms.all", true);
+        t.request(&apps[2], "all", &Args::new());
+        assert_eq!(response(&t.notices()).0, Status::Ok);
+        assert_eq!(t.gd.calls(), calls, "a library scope looks nothing up");
+    }
+
+    // ---- D1a criterion 2: grammar ----
+
+    #[test]
+    fn the_request_grammar() {
+        let (t, apps) = setup(&[(1, APP, "1"), (2, APP, "2")]);
+        let a = &apps[0];
+        let upper = sha1(0xab).to_uppercase();
+        let seventeen: Vec<String> = (0..17).map(sha1).collect();
+        let bad: Vec<(&str, Args)> = vec![
+            ("bogus", Args::new()),
+            ("", Args::new()),
+            ("held", Args::new()),
+            ("pick", Args::new()),
+            ("pick", args(&[("system", ArgValue::Bool(true))])),
+            (
+                "pick",
+                args(&[
+                    ("system", ArgValue::Str("snes".into())),
+                    ("several", ArgValue::Str("yes".into())),
+                ]),
+            ),
+            (
+                "pick",
+                args(&[
+                    ("system", ArgValue::Str("snes".into())),
+                    ("extra", ArgValue::Bool(true)),
+                ]),
+            ),
+            ("system", sys("SNES")),
+            ("system", sys("all")),
+            ("system", sys("manage")),
+            ("system", sys("gba")),
+            ("system", sys("")),
+            ("system", args(&[("system", ArgValue::Other)])),
+            ("hash", hash("snes", &[])),
+            ("hash", hash("snes", &seventeen)),
+            ("hash", hash("snes", &[sha1(1), sha1(1)])),
+            ("hash", hash("snes", &[upper])),
+            ("hash", hash("snes", &[sha1(1)[..39].to_owned()])),
+            ("hash", sys("snes")),
+            (
+                "hash",
+                args(&[
+                    ("system", ArgValue::Str("snes".into())),
+                    ("sha1s", ArgValue::Str(sha1(1))),
+                ]),
+            ),
+            ("all", sys("snes")),
+        ];
+        for (i, (scope, args)) in bad.iter().enumerate() {
+            let opened = t.request_at(a, scope, args, t.at(i as u64));
+            assert_eq!(
+                opened,
+                Opened::refused(Status::InvalidArgument),
+                "{scope} {args:?}"
+            );
+        }
+        assert!(t.notices().is_empty());
+        let late = t.at(100);
+        assert_eq!(
+            t.request_at(&apps[1], "all", &Args::new(), late),
+            Opened::refused(Status::NotAllowed),
+            "an app of a profile that is not the active one"
+        );
+        assert_eq!(t.gd.calls(), 0);
+    }
+
+    /// `pick` opens the picker whatever the stored keys say.
+    #[test]
+    fn a_pick_always_opens_the_picker() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        t.set("p1", APP, "roms.snes", true);
+        t.set("p1", APP, "roms.all", true);
+        t.set("p1", OTHER, "roms.snes", false);
+        for (a, app) in apps.iter().zip([APP, OTHER]) {
+            let opened = t.request(a, "pick", &pick("snes", false));
+            assert_eq!(opened.status, Status::Ok);
+            let notices = t.notices();
+            assert_eq!(
+                notices,
+                [Notice::Requested(Pending {
+                    request: opened.request.clone(),
+                    profile: "p1".into(),
+                    app: app.into(),
+                    scope: "pick".into(),
+                    args: pick("snes", false),
+                })]
+            );
+        }
+        assert_eq!(t.gd.calls(), 0);
+    }
+
+    // ---- D1a criterion 3: rates and fds ----
+
+    #[test]
+    fn a_second_open_request_of_an_instance_is_busy() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let first = t.request(&apps[0], "pick", &pick("snes", false));
+        assert_eq!(first.status, Status::Ok);
+        assert_eq!(
+            t.request(&apps[0], "all", &Args::new()),
+            Opened::refused(Status::Busy)
+        );
+        assert_eq!(
+            t.request(&apps[1], "all", &Args::new()).status,
+            Status::Ok,
+            "another instance"
+        );
+        assert_eq!(t.answer(&first.request, "cancel", &[]), Status::Ok);
+        assert_eq!(
+            t.request(&apps[0], "all", &Args::new()).status,
+            Status::Ok,
+            "its request ended; the other instance's open one is not its"
+        );
+    }
+
+    /// One OpenRom in flight per instance; at most 512 fds in flight in all, and a call past it
+    /// closes every fd it got (a set is never split); nothing is kept once the replies are gone.
+    #[test]
+    fn one_open_rom_in_flight_per_instance_and_512_fds_in_all() {
+        let list: Vec<(u32, &str, String)> = (1..=5).map(|n| (1, APP, n.to_string())).collect();
+        let list: Vec<(u32, &str, &str)> =
+            list.iter().map(|(n, a, i)| (*n, *a, i.as_str())).collect();
+        let (t, apps) = setup(&list);
+        t.set("p1", APP, "roms.all", true);
+        let psx = entry(4);
+        let first = t.open(&apps[0], &psx).expect("opens");
+        assert_eq!(first.members().len(), 128, "128 members are served");
+        let calls = t.gd.calls();
+        assert_eq!(
+            t.open(&apps[0], &entry(1)).err(),
+            Some(Status::Busy),
+            "its reply is not sent yet"
+        );
+        assert_eq!(t.gd.calls(), calls, "busy calls nothing");
+        let mut held = vec![first];
+        for a in &apps[1..4] {
+            held.push(t.open(a, &psx).expect("fits"));
+        }
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (512, 512));
+        assert_eq!(t.open(&apps[4], &psx).err(), Some(Status::RateLimited));
+        assert_eq!(
+            (t.in_flight(), t.gd.live_fds()),
+            (512, 512),
+            "the refused call's 128 fds are closed"
+        );
+        let (members, seat) = held.pop().expect("held").into_parts();
+        drop(members);
+        assert_eq!(
+            (t.in_flight(), t.gd.live_fds()),
+            (512, 384),
+            "the seat counts until the reply is gone"
+        );
+        drop(seat);
+        assert_eq!(t.in_flight(), 384);
+        assert!(t.open(&apps[4], &psx).is_ok(), "room again");
+        drop(held);
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+        assert!(
+            t.open(&apps[0], &entry(1)).is_ok(),
+            "the seat was given back"
+        );
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+    }
+
+    /// No fd outlives the call on any error path.
+    #[test]
+    fn no_fd_is_kept_on_any_error_path() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        let a = &apps[0];
+        t.set("p1", APP, "roms.all", true);
+        *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::Failed);
+        assert_eq!(t.open(a, &entry(2)).err(), Some(Status::Failed));
+        *t.gd.fail.lock().expect("fake") = None;
+        assert_eq!(t.gd.live_fds(), 0);
+
+        // The grant withdrawn while OpenEntry ran: its fds are closed, nothing is recorded. The
+        // fake takes the core's lock inside the call: the door does not hold it across.
+        let core = t.core.clone();
+        *t.gd.on_open.lock().expect("fake") = Some(Box::new(move || {
+            let status = core.lock().expect("free").set_permission(
+                "p1",
+                APP,
+                "roms.all",
+                false,
+                Manager::Root,
+            );
+            assert_eq!(status, Status::Ok);
+        }));
+        assert_eq!(t.open(&apps[1], &entry(2)).err(), Some(Status::NotAllowed));
+        assert_eq!(t.gd.live_fds(), 0);
+        assert!(t.held_open().is_empty());
+
+        // The instance ended while OpenEntry ran: nothing is handed out or recorded.
+        t.set("p1", APP, "roms.all", true);
+        let core = t.core.clone();
+        let scope = ruya_flatpak::scope::instance_scope(APP, "3").expect("valid");
+        *t.gd.on_open.lock().expect("fake") = Some(Box::new(move || {
+            core.lock().expect("free").instance_ended("p1", &scope);
+        }));
+        assert_eq!(t.open(&apps[2], &entry(2)).err(), Some(Status::Failed));
+        assert_eq!((t.gd.live_fds(), t.in_flight()), (0, 0));
+        assert!(t.held_open().is_empty());
+    }
+
+    /// The token buckets count the ROM door's calls like every other.
+    #[test]
+    fn the_token_bucket_still_counts_calls() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        for _ in 0..10 {
+            assert_eq!(t.list(&apps[0], "all").err(), Some(Status::NotAllowed));
+        }
+        assert_eq!(t.list(&apps[0], "all").err(), Some(Status::RateLimited));
+        assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::RateLimited));
+        assert_eq!(t.gd.calls(), 0);
+    }
+
+    // ---- D1a criterion 4: AnswerAccess ----
+
+    /// A pick grants exactly the picked ids, to that instance only (every connection of it), with
+    /// one GameData1 call to check them.
+    #[test]
+    fn a_pick_grants_exactly_the_picked_ids_to_that_instance_only() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "1")]);
+        let (a, other, a_again) = (&apps[0], &apps[1], &apps[2]);
+        let opened = t.request(a, "pick", &pick("snes", true));
+        t.notices();
+        assert_eq!(
+            t.answer(&opened.request, "once", &[entry(1), entry(2)]),
+            Status::Ok
+        );
+        assert_eq!(t.gd.calls(), 1, "one ListEntries checks the ids");
+        let (status, roms, _) = response(&t.notices());
+        assert_eq!((status, roms), (Status::Ok, vec![entry(1), entry(2)]));
+        assert_eq!(member_names(&t.open(a, &entry(2)).expect("held")).len(), 3);
+        assert_eq!(t.open(a, &entry(3)).err(), Some(Status::NotAllowed));
+        assert_eq!(
+            t.open(other, &entry(1)).err(),
+            Some(Status::NotAllowed),
+            "another instance of the app"
+        );
+        assert!(
+            t.open(a_again, &entry(1)).is_ok(),
+            "another connection of the same instance"
+        );
+        assert_eq!(
+            t.state("p1", APP, "roms.snes"),
+            State::Ask,
+            "a pick is no key"
+        );
+    }
+
+    /// The answer's ids are checked; a mismatch grants nothing and leaves the request open.
+    #[test]
+    fn the_answers_ids_are_checked() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let opened = t.request(&apps[0], "pick", &pick("snes", false));
+        let r = opened.request.clone();
+        let mismatches: Vec<(&str, Vec<String>)> = vec![
+            ("once", vec![entry(3)]),
+            ("once", vec![entry(77)]),
+            ("once", vec![entry(1), entry(2)]),
+            ("once", vec![]),
+            ("once", vec!["xyz".into()]),
+            ("once", vec![entry(1), entry(1)]),
+            ("deny", vec![entry(1)]),
+            ("maybe", vec![entry(1)]),
+        ];
+        for (choice, ids) in &mismatches {
+            assert_eq!(
+                t.answer(&r, choice, ids),
+                Status::InvalidArgument,
+                "{choice} {ids:?}"
+            );
+        }
+        assert_eq!(t.answer("nope", "cancel", &[]), Status::InvalidArgument);
+        assert_eq!(
+            t.answer(&"x".repeat(65), "cancel", &[]),
+            Status::InvalidArgument
+        );
+        assert_eq!(t.gd.calls(), 2, "only the well-formed ids were looked up");
+        let who = identity(&t, &apps[0]);
+        assert!(!t.door().grants().holds_rom(&who, &entry(3)));
+        assert_eq!(
+            list_access_requests(&mut t.door()).expect("served").len(),
+            1,
+            "still open"
+        );
+        let opened = t.request(&apps[1], "hash", &hash("snes", &[sha1(1)]));
+        assert_eq!(
+            t.answer(&opened.request, "once", &[entry(2)]),
+            Status::InvalidArgument,
+            "a hash answer must match the request's SHA-1s"
+        );
+        assert_eq!(t.answer(&opened.request, "once", &[entry(1)]), Status::Ok);
+        assert_eq!(t.answer(&r, "once", &[entry(1)]), Status::Ok);
+    }
+
+    fn identity(t: &T, a: &App) -> Identity {
+        t.door()
+            .identify_caller(&a.caller(), Gate::AnyProfile, t.at(1000))
+            .expect("known")
+    }
+
+    /// Always stores the library key, Once grants it to the instance only, a guest's Always is
+    /// Once and a pick's Always stores nothing.
+    #[test]
+    fn always_stores_once_grants_this_time_and_a_guest_keeps_nothing() {
+        let (t, apps) = setup(&[
+            (1, APP, "1"),
+            (1, APP, "2"),
+            (1, OTHER, "3"),
+            (1, OTHER, "4"),
+            (1, OTHER, "5"),
+        ]);
+        let opened = t.request(&apps[0], "system", &sys("snes"));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "always", &[]), Status::Ok);
+        assert_eq!(response(&t.notices()).0, Status::Ok);
+        assert_eq!(t.state("p1", APP, "roms.snes"), State::Allow);
+        t.request(&apps[1], "system", &sys("snes"));
+        assert_eq!(response(&t.notices()).0, Status::Ok, "stored: no card");
+
+        let opened = t.request(&apps[2], "system", &sys("snes"));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "once", &[]), Status::Ok);
+        t.notices();
+        assert_eq!(
+            t.state("p1", OTHER, "roms.snes"),
+            State::Ask,
+            "never written"
+        );
+        assert!(t.list(&apps[2], "snes").is_ok(), "this instance may list");
+        assert_eq!(t.list(&apps[3], "snes").err(), Some(Status::NotAllowed));
+
+        let opened = t.request(&apps[4], "pick", &pick("snes", false));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "always", &[entry(1)]), Status::Ok);
+        assert_eq!(
+            t.door().list_permissions("p1").expect("readable").len(),
+            1,
+            "a pick stores no key"
+        );
+    }
+
+    #[test]
+    fn a_guests_always_is_once() {
+        let (t, apps) = setup(&[(3, APP, "1"), (3, APP, "2")]);
+        t.door()
+            .follow_profiles(directory(&["p1", "p2", "p3"], &[], &["p3"]), "p3", t.now);
+        let opened = t.request(&apps[0], "system", &sys("nes"));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "always", &[]), Status::Ok);
+        assert_eq!(response(&t.notices()).0, Status::Ok);
+        assert_eq!(t.state("p3", APP, "roms.nes"), State::Ask, "nothing kept");
+        assert_eq!(t.list(&apps[0], "nes").expect("held this time").len(), 1);
+        assert_eq!(t.list(&apps[1], "nes").err(), Some(Status::NotAllowed));
+        let opened = t.request(&apps[1], "hash", &hash("snes", &[sha1(2)]));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+        assert_eq!(
+            t.state("p3", APP, &rom_key(&sha1(2))),
+            State::Ask,
+            "nor a no"
+        );
+    }
+
+    /// A stored Always that would be a 257th `rom.*` key is Once, and the shell hears
+    /// `limit-reached`; the app hears `ok`.
+    #[test]
+    fn a_257th_rom_key_is_once_and_limit_reached() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        for n in 0..256u32 {
+            t.set("p1", APP, &format!("rom.{n:040x}"), true);
+        }
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        assert!(requested(&t.notices()));
+        assert_eq!(
+            t.answer(&opened.request, "always", &[entry(2)]),
+            Status::LimitReached
+        );
+        let (status, roms, _) = response(&t.notices());
+        assert_eq!((status, roms), (Status::Ok, vec![entry(2)]));
+        assert_eq!(t.state("p1", APP, &rom_key(&sha1(2))), State::Ask);
+        assert_eq!(
+            t.open(&apps[0], &entry(2)).expect("once").members().len(),
+            3
+        );
+    }
+
+    /// Don't allow stores a no for every SHA-1; at the cap it writes nothing more and the app
+    /// still hears only `cancelled`. The next request with a stored no asks nobody.
+    #[test]
+    fn a_deny_stores_a_no_and_stops_at_the_cap() {
+        let (t, apps) = setup(&[
+            (1, APP, "1"),
+            (1, APP, "2"),
+            (1, OTHER, "3"),
+            (1, OTHER, "4"),
+        ]);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(2)]));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "deny", &[]), Status::Ok);
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+        assert_eq!(t.state("p1", APP, &rom_key(&sha1(1))), State::Deny);
+        assert_eq!(t.state("p1", APP, &rom_key(&sha1(2))), State::Deny);
+        t.request(&apps[1], "hash", &hash("snes", &[sha1(2)]));
+        let notices = t.notices();
+        assert!(!requested(&notices));
+        assert_eq!(response(&notices).0, Status::Cancelled);
+
+        for n in 0..255u32 {
+            t.set("p1", OTHER, &format!("rom.{n:040x}"), true);
+        }
+        let shas = [sha1(1), sha1(2), sha1(3)];
+        let opened = t.request(&apps[2], "hash", &hash("snes", &shas));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "deny", &[]), Status::LimitReached);
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+        let states: Vec<State> = shas
+            .iter()
+            .map(|s| t.state("p1", OTHER, &rom_key(s)))
+            .collect();
+        assert_eq!(states, [State::Deny, State::Ask, State::Ask]);
+        assert_eq!(t.gd.calls(), 0);
+    }
+
+    /// A launch grant opens its ROM and no other, with no lookup for the other.
+    #[test]
+    fn a_pending_launch_grant_opens_only_its_rom() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        assert_eq!(
+            t.door().grant_launch("p1", APP, &entry(2), t.now),
+            Status::Ok
+        );
+        let set = t.open(&apps[0], &entry(2)).expect("its rom");
+        assert_eq!(
+            member_names(&set),
+            ["disc 0.bin", "disc 1.bin", "disc 2.bin"]
+        );
+        assert_eq!(t.gd.calls(), 1);
+        drop(set);
+        assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::NotAllowed));
+        assert_eq!(t.gd.calls(), 1, "no grant at all: no GameData1 call");
+        assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+    }
+
+    // ---- D1a criterion 5: time, the instance's end, nagging ----
+
+    #[test]
+    fn a_request_ends_cancelled_after_600_seconds_and_the_shell_is_told() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let opened = t.request(&apps[0], "all", &Args::new());
+        t.notices();
+        let deadline = next_deadline(&mut t.door()).expect("one open");
+        assert_eq!(deadline, t.now + REQUEST_FOR);
+        expire(&mut t.door(), deadline - Duration::from_millis(1));
+        assert!(t.notices().is_empty(), "not yet");
+        expire(&mut t.door(), deadline);
+        let notices = t.notices();
+        assert_eq!(response(&notices).0, Status::Cancelled);
+        assert!(notices.contains(&Notice::Closed(opened.request.clone())));
+        assert_eq!(next_deadline(&mut t.door()), None);
+        assert_eq!(
+            t.answer(&opened.request, "cancel", &[]),
+            Status::InvalidArgument
+        );
+    }
+
+    /// The instance's end (NotifyLifecycle "ended", through the door's hook) ends its request;
+    /// a request outlives the shell: nothing of it follows the shell's names.
+    #[test]
+    fn the_instances_end_ends_its_request_and_the_shell_can_list_it() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let one = t.request(&apps[0], "all", &Args::new());
+        let two = t.request(&apps[1], "pick", &pick("nes", false));
+        t.notices();
+        let listed = list_access_requests(&mut t.door()).expect("served");
+        assert_eq!(listed.len(), 2, "a restarted shell reads them");
+        t.door().name_gone(":1.999", t.now);
+        assert_eq!(
+            list_access_requests(&mut t.door()).expect("served").len(),
+            2
+        );
+        let scope = ruya_flatpak::scope::instance_scope(APP, "1").expect("valid");
+        crate::lifecycle::notify(&mut t.door(), "p1", &scope, "ended", 0, t.now).expect("ended");
+        let notices = t.notices();
+        assert_eq!(response(&notices).0, Status::Cancelled);
+        assert!(notices.contains(&Notice::Closed(one.request.clone())));
+        let listed = list_access_requests(&mut t.door()).expect("served");
+        assert_eq!(
+            listed.iter().map(|p| p.request.clone()).collect::<Vec<_>>(),
+            [two.request]
+        );
+    }
+
+    #[test]
+    fn after_three_refusals_every_request_is_cancelled_at_once() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        let a = &apps[0];
+        for (i, choice) in ["cancel", "deny", "cancel"].into_iter().enumerate() {
+            let opened = t.request_at(a, "pick", &pick("snes", false), t.at(i as u64));
+            assert!(requested(&t.notices()));
+            assert_eq!(t.answer(&opened.request, choice, &[]), Status::Ok);
+            assert_eq!(response(&t.notices()).0, Status::Cancelled);
+        }
+        let opened = t.request_at(a, "pick", &pick("snes", false), t.at(5));
+        assert_eq!(
+            opened.status,
+            Status::Ok,
+            "the request opens: nothing is told apart"
+        );
+        let notices = t.notices();
+        assert!(!requested(&notices), "nobody is asked: {notices:?}");
+        assert_eq!(response(&notices).0, Status::Cancelled);
+        t.request(&apps[1], "pick", &pick("snes", false));
+        assert!(requested(&t.notices()), "another instance is asked");
+    }
+
+    /// A timeout is not the player's refusal.
+    #[test]
+    fn a_timeout_is_no_refusal() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        for i in 0..4u64 {
+            let at = t.now + REQUEST_FOR * (i as u32 + 1);
+            t.request_at(&apps[0], "pick", &pick("snes", false), at - REQUEST_FOR);
+            assert!(requested(&t.notices()), "round {i}");
+            expire(&mut t.door(), at);
+            t.notices();
+        }
+    }
+
+    #[test]
+    fn an_app_cancels_its_own_request_only() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        let mine = t.request(&apps[0], "pick", &pick("snes", false));
+        let theirs = t.request(&apps[1], "pick", &pick("snes", false));
+        t.notices();
+        let c = |a: &App, r: &str| cancel_access(&mut t.door(), &a.caller(), r, t.now);
+        assert_eq!(c(&apps[0], &theirs.request), Status::NotAllowed);
+        assert_eq!(
+            c(&apps[0], &entry(9)),
+            Status::NotAllowed,
+            "an unknown id alike"
+        );
+        assert!(t.notices().is_empty());
+        assert_eq!(c(&apps[0], &mine.request), Status::Ok);
+        let notices = t.notices();
+        assert_eq!(response(&notices).0, Status::Cancelled);
+        assert!(notices.contains(&Notice::Closed(mine.request.clone())));
+        assert_eq!(c(&apps[0], &mine.request), Status::NotAllowed, "ended");
+        assert_eq!(t.answer(&theirs.request, "cancel", &[]), Status::Ok);
+    }
+
+    // ---- D1a criterion 6: multi-disc sets, held-open, not-found ----
+
+    /// `rom.<primary-sha1>` covers the whole set: the hash grant is the entry, and OpenRom hands
+    /// out every member in the entry's order; ListRoms forwards the record unchanged.
+    #[test]
+    fn a_set_is_granted_and_opened_as_one_entry() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, &rom_key(&sha1(2)), true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        block_on(finish_lookup(
+            &t.core,
+            &t.gd,
+            opened.lookup.expect("allowed"),
+        ));
+        let (status, roms, _) = response(&t.notices());
+        assert_eq!((status, roms), (Status::Ok, vec![entry(2)]));
+        let set = t.open(&apps[0], &entry(2)).expect("held");
+        assert_eq!(
+            member_names(&set),
+            ["disc 0.bin", "disc 1.bin", "disc 2.bin"]
+        );
+        let fd_names: Vec<&str> = set
+            .members()
+            .iter()
+            .map(|(_, fd)| fd.member.as_str())
+            .collect();
+        assert_eq!(
+            fd_names,
+            ["disc 0.bin", "disc 1.bin", "disc 2.bin"],
+            "each fd its member's"
+        );
+        drop(set);
+        let listed = t.list(&apps[0], "held").expect("held");
+        let record = t.gd.entries.lock().expect("fake")[1].clone();
+        assert_eq!(listed, [record], "one record per set, forwarded unchanged");
+    }
+
+    #[test]
+    fn one_held_open_record_per_entry_ended_once() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "1")]);
+        t.set("p1", APP, "roms.all", true);
+        drop(t.open(&apps[0], &entry(2)).expect("opens"));
+        drop(t.open(&apps[1], &entry(2)).expect("opens again"));
+        drop(t.open(&apps[0], &entry(1)).expect("opens"));
+        let scope = ruya_flatpak::scope::instance_scope(APP, "1").expect("valid");
+        let record = HeldOpen {
+            profile: "p1".into(),
+            app: APP.into(),
+            instance: scope.clone(),
+            ids: vec![entry(1), entry(2)],
+        };
+        assert_eq!(t.held_open(), std::slice::from_ref(&record));
+        t.set("p1", APP, "roms.all", false);
+        t.door().name_gone(&apps[0].name, t.now);
+        assert_eq!(
+            t.held_open(),
+            [record],
+            "a withdrawal or a name leaving keeps it"
+        );
+        t.door().instance_ended("p1", &scope);
+        assert!(t.held_open().is_empty());
+        t.door().instance_ended("p1", &scope);
+        assert!(t.held_open().is_empty(), "ended once");
+
+        t.set("p1", APP, "roms.all", true);
+        drop(t.open(&apps[1], &entry(3)).expect("opens"));
+        assert_eq!(t.held_open().len(), 1);
+        t.door()
+            .follow_profiles(directory(&["p2"], &[], &[]), "p2", t.now);
+        assert!(t.held_open().is_empty(), "the profile is gone");
+    }
+
+    #[test]
+    fn a_held_id_whose_entry_went_is_not_found_and_any_other_not_allowed() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        t.door().grant_launch("p1", APP, &entry(2), t.now);
+        t.gd.remove(2);
+        assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotFound));
+        t.set("p1", OTHER, "roms.all", true);
+        assert_eq!(
+            t.open(&apps[1], &entry(2)).err(),
+            Some(Status::NotAllowed),
+            "not held: a missing id is not told apart"
+        );
+        assert_eq!(t.gd.live_fds(), 0);
+    }
+
+    /// Outside a grant an existing and a missing id answer alike, and with no grant at all no
+    /// GameData1 call is made.
+    #[test]
+    fn outside_a_grant_existing_and_missing_ids_answer_alike() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        let a = &apps[0];
+        for id in [entry(1), entry(99)] {
+            assert_eq!(t.open(a, &id).err(), Some(Status::NotAllowed));
+        }
+        for scope in ["snes", "all"] {
+            assert_eq!(t.list(a, scope).err(), Some(Status::NotAllowed));
+        }
+        assert_eq!(t.list(a, "held").expect("nothing"), []);
+        assert_eq!(t.gd.calls(), 0);
+        assert_eq!(t.open(a, "xyz").err(), Some(Status::InvalidArgument));
+        assert_eq!(t.list(a, "gba").err(), Some(Status::InvalidArgument));
+
+        let b = &apps[1];
+        t.set("p1", OTHER, "roms.nes", true);
+        for id in [entry(1), entry(99)] {
+            assert_eq!(t.open(b, &id).err(), Some(Status::NotAllowed), "{id}");
+        }
+        assert_eq!(t.gd.opens.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(t.open(b, &entry(3)).is_ok(), "its system's entry");
+        assert_eq!(t.list(b, "nes").expect("allowed").len(), 1);
+        assert_eq!(t.list(b, "snes").err(), Some(Status::NotAllowed));
+    }
+
+    // ---- the door's parts ----
+
+    /// The ROM door registers its hooks only: no one key admits its interface.
+    #[test]
+    fn the_rom_interface_is_admitted_by_no_one_key() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let mut door = t.door();
+        assert_eq!(door.registry_mut().key_of(INTERFACE), None);
+        assert_eq!(
+            door.admit(&apps[0].caller(), INTERFACE, Gate::ActiveProfile, t.now)
+                .err(),
+            Some(Status::NotAllowed)
+        );
+        assert!(crate::registry::Registry::served()
+            .expect("registers")
+            .handler_mut::<Roms>(INTERFACE)
+            .is_some());
+    }
+
+    #[test]
+    fn request_ids_are_opaque_and_distinct() {
+        let mut ids = RequestIds::default();
+        let (a, b) = (ids.next(), ids.next());
+        assert_ne!(a, b);
+        for id in [&a, &b] {
+            assert!(valid_entry_id(id), "{id}");
+        }
+    }
+}

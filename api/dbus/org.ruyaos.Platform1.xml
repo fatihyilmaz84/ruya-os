@@ -85,7 +85,17 @@
                         its profile was removed, the player turned the capability off)
     "saved"             NotifyLifecycle "stopping": the instance called SaveDone
     "timeout"           NotifyLifecycle "stopping": the deadline passed without a SaveDone
-    "failed"            internal error (the permission file could not be read or written; a
+    "cancelled"         the ROM door (planned, RUY-1357; ADR-048 A11): a ROM request ended without
+                        access, for any reason the app is not told apart (the player cancelled or
+                        chose Don't allow, a stored no, no match and the player imported none, the
+                        instance's earlier refusals, the time ran out)
+    "busy"              the ROM door (planned): the instance has a ROM request open already, or an
+                        OpenRom in flight
+    "not-found"         the ROM door (planned): OpenRom of an id the instance holds whose entry has
+                        since been deleted
+    "unavailable"       the ROM door (planned): a held id whose drive is absent; declared, never
+                        returned until in-place locations exist (ADR-048 A11 point 10)
+    "failed"           internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started)
 -->
