@@ -193,7 +193,8 @@ Item {
 
         // ---- screenshots (dev.ps1 shots): the focused card on the last row, the caption clear of the shade ----
 
-        function shoot(scenario, items, section, w, h, name) {
+        // Open the page at the size and walk down to the last row; the test function saves the picture.
+        function prepareShot(scenario, items, section, w, h, name) {
             size(w, h)
             const grid = start(scenario, items, section)
             for (let r = 1; r < Math.ceil(grid.count / grid.columns); ++r)
@@ -201,38 +202,42 @@ Item {
             wait(1500)                                  // the cards scrolled into view decode their pictures
             checkFocusedClear(grid, name)
             wait(900)
-            grabImage(tc.shell).save(shotsDir + "/" + name + ".png")
         }
 
         function test_zz_screenshots_games_last_row_1080() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shoot("manygames", 18, "games", 1920, 1080, "artgrid-games-last-row-1080")
+            prepareShot("manygames", 18, "games", 1920, 1080, "artgrid-games-last-row-1080")
+            grabImage(tc.shell).save(shotsDir + "/artgrid-games-last-row-1080.png")
         }
 
         function test_zz_screenshots_games_last_row_720() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shoot("manygames", 18, "games", 1280, 720, "artgrid-games-last-row-720")
+            prepareShot("manygames", 18, "games", 1280, 720, "artgrid-games-last-row-720")
+            grabImage(tc.shell).save(shotsDir + "/artgrid-games-last-row-720.png")
         }
 
         function test_zz_screenshots_apps_last_row_1080() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shoot("apps", 19, "apps", 1920, 1080, "artgrid-apps-last-row-1080")
+            prepareShot("apps", 19, "apps", 1920, 1080, "artgrid-apps-last-row-1080")
+            grabImage(tc.shell).save(shotsDir + "/artgrid-apps-last-row-1080.png")
         }
 
         function test_zz_screenshots_apps_last_row_720() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shoot("apps", 19, "apps", 1280, 720, "artgrid-apps-last-row-720")
+            prepareShot("apps", 19, "apps", 1280, 720, "artgrid-apps-last-row-720")
+            grabImage(tc.shell).save(shotsDir + "/artgrid-apps-last-row-720.png")
         }
 
         function test_zz_screenshots_games_daylight_720() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.theme = "daylight"
-            shoot("manygames", 18, "games", 1280, 720, "artgrid-games-last-row-daylight-720")
+            prepareShot("manygames", 18, "games", 1280, 720, "artgrid-games-last-row-daylight-720")
+            grabImage(tc.shell).save(shotsDir + "/artgrid-games-last-row-daylight-720.png")
         }
     }
 }
