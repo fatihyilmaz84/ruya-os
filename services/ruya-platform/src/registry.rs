@@ -72,6 +72,10 @@ impl Registry {
             Box::<crate::lifecycle::Lifecycle>::default(),
         )?;
         registry.register_hooks(crate::roms::INTERFACE, Box::<crate::roms::Roms>::default())?;
+        registry.register_hooks(
+            crate::roms_manage::INTERFACE,
+            Box::<crate::roms_manage::RomsManage>::default(),
+        )?;
         Ok(registry)
     }
 

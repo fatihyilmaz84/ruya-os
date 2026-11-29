@@ -5,7 +5,7 @@
 #include <QHash>
 
 // In-memory Platform1.Manage as the service serves it: the service's families (lifecycle allowed
-// while unset, the ROM families asking, roms.manage admin only), choices allowed, denied or
+// while unset, the ROM access families asking, roms.manage allowed while unset and admin only), choices allowed, denied or
 // cleared per profile. Answers asynchronously, like D-Bus. It accepts exactly the keys the
 // service's table does (the exact keys, `rom.` plus a lowercase SHA-1, `roms.` plus a system id),
 // and leaves the admin rule to Platform::mayChange.

@@ -52,10 +52,25 @@ use crate::Status;
 
 pub const INTERFACE: &str = "org.ruyaos.Platform1.Roms";
 
-/// (profile, scope): one app instance, as `grants.rs` keys it.
-type Instance = (String, String);
+/// The keys of the ROM record `ListRoms` forwards (A1; the XML's Entry block, which
+/// `tests/contract.rs` checks this against).
+pub const ROM_KEYS: &[&str] = &[
+    "id",
+    "title",
+    "system",
+    "region",
+    "hashes",
+    "members",
+    "available",
+];
 
-fn instance(id: &Identity) -> Instance {
+/// The keys of `ListAccessRequests`' Request record (`roms_dbus::request_record`).
+pub const REQUEST_KEYS: &[&str] = &["request", "profile", "app", "scope", "args"];
+
+/// (profile, scope): one app instance, as `grants.rs` keys it.
+pub(crate) type Instance = (String, String);
+
+pub(crate) fn instance(id: &Identity) -> Instance {
     (id.profile.clone(), id.scope.clone())
 }
 
@@ -86,7 +101,7 @@ pub enum Scope {
 
 /// A system id of the systems file: `invalid-argument` for another, `failed` when the file was
 /// not read (`capabilities::known_system`, the one place the systems decide).
-fn system_id(s: &str, systems: Option<&Systems>) -> Result<String, Status> {
+pub(crate) fn system_id(s: &str, systems: Option<&Systems>) -> Result<String, Status> {
     let s = arg(s, MAX_SYSTEM_ID)?;
     if !valid_system_id(s) {
         return Err(Status::InvalidArgument);
@@ -269,14 +284,15 @@ fn probe(door: &Platform, id: &Identity, scope: &Scope) -> Result<Probe, Status>
 /// Request ids: opaque, 32 hex digits, from a keyed hash of a counter (SipHash keyed from the
 /// system's random source by `RandomState`), so an app cannot count other apps' requests by its
 /// own ids.
+/// Both ROM doors use them (`roms_manage.rs` too).
 #[derive(Debug, Default)]
-struct RequestIds {
+pub(crate) struct RequestIds {
     key: RandomState,
     next: u64,
 }
 
 impl RequestIds {
-    fn next(&mut self) -> String {
+    pub(crate) fn next(&mut self) -> String {
         self.next += 1;
         let half = |part: u8| {
             let mut h = self.key.build_hasher();
@@ -285,6 +301,53 @@ impl RequestIds {
             h.finish()
         };
         format!("{:016x}{:016x}", half(0), half(1))
+    }
+}
+
+/// What a ROM door's request table sends, in order. The response to a request whose id its
+/// opening call has not replied yet waits ([`replied`]), so an app never hears of a request
+/// before it knows its id. Both doors use it (`roms_manage.rs` too).
+#[derive(Debug)]
+pub(crate) struct Outbox<O> {
+    out: Vec<O>,
+    unreplied: BTreeSet<String>,
+}
+
+impl<O> Default for Outbox<O> {
+    fn default() -> Self {
+        Outbox {
+            out: Vec::new(),
+            unreplied: BTreeSet::new(),
+        }
+    }
+}
+
+/// An item of an [`Outbox`]: the request a response answers, `None` for what goes to the shell.
+pub(crate) trait Outgoing {
+    fn response_to(&self) -> Option<&str>;
+}
+
+impl<O: Outgoing> Outbox<O> {
+    pub(crate) fn push(&mut self, o: O) {
+        self.out.push(o);
+    }
+
+    /// A request was opened: its response waits until [`Outbox::replied`].
+    pub(crate) fn opened(&mut self, request: &str) {
+        self.unreplied.insert(request.to_owned());
+    }
+
+    pub(crate) fn replied(&mut self, request: &str) {
+        self.unreplied.remove(request);
+    }
+
+    /// Everything that may go out now, in order; a response still waiting stays.
+    pub(crate) fn ready(&mut self) -> Vec<O> {
+        let (wait, out): (Vec<O>, Vec<O>) = std::mem::take(&mut self.out)
+            .into_iter()
+            .partition(|o| o.response_to().is_some_and(|r| self.unreplied.contains(r)));
+        self.out = wait;
+        out
     }
 }
 
@@ -444,6 +507,8 @@ struct Request {
     who: Identity,
     scope: Scope,
     until: Instant,
+    /// Its place among both ROM doors' requests (`Platform::next_sequence`).
+    seq: u64,
     phase: Phase,
     /// `AccessRequested` was sent: its end without an answer is told (`AccessClosed`).
     shown: bool,
@@ -452,6 +517,9 @@ struct Request {
 /// A request the shell has to answer (`AccessRequested`, `ListAccessRequests`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
+    /// Its place among both ROM doors' requests: `ListAccessRequests` is oldest first across
+    /// them (`roms_manage::ManagePending` has the same).
+    pub seq: u64,
     pub request: String,
     pub profile: String,
     pub app: String,
@@ -487,6 +555,15 @@ enum Out {
     Closed(String),
 }
 
+impl Outgoing for Out {
+    fn response_to(&self) -> Option<&str> {
+        match self {
+            Out::Response { request, .. } => Some(request),
+            Out::Requested(_) | Out::Closed(_) => None,
+        }
+    }
+}
+
 /// What an instance has open (`Manage.HeldOpen`): the entry ids an `OpenRom` handed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldOpen {
@@ -506,15 +583,13 @@ pub struct Roms {
     /// (app id, entry ids) per instance.
     held_open: BTreeMap<Instance, (String, BTreeSet<String>)>,
     flights: Flights,
-    outbox: Vec<Out>,
-    /// Requests whose id `RequestRomAccess` has not replied yet ([`replied`]): their response
-    /// waits in the outbox, so an app never hears of a request before it knows its id.
-    unreplied: BTreeSet<String>,
+    /// A response waits there until `RequestRomAccess` replied its request's id ([`replied`]).
+    outbox: Outbox<Out>,
     ids: RequestIds,
 }
 
 impl Roms {
-    fn has_open(&self, inst: &Instance) -> bool {
+    pub(crate) fn has_open(&self, inst: &Instance) -> bool {
         self.requests.values().any(|r| instance(&r.who) == *inst)
     }
 
@@ -522,7 +597,14 @@ impl Roms {
         self.refusals.get(inst).copied().unwrap_or(0)
     }
 
-    fn open(&mut self, who: &Identity, scope: Scope, phase: Phase, now: Instant) -> String {
+    fn open(
+        &mut self,
+        who: &Identity,
+        scope: Scope,
+        phase: Phase,
+        seq: u64,
+        now: Instant,
+    ) -> String {
         let mut request = self.ids.next();
         while self.requests.contains_key(&request) {
             request = self.ids.next();
@@ -533,11 +615,12 @@ impl Roms {
                 who: who.clone(),
                 scope,
                 until: now + REQUEST_FOR,
+                seq,
                 phase,
                 shown: false,
             },
         );
-        self.unreplied.insert(request.clone());
+        self.outbox.opened(&request);
         request
     }
 
@@ -625,6 +708,7 @@ impl Roms {
 
 fn pending_of(request: &str, r: &Request) -> Pending {
     Pending {
+        seq: r.seq,
         request: request.to_owned(),
         profile: r.who.profile.clone(),
         app: r.who.app_id.clone(),
@@ -660,13 +744,7 @@ fn handler(door: &mut Platform) -> Result<&mut Roms, Status> {
 /// was not replied yet stays for a later drain ([`replied`]).
 pub fn drain(door: &mut Platform) -> Vec<Notice> {
     let out = match handler(door) {
-        Ok(roms) => {
-            let (wait, out): (Vec<Out>, Vec<Out>) = std::mem::take(&mut roms.outbox)
-                .into_iter()
-                .partition(|o| matches!(o, Out::Response { request, .. } if roms.unreplied.contains(request)));
-            roms.outbox = wait;
-            out
-        }
+        Ok(roms) => roms.outbox.ready(),
         Err(_) => return Vec::new(),
     };
     out.into_iter()
@@ -692,7 +770,7 @@ pub fn drain(door: &mut Platform) -> Vec<Notice> {
 /// the next [`drain`].
 pub fn replied(door: &mut Platform, request: &str) {
     if let Ok(roms) = handler(door) {
-        roms.unreplied.remove(request);
+        roms.outbox.replied(request);
     }
 }
 
@@ -747,10 +825,10 @@ fn open_request(
     let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
     let scope = Scope::parse(scope, args, door.systems())?;
     let inst = instance(&who);
-    let roms = handler(door)?;
-    if roms.has_open(&inst) {
+    if instance_busy(door, &inst) {
         return Err(Status::Busy);
     }
+    let roms = handler(door)?;
     // The nag rule does not depend on the collection, so it comes before the keys.
     let probe = if roms.refused(&inst) >= MAX_REFUSALS {
         Probe::Deny
@@ -765,13 +843,14 @@ fn open_request(
         }),
         _ => None,
     };
+    let seq = door.next_sequence();
     let roms = handler(door)?;
     let phase = if probe == Probe::Lookup {
         Phase::Lookup
     } else {
         Phase::Shell
     };
-    let request = roms.open(&who, scope, phase, now);
+    let request = roms.open(&who, scope, phase, seq, now);
     let mut lookup = None;
     match probe {
         Probe::Deny => roms.respond(&request, Status::Cancelled, Vec::new()),
@@ -1133,17 +1212,23 @@ pub fn cancel_access(
     Status::Ok
 }
 
-/// `Manage.ListAccessRequests`: every request the shell has to answer, oldest first by deadline.
+/// `Manage.ListAccessRequests`: every request the shell has to answer, oldest first (`seq`).
 pub fn list_access_requests(door: &mut Platform) -> Result<Vec<Pending>, Status> {
     let roms = handler(door)?;
-    let mut open: Vec<(&Instant, Pending)> = roms
+    let mut open: Vec<Pending> = roms
         .requests
         .iter()
         .filter(|(_, r)| r.shown && r.phase == Phase::Shell)
-        .map(|(id, r)| (&r.until, pending_of(id, r)))
+        .map(|(id, r)| pending_of(id, r))
         .collect();
-    open.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.request.cmp(&b.1.request)));
-    Ok(open.into_iter().map(|(_, p)| p).collect())
+    open.sort_by_key(|p| p.seq);
+    Ok(open)
+}
+
+/// Has the instance a request open at either ROM door? One at a time (`busy`): one card over a
+/// frozen app (ADR-048 A12.4).
+pub(crate) fn instance_busy(door: &mut Platform, inst: &Instance) -> bool {
+    handler(door).is_ok_and(|roms| roms.has_open(inst)) || crate::roms_manage::has_open(door, inst)
 }
 
 /// `Manage.HeldOpen`: per instance, the entries an `OpenRom` handed it.
@@ -1732,13 +1817,14 @@ mod tests {
         t.set("p1", APP, "roms.snes", true);
         t.set("p1", APP, "roms.all", true);
         t.set("p1", OTHER, "roms.snes", false);
-        for (a, app) in apps.iter().zip([APP, OTHER]) {
+        for (i, (a, app)) in apps.iter().zip([APP, OTHER]).enumerate() {
             let opened = t.request(a, "pick", &pick("snes", false));
             assert_eq!(opened.status, Status::Ok);
             let notices = t.notices();
             assert_eq!(
                 notices,
                 [Notice::Requested(Pending {
+                    seq: i as u64 + 1,
                     request: opened.request.clone(),
                     profile: "p1".into(),
                     app: app.into(),

@@ -67,7 +67,7 @@ Besides the sandbox, the console keeps a second kind of permission: what your ap
 | `rom.<sha1>` | ask | one of the player's ROMs, by its SHA-1 (the record hash: for a multi-disc set, its first disc's) |
 | `roms.<system>` | ask | every ROM of one system, such as `roms.snes` |
 | `roms.all` | ask | the player's whole ROM collection |
-| `roms.manage` | ask, and only an admin can allow it | managing the collection: the ROM Manager's own interface (*planned*) |
+| `roms.manage` | allowed, and only an admin can change it | managing the collection: the ROM Manager's own interface (*planned*; it admits only the console's own manager app, never a guest) |
 
 "Ask" means your app gets nothing until it asks and the player answers; a permission nobody chose is never a silent no that your app cannot recover from. The player can answer **Always** (stored for the profile), **Only this time** (kept in memory until your app's instance closes, never stored) or **Don't allow**, and can change a stored answer later in Settings; taking a permission back, or setting it back to "not chosen", ends what your running app holds of it at once, though a file it already opened stays open. A ROM the player picks for your app, or the one a game was started with, is that ROM only: it never grants a whole system or the collection. Per profile the console keeps at most 512 choices for your app, of which at most 256 are `rom.<sha1>` ones; a choice beyond that is not stored (the player's answer then counts only this time, and Settings shows `limit-reached`), and a `roms.<system>` of a system the console does not know is refused as `invalid-argument`. Your app never sets these itself: they are the player's answers to the ROM door below.
 

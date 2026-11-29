@@ -314,14 +314,14 @@ setup_apps() {
 }
 
 # The families as ListCapabilities lists them (busctl's text of a(ssb)).
-families='sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "ask" true'
+families='sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "allow" true'
 
 # RUY-1154: three states, the key families and the admin-only key, as the shell and as root.
 check_perm_calls() {
     local out key role
     echo "--- permissions v2: families, set and clear, roms.manage (RUY-1154)"
     out="$(manage_as_shell ListCapabilities)"
-    [ "$out" = "$families" ] && ok "ListCapabilities as the shell: the five families, ROM ones ask, roms.manage admin only" \
+    [ "$out" = "$families" ] && ok "ListCapabilities as the shell: the five families, ROM access ones ask, roms.manage allows and is admin only" \
         || bad "ListCapabilities as the shell: $out"
     key="rom.0123456789abcdef0123456789abcdef01234567"
     out="$(manage_as_shell SetPermission sssb "$pid" "$appa" "$key" true)"

@@ -58,9 +58,10 @@
                       "invalid-argument", and with that file unreadable when the service started
                       it is "failed" for every such key
     "roms.all"        every ROM of the collection
-    "roms.manage"     the ROM Manager's own interface (planned); admin only: from ruya-shell a
-                      set or a clear of it is "not-allowed" unless Profiles1's active profile is an
-                      admin
+    "roms.manage"     the ROM Manager's own interface (planned); allowed while unset (that
+                      interface admits only the image's manager apps, never a guest); admin
+                      only: from ruya-shell a set or a clear of it is "not-allowed" unless
+                      Profiles1's active profile is an admin
   Anything else is "invalid-argument". "Only this time" grants are not permissions: they live in
   the service's memory, per app instance, and are never written (GrantLaunch below; they end with
   NotifyLifecycle "ended" and with the profile). Denying a key, or clearing one whose default is not
@@ -289,7 +290,7 @@
     <!-- Every capability family and what it is while unset: (key, default, admin only), in the
          order of the one table (capabilities.rs): ("lifecycle", "allow", false),
          ("rom.<sha1>", "ask", false), ("roms.<system>", "ask", false), ("roms.all", "ask", false),
-         ("roms.manage", "ask", true). `key` is the family as written in the header: a key with a
+         ("roms.manage", "allow", true). `key` is the family as written in the header: a key with a
          <placeholder> stands for every key of that form. `default` is "allow" or "ask". An
          admin-only family is always one exact key, so the shell matches it by equality and parses
          no key. The permission pane lists these, and ListPermissions only what was set. Who changes

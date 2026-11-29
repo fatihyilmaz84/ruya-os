@@ -742,7 +742,7 @@ pub const CASES: &[Case] = &[
                 s("rom.<sha1>", "ask", false),
                 s("roms.<system>", "ask", false),
                 s("roms.all", "ask", false),
-                s("roms.manage", "ask", true),
+                s("roms.manage", "allow", true),
             ];
             if caps != want {
                 return Err(format!("ListCapabilities: {caps:?}, expected {want:?}"));

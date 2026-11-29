@@ -13,7 +13,7 @@ use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
 use ruya_platform::gamedata::{Entry, Filter, GameData, GameDataStatus};
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::registry::Registry;
-use ruya_platform::roms::{ArgValue, Args, Pending};
+use ruya_platform::roms::{ArgValue, Args, Pending, REQUEST_KEYS, ROM_KEYS};
 use ruya_platform::roms_dbus::{request_record, BusFd, Dict, RomsIface};
 use ruya_platform::store::Store;
 use ruya_platform::{Platform, Status};
@@ -138,6 +138,12 @@ fn list_roms_documents_gamedata1s_entry_record() {
         parse_records(&read_contract("org.ruyaos.GameData1.xml")).expect("GameData1 parses");
     assert_eq!(ours.get("Entry"), theirs.get("Entry"));
     assert!(ours.contains_key("Entry"));
+    let documented: BTreeSet<&str> = ours["Entry"].keys().map(String::as_str).collect();
+    assert_eq!(
+        documented,
+        ROM_KEYS.iter().copied().collect(),
+        "roms::ROM_KEYS, which the no-path key test reads"
+    );
 }
 
 /// The Request record of ListAccessRequests is what the adapter builds (`request_record`), for
@@ -145,6 +151,7 @@ fn list_roms_documents_gamedata1s_entry_record() {
 #[test]
 fn the_request_record_has_the_documented_keys() {
     let pending = |scope: &str, args: Args| Pending {
+        seq: 1,
         request: "0".repeat(32),
         profile: "p1".into(),
         app: "org.example.Racer".into(),
@@ -167,6 +174,12 @@ fn the_request_record_has_the_documented_keys() {
         ("all", record_signatures(&records[1])),
     ];
     assert_record_served(FILE, "Request", &samples);
+    let served: BTreeSet<&str> = samples[0].1.keys().map(String::as_str).collect();
+    assert_eq!(
+        served,
+        REQUEST_KEYS.iter().copied().collect(),
+        "roms::REQUEST_KEYS"
+    );
 }
 
 /// Every Roms member and every ROM member of Manage documents exactly the statuses the door

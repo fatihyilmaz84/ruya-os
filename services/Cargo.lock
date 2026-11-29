@@ -1305,6 +1305,7 @@ dependencies = [
  "ruya-flatpak",
  "ruya-fs",
  "ruya-ids",
+ "ruya-jobs",
  "ruya-keyfile",
  "ruya-platform-identify",
  "ruya-profiles-client",
