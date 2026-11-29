@@ -1,18 +1,60 @@
 //! RUY-403: the interfaces ruya-platform serves are the ones in api/dbus/org.ruyaos.Platform1.xml,
 //! and the developer mock's control interface the one in org.ruyaos.Platform1Mock.xml (RUY-158).
+//! RUY-1357: the ROM door's Roms and its Manage members, their records and their statuses.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use ruya_contract_test::{assert_interfaces_are, assert_serves, parse, served_xml};
+use ruya_contract_test::{
+    assert_interfaces_are, assert_record_served, assert_serves, member_comments, parse,
+    parse_records, read_contract, record_signatures, served_xml,
+};
 use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
+use ruya_platform::gamedata::{Entry, Filter, GameData, GameDataStatus};
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::registry::Registry;
+use ruya_platform::roms::{ArgValue, Args, Pending};
+use ruya_platform::roms_dbus::{request_record, BusFd, Dict, RomsIface};
 use ruya_platform::store::Store;
-use ruya_platform::Platform;
+use ruya_platform::{Platform, Status};
 
 const FILE: &str = "org.ruyaos.Platform1.xml";
 #[cfg(feature = "dev-mock")]
 const MOCK_FILE: &str = "org.ruyaos.Platform1Mock.xml";
+const ROMS: &str = "org.ruyaos.Platform1.Roms";
+const MANAGE: &str = "org.ruyaos.Platform1.Manage";
+
+/// What the door serves but does not build yet: OpenRomArt is declared only (ADR-048 A11), and
+/// zvariant has no fd type off Unix, so the host build serves no OpenRom (the Linux build, CI and
+/// the image, compares it).
+fn roms_not_built() -> &'static [&'static str] {
+    if cfg!(target_os = "linux") {
+        &["OpenRomArt"]
+    } else {
+        &["OpenRomArt", "OpenRom"]
+    }
+}
+
+/// A GameData1 that answers nothing: the interfaces' shape does not depend on it.
+struct NoGameData;
+
+impl GameData for NoGameData {
+    type Record = Dict;
+    type Fd = BusFd;
+
+    async fn list_entries(
+        &self,
+        _filter: &Filter,
+        _offset: u32,
+        _limit: u32,
+    ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+
+    async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+}
 
 fn core(dir: &tempfile::TempDir) -> Shared {
     let registry = Registry::served().expect("registers");
@@ -25,6 +67,16 @@ fn core(dir: &tempfile::TempDir) -> Shared {
     )))
 }
 
+fn roms(core: Shared) -> RomsIface<NoGameData> {
+    let (wake, _) = async_channel::bounded(1);
+    RomsIface::new(
+        core,
+        Arc::new(NoGameData),
+        Arc::new(async_executor::Executor::new()),
+        wake,
+    )
+}
+
 #[test]
 fn platform1_matches_the_contract() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -34,14 +86,13 @@ fn platform1_matches_the_contract() {
         enforce: true,
         shell_uid: None,
     };
-    assert_serves(FILE, &ManageIface::new(core, checks), &[]);
-    assert_interfaces_are(
+    assert_serves(
         FILE,
-        &[
-            "org.ruyaos.Platform1.Lifecycle",
-            "org.ruyaos.Platform1.Manage",
-        ],
+        &ManageIface::new(core.clone(), checks, Arc::new(NoGameData)),
+        &[],
     );
+    assert_serves(FILE, &roms(core), roms_not_built());
+    assert_interfaces_are(FILE, &["org.ruyaos.Platform1.Lifecycle", ROMS, MANAGE]);
 }
 
 /// Identity is never an argument (ADR-022): no Lifecycle method takes one, so an app cannot name
@@ -62,23 +113,165 @@ fn no_lifecycle_method_takes_an_argument() {
     }
 }
 
-/// Manage broadcasts nothing (RUY-1098 round 2): which app of which profile is saving or stopping
-/// is the caller's answer, not a signal every listener could hear.
+/// Manage broadcasts nothing of the lifecycle (RUY-1098 round 2): which app of which profile is
+/// saving or stopping is the caller's answer, not a signal every listener could hear. Its only
+/// signals are the ROM door's two to the shell (RUY-1357, ADR-048 A11 point 3): the card the
+/// player has to answer and its closing. The bus policy lets only root and ruya-shell receive
+/// them; an app learns its own outcome from the unicast RomAccessResponse alone.
 #[test]
-fn manage_has_no_signal() {
-    let contract = parse(&ruya_contract_test::read_contract(FILE)).expect("the contract parses");
-    let manage = &contract["org.ruyaos.Platform1.Manage"];
-    let signals: Vec<_> = manage.keys().filter(|k| k.starts_with("signal ")).collect();
-    assert!(signals.is_empty(), "{signals:?}");
+fn manages_only_signals_are_access_requested_and_access_closed() {
+    let contract = parse(&read_contract(FILE)).expect("the contract parses");
+    let manage = &contract[MANAGE];
+    let signals: Vec<&str> = manage
+        .keys()
+        .filter_map(|k| k.strip_prefix("signal "))
+        .collect();
+    assert_eq!(signals, ["AccessClosed", "AccessRequested"]);
 }
 
-/// What the developer mock serves (RUY-158): the service's own Lifecycle and Manage, so the
+/// ListRoms forwards GameData1's records unchanged (ADR-048 A10 point 9): both files document the
+/// same Entry record, key for key.
+#[test]
+fn list_roms_documents_gamedata1s_entry_record() {
+    let ours = parse_records(&read_contract(FILE)).expect("Platform1 parses");
+    let theirs =
+        parse_records(&read_contract("org.ruyaos.GameData1.xml")).expect("GameData1 parses");
+    assert_eq!(ours.get("Entry"), theirs.get("Entry"));
+    assert!(ours.contains_key("Entry"));
+}
+
+/// The Request record of ListAccessRequests is what the adapter builds (`request_record`), for
+/// every scope's arguments.
+#[test]
+fn the_request_record_has_the_documented_keys() {
+    let pending = |scope: &str, args: Args| Pending {
+        request: "0".repeat(32),
+        profile: "p1".into(),
+        app: "org.example.Racer".into(),
+        scope: scope.into(),
+        args,
+    };
+    let s = |v: &str| ArgValue::Str(v.into());
+    let pick: Args = [
+        ("system".to_owned(), s("snes")),
+        ("several".to_owned(), ArgValue::Bool(false)),
+    ]
+    .into();
+    let all = Args::new();
+    let records = [
+        request_record(&pending("pick", pick)),
+        request_record(&pending("all", all)),
+    ];
+    let samples: Vec<(&str, BTreeMap<String, String>)> = vec![
+        ("a pick", record_signatures(&records[0])),
+        ("all", record_signatures(&records[1])),
+    ];
+    assert_record_served(FILE, "Request", &samples);
+}
+
+/// Every Roms member and every ROM member of Manage documents exactly the statuses the door
+/// answers it with (the strings are `Status`'s, the one list `status.rs` checks against the
+/// header), in argument order as `platform1_matches_the_contract` checks.
+#[test]
+fn every_rom_member_documents_its_statuses() {
+    use Status::*;
+    let table: &[(&str, &str, &[Status])] = &[
+        (
+            ROMS,
+            "RequestRomAccess",
+            &[
+                Ok,
+                NotAnApp,
+                InvalidArgument,
+                NotAllowed,
+                Busy,
+                RateLimited,
+                Failed,
+            ],
+        ),
+        (
+            ROMS,
+            "CancelRomAccess",
+            &[
+                Ok,
+                NotAnApp,
+                InvalidArgument,
+                NotAllowed,
+                RateLimited,
+                Failed,
+            ],
+        ),
+        (ROMS, "RomAccessResponse", &[Ok, Cancelled, Failed]),
+        (
+            ROMS,
+            "ListRoms",
+            &[
+                Ok,
+                NotAnApp,
+                InvalidArgument,
+                NotAllowed,
+                RateLimited,
+                Failed,
+            ],
+        ),
+        (
+            ROMS,
+            "OpenRom",
+            &[
+                Ok,
+                NotAnApp,
+                InvalidArgument,
+                NotAllowed,
+                NotFound,
+                Unavailable,
+                Busy,
+                RateLimited,
+                Failed,
+            ],
+        ),
+        (
+            ROMS,
+            "OpenRomArt",
+            &[
+                Ok,
+                NotAnApp,
+                InvalidArgument,
+                NotAllowed,
+                NotFound,
+                Unavailable,
+                RateLimited,
+                Failed,
+            ],
+        ),
+        (
+            MANAGE,
+            "AnswerAccess",
+            &[Ok, InvalidArgument, NotAllowed, LimitReached, Failed],
+        ),
+        (MANAGE, "ListAccessRequests", &[Ok, NotAllowed, Failed]),
+        (MANAGE, "HeldOpen", &[Ok, NotAllowed, Failed]),
+    ];
+    let comments = member_comments(&read_contract(FILE)).expect("the contract parses");
+    for (iface, member, want) in table {
+        let comment = &comments[&format!("{iface}.{member}")];
+        let named: BTreeSet<&str> = Status::ALL
+            .iter()
+            .map(|s| s.as_str())
+            .filter(|s| comment.contains(&format!("\"{s}\"")))
+            .collect();
+        let want: BTreeSet<&str> = want.iter().map(|s| s.as_str()).collect();
+        assert_eq!(named, want, "{member}");
+    }
+}
+
+/// What the developer mock serves (RUY-158): the service's own Lifecycle, Manage and Roms, so the
 /// mock cannot offer an element Platform1.xml lacks or miss one it has, and its control
-/// interface, which is in a file of its own and never in Platform1.xml.
+/// interface, which is in a file of its own and never in Platform1.xml. Its collection's record
+/// is GameData1's Entry record.
 #[cfg(feature = "dev-mock")]
 #[test]
 fn the_mock_serves_the_contract_and_its_control_interface() {
-    use ruya_platform::mock::{self, Objects, Processes, Scenario};
+    use ruya_platform::mock::{self, MockGameData, Objects, Processes, Scenario};
     struct NoProcesses;
     impl Processes for NoProcesses {
         fn pidfd_pid(&self, _pidfd: i32) -> Option<i32> {
@@ -97,9 +290,22 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     );
     let store = Store::open(&dir.path().join("platform")).expect("opens");
     let core = mock::core(scenario.clone(), Box::new(NoProcesses), store).expect("registers");
-    let objects = Objects::new(core, scenario);
+    let gd = Arc::new(MockGameData::new(&dir.path().join("roms")).expect("written"));
+    let after = Arc::new(async_executor::Executor::new());
+    let objects = Objects::new(core, scenario, gd.clone(), after);
     assert_serves(FILE, &objects.lifecycle, &[]);
     assert_serves(FILE, &objects.manage, &[]);
+    assert_serves(FILE, &objects.roms, roms_not_built());
     assert_serves(MOCK_FILE, &objects.control, &[]);
     assert_interfaces_are(MOCK_FILE, &["org.ruyaos.Platform1Mock"]);
+
+    let page = futures_lite::future::block_on(gd.list_entries(&Filter::default(), 0, 10))
+        .expect("the mock's collection");
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].record["members"].value_signature(), "a(sta{ss})");
+    assert_record_served(
+        "org.ruyaos.GameData1.xml",
+        "Entry",
+        &[("the mock's set", record_signatures(&page[0].record))],
+    );
 }

@@ -12,12 +12,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_executor::Executor;
 use ruya_platform::dbus::{
     watch_names, watch_profiles, Checks, LifecycleIface, ManageIface, Shared, BUS_NAME, OBJECT_PATH,
 };
 use ruya_platform::identity::{Procfs, Users};
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
+use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
 use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -78,7 +80,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     eprintln!("ruya-platform: permissions in {}", dir.display());
 
-    futures_lite::future::block_on(async {
+    // The ROM door's work after a reply was sent runs here, beside the watchers.
+    let after = Arc::new(Executor::new());
+    futures_lite::future::block_on(after.run(async {
         let builder = if session {
             zbus::connection::Builder::session()?
         } else {
@@ -86,17 +90,37 @@ fn run() -> Result<(), Box<dyn Error>> {
         };
         let connection = builder
             .method_timeout(Duration::from_secs(10))
-            .serve_at(OBJECT_PATH, LifecycleIface::new(core.clone()))?
-            .serve_at(OBJECT_PATH, ManageIface::new(core.clone(), checks))?
             .build()
+            .await?;
+        // GameData1 is called on this same connection, so the objects are served once it exists.
+        let gd = Arc::new(GameDataClient::new(connection.clone()));
+        let (opened, wake) = async_channel::bounded(1);
+        let server = connection.object_server();
+        server
+            .at(OBJECT_PATH, LifecycleIface::new(core.clone()))
+            .await?;
+        server
+            .at(
+                OBJECT_PATH,
+                ManageIface::new(core.clone(), checks, gd.clone()),
+            )
+            .await?;
+        server
+            .at(
+                OBJECT_PATH,
+                RomsIface::new(core.clone(), gd, after.clone(), opened),
+            )
             .await?;
         connection.request_name(BUS_NAME).await?;
         futures_lite::future::zip(
-            watch_names(connection.clone(), core.clone()),
-            watch_profiles(connection.clone(), core),
+            futures_lite::future::zip(
+                watch_names(connection.clone(), core.clone()),
+                watch_profiles::<GameDataClient>(connection.clone(), core.clone()),
+            ),
+            watch_requests::<GameDataClient>(connection.clone(), core, wake),
         )
         .await;
         std::future::pending::<()>().await;
         Ok::<(), Box<dyn Error>>(())
-    })
+    }))
 }

@@ -5,7 +5,7 @@
 //! Absence ("no signal reached another app") is shown with a fence: a later signal to the same
 //! connection arrives first, and the bus keeps one sender's messages in order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -13,8 +13,12 @@ use ruya_flatpak::scope::instance_scope;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
 use ruya_platform::limits::CALLER_RATE;
-use ruya_platform::mock::{Scenario, ScenarioApp, MOCK_BUS_NAME, MOCK_PATH};
+use ruya_platform::mock::{
+    Scenario, ScenarioApp, MOCK_BUS_NAME, MOCK_ENTRY, MOCK_MEMBERS, MOCK_PATH, MOCK_SHA1,
+    MOCK_SYSTEM,
+};
 use ruya_platform::Status;
+use zbus::zvariant::OwnedValue;
 use zbus::Connection;
 
 use crate::docs::Docs;
@@ -32,11 +36,20 @@ const STOPPING: &str = "org.ruyaos.Platform1.Lifecycle.Stopping";
 const NOTIFY: &str = "org.ruyaos.Platform1.Manage.NotifyLifecycle";
 const SET: &str = "org.ruyaos.Platform1.Manage.SetPermission";
 const CLEAR: &str = "org.ruyaos.Platform1.Manage.ClearPermission";
+/// The ROM door (RUY-1357): its public elements and the shell's two Manage calls the runner makes
+/// as the player (the mock's Manage is unchecked).
+const REQUEST: &str = "org.ruyaos.Platform1.Roms.RequestRomAccess";
+const CANCEL: &str = "org.ruyaos.Platform1.Roms.CancelRomAccess";
+const RESPONSE: &str = "org.ruyaos.Platform1.Roms.RomAccessResponse";
+const LIST_ROMS: &str = "org.ruyaos.Platform1.Roms.ListRoms";
+const OPEN_ROM: &str = "org.ruyaos.Platform1.Roms.OpenRom";
+const OPEN_ART: &str = "org.ruyaos.Platform1.Roms.OpenRomArt";
+const ANSWER: &str = "org.ruyaos.Platform1.Manage.AnswerAccess";
 /// The scenario's profiles: every app is the first one's; the second is for "not active".
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 64;
+const APPS: usize = 96;
 /// A process name the scenario lacks: an unsandboxed caller.
 const UNSANDBOXED: &str = "unsandboxed";
 
@@ -375,6 +388,119 @@ impl Ctx {
         let got = answer.join().map_err(|_| "the Fire call panicked")??;
         self.expect(NOTIFY, &got, want)
     }
+
+    /// The app's RequestRomAccess on its connection 0 (`args`: a JSON object without spaces):
+    /// "ok" and a 32-hex request id, which it returns.
+    fn request(&self, app: &mut App, scope: &str, args: &str) -> Result<String, String> {
+        let got = app.peer.command(&format!("request 0 {scope} {args}"))?;
+        let (status, request) = got.split_once(' ').unwrap_or((&got, ""));
+        self.expect(REQUEST, status, Status::Ok)?;
+        if request.len() != 32 || !request.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("RequestRomAccess gave the request id {request:?}"));
+        }
+        Ok(request.to_owned())
+    }
+
+    /// The app's next signal must be RomAccessResponse for `request` with `status` and `roms`,
+    /// sent to it alone.
+    fn response(
+        &self,
+        app: &mut App,
+        request: &str,
+        status: Status,
+        roms: &[&str],
+    ) -> Result<(), String> {
+        if !self.docs.allows(RESPONSE, status.as_str()) {
+            return Err(format!(
+                "the case expects {status:?} from {RESPONSE}, which the XML does not document"
+            ));
+        }
+        let roms: Vec<String> = roms.iter().map(|r| (*r).to_owned()).collect();
+        let want = format!(
+            "RomAccessResponse {request} {} {}",
+            status.as_str(),
+            crate::peer::joined(&roms)
+        );
+        self.signal(app, 0, &want)
+    }
+
+    /// A Roms command of the app on its connection 0, whose reply starts with a status: that
+    /// status checked against `element`'s, the rest returned.
+    fn roms(
+        &self,
+        app: &mut App,
+        command: &str,
+        element: &str,
+        want: Status,
+    ) -> Result<String, String> {
+        let got = app.peer.command(command)?;
+        let (status, rest) = got.split_once(' ').unwrap_or((&got, ""));
+        self.expect(element, status, want)?;
+        Ok(rest.to_owned())
+    }
+
+    /// The requests waiting for the player (Manage.ListAccessRequests): (request, app, scope).
+    fn waiting(&self) -> Result<Vec<(String, String, String)>, String> {
+        let (status, list) =
+            self.listed::<HashMap<String, OwnedValue>>("ListAccessRequests", &())?;
+        if status != Status::Ok.as_str() {
+            return Err(format!("ListAccessRequests: {status}"));
+        }
+        let text = |r: &HashMap<String, OwnedValue>, k: &str| {
+            r.get(k)
+                .and_then(|v| <&str>::try_from(&**v).ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok(list
+            .iter()
+            .map(|r| (text(r, "request"), text(r, "app"), text(r, "scope")))
+            .collect())
+    }
+
+    /// The player's answer (Manage.AnswerAccess, as the shell): `want` expected.
+    fn answer(
+        &self,
+        request: &str,
+        choice: &str,
+        ids: &[&str],
+        want: Status,
+    ) -> Result<(), String> {
+        let got = self.call(
+            BUS_NAME,
+            OBJECT_PATH,
+            MANAGE,
+            "AnswerAccess",
+            &(request, choice, ids),
+        )?;
+        self.expect(ANSWER, &got, want)
+    }
+
+    /// How many GameData1 calls the door made to the mock's collection so far.
+    fn game_data_calls(&self) -> Result<u32, String> {
+        futures_lite::future::block_on(async {
+            let reply = self
+                .conn
+                .call_method(
+                    Some(MOCK_BUS_NAME),
+                    MOCK_PATH,
+                    Some(MOCK),
+                    "GameDataCalls",
+                    &(),
+                )
+                .await
+                .map_err(|e| format!("{MOCK}.GameDataCalls: {e}"))?;
+            let (status, calls): (String, u32) = reply
+                .body()
+                .deserialize()
+                .map_err(|e| format!("{MOCK}.GameDataCalls: {e}"))?;
+            if status == Status::Ok.as_str() {
+                Ok(calls)
+            } else {
+                Err(format!("{MOCK}.GameDataCalls: {status}"))
+            }
+        })
+    }
 }
 
 async fn call(
@@ -710,6 +836,125 @@ pub const CASES: &[Case] = &[
             ctx.signal(&mut a, 0, "Resume 8")
         },
     },
+    // ---- the ROM door (RUY-1357; the abuse cases and the scenario's entries are RUY-1307) ----
+    Case {
+        name: "a-picked-rom-is-granted-once-and-opens-as-one-set",
+        covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ROM],
+        run: |ctx| {
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            // Before any grant nothing is listed or opened, whether the entry exists or not.
+            ctx.roms(&mut app, "list 0 psx", LIST_ROMS, Status::NotAllowed)?;
+            let open = format!("open-rom 0 {MOCK_ENTRY}");
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != "-" {
+                return Err(format!("held before a grant: {held}"));
+            }
+            let pick = format!(r#"{{"system":"{MOCK_SYSTEM}"}}"#);
+            let request = ctx.request(&mut app, "pick", &pick)?;
+            let card = (request.clone(), app.app_id.clone(), "pick".to_owned());
+            if !ctx.waiting()?.contains(&card) {
+                return Err("the request does not wait for the player".into());
+            }
+            ctx.answer(&request, "once", &[MOCK_ENTRY], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[MOCK_ENTRY])?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != MOCK_ENTRY {
+                return Err(format!("ListRoms held: {held}"));
+            }
+            // A set opens whole: every member, in the entry's order, each read-only.
+            let names = ctx.roms(&mut app, &open, OPEN_ROM, Status::Ok)?;
+            if names != MOCK_MEMBERS.join("|") {
+                return Err(format!("OpenRom gave {names}, expected {MOCK_MEMBERS:?}"));
+            }
+            Ok(())
+        },
+    },
+    Case {
+        name: "an-app-cancels-its-own-request-only",
+        covers: &[REQUEST, CANCEL, RESPONSE],
+        run: |ctx| {
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let request = ctx.request(&mut app, "all", "{}")?;
+            ctx.roms(&mut app, "request 0 all {}", REQUEST, Status::Busy)?;
+            let unknown = format!("cancel 0 {}", "0".repeat(32));
+            ctx.roms(&mut app, &unknown, CANCEL, Status::NotAllowed)?;
+            let cancel = format!("cancel 0 {request}");
+            ctx.roms(&mut app, &cancel, CANCEL, Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            ctx.roms(&mut app, &cancel, CANCEL, Status::NotAllowed)?;
+            if ctx.waiting()?.iter().any(|w| w.0 == request) {
+                return Err("a cancelled request still waits for the player".into());
+            }
+            // Another app's id is "not-allowed", exactly as an unknown one.
+            let second = ctx.request(&mut app, "all", "{}")?;
+            let mut other = ctx.app()?;
+            other.peer.open()?;
+            let foreign = format!("cancel 0 {second}");
+            ctx.roms(&mut other, &foreign, CANCEL, Status::NotAllowed)?;
+            ctx.roms(&mut app, &foreign, CANCEL, Status::Ok)?;
+            ctx.response(&mut app, &second, Status::Cancelled, &[])
+        },
+    },
+    Case {
+        name: "open-rom-art-is-not-built-yet",
+        covers: &[OPEN_ART],
+        run: |ctx| {
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let got = app.peer.command(&format!("art 0 {MOCK_ENTRY}"))?;
+            if got == "error org.freedesktop.DBus.Error.UnknownMethod" {
+                Ok(())
+            } else {
+                Err(format!("OpenRomArt answered {got:?}; it is declared only"))
+            }
+        },
+    },
+    Case {
+        name: "rom-request-reveals-nothing",
+        covers: &[REQUEST, RESPONSE],
+        run: |ctx| {
+            // An owned and an absent SHA-1 with the key unset, and an owned one with a stored
+            // no: each request opens alike, none ends with anything but "cancelled", and the door
+            // asks the collection nothing (ADR-048 A11 point 1).
+            let (mut owned, mut absent, mut denied) = (ctx.app()?, ctx.app()?, ctx.app()?);
+            for a in [&mut owned, &mut absent, &mut denied] {
+                a.peer.open()?;
+            }
+            let no = ctx.set_key(&denied, &format!("rom.{MOCK_SHA1}"), false)?;
+            ctx.expect(SET, &no, Status::Ok)?;
+            let before = ctx.game_data_calls()?;
+            let hash = |sha: &str| format!(r#"{{"system":"{MOCK_SYSTEM}","sha1s":["{sha}"]}}"#);
+            let r_owned = ctx.request(&mut owned, "hash", &hash(MOCK_SHA1))?;
+            let r_absent = ctx.request(&mut absent, "hash", &hash(&"ab".repeat(20)))?;
+            let r_denied = ctx.request(&mut denied, "hash", &hash(MOCK_SHA1))?;
+            ctx.response(&mut denied, &r_denied, Status::Cancelled, &[])?;
+            let waiting = ctx.waiting()?;
+            for (r, a) in [(&r_owned, &owned), (&r_absent, &absent)] {
+                if !waiting.contains(&(r.clone(), a.app_id.clone(), "hash".to_owned())) {
+                    return Err(format!("{} does not wait for the player", a.name));
+                }
+            }
+            if waiting.iter().any(|w| w.0 == r_denied) {
+                return Err("a stored no was shown to the player".into());
+            }
+            for r in [&r_owned, &r_absent] {
+                ctx.answer(r, "cancel", &[], Status::Ok)?;
+            }
+            ctx.response(&mut owned, &r_owned, Status::Cancelled, &[])?;
+            ctx.response(&mut absent, &r_absent, Status::Cancelled, &[])?;
+            let after = ctx.game_data_calls()?;
+            if after != before {
+                return Err(format!(
+                    "{} GameData1 call(s): these answers must need none",
+                    after - before
+                ));
+            }
+            Ok(())
+        },
+    },
 ];
 
 /// The elements each case covers, by name.
@@ -736,11 +981,21 @@ mod tests {
         serde_json::Value::Array(entries).to_string()
     }
 
-    const ALL: &[&str] = &[REGISTER, SAVE_DONE, BACKGROUND, RESUME, STOPPING];
+    const ALL: &[&str] = &[
+        REGISTER, SAVE_DONE, BACKGROUND, RESUME, STOPPING, REQUEST, CANCEL, RESPONSE, LIST_ROMS,
+        OPEN_ROM, OPEN_ART,
+    ];
 
     #[test]
-    fn every_lifecycle_element_has_a_case() {
+    fn every_lifecycle_and_roms_element_has_a_case() {
         assert_eq!(coverage(&apis(ALL)), Ok(Vec::new()));
+    }
+
+    /// The mock's set is what the ROM cases expect: a multi-disc entry of three members.
+    #[test]
+    fn the_rom_cases_use_a_multi_disc_set() {
+        assert_eq!(MOCK_MEMBERS.len(), 3);
+        assert!(MOCK_MEMBERS.iter().all(|m| !m.contains('|')));
     }
 
     #[test]
@@ -757,11 +1012,11 @@ mod tests {
 
     #[test]
     fn a_case_for_an_element_that_is_not_public_fails() {
-        let problems = coverage(&apis(&ALL[..4])).expect("an apis.json");
+        let problems = coverage(&apis(&ALL[..ALL.len() - 1])).expect("an apis.json");
         assert_eq!(
             problems,
             vec![format!(
-                "a case covers {STOPPING}, which is not a public element"
+                "a case covers {OPEN_ART}, which is not a public element"
             )]
         );
     }

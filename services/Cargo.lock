@@ -1298,6 +1298,7 @@ name = "ruya-platform"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-executor",
  "async-io",
  "futures-lite",
  "libc",

@@ -234,7 +234,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
  "accounts": [{"name": "root", "reason": "t"}],
  "xwayland_domains": [{"domain": "xserver_t", "reason": "t"}],
- "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle"]}}
+ "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms"]}}
 JSONEOF
 cat > "$sec/bin/systemd-analyze" <<'SHIMEOF'
 #!/bin/sh
@@ -418,9 +418,10 @@ expect_contains "a root follower's receive allows are unexpected: FAIL" "$out" "
 mkdir -p "$sec/units-dropin/ruya-platform.service.d"; cp "$sec/units/"* "$sec/units-dropin/" 2>/dev/null; printf '[Service]\nUser=root\n' > "$sec/units-dropin/ruya-platform.service.d/50-root.conf"
 out="$(UNITS="$sec/units-dropin" runsec)"
 expect_contains "a drop-in that makes the door root: FAIL" "$out" "FAIL: unit ruya-platform.service runs as root, the baseline says ruya-platform"
-# RUY-157: the one public door (ADR-022): every user hears Platform1.Lifecycle's signals, nothing else of it
+# RUY-157, RUY-1357: the one public door (ADR-022): every user hears the signals of Platform1.Lifecycle and
+# Platform1.Roms, nothing else of it (Manage's AccessRequested and AccessClosed reach root and ruya-shell only)
 out="$(runsec)"
-expect_contains "the shipped Platform1 policy: a door for Lifecycle only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle"
+expect_contains "the shipped Platform1 policy: a door for Lifecycle and Roms only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms"
 sed 's/"public_bus_doors": {[^}]*}/"public_bus_doors": {}/' "$sec/baseline.json" > "$sec/baseline-nodoor.json"
 out="$(SEC_BASELINE="$sec/baseline-nodoor.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
 expect_contains "a default receive allow for a name that is no door: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"

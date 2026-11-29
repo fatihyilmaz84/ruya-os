@@ -32,9 +32,8 @@ pub const INDEX_FILE: &str = "index.json";
 pub const STATE_DIR: &str = "/var/lib/ruyaos/gamedata";
 /// The largest index read, in bytes.
 pub const MAX_INDEX: u64 = 64 * 1024 * 1024;
-/// The most members an entry has (A10 point 3: a 99-track disc and its cue fit; one D-Bus message
-/// carries at most 253 fds, and OpenEntry never splits a set).
-pub const MAX_MEMBERS: usize = 128;
+/// The most members an entry has (`ruya_ids::MAX_ENTRY_MEMBERS`, the one rule the door shares).
+pub const MAX_MEMBERS: usize = ruya_ids::MAX_ENTRY_MEMBERS;
 /// The longest title, in bytes.
 pub const MAX_TITLE: usize = 256;
 /// The longest region, in bytes.

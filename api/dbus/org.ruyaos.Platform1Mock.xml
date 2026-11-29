@@ -6,7 +6,10 @@
   DRAFT, developer tooling only: never on a console, never in the image. `ruya-platform-mock`
   (services/ruya-platform/src/bin/ruya-platform-mock.rs) serves it on the SESSION bus at
   /org/ruyaos/Platform1Mock under its own bus name org.ruyaos.Platform1Mock, next to the real
-  org.ruyaos.Platform1 objects (Lifecycle and Manage, the same code as the service). Manage is not
+  org.ruyaos.Platform1 objects (Lifecycle, Manage and Roms, the same code as the service; Roms over
+  a mock collection of one three-member set, entry 00112233445566778899aabbccddeeff of system
+  "psx": a playlist and two discs, its record hash 2222222222222222222222222222222222222222,
+  RUY-1357). Manage is not
   checked there (the session-bus dev mode; every Manage caller counts as the shell), so a
   permission is set, denied or cleared with Manage.SetPermission and Manage.ClearPermission, the
   families and their defaults are Manage.ListCapabilities (a(ssb)), and a lifecycle event can also
@@ -48,6 +51,14 @@
       <arg name="member" type="s" direction="in"/>
       <arg name="status" type="s" direction="in"/>
       <arg name="result" type="s" direction="out"/>
+    </method>
+
+    <!-- How many calls the ROM door made to the mock's collection (its GameData1: ListEntries and
+         OpenEntry) since the mock started, for showing that an answer needed none (RUY-1357,
+         the case rom-request-reveals-nothing). "ok". -->
+    <method name="GameDataCalls">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="calls" type="u" direction="out"/>
     </method>
   </interface>
 </node>

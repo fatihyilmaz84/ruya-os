@@ -70,7 +70,7 @@
   },
   "public_bus_doors": {
     "_comment": "The only bus names whose policy may allow anything in the default context (ADR-022: a sandboxed app's one door), and the interfaces it may open there: send (method_call) to them and receive their signals, nothing else. Every listed interface must have every element tagged org.ruyaos.Stability in api/dbus/<name>.xml. Read by scripts/lint-bus-policies.ps1 (host) and vm-security-check.sh busrecv (the policy as installed).",
-    "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle"]
+    "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms"]
   },
   "service_signals": [
     {

@@ -92,12 +92,30 @@ Item {
             const grid = find("gamesGrid")
             tryVerify(() => grid.activeFocus, 2000)
             const verbs = () => hintVerbs(["accept", "left_right"])
-            compare(verbs(), "accept Select|", "on the grid A selects")
+            compare(verbs(), "accept Open|", "on the grid A opens the game")
             keyClick(Qt.Key_Up)
             verify(find("gamesFilter").activeFocus)
             tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Next")
             compare(verbs(), "accept Next|left_right Change")
             keyClick(Qt.Key_Down)
+            tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Open")
+        }
+
+        // RUY-1337: a card grid says Open for a game, as the Apps page does for an app, and Resume while it runs;
+        // an empty library has the Store button to select.
+        function test_hint_says_open_then_resume_and_select_when_empty() {
+            start("")
+            const grid = find("gamesGrid")
+            tryVerify(() => grid.activeFocus, 2000)
+            tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Open")
+            Session.launch("org.example.Racer", "p2")
+            tryVerify(() => grid.currentRunning, 2000)
+            tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Resume")
+        }
+
+        function test_empty_library_hint_says_select() {
+            start("empty")
+            tryVerify(() => find("gamesOpenStore").activeFocus, 2000)
             tryCompare(findChild(find("hintBar"), "hint_accept"), "verb", "Select")
         }
 
