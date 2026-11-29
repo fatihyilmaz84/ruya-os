@@ -85,6 +85,25 @@ pub fn useradd_args(profile_id: &str, kind: AccountKind) -> Vec<String> {
     args
 }
 
+/// `useradd`'s exit status when the user name or the group name is in use already (shadow-utils
+/// `E_NAME_IN_USE`).
+pub const USERADD_NAME_IN_USE: i32 = 9;
+
+/// What `useradd`'s exit code (`None`: killed by a signal) means: 0 is done, a name in use is an
+/// `AlreadyExists` error (the helper answers `exists`, RUY-1347), anything else another error.
+pub fn useradd_result(code: Option<i32>) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    match code {
+        Some(0) => Ok(()),
+        Some(USERADD_NAME_IN_USE) => Err(Error::new(
+            ErrorKind::AlreadyExists,
+            format!("useradd: the user or group name is in use (exit {USERADD_NAME_IN_USE})"),
+        )),
+        Some(code) => Err(Error::other(format!("useradd failed (exit {code})"))),
+        None => Err(Error::other("useradd was killed by a signal")),
+    }
+}
+
 /// What the helper may do with the existing user `ruya-<id>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserEntry {
@@ -148,6 +167,22 @@ mod tests {
         assert!(joined.contains("--comment RuyaOS profile -K"), "{joined}");
         assert_eq!(args.last().map(String::as_str), Some("ruya-p3"));
         assert!(REGULAR_ID_MAX < *GUEST_UIDS.start());
+    }
+
+    #[test]
+    fn a_name_in_use_is_its_own_useradd_error() {
+        assert!(useradd_result(Some(0)).is_ok());
+        assert_eq!(
+            useradd_result(Some(USERADD_NAME_IN_USE))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        // A uid in use (4), a bad argument (2), a signal: other errors, never `exists`.
+        for code in [Some(1), Some(2), Some(4), Some(12), None] {
+            let err = useradd_result(code).unwrap_err();
+            assert_ne!(err.kind(), std::io::ErrorKind::AlreadyExists, "{code:?}");
+        }
     }
 
     #[test]

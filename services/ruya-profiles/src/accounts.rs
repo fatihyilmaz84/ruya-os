@@ -4,8 +4,8 @@
 //! again after `execve` and live in its mount namespace, where the store is. Making and removing
 //! a profile's user needs root, so the bus-less helper `ruya-accounts` does it: `HelperAccounts`
 //! sends it one request line per account change over its socket (`ruya_accounts::wire`). Whether
-//! an id is taken is asked in-process (`getpwuid_r`, `getgrgid_r` through `ruya-users`), not with
-//! `getent`. What the users look like (the `useradd` arguments, the guest uid range, the passwd
+//! an id or a profile's user name is taken is asked in-process (`getpwuid_r`, `getgrgid_r`,
+//! `getpwnam_r` through `ruya-users`), not with `getent`. What the users look like (the `useradd` arguments, the guest uid range, the passwd
 //! markers) is the helper crate's (`ruya_accounts::account`).
 
 use std::io;
@@ -13,6 +13,8 @@ use std::io;
 pub use ruya_accounts::account::{useradd_args, AccountKind, GUEST_UIDS};
 
 pub trait Accounts {
+    /// Makes the Unix user `ruya-<id>`. A user or group name that is taken already is an
+    /// `ErrorKind::AlreadyExists` error (the helper's `exists`): nothing was made (RUY-1347).
     fn create(&self, profile_id: &str, kind: AccountKind) -> io::Result<()>;
     /// Removes the Unix user and its home.
     fn remove(&self, profile_id: &str) -> io::Result<()>;
@@ -22,6 +24,9 @@ pub trait Accounts {
     fn remove_guest(&self, profile_id: &str, uid: u32) -> io::Result<()>;
     /// True when a user or a group already has this id.
     fn id_in_use(&self, id: u32) -> io::Result<bool>;
+    /// True when the Unix user of this profile id (`ruya_ids::user_of`) exists already: a
+    /// leftover of an older install or of a create whose store write failed (RUY-1347).
+    fn user_exists(&self, profile_id: &str) -> io::Result<bool>;
 }
 
 impl<T: Accounts + ?Sized> Accounts for Box<T> {
@@ -36,6 +41,9 @@ impl<T: Accounts + ?Sized> Accounts for Box<T> {
     }
     fn id_in_use(&self, id: u32) -> io::Result<bool> {
         (**self).id_in_use(id)
+    }
+    fn user_exists(&self, profile_id: &str) -> io::Result<bool> {
+        (**self).user_exists(profile_id)
     }
 }
 
@@ -56,19 +64,30 @@ impl Accounts for NoAccounts {
     fn id_in_use(&self, _id: u32) -> io::Result<bool> {
         Ok(false)
     }
+    fn user_exists(&self, _profile_id: &str) -> io::Result<bool> {
+        Ok(false)
+    }
 }
 
 /// The helper's reply as the result of an account change: `ok` is done, every other answer (or
-/// none: the helper died, timed out or sent something else) is an error naming the request.
+/// none: the helper died, timed out or sent something else) is an error naming the request; for
+/// `exists` its kind is `AlreadyExists`.
 pub fn reply_result(request: &ruya_accounts::Request, reply: &[u8]) -> io::Result<()> {
+    use ruya_accounts::wire::Code;
     use ruya_accounts::Reply;
     match Reply::decode(reply) {
         Some(Reply::Ok) => Ok(()),
-        Some(Reply::Error(code)) => Err(io::Error::other(format!(
-            "ruya-accounts: {}: {}",
-            request.line(),
-            code.as_str()
-        ))),
+        Some(Reply::Error(code)) => {
+            let kind = if code == Code::Exists {
+                io::ErrorKind::AlreadyExists
+            } else {
+                io::ErrorKind::Other
+            };
+            Err(io::Error::new(
+                kind,
+                format!("ruya-accounts: {}: {}", request.line(), code.as_str()),
+            ))
+        }
         None => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("ruya-accounts: {}: no reply", request.line()),
@@ -159,12 +178,24 @@ impl Accounts for HelperAccounts {
     fn id_in_use(&self, id: u32) -> io::Result<bool> {
         id_in_use(id)
     }
+
+    fn user_exists(&self, profile_id: &str) -> io::Result<bool> {
+        user_exists(profile_id)
+    }
 }
 
 /// True when a user or a group has the id, asked in-process (no `getent`, ADR-049 point 3).
 pub fn id_in_use(id: u32) -> io::Result<bool> {
     Ok(ruya_users::uid_in_use(id).map_err(nss_error)?
         || ruya_users::gid_in_use(id).map_err(nss_error)?)
+}
+
+/// True when the profile's Unix user (`ruya_ids::user_of`, the one name rule) exists, asked
+/// in-process (`getpwnam_r`, ADR-049 point 3).
+pub fn user_exists(profile_id: &str) -> io::Result<bool> {
+    Ok(ruya_users::passwd_of(&ruya_ids::user_of(profile_id))
+        .map_err(nss_error)?
+        .is_some())
 }
 
 #[cfg(test)]
@@ -177,16 +208,18 @@ mod tests {
     fn only_an_ok_reply_is_done() {
         let request = Request::Delete { id: "p3".into() };
         assert!(reply_result(&request, &Reply::Ok.encode()).is_ok());
-        for code in [
-            Code::NotAllowed,
-            Code::BadRequest,
-            Code::NotAProfileUser,
-            Code::Failed,
-        ] {
+        for code in Code::ALL {
             let err = reply_result(&request, &Reply::Error(code).encode()).unwrap_err();
             assert_eq!(
                 err.to_string(),
                 format!("ruya-accounts: delete p3: {}", code.as_str())
+            );
+            // Only `exists` is told apart: the service tries the next id on it (RUY-1347).
+            assert_eq!(
+                err.kind() == io::ErrorKind::AlreadyExists,
+                code == Code::Exists,
+                "{}",
+                code.as_str()
             );
         }
         // The helper died before it answered, or answered something else.

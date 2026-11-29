@@ -5333,7 +5333,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileStatus</name>
     <message numerus="yes">
-        <location filename="../qml/ProfileStatus.qml" line="+10"/>
+        <location filename="../qml/ProfileStatus.qml" line="+11"/>
         <source>Wrong PIN. %n attempt(s) left.</source>
         <translation>
             <numerusform>Yanlış PIN. %n deneme hakkı kaldı.</numerusform>
@@ -5375,9 +5375,19 @@ Bu geri alınamaz.</translation>
         <translation>Bunu yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+7"/>
         <source>Something went wrong. Please try again.</source>
         <translation>Bir şeyler ters gitti. Lütfen tekrar deneyin.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The profile could not be created. Try again.</source>
+        <translation>Profil oluşturulamadı. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Details: %1</source>
+        <translation>Ayrıntılar: %1</translation>
     </message>
 </context>
 <context>
@@ -6148,7 +6158,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Setup</name>
     <message>
-        <location filename="../qml/Setup.qml" line="+76"/>
+        <location filename="../qml/Setup.qml" line="+77"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -6164,7 +6174,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+111"/>
         <source>Enter a name first.</source>
         <translation>Önce bir ad girin.</translation>
     </message>
@@ -6208,18 +6218,18 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+17"/>
         <location line="+64"/>
-        <location line="+84"/>
+        <location line="+94"/>
         <source>Press A to continue</source>
         <translation>Devam etmek için A&apos;ya basın</translation>
     </message>
     <message>
-        <location line="-317"/>
+        <location line="-327"/>
         <location line="+220"/>
         <source>Network</source>
         <translation>Ağ</translation>
     </message>
     <message>
-        <location line="-375"/>
+        <location line="-381"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -6231,7 +6241,7 @@ Bu geri alınamaz.</translation>
         <translation>Atla</translation>
     </message>
     <message>
-        <location line="+145"/>
+        <location line="+151"/>
         <location line="+86"/>
         <source>Connect a controller</source>
         <translation>Bir kontrolcü bağlayın</translation>
@@ -6297,13 +6307,13 @@ Bu geri alınamaz.</translation>
         <translation>Oluşturuluyor…</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+59"/>
         <source>Could not set the time zone. You can change it later in Settings &gt; System.</source>
         <translation>Saat dilimi ayarlanamadı. Daha sonra Ayarlar &gt; Sistem&apos;den değiştirebilirsiniz.</translation>
     </message>
     <message>
-        <location line="-326"/>
-        <location line="+304"/>
+        <location line="-336"/>
+        <location line="+314"/>
         <source>You&apos;re all set</source>
         <translation>Her şey hazır</translation>
     </message>

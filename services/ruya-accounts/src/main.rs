@@ -94,11 +94,7 @@ mod linux {
 
         fn useradd(&self, args: &[String]) -> io::Result<()> {
             let status = command("useradd").args(args).status()?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(io::Error::other(format!("useradd failed: {status}")))
-            }
+            ruya_accounts::account::useradd_result(status.code())
         }
 
         /// Ends the user's manager and apps, drops the linger, then `userdel --remove`.

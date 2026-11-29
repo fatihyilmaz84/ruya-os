@@ -77,8 +77,8 @@ public:
     // The service is (not) there, as availableChanged says it (the "Who's playing?" waiting text,
     // RUY-122). A no-op with the D-Bus backend.
     Q_INVOKABLE void mockSetAvailable(bool available);
-    // Tests only (mock): the next `times` CreateGuest or RemoveGuest calls (`method` "createGuest" /
-    // "removeGuest") answer `status` and change nothing; "listGuests": the next `times` ListGuests
+    // Tests only (mock): the next `times` CreateGuest, RemoveGuest or CreateProfile calls (`method`
+    // "createGuest" / "removeGuest" / "createProfile", RUY-1347) answer `status` and change nothing; "listGuests": the next `times` ListGuests
     // fail (no guestsListed, as over D-Bus).
     Q_INVOKABLE void mockFailGuests(const QString &method, const QString &status, int times);
 

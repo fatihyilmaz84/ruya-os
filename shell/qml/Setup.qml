@@ -33,6 +33,7 @@ FocusScope {
     property int step: 0
     property string adminName: ""
     property string message: ""
+    property string messageDetail: ""  // the details line under a create failure (RUY-1347)
     property string zoneChoice: ""     // the city chosen in the time zone step ("" = none yet)
     property bool busy: false          // createProfile is in flight
     property bool created: false       // the admin exists; only Done is left
@@ -89,7 +90,7 @@ FocusScope {
         zoneChoice = ""
         zoneFailed = false
         zoneAsked = false
-        message = ""
+        tell("", "")
         busy = false
         created = false
         // Starting again while the pairing stage shows leaves it, and its window, alone.
@@ -178,15 +179,21 @@ FocusScope {
         focusStep()
     }
 
+    // The line under the create row and the details line under it, always set together.
+    function tell(text, detail) {
+        message = text
+        messageDetail = detail
+    }
+
     function startCreate() {
         if (busy)
             return
         if (adminName.trim().length === 0) {
             Sfx.back()
-            message = qsTr("Enter a name first.")
+            tell(qsTr("Enter a name first."), "")
             return
         }
-        message = ""
+        tell("", "")
         pad.collect(qsTr("Choose a PIN"), true)
     }
 
@@ -236,12 +243,12 @@ FocusScope {
             setup.busy = false
             if (status === "ok") {
                 setup.created = true
-                setup.message = ""
+                setup.tell("", "")
                 setup.step = setup.stepDone
                 setup.focusStep()
             } else {
                 Sfx.back()
-                setup.message = ProfileStatus.describe(status, 0, 0)
+                setup.tell(ProfileStatus.describeCreate(status, 0, 0), ProfileStatus.detail(status))
                 createRow.forceActiveFocus()
             }
         }
@@ -515,6 +522,16 @@ FocusScope {
             font.pixelSize: Theme.typeBody * setup.u
             wrapMode: Text.Wrap
         }
+        Text {
+            objectName: "setupMessageDetail"
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: setup.messageDetail
+            color: Theme.text
+            font.pixelSize: Theme.typeCaption * setup.u
+            elide: Text.ElideRight
+        }
     }
 
     // ---- step 5: done ----
@@ -569,7 +586,7 @@ FocusScope {
             u: setup.u
             onAccepted: text => {
                 setup.adminName = text
-                setup.message = ""
+                setup.tell("", "")
                 createRow.forceActiveFocus()
             }
         }

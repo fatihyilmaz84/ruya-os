@@ -307,6 +307,61 @@ Item {
             compare(Profiles.profiles.length, 1)
         }
 
+        // RUY-1347: a create the service could not finish (`failed`, or a status the wizard has no
+        // sentence for) says what to do and shows the status on the details line; Try again works.
+        function test_a_failed_create_says_try_again_with_the_status_as_detail() {
+            startShell()
+            goToStep(4)
+            typeName("Owner")
+            for (const status of ["failed", "full"]) {
+                Profiles.mockFailGuests("createProfile", status, 1)
+                keyClick(Qt.Key_Return)
+                tryVerify(() => find("setupPinPad").shown)
+                enterPin("2468")
+                enterPin("2468")
+                tryCompare(find("setupMessage"), "text", "The profile could not be created. Try again.", 3000)
+                compare(find("setupMessageDetail").text, "Details: " + status)
+                compare(setup().step, 4)
+                tryVerify(() => find("setupCreateRow").activeFocus, 2000, "focus is back on the PIN row")
+                compare(Profiles.profiles.length, 0)
+            }
+
+            // A status with its own sentence has no details line, and the next try clears both.
+            setup().adminName = "x".repeat(40)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown)
+            enterPin("2468")
+            enterPin("2468")
+            tryVerify(() => find("setupMessage").text.indexOf("isn't allowed") >= 0, 3000)
+            compare(find("setupMessageDetail").text, "")
+
+            setup().adminName = "Owner"
+            Profiles.mockFailGuests("createProfile", "failed", 1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown)
+            compare(find("setupMessage").text, "", "a new try clears the message")
+            compare(find("setupMessageDetail").text, "", "and its details")
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(find("setupMessageDetail"), "text", "Details: failed", 3000)
+            keyClick(Qt.Key_Return)                           // Try again: the service answers this time
+            tryVerify(() => find("setupPinPad").shown)
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(setup(), "step", 5)
+            compare(Profiles.profiles.length, 1)
+        }
+
+        function test_create_failure_copy_is_translated() {
+            DeviceSettings.language = "tr"
+            compare(ProfileStatus.describeCreate("failed", 0, 0), "Profil oluşturulamadı. Yeniden deneyin.")
+            compare(ProfileStatus.detail("failed"), "Ayrıntılar: failed")
+            compare(ProfileStatus.describeCreate("invalid", 0, 0), ProfileStatus.describe("invalid", 0, 0))
+            compare(ProfileStatus.detail("invalid"), "")
+            DeviceSettings.language = "en"
+            compare(ProfileStatus.describeCreate("failed", 0, 0), "The profile could not be created. Try again.")
+        }
+
         // The hint bar as "accept Next|back Back", from the bar's own delegates.
         function hintsShown() {
             const bar = find("hintBar")

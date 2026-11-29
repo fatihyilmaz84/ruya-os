@@ -1,7 +1,10 @@
 //! Profile service logic behind org.ruyaos.Profiles1 (api/dbus/org.ruyaos.Profiles1.xml).
 //! Time is passed in so lockout behaviour is testable.
 
+use std::io;
 use std::time::{Duration, Instant};
+
+use ruya_ids::user_of;
 
 use crate::accounts::{AccountKind, Accounts, GUEST_UIDS};
 use crate::lockout::{Gate, Lockout};
@@ -76,6 +79,10 @@ impl GuestOutcome {
 
 /// Temporary guests at once: four seats (RUY-121), and player 1 is a profile.
 pub const MAX_GUESTS: u32 = 3;
+
+/// The most taken ids one create skips before it answers `failed` (RUY-1347): the store is behind
+/// the Unix users only by what an older install or half-made creates left, never by this many.
+const MAX_SKIPPED_IDS: u32 = 1000;
 
 const MAX_NAME_CHARS: usize = 32;
 const AVATAR_COLOURS: [&str; 6] = [
@@ -229,37 +236,91 @@ impl<A: Accounts> ProfileService<A> {
         }
         // The id, the uid and the guest record are saved before the user exists: a crash between
         // the two leaves a record the start-up wipe finds (a missing user counts as wiped).
-        let id = self.store.reserve_id();
-        self.store.set_next_guest_uid(uid + 1);
-        let colour = (self.store.profiles().len() + number as usize - 1) % AVATAR_COLOURS.len();
-        self.store.insert_guest(Guest {
-            id: id.clone(),
-            avatar: AVATAR_COLOURS[colour].to_owned(),
-            number,
-            uid,
-        });
-        if let Err(err) = self.store.save() {
-            eprintln!("ruya-profiles: CreateGuest -> failed (store: {err})");
-            self.store.remove_guest(&id);
-            return GuestOutcome::of(Status::Failed);
-        }
-        if let Err(err) = self.accounts.create(&id, AccountKind::Guest { uid }) {
-            eprintln!("ruya-profiles: CreateGuest {id} uid {uid} -> failed ({err})");
-            // Wipes the half-made user and the record; if that fails too the record stays and
-            // the next wipe tries again.
-            if self.remove_guest(&id) != Status::Ok {
-                eprintln!(
-                    "ruya-profiles: the half-made guest {id} stays recorded for the next wipe"
-                );
+        let mut retried = false;
+        loop {
+            if !self.skip_taken_ids("CreateGuest") {
+                return GuestOutcome::of(Status::Failed);
             }
-            return GuestOutcome::of(Status::Failed);
+            let id = self.store.reserve_id();
+            self.store.set_next_guest_uid(uid + 1);
+            let colour = (self.store.profiles().len() + number as usize - 1) % AVATAR_COLOURS.len();
+            self.store.insert_guest(Guest {
+                id: id.clone(),
+                avatar: AVATAR_COLOURS[colour].to_owned(),
+                number,
+                uid,
+            });
+            if let Err(err) = self.store.save() {
+                eprintln!("ruya-profiles: CreateGuest -> failed (store: {err})");
+                self.store.remove_guest(&id);
+                return GuestOutcome::of(Status::Failed);
+            }
+            match self.accounts.create(&id, AccountKind::Guest { uid }) {
+                Ok(()) => {
+                    eprintln!("ruya-profiles: CreateGuest {id} uid {uid} number {number} -> ok");
+                    return GuestOutcome {
+                        status: Status::Ok,
+                        id,
+                        number,
+                    };
+                }
+                // The name was taken after the check (a race): nothing was made and the user is
+                // not ours, so only the record goes (a wipe would never remove that user); the
+                // next id, once. The uid was not used: it goes with the next id.
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                    eprintln!("ruya-profiles: CreateGuest {id} uid {uid}: {err}");
+                    self.store.remove_guest(&id);
+                    if let Err(err) = self.store.save() {
+                        eprintln!("ruya-profiles: CreateGuest: dropping the record of {id}: {err}");
+                    }
+                    if retried {
+                        eprintln!("ruya-profiles: CreateGuest -> failed (two names were taken)");
+                        return GuestOutcome::of(Status::Failed);
+                    }
+                    retried = true;
+                }
+                Err(err) => {
+                    eprintln!("ruya-profiles: CreateGuest {id} uid {uid} -> failed ({err})");
+                    // Wipes the half-made user and the record; if that fails too the record stays
+                    // and the next wipe tries again.
+                    if self.remove_guest(&id) != Status::Ok {
+                        eprintln!(
+                            "ruya-profiles: the half-made guest {id} stays recorded for the next wipe"
+                        );
+                    }
+                    return GuestOutcome::of(Status::Failed);
+                }
+            }
         }
-        eprintln!("ruya-profiles: CreateGuest {id} uid {uid} number {number} -> ok");
-        GuestOutcome {
-            status: Status::Ok,
-            id,
-            number,
+    }
+
+    /// Moves the id counter past every id whose Unix user exists already (RUY-1347): the counter
+    /// and the users disagree after an older install or a create whose store write failed, and
+    /// useradd refuses a taken name. A skipped id is never handed out (ids are never reused).
+    /// False (logged) when the user database cannot be asked or `MAX_SKIPPED_IDS` are taken.
+    fn skip_taken_ids(&mut self, method: &str) -> bool {
+        for _ in 0..MAX_SKIPPED_IDS {
+            let id = self.store.peek_next_id();
+            match self.accounts.user_exists(&id) {
+                Ok(false) => return true,
+                Ok(true) => {
+                    eprintln!(
+                        "ruya-profiles: {method}: skipped the id {id}, its user {} exists",
+                        user_of(&id)
+                    );
+                    self.store.reserve_id();
+                }
+                Err(err) => {
+                    eprintln!(
+                        "ruya-profiles: {method} -> failed (looking up {}: {err})",
+                        user_of(&id)
+                    );
+                    return false;
+                }
+            }
         }
+        eprintln!("ruya-profiles: {method} -> failed (the next {MAX_SKIPPED_IDS} ids are taken)");
+        false
     }
 
     /// Wipes one temporary guest: its record, its Unix user and its home. A regular profile is
@@ -352,10 +413,26 @@ impl<A: Accounts> ProfileService<A> {
             }
         };
 
-        let id = self.store.peek_next_id();
-        if self.accounts.create(&id, AccountKind::Regular).is_err() {
-            return (Outcome::of(Status::Failed), None);
-        }
+        let mut retried = false;
+        let id = loop {
+            if !self.skip_taken_ids("CreateProfile") {
+                return (Outcome::of(Status::Failed), None);
+            }
+            let id = self.store.peek_next_id();
+            match self.accounts.create(&id, AccountKind::Regular) {
+                Ok(()) => break id,
+                // The name was taken after the check (a race): the next id, once.
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists && !retried => {
+                    eprintln!("ruya-profiles: CreateProfile {id}: {err}; trying the next id");
+                    self.store.reserve_id();
+                    retried = true;
+                }
+                Err(err) => {
+                    eprintln!("ruya-profiles: CreateProfile {id} -> failed ({err})");
+                    return (Outcome::of(Status::Failed), None);
+                }
+            }
+        };
         let avatar = AVATAR_COLOURS[self.store.profiles().len() % AVATAR_COLOURS.len()].to_owned();
         self.store.insert(Profile {
             id: String::new(),
@@ -923,6 +1000,12 @@ mod tests {
         /// new user's id as a guest.
         probe: Shared<Option<std::path::PathBuf>>,
         recorded_at_create: Shared<Vec<bool>>,
+        /// Profile ids whose Unix user exists (`user_exists`; a create answers `exists` for them).
+        taken: Shared<Vec<String>>,
+        /// The next this many creates find their name taken after the check (a race).
+        raced: Shared<u32>,
+        /// `user_exists` cannot ask the user database.
+        lookup_fails: Shared<bool>,
     }
 
     impl Recording {
@@ -950,6 +1033,17 @@ mod tests {
                 let listed = store.guests().iter().any(|g| g.id == profile_id);
                 self.recorded_at_create.lock().unwrap().push(listed);
             }
+            let mut raced = self.raced.lock().unwrap();
+            if *raced > 0 {
+                *raced -= 1;
+                self.taken.lock().unwrap().push(profile_id.to_owned());
+            }
+            if self.taken.lock().unwrap().iter().any(|t| t == profile_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "ruya-accounts: create: exists",
+                ));
+            }
             if *self.fail_create.lock().unwrap() {
                 return Err(std::io::Error::other("useradd failed"));
             }
@@ -975,6 +1069,159 @@ mod tests {
         fn id_in_use(&self, id: u32) -> std::io::Result<bool> {
             Ok(self.in_use.lock().unwrap().contains(&id))
         }
+        fn user_exists(&self, profile_id: &str) -> std::io::Result<bool> {
+            if *self.lookup_fails.lock().unwrap() {
+                return Err(std::io::Error::from_raw_os_error(5));
+            }
+            Ok(self.taken.lock().unwrap().iter().any(|t| t == profile_id))
+        }
+    }
+
+    /// The ids of every create asked for, in order (the user name is the last useradd argument).
+    fn created_ids(accounts: &Recording) -> Vec<String> {
+        accounts
+            .created
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|args| args.last()?.strip_prefix("ruya-").map(str::to_owned))
+            .collect()
+    }
+
+    /// An empty store (first boot) on `accounts`.
+    fn empty_service(accounts: Recording) -> (tempfile::TempDir, ProfileService<Recording>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("profiles.toml")).unwrap();
+        (dir, ProfileService::new(store, accounts))
+    }
+
+    // ---- RUY-1347: the id counter and the Unix users disagree ----
+
+    /// The first-boot admin "Owner" (PIN 1234).
+    fn first_admin(svc: &mut ProfileService<Recording>) -> (Outcome, Option<String>) {
+        svc.create_profile("", "", "Owner", "admin", "1234", Instant::now())
+    }
+
+    #[test]
+    fn a_new_profile_skips_an_id_whose_user_exists() {
+        // The Dell after RUY-1130: a new store, and ruya-p1 left from the old install.
+        let accounts = Recording::default();
+        accounts.taken.lock().unwrap().push("p1".into());
+        let (dir, mut svc) = empty_service(accounts.clone());
+        let now = Instant::now();
+        let (o, id) = first_admin(&mut svc);
+        assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p2")));
+        assert_eq!(created_ids(&accounts), ["p2"], "useradd never hears of p1");
+        // The skipped id stays used up across a restart, and the next one follows on.
+        drop(svc);
+        let store = Store::open(dir.path().join("profiles.toml")).unwrap();
+        assert_eq!(store.peek_next_id(), "p3");
+        let mut svc = ProfileService::new(store, accounts.clone());
+        let (o, id) = svc.create_profile("p2", "1234", "Kid", "standard", "", now);
+        assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p3")));
+    }
+
+    #[test]
+    fn every_taken_id_in_a_row_is_skipped_and_a_guest_skips_them_too() {
+        let accounts = Recording::default();
+        let (_dir, mut svc, _now) = signed_in(accounts.clone());
+        accounts
+            .taken
+            .lock()
+            .unwrap()
+            .extend(["p3".into(), "p4".into(), "p6".into()]);
+        let g = svc.create_guest();
+        assert_eq!((g.status, g.id.as_str()), (Status::Ok, "p5"));
+        let g = svc.create_guest();
+        assert_eq!((g.status, g.id.as_str()), (Status::Ok, "p7"));
+        assert_eq!(created_ids(&accounts)[2..], ["p5", "p7"]);
+    }
+
+    #[test]
+    fn a_name_taken_after_the_check_tries_the_next_id_once() {
+        let accounts = Recording::default();
+        *accounts.raced.lock().unwrap() = 1;
+        let (_dir, mut svc) = empty_service(accounts.clone());
+        let (o, id) = first_admin(&mut svc);
+        assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p2")));
+        assert_eq!(created_ids(&accounts), ["p1", "p2"]);
+        let ids: Vec<_> = svc.profiles().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p2"]);
+    }
+
+    #[test]
+    fn a_second_taken_name_in_one_create_is_failed() {
+        let accounts = Recording::default();
+        *accounts.raced.lock().unwrap() = 2;
+        let (dir, mut svc) = empty_service(accounts.clone());
+        let (o, id) = first_admin(&mut svc);
+        assert_eq!((o.status, id), (Status::Failed, None));
+        assert_eq!(created_ids(&accounts), ["p1", "p2"], "one retry, no more");
+        assert!(svc.profiles().is_empty());
+        // Trying again later goes on past both (their users exist now), not back to p1.
+        let (o, id) = first_admin(&mut svc);
+        assert_eq!((o.status, id.as_deref()), (Status::Ok, Some("p3")));
+        assert_eq!(created_ids(&accounts), ["p1", "p2", "p3"]);
+        drop(svc);
+        let store = Store::open(dir.path().join("profiles.toml")).unwrap();
+        assert_eq!(store.profiles().len(), 1);
+    }
+
+    #[test]
+    fn a_guest_whose_name_is_taken_after_the_check_keeps_no_record_and_wipes_nothing() {
+        let accounts = Recording::default();
+        let (dir, mut svc, _now) = signed_in(accounts.clone());
+        *accounts.raced.lock().unwrap() = 1;
+        let g = svc.create_guest();
+        assert_eq!((g.status, g.id.as_str(), g.number), (Status::Ok, "p4", 1));
+        assert_eq!(created_ids(&accounts)[2..], ["p3", "p4"]);
+        assert!(
+            accounts.removed_guests.lock().unwrap().is_empty(),
+            "the user that was there is not ours: never removed"
+        );
+        assert_eq!(svc.guests().len(), 1);
+        assert_eq!(
+            svc.guests()[0].uid,
+            50000,
+            "the unused uid goes to the next id"
+        );
+        let store = Store::open(dir.path().join("profiles.toml")).unwrap();
+        let ids: Vec<_> = store.guests().iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["p4"], "no record of p3");
+
+        *accounts.raced.lock().unwrap() = 2;
+        assert_eq!(svc.create_guest(), GuestOutcome::of(Status::Failed));
+        assert_eq!(svc.guests().len(), 1, "no record of either taken name");
+        assert!(accounts.removed_guests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_user_database_that_cannot_be_asked_makes_no_user() {
+        let accounts = Recording::default();
+        *accounts.lookup_fails.lock().unwrap() = true;
+        let (_dir, mut svc) = empty_service(accounts.clone());
+        let (o, id) = first_admin(&mut svc);
+        assert_eq!((o.status, id), (Status::Failed, None));
+        assert!(created_ids(&accounts).is_empty());
+    }
+
+    #[test]
+    fn the_skip_is_bounded() {
+        let accounts = Recording::default();
+        accounts
+            .taken
+            .lock()
+            .unwrap()
+            .extend((1..=MAX_SKIPPED_IDS).map(|n| format!("p{n}")));
+        let (_dir, mut svc) = empty_service(accounts.clone());
+        let (o, _) = first_admin(&mut svc);
+        assert_eq!(o.status, Status::Failed);
+        assert!(created_ids(&accounts).is_empty());
+        let (o, id) = first_admin(&mut svc);
+        assert_eq!(
+            (o.status, id),
+            (Status::Ok, Some(format!("p{}", MAX_SKIPPED_IDS + 1)))
+        );
     }
 
     fn recording_fixture(

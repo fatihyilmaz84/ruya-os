@@ -5349,7 +5349,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileStatus</name>
     <message numerus="yes">
-        <location filename="../qml/ProfileStatus.qml" line="+10"/>
+        <location filename="../qml/ProfileStatus.qml" line="+11"/>
         <source>Wrong PIN. %n attempt(s) left.</source>
         <translation>
             <numerusform>Wrong PIN. %n attempt left.</numerusform>
@@ -5392,9 +5392,19 @@ This can&apos;t be undone.</translation>
         <translation>Only an admin can do that.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+7"/>
         <source>Something went wrong. Please try again.</source>
         <translation>Something went wrong. Please try again.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The profile could not be created. Try again.</source>
+        <translation>The profile could not be created. Try again.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
     </message>
 </context>
 <context>
@@ -6168,7 +6178,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Setup</name>
     <message>
-        <location filename="../qml/Setup.qml" line="+76"/>
+        <location filename="../qml/Setup.qml" line="+77"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -6184,7 +6194,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+111"/>
         <source>Enter a name first.</source>
         <translation>Enter a name first.</translation>
     </message>
@@ -6228,18 +6238,18 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+17"/>
         <location line="+64"/>
-        <location line="+84"/>
+        <location line="+94"/>
         <source>Press A to continue</source>
         <translation>Press A to continue</translation>
     </message>
     <message>
-        <location line="-317"/>
+        <location line="-327"/>
         <location line="+220"/>
         <source>Network</source>
         <translation>Network</translation>
     </message>
     <message>
-        <location line="-375"/>
+        <location line="-381"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -6251,7 +6261,7 @@ This can&apos;t be undone.</translation>
         <translation>Skip</translation>
     </message>
     <message>
-        <location line="+145"/>
+        <location line="+151"/>
         <location line="+86"/>
         <source>Connect a controller</source>
         <translation>Connect a controller</translation>
@@ -6317,13 +6327,13 @@ This can&apos;t be undone.</translation>
         <translation>Creating…</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+59"/>
         <source>Could not set the time zone. You can change it later in Settings &gt; System.</source>
         <translation>Could not set the time zone. You can change it later in Settings &gt; System.</translation>
     </message>
     <message>
-        <location line="-326"/>
-        <location line="+304"/>
+        <location line="-336"/>
+        <location line="+314"/>
         <source>You&apos;re all set</source>
         <translation>You&apos;re all set</translation>
     </message>

@@ -6,7 +6,8 @@
 //!    `not-allowed` and nothing else happens: the request is not even received. Root is refused
 //!    too: it has no need of the helper.
 //! 2. One request line of the grammar (`wire`), else `bad-request`.
-//! 3. `create`: `useradd` with the arguments of `account::useradd_args`.
+//! 3. `create`: `useradd` with the arguments of `account::useradd_args`; a user or group name in
+//!    use is `exists` (`account::useradd_result`), any other failure `failed`.
 //!    `delete` and `remove-guest`: the user `ruya-<id>` is looked up; none is nothing to do
 //!    (`ok`), one without the marker the request needs is `not-a-profile-user` and is never
 //!    touched, else its sessions end and `userdel --remove` runs.
@@ -73,7 +74,13 @@ pub fn answer(system: &impl System, request: &Request) -> Reply {
             Ok(()) => Reply::Ok,
             Err(err) => {
                 eprintln!("ruya-accounts: useradd {}: {err}", user_of(id));
-                Reply::Error(Code::Failed)
+                // The name is taken (a leftover user, a race): its own answer, so ruya-profiles
+                // moves on to the next id instead of failing on this one again (RUY-1347).
+                Reply::Error(if err.kind() == io::ErrorKind::AlreadyExists {
+                    Code::Exists
+                } else {
+                    Code::Failed
+                })
             }
         },
         Request::Delete { id } => remove(system, id, AccountKind::Regular),
@@ -205,6 +212,8 @@ mod tests {
         users: Vec<Passwd>,
         lookup_fails: bool,
         command_fails: bool,
+        /// useradd exits as for a user or group name in use.
+        name_in_use: bool,
         ran: RefCell<Vec<String>>,
     }
 
@@ -231,6 +240,9 @@ mod tests {
             self.ran
                 .borrow_mut()
                 .push(format!("useradd {}", args.join(" ")));
+            if self.name_in_use {
+                return crate::account::useradd_result(Some(crate::account::USERADD_NAME_IN_USE));
+            }
             if self.command_fails {
                 return Err(io::Error::other("exit 9"));
             }
@@ -345,6 +357,29 @@ mod tests {
         let (served, _) = run(Some(PROFILES_UID), b"delete p3\n", &system);
         assert_eq!(served.reply, Reply::Error(Code::Failed));
         assert!(system.ran.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_name_in_use_is_exists_not_failed() {
+        let system = Users {
+            name_in_use: true,
+            ..Users::default()
+        };
+        for line in [&b"create p1 regular\n"[..], b"create p4 guest 50000\n"] {
+            let (served, conn) = run(Some(PROFILES_UID), line, &system);
+            assert_eq!(served.reply, Reply::Error(Code::Exists));
+            assert_eq!(conn.sent, b"error exists\n");
+        }
+        assert_eq!(
+            describe(&run(Some(PROFILES_UID), b"create p1 regular\n", &system).0),
+            "create p1 regular: exists"
+        );
+        // useradd ran (it is the one that knows the name is taken); nothing else did.
+        assert!(system
+            .ran
+            .borrow()
+            .iter()
+            .all(|c| c.starts_with("useradd ")));
     }
 
     #[test]
