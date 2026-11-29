@@ -74,6 +74,22 @@ pub fn game() -> Fx {
     fx
 }
 
+/// A valid `runner.json` for [`proton_with_runner`]'s bundled Proton (05 §6.2.1).
+pub const PROTON_RUNNER: &[u8] =
+    br#"{"format": 1, "family": "proton", "kind": "proton", "version": "9.0",
+    "arch": "x86_64", "entry": {"proton": "proton"}, "licence": "BSD-3-Clause"}"#;
+
+/// The format crate's Wine fixture as a bundled Proton (`components/wine`, with the version and
+/// licence its manifest gives) whose copy carries `runner_json` (RUY-1341). Its art is not real:
+/// pair it with `PassArt`.
+pub fn proton_with_runner(runner_json: &[u8]) -> Fx {
+    let mut fx = Fx::wine_with_runner(runner_json);
+    fx.manifest["run"]["runner"] = serde_json::json!("proton");
+    fx.manifest["components"][0]["type"] = serde_json::json!("proton");
+    fx.file("components/wine/proton", b"#!/bin/sh");
+    fx
+}
+
 /// Root files added to a source (signatures), the rest passed through.
 pub struct Overlay {
     pub inner: Box<dyn Source>,

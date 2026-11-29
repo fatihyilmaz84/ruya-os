@@ -29,8 +29,10 @@ use crate::core::staging::{self, Dir};
 use crate::core::status::Phase;
 use crate::core::unpack::{self, staging_problem, Control, Stop};
 use ruya_play_format::limits::ROOT_FILES;
+use ruya_play_format::runner::runner_files;
 use ruya_play_format::sha256_hex;
-use ruya_play_format::{validate, EntryKind, FileEntry, Problem, Source, ValidateOptions};
+use ruya_play_format::table::TableIndex;
+use ruya_play_format::{validate, EntryKind, FileEntry, Package, Problem, Source, ValidateOptions};
 use ruya_play_trust::revocation::MAX_BLOCKLIST_BYTES;
 use ruya_play_trust::{
     inspect, select_blocklist, Context, Inspection, ListCheck, MemoryTrustStore, ReadOnce,
@@ -570,19 +572,33 @@ fn helper_inspect(
     inspect(once, &ctx).map_err(|r| r.problems())
 }
 
-fn write_meta(staging: &Dir, once: &ReadOnce<'_>) -> Result<(), Problem> {
+/// `meta/`: the root files as `once` read them, and each bundled copy's `runner.json`
+/// ([`runner_files`], at most one per bundled component, each at most `MAX_RUNNER_JSON_BYTES` by
+/// the table) at its package path, copied and hashed against the table by the unpacker (a file
+/// that differs is `package.hash_mismatch`), so the service validates over the same files.
+fn write_meta(
+    staging: &Dir,
+    once: &ReadOnce<'_>,
+    package: &Package,
+    ctl: &mut dyn Control,
+) -> Result<(), Stop> {
     let meta = staging
         .create_dir("meta", 0o700)
-        .map_err(|e| staging_problem("", &e))?;
+        .map_err(|e| Stop::Staging(staging_problem("", &e)))?;
     for name in ROOT_FILES {
         let Some(bytes) = once.root(name) else {
             continue;
         };
         meta.create_file(name, unpack::FILE_MODE)
             .and_then(|mut f| f.write_all(&bytes))
-            .map_err(|e| staging_problem(name, &e))?;
+            .map_err(|e| Stop::Staging(staging_problem(name, &e)))?;
     }
-    Ok(())
+    let index = TableIndex::new(&package.files);
+    let runners: Vec<FileEntry> = runner_files(&package.manifest, &index)
+        .into_iter()
+        .cloned()
+        .collect();
+    unpack::unpack(once, &runners, &meta, ctl).map(|_| ())
 }
 
 struct HelperCtl<'a, 'b> {
@@ -722,8 +738,17 @@ fn inspect_mode(
         Ok(d) => d,
         Err(e) => return refuse(em, &[staging_problem("", &e)]),
     };
-    if let Err(p) = write_meta(&staging, &once) {
-        return refuse(em, &[p]);
+    let mut ctl = HelperCtl {
+        job: &request.job,
+        cancel,
+        hooks: None,
+        em,
+        total: 0,
+    };
+    match write_meta(&staging, &once, &insp.package, &mut ctl) {
+        Ok(()) => {}
+        Err(Stop::Cancelled) => return (Finish::Cancelled, Vec::new(), false),
+        Err(Stop::Package(p)) | Err(Stop::Staging(p)) => return refuse(em, &[p]),
     }
     if !request.art {
         return (Finish::Ok, Vec::new(), false);

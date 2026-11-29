@@ -346,6 +346,82 @@ fn revocation_is_checked_again_after_the_unpack_with_the_bundled_runner_hash() {
     }
 }
 
+#[test]
+fn a_bundled_runner_with_a_runner_json_installs() {
+    // The service validates over the root files plus each bundled copy's runner.json the helper
+    // handed over in meta/; before RUY-1341 step 4b found no runner.json there
+    // (package.read_failed) and no bundled runner ever installed.
+    let mut setup = Setup::with(Pkg::signed(&proton_with_runner(PROTON_RUNNER)));
+    setup.art = Box::new(PassArt);
+    let mut h = setup.build();
+    let (st, report) = h.importer.inspect(&pkg_path("game.play"));
+    assert_eq!(st, MethodStatus::Ok);
+    let report = report.unwrap();
+    assert_eq!(report.verdict, JobStatus::Ok, "{:?}", report.problems);
+    let r = h.install();
+    assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
+    let calls = h.commit.calls();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0]
+        .tree
+        .iter()
+        .any(|e| e.path == "components/wine/runner.json" && e.kind == Kind::File));
+    // The committed meta/ holds the root files only: the runner.json lives in the tree.
+    assert_eq!(calls[0].meta, vec!["play.files", "play.json", "play.sig"]);
+    assert_eq!(h.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn a_bundled_runner_json_that_is_not_the_listed_one_too_big_or_outside_is_refused() {
+    // Another runner.json of the same size than the signed table lists: the helper's copy into
+    // meta/ hashes it against the table, so already the inspect refuses it.
+    let mut swapped = proton_with_runner(PROTON_RUNNER);
+    swapped.table_override = Some(swapped.table());
+    let other = String::from_utf8(PROTON_RUNNER.to_vec())
+        .unwrap()
+        .replace("\"9.0\"", "\"9.1\"");
+    let at = swapped
+        .files
+        .iter()
+        .position(|(p, _)| p == "components/wine/runner.json")
+        .unwrap();
+    swapped.files[at].1 = other.into_bytes();
+    // A runner.json over the 64 KiB cap is refused by its listed size, before a read.
+    let mut big = proton_with_runner(PROTON_RUNNER);
+    let at = big
+        .files
+        .iter()
+        .position(|(p, _)| p == "components/wine/runner.json")
+        .unwrap();
+    big.files[at].1.resize(64 * 1024 + 1, b' ');
+    // A bundled path with `..` names no folder of the package.
+    let mut outside = proton_with_runner(PROTON_RUNNER);
+    outside.manifest["components"][0]["bundled"]["path"] = json!("components/../wine");
+    for (what, fx, code) in [
+        ("swapped", swapped, "package.hash_mismatch"),
+        ("too big", big, "runner.too_big"),
+        ("..", outside, "component.path"),
+    ] {
+        let mut setup = Setup::with(Pkg::signed(&fx));
+        setup.art = Box::new(PassArt);
+        let mut h = setup.build();
+        let (st, report) = h.importer.inspect(&pkg_path("game.play"));
+        assert_eq!(st, MethodStatus::Ok, "{what}");
+        let report = report.unwrap();
+        assert_eq!(report.verdict, JobStatus::InvalidPackage, "{what}");
+        let r = h.install();
+        assert_eq!(
+            r.status,
+            JobStatus::InvalidPackage,
+            "{what}: {:?}",
+            r.problems
+        );
+        assert_eq!(codes(&r), vec![code.to_string()], "{what}");
+        assert!(h.commit.calls().is_empty(), "{what}");
+        h.assert_nothing_left();
+    }
+}
+
 /// Serves the first `play.json` it was asked for, and another one after that (a hostile drive).
 struct Shifty {
     genuine: Box<dyn Source>,

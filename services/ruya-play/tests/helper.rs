@@ -31,22 +31,31 @@ fn guarded(fx: &Fx, opens: Arc<AtomicU32>) -> Pkg {
 
 #[test]
 fn the_service_side_never_opens_the_package() {
-    let opens = Arc::new(AtomicU32::new(0));
-    let mut h = Setup::with(guarded(&game(), Arc::clone(&opens))).build();
-    let (st, report) = h.importer.inspect(&pkg_path("game.play"));
-    assert_eq!(st, MethodStatus::Ok);
-    assert_eq!(report.unwrap().verdict, JobStatus::Ok);
-    assert_eq!(
-        opens.load(Ordering::SeqCst),
-        1,
-        "Inspect opens it once, in the helper"
-    );
-    let r = h.install();
-    assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
-    // The install opens it twice, both times in the helper: inspect, then unpack.
-    assert_eq!(opens.load(Ordering::SeqCst), 3);
-    assert!(!helper::inside());
-    h.assert_events_ordered();
+    // Also with a bundled runner.json, which the service validates from the helper's meta/
+    // copy (RUY-1341).
+    for (what, fx) in [
+        ("a native game", game()),
+        ("a bundled Proton", proton_with_runner(PROTON_RUNNER)),
+    ] {
+        let opens = Arc::new(AtomicU32::new(0));
+        let mut setup = Setup::with(guarded(&fx, Arc::clone(&opens)));
+        setup.art = Box::new(PassArt);
+        let mut h = setup.build();
+        let (st, report) = h.importer.inspect(&pkg_path("game.play"));
+        assert_eq!(st, MethodStatus::Ok);
+        assert_eq!(report.unwrap().verdict, JobStatus::Ok, "{what}");
+        assert_eq!(
+            opens.load(Ordering::SeqCst),
+            1,
+            "{what}: Inspect opens it once, in the helper"
+        );
+        let r = h.install();
+        assert_eq!(r.status, JobStatus::Ok, "{what}: {:?}", r.problems);
+        // The install opens it twice, both times in the helper: inspect, then unpack.
+        assert_eq!(opens.load(Ordering::SeqCst), 3, "{what}");
+        assert!(!helper::inside());
+        h.assert_events_ordered();
+    }
 }
 
 /// The sample `samples/hello-play-native` (RUY-105) as a fixture: its manifest and its art, with a
@@ -379,6 +388,62 @@ fn forged_root_files_are_verified_again_by_the_service() {
     assert_eq!(listing(&h.cfg.inspect), Vec::<String>::new());
     assert_eq!(trust.inner.lock().unwrap().get(ID).unwrap(), None);
     assert_eq!(installed.inner.lock().unwrap().build_of(ID).unwrap(), None);
+}
+
+#[test]
+fn a_forged_runner_json_in_meta_is_refused_by_the_service() {
+    // RUY-1341: the service reads each bundled copy's runner.json back from the helper's meta/
+    // and holds it to the signed table's size and SHA-256 before validate parses it.
+    fn runner(s: &Path) -> PathBuf {
+        s.join("meta")
+            .join("components")
+            .join("wine")
+            .join("runner.json")
+    }
+    let cases: Vec<Forgery> = vec![
+        ("the same size, other bytes", |s| {
+            let text = std::fs::read_to_string(runner(s)).unwrap();
+            std::fs::write(runner(s), text.replace("\"9.0\"", "\"9.1\"")).unwrap();
+        }),
+        ("a longer file", |s| {
+            let mut b = std::fs::read(runner(s)).unwrap();
+            b.resize(64 * 1024 + 2, b' ');
+            std::fs::write(runner(s), b).unwrap();
+        }),
+        ("no copy", |s| std::fs::remove_file(runner(s)).unwrap()),
+    ];
+    for (what, act) in cases {
+        let (trust, installed) = (SharedTrust::default(), SharedInstalled::default());
+        let mut setup = Setup::with(Pkg::signed(&proton_with_runner(PROTON_RUNNER)));
+        setup.art = Box::new(PassArt);
+        setup.stores = Some((trust.clone(), installed.clone()));
+        setup.wrap_helper = Some(Box::new(move |inner| {
+            Box::new(Tamper {
+                inner,
+                mode: Mode::Inspect,
+                act,
+            })
+        }));
+        let mut h = setup.build();
+        let r = h.install();
+        assert_eq!(
+            codes(&r),
+            vec!["staging.changed".to_string()],
+            "{what}: {:?}",
+            r.problems
+        );
+        assert_eq!(r.problems[0].path, "components/wine/runner.json", "{what}");
+        assert!(h.commit.calls().is_empty(), "{what}");
+        h.assert_nothing_left();
+        assert_eq!(listing(&h.cfg.inspect), Vec::<String>::new(), "{what}");
+        let id = "com.example.starhopper";
+        assert_eq!(trust.inner.lock().unwrap().get(id).unwrap(), None, "{what}");
+        assert_eq!(
+            installed.inner.lock().unwrap().build_of(id).unwrap(),
+            None,
+            "{what}"
+        );
+    }
 }
 
 /// Answers `install` runs (or every run) with fixed output and a fixed exit; the rest goes to the

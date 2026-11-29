@@ -24,7 +24,7 @@ use crate::limits::{
     RUNNER_CAPABILITIES, RUNNER_ENTRY_PROTON, RUNNER_ENTRY_WINE, RUNNER_KEYS, RUNNER_REQUIRED_KEYS,
     SUPPORTED_RUNNER_FORMAT,
 };
-use crate::manifest::{is_spdx_like, is_version_text, Component, Manifest};
+use crate::manifest::{is_spdx_like, is_version_text, Bundled, Component, Manifest};
 use crate::path::check_path;
 use crate::problem::{codes, pointer_join, quote, Problems};
 use crate::resolve::default_bundled_family;
@@ -572,7 +572,7 @@ pub fn bundled_runners(
     for c in &manifest.components {
         let Some(b) = &c.bundled else { continue };
         let root = b.path.trim_end_matches('/');
-        let file = format!("{root}/{FILE_NAME}");
+        let file = runner_file(b);
         let before = problems.len();
         let runner = match table.get(&file) {
             None => BundledRunner::defaults(c),
@@ -610,6 +610,29 @@ pub fn bundled_runners(
         }
     }
     out
+}
+
+/// The package path of the `runner.json` of the bundled copy `b`: `<path>/runner.json`.
+pub fn runner_file(b: &Bundled) -> String {
+    format!("{}/{FILE_NAME}", b.path.trim_end_matches('/'))
+}
+
+/// The `runner.json` files [`bundled_runners`] reads for `manifest`: the table entry of each
+/// bundled copy's [`runner_file`] when the table lists it as a regular file of at most
+/// [`MAX_RUNNER_JSON_BYTES`] (at most one per bundled component). A copy without one, or with one
+/// that is too big or not a file, reads nothing: [`bundled_runners`] reports or defaults it
+/// without a read. What the importer's helper hands over to the service with the root files
+/// (RUY-1341, 05 §7.3), so the service validates over the same bytes.
+pub fn runner_files<'a>(manifest: &Manifest, table: &TableIndex<'a>) -> Vec<&'a FileEntry> {
+    manifest
+        .components
+        .iter()
+        .filter_map(|c| c.bundled.as_ref())
+        .filter_map(|b| match table.get(&runner_file(b)) {
+            Some(f @ FileEntry::File { size, .. }) if *size <= MAX_RUNNER_JSON_BYTES => Some(f),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The family of each bundled copy, by component id: what [`crate::resolve::resolve`] takes as
