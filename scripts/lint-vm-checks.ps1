@@ -170,7 +170,7 @@ try {
         $m = Get-CheckSkip $u $Scripts $Repo
         if ($m) { $problems.Add("vm-queue rules: '$u' needs no prep and should run, got: $m") }
     }
-    # the real scripts,the answers the hard-coded list of vm-queue.ps1 gave (the default queue and the
+    # the real scripts, the answers the hard-coded list of vm-queue.ps1 gave (the default queue and the
     # modes around it); a bare vm-platform-check.sh and vm-runner-check.sh run `check`, which needs it
     foreach ($e in @(
         @("vm-x11-check.sh", $true), @("vm-x11-check.sh check", $true), @("vm-x11-check.sh clean", $true),
