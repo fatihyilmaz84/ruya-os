@@ -79,14 +79,15 @@
     "limit-reached"     SetPermission: the app already has 256 "rom.<sha1>" choices or 512 choices
                         in all in this profile, or the profile's permission file would pass 1 MiB;
                         nothing was written and nothing was dropped to make room (a key that is
-                        set may still change)
+                        set may still change while the file does not grow past 1 MiB)
     "not-registered"    SaveDone or NotifyLifecycle for an instance that did not Register; a
                         waiting "stopping" whose registration ended (its last connection left,
                         its profile was removed, the player turned the capability off)
     "saved"             NotifyLifecycle "stopping": the instance called SaveDone
     "timeout"           NotifyLifecycle "stopping": the deadline passed without a SaveDone
     "failed"            internal error (the permission file could not be read or written; a
-                        corrupt file is never overwritten)
+                        corrupt file is never overwritten; SetPermission of a "roms.<system>"
+                        while the systems file was not read when the service started)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -181,8 +182,9 @@
     <!-- Makes one choice unset again, written at once: the key has its family's default ("ask"
          for the ROM families: the app has to ask again). Clearing a key that was not set is "ok"
          and writes nothing. When the default is not "allow", what the app's instances hold of the
-         key ends at once, as with a deny. "ok", "invalid-argument" (as SetPermission),
-         "not-allowed" (as SetPermission), "failed". -->
+         key ends at once, as with a deny. A "roms.<system>" of a system the systems file no
+         longer lists can still be cleared: a clear is never checked against the systems. "ok",
+         "invalid-argument" (as SetPermission), "not-allowed" (as SetPermission), "failed". -->
     <method name="ClearPermission">
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>
