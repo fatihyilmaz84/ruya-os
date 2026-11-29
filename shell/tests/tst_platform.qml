@@ -68,6 +68,58 @@ Item {
             tryVerify(() => capsSpy.count === before + 1)
         }
 
+        // A change of `key` of `profileId` for the app, and the status the reply carries.
+        function setStatus(profileId, key) {
+            const before = setSpy.count
+            Platform.setPermission(profileId, "org.example.Emu", key, true)
+            tryCompare(setSpy, "count", before + 1)
+            return setSpy.signalArguments[before][3]
+        }
+
+        // The keys of services/ruya-platform/src/capabilities.rs tests (`every_family_has_valid_keys`
+        // and `malformed_keys_are_no_capability`): the mock takes exactly these and refuses exactly
+        // these. Keep the two lists the same as the service's.
+        readonly property string sha1: "0123456789abcdef0123456789abcdef01234567"
+        readonly property var validKeys: [
+            "lifecycle", "rom." + sha1, "roms.snes", "roms.ps_2", "roms.allx", "roms.all",
+            "roms.manage", "roms." + "x".repeat(32)
+        ]
+        readonly property var malformedKeys: [
+            "", "rom." + sha1.slice(0, 39), "rom." + sha1 + "0", "rom." + sha1.toUpperCase(),
+            "rom." + sha1.slice(0, 39) + "g", "rom.", "roms.", "roms.ALL", "roms.Snes", "roms.ps-2",
+            "roms." + "x".repeat(33), "bios.psx", "Lifecycle", "lifecycle ", "captures", "roms",
+            "rom", "roms.all.x"
+        ]
+
+        function test_the_mock_takes_exactly_the_services_keys() {
+            signIn("p1", "1234")
+            loadCapabilities()
+            for (const key of validKeys)
+                compare(setStatus("p2", key), "ok", "valid: " + key)
+            for (const key of malformedKeys)
+                compare(setStatus("p2", key), "invalid-argument", "malformed: " + key)
+            load("p2")
+            compare(Platform.permissions.length, validKeys.length, "only the valid keys were stored")
+        }
+
+        // Fails closed (RUY-1299): without the families the admin-only flags are unknown.
+        function test_mayChange_is_false_until_the_families_are_listed() {
+            signIn("p1", "1234")
+            compare(Platform.capabilities.length, 0)
+            verify(!Platform.mayChange("p1"), "an admin, nothing listed")
+            verify(!Platform.mayChange("p2", "roms.manage"))
+            Platform.setPermission("p2", "org.example.Racer", "lifecycle", false)
+            tryCompare(setSpy, "count", 1)
+            compareArgs(setSpy, ["p2", "org.example.Racer", "lifecycle", "not-allowed"])
+            Platform.clearPermission("p2", "org.example.Racer", "lifecycle")
+            tryCompare(clearSpy, "count", 1)
+            compare(clearSpy.signalArguments[0][3], "not-allowed")
+            loadCapabilities()
+            verify(Platform.mayChange("p1"), "listed")
+            verify(Platform.mayChange("p2", "roms.manage"))
+            compare(setStatus("p2", "lifecycle"), "ok")
+        }
+
         function test_capabilities_list_every_family_with_its_default() {
             compare(Platform.capabilities.length, 0)
             loadCapabilities()
@@ -85,6 +137,7 @@ Item {
         // Allowed and denied are listed; a cleared key is unset again and is not.
         function test_a_choice_is_allowed_denied_or_cleared() {
             signIn("p2", "")
+            loadCapabilities()
             const rom = "rom.0123456789abcdef0123456789abcdef01234567"
             Platform.setPermission("p2", "org.example.Emu", rom, true)
             Platform.setPermission("p2", "org.example.Emu", "roms.snes", false)
@@ -110,6 +163,7 @@ Item {
 
         function test_clear_permission_follows_mayChange() {
             signIn("p1", "1234")
+            loadCapabilities()
             Platform.setPermission("p2", "org.example.Racer", "lifecycle", false)
             tryCompare(setSpy, "count", 1)
             Profiles.lock()
@@ -165,6 +219,7 @@ Item {
         // it must not bring the cleared choice back.
         function test_a_late_list_does_not_bring_a_cleared_choice_back() {
             signIn("p2", "")
+            loadCapabilities()
             Platform.setPermission("p2", "org.example.Emu", "roms.all", true)
             tryCompare(setSpy, "count", 1)
             Platform.mockRefreshDelayed(300, "p2")
@@ -180,6 +235,7 @@ Item {
 
         function test_a_set_permission_is_listed() {
             signIn("p2", "")
+            loadCapabilities()
             load("p2")
             compare(Platform.permissions.length, 0, "nothing set: the defaults")
             Platform.setPermission("p2", "org.example.Racer", "lifecycle", false)
@@ -199,6 +255,7 @@ Item {
 
         function test_a_bad_request_is_refused_by_the_backend() {
             signIn("p2", "")
+            loadCapabilities()
             Platform.setPermission("p2", "org.example.Racer", "nonsense", true)
             tryCompare(setSpy, "count", 1)
             compare(setSpy.signalArguments[0][3], "invalid-argument")
@@ -211,6 +268,7 @@ Item {
         // it must not put p2's choices back.
         function test_a_late_permission_list_is_dropped() {
             signIn("p1", "1234")
+            loadCapabilities()
             Platform.setPermission("p2", "org.example.Racer", "lifecycle", false)
             tryCompare(setSpy, "count", 1)
             Platform.mockRefreshDelayed(300, "p2")
@@ -226,6 +284,7 @@ Item {
 
         function test_mayChange_a_profile_changes_its_own() {
             signIn("p2", "")
+            loadCapabilities()
             verify(Platform.mayChange("p2"))
             verify(!Platform.mayChange("p1"), "a standard profile never changes another's")
             verify(!Platform.mayChange("p3"))
@@ -234,6 +293,7 @@ Item {
 
         function test_mayChange_an_admin_changes_any() {
             signIn("p1", "1234")
+            loadCapabilities()
             verify(Platform.mayChange("p1"))
             verify(Platform.mayChange("p2"))
             verify(Platform.mayChange("p3"))
@@ -241,6 +301,7 @@ Item {
 
         function test_mayChange_nobody_changes_a_temporary_guests() {
             signIn("p1", "1234")
+            loadCapabilities()
             Profiles.createGuest()
             tryVerify(() => Profiles.guests.length === 1)
             const guest = Profiles.guests[0].id
@@ -261,6 +322,7 @@ Item {
 
         function test_set_permission_follows_mayChange() {
             signIn("p3", "")
+            loadCapabilities()
             Platform.setPermission("p2", "org.example.Racer", "lifecycle", false)
             tryCompare(setSpy, "count", 1)
             compareArgs(setSpy, ["p2", "org.example.Racer", "lifecycle", "not-allowed"])

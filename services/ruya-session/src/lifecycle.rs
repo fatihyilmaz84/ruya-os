@@ -288,6 +288,24 @@ mod tests {
         slack: Duration,
         listing: Duration,
     ) -> (Shared, String, FakeSpawner) {
+        let (shared, unit, spy, _) = running_with_outbox(notify, wait, slack, listing);
+        (shared, unit, spy)
+    }
+
+    /// `running_listed_in`, and a second sender into the same outbox: a test queues a marker
+    /// behind the core's notices and waits for it, so "nothing more was sent" is proved by the
+    /// order of the queue, not by a sleep.
+    fn running_with_outbox(
+        notify: Notify,
+        wait: Duration,
+        slack: Duration,
+        listing: Duration,
+    ) -> (
+        Shared,
+        String,
+        FakeSpawner,
+        async_channel::Sender<LifecycleNotice>,
+    ) {
         let unit = unit_name("ruya-p1", APP);
         let fake = FakeSpawner::new()
             .with_app(APP)
@@ -298,13 +316,13 @@ mod tests {
         let spawner: DynSpawner = Box::new(fake);
         let (outbox, notices) = async_channel::unbounded();
         let session = Session::new(spawner, ProfileSnapshot::new(["p1".to_owned()]), vec![])
-            .with_lifecycle(outbox, wait);
+            .with_lifecycle(outbox.clone(), wait);
         let shared: Shared = Arc::new(Mutex::new(session));
         let (status, launched) = lock(&shared).launch(APP, "p1", 1, &[]);
         assert_eq!((status, launched.as_str()), (Status::Ok, unit.as_str()));
         lock(&shared).on_event(UnitEvent::Started { unit: unit.clone() });
         run(shared.clone(), notices, Link::new(notify, slack));
-        (shared, unit, spy)
+        (shared, unit, spy, outbox)
     }
 
     /// How long after `start` the spawner was told to stop `unit` (within 10 s).
@@ -356,7 +374,8 @@ mod tests {
     #[test]
     fn the_end_of_a_run_tells_every_scope_it_had_that_it_ended() {
         let (notify, calls) = fake(|_| reply("ok"));
-        let (shared, unit, _) = running(notify, SAVE_WAIT, NOTIFY_SLACK);
+        let (shared, unit, _, outbox) =
+            running_with_outbox(notify, SAVE_WAIT, NOTIFY_SLACK, Duration::ZERO);
         lock(&shared).on_event(UnitEvent::Exited {
             unit: unit.clone(),
             code: 0,
@@ -364,14 +383,26 @@ mod tests {
         });
         let p = |scope: &str| ("p1".to_owned(), scope.to_owned(), "ended", 0);
         assert_eq!(wait_for_calls(&calls, 2), [p(SCOPE_A), p(SCOPE_B)]);
-        // The same end again (an instance already gone) tells nothing more.
+        // The same end again (an instance already gone) tells nothing more: a marker queued
+        // behind whatever it made is the next call, so the queue drained without another one.
         lock(&shared).on_event(UnitEvent::Exited {
-            unit,
+            unit: unit.clone(),
             code: 0,
             signaled: false,
         });
-        std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(calls.lock().unwrap().len(), 2);
+        outbox
+            .send_blocking(LifecycleNotice {
+                instance: unit,
+                profile: "p1".to_owned(),
+                event: LifecycleEvent::Ended,
+                at: Instant::now(),
+                scopes: vec!["marker.scope".to_owned()],
+            })
+            .unwrap();
+        assert_eq!(
+            wait_for_calls(&calls, 3),
+            [p(SCOPE_A), p(SCOPE_B), p("marker.scope")]
+        );
     }
 
     #[test]
@@ -406,15 +437,28 @@ mod tests {
     #[test]
     fn the_sigterm_waits_for_the_save_of_a_registered_app() {
         let (saved_tx, saved_rx) = async_channel::bounded::<()>(1);
-        // Each scope's Stopping is answered "saved" once the test lets one save.
-        let (notify, _) = fake(move |event| {
+        // Each scope's Stopping is answered "saved" once the test lets one save. No sleep: the
+        // test waits on two channels the fake fills. `polled` gets a unit each time a Stopping
+        // future was polled and is still waiting; `answered` one when it got its save.
+        let (polled_tx, polled_rx) = async_channel::unbounded::<()>();
+        let (answered_tx, answered_rx) = async_channel::unbounded::<()>();
+        let (notify, calls) = fake(move |event| {
             let saved = saved_rx.clone();
+            let polled = polled_tx.clone();
+            let answered = answered_tx.clone();
             match event {
                 "stopping" => Box::pin(async move {
-                    saved
-                        .recv()
-                        .await
-                        .map(|()| "saved".to_owned())
+                    let mut recv = Box::pin(saved.recv());
+                    let got = futures_lite::future::poll_fn(|cx| {
+                        let poll = recv.as_mut().poll(cx);
+                        if poll.is_pending() {
+                            let _ = polled.try_send(());
+                        }
+                        poll
+                    })
+                    .await;
+                    let _ = answered.try_send(());
+                    got.map(|()| "saved".to_owned())
                         .map_err(|_| zbus::Error::Failure("closed".into()))
                 }),
                 _ => reply("ok"),
@@ -422,18 +466,23 @@ mod tests {
         });
         let (shared, unit, spy) = running(notify, SAVE_WAIT, NOTIFY_SLACK);
         assert_eq!(lock(&shared).stop(&unit, Instant::now()), Status::Ok);
-        std::thread::sleep(Duration::from_millis(300));
+        // Both scopes were told Stopping and wait for a save (each polled once and waiting): the
+        // stop can only follow the answers, which only this test gives.
+        wait_for_calls(&calls, 2);
+        for _ in 0..2 {
+            polled_rx.recv_blocking().unwrap();
+        }
         assert!(!spy.calls().contains(&format!("stop {unit}")), "saving");
         let start = Instant::now();
-        // The stop waits for both scopes' answers.
+        // One scope saves; the core polls the other again and finds it waiting. Only then the
+        // second save is given, so it cannot reach a future a stopping core has already left.
         saved_tx.send_blocking(()).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(
-            !spy.calls().contains(&format!("stop {unit}")),
-            "one scope saving"
-        );
+        polled_rx.recv_blocking().unwrap();
         saved_tx.send_blocking(()).unwrap();
         assert!(stopped_after(&spy, &unit, start) < Duration::from_secs(1));
+        // The stop followed both answers: a core that stops once one scope has answered drops
+        // the other scope's future, which then never answers.
+        assert_eq!(answered_rx.len(), 2, "the stop waited for both scopes");
     }
 
     #[test]

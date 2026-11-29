@@ -52,14 +52,43 @@ void MockPlatformBackend::listPermissions(const QString &profileId)
     });
 }
 
+namespace {
+
+// The service's parameter rules (services/ruya-ids: valid_sha1, valid_system_id), by the
+// placeholder a family's key names (services/ruya-platform/src/capabilities.rs). A placeholder the
+// mock does not know matches nothing (closed).
+bool validParameter(const QString &placeholder, const QString &param)
+{
+    const auto all = [&](auto accepts) {
+        return std::all_of(param.cbegin(), param.cend(), [&](QChar ch) { return ch.unicode() < 128 && accepts(char(ch.unicode())); });
+    };
+    if (placeholder == QLatin1String("<sha1>"))
+        return param.size() == 40 && all([](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    if (placeholder == QLatin1String("<system>")) {
+        return !param.isEmpty() && param.size() <= 32
+            && all([](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; })
+            && param != QLatin1String("all") && param != QLatin1String("manage");
+    }
+    return false;
+}
+
+// Is `capability` a key of the family `familyKey` (its exact key, or its form with one placeholder
+// at the end)?
+bool inFamily(const QString &familyKey, const QString &capability)
+{
+    const qsizetype open = familyKey.indexOf(QLatin1Char('<'));
+    if (open < 0)
+        return familyKey == capability;
+    return capability.startsWith(familyKey.left(open))
+        && validParameter(familyKey.mid(open), capability.mid(open));
+}
+
+} // namespace
+
 QString MockPlatformBackend::check(const QString &profileId, const QString &appId, const QString &capability) const
 {
-    const bool known = std::any_of(m_capabilities.cbegin(), m_capabilities.cend(), [&](const CapabilityInfo &c) {
-        const qsizetype open = c.key.indexOf(QLatin1Char('<'));
-        if (open < 0)
-            return c.key == capability;
-        return capability.size() > open && capability.startsWith(c.key.left(open));
-    });
+    const bool known = std::any_of(m_capabilities.cbegin(), m_capabilities.cend(),
+                                   [&](const CapabilityInfo &c) { return inFamily(c.key, capability); });
     if (profileId.isEmpty() || appId.isEmpty() || !known)
         return QStringLiteral("invalid-argument");
     return QStringLiteral("ok");
