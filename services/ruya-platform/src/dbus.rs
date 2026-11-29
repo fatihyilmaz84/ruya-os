@@ -1,7 +1,8 @@
 //! org.ruyaos.Platform1 on D-Bus. Thin adapter: it asks the bus who the caller is
 //! (`GetConnectionCredentials`, `GetConnectionUnixUser`), calls the core and sends the signals;
-//! every rule is in `door.rs` and `lifecycle.rs`. It also follows the bus (a unique name that
-//! leaves) and Profiles1 (which profiles exist, which is active).
+//! every rule is in `door.rs`, `lifecycle.rs` and `roms.rs`. It also follows the bus (a unique
+//! name that leaves) and Profiles1 (which profiles exist, which is active). The Roms interface and
+//! the GameData1 client are `roms_dbus.rs`; Manage's ROM members are here.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use zbus::{interface, Connection, MatchRule, MessageStream};
 use crate::door::{may_manage, may_notify, with, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
+use crate::roms;
+use crate::roms_dbus::{request_record, send_notices, send_pending, BusGameData, Dict};
 use crate::{Platform, Status};
 
 pub const BUS_NAME: &str = "org.ruyaos.Platform1";
@@ -60,38 +63,66 @@ fn caller_of<'a>(name: &'a str, creds: &ConnectionCredentials) -> Caller<'a> {
     }
 }
 
-/// Runs a Lifecycle call for the message's sender: its credentials from the bus, then `call`.
-async fn as_app<R>(
+/// An app's call as the bus delivered it: its sender and the sender's credentials (the pidfd
+/// stays open in them while the core reads it).
+pub(crate) struct AppCall<'h> {
+    sender: UniqueName<'h>,
+    creds: ConnectionCredentials,
+}
+
+impl AppCall<'_> {
+    /// The message's sender and its credentials from the bus; `None` (the call is `not-an-app`)
+    /// without them.
+    pub(crate) async fn of<'h>(header: &'h Header<'_>, conn: &Connection) -> Option<AppCall<'h>> {
+        let sender = header.sender()?;
+        match credentials(conn, sender).await {
+            Ok(creds) => Some(AppCall {
+                sender: sender.clone(),
+                creds,
+            }),
+            Err(err) => {
+                eprintln!("ruya-platform: no credentials for {sender}: {err}");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn caller(&self) -> Caller<'_> {
+        caller_of(self.sender.as_str(), &self.creds)
+    }
+
+    /// After the call was served. The name may have left while the credentials were asked for: its
+    /// NameOwnerChanged was then handled before the call cached or registered it. Asked after the
+    /// call, the bus settles it.
+    pub(crate) async fn settle(&self, core: &Shared, conn: &Connection) {
+        let has_owner = match DBusProxy::new(conn).await {
+            Ok(bus) => bus
+                .name_has_owner(BusName::Unique(self.sender.clone()))
+                .await
+                .unwrap_or(false),
+            Err(_) => false,
+        };
+        with(core, |door| {
+            door.forget_if_gone(self.sender.as_str(), has_owner, Instant::now())
+        });
+    }
+}
+
+/// Runs an app's call for the message's sender under the core's lock: its credentials from the
+/// bus, then `call`.
+pub(crate) async fn as_app<R>(
     core: &Shared,
     header: &Header<'_>,
     conn: &Connection,
     refused: impl Fn(Status) -> R,
     call: impl FnOnce(&mut Platform, &Caller<'_>) -> R,
 ) -> R {
-    let Some(sender) = header.sender() else {
+    let Some(app) = AppCall::of(header, conn).await else {
         return refused(Status::NotAnApp);
     };
-    let creds = match credentials(conn, sender).await {
-        Ok(creds) => creds,
-        Err(err) => {
-            eprintln!("ruya-platform: no credentials for {sender}: {err}");
-            return refused(Status::NotAnApp);
-        }
-    };
-    let caller = caller_of(sender.as_str(), &creds);
-    let answer = with(core, |door| call(door, &caller)).unwrap_or_else(|| refused(Status::Failed));
-    // The name may have left while the credentials were asked for: its NameOwnerChanged was then
-    // handled before the call cached or registered it. Asked after the call, the bus settles it.
-    let has_owner = match DBusProxy::new(conn).await {
-        Ok(bus) => bus
-            .name_has_owner(BusName::Unique(sender.clone()))
-            .await
-            .unwrap_or(false),
-        Err(_) => false,
-    };
-    with(core, |door| {
-        door.forget_if_gone(sender.as_str(), has_owner, Instant::now())
-    });
+    let answer =
+        with(core, |door| call(door, &app.caller())).unwrap_or_else(|| refused(Status::Failed));
+    app.settle(core, conn).await;
     answer
 }
 
@@ -207,14 +238,17 @@ async fn send_unicast(conn: &Connection, names: &[String], event: Event) {
     }
 }
 
-pub struct ManageIface {
+/// `org.ruyaos.Platform1.Manage` over the core, with the GameData1 the ROM door checks the
+/// player's answers with (`G`: the bus client, or the developer mock's collection).
+pub struct ManageIface<G> {
     core: Shared,
     checks: Checks,
+    gd: Arc<G>,
 }
 
-impl ManageIface {
-    pub fn new(core: Shared, checks: Checks) -> Self {
-        ManageIface { core, checks }
+impl<G: BusGameData> ManageIface<G> {
+    pub fn new(core: Shared, checks: Checks, gd: Arc<G>) -> Self {
+        ManageIface { core, checks, gd }
     }
 
     /// The message's sender, when `rule` allows its uid (from the bus): `Some(Some(uid))`;
@@ -284,7 +318,7 @@ fn answer(status: Option<Status>) -> String {
 }
 
 #[interface(name = "org.ruyaos.Platform1.Manage")]
-impl ManageIface {
+impl<G: BusGameData> ManageIface<G> {
     async fn list_capabilities(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -361,16 +395,75 @@ impl ManageIface {
         if self.caller(&header, conn, may_notify).await.is_none() {
             return Status::NotAllowed.as_str().to_owned();
         }
-        notify_lifecycle(&self.core, conn, profile_id, scope, event, value_ms)
+        notify_lifecycle::<G>(&self.core, conn, profile_id, scope, event, value_ms)
             .await
             .as_str()
             .to_owned()
     }
+
+    async fn answer_access(
+        &self,
+        request: &str,
+        choice: &str,
+        ids: Vec<String>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let Some(by) = self.manager(&header, conn).await else {
+            return Status::NotAllowed.as_str().to_owned();
+        };
+        let status = roms::answer_access(&self.core, &*self.gd, request, choice, &ids, by).await;
+        send_pending::<G>(&self.core, conn).await;
+        status.as_str().to_owned()
+    }
+
+    async fn list_access_requests(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<Dict>) {
+        self.list(&header, conn, |door| {
+            Ok(roms::list_access_requests(door)?
+                .iter()
+                .map(request_record)
+                .collect())
+        })
+        .await
+    }
+
+    async fn held_open(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<(String, String, String, Vec<String>)>) {
+        self.list(&header, conn, |door| {
+            Ok(roms::held_open(door)?
+                .into_iter()
+                .map(|h| (h.profile, h.app, h.instance, h.ids))
+                .collect())
+        })
+        .await
+    }
+
+    #[zbus(signal)]
+    pub async fn access_requested(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        profile: &str,
+        app: &str,
+        scope: &str,
+        args: &Dict,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    pub async fn access_closed(emitter: &SignalEmitter<'_>, request: &str) -> zbus::Result<()>;
 }
 
 /// `NotifyLifecycle` once its caller was checked (also the developer mock's `Fire`): the signal to
-/// the instance's registered connections and, for a "stopping", its settled answer.
-pub async fn notify_lifecycle(
+/// the instance's registered connections and, for a "stopping", its settled answer. What the
+/// event ended of the ROM door (an "ended" instance's request: `RomAccessResponse` and
+/// `AccessClosed`) is sent first.
+pub async fn notify_lifecycle<G: BusGameData>(
     core: &Shared,
     conn: &Connection,
     profile_id: &str,
@@ -378,10 +471,12 @@ pub async fn notify_lifecycle(
     event: &str,
     value_ms: u64,
 ) -> Status {
-    let notice = with(core, |door| {
-        lifecycle::notify(door, profile_id, scope, event, value_ms, Instant::now())
+    let (notice, ended) = with(core, |door| {
+        let notice = lifecycle::notify(door, profile_id, scope, event, value_ms, Instant::now());
+        (notice, roms::drain(door))
     })
-    .unwrap_or(Err(Status::Failed));
+    .unwrap_or((Err(Status::Failed), Vec::new()));
+    send_notices::<G>(conn, ended).await;
     let notice = match notice {
         Ok(notice) => notice,
         Err(status) => return status,
@@ -444,16 +539,18 @@ pub async fn watch_names(connection: Connection, core: Shared) {
 /// goes to the core, which drops what a removed profile had. Until it first answered nobody is a
 /// profile (every caller is refused). A change of the active profile is logged, as
 /// ruya-notifications does (`vm-profiles-check.sh follow` reads it: nothing on the bus shows it).
-pub async fn watch_profiles(connection: Connection, core: Shared) {
+/// The ROM requests of a removed profile end: their notices are sent.
+pub async fn watch_profiles<G: BusGameData>(connection: Connection, core: Shared) {
     ruya_profiles_client::follow(
         &connection,
         "ruya-platform",
         PROFILES_RETRY,
         true,
         |active, dir| {
-            let (removed, switched) = with(&core, |door| {
+            let (removed, switched, ended) = with(&core, |door| {
                 let switched = door.active() != active;
-                (door.follow_profiles(dir, &active, Instant::now()), switched)
+                let removed = door.follow_profiles(dir, &active, Instant::now());
+                (removed, switched, roms::drain(door))
             })
             .unwrap_or_default();
             if switched {
@@ -462,7 +559,8 @@ pub async fn watch_profiles(connection: Connection, core: Shared) {
             for profile in removed {
                 eprintln!("ruya-platform: permissions of {profile} removed with the profile");
             }
-            std::future::ready(())
+            let connection = connection.clone();
+            async move { send_notices::<G>(&connection, ended).await }
         },
     )
     .await;

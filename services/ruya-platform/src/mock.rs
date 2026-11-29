@@ -1,6 +1,7 @@
 //! The developer mock's world (RUY-158): `ruya-platform-mock` serves the service's own objects
-//! (`dbus.rs`: Lifecycle and Manage over this crate's core) on the session bus, and only who a
-//! caller is comes from a scenario file instead of a sandbox. [`ScenarioProcfs`] and
+//! (`dbus.rs`, `roms_dbus.rs`: Lifecycle, Manage and Roms over this crate's core) on the session
+//! bus, and only who a caller is comes from a scenario file instead of a sandbox, and the ROM
+//! collection from [`MockGameData`] instead of GameData1. [`ScenarioProcfs`] and
 //! [`ScenarioUsers`] implement the recipe's reads (`identity.rs`), so every rule (statuses, the
 //! buckets, the eight connections, SaveDone's states, the permissions) is the service's code, run
 //! unchanged. A process says which scenario app it is with `RUYA_MOCK_APP=<name>` in its
@@ -8,10 +9,15 @@
 //! caller (`not-an-app`). Every caller is the scenario's `profile` (the session bus has one user).
 //! [`MockIface`] is the control interface, `api/dbus/org.ruyaos.Platform1Mock.xml`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
+
+use async_executor::Executor;
+use zbus::zvariant::{OwnedValue, Value};
 
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
@@ -26,9 +32,11 @@ use zbus::object_server::SignalEmitter;
 use crate::capabilities::sample_systems;
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, Directory};
+use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
 use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
+use crate::roms_dbus::{BusFd, Dict, RomsIface};
 use crate::store::Store;
 use crate::{Platform, Status};
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
@@ -336,27 +344,176 @@ door_dbus::lifecycle_interface!(
     MockLifecycle
 );
 
+/// The mock's ROM collection (RUY-1357; entries from the scenario file are RUY-1307's): one
+/// multi-disc set of [`MOCK_MEMBERS`], small files the mock writes into its state folder and
+/// opens read-only for `OpenEntry`. It answers GameData1's two calls the door makes, with the
+/// Entry record of GameData1.xml, and counts every call (`Platform1Mock.GameDataCalls`), so a
+/// conformance case can show which answers needed the collection.
+pub struct MockGameData {
+    dir: PathBuf,
+    calls: AtomicU32,
+}
+
+/// The one entry of the mock's collection.
+pub const MOCK_ENTRY: &str = "00112233445566778899aabbccddeeff";
+pub const MOCK_SYSTEM: &str = "psx";
+/// The entry's members in OpenEntry's order: a playlist and its two discs.
+pub const MOCK_MEMBERS: [&str; 3] = [
+    "Mock Disc.m3u",
+    "Mock Disc (Disc 1).bin",
+    "Mock Disc (Disc 2).bin",
+];
+/// Each member's SHA-1 (made up: the files are the mock's own bytes); the record hash is the
+/// first disc's, as for an m3u (ADR-048 A10 point 6).
+const MEMBER_SHA1S: [&str; 3] = [
+    "1111111111111111111111111111111111111111",
+    "2222222222222222222222222222222222222222",
+    "3333333333333333333333333333333333333333",
+];
+pub const MOCK_SHA1: &str = MEMBER_SHA1S[1];
+
+impl MockGameData {
+    /// The collection, its files written into `dir` (made if missing).
+    pub fn new(dir: &Path) -> io::Result<MockGameData> {
+        std::fs::create_dir_all(dir)?;
+        let contents: [&[u8]; 3] = [
+            b"Mock Disc (Disc 1).bin\nMock Disc (Disc 2).bin\n",
+            b"disc one",
+            b"disc two",
+        ];
+        for (name, bytes) in MOCK_MEMBERS.iter().zip(contents) {
+            std::fs::write(dir.join(name), bytes)?;
+        }
+        Ok(MockGameData {
+            dir: dir.to_owned(),
+            calls: AtomicU32::new(0),
+        })
+    }
+
+    /// How many calls the door made.
+    pub fn calls(&self) -> u32 {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    fn record(&self) -> Dict {
+        let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
+        let members: Vec<(String, u64, HashMap<String, String>)> = MOCK_MEMBERS
+            .iter()
+            .zip(MEMBER_SHA1S)
+            .map(|(name, sha1)| {
+                let size = std::fs::metadata(self.dir.join(name)).map_or(0, |m| m.len());
+                ((*name).to_owned(), size, hashes(sha1))
+            })
+            .collect();
+        let entries = [
+            ("id", Value::from(MOCK_ENTRY)),
+            ("title", Value::from("Mock Disc")),
+            ("system", Value::from(MOCK_SYSTEM)),
+            ("region", Value::from("World")),
+            ("hashes", Value::from(hashes(MOCK_SHA1))),
+            ("members", Value::from(members)),
+            ("available", Value::from(true)),
+        ];
+        entries
+            .into_iter()
+            .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+            .collect()
+    }
+}
+
+impl GameData for MockGameData {
+    type Record = Dict;
+    type Fd = BusFd;
+
+    async fn list_entries(
+        &self,
+        filter: &Filter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let takes = filter.system.as_ref().map_or(true, |s| s == MOCK_SYSTEM)
+            && filter
+                .sha1s
+                .as_ref()
+                .map_or(true, |l| l.iter().any(|s| s == MOCK_SHA1))
+            && filter
+                .ids
+                .as_ref()
+                .map_or(true, |l| l.iter().any(|i| i == MOCK_ENTRY));
+        if !takes || offset > 0 || limit == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Entry {
+            id: MOCK_ENTRY.to_owned(),
+            system: MOCK_SYSTEM.to_owned(),
+            sha1: MOCK_SHA1.to_owned(),
+            record: self.record(),
+        }])
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if id != MOCK_ENTRY {
+            return Err(GameDataStatus::NotFound);
+        }
+        MOCK_MEMBERS
+            .iter()
+            .map(|name| {
+                let file = std::fs::File::open(self.dir.join(name)).map_err(|err| {
+                    eprintln!("ruya-platform-mock: {name} not opened: {err}");
+                    GameDataStatus::Failed
+                })?;
+                Ok((
+                    (*name).to_owned(),
+                    BusFd::from(std::os::fd::OwnedFd::from(file)),
+                ))
+            })
+            .collect()
+    }
+
+    /// No fd type off Linux: nothing is opened.
+    #[cfg(not(target_os = "linux"))]
+    async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(GameDataStatus::Failed)
+    }
+}
+
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
-/// interface sets) and the service's own Manage (unchecked, as its `--session`) at
-/// `/org/ruyaos/Platform1`, and the control interface at [`MOCK_PATH`]. One constructor, so the
-/// contract test checks exactly what the binary serves.
+/// interface sets), the service's own Manage (unchecked, as its `--session`) and Roms over the
+/// mock's collection at `/org/ruyaos/Platform1`, and the control interface at [`MOCK_PATH`]. One
+/// constructor, so the contract test checks exactly what the binary serves. `opened` is for
+/// `roms_dbus::watch_requests`, which the binary runs.
 pub struct Objects {
     pub lifecycle: MockLifecycle,
-    pub manage: ManageIface,
+    pub manage: ManageIface<MockGameData>,
+    pub roms: RomsIface<MockGameData>,
     pub control: MockIface,
+    pub opened: async_channel::Receiver<()>,
 }
 
 impl Objects {
-    pub fn new(core: Shared, scenario: Arc<Scenario>) -> Objects {
+    /// `after` runs the ROM door's work after a reply (the binary runs it).
+    pub fn new(
+        core: Shared,
+        scenario: Arc<Scenario>,
+        gd: Arc<MockGameData>,
+        after: Arc<Executor<'static>>,
+    ) -> Objects {
         let faults = Faults::default();
         let checks = Checks {
             enforce: false,
             shell_uid: None,
         };
+        let (wake, opened) = async_channel::bounded(1);
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
-            manage: ManageIface::new(core.clone(), checks),
-            control: MockIface::new(core, scenario, faults),
+            manage: ManageIface::new(core.clone(), checks, gd.clone()),
+            roms: RomsIface::new(core.clone(), gd.clone(), after, wake),
+            control: MockIface::new(core, scenario, faults, gd),
+            opened,
         }
     }
 }
@@ -366,14 +523,21 @@ pub struct MockIface {
     core: Shared,
     scenario: Arc<Scenario>,
     faults: Faults,
+    gd: Arc<MockGameData>,
 }
 
 impl MockIface {
-    pub fn new(core: Shared, scenario: Arc<Scenario>, faults: Faults) -> MockIface {
+    pub fn new(
+        core: Shared,
+        scenario: Arc<Scenario>,
+        faults: Faults,
+        gd: Arc<MockGameData>,
+    ) -> MockIface {
         MockIface {
             core,
             scenario,
             faults,
+            gd,
         }
     }
 
@@ -429,7 +593,7 @@ impl MockIface {
         let Some(scope) = scope else {
             return Status::InvalidArgument.as_str().to_owned();
         };
-        notify_lifecycle(
+        notify_lifecycle::<MockGameData>(
             &self.core,
             conn,
             &self.scenario.profile,
@@ -448,6 +612,10 @@ impl MockIface {
 
     async fn fault(&self, member: &str, status: &str) -> String {
         self.set_fault(member, status).as_str().to_owned()
+    }
+
+    async fn game_data_calls(&self) -> (String, u32) {
+        (Status::Ok.as_str().to_owned(), self.gd.calls())
     }
 }
 
@@ -661,7 +829,57 @@ mod tests {
         let store = Store::open(&dir.path().join("platform")).expect("opens");
         let core =
             core(scenario.clone(), Box::new(FakeProcesses::default()), store).expect("registers");
-        MockIface::new(core, scenario, Faults::default())
+        let gd = MockGameData::new(&dir.path().join("roms")).expect("written");
+        MockIface::new(core, scenario, Faults::default(), Arc::new(gd))
+    }
+
+    /// The mock's collection is one 3-member set in order, found by its system, its record hash
+    /// and its id, and nothing else; every call is counted.
+    #[test]
+    fn the_mock_collection_is_one_set_and_counts_its_calls() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = MockGameData::new(dir.path()).expect("written");
+        let list = |filter: Filter| {
+            futures_lite::future::block_on(gd.list_entries(&filter, 0, 10))
+                .expect("listed")
+                .len()
+        };
+        let some = |v: &str| Some(vec![v.to_owned()]);
+        assert_eq!(list(Filter::default()), 1);
+        assert_eq!(
+            list(Filter {
+                sha1s: some(MOCK_SHA1),
+                ..Filter::default()
+            }),
+            1
+        );
+        assert_eq!(
+            list(Filter {
+                ids: some(MOCK_ENTRY),
+                ..Filter::default()
+            }),
+            1
+        );
+        assert_eq!(
+            list(Filter {
+                sha1s: some(MEMBER_SHA1S[0]),
+                ..Filter::default()
+            }),
+            0
+        );
+        assert_eq!(
+            list(Filter {
+                system: Some("nes".into()),
+                ..Filter::default()
+            }),
+            0
+        );
+        assert_eq!(gd.calls(), 5);
+        let members: Vec<(String, u64, HashMap<String, String>)> =
+            Vec::try_from(gd.record()["members"].try_clone().expect("no fd")).expect("a(sta{ss})");
+        let names: Vec<&str> = members.iter().map(|m| m.0.as_str()).collect();
+        assert_eq!(names, MOCK_MEMBERS);
+        assert!(members.iter().all(|m| m.1 > 0), "{members:?}");
     }
 
     #[test]

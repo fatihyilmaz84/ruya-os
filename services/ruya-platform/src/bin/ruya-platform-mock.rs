@@ -136,8 +136,12 @@ mod serve {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use async_executor::Executor;
     use ruya_platform::dbus::{watch_names, BUS_NAME, OBJECT_PATH};
-    use ruya_platform::mock::{self, LinuxProcesses, Scenario, APP_ENV, MOCK_BUS_NAME, MOCK_PATH};
+    use ruya_platform::mock::{
+        self, LinuxProcesses, MockGameData, Scenario, APP_ENV, MOCK_BUS_NAME, MOCK_PATH,
+    };
+    use ruya_platform::roms_dbus::watch_requests;
     use ruya_platform::store::Store;
     use zbus::fdo::DBusProxy;
     use zbus::names::BusName;
@@ -199,13 +203,17 @@ mod serve {
     fn serve(scenario: Arc<Scenario>, state: &std::path::Path) -> Result<(), Box<dyn Error>> {
         let store = Store::open(state)?;
         let core = mock::core(scenario.clone(), Box::new(LinuxProcesses), store)?;
-        let objects = mock::Objects::new(core.clone(), scenario.clone());
+        let gd = Arc::new(MockGameData::new(&state.join("roms"))?);
+        let after = Arc::new(Executor::new());
+        let objects = mock::Objects::new(core.clone(), scenario.clone(), gd, after.clone());
+        let opened = objects.opened;
 
-        futures_lite::future::block_on(async {
+        futures_lite::future::block_on(after.run(async {
             let connection = zbus::connection::Builder::session()?
                 .method_timeout(Duration::from_secs(10))
                 .serve_at(OBJECT_PATH, objects.lifecycle)?
                 .serve_at(OBJECT_PATH, objects.manage)?
+                .serve_at(OBJECT_PATH, objects.roms)?
                 .serve_at(MOCK_PATH, objects.control)?
                 .build()
                 .await?;
@@ -250,9 +258,13 @@ mod serve {
                 apps.join(", "),
                 state.display()
             );
-            watch_names(connection.clone(), core).await;
+            futures_lite::future::zip(
+                watch_names(connection.clone(), core.clone()),
+                watch_requests::<MockGameData>(connection.clone(), core, opened),
+            )
+            .await;
             Ok::<(), Box<dyn Error>>(())
-        })
+        }))
     }
 }
 

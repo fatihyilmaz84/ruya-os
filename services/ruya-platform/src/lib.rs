@@ -19,6 +19,7 @@ pub mod mock;
 pub mod procfs;
 pub mod registry;
 pub mod roms;
+pub mod roms_dbus;
 pub mod status;
 pub mod store;
 

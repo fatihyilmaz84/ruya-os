@@ -35,7 +35,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use ruya_ids::{valid_entry_id, valid_sha1, valid_system_id, MAX_SYSTEM_ID};
+use ruya_ids::{valid_entry_id, valid_sha1, valid_system_id, MAX_ENTRY_MEMBERS, MAX_SYSTEM_ID};
 use ruya_systems::Systems;
 
 use crate::capabilities::{known_system, State};
@@ -364,6 +364,13 @@ impl Seat {
         self.fds += n;
         true
     }
+
+    /// The call carries `n` fds after all (at most what it reserved): the rest is given back.
+    fn settle(&mut self, n: usize) {
+        let n = n.min(self.fds);
+        self.flights.state().fds -= self.fds - n;
+        self.fds = n;
+    }
 }
 
 impl Drop for Seat {
@@ -377,8 +384,7 @@ impl Drop for Seat {
 }
 
 /// A successful `OpenRom`: the set's members in the entry's order (file name, read-only fd) and
-/// their seat. The adapter replies with the members and drops the seat after the reply was sent;
-/// the fds close when dropped, before the seat is released.
+/// their seat.
 #[derive(Debug)]
 pub struct OpenedSet<F> {
     members: Vec<(String, F)>,
@@ -390,9 +396,36 @@ impl<F> OpenedSet<F> {
         &self.members
     }
 
-    /// The members for the reply, and the seat to drop once it was sent.
-    pub fn into_parts(self) -> (Vec<(String, F)>, Seat) {
-        (self.members, self.seat)
+    /// The members for the reply, each fd holding the call's seat: the adapter replies with them
+    /// and they drop once the reply was sent. The seat (this call's place and its fds in flight)
+    /// is released only after the last of them was closed, never while one is open.
+    pub fn into_members(self) -> Vec<(String, Held<F>)> {
+        let seat = Arc::new(self.seat);
+        self.members
+            .into_iter()
+            .map(|(name, fd)| {
+                let held = Held {
+                    fd,
+                    _seat: seat.clone(),
+                };
+                (name, held)
+            })
+            .collect()
+    }
+}
+
+/// A member's fd on its way to the app, with the seat of its call. The fields drop in their
+/// order: the fd closes first, then this share of the seat goes (the last share releases it).
+#[derive(Debug)]
+pub struct Held<F> {
+    fd: F,
+    /// Held only to be dropped after `fd`.
+    _seat: Arc<Seat>,
+}
+
+impl<F> Held<F> {
+    pub fn fd(&self) -> &F {
+        &self.fd
     }
 }
 
@@ -474,6 +507,9 @@ pub struct Roms {
     held_open: BTreeMap<Instance, (String, BTreeSet<String>)>,
     flights: Flights,
     outbox: Vec<Out>,
+    /// Requests whose id `RequestRomAccess` has not replied yet ([`replied`]): their response
+    /// waits in the outbox, so an app never hears of a request before it knows its id.
+    unreplied: BTreeSet<String>,
     ids: RequestIds,
 }
 
@@ -501,6 +537,7 @@ impl Roms {
                 shown: false,
             },
         );
+        self.unreplied.insert(request.clone());
         request
     }
 
@@ -619,10 +656,17 @@ fn handler(door: &mut Platform) -> Result<&mut Roms, Status> {
 }
 
 /// What the adapter sends now: every response (with the instance's connections as they are now),
-/// request and closed notice since the last drain, in order.
+/// request and closed notice since the last drain, in order. A response to a request whose id
+/// was not replied yet stays for a later drain ([`replied`]).
 pub fn drain(door: &mut Platform) -> Vec<Notice> {
     let out = match handler(door) {
-        Ok(roms) => std::mem::take(&mut roms.outbox),
+        Ok(roms) => {
+            let (wait, out): (Vec<Out>, Vec<Out>) = std::mem::take(&mut roms.outbox)
+                .into_iter()
+                .partition(|o| matches!(o, Out::Response { request, .. } if roms.unreplied.contains(request)));
+            roms.outbox = wait;
+            out
+        }
         Err(_) => return Vec::new(),
     };
     out.into_iter()
@@ -644,6 +688,14 @@ pub fn drain(door: &mut Platform) -> Vec<Notice> {
         .collect()
 }
 
+/// `RequestRomAccess` sent its reply with `request`'s id: the request's response may go out with
+/// the next [`drain`].
+pub fn replied(door: &mut Platform, request: &str) {
+    if let Ok(roms) = handler(door) {
+        roms.unreplied.remove(request);
+    }
+}
+
 /// A `hash` request's lookup, run after `RequestRomAccess` replied ([`finish_lookup`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
@@ -661,7 +713,8 @@ pub struct Opened {
 }
 
 impl Opened {
-    fn refused(status: Status) -> Opened {
+    /// A request that was not opened: `status` and no id.
+    pub fn refused(status: Status) -> Opened {
         Opened {
             status,
             request: String::new(),
@@ -1019,11 +1072,14 @@ fn grant(
     let mut status = Status::Ok;
     let (granted, roms) = match scope {
         Scope::Pick { .. } | Scope::Hash { .. } => {
-            if always && matches!(scope, Scope::Hash { .. }) {
+            // Granted first: an instance that holds as many as it may gets nothing this time, and
+            // then nothing is stored either (the app hears `failed`, never a stored yes it lacks).
+            let granted = door.grants_mut().grant_roms(who, ids);
+            if granted && always && matches!(scope, Scope::Hash { .. }) {
                 let keys: Vec<String> = matched.iter().map(|s| rom_key(s)).collect();
                 status = store(door, who, &keys, true, by);
             }
-            (door.grants_mut().grant_roms(who, ids), ids.to_vec())
+            (granted, ids.to_vec())
         }
         Scope::System { .. } | Scope::All => {
             let key = scope.library_key().unwrap_or_default();
@@ -1249,19 +1305,29 @@ pub async fn open_rom<G: GameData>(
             basis
         }
     };
-    let members = match gd.open_entry(rom).await {
-        Ok(members) => members,
-        Err(GameDataStatus::NotFound) if basis == Basis::Held => return Err(Status::NotFound),
-        Err(GameDataStatus::NotFound) => return Err(Status::NotAllowed),
-        Err(_) => return Err(Status::Failed),
-    };
-    if !seat.carry(members.len()) {
+    // The largest set is reserved before OpenEntry is asked, so the door never holds more than
+    // MAX_FDS_IN_FLIGHT, not even while an answer arrives; what the set does not use is given back.
+    if !seat.carry(MAX_ENTRY_MEMBERS) {
         eprintln!(
             "ruya-platform: {} {}: OpenRom refused, {MAX_FDS_IN_FLIGHT} fds in flight",
             who.profile, who.scope
         );
         return Err(Status::RateLimited);
     }
+    let members = match gd.open_entry(rom).await {
+        Ok(members) => members,
+        Err(GameDataStatus::NotFound) if basis == Basis::Held => return Err(Status::NotFound),
+        Err(GameDataStatus::NotFound) => return Err(Status::NotAllowed),
+        Err(_) => return Err(Status::Failed),
+    };
+    if members.is_empty() || members.len() > MAX_ENTRY_MEMBERS {
+        eprintln!(
+            "ruya-platform: GameData1 answered {} members for {rom}: refused",
+            members.len()
+        );
+        return Err(Status::Failed);
+    }
+    seat.settle(members.len());
     with(core, |door| open_end(door, &who, rom, &basis, &seat)).ok_or(Status::Failed)??;
     Ok(OpenedSet { members, seat })
 }
@@ -1396,12 +1462,16 @@ mod tests {
             self.now + Duration::from_secs(secs)
         }
 
+        /// `RequestRomAccess` as the adapter runs it: the call, then its reply sent (`replied`).
         fn request(&self, a: &App, scope: &str, args: &Args) -> Opened {
-            request_access(&mut self.door(), &a.caller(), scope, args, self.now)
+            self.request_at(a, scope, args, self.now)
         }
 
         fn request_at(&self, a: &App, scope: &str, args: &Args, now: Instant) -> Opened {
-            request_access(&mut self.door(), &a.caller(), scope, args, now)
+            let mut door = self.door();
+            let opened = request_access(&mut door, &a.caller(), scope, args, now);
+            replied(&mut door, &opened.request);
+            opened
         }
 
         fn notices(&self) -> Vec<Notice> {
@@ -1728,21 +1798,23 @@ mod tests {
             held.push(t.open(a, &psx).expect("fits"));
         }
         assert_eq!((t.in_flight(), t.gd.live_fds()), (512, 512));
+        let calls = t.gd.calls();
         assert_eq!(t.open(&apps[4], &psx).err(), Some(Status::RateLimited));
         assert_eq!(
-            (t.in_flight(), t.gd.live_fds()),
-            (512, 512),
-            "the refused call's 128 fds are closed"
+            (t.in_flight(), t.gd.live_fds(), t.gd.calls()),
+            (512, 512, calls),
+            "refused before OpenEntry: the largest set is reserved first, no fd was opened"
         );
-        let (members, seat) = held.pop().expect("held").into_parts();
+        let mut members = held.pop().expect("held").into_members();
+        let last = members.pop().expect("a member");
         drop(members);
         assert_eq!(
             (t.in_flight(), t.gd.live_fds()),
-            (512, 384),
-            "the seat counts until the reply is gone"
+            (512, 385),
+            "the seat counts until the last fd of the reply is gone"
         );
-        drop(seat);
-        assert_eq!(t.in_flight(), 384);
+        drop(last);
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (384, 384));
         assert!(t.open(&apps[4], &psx).is_ok(), "room again");
         drop(held);
         assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
@@ -2256,6 +2328,135 @@ mod tests {
         assert!(t.open(b, &entry(3)).is_ok(), "its system's entry");
         assert_eq!(t.list(b, "nes").expect("allowed").len(), 1);
         assert_eq!(t.list(b, "snes").err(), Some(Status::NotAllowed));
+    }
+
+    // ---- RUY-1357 (D1b): the order of the answers, the fd reservation, a hash always ----
+
+    /// RUY-1357 criterion 1, in the core: a request that ends at once (a stored allow) answers
+    /// `ok` and its id, and its RomAccessResponse waits until that reply was sent (`replied`);
+    /// then it goes to every connection of that instance and to no other instance's.
+    #[test]
+    fn a_response_waits_for_its_requests_reply_and_goes_to_that_instance_only() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "1"), (1, APP, "2")]);
+        t.set("p1", APP, "roms.all", true);
+        for a in &apps[1..] {
+            identity(&t, a);
+        }
+        let opened = request_access(&mut t.door(), &apps[0].caller(), "all", &Args::new(), t.now);
+        assert_eq!((opened.status, opened.request.len()), (Status::Ok, 32));
+        assert!(t.notices().is_empty(), "nothing before the reply was sent");
+        assert!(t.notices().is_empty(), "nor on a later drain");
+        replied(&mut t.door(), &opened.request);
+        let (status, roms, names) = response(&t.notices());
+        assert_eq!((status, roms), (Status::Ok, Vec::new()));
+        let mut both = vec![apps[0].name.clone(), apps[1].name.clone()];
+        both.sort();
+        assert_eq!(
+            names, both,
+            "both connections of instance 1, none of instance 2"
+        );
+        assert!(t.notices().is_empty(), "sent once");
+    }
+
+    /// A Manage answer that arrives before the app's reply was sent waits too.
+    #[test]
+    fn an_answer_before_the_reply_waits_for_it() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let opened = request_access(
+            &mut t.door(),
+            &apps[0].caller(),
+            "system",
+            &sys("snes"),
+            t.now,
+        );
+        let notices = t.notices();
+        assert!(requested(&notices), "the shell may be asked at once");
+        assert_eq!(t.answer(&opened.request, "once", &[]), Status::Ok);
+        assert!(t.notices().is_empty(), "the app's reply is not sent yet");
+        replied(&mut t.door(), &opened.request);
+        assert_eq!(response(&t.notices()).0, Status::Ok);
+    }
+
+    /// RUY-1306 review (1): the largest set's fds are counted before OpenEntry is asked, and what
+    /// the set does not use is given back once it arrived.
+    #[test]
+    fn the_largest_set_is_reserved_before_open_entry() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, "roms.all", true);
+        let core = t.core.clone();
+        let during = Arc::new(Mutex::new(None));
+        let seen = during.clone();
+        *t.gd.on_open.lock().expect("fake") = Some(Box::new(move || {
+            let fds = handler(&mut core.lock().expect("free"))
+                .expect("served")
+                .fds_in_flight();
+            *seen.lock().expect("seen") = Some(fds);
+        }));
+        let set = t.open(&apps[0], &entry(1)).expect("opens");
+        assert_eq!(*during.lock().expect("seen"), Some(MAX_ENTRY_MEMBERS));
+        assert_eq!(t.in_flight(), 1, "one member after all");
+        drop(set);
+        assert_eq!(t.in_flight(), 0);
+    }
+
+    /// RUY-1306 review (2): a reply's fds close before their seat is released, so the counter
+    /// never drops while one of them is open (the fields of `Held` drop in their order).
+    #[test]
+    fn the_fds_close_before_their_seat_is_released() {
+        #[derive(Debug)]
+        struct Probe {
+            flights: Flights,
+            seen: Arc<Mutex<Vec<usize>>>,
+        }
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let fds = self.flights.fds();
+                self.seen.lock().expect("seen").push(fds);
+            }
+        }
+        let flights = Flights::default();
+        let inst = ("p1".to_owned(), "app.scope".to_owned());
+        let mut seat = flights.seat(&inst).expect("free");
+        assert!(seat.carry(2));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let probe = || Probe {
+            flights: flights.clone(),
+            seen: seen.clone(),
+        };
+        let set = OpenedSet {
+            members: vec![("a.cue".to_owned(), probe()), ("a.bin".to_owned(), probe())],
+            seat,
+        };
+        drop(set.into_members());
+        assert_eq!(
+            *seen.lock().expect("seen"),
+            [2, 2],
+            "each fd closed while its seat still counted it"
+        );
+        assert_eq!(flights.fds(), 0);
+        assert!(flights.seat(&inst).is_some(), "the seat is free again");
+    }
+
+    /// RUY-1306 review (3): an Always of a hash that cannot be granted (the instance holds 256
+    /// already) stores no key: the app hears `failed`, the shell `limit-reached`.
+    #[test]
+    fn a_hash_always_that_cannot_be_granted_stores_nothing() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let who = identity(&t, &apps[0]);
+        let full: Vec<String> = (0..MAX_PER_INSTANCE).map(|n| format!("{n:032x}")).collect();
+        assert!(t.door().grants_mut().grant_roms(&who, &full));
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        assert!(requested(&t.notices()));
+        assert_eq!(
+            t.answer(&opened.request, "always", &[entry(2)]),
+            Status::LimitReached
+        );
+        assert_eq!(response(&t.notices()).0, Status::Failed);
+        assert_eq!(
+            t.state("p1", APP, &rom_key(&sha1(2))),
+            State::Ask,
+            "no stored yes the app was not given"
+        );
     }
 
     // ---- the door's parts ----
