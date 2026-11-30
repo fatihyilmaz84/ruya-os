@@ -1,7 +1,7 @@
 //! The 7z header, checked before `sevenz-rust2` reads it. The library allocates what a header's
 //! counts say before it checks them against the header's length, and decodes with whatever
 //! dictionary a coder names, so a few bytes could ask it for gigabytes. This module reads the same
-//! header first, once ([`Pinned`]: the library then reads the checked bytes, not a second answer of
+//! header first, once ([`Pinned`], the tree's one read-once device: the library then reads the checked bytes, not a second answer of
 //! the device), within [`MAX_7Z_HEADER`] bytes and without allocating by any count it has not
 //! bounded, and refuses:
 //! - a start header whose CRC does not check out (the library would then search the last MiB of
@@ -16,8 +16,9 @@
 //!
 //! The grammar is 7-Zip's `7zFormat.txt`; only what these checks need is kept.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
+use ruya_play_format::{Pin, Pinned};
 use sevenz_rust2::EncoderMethod;
 
 use crate::limits::{MAX_7Z_HEADER, MAX_DICTIONARY};
@@ -76,122 +77,12 @@ struct Streams {
     unpack_sizes: Vec<u64>,
 }
 
-/// The 7z file behind the header check: what the check read of the device (the start header, the
-/// header and an encoded header's packed stream) is kept, and `sevenz-rust2` reads exactly those
-/// bytes where they lie, so a device that answers a second read differently is not believed. The
-/// rest (the packed data) is read from the device as the library asks.
-pub struct Pinned<R> {
-    inner: R,
-    pos: u64,
-    len: u64,
-    /// Where the device is, when known: it is seeked only when a read is elsewhere (a buffered
-    /// device drops its buffer on every seek, and a coder may read a byte at a time).
-    device_at: Option<u64>,
-    /// `(offset, bytes)`, never overlapping.
-    pins: Vec<(u64, Vec<u8>)>,
-}
-
-impl<R: Read + Seek> Pinned<R> {
-    /// Read `n` bytes at `at` once and keep them; the index of the pin.
-    fn pin(&mut self, at: u64, n: u64) -> Result<usize, Problem> {
-        let end = at
-            .checked_add(n)
-            .filter(|&end| end <= self.len)
-            .ok_or(Problem::BadArchive)?;
-        if self
-            .pins
-            .iter()
-            .any(|(a, b)| at < a + b.len() as u64 && *a < end)
-        {
-            return Err(Problem::BadArchive);
-        }
-        let mut buf = vec![0u8; n as usize];
-        self.device_to(at).map_err(|_| Problem::BadArchive)?;
-        self.inner
-            .read_exact(&mut buf)
-            .map_err(|_| Problem::BadArchive)?;
-        self.device_at = Some(end);
-        self.pins.push((at, buf));
-        Ok(self.pins.len() - 1)
-    }
-
-    /// The device at `pos`, seeking only when it is not there already.
-    fn device_to(&mut self, pos: u64) -> io::Result<()> {
-        if self.device_at != Some(pos) {
-            self.device_at = None;
-            self.inner.seek(SeekFrom::Start(pos))?;
-            self.device_at = Some(pos);
-        }
-        Ok(())
-    }
-
-    fn pinned(&self, pin: usize) -> &[u8] {
-        &self.pins[pin].1
-    }
-}
-
-impl<R: Read + Seek> Read for Pinned<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() || self.pos >= self.len {
-            return Ok(0);
-        }
-        let pos = self.pos;
-        let held = self
-            .pins
-            .iter()
-            .find(|(at, b)| *at <= pos && pos < at + b.len() as u64);
-        let n = if let Some((at, bytes)) = held {
-            let from = (pos - at) as usize;
-            let n = buf.len().min(bytes.len() - from);
-            buf[..n].copy_from_slice(&bytes[from..from + n]);
-            n
-        } else {
-            // Up to the next pin, so that what is read here never lies in one.
-            let next = self
-                .pins
-                .iter()
-                .map(|(at, _)| *at)
-                .filter(|&at| at > pos)
-                .min();
-            let want = next.map_or(buf.len() as u64, |at| (buf.len() as u64).min(at - pos));
-            self.device_to(pos)?;
-            self.device_at = None;
-            let n = self.inner.read(&mut buf[..want as usize])?;
-            self.device_at = Some(pos + n as u64);
-            n
-        };
-        self.pos += n as u64;
-        Ok(n)
-    }
-}
-
-impl<R: Read + Seek> Seek for Pinned<R> {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let (base, delta) = match to {
-            SeekFrom::Start(p) => (0, p as i64),
-            SeekFrom::End(d) => (self.len, d),
-            SeekFrom::Current(d) => (self.pos, d),
-        };
-        self.pos = base
-            .checked_add_signed(delta)
-            .ok_or_else(|| io::Error::other("seek before the start"))?;
-        Ok(self.pos)
-    }
-}
-
 /// The header checks, with at most `max_entries` of each count; the reader returned is at the
 /// start and reads the checked header bytes (see [`Pinned`]).
-pub fn check<R: Read + Seek>(mut r: R, max_entries: usize) -> Result<Pinned<R>, Problem> {
+pub fn check<R: Read + Seek>(r: R, max_entries: usize) -> Result<Pinned<R>, Problem> {
     let max = max_entries as u64;
-    let len = r.seek(SeekFrom::End(0)).map_err(|_| Problem::BadArchive)?;
-    let mut p = Pinned {
-        inner: r,
-        pos: 0,
-        len,
-        device_at: None,
-        pins: Vec::new(),
-    };
-    let start = p.pin(0, START_HEADER)?;
+    let mut p = Pinned::new(r).map_err(|_| Problem::BadArchive)?;
+    let start = pin(&mut p, 0, START_HEADER)?;
     let (offset, size, crc) = {
         let start = p.pinned(start);
         if start[..6] != SIGNATURE || le32(&start[8..12]) != crc32fast::hash(&start[12..32]) {
@@ -209,7 +100,7 @@ pub fn check<R: Read + Seek>(mut r: R, max_entries: usize) -> Result<Pinned<R>, 
     let at = START_HEADER
         .checked_add(offset)
         .ok_or(Problem::BadArchive)?;
-    let header = p.pin(at, size)?;
+    let header = pin(&mut p, at, size)?;
     if crc32fast::hash(p.pinned(header)) != crc {
         return Err(Problem::BadArchive);
     }
@@ -220,8 +111,14 @@ pub fn check<R: Read + Seek>(mut r: R, max_entries: usize) -> Result<Pinned<R>, 
     } else {
         main_header(p.pinned(header), max)?;
     }
-    p.pos = 0;
+    p.seek(SeekFrom::Start(0))
+        .map_err(|_| Problem::BadArchive)?;
     Ok(p)
+}
+
+/// `n` bytes at `at`, read from the device once ([`Pinned::pin`]).
+fn pin<R: Read + Seek>(p: &mut Pinned<R>, at: u64, n: u64) -> Result<Pin, Problem> {
+    p.pin(at, n).map_err(|_| Problem::BadArchive)
 }
 
 fn le32(b: &[u8]) -> u32 {
@@ -254,7 +151,7 @@ fn decode_header<R: Read + Seek>(p: &mut Pinned<R>, s: &Streams) -> Result<Vec<u
     let at = START_HEADER
         .checked_add(s.pack_pos)
         .ok_or(Problem::BadArchive)?;
-    let data = p.pin(at, *packed)?;
+    let data = pin(p, at, *packed)?;
     let data = p.pinned(data);
     let dict = match dictionary(&coder.id, &coder.props) {
         Some(Ok(d)) => d as u32,
