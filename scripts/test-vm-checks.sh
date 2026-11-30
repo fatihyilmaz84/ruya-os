@@ -4023,6 +4023,9 @@ if tool == "systemctl":
             print("ruya-platform-identify@0-1-9011_41661-0.service loaded active running RuyaOS platform identity helper")
     elif "CapabilityBoundingSet" in line:
         print("cap_dac_read_search cap_sys_ptrace" + (" cap_sys_admin" if "config_caps" in bugs else ""))
+    elif "LimitNOFILE" in line:  # --value prints the soft limit, then the hard one (RUY-1372)
+        print("1024" if "limit_soft" in bugs else "4096")
+        print("4096")
     elif "MainPID" in line:
         print("200" if "ruya-platform-identify@" in line else "100")
     sys.exit(0)
@@ -4143,7 +4146,7 @@ plat() { # <mode>; FAKE_BUG in the environment
     return $?
 }
 out="$(plat identity)"
-for want in "the door's CapBnd is 0" "the door's CapEff is 0" "ruya-platform-identify.socket is active" "is 0600 ruya-platform" \
+for want in "the door's CapBnd is 0" "the door's CapEff is 0" "the door's open-file limit is 4096, soft and hard" "ruya-platform-identify.socket is active" "is 0600 ruya-platform" \
     "bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" "a live helper's CapBnd is exactly the two" "a request of ruya-platform is answered" \
     "ruya-p1 cannot connect to the helper" "a request for uid 0 is refused" "root is refused by the helper (not-the-door)" \
     "the door runs as ruya-platform (every uid 985)" "$pt/state is 0700 ruya-platform" "as ruya-platform, Profiles1.ListProfiles answers" \
@@ -4160,6 +4163,9 @@ expect_contains "platform identity: a door with CAP_SYS_PTRACE FAILs" "$out" "FA
 out="$(HELPER_BND=00000000002c0004 plat identity)"
 expect_contains "platform identity: a live helper with more caps FAILs" "$out" "FAIL: a live helper's CapBnd is '00000000002c0004'"
 # RUY-1137 (ADR-047): the door as its own user; each fact can FAIL.
+# RUY-1372: the door's open-file limit is 4096, soft and hard.
+out="$(FAKE_BUG=limit_soft plat identity)"
+expect_contains "platform identity: a soft limit of 1024 FAILs" "$out" "FAIL: the door's LimitNOFILESoft and LimitNOFILE are '1024 4096 '"
 out="$(DOOR_UID=0 plat identity)"
 expect_contains "platform identity: a door running as root FAILs" "$out" "FAIL: the door's uids are '0 0 0 0', want ruya-platform's 985"
 for case in "socket_down:FAIL: ruya-platform-identify.socket is not active" "socket_mode:want '600 ruya-platform socket'" \
