@@ -1,0 +1,499 @@
+//! The manager door on D-Bus (`org.ruyaos.Platform1.RomsManage`, ADR-048 A12.2, RUY-1365): a thin
+//! adapter over the pure core (`roms_manage.rs`). It converts the bus's types, calls the core and
+//! sends what the core's outbox holds ([`send_manage_notices`]). The interface is served untagged
+//! and closed: the bus policy lets no profile user call it until it opens (RUY-1390), and
+//! [`NoManage`] answers every forwarded call `failed` until GameData1 serves its manage methods
+//! (RUY-1366, A12.2 point 6). Two orders matter here and nowhere else:
+//! - A request (`StartImport`, `Delete`) replies with its id first; the core keeps its
+//!   `ManageResponse` back until that reply was sent (`roms_manage::replied`, through zbus's
+//!   `ResponseDispatchNotifier`), whoever drains the outbox.
+//! - A dict or a value argument is converted (bounded, then copied: `limits::MANAGE_ARGS`) only
+//!   once the core admitted the caller ([`Unread`]): the order bucket, admit, cap, copy, parse.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_executor::Executor;
+use zbus::message::Header;
+use zbus::names::BusName;
+use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
+use zbus::zvariant::{OwnedValue, Value};
+use zbus::{interface, Connection};
+
+use crate::dbus::{as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
+use crate::door::with;
+use crate::gamedata::{
+    Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, Setting, SystemCount,
+};
+use crate::limits::MANAGE_ARGS;
+use crate::roms::{ArgValue, Args};
+use crate::roms_dbus::{arg_value, args_dict, args_within, Dict};
+use crate::roms_manage::{self, Asked, ManagePending, Notice, Unread};
+use crate::Status;
+
+/// A record the manager door serves, as the bus carries it (`a{sv}`).
+pub type ManageRecord = Record<OwnedValue>;
+
+/// GameData1's manager side the adapter serves from: [`NoManage`] until GameData1 serves it.
+pub trait BusManage: GameDataManage<Value = OwnedValue> + Send + Sync + 'static {}
+impl<T: GameDataManage<Value = OwnedValue> + Send + Sync + 'static> BusManage for T {}
+
+/// GameData1's manage methods before GameData1 serves them (RUY-1366): every forwarded call is
+/// `failed`, never `unavailable`, which in Platform1 means "the drive is absent" (A12.2 point 6).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoManage;
+
+impl GameDataManage for NoManage {
+    type Value = OwnedValue;
+
+    async fn manage_list(
+        &self,
+        _filter: &ManageFilter,
+        _offset: u32,
+        _limit: u32,
+    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn manage_systems(&self) -> Result<Vec<SystemCount>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn candidates(
+        &self,
+        _id: &str,
+        _query: &str,
+    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn fix_match(&self, _id: &str, _fix: &Fix) -> Result<(), GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn set_setting(&self, _setting: Setting) -> Result<(), GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn list_jobs(&self) -> Result<Vec<(String, ManageRecord)>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn cancel_job(&self, _id: &str, _actor: &Actor) -> Result<(), GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn import_available(&self) -> Result<bool, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+}
+
+/// A manager door dict (`ListEntries`' filter, `StartImport`'s args, `FixMatch`'s fix), read
+/// within [`MANAGE_ARGS`] once the caller is admitted.
+impl Unread<Args> for Dict {
+    fn read(&self) -> Result<Args, Status> {
+        args_within(self, &MANAGE_ARGS)
+    }
+}
+
+/// `SetSetting`'s value, read within [`MANAGE_ARGS`] once the caller is admitted.
+impl Unread<ArgValue> for OwnedValue {
+    fn read(&self) -> Result<ArgValue, Status> {
+        arg_value(self, &MANAGE_ARGS)
+    }
+}
+
+/// The ManageRequest record of `ListAccessRequests` (Platform1.xml): ManageRequested's arguments.
+pub fn manage_request_record(p: &ManagePending) -> Dict {
+    let entries = [
+        ("request", Value::from(p.request.clone())),
+        ("profile", Value::from(p.profile.clone())),
+        ("app", Value::from(p.app.clone())),
+        ("action", Value::from(p.action.clone())),
+        ("args", Value::from(args_dict(&p.args))),
+    ];
+    entries
+        .into_iter()
+        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .collect()
+}
+
+/// Sends what the manager door's outbox held: each `ManageResponse` to the instance's connections
+/// alone (unicast: the message names its destination), `ManageRequested` and `ManageClosed` as
+/// Manage's broadcasts, which the bus policy lets only root and ruya-shell receive.
+pub async fn send_manage_notices(conn: &Connection, notices: Vec<Notice>) {
+    for notice in notices {
+        let Ok(emitter) = SignalEmitter::new(conn, OBJECT_PATH) else {
+            continue;
+        };
+        let sent = match &notice {
+            Notice::Response {
+                names,
+                request,
+                status,
+                job,
+            } => {
+                for name in names {
+                    let Ok(dest) = BusName::try_from(name.as_str()) else {
+                        continue;
+                    };
+                    let to = emitter.clone().set_destination(dest);
+                    let sent = to.manage_response(request, status.as_str(), job).await;
+                    if let Err(err) = sent {
+                        eprintln!("ruya-platform: ManageResponse not sent to {name}: {err}");
+                    }
+                }
+                Ok(())
+            }
+            Notice::Requested(p) => {
+                emitter
+                    .manage_requested(
+                        &p.request,
+                        &p.profile,
+                        &p.app,
+                        &p.action,
+                        &args_dict(&p.args),
+                    )
+                    .await
+            }
+            Notice::Closed(request) => emitter.manage_closed(request).await,
+        };
+        if let Err(err) = sent {
+            eprintln!("ruya-platform: {notice:?} not sent: {err}");
+        }
+    }
+}
+
+/// Drains the manager door's outbox and sends it.
+pub async fn send_manage_pending(core: &Shared, conn: &Connection) {
+    let notices = with(core, roms_manage::drain).unwrap_or_default();
+    send_manage_notices(conn, notices).await;
+}
+
+/// `org.ruyaos.Platform1.RomsManage` over the core and `M`, GameData1's manager side. `after` runs
+/// what follows a request's reply; `opened` wakes `roms_dbus::watch_requests`, the one timer of
+/// both ROM doors' requests.
+pub struct RomsManageIface<M> {
+    core: Shared,
+    gd: Arc<M>,
+    after: Arc<Executor<'static>>,
+    opened: async_channel::Sender<()>,
+}
+
+/// Runs the async `$body` for the message's sender (`$caller`, its credentials from the bus),
+/// then settles its name (`AppCall::settle`); `$refused(not-an-app)` without credentials.
+macro_rules! for_app {
+    ($self:ident, $header:expr, $conn:expr, $refused:expr, |$caller:ident| $body:expr) => {{
+        match AppCall::of($header, $conn).await {
+            None => $refused(Status::NotAnApp),
+            Some(app) => {
+                let $caller = app.caller();
+                let answer = $body.await;
+                app.settle(&$self.core, $conn).await;
+                answer
+            }
+        }
+    }};
+}
+
+/// A status and a value, the shape of most members: the value's default unless `ok`.
+fn answered<T: Default>(answer: Result<T, Status>) -> (String, T) {
+    match answer {
+        Ok(value) => (Status::Ok.as_str().to_owned(), value),
+        Err(status) => (status.as_str().to_owned(), T::default()),
+    }
+}
+
+impl<M: BusManage> RomsManageIface<M> {
+    pub fn new(
+        core: Shared,
+        gd: Arc<M>,
+        after: Arc<Executor<'static>>,
+        opened: async_channel::Sender<()>,
+    ) -> Self {
+        RomsManageIface {
+            core,
+            gd,
+            after,
+            opened,
+        }
+    }
+
+    /// A request from the message's sender: its id is replied first, and only once that reply
+    /// was sent may its `ManageResponse` go (`roms_manage::replied`); the shell is told then.
+    async fn request(
+        &self,
+        asked: Asked<'_>,
+        header: &Header<'_>,
+        conn: &Connection,
+    ) -> (String, ResponseDispatchNotifier<String>) {
+        let opened = as_app(&self.core, header, conn, Err, |door, caller| {
+            roms_manage::request(door, caller, asked, Instant::now())
+        })
+        .await;
+        let (status, id) = match opened {
+            Ok(id) => (Status::Ok, id),
+            Err(status) => (status, String::new()),
+        };
+        let (reply, sent) = ResponseDispatchNotifier::new(id.clone());
+        if status == Status::Ok {
+            let _ = self.opened.try_send(());
+            let (core, conn) = (self.core.clone(), conn.clone());
+            self.after
+                .spawn(async move {
+                    sent.await;
+                    with(&core, |door| roms_manage::replied(door, &id));
+                    send_manage_pending(&core, &conn).await;
+                })
+                .detach();
+        }
+        (status.as_str().to_owned(), reply)
+    }
+}
+
+#[interface(name = "org.ruyaos.Platform1.RomsManage")]
+impl<M: BusManage> RomsManageIface<M> {
+    async fn list_entries(
+        &self,
+        filter: Dict,
+        offset: u32,
+        limit: u32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<ManageRecord>) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::list_entries(
+                &self.core,
+                &*self.gd,
+                &caller,
+                &filter,
+                offset,
+                limit,
+                Instant::now(),
+            )
+        }))
+    }
+
+    async fn list_systems(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<SystemCount>) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::list_systems(&self.core, &*self.gd, &caller, Instant::now())
+        }))
+    }
+
+    async fn candidates(
+        &self,
+        id: &str,
+        query: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<ManageRecord>) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::candidates(&self.core, &*self.gd, &caller, id, query, Instant::now())
+        }))
+    }
+
+    async fn fix_match(
+        &self,
+        id: &str,
+        fix: Dict,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let status = for_app!(self, &header, conn, |s| s, |caller| {
+            roms_manage::fix_match(&self.core, &*self.gd, &caller, id, &fix, Instant::now())
+        });
+        status.as_str().to_owned()
+    }
+
+    /// The id is replied first; everything of the request is sent after that reply.
+    async fn delete(
+        &self,
+        ids: Vec<String>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, ResponseDispatchNotifier<String>) {
+        self.request(Asked::Delete(&ids), &header, conn).await
+    }
+
+    /// As [`Self::delete`].
+    async fn start_import(
+        &self,
+        args: Dict,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, ResponseDispatchNotifier<String>) {
+        self.request(Asked::StartImport(&args), &header, conn).await
+    }
+
+    async fn list_locations(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<ManageRecord>) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::list_locations(&self.core, &*self.gd, &caller, Instant::now())
+        }))
+    }
+
+    async fn get_settings(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, ManageRecord) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::get_settings(&self.core, &*self.gd, &caller, Instant::now())
+        }))
+    }
+
+    async fn set_setting(
+        &self,
+        key: &str,
+        value: OwnedValue,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let status = for_app!(self, &header, conn, |s| s, |caller| {
+            roms_manage::set_setting(&self.core, &*self.gd, &caller, key, &value, Instant::now())
+        });
+        status.as_str().to_owned()
+    }
+
+    async fn list_jobs(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<ManageRecord>) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::list_jobs(&self.core, &*self.gd, &caller, Instant::now())
+        }))
+    }
+
+    async fn cancel_job(
+        &self,
+        job: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let status = for_app!(self, &header, conn, |s| s, |caller| {
+            roms_manage::cancel_job(&self.core, &*self.gd, &caller, job, Instant::now())
+        });
+        status.as_str().to_owned()
+    }
+
+    async fn import_available(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, bool) {
+        answered(for_app!(self, &header, conn, Err, |caller| {
+            roms_manage::import_available(&self.core, &*self.gd, &caller, Instant::now())
+        }))
+    }
+
+    #[zbus(signal)]
+    pub async fn manage_response(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        status: &str,
+        job: &str,
+    ) -> zbus::Result<()>;
+
+    /// Declared; sent once ruya-platform follows GameData1's EntriesChanged (RUY-1366), through
+    /// `roms_manage::entries_changed` to `roms_manage::recipients`.
+    #[zbus(signal)]
+    pub async fn entries_changed(
+        emitter: &SignalEmitter<'_>,
+        added: &[String],
+        removed: &[String],
+        changed: &[String],
+    ) -> zbus::Result<()>;
+
+    /// Declared; sent once ruya-platform follows GameData1's JobChanged (RUY-1366), paced by
+    /// `roms_manage::JobPacer` and rebuilt per recipient (`roms_manage::served_job`).
+    #[zbus(signal)]
+    pub async fn job_changed(
+        emitter: &SignalEmitter<'_>,
+        job: &BTreeMap<String, OwnedValue>,
+    ) -> zbus::Result<()>;
+
+    /// Declared; not sent while "internal" is the only location (RUY-1155).
+    #[zbus(signal)]
+    pub async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    /// Declared; sent once ruya-platform follows GameData1's ImportAvailableChanged (RUY-1366).
+    #[zbus(signal)]
+    pub async fn import_available_changed(
+        emitter: &SignalEmitter<'_>,
+        available: bool,
+    ) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::{MAX_PAGE, MAX_QUERY};
+
+    fn owned(v: Value<'_>) -> OwnedValue {
+        OwnedValue::try_from(v).expect("no fd")
+    }
+
+    fn ids(n: usize) -> OwnedValue {
+        owned(Value::from(
+            (0..n).map(|i| format!("{i:032x}")).collect::<Vec<_>>(),
+        ))
+    }
+
+    /// The manager door's dicts are read within `MANAGE_ARGS`: a filter of 500 ids and its four
+    /// keys pass, a 501st id, a fifth key and a text over 256 bytes are `invalid-argument`.
+    #[test]
+    fn a_manage_dict_is_read_within_its_bounds() {
+        let mut filter = Dict::new();
+        filter.insert("ids".into(), ids(MAX_PAGE as usize));
+        for key in ["system", "location", "state"] {
+            filter.insert(key.into(), owned(Value::from("x")));
+        }
+        let read = Unread::<Args>::read(&filter).expect("within the bounds");
+        assert_eq!(read.len(), 4);
+        let mut more = filter.clone();
+        more.insert("fifth".into(), owned(Value::from("x")));
+        assert_eq!(Unread::<Args>::read(&more), Err(Status::InvalidArgument));
+        filter.insert("ids".into(), ids(MAX_PAGE as usize + 1));
+        assert_eq!(Unread::<Args>::read(&filter), Err(Status::InvalidArgument));
+        let title =
+            |n: usize| -> Dict { [("title".to_owned(), owned(Value::from("t".repeat(n))))].into() };
+        assert!(Unread::<Args>::read(&title(MAX_QUERY)).is_ok());
+        assert_eq!(
+            Unread::<Args>::read(&title(MAX_QUERY + 1)),
+            Err(Status::InvalidArgument)
+        );
+        assert_eq!(
+            Unread::<ArgValue>::read(&owned(Value::from(true))),
+            Ok(ArgValue::Bool(true))
+        );
+    }
+
+    /// Until GameData1 serves its manage methods every forwarded call is `failed`, never
+    /// `unavailable` (ADR-048 A12.2 point 6).
+    #[test]
+    fn no_manage_answers_failed() {
+        use futures_lite::future::block_on;
+        let actor = Actor {
+            profile: "p1".into(),
+            admin: true,
+        };
+        let failed = Err(GameDataStatus::Failed);
+        assert_eq!(block_on(NoManage.list_jobs()).map(|_| ()), failed);
+        assert_eq!(block_on(NoManage.cancel_job("j", &actor)), failed);
+        assert_eq!(block_on(NoManage.import_available()).map(|_| ()), failed);
+        assert_eq!(block_on(NoManage.list_locations()).map(|_| ()), failed);
+        assert_eq!(block_on(NoManage.get_settings()).map(|_| ()), failed);
+        assert_eq!(
+            block_on(NoManage.manage_list(&ManageFilter::default(), 0, 1)).map(|_| ()),
+            failed
+        );
+    }
+}

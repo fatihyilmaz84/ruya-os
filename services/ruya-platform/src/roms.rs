@@ -48,20 +48,22 @@ use crate::limits::{
     REQUEST_FOR,
 };
 use crate::registry::Handler;
+use crate::roms_manage::{served_record, Table};
 use crate::Status;
 
 pub const INTERFACE: &str = "org.ruyaos.Platform1.Roms";
 
-/// The keys of the ROM record `ListRoms` forwards (A1; the XML's Entry block, which
-/// `tests/contract.rs` checks this against).
-pub const ROM_KEYS: &[&str] = &[
-    "id",
-    "title",
-    "system",
-    "region",
-    "hashes",
-    "members",
-    "available",
+/// The table of the ROM record `ListRoms` serves, each key with its signature (A1; the XML's
+/// Entry block, which `tests/contract.rs` checks this against): every record GameData1 gives is
+/// rebuilt from it (`roms_manage::served_record`, ADR-048 A12.2 point 2).
+pub const ROM_KEYS: Table = &[
+    ("id", "s"),
+    ("title", "s"),
+    ("system", "s"),
+    ("region", "s"),
+    ("hashes", "a{ss}"),
+    ("members", "a(sta{ss})"),
+    ("available", "b"),
 ];
 
 /// The keys of `ListAccessRequests`' Request record (`roms_dbus::request_record`).
@@ -1271,7 +1273,7 @@ pub fn next_deadline(door: &mut Platform) -> Option<Instant> {
 }
 
 /// `Roms.ListRoms(scope, offset, limit)` from `caller`: one page (at most [`MAX_PAGE`]) of the
-/// records GameData1 gives, forwarded unchanged. `held` is the entries the instance holds this
+/// records GameData1 gives, each rebuilt from [`ROM_KEYS`]. `held` is the entries the instance holds this
 /// time (a pick, a hash, a launch), a system id that system's (`roms.<system>` or `roms.all`),
 /// `all` the collection (`roms.all`); outside a grant `not-allowed`, before any GameData1 call.
 pub async fn list_roms<G: GameData>(
@@ -1290,7 +1292,10 @@ pub async fn list_roms<G: GameData>(
         return Ok(Vec::new());
     };
     match gd.list_entries(&filter, offset, limit).await {
-        Ok(entries) => Ok(entries.into_iter().map(|e| e.record).collect()),
+        Ok(entries) => Ok(entries
+            .into_iter()
+            .map(|e| served_record(ROM_KEYS, e.record))
+            .collect()),
         Err(_) => Err(Status::Failed),
     }
 }
@@ -1481,7 +1486,8 @@ fn open_end(
 mod tests {
     use super::*;
     use crate::door::tests::{directory, App, World, APP, OTHER};
-    use crate::gamedata::fake::{entry, sha1, FakeEntry, FakeFd, FakeGameData};
+    use crate::gamedata::fake::{entry, sha1, FakeFd, FakeGameData, FakeValue};
+    use crate::gamedata::Record;
     use futures_lite::future::block_on;
     use std::time::Duration;
 
@@ -1589,7 +1595,7 @@ mod tests {
             block_on(open_rom(&self.core, &self.gd, &a.caller(), id, now))
         }
 
-        fn list(&self, a: &App, scope: &str) -> Result<Vec<FakeEntry>, Status> {
+        fn list(&self, a: &App, scope: &str) -> Result<Vec<Record<FakeValue>>, Status> {
             block_on(list_roms(
                 &self.core,
                 &self.gd,
@@ -2385,8 +2391,39 @@ mod tests {
         );
         drop(set);
         let listed = t.list(&apps[0], "held").expect("held");
-        let record = t.gd.entries.lock().expect("fake")[1].clone();
-        assert_eq!(listed, [record], "one record per set, forwarded unchanged");
+        let record = t.gd.entries.lock().expect("fake")[1].record();
+        assert_eq!(
+            listed,
+            [record],
+            "one record per set, every key of it served"
+        );
+    }
+
+    /// ListRoms rebuilds every record from its table (ADR-048 A12.2 point 2): a key GameData1
+    /// should not serve (a path, a mount, a volume, a dir) and a key of another signature never
+    /// reach the app; the optional `region` may be absent.
+    #[test]
+    fn list_roms_serves_only_the_tables_keys() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, ALL_KEY, true);
+        let planted = |key: &str, value: FakeValue| (key.to_owned(), value);
+        t.gd.entries.lock().expect("fake")[0].extra = [
+            planted("path", FakeValue::Text("/var/lib/ruyaos/roms/snes".into())),
+            planted("mount_point", FakeValue::Text("/run/media/x".into())),
+            planted("volume", FakeValue::Text("vol-1".into())),
+            planted("dir", FakeValue::Text("snes".into())),
+            planted("region", FakeValue::Other("u")),
+        ]
+        .into();
+        let listed = t.list(&apps[0], "all").expect("allowed");
+        let keys: BTreeSet<&str> = listed[0].keys().map(String::as_str).collect();
+        let want: BTreeSet<&str> = ["id", "title", "system", "hashes", "members", "available"]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            keys, want,
+            "the table's keys; a region of another signature is dropped"
+        );
     }
 
     #[test]

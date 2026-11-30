@@ -214,6 +214,7 @@ mod serve {
                 .serve_at(OBJECT_PATH, objects.lifecycle)?
                 .serve_at(OBJECT_PATH, objects.manage)?
                 .serve_at(OBJECT_PATH, objects.roms)?
+                .serve_at(OBJECT_PATH, objects.roms_manage)?
                 .serve_at(MOCK_PATH, objects.control)?
                 .build()
                 .await?;

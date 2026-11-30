@@ -1,13 +1,17 @@
-//! The manager door's pure core (`org.ruyaos.Platform1.RomsManage`, ADR-048 A12 and A12.1; the
-//! D-Bus surface, the bus policy, the mock and the conformance cases are M2). The ROM Manager
-//! app reads and changes the console's collection through it.
+//! The manager door's pure core (`org.ruyaos.Platform1.RomsManage`, ADR-048 A12, A12.1 and
+//! A12.2; the D-Bus adapter is `roms_manage_dbus.rs`). The ROM Manager app reads and changes the
+//! console's collection through it. The interface is served untagged and closed (no
+//! default-context allow) until GameData1 serves the forwarded members (RUY-1366) and the image's
+//! installation is proven (A12.2 point 6; opening it is RUY-1390).
 //!
 //! - **Who gets in**, in this order on every call: the caller's identity and rate
 //!   (`Platform::identify_caller`, the active profile only), the admission list (the app ids of
-//!   [`MANAGER_APPS_FILE`], [`ManagerApps`]), never a guest (temporary, or a kept profile with
-//!   the guest role), then `roms.manage` (allowed while unset; an admin may deny it per
+//!   [`MANAGER_APPS_FILE`], [`ManagerApps`]) and the installation (the instance's `app-path` lies
+//!   under [`IMAGE_APPS`]`/<id>/`, A12.2 point 3), never a guest (temporary, or a kept profile
+//!   with the guest role), then `roms.manage` (allowed while unset; an admin may deny it per
 //!   profile), then the role ([`Op::admin_only`]), and only then the arguments: an app that is not
-//!   admitted learns nothing of what it sent. Every refusal is `not-allowed`.
+//!   admitted learns nothing of what it sent. Every refusal is `not-allowed`. The same gate, its
+//!   rate aside, runs again for every signal at send time ([`recipients`]).
 //! - **Requests** ([`request`]): `start-import` and `delete` (and `play`, declared but not built)
 //!   return `(status, request)` at once; the shell shows its card over the frozen app, executes
 //!   the action itself through GameData1 and answers ([`answer`]); the app hears
@@ -16,12 +20,17 @@
 //!   with the shell's answer, its instance, its profile, [`REQUEST_FOR`] or a deny of
 //!   `roms.manage` (`cancelled`, the shell told). There is no app-side cancel in v1.
 //! - **Direct calls** forward to GameData1 ([`GameDataManage`]); FixMatch and SetSetting are an
-//!   admin's. Who may cancel which job is GameData1's rule (A12.1 point 5): the door checks
-//!   admission and guest only and keeps no job map. Sets are one entry: the door checks the
-//!   entry ids' form, that they are distinct and at most [`MAX_PAGE`]; all or nothing is the
-//!   executor's (GameData1).
-//! - **No path, no volume**: every record and id is opaque (A12 point 2); the record keys are the
-//!   constants below, and a job record is rebuilt from [`JOB_KEYS`] alone ([`job_record`]).
+//!   admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
+//!   the door passes (the caller's profile and whether it is an admin, A12.2 point 1); the door
+//!   keeps no job map. Sets are one entry: the door checks the entry ids' form, that they are
+//!   distinct and at most [`MAX_PAGE`]; all or nothing is the executor's (GameData1).
+//! - **No path, no volume**: every record and id is opaque (A12 point 2). Every record the door
+//!   serves is rebuilt from its table ([`served_record`] over the (key, signature) constants
+//!   below, A12.2 point 2): another key, or a key of another signature, is dropped. A job's `mine`
+//!   is the door's own (the job's owner is the caller's profile), never GameData1's.
+//! - **Signals** (A12.2 point 5): `EntriesChanged` carries at most [`MAX_PAGE`] ids
+//!   ([`entries_changed`]), `JobChanged` at most two a second per job with its final state always
+//!   sent ([`JobPacer`]), each only to [`recipients`].
 //!
 //! The forwarded flows take the core's lock only between the GameData1 calls, never across one.
 
@@ -29,7 +38,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ruya_flatpak::valid_app_id;
 use ruya_ids::valid_entry_id;
@@ -38,7 +47,8 @@ use ruya_systems::Systems;
 use crate::capabilities::{State, ROMS_MANAGE};
 use crate::door::{arg, with, Gate, Platform};
 use crate::gamedata::{
-    Fix, GameDataManage, GameDataStatus, ManageFilter, Record, RecordValue, Setting, SystemCount,
+    Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, RecordValue, Setting,
+    SystemCount,
 };
 use crate::identity::{Caller, Identity};
 use crate::limits::{
@@ -57,39 +67,104 @@ pub const INTERFACE: &str = "org.ruyaos.Platform1.RomsManage";
 /// apps only in v1).
 pub const MANAGER_APPS_FILE: &str = "/usr/share/ruyaos/platform/manager-apps";
 
+/// The image's read-only Flatpak installation's apps (`/etc/flatpak/installations.d/ruyaos.conf`):
+/// a manager app is admitted only when its instance runs from `<this>/<its id>/` (A12.2 point 3).
+pub const IMAGE_APPS: &str = "/usr/lib/ruyaos/flatpak/app";
+
 /// The console's own collection, the one location of v1 (A12.1 point 1).
 pub const INTERNAL: &str = "internal";
 
-// ---- the records' keys (A12.8, A12.1); M2's XML blocks must list exactly these ----
+// ---- the records' tables (A12.8, A12.1, A12.2); each equals its block of Platform1.xml ----
 
-/// ManageEntry (`ListEntries`): the ROM record (`roms::ROM_KEYS`) and the manager's keys.
-pub const ENTRY_KEYS: &[&str] = &[
-    "id",
-    "title",
-    "system",
-    "region",
-    "hashes",
-    "members",
-    "available",
-    "location",
-    "identified",
-    "match",
-    "added",
-    "missing",
+/// A served record's table: each key with its D-Bus signature. Records are flat: no table holds
+/// an `a{sv}` or `aa{sv}` value (A12.2 point 2).
+pub type Table = &'static [(&'static str, &'static str)];
+
+/// ManageEntry (`ListEntries`): the ROM record (`roms::ROM_KEYS`, every key with its signature)
+/// and the manager's keys.
+pub const ENTRY_KEYS: Table = &[
+    ("id", "s"),
+    ("title", "s"),
+    ("system", "s"),
+    ("region", "s"),
+    ("hashes", "a{ss}"),
+    ("members", "a(sta{ss})"),
+    ("available", "b"),
+    ("location", "s"),
+    ("identified", "b"),
+    ("match", "s"),
+    ("added", "t"),
+    ("missing", "as"),
 ];
-/// Location (`ListLocations`, forwarded unchanged).
-pub const LOCATION_KEYS: &[&str] = &["id", "name", "kind", "present", "entries", "bytes", "free"];
+/// Location (`ListLocations`).
+pub const LOCATION_KEYS: Table = &[
+    ("id", "s"),
+    ("name", "s"),
+    ("kind", "s"),
+    ("present", "b"),
+    ("entries", "u"),
+    ("bytes", "t"),
+    ("free", "t"),
+];
 /// Candidate (`Candidates`).
-pub const CANDIDATE_KEYS: &[&str] = &["match", "title", "system", "region"];
+pub const CANDIDATE_KEYS: Table = &[
+    ("match", "s"),
+    ("title", "s"),
+    ("system", "s"),
+    ("region", "s"),
+];
 /// Settings (`GetSettings`).
-pub const SETTINGS_KEYS: &[&str] = &["artwork"];
+pub const SETTINGS_KEYS: Table = &[("artwork", "b")];
 /// ManageJob (`ListJobs`, `JobChanged`): the one allow-list with each key's signature, shared
-/// with ruya-gamedata (A12.1 point 5).
+/// with ruya-gamedata (A12.1 point 5). Its `mine` is the door's ([`served_job`]).
 pub use ruya_jobs::record::ROM_JOB_KEYS as JOB_KEYS;
 /// The job kinds the door serves.
 pub use ruya_jobs::record::ROM_JOB_KINDS as JOB_KINDS;
-/// ManageRequest (`ListAccessRequests`' manage requests, `ManageRequested`'s arguments).
+/// ManageRequest (`ListAccessRequests`' manage requests, `ManageRequested`'s arguments): built
+/// by the door itself.
 pub const MANAGE_REQUEST_KEYS: &[&str] = &["request", "profile", "app", "action", "args"];
+
+/// The record `record` as the door serves it: only the keys of `table`, each with its signature
+/// there; every other key, and a key of another signature, is dropped (A12.2 point 2). Both ROM
+/// doors build every forwarded record with it, so a GameData1 bug that served a `path` reaches no
+/// app.
+pub fn served_record<V, R>(table: Table, record: impl IntoIterator<Item = (String, V)>) -> R
+where
+    V: RecordValue,
+    R: FromIterator<(String, V)>,
+{
+    record
+        .into_iter()
+        .filter(|(key, value)| {
+            table
+                .iter()
+                .any(|(k, sig)| k == key && value.signature() == *sig)
+        })
+        .collect()
+}
+
+/// A job record as the door serves it to `profile`: a job of a served kind ([`JOB_KINDS`]),
+/// rebuilt from [`JOB_KEYS`], with `mine` the door's own (its `owner` is `profile`; a `mine` of
+/// GameData1's is dropped, A12.2 point 1). `None` for a job of another kind.
+pub fn served_job<V: RecordValue>(
+    owner: &str,
+    record: Record<V>,
+    profile: &str,
+) -> Option<Record<V>> {
+    let kind = record.get("kind").and_then(|v| v.text())?;
+    if !JOB_KINDS.contains(&kind) {
+        return None;
+    }
+    let mut served: Record<V> = served_record(
+        JOB_KEYS,
+        record.into_iter().filter(|(key, _)| key != "mine"),
+    );
+    served.insert(
+        "mine".to_owned(),
+        V::boolean(!owner.is_empty() && owner == profile),
+    );
+    Some(served)
+}
 
 /// `ListEntries`' `state` filter.
 const ENTRY_STATES: &[&str] = &["unidentified", "needs-system", "unavailable"];
@@ -128,6 +203,11 @@ impl ManagerApps {
 
     pub fn contains(&self, app_id: &str) -> bool {
         self.0.contains(app_id)
+    }
+
+    /// The listed app ids, sorted.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
     }
 }
 
@@ -180,11 +260,30 @@ impl Op {
     }
 }
 
+/// An argument the door reads only once the caller passed the gate: a dict or a value as the
+/// adapter holds it, bounded and copied then (the order bucket, admit, cap, copy, parse; RUY-1369
+/// bounds the copy), or one a test already holds. An app that is not admitted costs no copy.
+pub trait Unread<T>: Sync {
+    fn read(&self) -> Result<T, Status>;
+}
+
+impl Unread<Args> for Args {
+    fn read(&self) -> Result<Args, Status> {
+        Ok(self.clone())
+    }
+}
+
+impl Unread<ArgValue> for ArgValue {
+    fn read(&self) -> Result<ArgValue, Status> {
+        Ok(self.clone())
+    }
+}
+
 /// A request as the app sent it, before its arguments are read (after admission and role).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum Asked<'a> {
     /// `StartImport(args)`: `location`, the copy target, default [`INTERNAL`].
-    StartImport(&'a Args),
+    StartImport(&'a dyn Unread<Args>),
     /// `Delete(ids)`.
     Delete(&'a [String]),
     /// `Play(id)`.
@@ -203,6 +302,7 @@ impl Asked<'_> {
     fn parse(&self) -> Result<Action, Status> {
         match self {
             Asked::StartImport(args) => {
+                let args = args.read()?;
                 if args.keys().any(|k| k != "location") {
                     return Err(Status::InvalidArgument);
                 }
@@ -338,29 +438,42 @@ impl Setting {
     }
 }
 
-/// A job record as the door serves it: a job of a served kind, rebuilt from [`JOB_KEYS`] alone;
-/// a key of the wrong type is dropped. `None` for a job of another kind.
-pub fn job_record<V: RecordValue>(mut record: Record<V>) -> Option<Record<V>> {
-    let kind = record.get("kind").and_then(|v| v.text())?;
-    if !JOB_KINDS.contains(&kind) {
-        return None;
-    }
-    Some(
-        JOB_KEYS
-            .iter()
-            .filter_map(|(key, sig)| {
-                record
-                    .remove(*key)
-                    .filter(|v| v.signature() == *sig)
-                    .map(|v| ((*key).to_owned(), v))
-            })
-            .collect(),
-    )
-}
-
 // ---- the gate ----
 
-/// Is the caller admitted for `op` (`None`: a read or `CancelJob`)? The order is the module's.
+/// Does the instance run from the image's installation of its own id (A12.2 point 3)? Its
+/// `app-path` as a string (no `..`, `identity.rs`), never a look at the file system.
+fn installed_in_image(who: &Identity) -> bool {
+    let root = format!("{IMAGE_APPS}/{}/", who.app_id);
+    who.app_path
+        .as_deref()
+        .is_some_and(|path| path.starts_with(&root))
+}
+
+/// Is the identified caller `who` admitted for `op` (`None`: a read, `CancelJob` or a signal)?
+/// Everything of the gate but the identity and its rate, which a signal at send time does not
+/// spend ([`recipients`]). The order is the module's.
+fn admits(door: &Platform, who: &Identity, op: Option<Op>) -> Result<(), Status> {
+    if who.profile != door.active() {
+        return Err(Status::NotAllowed);
+    }
+    if !door.is_manager_app(&who.app_id) || !installed_in_image(who) {
+        return Err(Status::NotAllowed);
+    }
+    // Before the key: with its default allow a guest would pass it.
+    if door.plays_as_guest(&who.profile) {
+        return Err(Status::NotAllowed);
+    }
+    if door.use_states(who, &[ROMS_MANAGE])?[0] != State::Allow {
+        return Err(Status::NotAllowed);
+    }
+    if op.is_some_and(Op::admin_only) && !door.is_admin(&who.profile) {
+        return Err(Status::NotAllowed);
+    }
+    Ok(())
+}
+
+/// Is the caller admitted for `op`: its identity and rate (the active profile only), then
+/// [`admits`].
 fn admit(
     door: &mut Platform,
     caller: &Caller<'_>,
@@ -368,19 +481,7 @@ fn admit(
     now: Instant,
 ) -> Result<Identity, Status> {
     let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
-    if !door.is_manager_app(&who.app_id) {
-        return Err(Status::NotAllowed);
-    }
-    // Before the key: with its default allow a guest would pass it.
-    if door.plays_as_guest(&who.profile) {
-        return Err(Status::NotAllowed);
-    }
-    if door.use_states(&who, &[ROMS_MANAGE])?[0] != State::Allow {
-        return Err(Status::NotAllowed);
-    }
-    if op.is_some_and(Op::admin_only) && !door.is_admin(&who.profile) {
-        return Err(Status::NotAllowed);
-    }
+    admits(door, &who, op)?;
     Ok(who)
 }
 
@@ -682,29 +783,39 @@ pub fn next_deadline(door: &mut Platform) -> Option<Instant> {
 
 // ---- the forwarded calls ----
 
-/// GameData1's refusal as the door's status (A12 point 7); an unknown one is `failed`.
+/// GameData1's refusal as the door's status (A12 point 7, A12.2 point 6: its `not-allowed` stays
+/// `not-allowed`); an unknown one is `failed`.
 fn forwarded(status: GameDataStatus) -> Status {
     match status {
         GameDataStatus::InvalidArgument => Status::InvalidArgument,
         GameDataStatus::NotFound => Status::NotFound,
+        GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Ok | GameDataStatus::Failed => Status::Failed,
     }
 }
 
-/// The gate, then `check` on the door (the arguments), under the core's lock; never across the
-/// GameData1 call that follows.
+/// The gate, then `check` on the door with who called (the arguments), under the core's lock;
+/// never across the GameData1 call that follows.
 fn begin<T>(
     core: &Mutex<Platform>,
     caller: &Caller<'_>,
     op: Option<Op>,
     now: Instant,
-    check: impl FnOnce(&Platform) -> Result<T, Status>,
+    check: impl FnOnce(&Platform, &Identity) -> Result<T, Status>,
 ) -> Result<T, Status> {
     with(core, |door| {
-        admit(door, caller, op, now)?;
-        check(door)
+        let who = admit(door, caller, op, now)?;
+        check(door, &who)
     })
     .ok_or(Status::Failed)?
+}
+
+/// Each of `records` rebuilt from `table` ([`served_record`]).
+fn served_all<V: RecordValue>(table: Table, records: Vec<Record<V>>) -> Vec<Record<V>> {
+    records
+        .into_iter()
+        .map(|record| served_record(table, record))
+        .collect()
 }
 
 fn status_of(answer: Result<(), Status>) -> Status {
@@ -716,21 +827,23 @@ pub async fn list_entries<G: GameDataManage>(
     core: &Mutex<Platform>,
     gd: &G,
     caller: &Caller<'_>,
-    filter: &Args,
+    filter: &(impl Unread<Args> + ?Sized),
     offset: u32,
     limit: u32,
     now: Instant,
 ) -> Result<Vec<Record<G::Value>>, Status> {
-    let filter = begin(core, caller, None, now, |door| {
-        manage_filter(filter, door.systems())
+    let filter = begin(core, caller, None, now, |door, _| {
+        manage_filter(&filter.read()?, door.systems())
     })?;
     let limit = limit.min(MAX_PAGE);
     if limit == 0 {
         return Ok(Vec::new());
     }
-    gd.manage_list(&filter, offset, limit)
+    let page = gd
+        .manage_list(&filter, offset, limit)
         .await
-        .map_err(forwarded)
+        .map_err(forwarded)?;
+    Ok(served_all(ENTRY_KEYS, page))
 }
 
 /// `ListSystems()`: (id, name, entries, bytes) per system.
@@ -740,7 +853,7 @@ pub async fn list_systems<G: GameDataManage>(
     caller: &Caller<'_>,
     now: Instant,
 ) -> Result<Vec<SystemCount>, Status> {
-    begin(core, caller, None, now, |_| Ok(()))?;
+    begin(core, caller, None, now, |_, _| Ok(()))?;
     gd.manage_systems().await.map_err(forwarded)
 }
 
@@ -754,7 +867,7 @@ pub async fn candidates<G: GameDataManage>(
     query: &str,
     now: Instant,
 ) -> Result<Vec<Record<G::Value>>, Status> {
-    let id = begin(core, caller, None, now, |_| {
+    let id = begin(core, caller, None, now, |_, _| {
         if !query.is_empty() {
             arg(query, MAX_QUERY)?;
         }
@@ -762,7 +875,7 @@ pub async fn candidates<G: GameDataManage>(
     })?;
     let mut found = gd.candidates(&id, query).await.map_err(forwarded)?;
     found.truncate(MAX_CANDIDATES);
-    Ok(found)
+    Ok(served_all(CANDIDATE_KEYS, found))
 }
 
 /// `FixMatch(id, fix)`, an admin's: exactly one of `match`, `system` or `title`.
@@ -771,11 +884,11 @@ pub async fn fix_match<G: GameDataManage>(
     gd: &G,
     caller: &Caller<'_>,
     id: &str,
-    fix: &Args,
+    fix: &(impl Unread<Args> + ?Sized),
     now: Instant,
 ) -> Status {
-    let checked = begin(core, caller, Some(Op::FixMatch), now, |door| {
-        Ok((entry_id(id)?, Fix::parse(fix, door.systems())?))
+    let checked = begin(core, caller, Some(Op::FixMatch), now, |door, _| {
+        Ok((entry_id(id)?, Fix::parse(&fix.read()?, door.systems())?))
     });
     let (id, fix) = match checked {
         Ok(checked) => checked,
@@ -791,8 +904,9 @@ pub async fn get_settings<G: GameDataManage>(
     caller: &Caller<'_>,
     now: Instant,
 ) -> Result<Record<G::Value>, Status> {
-    begin(core, caller, None, now, |_| Ok(()))?;
-    gd.get_settings().await.map_err(forwarded)
+    begin(core, caller, None, now, |_, _| Ok(()))?;
+    let settings = gd.get_settings().await.map_err(forwarded)?;
+    Ok(served_record(SETTINGS_KEYS, settings))
 }
 
 /// `SetSetting(key, value)`, an admin's.
@@ -801,31 +915,36 @@ pub async fn set_setting<G: GameDataManage>(
     gd: &G,
     caller: &Caller<'_>,
     key: &str,
-    value: &ArgValue,
+    value: &(impl Unread<ArgValue> + ?Sized),
     now: Instant,
 ) -> Status {
-    match begin(core, caller, Some(Op::SetSetting), now, |_| {
-        Setting::parse(key, value)
+    match begin(core, caller, Some(Op::SetSetting), now, |_, _| {
+        Setting::parse(key, &value.read()?)
     }) {
         Ok(setting) => status_of(gd.set_setting(setting).await.map_err(forwarded)),
         Err(status) => status,
     }
 }
 
-/// `ListJobs()`: the jobs of the served kinds, each rebuilt from [`JOB_KEYS`] ([`job_record`]).
+/// `ListJobs()`: the jobs of the served kinds, each rebuilt for the caller ([`served_job`]: `mine`
+/// when the caller's profile started it).
 pub async fn list_jobs<G: GameDataManage>(
     core: &Mutex<Platform>,
     gd: &G,
     caller: &Caller<'_>,
     now: Instant,
 ) -> Result<Vec<Record<G::Value>>, Status> {
-    begin(core, caller, None, now, |_| Ok(()))?;
+    let profile = begin(core, caller, None, now, |_, who| Ok(who.profile.clone()))?;
     let jobs = gd.list_jobs().await.map_err(forwarded)?;
-    Ok(jobs.into_iter().filter_map(job_record).collect())
+    Ok(jobs
+        .into_iter()
+        .filter_map(|(owner, record)| served_job(&owner, record, &profile))
+        .collect())
 }
 
-/// `CancelJob(id)`: whose job may be cancelled is GameData1's rule; the door admits and
-/// forwards.
+/// `CancelJob(id)`: whose job may be cancelled is GameData1's rule, applied to the actor the door
+/// identified (the caller's profile and whether it is an admin, A12.2 point 1); its `not-allowed`
+/// comes back unchanged.
 pub async fn cancel_job<G: GameDataManage>(
     core: &Mutex<Platform>,
     gd: &G,
@@ -833,10 +952,15 @@ pub async fn cancel_job<G: GameDataManage>(
     id: &str,
     now: Instant,
 ) -> Status {
-    match begin(core, caller, None, now, |_| {
-        Ok(arg(id, MAX_JOB_ID)?.to_owned())
-    }) {
-        Ok(id) => status_of(gd.cancel_job(&id).await.map_err(forwarded)),
+    let checked = begin(core, caller, None, now, |door, who| {
+        let actor = Actor {
+            profile: who.profile.clone(),
+            admin: door.is_admin(&who.profile),
+        };
+        Ok((arg(id, MAX_JOB_ID)?.to_owned(), actor))
+    });
+    match checked {
+        Ok((id, actor)) => status_of(gd.cancel_job(&id, &actor).await.map_err(forwarded)),
         Err(status) => status,
     }
 }
@@ -848,19 +972,160 @@ pub async fn import_available<G: GameDataManage>(
     caller: &Caller<'_>,
     now: Instant,
 ) -> Result<bool, Status> {
-    begin(core, caller, None, now, |_| Ok(()))?;
+    begin(core, caller, None, now, |_, _| Ok(()))?;
     gd.import_available().await.map_err(forwarded)
 }
 
-/// `ListLocations()`: the Location records, forwarded unchanged (A12.1 point 1).
+/// `ListLocations()`: the Location records, each rebuilt from [`LOCATION_KEYS`] (A12.2 point 2
+/// withdraws A12.1 point 1's "unchanged").
 pub async fn list_locations<G: GameDataManage>(
     core: &Mutex<Platform>,
     gd: &G,
     caller: &Caller<'_>,
     now: Instant,
 ) -> Result<Vec<Record<G::Value>>, Status> {
-    begin(core, caller, None, now, |_| Ok(()))?;
-    gd.list_locations().await.map_err(forwarded)
+    begin(core, caller, None, now, |_, _| Ok(()))?;
+    let locations = gd.list_locations().await.map_err(forwarded)?;
+    Ok(served_all(LOCATION_KEYS, locations))
+}
+
+// ---- the signals (A12.2 point 5) ----
+
+/// A connection a RomsManage signal goes to: its unique name and its profile (a job's `mine`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipient {
+    pub name: String,
+    pub profile: String,
+}
+
+/// Who a RomsManage signal goes to now: every connection registered for its lifecycle events
+/// (`Lifecycle.Register`, the opt-in) whose instance passes the gate again ([`admits`], the rate
+/// aside): a listed app from the image's installation, of the active profile, no guest, its
+/// `roms.manage` allowed. An app that is not listed costs no permission read.
+pub fn recipients(door: &mut Platform) -> Vec<Recipient> {
+    let names = crate::lifecycle::registered(door);
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let who = door.identity_of(&name)?;
+            if !door.is_manager_app(&who.app_id) || admits(door, who, None).is_err() {
+                return None;
+            }
+            let profile = who.profile.clone();
+            Some(Recipient { name, profile })
+        })
+        .collect()
+}
+
+/// `EntriesChanged(added, removed, changed)` as the door sends it, from GameData1's: only entry
+/// ids, and at most [`MAX_PAGE`] across the three arrays; above that, or when GameData1 sent all
+/// three empty, all three are empty, which means "list again" (A12.2 point 5).
+pub fn entries_changed(
+    added: Vec<String>,
+    removed: Vec<String>,
+    changed: Vec<String>,
+) -> [Vec<String>; 3] {
+    let ids = |list: Vec<String>| -> Vec<String> {
+        list.into_iter().filter(|id| valid_entry_id(id)).collect()
+    };
+    let lists = [ids(added), ids(removed), ids(changed)];
+    if lists.iter().map(Vec::len).sum::<usize>() > MAX_PAGE as usize {
+        return Default::default();
+    }
+    lists
+}
+
+/// At most two `JobChanged` a second per job (A12.2 point 5).
+pub const JOB_INTERVAL: Duration = Duration::from_millis(500);
+
+/// One job's pacing: when it was last sent and the latest record held back since.
+#[derive(Debug)]
+struct Paced<V> {
+    last: Instant,
+    held: Option<(String, Record<V>)>,
+}
+
+/// Paces GameData1's `JobChanged(owner, job)` for the door: a job's change goes out at once when
+/// none went in the last [`JOB_INTERVAL`], else the latest one waits until the interval is over
+/// ([`JobPacer::due`]); a job's final state (`state` "finished") always goes out at once and ends
+/// its pacing. A job of another kind is not served. The records are GameData1's: [`served_job`]
+/// rebuilds them per recipient.
+#[derive(Debug)]
+pub struct JobPacer<V> {
+    jobs: BTreeMap<String, Paced<V>>,
+}
+
+impl<V> Default for JobPacer<V> {
+    fn default() -> Self {
+        JobPacer {
+            jobs: BTreeMap::new(),
+        }
+    }
+}
+
+impl<V: RecordValue> JobPacer<V> {
+    /// A change of a job: `Some` to send now, `None` held back (or not served).
+    pub fn offer(
+        &mut self,
+        owner: String,
+        record: Record<V>,
+        now: Instant,
+    ) -> Option<(String, Record<V>)> {
+        let text = |key: &str| record.get(key).and_then(|v| v.text());
+        if !text("kind").is_some_and(|kind| JOB_KINDS.contains(&kind)) {
+            return None;
+        }
+        let id = text("id")?.to_owned();
+        if text("state") == Some(ruya_jobs::record::State::Finished.as_str()) {
+            self.jobs.remove(&id);
+            return Some((owner, record));
+        }
+        match self.jobs.get_mut(&id) {
+            Some(paced) if now < paced.last + JOB_INTERVAL => {
+                paced.held = Some((owner, record));
+                None
+            }
+            _ => {
+                self.jobs.insert(
+                    id,
+                    Paced {
+                        last: now,
+                        held: None,
+                    },
+                );
+                Some((owner, record))
+            }
+        }
+    }
+
+    /// The held changes whose interval is over at `now`, to send now; a job with nothing held
+    /// whose interval is over is forgotten (its next change goes out at once anyway).
+    pub fn due(&mut self, now: Instant) -> Vec<(String, Record<V>)> {
+        let mut out = Vec::new();
+        self.jobs.retain(|_, paced| {
+            if now < paced.last + JOB_INTERVAL {
+                return true;
+            }
+            match paced.held.take() {
+                Some(change) => {
+                    out.push(change);
+                    paced.last = now;
+                    true
+                }
+                None => false,
+            }
+        });
+        out
+    }
+
+    /// When the next held change is due, for the adapter's timer.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.jobs
+            .values()
+            .filter(|paced| paced.held.is_some())
+            .map(|paced| paced.last + JOB_INTERVAL)
+            .min()
+    }
 }
 
 #[cfg(test)]
@@ -892,11 +1157,35 @@ mod tests {
         )
     }
 
-    /// Apps of `(n, app, instance)`; profile `pg1` is uid 1004 (the temporary guest).
+    /// Apps of `(n, app, instance)`, each installed in the image's installation; profile `pg1` is
+    /// uid 1004 (the temporary guest).
     fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
+        let installed: Vec<(u32, &str, &str, String)> = apps
+            .iter()
+            .map(|(n, a, i)| {
+                (
+                    *n,
+                    *a,
+                    *i,
+                    format!("{IMAGE_APPS}/{a}/x86_64/stable/c0ffee/files"),
+                )
+            })
+            .collect();
+        let with: Vec<(u32, &str, &str, &str)> = installed
+            .iter()
+            .map(|(n, a, i, p)| (*n, *a, *i, p.as_str()))
+            .collect();
+        setup_at(&with)
+    }
+
+    /// Apps of `(n, app, instance, app-path)` ("": no app-path).
+    fn setup_at(apps: &[(u32, &str, &str, &str)]) -> (T, Vec<App>) {
         let mut w = World::new();
         w.users.0.insert(1004, "ruya-g1".into());
-        let apps = apps.iter().map(|(n, a, i)| w.app(*n, a, i)).collect();
+        let apps = apps
+            .iter()
+            .map(|(n, a, i, p)| w.app_at(*n, a, i, p))
+            .collect();
         let f = w.door();
         let mut door = f
             .door
@@ -1007,6 +1296,20 @@ mod tests {
         assert_eq!(ManagerApps::read(&file), ManagerApps::parse(MANAGER));
     }
 
+    /// The image's own file (one source: the developer mock reads it too) parses, names the ROM
+    /// Manager and only first-party ids (owner 2026-11-29; 10-stores 3.2 keeps `org.ruyaos.*` out
+    /// of third-party stores).
+    #[test]
+    fn the_images_admission_file_lists_first_party_apps_only() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
+        let apps = ManagerApps::read(&file).expect("the image's file parses");
+        assert!(apps.contains(MANAGER));
+        for id in apps.ids() {
+            assert!(id.starts_with("org.ruyaos."), "{id} is not first-party");
+        }
+    }
+
     /// Without the file read (a door with no admission list) nobody is admitted.
     #[test]
     fn without_the_admission_list_nobody_is_admitted() {
@@ -1110,6 +1413,168 @@ mod tests {
         );
     }
 
+    /// A listed id that does not run from the image's installation of that id is refused before
+    /// its arguments are read, on every member (A12.2 point 3): no app-path, a user install, a
+    /// look-alike id's folder, the installation's root itself. Nothing reaches GameData1.
+    #[test]
+    fn a_listed_id_outside_the_image_installation_is_not_allowed() {
+        let mine = format!("{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files");
+        let elsewhere = [
+            String::new(),
+            format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files"),
+            format!("/home/ruya-p1/.local/share/flatpak/app/{MANAGER}/current"),
+            format!("{IMAGE_APPS}/{MANAGER}.Evil/x86_64/stable/c0ffee/files"),
+            format!("{IMAGE_APPS}/{MANAGER}"),
+            format!("{IMAGE_APPS}/org.example.Racer/x86_64/stable/c0ffee/files"),
+            format!("/x{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files"),
+        ];
+        let mut apps: Vec<(u32, &str, &str, &str)> = vec![(1, MANAGER, "1", mine.as_str())];
+        let instances: Vec<String> = (0..elsewhere.len()).map(|n| (n + 2).to_string()).collect();
+        for (path, instance) in elsewhere.iter().zip(&instances) {
+            apps.push((1, MANAGER, instance, path));
+        }
+        let (t, apps) = setup_at(&apps);
+        let bad = vec!["../x".to_owned()];
+        let wrong_fix: Args = [("nonsense".to_owned(), ArgValue::Other)].into();
+        for (a, path) in apps[1..].iter().zip(&elsewhere) {
+            let c = a.caller();
+            assert_eq!(
+                t.ask(a, Asked::Delete(&bad)),
+                Err(Status::NotAllowed),
+                "{path:?}"
+            );
+            assert_eq!(
+                t.ask(a, Asked::StartImport(&wrong_fix)),
+                Err(Status::NotAllowed)
+            );
+            assert_eq!(
+                block_on(fix_match(&t.core, &t.gd, &c, "x", &wrong_fix, t.now)),
+                Status::NotAllowed
+            );
+            assert_eq!(
+                block_on(set_setting(
+                    &t.core,
+                    &t.gd,
+                    &c,
+                    "dir",
+                    &ArgValue::Other,
+                    t.now
+                )),
+                Status::NotAllowed
+            );
+            assert_eq!(
+                block_on(cancel_job(&t.core, &t.gd, &c, "", t.now)),
+                Status::NotAllowed
+            );
+            assert_eq!(
+                block_on(list_entries(&t.core, &t.gd, &c, &wrong_fix, 0, 1, t.now)).err(),
+                Some(Status::NotAllowed)
+            );
+            assert_eq!(
+                block_on(candidates(&t.core, &t.gd, &c, "x", "", t.now)).err(),
+                Some(Status::NotAllowed)
+            );
+            assert_eq!(t.jobs(a).err(), Some(Status::NotAllowed));
+        }
+        assert!(t.gd.calls().is_empty(), "{:?}", t.gd.calls());
+        assert!(t.notices().is_empty());
+        assert_eq!(
+            t.ask(&apps[0], Asked::Delete(&bad)),
+            Err(Status::InvalidArgument),
+            "the installed one's arguments are read"
+        );
+    }
+
+    /// Counts its reads: the adapter's dict or value, converted only when read.
+    #[derive(Default)]
+    struct Counted(std::sync::atomic::AtomicUsize);
+
+    impl Counted {
+        fn reads(&self) -> usize {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn count(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl Unread<Args> for Counted {
+        fn read(&self) -> Result<Args, Status> {
+            self.count();
+            Ok(Args::new())
+        }
+    }
+
+    impl Unread<ArgValue> for Counted {
+        fn read(&self) -> Result<ArgValue, Status> {
+            self.count();
+            Ok(ArgValue::Bool(true))
+        }
+    }
+
+    /// A dict or a value argument is not even converted before the caller is admitted (the order
+    /// bucket, admit, cap, copy, parse): an unlisted app, a listed one outside the installation
+    /// and a guest cost no copy; an admitted one's arguments are read.
+    #[test]
+    fn no_argument_is_read_before_admission() {
+        let outside = format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files");
+        let installed = format!("{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files");
+        let racer = format!("{IMAGE_APPS}/{APP}/x86_64/stable/c0ffee/files");
+        let (t, apps) = setup_at(&[
+            (1, APP, "1", &racer),
+            (1, MANAGER, "2", &outside),
+            (3, MANAGER, "3", &installed),
+            (1, MANAGER, "4", &installed),
+        ]);
+        let arg = Counted::default();
+        let try_all = |a: &App| {
+            let c = a.caller();
+            let _ = t.ask(a, Asked::StartImport(&arg));
+            let _ = block_on(list_entries(&t.core, &t.gd, &c, &arg, 0, 1, t.now));
+            let _ = block_on(fix_match(&t.core, &t.gd, &c, &entry(1), &arg, t.now));
+            let _ = block_on(set_setting(&t.core, &t.gd, &c, "artwork", &arg, t.now));
+        };
+        try_all(&apps[0]);
+        try_all(&apps[1]);
+        t.active("p3");
+        try_all(&apps[2]);
+        assert_eq!(arg.reads(), 0, "refused before any read");
+        t.active("p1");
+        try_all(&apps[3]);
+        assert_eq!(arg.reads(), 4, "the admitted caller's arguments are read");
+    }
+
+    /// CancelJob passes the actor the door identified (A12.2 point 1): a standard profile's
+    /// reaches GameData1 with `admin` false, an admin's with true; GameData1's `not-allowed`
+    /// comes back unchanged.
+    #[test]
+    fn cancel_job_passes_the_actor_and_gamedata1s_refusal_comes_back() {
+        let (t, apps) = setup(&[(2, MANAGER, "1"), (1, MANAGER, "2")]);
+        t.active("p2");
+        *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::NotAllowed);
+        let c = apps[0].caller();
+        assert_eq!(
+            block_on(cancel_job(&t.core, &t.gd, &c, "job-9", t.now)),
+            Status::NotAllowed
+        );
+        t.active("p1");
+        *t.gd.fail.lock().expect("fake") = None;
+        assert_eq!(
+            block_on(cancel_job(
+                &t.core,
+                &t.gd,
+                &apps[1].caller(),
+                "job-9",
+                t.now
+            )),
+            Status::Ok
+        );
+        assert_eq!(
+            t.gd.calls(),
+            ["CancelJob job-9 p2 false", "CancelJob job-9 p1 true"]
+        );
+    }
+
     // ---- roles ----
 
     #[test]
@@ -1171,7 +1636,11 @@ mod tests {
             block_on(cancel_job(&t.core, &t.gd, &c, "job-1", t.now)),
             Status::Ok
         );
-        assert_eq!(t.gd.calls(), ["CancelJob job-1"]);
+        assert_eq!(
+            t.gd.calls(),
+            ["CancelJob job-1 p2 false"],
+            "the actor reaches GameData1: p2, no admin"
+        );
         assert!(t.ask(&apps[1], Asked::StartImport(&import())).is_ok());
 
         t.active("p1");
@@ -1221,7 +1690,7 @@ mod tests {
             ("a path", Asked::StartImport(&path("/run/media/x"))),
             (
                 "a key of no import",
-                Asked::StartImport(&[("ids".to_owned(), ArgValue::Other)].into()),
+                Asked::StartImport(&Args::from([("ids".to_owned(), ArgValue::Other)])),
             ),
             ("a play of no id", Asked::Play("x")),
         ] {
@@ -1508,16 +1977,16 @@ mod tests {
     /// or a directory (A12 point 11, A12.1 point 6).
     #[test]
     fn no_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
-        let jobs: Vec<&str> = JOB_KEYS.iter().map(|(k, _)| *k).collect();
-        let lists: [(&str, &[&str]); 8] = [
-            ("ManageEntry", ENTRY_KEYS),
-            ("Location", LOCATION_KEYS),
-            ("Candidate", CANDIDATE_KEYS),
-            ("Settings", SETTINGS_KEYS),
-            ("ManageJob", &jobs),
-            ("ManageRequest", MANAGE_REQUEST_KEYS),
-            ("Rom", crate::roms::ROM_KEYS),
-            ("Request", crate::roms::REQUEST_KEYS),
+        let names = |table: Table| -> Vec<&str> { table.iter().map(|(k, _)| *k).collect() };
+        let lists: [(&str, Vec<&str>); 8] = [
+            ("ManageEntry", names(ENTRY_KEYS)),
+            ("Location", names(LOCATION_KEYS)),
+            ("Candidate", names(CANDIDATE_KEYS)),
+            ("Settings", names(SETTINGS_KEYS)),
+            ("ManageJob", names(JOB_KEYS)),
+            ("ManageRequest", MANAGE_REQUEST_KEYS.to_vec()),
+            ("Rom", names(crate::roms::ROM_KEYS)),
+            ("Request", crate::roms::REQUEST_KEYS.to_vec()),
         ];
         for (record, keys) in lists {
             for key in keys {
@@ -1558,21 +2027,17 @@ mod tests {
             .collect()
     }
 
-    /// A job record is rebuilt from the allow-list: every other key of a full ruya-jobs record
-    /// (its extras `path` and `detail`, `app`, `source` and the rest) and a profile id never
-    /// pass, a key of the wrong type is dropped (a `mine` carrying a profile id), and a job of
-    /// another kind is not served (A12.1 points 5 and 6).
-    #[test]
-    fn a_job_record_keeps_only_the_allow_list() {
-        use ruya_jobs::record::{JobRecord, State as JobState};
-        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+    /// A full ruya-jobs record, of `p1`'s import, as the fake carries it, with a profile id and a
+    /// `mine` of GameData1's planted.
+    fn full_job(id: &str, state: ruya_jobs::record::State) -> Record<FakeValue> {
+        use ruya_jobs::record::JobRecord;
         let full = JobRecord {
-            id: "job-1".into(),
+            id: id.into(),
             source: "gamedata",
             kind: "rom-import",
             app: MANAGER.into(),
             title: "USB".into(),
-            state: JobState::Running,
+            state,
             status: String::new(),
             reason: String::new(),
             phase: "copy",
@@ -1590,29 +2055,280 @@ mod tests {
         };
         let mut job = fake_job(&full);
         job.insert("profile".into(), FakeValue::Text("p1".into()));
-        job.insert("mine".into(), FakeValue::Text("p1".into()));
+        job.insert("mine".into(), FakeValue::Bool(true));
+        job
+    }
+
+    /// A job record is rebuilt from the allow-list: every other key of a full ruya-jobs record
+    /// (its extras `path` and `detail`, `app`, `source` and the rest) and a profile id never
+    /// pass, and a job of another kind is not served (A12.1 points 5 and 6). `mine` is the
+    /// door's alone: GameData1's is dropped, and the door's says whether the job's owner is the
+    /// caller's profile (A12.2 point 1).
+    #[test]
+    fn a_job_record_keeps_only_the_allow_list_and_mine_is_the_doors() {
+        use ruya_jobs::record::State as JobState;
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let job = full_job("job-1", JobState::Running);
         let mut other = job.clone();
         other.insert("kind".into(), FakeValue::Text("install".into()));
-        *t.gd.jobs.lock().expect("fake") = vec![job.clone(), other];
+        let theirs = full_job("job-2", JobState::Running);
+        *t.gd.jobs.lock().expect("fake") = vec![
+            ("p1".into(), job.clone()),
+            ("p1".into(), other),
+            ("p2".into(), theirs),
+        ];
         let served = t.jobs(&apps[0]).expect("lists");
-        assert_eq!(served.len(), 1, "the other kind is not served");
+        assert_eq!(served.len(), 2, "the other kind is not served");
         let allowed: BTreeSet<&str> = JOB_KEYS.iter().map(|(k, _)| *k).collect();
         let kept: BTreeSet<&str> = served[0].keys().map(String::as_str).collect();
-        let mut want = allowed.clone();
-        want.remove("mine");
-        assert_eq!(kept, want, "a mine that is no boolean is dropped");
-        for key in job.keys() {
-            if !allowed.contains(key.as_str()) {
-                assert!(!served[0].contains_key(key), "{key}");
-            }
-        }
+        assert_eq!(kept, allowed, "every key of the allow-list, mine included");
         for never in ["path", "detail", "app", "source", "profile"] {
             assert!(job.contains_key(never), "{never}: the fake serves it");
             assert!(!served[0].contains_key(never), "{never}");
         }
-        job.insert("mine".into(), FakeValue::Other("b"));
-        let kept = job_record(job).expect("a served kind");
-        assert!(kept.contains_key("mine"), "a boolean mine passes");
+        assert_eq!(served[0]["mine"], FakeValue::Bool(true), "p1's own job");
+        assert_eq!(
+            served[1]["mine"],
+            FakeValue::Bool(false),
+            "p2's job, although GameData1 planted a mine true"
+        );
+        let mut wrong = job.clone();
+        wrong.insert("percent".into(), FakeValue::Text("40".into()));
+        let rebuilt = served_job("p1", wrong, "p1").expect("a served kind");
+        assert!(
+            !rebuilt.contains_key("percent"),
+            "a key of another signature"
+        );
+        assert_eq!(
+            served_job("", job, "p1").expect("served")["mine"],
+            FakeValue::Bool(false),
+            "an empty owner is nobody's"
+        );
+    }
+
+    /// Every forwarded record is rebuilt from its table (A12.2 point 2): a planted `path`,
+    /// `mount_point`, `volume_id` or `dir` and a key of another signature never reach the app; the
+    /// optional `region` may be absent; a full record keeps every key.
+    #[test]
+    fn every_forwarded_record_keeps_only_its_tables_keys() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let c = apps[0].caller();
+        /// A record of every key of `table` (a text for "s", else by signature), `skip` left
+        /// out, with the keys no table holds planted, and `wrong` of another signature.
+        fn record(table: Table, skip: &str, wrong: &str) -> Record<FakeValue> {
+            let mut r: Record<FakeValue> = table
+                .iter()
+                .filter(|(k, _)| *k != skip)
+                .map(|(k, sig)| {
+                    let v = if *sig == "s" {
+                        FakeValue::Text(format!("{k}-value"))
+                    } else {
+                        FakeValue::Other(sig)
+                    };
+                    ((*k).to_owned(), v)
+                })
+                .collect();
+            for (k, v) in [
+                ("path", "/var/lib/ruyaos/roms/snes/x"),
+                ("mount_point", "/run/media/ruya-p1/USB"),
+                ("volume_id", "vol-1"),
+                ("dir", "snes"),
+            ] {
+                r.insert(k.into(), FakeValue::Text(v.into()));
+            }
+            r.insert(wrong.into(), FakeValue::Other("aa{sv}"));
+            r
+        }
+        let keys = |r: &Record<FakeValue>| -> BTreeSet<String> { r.keys().cloned().collect() };
+        let want = |table: Table, without: &[&str]| -> BTreeSet<String> {
+            table
+                .iter()
+                .map(|(k, _)| (*k).to_owned())
+                .filter(|k| !without.contains(&k.as_str()))
+                .collect()
+        };
+
+        *t.gd.entries.lock().expect("fake") = vec![
+            record(ENTRY_KEYS, "region", "title"),
+            record(ENTRY_KEYS, "", "nothing"),
+        ];
+        let page =
+            block_on(list_entries(&t.core, &t.gd, &c, &Args::new(), 0, 10, t.now)).expect("lists");
+        assert_eq!(keys(&page[0]), want(ENTRY_KEYS, &["region", "title"]));
+        assert_eq!(keys(&page[1]), want(ENTRY_KEYS, &[]), "a full record");
+
+        *t.gd.candidate.lock().expect("fake") = record(CANDIDATE_KEYS, "region", "system");
+        let found = block_on(candidates(&t.core, &t.gd, &c, &entry(1), "", t.now)).expect("found");
+        assert_eq!(keys(&found[0]), want(CANDIDATE_KEYS, &["region", "system"]));
+
+        *t.gd.settings.lock().expect("fake") = record(SETTINGS_KEYS, "", "x");
+        let settings = block_on(get_settings(&t.core, &t.gd, &c, t.now)).expect("read");
+        assert_eq!(keys(&settings), want(SETTINGS_KEYS, &[]));
+
+        *t.gd.locations.lock().expect("fake") = vec![record(LOCATION_KEYS, "", "free")];
+        let locations = block_on(list_locations(&t.core, &t.gd, &c, t.now)).expect("listed");
+        assert_eq!(keys(&locations[0]), want(LOCATION_KEYS, &["free"]));
+    }
+
+    /// No table holds an a{sv} or aa{sv} value: records are flat (A12.2 point 2).
+    #[test]
+    fn records_are_flat() {
+        for table in [
+            ENTRY_KEYS,
+            LOCATION_KEYS,
+            CANDIDATE_KEYS,
+            SETTINGS_KEYS,
+            JOB_KEYS,
+            crate::roms::ROM_KEYS,
+        ] {
+            for (key, sig) in table {
+                assert!(!sig.contains("{sv}"), "{key} {sig}");
+            }
+        }
+    }
+
+    // ---- signals ----
+
+    /// The registered connections of `apps`, as `Lifecycle.Register` makes them.
+    fn register(t: &T, apps: &[&App]) {
+        for a in apps {
+            assert_eq!(
+                crate::lifecycle::register(&mut t.door(), &a.caller(), t.now),
+                Status::Ok
+            );
+        }
+    }
+
+    fn names(t: &T) -> Vec<String> {
+        recipients(&mut t.door())
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+    }
+
+    /// A signal goes only to registered connections of listed, installed apps that pass the gate
+    /// again when it is sent (A12.2 point 5): not an unregistered one, not another app, not one
+    /// outside the installation, and no longer after a deny, a profile switch or as a guest.
+    #[test]
+    fn signals_go_to_registered_admitted_instances_at_send_time() {
+        let outside = format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files");
+        let installed = format!("{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files");
+        let racer = format!("{IMAGE_APPS}/{APP}/x86_64/stable/c0ffee/files");
+        let (t, apps) = setup_at(&[
+            (1, MANAGER, "1", &installed),
+            (1, MANAGER, "2", &installed),
+            (1, APP, "3", &racer),
+            (1, MANAGER, "4", &outside),
+            (3, MANAGER, "5", &installed),
+        ]);
+        register(&t, &[&apps[0], &apps[2], &apps[3]]);
+        assert_eq!(
+            recipients(&mut t.door()),
+            [Recipient {
+                name: apps[0].name.clone(),
+                profile: "p1".into()
+            }],
+            "the registered, listed, installed instance alone"
+        );
+        t.deny("p1", MANAGER);
+        assert!(names(&t).is_empty(), "a deny of roms.manage");
+        assert_eq!(
+            t.door()
+                .clear_permission("p1", MANAGER, ROMS_MANAGE, Manager::Root),
+            Status::Ok
+        );
+        assert_eq!(names(&t), [apps[0].name.clone()], "cleared: allowed again");
+        t.active("p2");
+        assert!(names(&t).is_empty(), "another profile is active");
+        t.active("p3");
+        register(&t, &[&apps[4]]);
+        assert!(names(&t).is_empty(), "a guest-role profile hears nothing");
+        t.active("p1");
+        assert_eq!(names(&t), [apps[0].name.clone()]);
+    }
+
+    #[test]
+    fn entries_changed_carries_at_most_500_ids_else_list_again() {
+        let ids = |n: usize, from: usize| -> Vec<String> {
+            (from..from + n).map(|i| format!("{i:032x}")).collect()
+        };
+        let [a, r, c] = entries_changed(ids(200, 0), ids(200, 1000), ids(100, 2000));
+        assert_eq!((a.len(), r.len(), c.len()), (200, 200, 100), "500 pass");
+        let [a, r, c] = entries_changed(ids(200, 0), ids(200, 1000), ids(101, 2000));
+        assert!(
+            a.is_empty() && r.is_empty() && c.is_empty(),
+            "501: all three empty, list again"
+        );
+        let [a, r, c] = entries_changed(
+            vec!["/var/lib/ruyaos/roms".into(), entry(1)],
+            vec!["NOT-AN-ID".into()],
+            Vec::new(),
+        );
+        assert_eq!(
+            (a, r, c),
+            (vec![entry(1)], Vec::new(), Vec::new()),
+            "ids only"
+        );
+    }
+
+    fn job(id: &str, state: &str) -> Record<FakeValue> {
+        [
+            ("id".to_owned(), FakeValue::Text(id.into())),
+            ("kind".to_owned(), FakeValue::Text("rom-import".into())),
+            ("state".to_owned(), FakeValue::Text(state.into())),
+        ]
+        .into()
+    }
+
+    /// At most two JobChanged a second per job, the latest one sent once the interval is over,
+    /// and the final state at once (A12.2 point 5); another kind is not served.
+    #[test]
+    fn job_changes_are_paced_and_the_final_state_always_goes_out() {
+        let now = Instant::now();
+        let ms = |n: u64| now + Duration::from_millis(n);
+        let mut p = JobPacer::default();
+        let state = |sent: Option<(String, Record<FakeValue>)>| {
+            sent.and_then(|(_, r)| r.get("state").and_then(|v| v.text().map(str::to_owned)))
+        };
+        assert_eq!(
+            state(p.offer("p1".into(), job("j", "queued"), ms(0))),
+            Some("queued".into())
+        );
+        assert_eq!(
+            p.offer("p1".into(), job("j", "running"), ms(100)),
+            None,
+            "held"
+        );
+        assert_eq!(
+            p.offer("p1".into(), job("j", "paused"), ms(200)),
+            None,
+            "the latest held"
+        );
+        assert_eq!(
+            state(p.offer("p1".into(), job("k", "running"), ms(200))),
+            Some("running".into()),
+            "another job is paced on its own"
+        );
+        assert_eq!(p.next_due(), Some(ms(500)));
+        assert!(p.due(ms(499)).is_empty());
+        let due = p.due(ms(500));
+        assert_eq!(due.len(), 1);
+        assert_eq!(state(due.into_iter().next()), Some("paused".into()));
+        assert_eq!(p.offer("p1".into(), job("j", "running"), ms(600)), None);
+        assert_eq!(
+            state(p.offer("p1".into(), job("j", "finished"), ms(700))),
+            Some("finished".into()),
+            "the final state at once"
+        );
+        assert!(p.due(ms(5000)).is_empty(), "and nothing held of it after");
+        assert_eq!(p.next_due(), None);
+        let mut other = job("x", "running");
+        other.insert("kind".into(), FakeValue::Text("install".into()));
+        assert_eq!(
+            p.offer("p1".into(), other, ms(0)),
+            None,
+            "not a served kind"
+        );
     }
 
     #[test]

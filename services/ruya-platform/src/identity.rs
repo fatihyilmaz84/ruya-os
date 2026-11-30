@@ -74,6 +74,11 @@ pub struct Identity {
     pub scope: String,
     pub uid: u32,
     pub profile: String,
+    /// The `.flatpak-info` `[Instance] app-path`: where the app's files are installed, as Flatpak
+    /// wrote it for this instance; `None` when absent or holding a `..` component. Read as a
+    /// string only, never looked up in the file system (the manager door's admission, ADR-048
+    /// A12.2 point 3).
+    pub app_path: Option<String>,
 }
 
 /// Why a caller is not taken for an app (the reply is always `not-an-app`; this is for the log
@@ -122,15 +127,32 @@ impl fmt::Display for NotAnApp {
     }
 }
 
-/// The app id and instance id of a `.flatpak-info`, or `None` (GKeyFile's own reading, as
-/// `flatpak run` writes it; the app id must be valid and the instance id digits).
-pub fn parse_flatpak_info(bytes: &[u8]) -> Option<(String, String)> {
+/// What a `.flatpak-info` says of the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlatpakInfo {
+    pub app_id: String,
+    pub instance_id: String,
+    /// `[Instance] app-path` (see [`Identity::app_path`]).
+    pub app_path: Option<String>,
+}
+
+/// The app id, instance id and app path of a `.flatpak-info`, or `None` (GKeyFile's own reading,
+/// as `flatpak run` writes it; the app id must be valid and the instance id digits). The app path
+/// is a string the door compares, nothing more: one with a `..` component is taken as absent.
+pub fn parse_flatpak_info(bytes: &[u8]) -> Option<FlatpakInfo> {
     let text = std::str::from_utf8(bytes).ok()?;
     let info = Keyfile::parse_lenient(text).ok()?;
     let app = info.get("Application", "name")?;
     let instance = info.get("Instance", "instance-id")?;
-    (valid_app_id(app) && valid_instance_id(instance))
-        .then(|| (app.to_owned(), instance.to_owned()))
+    let app_path = info
+        .get("Instance", "app-path")
+        .filter(|path| !path.split('/').any(|part| part == ".."))
+        .map(str::to_owned);
+    (valid_app_id(app) && valid_instance_id(instance)).then(|| FlatpakInfo {
+        app_id: app.to_owned(),
+        instance_id: instance.to_owned(),
+        app_path,
+    })
 }
 
 /// The recipe (module doc). `is_profile` says whether a profile id exists now (Profiles1).
@@ -162,7 +184,11 @@ pub fn identify(
         FileError::Missing => NotAnApp::NoFlatpakInfo,
         e => NotAnApp::FlatpakInfoUnreadable(e),
     })?;
-    let (app_id, instance_id) = parse_flatpak_info(&info).ok_or(NotAnApp::BadFlatpakInfo)?;
+    let FlatpakInfo {
+        app_id,
+        instance_id,
+        app_path,
+    } = parse_flatpak_info(&info).ok_or(NotAnApp::BadFlatpakInfo)?;
     let scope = instance_scope(&app_id, &instance_id).ok_or(NotAnApp::BadFlatpakInfo)?;
     let cgroup = files.cgroup.map_err(|_| NotAnApp::WrongScope)?;
     let cgroup = std::str::from_utf8(&cgroup).map_err(|_| NotAnApp::WrongScope)?;
@@ -182,6 +208,7 @@ pub fn identify(
         scope,
         uid,
         profile: profile.to_owned(),
+        app_path,
     })
 }
 
@@ -355,8 +382,40 @@ mod tests {
                 scope: "app-flatpak-org.example.Racer-77.scope".into(),
                 uid: UID,
                 profile: "p1".into(),
+                app_path: Some(format!("/var/lib/flatpak/app/{APP}")),
             })
         );
+    }
+
+    /// `[Instance] app-path` is read as a string beside the ids: absent, or with a `..`
+    /// component, it is `None`; the caller is still identified (only the manager door asks it).
+    #[test]
+    fn the_app_path_is_a_string_without_dot_dot() {
+        let with = |path: Option<&str>| {
+            let mut text =
+                "[Application]\nname=org.example.Racer\n\n[Instance]\ninstance-id=77\n".to_owned();
+            if let Some(path) = path {
+                text.push_str(&format!("app-path={path}\n"));
+            }
+            parse_flatpak_info(text.as_bytes()).map(|info| info.app_path)
+        };
+        let image = "/usr/lib/ruyaos/flatpak/app/org.example.Racer/x86_64/stable/abc/files";
+        assert_eq!(with(Some(image)), Some(Some(image.to_owned())));
+        assert_eq!(with(None), Some(None));
+        for bad in [
+            "/usr/lib/ruyaos/flatpak/app/org.example.Racer/../../../../home/x",
+            "/usr/lib/ruyaos/flatpak/app/..",
+            "..",
+        ] {
+            assert_eq!(with(Some(bad)), Some(None), "{bad}");
+        }
+        let (mut procfs, users) = world();
+        procfs.processes.get_mut(&PID).expect("set").info = Ok(
+            "[Application]\nname=org.example.Racer\n[Instance]\ninstance-id=77\napp-path=/a/../b\n"
+                .into(),
+        );
+        let id = run(&procfs, &users, &caller()).expect("still an app");
+        assert_eq!(id.app_path, None);
     }
 
     #[test]

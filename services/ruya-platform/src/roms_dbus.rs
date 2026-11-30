@@ -26,9 +26,13 @@ use zbus::{interface, Connection};
 
 use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
 use crate::door::with;
-use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
-use crate::limits::{MAX_ROM_ARGS, MAX_ROM_ARG_KEY, MAX_ROM_ARG_TEXT, MAX_SHA1S};
+use crate::gamedata::{Entry, Filter, GameData, GameDataStatus, RecordValue};
+use crate::limits::{DictBounds, ROM_ARGS};
+#[cfg(test)]
+use crate::limits::{MAX_ROM_ARG_KEY, MAX_ROM_ARG_TEXT, MAX_SHA1S};
 use crate::roms::{self, ArgValue, Args, Held, Lookup, Notice, Opened, Pending};
+use crate::roms_manage;
+use crate::roms_manage_dbus::send_manage_pending;
 use crate::Status;
 
 /// An `a{sv}` as the bus carries it: a request's `args`, an Entry record, a Request record.
@@ -42,8 +46,27 @@ pub type BusFd = zbus::zvariant::OwnedFd;
 pub type BusFd = std::convert::Infallible;
 
 /// A GameData1 the adapter can serve from: the bus client, or the developer mock's collection.
-pub trait BusGameData: GameData<Record = Dict, Fd = BusFd> + Send + Sync + 'static {}
-impl<T: GameData<Record = Dict, Fd = BusFd> + Send + Sync + 'static> BusGameData for T {}
+pub trait BusGameData:
+    GameData<Value = OwnedValue, Record = Dict, Fd = BusFd> + Send + Sync + 'static
+{
+}
+impl<T: GameData<Value = OwnedValue, Record = Dict, Fd = BusFd> + Send + Sync + 'static> BusGameData
+    for T
+{
+}
+
+/// A value of a record GameData1 serves, as the bus carries it.
+impl RecordValue for OwnedValue {
+    fn signature(&self) -> String {
+        self.value_signature().to_string()
+    }
+    fn text(&self) -> Option<&str> {
+        <&str>::try_from(&**self).ok()
+    }
+    fn boolean(b: bool) -> Self {
+        OwnedValue::from(b)
+    }
+}
 
 pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
 pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
@@ -130,6 +153,7 @@ fn answered(member: &str, status: &str) -> Result<(), GameDataStatus> {
 }
 
 impl GameData for GameDataClient {
+    type Value = OwnedValue;
     type Record = Dict;
     type Fd = BusFd;
 
@@ -188,22 +212,28 @@ impl GameData for GameDataClient {
 /// `invalid-argument`. (zbus read the message into the dict before the method ran; the bus's
 /// message limit bounds that.)
 pub fn args_of(dict: &Dict) -> Result<Args, Status> {
-    if dict.len() > MAX_ROM_ARGS {
+    args_within(dict, &ROM_ARGS)
+}
+
+/// [`args_of`] within `bounds` (the manager door's are `limits::MANAGE_ARGS`).
+pub fn args_within(dict: &Dict, bounds: &DictBounds) -> Result<Args, Status> {
+    if dict.len() > bounds.keys {
         return Err(Status::InvalidArgument);
     }
     dict.iter()
         .map(|(key, value)| {
-            if key.len() > MAX_ROM_ARG_KEY {
+            if key.len() > bounds.key {
                 return Err(Status::InvalidArgument);
             }
-            Ok((key.clone(), arg_value(value)?))
+            Ok((key.clone(), arg_value(value, bounds)?))
         })
         .collect()
 }
 
-fn arg_value(value: &Value<'_>) -> Result<ArgValue, Status> {
+/// One value as [`args_within`] reads a dict's.
+pub fn arg_value(value: &Value<'_>, bounds: &DictBounds) -> Result<ArgValue, Status> {
     let text = |s: &str| {
-        if s.len() > MAX_ROM_ARG_TEXT {
+        if s.len() > bounds.text {
             Err(Status::InvalidArgument)
         } else {
             Ok(s.to_owned())
@@ -213,7 +243,7 @@ fn arg_value(value: &Value<'_>) -> Result<ArgValue, Status> {
         Value::Str(s) => text(s.as_str()).map(ArgValue::Str),
         Value::Bool(b) => Ok(ArgValue::Bool(*b)),
         Value::Array(items) if items.signature() == "as" => {
-            if items.len() > MAX_SHA1S {
+            if items.len() > bounds.array {
                 return Err(Status::InvalidArgument);
             }
             items
@@ -325,15 +355,22 @@ pub async fn send_pending<G: BusGameData>(core: &Shared, conn: &Connection) {
     send_notices::<G>(conn, notices).await;
 }
 
-/// Ends every request whose 600 s ran out, for as long as the door runs: it sleeps until the
-/// next deadline, or until `opened` says a request was opened (none may have been waiting).
+/// Ends every request of both ROM doors whose 600 s ran out, for as long as the door runs: it
+/// sleeps until the next deadline, or until `opened` says a request was opened (none may have
+/// been waiting).
 pub async fn watch_requests<G: BusGameData>(
     conn: Connection,
     core: Shared,
     opened: async_channel::Receiver<()>,
 ) {
+    let next = |door: &mut crate::Platform| {
+        [roms::next_deadline(door), roms_manage::next_deadline(door)]
+            .into_iter()
+            .flatten()
+            .min()
+    };
     loop {
-        match with(&core, roms::next_deadline).flatten() {
+        match with(&core, next).flatten() {
             Some(at) => {
                 futures_lite::future::or(
                     async {
@@ -351,8 +388,13 @@ pub async fn watch_requests<G: BusGameData>(
                 }
             }
         }
-        with(&core, |door| roms::expire(door, Instant::now()));
+        with(&core, |door| {
+            let now = Instant::now();
+            roms::expire(door, now);
+            roms_manage::expire(door, now);
+        });
         send_pending::<G>(&core, &conn).await;
+        send_manage_pending(&core, &conn).await;
     }
 }
 
@@ -625,6 +667,7 @@ mod tests {
             fail: AtomicBool,
         }
         impl GameData for Files {
+            type Value = OwnedValue;
             type Record = Dict;
             type Fd = BusFd;
             async fn list_entries(

@@ -317,6 +317,12 @@ impl Platform {
         names
     }
 
+    /// The identity the unique name `name` was identified as, while it is on the bus (the
+    /// manager door's signals check it again at send time).
+    pub fn identity_of(&self, name: &str) -> Option<&Identity> {
+        self.names.get(name)
+    }
+
     /// The systems of the image's systems file, `None` when it was not read
     /// (`capabilities::known_system`).
     pub fn systems(&self) -> Option<&Systems> {
@@ -623,18 +629,33 @@ pub(crate) mod tests {
             }
         }
 
-        /// A sandboxed caller of `app` instance `instance` of profile `p<n>`.
+        /// A sandboxed caller of `app` instance `instance` of profile `p<n>`, installed in the
+        /// image's installation (`roms_manage::IMAGE_APPS`).
         pub fn app(&mut self, n: u32, app: &str, instance: &str) -> App {
+            let path = format!(
+                "{}/{app}/x86_64/stable/0123abcd/files",
+                crate::roms_manage::IMAGE_APPS
+            );
+            self.app_at(n, app, instance, &path)
+        }
+
+        /// As [`World::app`], its `.flatpak-info` naming `app_path` ("": none).
+        pub fn app_at(&mut self, n: u32, app: &str, instance: &str, app_path: &str) -> App {
             self.next += 1;
             let (uid, pid, fd) = (1000 + n, 5000 + self.next, 100 + self.next as i32);
             let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
+            let path = if app_path.is_empty() {
+                String::new()
+            } else {
+                format!("app-path={app_path}\n")
+            };
             self.procfs.pidfd(fd, &[pid as i32]);
             self.procfs.processes.insert(
                 pid,
                 Process {
                     owner: uid,
                     info: Ok(format!(
-                        "[Application]\nname={app}\n[Instance]\ninstance-id={instance}\n"
+                        "[Application]\nname={app}\n[Instance]\ninstance-id={instance}\n{path}"
                     )
                     .into_bytes()),
                     cgroup: Ok(format!(

@@ -352,6 +352,23 @@ pub fn expire(door: &mut Platform, profile: &str, scope: &str, now: Instant) {
     }
 }
 
+/// Every connection registered for its lifecycle events, of every instance, sorted: the apps
+/// that opted in to the unicast signals (the manager door sends its own to them,
+/// `roms_manage::recipients`).
+pub fn registered(door: &mut Platform) -> Vec<String> {
+    handler(door).map_or_else(
+        |_| Vec::new(),
+        |l| {
+            let names: BTreeSet<String> = l
+                .instances
+                .values()
+                .flat_map(|i| i.names.iter().cloned())
+                .collect();
+            names.into_iter().collect()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +380,7 @@ mod tests {
             scope: ruya_flatpak::scope::instance_scope(app, instance).expect("valid"),
             uid: 1001,
             profile: profile.into(),
+            app_path: None,
         }
     }
 

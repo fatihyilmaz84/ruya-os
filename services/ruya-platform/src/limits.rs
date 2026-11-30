@@ -208,6 +208,35 @@ pub const MAX_MATCH: usize = 64;
 /// A setting's key (`SetSetting`).
 pub const MAX_SETTING: usize = 32;
 
+/// The bounds of an `a{sv}` (or one `v`) argument, checked on the borrowed message before any of
+/// it is copied (`roms_dbus::args_within`): its keys, a key's bytes, a string's or an array
+/// element's bytes, an array's elements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DictBounds {
+    pub keys: usize,
+    pub key: usize,
+    pub text: usize,
+    pub array: usize,
+}
+
+/// A ROM request's `args` (RUY-1369).
+pub const ROM_ARGS: DictBounds = DictBounds {
+    keys: MAX_ROM_ARGS,
+    key: MAX_ROM_ARG_KEY,
+    text: MAX_ROM_ARG_TEXT,
+    array: MAX_SHA1S,
+};
+
+/// The manager door's dicts and values: `ListEntries`' filter (at most its four keys `system`,
+/// `ids`, `location`, `state`; up to [`MAX_PAGE`] ids), `StartImport`'s args, `FixMatch`'s fix
+/// (a `title` of up to [`MAX_QUERY`] bytes) and `SetSetting`'s value.
+pub const MANAGE_ARGS: DictBounds = DictBounds {
+    keys: 4,
+    key: MAX_ROM_ARG_KEY,
+    text: MAX_QUERY,
+    array: MAX_PAGE as usize,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
