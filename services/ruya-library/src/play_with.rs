@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::catalog::{Item, Source};
+use crate::choices::Status;
 
 /// The prefix of a system key.
 pub const SYSTEM_KEY: &str = "system:";
@@ -200,6 +201,18 @@ pub fn store(layer: &mut Layer, key: &str, app: &str) -> Result<bool, Full> {
     Ok(true)
 }
 
+/// Whether `profile` is a temporary guest, from Profiles1 ListGuests' ids or why they could not be
+/// read. Fails closed: no answer is `failed` (nothing may be stored on a guess).
+pub fn guest_rule(guests: Result<Vec<String>, String>, profile: &str) -> Result<bool, Status> {
+    match guests {
+        Ok(guests) => Ok(guests.iter().any(|g| g == profile)),
+        Err(err) => {
+            eprintln!("ruya-library: SetPlayWith: Profiles1 does not answer: {err}");
+            Err(Status::Failed)
+        }
+    }
+}
+
 /// A stored layer as the files hold it: every key in the grammar and every app a Flatpak id.
 pub fn valid_entry(key: &str, app: &str) -> bool {
     parse_key(key).is_some() && ruya_flatpak::valid_app_id(app)
@@ -378,6 +391,15 @@ mod tests {
         assert_eq!(store(&mut l, "system:s0", "a.b.Two"), Ok(true));
         assert_eq!(store(&mut l, "system:s0", ""), Ok(true));
         assert_eq!(l.len(), MAX_KEYS - 1);
+    }
+
+    #[test]
+    fn the_guest_rule_names_listed_guests_and_fails_closed() {
+        let listed = || Ok(vec!["p11".to_owned(), "p12".to_owned()]);
+        assert_eq!(guest_rule(listed(), "p11"), Ok(true));
+        assert_eq!(guest_rule(listed(), "p1"), Ok(false));
+        assert_eq!(guest_rule(Ok(Vec::new()), "p11"), Ok(false));
+        assert_eq!(guest_rule(Err("no bus".into()), "p1"), Err(Status::Failed));
     }
 
     #[test]

@@ -404,6 +404,21 @@ impl LibraryIface {
             .map(|(changed, _)| changed)
     }
 
+    /// `SetPlayWith` after Profiles1's answer: `guests` is ListGuests' ids (or why it failed),
+    /// asked by the D-Bus adapter for `all_profiles` only (`Ok` of none otherwise). The guest rule
+    /// (`play_with::guest_rule`) fails closed: no answer stores nothing and is `failed`.
+    pub fn store_play_with_guests(
+        &self,
+        profile: &str,
+        key: &str,
+        app: &str,
+        all_profiles: bool,
+        guests: Result<Vec<String>, String>,
+    ) -> Result<bool, Status> {
+        let temporary_guest = play_with::guest_rule(guests, profile)?;
+        self.store_play_with(profile, key, app, all_profiles, temporary_guest)
+    }
+
     /// What `ListItems` serves now.
     pub fn list(&self) -> Vec<Dict> {
         match self.view.lock() {
@@ -884,21 +899,15 @@ impl LibraryIface {
     ) -> String {
         // Profiles1 is asked only for the all-profiles layer, and only for a request that is
         // otherwise good: one ListGuests.
-        let temporary_guest = if all_profiles {
+        let guests = if all_profiles {
             if let Err(status) = self.check_play_with(profile, key, app) {
                 return status.as_str().to_owned();
             }
-            match temporary_guests(connection).await {
-                Ok(guests) => guests.iter().any(|g| g == profile),
-                Err(err) => {
-                    eprintln!("ruya-library: SetPlayWith: Profiles1 does not answer: {err}");
-                    return Status::Failed.as_str().to_owned();
-                }
-            }
+            temporary_guests(connection).await
         } else {
-            false
+            Ok(Vec::new())
         };
-        match self.store_play_with(profile, key, app, all_profiles, temporary_guest) {
+        match self.store_play_with_guests(profile, key, app, all_profiles, guests) {
             Ok(_) => Status::Ok.as_str().to_owned(),
             Err(status) => {
                 eprintln!(

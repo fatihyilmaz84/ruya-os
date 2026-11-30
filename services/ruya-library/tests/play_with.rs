@@ -387,3 +387,29 @@ fn a_corrupt_console_file_is_moved_aside_and_the_profiles_values_count() {
         .count();
     assert_eq!(aside, 1);
 }
+
+/// The D-Bus adapter's path (RUY-1413 round 2): Profiles1's ListGuests answer goes through the guest
+/// rule. A listed guest is refused, a profile not listed may, and no answer stores nothing.
+#[test]
+fn the_list_guests_answer_decides_the_all_profiles_write() {
+    let state = tempfile::tempdir().unwrap();
+    let lib = library(&installation(), state.path());
+    let guests = || Ok(vec!["p11".to_owned()]);
+    assert_eq!(
+        lib.store_play_with_guests("p11", "system:psx", DUCK, true, guests()),
+        Err(Status::NotAllowed)
+    );
+    assert_eq!(
+        lib.store_play_with_guests("p1", "system:psx", DUCK, true, Err("no answer".into())),
+        Err(Status::Failed)
+    );
+    assert!(
+        !state.path().join(CONSOLE_FILE).exists(),
+        "neither the guest nor a failed ListGuests stored anything"
+    );
+    assert_eq!(
+        lib.store_play_with_guests("p1", "system:psx", DUCK, true, guests()),
+        Ok(true)
+    );
+    assert!(state.path().join(CONSOLE_FILE).exists());
+}

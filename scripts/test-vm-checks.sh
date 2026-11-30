@@ -2705,6 +2705,11 @@ expect_contains "vm-library-check.sh pwjudge: no_app with nothing" "$(pwj 'sss "
 expect_contains "vm-library-check.sh pwjudge: another origin fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system_all"' ok org.ruyaos.TestEmu system)" "FAIL: pw_judge"
 expect_contains "vm-library-check.sh pwjudge: Session1's dashed status is not Library1's" "$(pwj 'sss "no-app" "" ""' no_app "" "")" "FAIL: pw_judge"
 expect_contains "vm-library-check.sh pwjudge: another app fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu2" "item_all"' ok org.ruyaos.TestEmu item_all)" "FAIL: pw_judge"
+# RUY-1413 round 2: the playwith mode's temporary guest is the id of an "ok" CreateGuest reply, nothing otherwise.
+gid() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" guestid 2>&1; }
+[ "$(gid 'ssu "ok" "p11" 1')" = "p11" ] && pass "vm-library-check.sh guestid: the id of an ok CreateGuest" || fail "vm-library-check.sh guestid ok: '$(gid 'ssu "ok" "p11" 1')'"
+[ -z "$(gid 'ssu "not-allowed" "" 0')" ] && pass "vm-library-check.sh guestid: nothing for a refused CreateGuest" || fail "vm-library-check.sh guestid refused: '$(gid 'ssu "not-allowed" "" 0')'"
+[ -z "$(gid 'ssu "ok" "../p1" 1')" ] && pass "vm-library-check.sh guestid: nothing for an id that is no profile id" || fail "vm-library-check.sh guestid: a bad id gave '$(gid 'ssu "ok" "../p1" 1')'"
 # RUY-1056: the steam mode reads the steam: ids of ListItems (busctl's text), each once and sorted.
 sids="$(printf '%s\n' 'aa{sv} 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 steam:70 " ] && pass "vm-library-check.sh steamids: the two steam: ids, once each" || fail "vm-library-check.sh steamids: '$sids'"

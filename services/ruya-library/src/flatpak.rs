@@ -114,14 +114,22 @@ pub const MAX_EXPORT_BYTES: u64 = 256 * 1024;
 /// The bytes of the regular file at `path`, or `None` when it is not one (a folder, a FIFO, a
 /// device), cannot be read or holds more than `max` bytes. A link is followed: the installation's
 /// exports are links into the app's deployment, all of it written by Flatpak as root.
+/// The file is opened first (non-blocking on Unix, so a FIFO swapped in never blocks the open) and
+/// its type checked on the open descriptor, so nothing changes between the check and the read.
 pub fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
-    if !std::fs::metadata(path).ok()?.is_file() {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
         return None;
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(max.saturating_add(1))
+    file.take(max.saturating_add(1))
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() as u64 <= max).then_some(bytes)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: check choicejudge clean guestid installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -75,12 +75,14 @@
 #             single entry lists exactly the two emulators; PlayWith is "no_app" (two, none chosen);
 #             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 3 with
 #             play_with; SetPlayWith of the item for all profiles gives "item_all" and writes
-#             all-profiles.console.json (ruya-library's, 0600); both survive `systemctl restart ruya-library`;
+#             all-profiles.console.json (ruya-library's, 0600); a temporary guest (CreateGuest, with the profile
+#             signed in) gets "not_allowed" for an all-profiles SetPlayWith and the console file is unchanged;
+#             both choices survive `systemctl restart ruya-library`;
 #             a non-candidate app and a malformed key are "invalid". As ruya-library, Profiles1 ListGuests is
 #             allowed and ListProfiles AccessDenied (its allow-list). Clears its choices, removes the apps and the
 #             entries after (also on a failure). Needs a profile (vm-goto.ps1 home) and vm-roms-check.sh next to it.
-#             `pwjudge <status> <app> <origin>` judges a PlayWith reply (busctl's text, `sss ...`) on stdin
-#             (host fixtures)
+#             `pwjudge <status> <app> <origin>` judges a PlayWith reply (busctl's text, `sss ...`) on stdin,
+#             `guestid` prints the id of an "ok" CreateGuest reply (`ssu "ok" "<id>" <n>`) on stdin (host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
@@ -796,6 +798,9 @@ pw_judge() {
     [ "$got" = "$want" ] && echo PASS || echo "FAIL: '$got', want '$want'"
 }
 pw_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
+# guest_id: the id of an "ok" CreateGuest reply (busctl's text) on stdin, nothing otherwise.
+guest_id() { sed -n 's/^ssu "ok" "\(p[0-9][0-9]*\)" [0-9][0-9]*$/\1/p'; }
+pw_guest=""
 emu=org.ruyaos.TestEmu
 emu2=org.ruyaos.TestEmu2
 emubad=org.ruyaos.TestEmuBad
@@ -806,6 +811,8 @@ pw_clean() {
         pw_call SetPlayWith sssb "$pw_profile" "system:nes" "" false >/dev/null
         pw_call SetPlayWith sssb "$pw_profile" "item:$pw_item" "" true >/dev/null
     }
+    [ -n "$pw_guest" ] && busctl --system call "$psvc" "$ppath" "$psvc" RemoveGuest s "$pw_guest" >/dev/null 2>&1
+    pw_guest=""
     flatpak uninstall --system -y "$emu" "$emu2" "$emubad" >/dev/null 2>&1
     pw_profile=""
 }
@@ -851,6 +858,21 @@ playwith_check() {
     console=/var/lib/ruyaos/library/all-profiles.console.json
     [ "$(stat -c '%U %a' "$console" 2>/dev/null)" = "ruya-library 600" ] && grep -q "\"item:$pw_item\":\"$emu2\"" "$console" \
         && ok "$console holds it, ruya-library's, 0600" || bad "$console: $(stat -c '%U %a' "$console" 2>&1) $(cat "$console" 2>&1)"
+
+    echo "--- a temporary guest may not set the all-profiles layer"
+    out="$(sign_in "$me")"
+    case "$out" in 'suu "ok"'*) ok "$me signed in";; *) bad "SwitchTo $me: $out";; esac
+    pw_guest="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateGuest 2>&1 | guest_id)"
+    if [ -n "$pw_guest" ]; then
+        ok "CreateGuest: $pw_guest"
+        before="$(sha1sum < "$console")"
+        out="$(pw_call SetPlayWith sssb "$pw_guest" "system:nes" "$emu" true)"
+        [ "$out" = 's "not_allowed"' ] && ok "SetPlayWith for all profiles as the guest $pw_guest: not_allowed" || bad "SetPlayWith as the guest: $out"
+        [ "$(sha1sum < "$console")" = "$before" ] && ok "$console is unchanged" || bad "$console changed: $(cat "$console")"
+        busctl --system call "$psvc" "$ppath" "$psvc" RemoveGuest s "$pw_guest" >/dev/null 2>&1; pw_guest=""
+    else
+        bad "CreateGuest gave no guest"
+    fi
     systemctl restart ruya-library
     until pw_call PlayWith ss "$me" "$pw_item" | grep -q '"ok"' || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu2" item_all)"
@@ -942,6 +964,9 @@ roms)
 playwith)
     playwith_check
     clean_all
+    ;;
+guestid)
+    guest_id; exit 0 # the id only, no verdict line
     ;;
 pwjudge)
     out="$(pw_judge "${2:-}" "${3:-}" "${4:-}")"
