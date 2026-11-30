@@ -1685,8 +1685,9 @@ pub async fn refresh_usage(connection: Connection, usage: SharedUsage) {
 }
 
 /// The Store sends `InstalledChanged` after an install, update or uninstall: the app sizes are
-/// stale. Measures once at start so the first reader finds numbers, then follows the Store's
-/// signal (no polling). Runs forever.
+/// stale and its installation is walked again. Nothing is measured at start (RUY-1377: the first
+/// `GetSystemUsage` starts the first measurement, so a boot nobody looks at walks nothing); follows
+/// the Store's signal, no polling. Runs forever.
 #[cfg(target_os = "linux")]
 pub async fn watch_installed(connection: Connection, usage: SharedUsage) {
     let rule = MatchRule::builder()
@@ -1701,7 +1702,6 @@ pub async fn watch_installed(connection: Connection, usage: SharedUsage) {
         Ok(stream) => stream,
         Err(err) => return log::warn(&format!("cannot follow the Store: {err}")),
     };
-    refresh_usage(connection.clone(), usage.clone()).await;
     while stream.next().await.is_some() {
         debounce::settle(&mut stream, debounce::QUIET, debounce::MAX_WAIT, None).await;
         usage.invalidate();
