@@ -21,13 +21,15 @@
 //! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
 //! a member name the layout refuses or written twice, a primary that names no member, a sha1 that
 //! is not 40 lowercase hex digits, a title or region that is not plain text) is left out alone, and
-//! the reason is logged. crc32 and md5 come with identification (later); until then a record's
+//! the reason is logged; it is kept as the file wrote it and written back unchanged, so no write
+//! of the index drops it (RUY-1310 review: a system systems.toml stops listing comes back). crc32 and md5 come with identification (later); until then a record's
 //! hashes hold the sha1 only.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::status::Status;
 use ruya_systems::{display_text, Systems};
@@ -139,8 +141,9 @@ impl Entry {
 #[serde(deny_unknown_fields)] // the file: version and entries
 struct IndexDoc {
     version: u32,
+    /// Each entry as written, so one that is left out can be written back as it was.
     #[serde(default)]
-    entries: Vec<EntryDoc>,
+    entries: Vec<Box<RawValue>>,
 }
 
 #[derive(Deserialize)]
@@ -168,7 +171,15 @@ struct MemberDoc {
 #[derive(Serialize)]
 struct IndexOut<'a> {
     version: u32,
-    entries: Vec<EntryOut<'a>>,
+    entries: Vec<Out<'a>>,
+}
+
+/// One entry of the written file: a checked entry, or a kept one as it was read.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Out<'a> {
+    Entry(EntryOut<'a>),
+    Kept(&'a RawValue),
 }
 
 #[derive(Serialize)]
@@ -216,6 +227,12 @@ pub struct Index {
     entries: Vec<Entry>,
     /// Entry id -> its place in `entries` (40 000 entries: one lookup, not a scan).
     by_id: HashMap<String, usize>,
+    /// The entries left out, as the file wrote them (RUY-1310 review): `to_json` writes them back
+    /// unchanged, so a write of the index never drops a record a rule refused today (a system
+    /// systems.toml no longer lists comes back when it lists it again).
+    kept: Vec<String>,
+    /// The ids those kept entries carry (where they have one): no new entry takes one.
+    kept_ids: std::collections::HashSet<String>,
 }
 
 /// Why one entry of the file is left out.
@@ -290,20 +307,30 @@ impl Index {
         let mut entries: Vec<Entry> = Vec::with_capacity(doc.entries.len());
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut left_out = Vec::new();
-        for (n, e) in doc.entries.into_iter().enumerate() {
+        let (mut kept, mut kept_ids) = (Vec::new(), std::collections::HashSet::new());
+        for (n, raw) in doc.entries.into_iter().enumerate() {
+            // An entry that is not of the file's shape makes the file unusable, as before.
+            let e: EntryDoc = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
             let id = e.id.clone();
-            match check_entry(e, systems) {
-                Ok(entry) if !seen.insert(entry.id.clone()) => {
-                    left_out.push(format!("entry {n} ({id:?}): its id is written twice"));
+            let why = match check_entry(e, systems) {
+                Ok(entry) if !seen.insert(entry.id.clone()) => "its id is written twice".to_owned(),
+                Ok(entry) => {
+                    entries.push(entry);
+                    continue;
                 }
-                Ok(entry) => entries.push(entry),
-                Err(why) => left_out.push(format!("entry {n} ({id:?}): {why}")),
-            }
+                Err(why) => why,
+            };
+            left_out.push(format!("entry {n} ({id:?}): {why}"));
+            kept_ids.insert(id);
+            kept.push(raw.get().to_owned());
         }
-        Ok((Index::of(entries), left_out))
+        let mut index = Index::of(entries);
+        index.kept = kept;
+        index.kept_ids = kept_ids;
+        Ok((index, left_out))
     }
 
-    /// The index of these entries (ids unique), in its order.
+    /// The index of these entries (ids unique), in its order; nothing kept.
     fn of(mut entries: Vec<Entry>) -> Index {
         entries.sort_by(|a, b| (&a.system, &a.title, &a.id).cmp(&(&b.system, &b.title, &b.id)));
         let by_id = entries
@@ -311,7 +338,21 @@ impl Index {
             .enumerate()
             .map(|(i, e)| (e.id.clone(), i))
             .collect();
-        Index { entries, by_id }
+        Index {
+            entries,
+            by_id,
+            ..Index::default()
+        }
+    }
+
+    /// The ids of the kept (left-out) entries that carry one.
+    pub fn kept_ids(&self) -> &std::collections::HashSet<String> {
+        &self.kept_ids
+    }
+
+    /// True when an entry has `id`, a kept (left-out) one included: the mover draws another.
+    pub fn has_id(&self, id: &str) -> bool {
+        self.by_id.contains_key(id) || self.kept_ids.contains(id)
     }
 
     /// This index and `added` (the mover's new entries; an id already here is a broken invariant
@@ -320,7 +361,7 @@ impl Index {
         let mut entries = self.entries.clone();
         let mut new_ids = std::collections::HashSet::new();
         for e in added {
-            if self.by_id.contains_key(&e.id) || !new_ids.insert(e.id.clone()) {
+            if self.has_id(&e.id) || !new_ids.insert(e.id.clone()) {
                 eprintln!(
                     "ruya-gamedata: index: the new entry {} is there already; left out",
                     e.id
@@ -329,16 +370,31 @@ impl Index {
             }
             entries.push(e);
         }
-        Index::of(entries)
+        let mut next = Index::of(entries);
+        next.kept = self.kept.clone();
+        next.kept_ids = self.kept_ids.clone();
+        next
     }
 
-    /// The text of the index file of this index (version 1, compact).
+    /// The text of the index file of this index (version 1, compact): its entries, then every
+    /// kept entry exactly as it was read.
     pub fn to_json(&self) -> String {
+        let kept: Vec<Box<RawValue>> = self
+            .kept
+            .iter()
+            // Each was one valid JSON value of the file read.
+            .map(|raw| RawValue::from_string(raw.clone()).expect("a kept entry is JSON"))
+            .collect();
         let doc = IndexOut {
             version: 1,
-            entries: self.entries.iter().map(EntryOut::of).collect(),
+            entries: self
+                .entries
+                .iter()
+                .map(|e| Out::Entry(EntryOut::of(e)))
+                .chain(kept.iter().map(|raw| Out::Kept(raw)))
+                .collect(),
         };
-        // Strings, numbers and lists only: serialising cannot fail.
+        // Strings, numbers, lists and JSON already checked: serialising cannot fail.
         serde_json::to_string(&doc).expect("the index serialises")
     }
 

@@ -189,7 +189,7 @@ async fn follow_gamedata(connection: &zbus::Connection, wanted: &Sender<()>) {
             Ok(stream) => stream,
             Err(err) => {
                 return eprintln!(
-                    "ruya-library: cannot follow GameData1's restarts, ROMs read on a switch: {err}"
+                    "ruya-library: cannot follow GameData1's restarts, ROMs read again on Rescan only: {err}"
                 )
             }
         };
@@ -210,7 +210,7 @@ async fn follow_gamedata(connection: &zbus::Connection, wanted: &Sender<()>) {
             Ok(stream) => stream,
             Err(err) => {
                 return eprintln!(
-                    "ruya-library: cannot follow GameData1's EntriesChanged, an import shows on a switch: {err}"
+                    "ruya-library: cannot follow GameData1's EntriesChanged, an import shows after a Rescan or a restart: {err}"
                 )
             }
         };

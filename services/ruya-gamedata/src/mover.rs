@@ -29,9 +29,15 @@
 //!    the staged file removed. Then the folder is flushed, renamed to `<system>/<id>` and its
 //!    parent flushed. A set that fails at any member removes its hidden folder: no half set.
 //!
+//! **One job at a time** (`Shared::job`, held for the whole of `import`; readers never take it).
+//! The job's `pending.json` is the sets an earlier job or the start-up sweep kept for the next
+//! start, then its own; when it ends, the kept ones are written back. A `pending.json` that does
+//! not read refuses the job (it may name folders to remove).
+//!
 //! **Per job** the index is written once, after every set is in place (`Shared::add`: the file
 //! first, then the index in memory). A write that fails removes the job's new folders, and their
-//! entries are `index-failed`. Then `pending.json` is emptied. A crash at any point leaves hidden
+//! entries are `index-failed`; a write that reports an error after its rename is read back, and
+//! when that cannot tell, the sets and the plan are left to the next start. Then `pending.json` is emptied. A crash at any point leaves hidden
 //! folders, or whole set folders the index does not name; both are in `pending.json`, so the next
 //! start removes them ([`sweep`]) and no half set or unlisted set stays. Locks: the index is read
 //! once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
@@ -44,7 +50,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use crate::collection::Shared;
+use crate::collection::{Added, Shared};
 use crate::index::{Entry, Index, Member, INDEX_FILE, MAX_MEMBERS, MAX_TITLE};
 use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
@@ -176,6 +182,9 @@ pub trait StateStore {
     fn write_pending(&mut self, text: &str) -> io::Result<()>;
     /// `pending.json`; `None` when there is none.
     fn read_pending(&self) -> io::Result<Option<String>>;
+    /// `index.json` as it is on disk (`None` when there is none): read back only when its write
+    /// reported an error (`Shared::add`).
+    fn read_index(&self) -> io::Result<Option<String>>;
 }
 
 /// What one job needs besides its entries.
@@ -270,6 +279,8 @@ impl Known {
         for e in index.all() {
             known.remember(&e.system, &e.id, &e.members);
         }
+        // A left-out entry's id stays its own: it is written back and may be read again.
+        known.ids.extend(index.kept_ids().iter().cloned());
         known
     }
 
@@ -501,6 +512,24 @@ pub fn import<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
     entries: &[StagedEntry],
 ) -> Result<Moved, Status> {
+    // One job at a time, from the first read to the last write (readers never take it).
+    let _job = collection.job()?;
+    // The sets an earlier job or the start-up sweep kept for the next start stay named.
+    let kept = match job
+        .store
+        .read_pending()
+        .map_err(|e| e.to_string())
+        .and_then(|t| t.map_or(Ok(Vec::new()), |t| parse_pending(&t)))
+    {
+        Ok(kept) => kept,
+        Err(why) => {
+            // It may name folders to remove: never overwritten (fail closed, logged).
+            eprintln!(
+                "ruya-gamedata: import: {PENDING_FILE} is not usable, nothing imported: {why}"
+            );
+            return Err(Status::Failed);
+        }
+    };
     let (systems, mut known) = {
         let c = collection.read()?;
         (c.systems_file().clone(), Known::of(c.index()?))
@@ -545,14 +574,15 @@ pub fn import<C: CollectionFs, S: Staging>(
             .to_owned();
         planned.push(Planned { at, dir, entry });
     }
-    let pending: Vec<PendingSet> = planned
+    let own: Vec<PendingSet> = planned
         .iter()
         .map(|p| PendingSet {
             dir: p.dir.clone(),
             id: p.entry.id.clone(),
         })
         .collect();
-    if !pending.is_empty() {
+    let pending: Vec<PendingSet> = kept.iter().chain(&own).cloned().collect();
+    if !own.is_empty() {
         job.store
             .write_pending(&pending_text(&pending))
             .map_err(|e| {
@@ -598,7 +628,19 @@ pub fn import<C: CollectionFs, S: Staging>(
             placed.iter().map(|p| p.entry.clone()).collect(),
             &mut *job.store,
         );
-        if let Err(why) = wrote {
+        if let Added::Unknown(why) = &wrote {
+            // index.json may name the sets: nothing is removed and pending.json keeps them, so
+            // the next start keeps the listed ones and removes the others.
+            eprintln!("ruya-gamedata: import: {why}; the job's sets are left to the next start");
+            for p in &placed {
+                outcomes[p.at] = Err(Problem::IndexFailed);
+            }
+            return Ok(Moved {
+                outcomes,
+                added: Vec::new(),
+            });
+        }
+        if let Added::NotWritten(why) = wrote {
             eprintln!("ruya-gamedata: import: {why}; the job's sets are removed");
             for p in &placed {
                 outcomes[p.at] = Err(Problem::IndexFailed);
@@ -611,7 +653,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 }
             }
             if !left {
-                clear_pending(job.store);
+                clear_pending(job.store, &kept);
             }
             return Ok(Moved {
                 outcomes,
@@ -623,16 +665,17 @@ pub fn import<C: CollectionFs, S: Staging>(
         }
     }
     // A folder a failure left stays named in pending.json: the next start removes it.
-    if !pending.is_empty() && !left {
-        clear_pending(job.store);
+    if !own.is_empty() && !left {
+        clear_pending(job.store, &kept);
     }
     Ok(Moved { outcomes, added })
 }
 
-/// Empty `pending.json` (a failure is logged: the next start finds every set it names in the
-/// index, or removed, and empties it then).
-fn clear_pending(store: &mut dyn StateStore) {
-    if let Err(e) = store.write_pending(&pending_text(&[])) {
+/// Write `pending.json` back to `kept` (the sets an earlier job or the sweep left for the next
+/// start; empty when there are none). A failure is logged: the next start finds every set it
+/// names in the index, or removes it, and empties it then.
+fn clear_pending(store: &mut dyn StateStore, kept: &[PendingSet]) {
+    if let Err(e) = store.write_pending(&pending_text(kept)) {
         eprintln!("ruya-gamedata: {PENDING_FILE} not emptied: {e}");
     }
 }
@@ -702,7 +745,7 @@ pub fn sweep<C: CollectionFs>(
         );
         swept.kept = true;
     } else if all_done {
-        clear_pending(store);
+        clear_pending(store, &[]);
     } else {
         swept.kept = true;
     }
@@ -732,6 +775,12 @@ pub fn sweep_staging(stage: &ruya_fs::Dir) -> Vec<String> {
     removed
 }
 
+/// A hidden set folder `CollectionDir` filled, and whether its system folder is new.
+pub struct OpenSet {
+    dir: ruya_fs::Dir,
+    new_system: bool,
+}
+
 /// `CollectionFs` on the collection folder, through `ruya-fs` (every folder below it opened
 /// without following a link; new folders 0700).
 pub struct CollectionDir {
@@ -747,18 +796,22 @@ impl CollectionDir {
 }
 
 impl CollectionFs for CollectionDir {
-    type Set = ruya_fs::Dir;
+    type Set = OpenSet;
     type File = std::fs::File;
 
-    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<ruya_fs::Dir> {
+    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
+        let new_system = self.root.kind(Path::new(dir))?.is_none();
         let rel = Path::new(dir).join(layout::temp_set_name(id));
         self.root.remove(&rel, 1)?;
         // ruya-fs makes every folder 0700 (`ruya_fs::PRIVATE_DIR`), the collection's mode.
-        self.root.make_dirs(&rel)
+        Ok(OpenSet {
+            dir: self.root.make_dirs(&rel)?,
+            new_system,
+        })
     }
 
-    fn create(&mut self, set: &ruya_fs::Dir, name: &str) -> io::Result<std::fs::File> {
-        let file = set.create_new(name, FILE_MODE)?;
+    fn create(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        let file = set.dir.create_new(name, FILE_MODE)?;
         // On the handle: the unit's UMask=0077 made it 0600.
         ruya_fs::set_file_mode(&file, FILE_MODE)?;
         Ok(file)
@@ -768,8 +821,9 @@ impl CollectionFs for CollectionDir {
         file.sync_all()
     }
 
-    fn commit_set(&mut self, set: ruya_fs::Dir, dir: &str, id: &str) -> io::Result<()> {
-        set.sync()?;
+    fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
+        set.dir.sync()?;
+        let new_system = set.new_system;
         drop(set);
         let parent = self.root.walk(Path::new(dir))?;
         parent.rename(
@@ -777,7 +831,13 @@ impl CollectionFs for CollectionDir {
             &parent,
             Path::new(id),
         )?;
-        parent.sync()
+        parent.sync()?;
+        // A system folder this set made is an entry of the collection root: flushed too, so the
+        // index never names a set under a folder a power cut took back.
+        if new_system {
+            self.root.sync()?;
+        }
+        Ok(())
     }
 
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
@@ -808,13 +868,22 @@ impl StateStore for StateDir {
     }
 
     fn read_pending(&self) -> io::Result<Option<String>> {
-        match self.dir.read(Path::new(PENDING_FILE), MAX_PENDING) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
+        read_text(&self.dir, PENDING_FILE, MAX_PENDING)
+    }
+
+    fn read_index(&self) -> io::Result<Option<String>> {
+        read_text(&self.dir, INDEX_FILE, crate::index::MAX_INDEX)
+    }
+}
+
+/// A state file's text (`None` when there is none).
+fn read_text(dir: &ruya_fs::Dir, name: &str, limit: u64) -> io::Result<Option<String>> {
+    match dir.read(Path::new(name), limit) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -984,12 +1053,12 @@ mod tests {
     }
 
     impl CollectionFs for Faulty {
-        type Set = ruya_fs::Dir;
+        type Set = OpenSet;
         type File = std::fs::File;
-        fn start_set(&mut self, dir: &str, id: &str) -> io::Result<ruya_fs::Dir> {
+        fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
             self.inner.start_set(dir, id)
         }
-        fn create(&mut self, set: &ruya_fs::Dir, name: &str) -> io::Result<std::fs::File> {
+        fn create(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
             self.creates += 1;
             if self.die_at == Some(self.creates) {
                 panic!("the process dies at member {}", self.creates);
@@ -1002,7 +1071,7 @@ mod tests {
         fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
             self.inner.finish(file)
         }
-        fn commit_set(&mut self, set: ruya_fs::Dir, dir: &str, id: &str) -> io::Result<()> {
+        fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
             self.inner.commit_set(set, dir, id)
         }
         fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
@@ -1018,6 +1087,10 @@ mod tests {
         inner: StateDir,
         index_fails: bool,
         index_dies: bool,
+        /// The index is written, then its flush reports an error.
+        index_flush_fails: bool,
+        /// Reading the index back fails too.
+        index_unreadable: bool,
     }
 
     impl StateStore for Store {
@@ -1028,7 +1101,17 @@ mod tests {
             if self.index_fails {
                 return Err(io::Error::other("read-only"));
             }
-            self.inner.write_index(text)
+            self.inner.write_index(text)?;
+            if self.index_flush_fails {
+                return Err(io::Error::other("fsync of the folder failed"));
+            }
+            Ok(())
+        }
+        fn read_index(&self) -> io::Result<Option<String>> {
+            if self.index_unreadable {
+                return Err(io::Error::other("I/O error"));
+            }
+            self.inner.read_index()
         }
         fn write_pending(&mut self, text: &str) -> io::Result<()> {
             self.inner.write_pending(text)
@@ -1060,6 +1143,8 @@ mod tests {
                 inner: StateDir::open(state.path()).unwrap(),
                 index_fails: false,
                 index_dies: false,
+                index_flush_fails: false,
+                index_unreadable: false,
             };
             World {
                 collection: Shared::new(Collection::new(systems(), Ok(Index::default()))),
@@ -1676,5 +1761,190 @@ mod tests {
         removed.sort();
         assert_eq!(removed, ["job-1", "job-2"]);
         assert!(std::fs::read_dir(stage.path()).unwrap().next().is_none());
+    }
+
+    /// Review r1, blocking 1: an entry the index leaves out (its system is not in systems.toml
+    /// today) is written back exactly as it was, and its id is never drawn for a new entry.
+    #[test]
+    fn a_left_out_entry_survives_an_import_byte_for_byte() {
+        let mut w = World::new();
+        let kept = format!(
+            r#"{{"id": "{}", "system": "snes", "title": "Kept", "members": [{{"name": "k.sfc", "size": 3, "sha1": "{}"}}]}}"#,
+            id(1),
+            "a".repeat(40)
+        );
+        std::fs::write(
+            w.state.path().join(INDEX_FILE),
+            format!(r#"{{"version": 1, "entries": [{kept}]}}"#),
+        )
+        .unwrap();
+        let (index, left_out) = Index::read(w.state.path(), &systems()).unwrap();
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        w.collection = Shared::new(Collection::new(systems(), Ok(index)));
+        let a = w.stage.entry(0, &[("A.nes", b"a")]);
+        let moved = w.run(&[a]).unwrap();
+        // The id source's first draw is the kept entry's id: drawn again.
+        assert_eq!(ok(&moved), [id(2)]);
+        let text = std::fs::read_to_string(w.state.path().join(INDEX_FILE)).unwrap();
+        assert!(text.contains(&kept), "the kept entry is gone: {text}");
+        let (again, left_out) = Index::read(w.state.path(), &systems()).unwrap();
+        assert_eq!((again.len(), left_out.len()), (1, 1));
+        // With its system listed again, the record is back as it was.
+        let with_snes = Systems::parse(
+            "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
+             [[system]]\nid = \"snes\"\nname = \"S\"\nlibretro = \"L\"\n",
+        )
+        .unwrap();
+        let (back, left_out) = Index::read(w.state.path(), &with_snes).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(back.get(&id(1)).unwrap().title, "Kept");
+    }
+
+    /// Review r1, blocking 2: a set the sweep or an earlier job kept in pending.json for the next
+    /// start stays named after the next import, and is still removed at that start.
+    #[test]
+    fn a_kept_pending_set_survives_the_next_import() {
+        let mut w = World::new();
+        let orphan = PendingSet {
+            dir: "nes".into(),
+            id: id(9),
+        };
+        std::fs::create_dir_all(w.path(&format!("nes/{}", id(9)))).unwrap();
+        w.store
+            .write_pending(&pending_text(std::slice::from_ref(&orphan)))
+            .unwrap();
+        let a = w.stage.entry(0, &[("A.nes", b"a")]);
+        assert_eq!(problems(&w.run(&[a]).unwrap()), ["ok"]);
+        assert_eq!(w.pending(), std::slice::from_ref(&orphan));
+        let swept = w.restart();
+        assert_eq!((swept.named, swept.unlisted), (1, 1));
+        assert!(!w.tree().contains(&format!("nes/{}", id(9))));
+        assert!(w.pending().is_empty());
+        assert_eq!(w.reread().len(), 1);
+        // A pending.json that does not read is never overwritten: the import is refused.
+        w.store.write_pending("garbled").unwrap();
+        let b = w.stage.entry(0, &[("B.nes", b"b")]);
+        assert_eq!(w.run(&[b]), Err(Status::Failed));
+        assert_eq!(w.store.read_pending().unwrap().as_deref(), Some("garbled"));
+    }
+
+    /// A staging folder that tells when its first file is opened and then waits to be let go.
+    struct Gated {
+        inner: FakeStage,
+        started: Option<std::sync::mpsc::Sender<()>>,
+        release: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Staging for Gated {
+        type File = io::Cursor<Vec<u8>>;
+        fn open(&mut self, staged: u32) -> io::Result<(io::Cursor<Vec<u8>>, StagedStat)> {
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
+            if let Some(release) = self.release.take() {
+                let _ = release.recv_timeout(std::time::Duration::from_secs(10));
+            }
+            self.inner.open(staged)
+        }
+        fn remove(&mut self, staged: u32) -> io::Result<()> {
+            self.inner.remove(staged)
+        }
+    }
+
+    /// Review r1, blocking 2: two imports of the same set at once are one job after the other:
+    /// one entry and one duplicate, never two entries.
+    #[test]
+    fn two_imports_of_one_set_at_once_give_one_entry() {
+        use std::sync::{mpsc, Arc};
+        let coll = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::new(Collection::new(
+            systems(),
+            Ok(Index::default()),
+        )));
+        let (a_started, a_started_rx) = mpsc::channel();
+        let (b_started, b_started_rx) = mpsc::channel();
+        let (release_a, release_a_rx) = mpsc::channel();
+        let spawn = |n: u8, started: mpsc::Sender<()>, release: Option<mpsc::Receiver<()>>| {
+            let shared = Arc::clone(&shared);
+            let (coll, state) = (coll.path().to_owned(), state.path().to_owned());
+            std::thread::spawn(move || {
+                let mut stage = Gated {
+                    inner: FakeStage::default(),
+                    started: Some(started),
+                    release,
+                };
+                let set = stage
+                    .inner
+                    .entry(1, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
+                let mut fs = CollectionDir::open(&coll).unwrap();
+                let mut store = StateDir::open(&state).unwrap();
+                let mut random =
+                    move || -> io::Result<[u8; ENTRY_ID_BYTES]> { Ok([n; ENTRY_ID_BYTES]) };
+                let mut job = Job {
+                    fs: &mut fs,
+                    staging: &mut stage,
+                    store: &mut store,
+                    helper_uid: HELPER,
+                    free_bytes: &|| Ok(u64::MAX),
+                    random: &mut random,
+                    index_cap: MAX_INDEX,
+                };
+                import(&shared, &mut job, &[set]).unwrap()
+            })
+        };
+        let a = spawn(1, a_started, Some(release_a_rx));
+        a_started_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        // A is copying. B must not get as far as its own copy while A runs.
+        let b = spawn(2, b_started, None);
+        let b_ran_alongside = b_started_rx
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .is_ok();
+        release_a.send(()).unwrap();
+        let (a, b) = (a.join().unwrap(), b.join().unwrap());
+        assert!(
+            !b_ran_alongside,
+            "the second job copied while the first ran"
+        );
+        assert_eq!(problems(&a), ["ok"]);
+        assert_eq!(problems(&b), ["duplicate"]);
+        assert_eq!(Index::read(state.path(), &systems()).unwrap().0.len(), 1);
+    }
+
+    /// Review r1: an index write that reports an error after its rename is read back. The new
+    /// index in place counts as written; no answer leaves the sets and the plan to the next start,
+    /// which keeps every set the file names.
+    #[test]
+    fn an_index_write_that_errs_after_its_rename_is_read_back() {
+        let mut w = World::new();
+        w.store.index_flush_fails = true;
+        let a = w.stage.entry(0, &[("A.nes", b"a")]);
+        let moved = w.run(&[a]).unwrap();
+        assert_eq!(problems(&moved), ["ok"]);
+        assert_eq!(w.reread().len(), 1);
+        assert!(w.pending().is_empty());
+        w.store.index_unreadable = true;
+        let b = w.stage.entry(0, &[("B.nes", b"b")]);
+        let moved = w.run(&[b]).unwrap();
+        assert_eq!(problems(&moved), ["index-failed"]);
+        assert!(moved.added.is_empty());
+        let b_dir = format!("nes/{}", id(2));
+        assert!(
+            w.tree().contains(&b_dir),
+            "not removed while the file may name it"
+        );
+        assert_eq!(w.pending().len(), 1);
+        w.store.index_flush_fails = false;
+        w.store.index_unreadable = false;
+        let swept = w.restart();
+        assert_eq!(
+            (swept.named, swept.unlisted),
+            (1, 0),
+            "the file names it: kept"
+        );
+        assert!(w.tree().contains(&b_dir));
+        assert_eq!(w.reread().len(), 2);
     }
 }
