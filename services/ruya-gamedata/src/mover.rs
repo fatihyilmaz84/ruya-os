@@ -1,0 +1,1650 @@
+//! The mover (ADR-048 A11 point 4, owner 2026-11-29 on multi-disc sets; RUY-1310): it takes the
+//! entries the import helper staged in `<job>/<n>` and copies them into the collection, then
+//! writes the index. It never renames a staged file into the collection: the helper's user wrote
+//! it, so its owner, links and bytes are not the collection's.
+//!
+//! **Per entry** ([`import`]), in this order, each refusal a named [`Problem`] of that entry alone:
+//! 1. its form: 1 to 128 members, a primary that is one of them, every name `ruya_fs::valid_file_name`
+//!    and `ruya_ids::plain_text`, written once, every sha1 40 lowercase hex, no staged number twice
+//!    (`bad-entry`, `member-name-twice`); its system is the one the primary member's extension names
+//!    and its title the first member's file stem (`Systems::unidentified`; the first member is the
+//!    descriptor of a set), cut to `MAX_TITLE` at a character boundary; an extension that names no
+//!    system or several gives system `""`, an entry that needs a system (A11 point 6, `index.rs`);
+//! 2. a duplicate: the same system (or a new entry that needs one) and the same member sha1s as an
+//!    entry of the index or an earlier one of this job (a set by its whole list of member sha1s,
+//!    never the primary alone; a single file also when it is a member of a known set, so it is not
+//!    counted twice) is `duplicate`;
+//! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
+//!    entry has it. Before anything is copied the job's planned sets are written to `pending.json`
+//!    (the service's state, beside the index): the start-up [`sweep`] removes only what it names;
+//! 4. the index would stay within `MAX_INDEX` (`index-full`), and /var has the set's bytes free
+//!    above `ruya_ids::ROM_RESERVE_BYTES` (`no-space`; `statvfs` before each set, A11 point 5);
+//! 5. the set is copied into the hidden folder `<system>/.<id>/` (`layout::temp_set_name`), member
+//!    by member: the staged file is opened by ruya-fs's confined walk (`O_NOFOLLOW`, a regular file
+//!    only) and checked on its handle: a regular file (`staged-not-file`), one link
+//!    (`staged-links`), owned by the helper's user (`staged-owner`), the size the helper gave
+//!    (`staged-size`); it is copied into a new file (created exclusively, `fchmod` 0644 despite the
+//!    unit's `UMask=0077`) and hashed while it is copied; a sha1 that is not the helper's is
+//!    `hash-mismatch` (the helper's hash only previews identification); the copy is flushed and
+//!    the staged file removed. Then the folder is flushed, renamed to `<system>/<id>` and its
+//!    parent flushed. A set that fails at any member removes its hidden folder: no half set.
+//!
+//! **Per job** the index is written once, after every set is in place (`Shared::add`: the file
+//! first, then the index in memory). A write that fails removes the job's new folders, and their
+//! entries are `index-failed`. Then `pending.json` is emptied. A crash at any point leaves hidden
+//! folders, or whole set folders the index does not name; both are in `pending.json`, so the next
+//! start removes them ([`sweep`]) and no half set or unlisted set stays. Locks: the index is read
+//! once per job under the read lock (a snapshot for the duplicates and the cap); copying holds
+//! no lock; the write lock is held for the swap only.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+
+use crate::collection::Shared;
+use crate::index::{Entry, Index, Member, INDEX_FILE, MAX_MEMBERS, MAX_TITLE};
+use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
+use crate::status::Status;
+use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
+use ruya_systems::{display_text, Systems, Unidentified};
+
+/// The planned sets of the running job, in the service's state folder beside the index.
+pub const PENDING_FILE: &str = "pending.json";
+/// The largest pending file read (a job of 100 000 entries is about 7 MiB).
+pub const MAX_PENDING: u64 = 16 * 1024 * 1024;
+/// The import's staging folder (`tmpfiles.d/ruyaos.conf`, 2770 ruya-gamedata:ruya-romstage).
+pub const STAGE_DIR: &str = "/var/lib/ruyaos/romstage";
+/// How many times a new id is drawn when an entry has it already.
+const ID_DRAWS: usize = 4;
+
+/// Why one entry was not copied in (stable codes: the job's problems, RUY-1384).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    /// Not of its form (module docs, step 1).
+    BadEntry,
+    /// Two members have one name.
+    MemberNameTwice,
+    /// The same system and the same member sha1s as an entry of the collection or of this job.
+    Duplicate,
+    /// The index file would be larger than `MAX_INDEX`.
+    IndexFull,
+    /// /var has not the set's bytes free above the reserve.
+    NoSpace,
+    /// A staged file could not be opened (missing, a link, not a regular file).
+    StagedUnreadable,
+    /// A staged file is not a regular file.
+    StagedNotFile,
+    /// A staged file has more than one link.
+    StagedLinks,
+    /// A staged file is not owned by the helper's user.
+    StagedOwner,
+    /// A staged file has another size than the helper gave.
+    StagedSize,
+    /// gamedata's sha1 of a staged file is not the helper's.
+    HashMismatch,
+    /// Writing the collection failed.
+    CopyFailed,
+    /// The set was copied, but the index could not be written: it was removed again.
+    IndexFailed,
+}
+
+impl Problem {
+    pub fn code(self) -> &'static str {
+        match self {
+            Problem::BadEntry => "bad-entry",
+            Problem::MemberNameTwice => "member-name-twice",
+            Problem::Duplicate => "duplicate",
+            Problem::IndexFull => "index-full",
+            Problem::NoSpace => "no-space",
+            Problem::StagedUnreadable => "staged-unreadable",
+            Problem::StagedNotFile => "staged-not-file",
+            Problem::StagedLinks => "staged-links",
+            Problem::StagedOwner => "staged-owner",
+            Problem::StagedSize => "staged-size",
+            Problem::HashMismatch => "hash-mismatch",
+            Problem::CopyFailed => "copy-failed",
+            Problem::IndexFailed => "index-failed",
+        }
+    }
+}
+
+/// One staged member as the helper described it (its wire's `Member`, RUY-1309).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedMember {
+    /// The staged file `<job>/<staged>`.
+    pub staged: u32,
+    /// The member's own file name.
+    pub name: String,
+    pub size: u64,
+    /// 40 lowercase hex digits.
+    pub sha1: String,
+}
+
+/// One entry as the helper described it: a set (the descriptor first) or one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedEntry {
+    /// The member whose sha1 is the entry's (A10 point 6).
+    pub primary: usize,
+    pub members: Vec<StagedMember>,
+}
+
+/// What `fstat` of an opened staged file says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StagedStat {
+    pub regular: bool,
+    pub links: u64,
+    pub uid: u32,
+    pub size: u64,
+}
+
+/// The job's staging folder `<job>/` (`StageJob` on Linux, a fake in tests).
+pub trait Staging {
+    type File: Read;
+    /// Open `<job>/<staged>` for reading (never through a link) and `fstat` the handle.
+    fn open(&mut self, staged: u32) -> io::Result<(Self::File, StagedStat)>;
+    /// Remove `<job>/<staged>`.
+    fn remove(&mut self, staged: u32) -> io::Result<()>;
+}
+
+/// The collection's writes, below its root (`CollectionDir`, or a fake in tests). `dir` is a
+/// system folder (`layout::system_dir`), `id` an entry id.
+pub trait CollectionFs {
+    /// An open hidden set folder.
+    type Set;
+    type File: Write;
+    /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
+    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
+    /// Create the member `name` in the set folder, exclusively, with mode 0644.
+    fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::File>;
+    /// Flush a member's bytes (`fsync`).
+    fn finish(&mut self, file: Self::File) -> io::Result<()>;
+    /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
+    fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
+    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it; nothing there is
+    /// not an error.
+    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
+}
+
+/// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
+pub trait StateStore {
+    /// Write `index.json` atomically (0600).
+    fn write_index(&mut self, text: &str) -> io::Result<()>;
+    /// Write `pending.json` atomically (0600).
+    fn write_pending(&mut self, text: &str) -> io::Result<()>;
+    /// `pending.json`; `None` when there is none.
+    fn read_pending(&self) -> io::Result<Option<String>>;
+}
+
+/// What one job needs besides its entries.
+pub struct Job<'a, C: CollectionFs, S: Staging> {
+    pub fs: &'a mut C,
+    pub staging: &'a mut S,
+    pub store: &'a mut dyn StateStore,
+    /// The uid of `ruya-romimport`: every staged file must be its.
+    pub helper_uid: u32,
+    /// The bytes free on /var for this user (`statvfs`).
+    pub free_bytes: &'a dyn Fn() -> io::Result<u64>,
+    /// `ENTRY_ID_BYTES` random bytes (`getrandom`).
+    pub random: &'a mut dyn FnMut() -> io::Result<[u8; ENTRY_ID_BYTES]>,
+    /// The largest index file the job may grow: `MAX_INDEX` (smaller in tests).
+    pub index_cap: u64,
+}
+
+/// What a job did: per entry given, its new id or its problem, in order; and the new ids (the
+/// `added` of `EntriesChanged`, each set once).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub outcomes: Vec<Result<String, Problem>>,
+    pub added: Vec<String>,
+}
+
+/// One planned set of `pending.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingSet {
+    pub dir: String,
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingDoc {
+    version: u32,
+    sets: Vec<PendingSet>,
+}
+
+fn pending_text(sets: &[PendingSet]) -> String {
+    let doc = PendingDoc {
+        version: 1,
+        sets: sets.to_vec(),
+    };
+    // Strings only: serialising cannot fail.
+    serde_json::to_string(&doc).expect("the pending sets serialise")
+}
+
+/// The pending sets of `text`; the whole file is refused when one set is not a system folder and
+/// an entry id (it is never acted on in part).
+fn parse_pending(text: &str) -> Result<Vec<PendingSet>, String> {
+    let doc: PendingDoc = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if doc.version != 1 {
+        return Err(format!("version {}, not 1", doc.version));
+    }
+    for s in &doc.sets {
+        let dir_ok = s.dir == NEEDS_SYSTEM_DIR || ruya_ids::valid_system_id(&s.dir);
+        if !dir_ok || !ruya_ids::valid_entry_id(&s.id) {
+            return Err(format!("{:?}/{:?} is not a set folder", s.dir, s.id));
+        }
+    }
+    Ok(doc.sets)
+}
+
+/// The sha1s of an entry's members, sorted: a set's key, whatever the order of its members.
+fn set_key(sha1s: impl Iterator<Item = String>) -> Vec<String> {
+    let mut key: Vec<String> = sha1s.collect();
+    key.sort();
+    key
+}
+
+/// What the collection and the job so far hold, for the duplicate rule and the index cap.
+struct Known {
+    /// A set's sorted member sha1s -> the systems of the entries that have them.
+    sets: HashMap<Vec<String>, Vec<String>>,
+    /// Any member's sha1 -> the systems of the entries that have it.
+    files: HashMap<String, Vec<String>>,
+    ids: HashSet<String>,
+    /// The bytes of the index file so far.
+    index_len: u64,
+}
+
+impl Known {
+    fn of(index: &Index) -> Known {
+        let mut known = Known {
+            sets: HashMap::new(),
+            files: HashMap::new(),
+            ids: HashSet::new(),
+            index_len: index.to_json().len() as u64,
+        };
+        for e in index.all() {
+            known.remember(&e.system, &e.id, &e.members);
+        }
+        known
+    }
+
+    fn remember(&mut self, system: &str, id: &str, members: &[Member]) {
+        let push = |list: &mut Vec<String>| {
+            if !list.iter().any(|s| s == system) {
+                list.push(system.to_owned());
+            }
+        };
+        if members.len() > 1 {
+            push(
+                self.sets
+                    .entry(set_key(members.iter().map(|m| m.sha1.clone())))
+                    .or_default(),
+            );
+        }
+        for m in members {
+            push(self.files.entry(m.sha1.clone()).or_default());
+        }
+        self.ids.insert(id.to_owned());
+    }
+
+    /// Module docs, step 2.
+    fn duplicate(&self, system: &str, members: &[Member]) -> bool {
+        let same = |systems: &Vec<String>| system.is_empty() || systems.iter().any(|s| s == system);
+        match members {
+            [one] => self.files.get(&one.sha1).is_some_and(same),
+            _ => self
+                .sets
+                .get(&set_key(members.iter().map(|m| m.sha1.clone())))
+                .is_some_and(same),
+        }
+    }
+}
+
+/// Step 1 of the module docs: the entry's form, then its system and title.
+fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Problem> {
+    if e.members.is_empty() || e.members.len() > MAX_MEMBERS || e.primary >= e.members.len() {
+        return Err(Problem::BadEntry);
+    }
+    let mut names = HashSet::new();
+    let mut staged = HashSet::new();
+    for m in &e.members {
+        if !ruya_fs::valid_file_name(&m.name)
+            || !ruya_ids::plain_text(&m.name)
+            || !ruya_ids::valid_sha1(&m.sha1)
+            || !staged.insert(m.staged)
+        {
+            return Err(Problem::BadEntry);
+        }
+        if !names.insert(m.name.as_str()) {
+            return Err(Problem::MemberNameTwice);
+        }
+    }
+    let system = match systems.unidentified(&e.members[e.primary].name) {
+        Unidentified::Under { system, .. } => system,
+        Unidentified::NeedsSystem { .. } => String::new(),
+    };
+    let title = match systems.unidentified(&e.members[0].name) {
+        Unidentified::Under { title, .. } | Unidentified::NeedsSystem { title } => title,
+    };
+    let title = cut(&title, MAX_TITLE);
+    if !display_text(title, MAX_TITLE) {
+        return Err(Problem::BadEntry);
+    }
+    Ok((system, title.to_owned()))
+}
+
+/// `text` cut to at most `max` bytes at a character boundary.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// A planned set: where it goes and the entry it becomes.
+struct Planned {
+    at: usize,
+    dir: String,
+    entry: Entry,
+}
+
+/// Copy `src` (at most `size + 1` bytes of it) to `dst`, hashing what is copied: the bytes copied
+/// and their sha1.
+fn copy_hashing(src: &mut dyn Read, dst: &mut dyn Write, size: u64) -> io::Result<(u64, String)> {
+    let mut src = src.take(size.saturating_add(1));
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut sha = Sha1::new();
+    let mut copied = 0u64;
+    loop {
+        let n = match src.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        dst.write_all(&buf[..n])?;
+        sha.update(&buf[..n]);
+        copied += n as u64;
+    }
+    dst.flush()?;
+    let hex = sha.finalize().iter().fold(String::new(), |mut s, b| {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+        s
+    });
+    Ok((copied, hex))
+}
+
+fn copy_failed(what: &str, e: &io::Error) -> Problem {
+    eprintln!("ruya-gamedata: import: {what}: {e}");
+    Problem::CopyFailed
+}
+
+/// One member into the open set folder (module docs, step 5).
+fn copy_member<C: CollectionFs, S: Staging>(
+    job: &mut Job<'_, C, S>,
+    set: &C::Set,
+    m: &StagedMember,
+) -> Result<(), Problem> {
+    let (mut file, stat) = job.staging.open(m.staged).map_err(|e| {
+        eprintln!("ruya-gamedata: import: staged file {}: {e}", m.staged);
+        Problem::StagedUnreadable
+    })?;
+    if !stat.regular {
+        return Err(Problem::StagedNotFile);
+    }
+    if stat.links != 1 {
+        return Err(Problem::StagedLinks);
+    }
+    if stat.uid != job.helper_uid {
+        return Err(Problem::StagedOwner);
+    }
+    if stat.size != m.size {
+        return Err(Problem::StagedSize);
+    }
+    let mut out = job
+        .fs
+        .create(set, &m.name)
+        .map_err(|e| copy_failed(&m.name, &e))?;
+    let (copied, sha1) = match copy_hashing(&mut file, &mut out, m.size) {
+        Ok(done) => done,
+        Err(e) => return Err(copy_failed(&m.name, &e)),
+    };
+    if copied != m.size {
+        return Err(Problem::StagedSize);
+    }
+    if sha1 != m.sha1 {
+        return Err(Problem::HashMismatch);
+    }
+    job.fs.finish(out).map_err(|e| copy_failed(&m.name, &e))?;
+    if let Err(e) = job.staging.remove(m.staged) {
+        // The job's folder goes when the job ends; a file left there is only space until then.
+        eprintln!(
+            "ruya-gamedata: import: staged file {} not removed: {e}",
+            m.staged
+        );
+    }
+    Ok(())
+}
+
+/// One set into `<dir>/<id>`, all of it or nothing (module docs, step 5). A hidden folder that
+/// cannot be removed after a failure sets `left`: `pending.json` is then kept for the next start.
+fn copy_set<C: CollectionFs, S: Staging>(
+    job: &mut Job<'_, C, S>,
+    dir: &str,
+    id: &str,
+    staged: &StagedEntry,
+    left: &mut bool,
+) -> Result<(), Problem> {
+    let set = job
+        .fs
+        .start_set(dir, id)
+        .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))?;
+    let mut copied = Ok(());
+    for m in &staged.members {
+        copied = copy_member(job, &set, m);
+        if copied.is_err() {
+            break;
+        }
+    }
+    let done = copied.and_then(|()| {
+        job.fs
+            .commit_set(set, dir, id)
+            .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))
+    });
+    if done.is_err() {
+        if let Err(e) = job.fs.remove_set(dir, &layout::temp_set_name(id)) {
+            // The next start removes it (pending.json names it).
+            eprintln!("ruya-gamedata: import: {dir}/.{id} not removed: {e}");
+            *left = true;
+        }
+    }
+    done
+}
+
+/// Draw an id no entry has (`ID_DRAWS` tries).
+fn new_id(
+    random: &mut dyn FnMut() -> io::Result<[u8; ENTRY_ID_BYTES]>,
+    known: &Known,
+) -> Result<String, Status> {
+    for _ in 0..ID_DRAWS {
+        let bytes = random().map_err(|e| {
+            eprintln!("ruya-gamedata: import: no random bytes for an entry id: {e}");
+            Status::Failed
+        })?;
+        let id = ruya_ids::entry_id_from(bytes);
+        if !known.ids.contains(&id) {
+            return Ok(id);
+        }
+    }
+    eprintln!("ruya-gamedata: import: {ID_DRAWS} entry ids drawn were all taken");
+    Err(Status::Failed)
+}
+
+/// A poisoned lock (a thread panicked holding it): the call fails, the service goes on.
+pub(crate) fn poisoned<T>(_: T) -> Status {
+    eprintln!("ruya-gamedata: the collection's lock is poisoned");
+    Status::Failed
+}
+
+/// Copy a job's staged entries into the collection and add them to its index (module docs).
+/// `Failed` before anything is written when the index could not be read (a corrupt index is
+/// never overwritten), when no id can be drawn, or when `pending.json` cannot be written.
+pub fn import<C: CollectionFs, S: Staging>(
+    collection: &Shared,
+    job: &mut Job<'_, C, S>,
+    entries: &[StagedEntry],
+) -> Result<Moved, Status> {
+    let (systems, mut known) = {
+        let c = collection.read()?;
+        (c.systems_file().clone(), Known::of(c.index()?))
+    };
+    let mut outcomes: Vec<Result<String, Problem>> = vec![Err(Problem::BadEntry); entries.len()];
+    let mut planned = Vec::new();
+    for (at, e) in entries.iter().enumerate() {
+        let entry = check_form(&systems, e).and_then(|(system, title)| {
+            let members: Vec<Member> = e
+                .members
+                .iter()
+                .map(|m| Member {
+                    name: m.name.clone(),
+                    size: m.size,
+                    sha1: m.sha1.clone(),
+                })
+                .collect();
+            if known.duplicate(&system, &members) {
+                return Err(Problem::Duplicate);
+            }
+            Ok((system, title, members))
+        });
+        let (system, title, members) = match entry {
+            Ok(parts) => parts,
+            Err(problem) => {
+                outcomes[at] = Err(problem);
+                continue;
+            }
+        };
+        let id = new_id(job.random, &known)?;
+        let entry = match Entry::new(id, system, title, e.primary, members, &systems) {
+            Ok(entry) => entry,
+            Err(why) => {
+                eprintln!("ruya-gamedata: import: entry {at}: {why}");
+                outcomes[at] = Err(Problem::BadEntry);
+                continue;
+            }
+        };
+        known.remember(&entry.system, &entry.id, &entry.members);
+        let dir = layout::system_dir(&systems, &entry.system)
+            .map_err(|_| Status::Failed)?
+            .to_owned();
+        planned.push(Planned { at, dir, entry });
+    }
+    let pending: Vec<PendingSet> = planned
+        .iter()
+        .map(|p| PendingSet {
+            dir: p.dir.clone(),
+            id: p.entry.id.clone(),
+        })
+        .collect();
+    if !pending.is_empty() {
+        job.store
+            .write_pending(&pending_text(&pending))
+            .map_err(|e| {
+                eprintln!("ruya-gamedata: import: {PENDING_FILE} not written, nothing copied: {e}");
+                Status::Failed
+            })?;
+    }
+    let mut placed: Vec<Planned> = Vec::new();
+    let mut left = false;
+    for p in planned {
+        let staged = &entries[p.at];
+        let len = p.entry.encoded_len();
+        let bytes = staged
+            .members
+            .iter()
+            .fold(0u64, |sum, m| sum.saturating_add(m.size));
+        let need = bytes.saturating_add(ROM_RESERVE_BYTES);
+        let room = match (job.free_bytes)() {
+            Ok(free) => free >= need,
+            Err(e) => {
+                eprintln!("ruya-gamedata: import: statvfs: {e}");
+                false
+            }
+        };
+        let done = if known.index_len.saturating_add(len) > job.index_cap {
+            Err(Problem::IndexFull)
+        } else if !room {
+            Err(Problem::NoSpace)
+        } else {
+            copy_set(job, &p.dir, &p.entry.id, staged, &mut left)
+        };
+        match done {
+            Ok(()) => {
+                known.index_len += len;
+                placed.push(p);
+            }
+            Err(problem) => outcomes[p.at] = Err(problem),
+        }
+    }
+    let added: Vec<String> = placed.iter().map(|p| p.entry.id.clone()).collect();
+    if !placed.is_empty() {
+        let wrote = collection.add(
+            placed.iter().map(|p| p.entry.clone()).collect(),
+            &mut *job.store,
+        );
+        if let Err(why) = wrote {
+            eprintln!("ruya-gamedata: import: {why}; the job's sets are removed");
+            for p in &placed {
+                outcomes[p.at] = Err(Problem::IndexFailed);
+                if let Err(e) = job.fs.remove_set(&p.dir, &p.entry.id) {
+                    eprintln!(
+                        "ruya-gamedata: import: {}/{} not removed: {e}",
+                        p.dir, p.entry.id
+                    );
+                    left = true;
+                }
+            }
+            if !left {
+                clear_pending(job.store);
+            }
+            return Ok(Moved {
+                outcomes,
+                added: Vec::new(),
+            });
+        }
+        for p in &placed {
+            outcomes[p.at] = Ok(p.entry.id.clone());
+        }
+    }
+    // A folder a failure left stays named in pending.json: the next start removes it.
+    if !pending.is_empty() && !left {
+        clear_pending(job.store);
+    }
+    Ok(Moved { outcomes, added })
+}
+
+/// Empty `pending.json` (a failure is logged: the next start finds every set it names in the
+/// index, or removed, and empties it then).
+fn clear_pending(store: &mut dyn StateStore) {
+    if let Err(e) = store.write_pending(&pending_text(&[])) {
+        eprintln!("ruya-gamedata: {PENDING_FILE} not emptied: {e}");
+    }
+}
+
+/// What the start-up sweep did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// The sets `pending.json` named whose hidden folders are gone now.
+    pub named: usize,
+    /// Of those, the ones the index does not name, whose set folders are gone now too.
+    pub unlisted: usize,
+    /// `pending.json` was kept for the next start (why, logged).
+    pub kept: bool,
+}
+
+/// The start-up sweep of the sets a job left (module docs): every set `pending.json` names loses
+/// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
+/// does not name it. `index` is `Some` only when the index read cleanly (the file read, and no
+/// entry left out): with a corrupt or partly read index nothing but hidden folders is removed and
+/// `pending.json` is kept, so a sweep can never take a listed entry. A `pending.json` that does not
+/// read is kept and nothing is removed. Nothing outside what it names is ever looked at.
+pub fn sweep<C: CollectionFs>(
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    index: Option<&Index>,
+) -> Swept {
+    let mut swept = Swept::default();
+    let sets = match store
+        .read_pending()
+        .map_err(|e| e.to_string())
+        .and_then(|text| text.map_or(Ok(Vec::new()), |text| parse_pending(&text)))
+    {
+        Ok(sets) => sets,
+        Err(why) => {
+            eprintln!("ruya-gamedata: {PENDING_FILE} is not usable, kept, nothing swept: {why}");
+            swept.kept = true;
+            return swept;
+        }
+    };
+    if sets.is_empty() {
+        return swept;
+    }
+    let mut all_done = true;
+    for s in &sets {
+        match fs.remove_set(&s.dir, &layout::temp_set_name(&s.id)) {
+            Ok(()) => swept.named += 1,
+            Err(e) => {
+                eprintln!("ruya-gamedata: sweep: {}/.{} not removed: {e}", s.dir, s.id);
+                all_done = false;
+            }
+        }
+        let Some(index) = index else { continue };
+        if index.get(&s.id).is_some() {
+            continue;
+        }
+        match fs.remove_set(&s.dir, &s.id) {
+            Ok(()) => swept.unlisted += 1,
+            Err(e) => {
+                eprintln!("ruya-gamedata: sweep: {}/{} not removed: {e}", s.dir, s.id);
+                all_done = false;
+            }
+        }
+    }
+    if index.is_none() {
+        eprintln!(
+            "ruya-gamedata: the index did not read cleanly: {PENDING_FILE} is kept, no set folder is removed"
+        );
+        swept.kept = true;
+    } else if all_done {
+        clear_pending(store);
+    } else {
+        swept.kept = true;
+    }
+    swept
+}
+
+/// The folders a job left in the staging folder, removed at start (no job runs then); their
+/// names, for the job table to mark those jobs interrupted (RUY-1384). A folder that cannot be
+/// removed is logged and left.
+pub fn sweep_staging(stage: &ruya_fs::Dir) -> Vec<String> {
+    let entries = match stage.entries(Path::new("")) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("ruya-gamedata: the staging folder is not readable, not swept: {e}");
+            return Vec::new();
+        }
+    };
+    let mut removed = Vec::new();
+    for (name, _) in entries {
+        let shown = name.to_string_lossy().into_owned();
+        // `<job>/<n>`: the job's folder and its files, one level.
+        match stage.remove(Path::new(&name), 1) {
+            Ok(()) => removed.push(shown),
+            Err(e) => eprintln!("ruya-gamedata: staging: a stale job folder is not removed: {e}"),
+        }
+    }
+    removed
+}
+
+/// `CollectionFs` on the collection folder, through `ruya-fs` (every folder below it opened
+/// without following a link; new folders 0700).
+pub struct CollectionDir {
+    root: ruya_fs::Dir,
+}
+
+impl CollectionDir {
+    pub fn open(root: &Path) -> io::Result<CollectionDir> {
+        Ok(CollectionDir {
+            root: ruya_fs::Dir::open(root)?,
+        })
+    }
+}
+
+impl CollectionFs for CollectionDir {
+    type Set = ruya_fs::Dir;
+    type File = std::fs::File;
+
+    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<ruya_fs::Dir> {
+        let rel = Path::new(dir).join(layout::temp_set_name(id));
+        self.root.remove(&rel, 1)?;
+        // ruya-fs makes every folder 0700 (`ruya_fs::PRIVATE_DIR`), the collection's mode.
+        self.root.make_dirs(&rel)
+    }
+
+    fn create(&mut self, set: &ruya_fs::Dir, name: &str) -> io::Result<std::fs::File> {
+        let file = set.create_new(name, FILE_MODE)?;
+        // On the handle: the unit's UMask=0077 made it 0600.
+        ruya_fs::set_file_mode(&file, FILE_MODE)?;
+        Ok(file)
+    }
+
+    fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
+        file.sync_all()
+    }
+
+    fn commit_set(&mut self, set: ruya_fs::Dir, dir: &str, id: &str) -> io::Result<()> {
+        set.sync()?;
+        drop(set);
+        let parent = self.root.walk(Path::new(dir))?;
+        parent.rename(
+            Path::new(&layout::temp_set_name(id)),
+            &parent,
+            Path::new(id),
+        )?;
+        parent.sync()
+    }
+
+    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
+        self.root.remove(&Path::new(dir).join(name), 1)
+    }
+}
+
+/// `StateStore` on the service's state folder (`/var/lib/ruyaos/gamedata`).
+pub struct StateDir {
+    dir: ruya_fs::Dir,
+}
+
+impl StateDir {
+    pub fn open(state: &Path) -> io::Result<StateDir> {
+        Ok(StateDir {
+            dir: ruya_fs::Dir::open(state)?,
+        })
+    }
+}
+
+impl StateStore for StateDir {
+    fn write_index(&mut self, text: &str) -> io::Result<()> {
+        self.dir.write(Path::new(INDEX_FILE), text.as_bytes())
+    }
+
+    fn write_pending(&mut self, text: &str) -> io::Result<()> {
+        self.dir.write(Path::new(PENDING_FILE), text.as_bytes())
+    }
+
+    fn read_pending(&self) -> io::Result<Option<String>> {
+        match self.dir.read(Path::new(PENDING_FILE), MAX_PENDING) {
+            Ok(bytes) => String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// `ENTRY_ID_BYTES` bytes of the system's random source, for `Job::random`.
+pub fn random_id_bytes() -> io::Result<[u8; ENTRY_ID_BYTES]> {
+    let mut bytes = [0u8; ENTRY_ID_BYTES];
+    getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(bytes)
+}
+
+/// The job's staging folder on Linux: each staged file opened by ruya-fs's confined walk
+/// (`O_NOFOLLOW`, a regular file only, `O_NONBLOCK`) and `fstat` on that handle.
+#[cfg(target_os = "linux")]
+pub struct StageJob {
+    dir: ruya_fs::Dir,
+}
+
+#[cfg(target_os = "linux")]
+impl StageJob {
+    /// `<stage>/<job>/`.
+    pub fn open(stage: &Path, job: &str) -> io::Result<StageJob> {
+        Ok(StageJob {
+            dir: ruya_fs::Dir::open(stage)?.walk(Path::new(job))?,
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Staging for StageJob {
+    type File = std::fs::File;
+
+    fn open(&mut self, staged: u32) -> io::Result<(std::fs::File, StagedStat)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let file = self.dir.open_file(Path::new(&staged.to_string()))?;
+        // `File::metadata` is fstat of the handle, never a look at the path.
+        let st = file.metadata()?;
+        let stat = StagedStat {
+            regular: st.file_type().is_file(),
+            links: st.nlink(),
+            uid: st.uid(),
+            size: st.len(),
+        };
+        Ok((file, stat))
+    }
+
+    fn remove(&mut self, staged: u32) -> io::Result<()> {
+        self.dir.remove(Path::new(&staged.to_string()), 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collection::Collection;
+    use crate::index::MAX_INDEX;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    /// ruya-romimport's uid in these tests.
+    const HELPER: u32 = 977;
+
+    fn systems() -> Systems {
+        Systems::parse(
+            "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
+             [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
+        )
+        .unwrap()
+    }
+
+    fn sha1_of(bytes: &[u8]) -> String {
+        let mut sink = Vec::new();
+        copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64)
+            .unwrap()
+            .1
+    }
+
+    /// The staged files of one job, in memory: number -> bytes and what fstat says.
+    #[derive(Default)]
+    struct FakeStage {
+        files: BTreeMap<u32, (Vec<u8>, StagedStat)>,
+        removed: Vec<u32>,
+        next: u32,
+    }
+
+    impl FakeStage {
+        /// Stage `bytes` as the helper does; the member it describes.
+        fn put(&mut self, name: &str, bytes: &[u8]) -> StagedMember {
+            self.next += 1;
+            let stat = StagedStat {
+                regular: true,
+                links: 1,
+                uid: HELPER,
+                size: bytes.len() as u64,
+            };
+            self.files.insert(self.next, (bytes.to_vec(), stat));
+            StagedMember {
+                staged: self.next,
+                name: name.to_owned(),
+                size: bytes.len() as u64,
+                sha1: sha1_of(bytes),
+            }
+        }
+
+        fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
+            StagedEntry {
+                primary,
+                members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
+            }
+        }
+    }
+
+    impl Staging for FakeStage {
+        type File = io::Cursor<Vec<u8>>;
+        fn open(&mut self, staged: u32) -> io::Result<(io::Cursor<Vec<u8>>, StagedStat)> {
+            let (bytes, stat) = self
+                .files
+                .get(&staged)
+                .cloned()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            Ok((io::Cursor::new(bytes), stat))
+        }
+        fn remove(&mut self, staged: u32) -> io::Result<()> {
+            self.files.remove(&staged);
+            self.removed.push(staged);
+            Ok(())
+        }
+    }
+
+    /// What can go wrong around the real collection folder: a create that fails, or a panic (the
+    /// process dies) at the n-th member create, a cleanup that cannot remove.
+    struct Faulty {
+        inner: CollectionDir,
+        creates: usize,
+        fail_at: Option<usize>,
+        die_at: Option<usize>,
+        cleanup_fails: bool,
+    }
+
+    impl Faulty {
+        fn new(root: &Path) -> Faulty {
+            Faulty {
+                inner: CollectionDir::open(root).unwrap(),
+                creates: 0,
+                fail_at: None,
+                die_at: None,
+                cleanup_fails: false,
+            }
+        }
+    }
+
+    impl CollectionFs for Faulty {
+        type Set = ruya_fs::Dir;
+        type File = std::fs::File;
+        fn start_set(&mut self, dir: &str, id: &str) -> io::Result<ruya_fs::Dir> {
+            self.inner.start_set(dir, id)
+        }
+        fn create(&mut self, set: &ruya_fs::Dir, name: &str) -> io::Result<std::fs::File> {
+            self.creates += 1;
+            if self.die_at == Some(self.creates) {
+                panic!("the process dies at member {}", self.creates);
+            }
+            if self.fail_at == Some(self.creates) {
+                return Err(io::Error::other("disk error"));
+            }
+            self.inner.create(set, name)
+        }
+        fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
+            self.inner.finish(file)
+        }
+        fn commit_set(&mut self, set: ruya_fs::Dir, dir: &str, id: &str) -> io::Result<()> {
+            self.inner.commit_set(set, dir, id)
+        }
+        fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
+            if self.cleanup_fails {
+                return Err(io::Error::other("cannot remove"));
+            }
+            self.inner.remove_set(dir, name)
+        }
+    }
+
+    /// The state folder, with an index write that fails or kills the process.
+    struct Store {
+        inner: StateDir,
+        index_fails: bool,
+        index_dies: bool,
+    }
+
+    impl StateStore for Store {
+        fn write_index(&mut self, text: &str) -> io::Result<()> {
+            if self.index_dies {
+                panic!("the process dies before the index is written");
+            }
+            if self.index_fails {
+                return Err(io::Error::other("read-only"));
+            }
+            self.inner.write_index(text)
+        }
+        fn write_pending(&mut self, text: &str) -> io::Result<()> {
+            self.inner.write_pending(text)
+        }
+        fn read_pending(&self) -> io::Result<Option<String>> {
+            self.inner.read_pending()
+        }
+    }
+
+    /// A collection folder, a state folder and the service's collection over them.
+    struct World {
+        coll: tempfile::TempDir,
+        state: tempfile::TempDir,
+        collection: Shared,
+        stage: FakeStage,
+        fs: Faulty,
+        store: Store,
+        free: u64,
+        draws: Vec<[u8; ENTRY_ID_BYTES]>,
+        index_cap: u64,
+    }
+
+    impl World {
+        fn new() -> World {
+            let coll = tempfile::tempdir().unwrap();
+            let state = tempfile::tempdir().unwrap();
+            let fs = Faulty::new(coll.path());
+            let store = Store {
+                inner: StateDir::open(state.path()).unwrap(),
+                index_fails: false,
+                index_dies: false,
+            };
+            World {
+                collection: Shared::new(Collection::new(systems(), Ok(Index::default()))),
+                coll,
+                state,
+                stage: FakeStage::default(),
+                fs,
+                store,
+                free: u64::MAX,
+                draws: Vec::new(),
+                index_cap: MAX_INDEX,
+            }
+        }
+
+        fn run(&mut self, entries: &[StagedEntry]) -> Result<Moved, Status> {
+            let free = self.free;
+            let mut draws = std::mem::take(&mut self.draws).into_iter();
+            let mut n = 0u8;
+            let mut random = move || -> io::Result<[u8; ENTRY_ID_BYTES]> {
+                n = n.wrapping_add(1);
+                Ok(draws.next().unwrap_or([n; ENTRY_ID_BYTES]))
+            };
+            let mut job = Job {
+                fs: &mut self.fs,
+                staging: &mut self.stage,
+                store: &mut self.store,
+                helper_uid: HELPER,
+                free_bytes: &move || Ok(free),
+                random: &mut random,
+                index_cap: self.index_cap,
+            };
+            import(&self.collection, &mut job, entries)
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.coll.path().join(rel)
+        }
+
+        /// Every path below the collection folder, `/`-separated, sorted.
+        fn tree(&self) -> Vec<String> {
+            fn walk(base: &Path, at: &Path, out: &mut Vec<String>) {
+                for e in std::fs::read_dir(at).unwrap() {
+                    let p = e.unwrap().path();
+                    let rel = p
+                        .strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    out.push(rel);
+                    if p.is_dir() {
+                        walk(base, &p, out);
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(self.coll.path(), self.coll.path(), &mut out);
+            out.sort();
+            out
+        }
+
+        /// The index file as a restarted service reads it.
+        fn reread(&self) -> Index {
+            Index::read(self.state.path(), &systems()).unwrap().0
+        }
+
+        fn pending(&self) -> Vec<PendingSet> {
+            self.store
+                .read_pending()
+                .unwrap()
+                .map(|t| parse_pending(&t).unwrap())
+                .unwrap_or_default()
+        }
+
+        /// A restart: the index read again, then the sweep.
+        fn restart(&mut self) -> Swept {
+            let (index, left_out) = Index::read(self.state.path(), &systems()).unwrap();
+            assert!(left_out.is_empty(), "{left_out:?}");
+            let mut fs = CollectionDir::open(self.coll.path()).unwrap();
+            let swept = sweep(&mut fs, &mut self.store, Some(&index));
+            // A new process: a lock the crash poisoned is a new one.
+            self.collection = Shared::new(Collection::new(systems(), Ok(index)));
+            swept
+        }
+    }
+
+    fn id(n: u8) -> String {
+        ruya_ids::entry_id_from([n; ENTRY_ID_BYTES])
+    }
+
+    fn ok(moved: &Moved) -> Vec<String> {
+        moved
+            .outcomes
+            .iter()
+            .map(|o| {
+                o.clone()
+                    .unwrap_or_else(|p| panic!("refused: {}", p.code()))
+            })
+            .collect()
+    }
+
+    fn problems(moved: &Moved) -> Vec<&'static str> {
+        moved
+            .outcomes
+            .iter()
+            .map(|o| o.as_ref().err().map_or("ok", |p| p.code()))
+            .collect()
+    }
+
+    /// The owner's criterion (2026-11-29) and the ticket's: an m3u of two discs (each a cue and
+    /// its bin) and a cue of three members are ONE entry each, one id each in `added`, with every
+    /// member in its folder, 0644 in 0700 folders; a single file goes under its extension's system.
+    #[test]
+    fn a_two_disc_m3u_a_three_member_cue_and_a_file_are_one_entry_each() {
+        let mut w = World::new();
+        let m3u = w.stage.entry(
+            2,
+            &[
+                ("Game.m3u", b"Game (Disc 1).cue\nGame (Disc 2).cue\n"),
+                ("Game (Disc 1).cue", b"FILE \"Game (Disc 1).bin\" BINARY"),
+                ("Game (Disc 1).bin", b"disc one"),
+                ("Game (Disc 2).cue", b"FILE \"Game (Disc 2).bin\" BINARY"),
+                ("Game (Disc 2).bin", b"disc two"),
+            ],
+        );
+        let cue = w.stage.entry(
+            1,
+            &[
+                ("Other.cue", b"FILE \"Other (Track 1).bin\" BINARY..."),
+                ("Other (Track 1).bin", b"data track"),
+                ("Other (Track 2).bin", b"audio track"),
+            ],
+        );
+        let file = w.stage.entry(0, &[("Plain (USA).nes", b"NES\x1a rom")]);
+        let m3u_copy = m3u.clone();
+        let moved = w.run(&[m3u, cue, file]).unwrap();
+        let ids = ok(&moved);
+        assert_eq!(moved.added, ids, "each entry's id once, in order");
+        assert_eq!(ids.len(), 3);
+        let index = w.reread();
+        assert_eq!(index.len(), 3);
+        let set = index.get(&ids[0]).unwrap();
+        assert_eq!((set.system.as_str(), set.title.as_str()), ("", "Game"));
+        assert_eq!(set.members.len(), 5);
+        assert_eq!(set.primary().name, "Game (Disc 1).bin");
+        assert_eq!(set.primary().sha1, sha1_of(b"disc one"));
+        let staged_bytes = |e: &StagedEntry| e.members.iter().map(|m| m.size).sum::<u64>();
+        assert_eq!(set.bytes(), staged_bytes(&m3u_copy));
+        let cue = index.get(&ids[1]).unwrap();
+        assert_eq!((cue.system.as_str(), cue.title.as_str()), ("", "Other"));
+        assert_eq!(cue.members.len(), 3);
+        let one = index.get(&ids[2]).unwrap();
+        assert_eq!(
+            (one.system.as_str(), one.title.as_str()),
+            ("nes", "Plain (USA)")
+        );
+        // On disk: the sets under needs-system/, the file under nes/, nothing hidden left.
+        let mut want = vec![
+            "needs-system".to_owned(),
+            "nes".to_owned(),
+            format!("nes/{}", ids[2]),
+            format!("nes/{}/Plain (USA).nes", ids[2]),
+        ];
+        for (n, names) in [
+            (
+                0,
+                &[
+                    "Game (Disc 1).bin",
+                    "Game (Disc 1).cue",
+                    "Game (Disc 2).bin",
+                    "Game (Disc 2).cue",
+                    "Game.m3u",
+                ][..],
+            ),
+            (
+                1,
+                &["Other (Track 1).bin", "Other (Track 2).bin", "Other.cue"][..],
+            ),
+        ] {
+            want.push(format!("needs-system/{}", ids[n]));
+            for name in names {
+                want.push(format!("needs-system/{}/{name}", ids[n]));
+            }
+        }
+        want.sort();
+        assert_eq!(w.tree(), want);
+        assert_eq!(
+            std::fs::read(w.path(&format!("needs-system/{}/Game (Disc 2).bin", ids[0]))).unwrap(),
+            b"disc two"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode(w.path("nes")), 0o700);
+            assert_eq!(mode(w.path(&format!("nes/{}", ids[2]))), 0o700);
+            assert_eq!(
+                mode(w.path(&format!("nes/{}/Plain (USA).nes", ids[2]))),
+                0o644
+            );
+        }
+        // Every staged file was removed after its copy; the job's plan is emptied.
+        assert!(w.stage.files.is_empty());
+        assert_eq!(w.stage.removed.len(), 9);
+        assert!(w.pending().is_empty());
+        // The index in memory is the one on disk, and only the file is served.
+        let c = w.collection.read().unwrap();
+        assert_eq!(c.index().unwrap(), &index);
+        assert_eq!(
+            c.count(&crate::index::Filter::default()),
+            Ok((1, b"NES\x1a rom".len() as u64))
+        );
+    }
+
+    /// The owner's crash test (2026-11-29): a failure at member 2 of 3 leaves no entry and no
+    /// folder, hidden or not, and the index is not written.
+    #[test]
+    fn a_failure_at_member_two_of_three_leaves_no_entry_and_no_folder() {
+        let mut w = World::new();
+        w.fs.fail_at = Some(2);
+        let set = w.stage.entry(
+            1,
+            &[
+                ("A.cue", b"cue"),
+                ("A (Track 1).bin", b"one"),
+                ("A (Track 2).bin", b"two"),
+            ],
+        );
+        let moved = w.run(&[set]).unwrap();
+        assert_eq!(problems(&moved), ["copy-failed"]);
+        assert!(moved.added.is_empty());
+        assert_eq!(w.tree(), ["needs-system"]);
+        assert!(
+            !w.state.path().join(INDEX_FILE).exists(),
+            "no index written"
+        );
+        assert!(w.pending().is_empty());
+        assert!(w.collection.read().unwrap().index().unwrap().is_empty());
+    }
+
+    /// The same failure as a crash: the process dies at member 2 of 3 and nothing cleans up.
+    /// The next start's sweep removes the hidden half set; no entry is there.
+    #[test]
+    fn a_crash_at_member_two_of_three_is_swept_at_the_next_start() {
+        let mut w = World::new();
+        w.fs.die_at = Some(2);
+        let set = w.stage.entry(
+            1,
+            &[
+                ("A.cue", b"cue"),
+                ("A (Track 1).bin", b"one"),
+                ("A (Track 2).bin", b"two"),
+            ],
+        );
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.run(&[set])));
+        assert!(crashed.is_err());
+        let hidden = format!("needs-system/.{}", id(1));
+        assert!(
+            w.tree().contains(&hidden),
+            "the half set is there: {:?}",
+            w.tree()
+        );
+        assert_eq!(w.pending().len(), 1);
+        let swept = w.restart();
+        assert_eq!((swept.named, swept.unlisted, swept.kept), (1, 1, false));
+        assert_eq!(w.tree(), ["needs-system"]);
+        assert!(w.reread().is_empty());
+        assert!(w.pending().is_empty());
+    }
+
+    /// A crash after the set was renamed into place but before the index was written: the next
+    /// start removes the folder the index does not name.
+    #[test]
+    fn a_crash_before_the_index_is_written_is_swept_at_the_next_start() {
+        let mut w = World::new();
+        let kept = w.stage.entry(0, &[("Kept.nes", b"kept")]);
+        let first = w.run(&[kept]).unwrap();
+        w.store.index_dies = true;
+        let set = w.stage.entry(0, &[("Lost.nes", b"lost")]);
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.run(&[set])));
+        assert!(crashed.is_err());
+        // Each run's id source starts again at id(1), which the kept entry has: drawn again.
+        let lost = format!("nes/{}", id(2));
+        assert!(w.tree().contains(&lost), "{:?}", w.tree());
+        w.store.index_dies = false;
+        let swept = w.restart();
+        assert_eq!((swept.named, swept.unlisted), (1, 1));
+        let left: Vec<String> = w.tree();
+        assert!(!left.contains(&lost), "{left:?}");
+        assert!(
+            left.contains(&format!("nes/{}", first.added[0])),
+            "the listed entry stays"
+        );
+        assert_eq!(w.reread().len(), 1);
+        // A crash after the index was written but before pending.json was emptied: the set is
+        // listed, so the sweep leaves it.
+        let listed = PendingSet {
+            dir: "nes".into(),
+            id: first.added[0].clone(),
+        };
+        w.store
+            .write_pending(&pending_text(std::slice::from_ref(&listed)))
+            .unwrap();
+        let swept = w.restart();
+        assert_eq!((swept.named, swept.unlisted), (1, 0));
+        assert!(w
+            .tree()
+            .contains(&format!("nes/{}/Kept.nes", first.added[0])));
+        assert!(w.pending().is_empty());
+    }
+
+    /// A11's guard (lead-58): the sweep never runs on an index that did not read cleanly. Only
+    /// the hidden folders go (never in any index), the set folders stay, pending.json is kept.
+    #[test]
+    fn the_sweep_removes_no_set_folder_when_the_index_did_not_read_cleanly() {
+        let mut w = World::new();
+        w.store.index_dies = true;
+        let set = w.stage.entry(0, &[("A.nes", b"a")]);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.run(&[set])));
+        std::fs::create_dir(w.path(&format!("nes/.{}", id(1)))).unwrap();
+        let mut fs = CollectionDir::open(w.coll.path()).unwrap();
+        let swept = sweep(&mut fs, &mut w.store, None);
+        assert_eq!((swept.named, swept.unlisted, swept.kept), (1, 0, true));
+        assert_eq!(
+            w.tree(),
+            [
+                "nes".to_owned(),
+                format!("nes/{}", id(1)),
+                format!("nes/{}/A.nes", id(1))
+            ]
+        );
+        assert_eq!(w.pending().len(), 1, "kept for a start with a clean index");
+        // A pending file that does not read removes nothing at all.
+        w.store
+            .write_pending("{\"version\": 1, \"sets\": [{\"dir\": \"..\", \"id\": \"x\"}]}")
+            .unwrap();
+        let swept = sweep(&mut fs, &mut w.store, Some(&Index::default()));
+        assert_eq!((swept.named, swept.unlisted, swept.kept), (0, 0, true));
+        assert_eq!(w.tree().len(), 3);
+        // No pending file: nothing to do.
+        let empty = tempfile::tempdir().unwrap();
+        let mut none = StateDir::open(empty.path()).unwrap();
+        assert_eq!(
+            sweep(&mut fs, &mut none, Some(&Index::default())),
+            Swept::default()
+        );
+    }
+
+    /// A11 point 4: each staged file is checked on its handle; one that is not what the helper
+    /// said refuses its whole entry, and nothing of it is in the collection.
+    #[test]
+    fn a_staged_file_that_is_not_the_helpers_is_refused() {
+        type Spoil = fn(&mut StagedStat);
+        let cases: [(&str, Spoil); 4] = [
+            ("staged-links", |s| s.links = 2),
+            ("staged-owner", |s| s.uid = 1000),
+            ("staged-size", |s| s.size += 1),
+            ("staged-not-file", |s| s.regular = false),
+        ];
+        for (code, spoil) in cases {
+            let mut w = World::new();
+            let set = w.stage.entry(0, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
+            spoil(&mut w.stage.files.get_mut(&2).unwrap().1);
+            let moved = w.run(&[set]).unwrap();
+            assert_eq!(problems(&moved), [code]);
+            assert_eq!(w.tree(), ["needs-system"], "{code}");
+            assert!(w.reread().is_empty(), "{code}");
+        }
+        // A staged file that is gone (a link the confined open refused, a missing file).
+        let mut w = World::new();
+        let set = w.stage.entry(0, &[("A.nes", b"a")]);
+        w.stage.files.clear();
+        assert_eq!(problems(&w.run(&[set]).unwrap()), ["staged-unreadable"]);
+        // Bytes that are not what the helper staged: the size it said, then fewer.
+        let mut w = World::new();
+        let set = w.stage.entry(0, &[("A.nes", b"abc")]);
+        w.stage.files.get_mut(&1).unwrap().0 = b"ab".to_vec();
+        assert_eq!(problems(&w.run(&[set]).unwrap()), ["staged-size"]);
+    }
+
+    /// Criterion 4: gamedata hashes again while it copies; a helper hash that disagrees is refused.
+    #[test]
+    fn a_helper_hash_that_disagrees_is_refused() {
+        let mut w = World::new();
+        let mut set = w.stage.entry(0, &[("A.nes", b"a")]);
+        set.members[0].sha1 = sha1_of(b"b");
+        let moved = w.run(&[set]).unwrap();
+        assert_eq!(problems(&moved), ["hash-mismatch"]);
+        assert_eq!(w.tree(), ["nes"]);
+        // The same bytes with the right hash go in.
+        let good = w.stage.entry(0, &[("A.nes", b"a")]);
+        assert_eq!(problems(&w.run(&[good]).unwrap()), ["ok"]);
+    }
+
+    /// Duplicates (lead-58): by gamedata's own hashes, a set by its whole member list in the same
+    /// system; a re-import is a duplicate; a loose file that is a known set's member is too.
+    #[test]
+    fn a_reimport_is_a_duplicate() {
+        let mut w = World::new();
+        let members: [(&str, &[u8]); 2] = [("A.cue", b"cue"), ("A.bin", b"bin")];
+        let set = w.stage.entry(1, &members);
+        let again_in_job = w.stage.entry(1, &members);
+        let moved = w.run(&[set, again_in_job]).unwrap();
+        assert_eq!(problems(&moved), ["ok", "duplicate"]);
+        assert_eq!(moved.added.len(), 1);
+        let again = w.stage.entry(1, &members);
+        let member_alone = w.stage.entry(0, &[("A.bin", b"bin")]);
+        // The same primary with another descriptor is another set: not a duplicate.
+        let other = w
+            .stage
+            .entry(1, &[("B.cue", b"other cue"), ("A.bin", b"bin")]);
+        assert_eq!(
+            problems(&w.run(&[again, member_alone, other]).unwrap()),
+            ["duplicate", "duplicate", "ok"]
+        );
+        // A single file: the same bytes under the same system are one entry.
+        let nes = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let renamed = w.stage.entry(0, &[("Other name.nes", b"rom")]);
+        assert_eq!(
+            problems(&w.run(&[nes, renamed]).unwrap()),
+            ["ok", "duplicate"]
+        );
+        assert_eq!(w.reread().len(), 3);
+    }
+
+    /// A11 point 5: /var keeps 2 GiB free; a set is copied only when its bytes fit above it.
+    #[test]
+    fn the_reserve_on_var_is_kept() {
+        let mut w = World::new();
+        let set = w.stage.entry(0, &[("A.cue", b"cue"), ("A.bin", b"bin!")]);
+        w.free = ROM_RESERVE_BYTES + 7 - 1;
+        let set = [set];
+        assert_eq!(problems(&w.run(&set).unwrap()), ["no-space"]);
+        assert_eq!(w.tree(), Vec::<String>::new());
+        w.free = ROM_RESERVE_BYTES + 7;
+        assert_eq!(problems(&w.run(&set).unwrap()), ["ok"]);
+    }
+
+    /// The index stops before it would pass its cap, with a named problem; smaller entries after
+    /// it still fit.
+    #[test]
+    fn an_index_that_would_pass_its_cap_is_index_full() {
+        let mut w = World::new();
+        let base = Index::default().to_json().len() as u64;
+        let first = w.stage.entry(0, &[("A.nes", b"a")]);
+        let big = w
+            .stage
+            .entry(0, &[(&format!("{}.nes", "b".repeat(200)), b"b")]);
+        let small = w.stage.entry(0, &[("C.nes", b"c")]);
+        // Room for two small entries (about 180 bytes each), not for the long name.
+        w.index_cap = base + 400;
+        let moved = w.run(&[first, big, small]).unwrap();
+        assert_eq!(problems(&moved), ["ok", "index-full", "ok"]);
+        assert!(w.state.path().join(INDEX_FILE).metadata().unwrap().len() <= base + 400);
+    }
+
+    /// A corrupt index is never overwritten: the import is refused before anything is written.
+    #[test]
+    fn a_corrupt_index_refuses_the_import_and_is_never_overwritten() {
+        let mut w = World::new();
+        w.collection = Shared::new(Collection::new(systems(), Err("garbled".into())));
+        let set = w.stage.entry(0, &[("A.nes", b"a")]);
+        assert_eq!(w.run(&[set]), Err(Status::Failed));
+        assert_eq!(w.tree(), Vec::<String>::new());
+        assert!(std::fs::read_dir(w.state.path()).unwrap().next().is_none());
+        assert_eq!(w.stage.files.len(), 1, "the staged file is not touched");
+    }
+
+    /// Criterion 3: ids come from the random source through `ruya_ids::entry_id_from`; a drawn id
+    /// an entry has is drawn again; nothing is written when no id can be drawn.
+    #[test]
+    fn entry_ids_come_from_the_random_source() {
+        let mut w = World::new();
+        w.draws = vec![[0xab; ENTRY_ID_BYTES]];
+        let a = w.stage.entry(0, &[("A.nes", b"a")]);
+        assert_eq!(
+            ok(&w.run(&[a]).unwrap()),
+            [ruya_ids::entry_id_from([0xab; ENTRY_ID_BYTES])]
+        );
+        w.draws = vec![[0xab; ENTRY_ID_BYTES], [0xcd; ENTRY_ID_BYTES]];
+        let b = w.stage.entry(0, &[("B.nes", b"b")]);
+        assert_eq!(
+            ok(&w.run(&[b]).unwrap()),
+            [ruya_ids::entry_id_from([0xcd; ENTRY_ID_BYTES])]
+        );
+        w.draws = vec![[0xab; ENTRY_ID_BYTES]; ID_DRAWS];
+        let c = w.stage.entry(0, &[("C.nes", b"c")]);
+        assert_eq!(w.run(&[c]), Err(Status::Failed));
+        assert!(w.pending().is_empty());
+        assert_eq!(w.reread().len(), 2);
+    }
+
+    /// Hostile entries are refused before anything is planned or written: a name that is not a
+    /// plain file name or not plain text, a name twice, a staged file twice, a primary that is no
+    /// member, too many members, a sha1 that is not one.
+    #[test]
+    fn an_entry_not_of_its_form_is_refused() {
+        let mut w = World::new();
+        let good = w.stage.entry(0, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
+        let spoil = |f: fn(&mut StagedEntry)| {
+            let mut e = good.clone();
+            f(&mut e);
+            e
+        };
+        let cases = [
+            (
+                "bad-entry",
+                spoil(|e| e.members[1].name = "a\u{202e}nib.exe".into()),
+            ),
+            ("bad-entry", spoil(|e| e.members[1].name = ".hidden".into())),
+            (
+                "bad-entry",
+                spoil(|e| e.members[1].name = "../A.bin".into()),
+            ),
+            ("bad-entry", spoil(|e| e.members[1].name = "a\u{7}b".into())),
+            (
+                "member-name-twice",
+                spoil(|e| e.members[1].name = "A.cue".into()),
+            ),
+            (
+                "bad-entry",
+                spoil(|e| e.members[1].staged = e.members[0].staged),
+            ),
+            ("bad-entry", spoil(|e| e.primary = 2)),
+            ("bad-entry", spoil(|e| e.members[0].sha1 = "A".repeat(40))),
+            ("bad-entry", spoil(|e| e.members.clear())),
+            (
+                "bad-entry",
+                spoil(|e| {
+                    let m = e.members[1].clone();
+                    e.members = (0..=MAX_MEMBERS as u32)
+                        .map(|n| StagedMember {
+                            staged: n,
+                            name: format!("{n}.bin"),
+                            ..m.clone()
+                        })
+                        .collect();
+                }),
+            ),
+        ];
+        for (code, e) in cases {
+            let moved = w.run(std::slice::from_ref(&e)).unwrap();
+            assert_eq!(problems(&moved), [code], "{e:?}");
+        }
+        assert_eq!(w.tree(), Vec::<String>::new());
+        assert!(
+            !w.state.path().join(PENDING_FILE).exists(),
+            "nothing was planned"
+        );
+        // At the cap: 128 members are one entry.
+        let at_cap: Vec<(String, Vec<u8>)> = (0..MAX_MEMBERS)
+            .map(|n| (format!("{n:03}.bin"), vec![n as u8]))
+            .collect();
+        let refs: Vec<(&str, &[u8])> = at_cap.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+        let full = w.stage.entry(0, &refs);
+        assert_eq!(problems(&w.run(&[full]).unwrap()), ["ok"]);
+    }
+
+    /// A title is the first member's stem, cut at a character boundary (never mid-character).
+    #[test]
+    fn a_title_is_cut_at_a_character_boundary() {
+        assert_eq!(cut("abc", 2), "ab");
+        assert_eq!(cut("a\u{e9}b", 2), "a", "\u{e9} is two bytes: not split");
+        assert_eq!(cut("a\u{e9}b", 3), "a\u{e9}");
+        assert_eq!(cut("abc", 10), "abc");
+    }
+
+    /// An index that cannot be written: the job's new set folders are removed again, their
+    /// entries are index-failed, and the index in memory stays the old one.
+    #[test]
+    fn an_index_that_cannot_be_written_takes_the_jobs_sets_back() {
+        let mut w = World::new();
+        w.store.index_fails = true;
+        let a = w.stage.entry(0, &[("A.nes", b"a")]);
+        let moved = w.run(&[a]).unwrap();
+        assert_eq!(problems(&moved), ["index-failed"]);
+        assert!(moved.added.is_empty());
+        assert_eq!(w.tree(), ["nes"]);
+        assert!(w.collection.read().unwrap().index().unwrap().is_empty());
+        assert!(w.pending().is_empty());
+        // A cleanup that cannot remove keeps the plan for the next start, which removes it.
+        let mut w = World::new();
+        w.fs.fail_at = Some(1);
+        w.fs.cleanup_fails = true;
+        let b = w.stage.entry(0, &[("B.nes", b"b")]);
+        assert_eq!(problems(&w.run(&[b]).unwrap()), ["copy-failed"]);
+        assert_eq!(w.pending().len(), 1);
+        assert_eq!(w.restart().named, 1);
+        assert_eq!(w.tree(), ["nes"]);
+    }
+
+    /// The staging folder at start: every job folder a stopped service left is removed, and its
+    /// name is returned for the job table.
+    #[test]
+    fn the_staging_folder_is_emptied_at_start() {
+        let stage = tempfile::tempdir().unwrap();
+        for job in ["job-1", "job-2"] {
+            std::fs::create_dir(stage.path().join(job)).unwrap();
+            std::fs::write(stage.path().join(job).join("1"), b"staged").unwrap();
+        }
+        let dir = ruya_fs::Dir::open(stage.path()).unwrap();
+        let mut removed = sweep_staging(&dir);
+        removed.sort();
+        assert_eq!(removed, ["job-1", "job-2"]);
+        assert!(std::fs::read_dir(stage.path()).unwrap().next().is_none());
+    }
+}

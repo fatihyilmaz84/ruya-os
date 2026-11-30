@@ -1,15 +1,20 @@
 //! ruya-gamedata: serves org.ruyaos.GameData1 on the system bus (ADR-048). With `--session`
 //! (development) it serves on the session bus. Paths: the systems file `RUYA_GAMEDATA_SYSTEMS`
 //! (else /usr/share/ruyaos/systems.toml), the index folder `RUYA_GAMEDATA_STATE` (else
-//! /var/lib/ruyaos/gamedata), the read-only view `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro).
-//! Without a valid systems file it does not start. It runs no program.
+//! /var/lib/ruyaos/gamedata), the read-only view `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro),
+//! the collection `RUYA_GAMEDATA_COLLECTION` (else /var/lib/ruyaos/roms) and the import's staging
+//! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage). Without a valid systems file it
+//! does not start. It runs no program. At start it sweeps what an import left (`mover::sweep`,
+//! `mover::sweep_staging`).
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ruya_gamedata::collection::Collection;
 use ruya_gamedata::dbus::{GameDataIface, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::index::{self, Index};
+use ruya_gamedata::layout;
+use ruya_gamedata::mover::{self, CollectionDir, StateDir};
 use ruya_gamedata::open::{self, ViewOpener};
 use ruya_systems::{Systems, SYSTEMS_FILE};
 
@@ -41,12 +46,48 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// What an import left when the service stopped: the sets `pending.json` names (`mover::sweep`;
+/// `index` only when it read cleanly) and the job folders in staging (`mover::sweep_staging`). A
+/// folder that is not there (a development machine) is skipped without a word.
+fn sweep(state: &Path, collection: &Path, stage: &Path, index: Option<&Index>) {
+    match (CollectionDir::open(collection), StateDir::open(state)) {
+        (Ok(mut fs), Ok(mut store)) => {
+            let swept = mover::sweep(&mut fs, &mut store, index);
+            if swept.named > 0 {
+                eprintln!(
+                    "ruya-gamedata: swept an interrupted import: {} planned sets, {} of them not in the index removed",
+                    swept.named, swept.unlisted
+                );
+            }
+        }
+        (Err(e), _) | (_, Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("ruya-gamedata: not swept: {e}");
+        }
+        _ => {}
+    }
+    match ruya_fs::Dir::open(stage) {
+        Ok(dir) => {
+            let jobs = mover::sweep_staging(&dir);
+            if !jobs.is_empty() {
+                eprintln!(
+                    "ruya-gamedata: {} interrupted import jobs' staging removed",
+                    jobs.len()
+                );
+            }
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("ruya-gamedata: the staging folder is not swept: {e}");
+        }
+        Err(_) => {}
+    }
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     close_to_peers()?;
     let session = std::env::args().any(|a| a == "--session");
     let systems = Systems::read(&path_from("RUYA_GAMEDATA_SYSTEMS", SYSTEMS_FILE))?;
     let state = path_from("RUYA_GAMEDATA_STATE", index::STATE_DIR);
-    let index = match Index::read(&state, &systems) {
+    let (index, clean) = match Index::read(&state, &systems) {
         Ok((index, left_out)) => {
             for line in &left_out {
                 eprintln!("ruya-gamedata: index: left out {line}");
@@ -57,13 +98,19 @@ fn run() -> Result<(), Box<dyn Error>> {
                 index.len(),
                 left_out.len()
             );
-            Ok(index)
+            (Ok(index), left_out.is_empty())
         }
         Err(why) => {
             eprintln!("ruya-gamedata: the index is not usable (it is left as it is): {why}");
-            Err(why)
+            (Err(why), false)
         }
     };
+    sweep(
+        &state,
+        &path_from("RUYA_GAMEDATA_COLLECTION", layout::COLLECTION_DIR),
+        &path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),
+        index.as_ref().ok().filter(|_| clean),
+    );
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
     let iface = GameDataIface::new(Collection::new(systems, index), opener);
 

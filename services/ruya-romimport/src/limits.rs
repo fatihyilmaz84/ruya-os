@@ -56,8 +56,9 @@ pub const MAX_RATIO: u64 = 1000;
 pub const MAX_DICTIONARY: u64 = 64 << 20;
 /// Members of one entry (ADR-048 A10 point 3: a 99-track disc and its cue fit).
 pub const MAX_MEMBERS: usize = ruya_ids::MAX_ENTRY_MEMBERS;
-/// What the staging file system keeps free (ADR-048 A11 point 5: 2 GiB on /var).
-pub const RESERVE_BYTES: u64 = 2 << 30;
+/// What the staging file system keeps free (ADR-048 A11 point 5: 2 GiB on /var; the one value,
+/// shared with ruya-gamedata's mover).
+pub const RESERVE_BYTES: u64 = ruya_ids::ROM_RESERVE_BYTES;
 /// The largest set descriptor (cue, gdi, m3u) read; a 99-track cue is about 10 KiB.
 pub const MAX_DESCRIPTOR: u64 = 64 << 10;
 /// The descriptor bytes a job holds at once: one folder's, and those of an archive in it, from

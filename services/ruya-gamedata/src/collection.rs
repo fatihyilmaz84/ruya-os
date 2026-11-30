@@ -1,14 +1,65 @@
 //! The calls of GameData1, without the bus: the systems, a page of entries, and the members of an
 //! entry to open. The opening is behind `Opener` (`open::ViewOpener` on Linux, a fake in tests), so
-//! the order of the checks and the all-or-nothing answer are tested on any host.
+//! the order of the checks and the all-or-nothing answer are tested on any host. The service
+//! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
+//! read lock, so a page never sees half of a change; the mover adds entries with [`Shared::add`]
+//! (the index file written first, then the index in memory swapped, so the two never differ).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Mutex, RwLock, RwLockReadGuard};
 
-use crate::index::{Entry, Filter, Index, Member, MAX_PAGE};
+use crate::index::{Entry, Filter, Index, Member, MAX_INDEX, MAX_PAGE};
 use crate::layout;
+use crate::mover::{poisoned, StateStore};
 use crate::status::Status;
 use ruya_systems::{System, Systems};
+
+/// The collection as the bus calls and the mover share it.
+pub struct Shared {
+    collection: RwLock<Collection>,
+    /// One writer at a time (the mover; a delete later), held while the index file is written,
+    /// so the readers wait for the swap only, never for the file.
+    writer: Mutex<()>,
+}
+
+impl Shared {
+    pub fn new(collection: Collection) -> Shared {
+        Shared {
+            collection: RwLock::new(collection),
+            writer: Mutex::new(()),
+        }
+    }
+
+    /// The collection under a read lock (`Failed` when a panic poisoned it).
+    pub fn read(&self) -> Result<RwLockReadGuard<'_, Collection>, Status> {
+        self.collection.read().map_err(poisoned)
+    }
+
+    /// Add the mover's new entries: the index with them is made under the read lock, written to
+    /// `store` (atomically, `Index::to_json`) with no lock held but the writers', then swapped in
+    /// under the write lock. Refused with nothing written: an index that could not be read (`Err`:
+    /// a corrupt index is never overwritten), and an index file that would be larger than
+    /// `MAX_INDEX`. A failed write keeps the old index.
+    pub fn add(&self, added: Vec<Entry>, store: &mut dyn StateStore) -> Result<(), String> {
+        let _writer = self
+            .writer
+            .lock()
+            .map_err(|_| "the writers' lock is poisoned".to_owned())?;
+        let (next, text) = self
+            .read()
+            .map_err(|_| "the collection's lock is poisoned".to_owned())?
+            .with_added(added)?;
+        store
+            .write_index(&text)
+            .map_err(|e| format!("the index was not written: {e}"))?;
+        self.collection
+            .write()
+            .map_err(|_| "the collection's lock is poisoned".to_owned())?
+            .index = Ok(next);
+        Ok(())
+    }
+}
 
 /// Opens the members of one entry, every one or none.
 pub trait Opener {
@@ -48,7 +99,31 @@ impl Collection {
         self.systems.list()
     }
 
-    fn index(&self) -> Result<&Index, Status> {
+    /// The systems file as read at start (the mover's rules take it).
+    pub fn systems_file(&self) -> &Systems {
+        &self.systems
+    }
+
+    /// The index with `added` and the text of its file (`Shared::add`); refused for an index that
+    /// could not be read and for a file larger than `MAX_INDEX`.
+    fn with_added(&self, added: Vec<Entry>) -> Result<(Index, String), String> {
+        let index = self
+            .index
+            .as_ref()
+            .map_err(|why| format!("the index is not usable: {why}"))?;
+        let next = index.with_added(added);
+        let text = next.to_json();
+        if text.len() as u64 > MAX_INDEX {
+            return Err(format!(
+                "the index would be {} bytes, more than {MAX_INDEX}",
+                text.len()
+            ));
+        }
+        Ok((next, text))
+    }
+
+    /// The index as read (the mover's snapshot); `Failed` when it could not be read.
+    pub fn index(&self) -> Result<&Index, Status> {
         self.index.as_ref().map_err(|why| {
             eprintln!("ruya-gamedata: the index is not usable: {why}");
             Status::Failed
@@ -87,7 +162,7 @@ impl Collection {
             .filter(|id| seen.insert(id.as_str()))
             .filter(|id| {
                 index
-                    .get(id)
+                    .served(id)
                     .is_some_and(|entry| entry.is_on(volume, member_on))
             })
             .cloned()
@@ -95,13 +170,14 @@ impl Collection {
     }
 
     /// The members of entry `id` with their opened fds, in the record's order: `InvalidArgument`
-    /// for an id that is not an entry id, `NotFound` when no entry has it, `Failed` when any member
-    /// cannot be opened or may not leave (logged; no fd is returned).
+    /// for an id that is not an entry id, `NotFound` when no served entry has it (one that needs a
+    /// system is not served), `Failed` when any member cannot be opened or may not leave (logged;
+    /// no fd is returned).
     pub fn open<O: Opener>(&self, opener: &O, id: &str) -> Result<Vec<(String, O::Fd)>, Status> {
         if !ruya_ids::valid_entry_id(id) {
             return Err(Status::InvalidArgument);
         }
-        let entry = self.index()?.get(id).ok_or(Status::NotFound)?;
+        let entry = self.index()?.served(id).ok_or(Status::NotFound)?;
         let paths = entry
             .members
             .iter()
@@ -296,6 +372,78 @@ mod tests {
         assert!(set.is_on("usb", all_usb));
         assert!(!set.is_on("internal", all_usb));
         assert!(set.is_on(INTERNAL_VOLUME, member_on));
+    }
+
+    /// A11 point 6 (RUY-1310): an entry that needs a system opens for nobody and is on no volume.
+    #[test]
+    fn an_entry_that_needs_a_system_is_not_opened_or_placed() {
+        let c = collection(&[entry_json(1, "", "Disc", 2), entry_json(2, "nes", "A", 1)]);
+        let opener = FakeOpener::default();
+        assert_eq!(c.open(&opener, &id(1)), Err(Status::NotFound));
+        assert!(opener.asked.borrow().is_empty());
+        assert_eq!(
+            c.entries_on(INTERNAL_VOLUME, &[id(1), id(2)]),
+            Ok(vec![id(2)])
+        );
+    }
+
+    /// The index file in memory, with a write that can fail.
+    #[derive(Default)]
+    struct MemStore {
+        index: Option<String>,
+        fail: bool,
+    }
+
+    impl crate::mover::StateStore for MemStore {
+        fn write_index(&mut self, text: &str) -> std::io::Result<()> {
+            if self.fail {
+                return Err(std::io::Error::other("read-only"));
+            }
+            self.index = Some(text.to_owned());
+            Ok(())
+        }
+        fn write_pending(&mut self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn read_pending(&self) -> std::io::Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    fn new_entry(n: u8) -> Entry {
+        let m = Member {
+            name: "a.nes".into(),
+            size: 1,
+            sha1: crate::index::tests::sha(n),
+        };
+        Entry::new(id(n), "nes".into(), "New".into(), 0, vec![m], &systems()).unwrap()
+    }
+
+    /// `add` writes the file first, then swaps; a failed write keeps the old index, and an index
+    /// that could not be read is never overwritten.
+    #[test]
+    fn add_writes_the_index_then_swaps_it() {
+        let c = Shared::new(collection(&[entry_json(1, "nes", "A", 1)]));
+        let mut store = MemStore {
+            fail: true,
+            ..MemStore::default()
+        };
+        assert!(c.add(vec![new_entry(2)], &mut store).is_err());
+        assert_eq!(c.read().unwrap().count(&Filter::default()), Ok((1, 0)));
+        store.fail = false;
+        c.add(vec![new_entry(2)], &mut store).unwrap();
+        assert_eq!(c.read().unwrap().count(&Filter::default()), Ok((2, 1)));
+        let written = Index::parse(store.index.as_deref().unwrap(), &systems())
+            .unwrap()
+            .0;
+        assert_eq!(c.read().unwrap().index().unwrap(), &written);
+        let broken = Shared::new(Collection::new(systems(), Err("garbled".into())));
+        let mut store = MemStore::default();
+        assert!(broken.add(vec![new_entry(3)], &mut store).is_err());
+        assert!(
+            store.index.is_none(),
+            "a corrupt index is never overwritten"
+        );
     }
 
     #[test]

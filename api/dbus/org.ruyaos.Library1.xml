@@ -39,9 +39,9 @@
   ROM games (ADR-048 point 7, A8; RUY-144). The console's one ROM collection is ruya-gamedata's
   (org.ruyaos.GameData1, internal); ruya-library reads it with GameData1.ListEntries only (its
   per-method allow-list, image/security-baseline.json "method_callers"), in pages of 500, at start,
-  when GameData1's bus name gets a new owner (a restart), on every SetActiveProfile and on Rescan.
-  Until GameData1 sends a change signal (RUY-1310) that is all: an import shows after the next of
-  those. A read that fails keeps the last list (logged once each way). ROM items are console-wide
+  when GameData1's bus name gets a new owner (a restart), on GameData1.EntriesChanged (an import
+  added sets, RUY-1310; the bus policy lets it receive exactly that signal) and on Rescan; reads
+  asked while one runs are one read. A read that fails keeps the last list (logged once each way). ROM items are console-wide
   (every profile's view, nobody's too, like the Flatpak items) and are grouped under the active
   profile's links and preferences like every other installation.
     - one item per collection entry: a multi-disc or cue/bin set is ONE item, never one per file;

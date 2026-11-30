@@ -52,6 +52,11 @@ pub const ENTRY_ID_BYTES: usize = 16;
 /// ruya-gamedata's index refuses a larger entry; Platform1's door reserves this many fds per
 /// OpenRom in flight.
 pub const MAX_ENTRY_MEMBERS: usize = 128;
+/// The bytes a ROM import keeps free on /var, the file system of the collection and of its staging
+/// folder (ADR-048 A11 point 5: 2 GiB). The import helper looks before each staged file and
+/// ruya-gamedata's mover before each set it copies in; A12.1's `free` of the internal location
+/// is what is left above it.
+pub const ROM_RESERVE_BYTES: u64 = 2 << 30;
 
 /// What a Library1 item id names (ADR-041): the source and the id inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,12 +1,15 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
-//! `layout.rs` and `fdrule.rs`; this file converts the filter, the records and the id lists.
+//! `layout.rs`, `fdrule.rs` and `mover.rs`; this file converts the filter, the records and the id
+//! lists, and sends `EntriesChanged`.
 
 use std::collections::HashMap;
+use std::sync::{Arc, RwLockReadGuard};
 
 use zbus::interface;
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
-use crate::collection::Collection;
+use crate::collection::{Collection, Shared};
 use crate::index::{Entry, Filter};
 use crate::open::ViewOpener;
 use crate::status::Status;
@@ -17,7 +20,9 @@ pub const OBJECT_PATH: &str = "/org/ruyaos/GameData1";
 pub type Dict = HashMap<String, OwnedValue>;
 
 pub struct GameDataIface {
-    collection: Collection,
+    /// Shared with the mover's thread (`shared`): every call reads under one read lock, so a page
+    /// never sees half of the mover's index swap.
+    collection: Arc<Shared>,
     /// OpenEntry's (Linux only, above).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     opener: ViewOpener,
@@ -25,28 +30,58 @@ pub struct GameDataIface {
 
 impl GameDataIface {
     pub fn new(collection: Collection, opener: ViewOpener) -> Self {
-        GameDataIface { collection, opener }
+        GameDataIface {
+            collection: Arc::new(Shared::new(collection)),
+            opener,
+        }
+    }
+
+    /// The collection, for the mover (`mover::import` on its own thread).
+    pub fn shared(&self) -> Arc<Shared> {
+        Arc::clone(&self.collection)
+    }
+
+    fn read(&self) -> Result<RwLockReadGuard<'_, Collection>, Status> {
+        self.collection.read()
+    }
+
+    /// `EntriesChanged` for what a job or a delete changed (each set's id once; `changed` is
+    /// empty in v1). Nothing is sent when all three are empty.
+    pub async fn announce(
+        emitter: &SignalEmitter<'_>,
+        added: &[String],
+        removed: &[String],
+        changed: &[String],
+    ) {
+        if added.is_empty() && removed.is_empty() && changed.is_empty() {
+            return;
+        }
+        if let Err(e) = Self::entries_changed(emitter, added, removed, changed).await {
+            eprintln!("ruya-gamedata: EntriesChanged not sent: {e}");
+        }
     }
 
     fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
-        let systems = self
-            .collection
-            .systems()
-            .iter()
-            .map(|s| (s.id.clone(), s.name.clone(), s.libretro.clone()))
-            .collect();
+        let systems = match self.read() {
+            Ok(c) => c
+                .systems()
+                .iter()
+                .map(|s| (s.id.clone(), s.name.clone(), s.libretro.clone()))
+                .collect(),
+            Err(status) => return (status.as_str().to_owned(), Vec::new()),
+        };
         (Status::Ok.as_str().to_owned(), systems)
     }
 
     pub fn count_reply(&self, filter: &HashMap<String, OwnedValue>) -> (String, u32, u64) {
-        match filter_of(filter).and_then(|f| self.collection.count(&f)) {
+        match filter_of(filter).and_then(|f| self.read()?.count(&f)) {
             Ok((entries, bytes)) => (Status::Ok.as_str().to_owned(), entries, bytes),
             Err(status) => (status.as_str().to_owned(), 0, 0),
         }
     }
 
     pub fn entries_on_reply(&self, volume: &str, ids: &[String]) -> (String, Vec<String>) {
-        match self.collection.entries_on(volume, ids) {
+        match self.read().and_then(|c| c.entries_on(volume, ids)) {
             Ok(on) => (Status::Ok.as_str().to_owned(), on),
             Err(status) => (status.as_str().to_owned(), Vec::new()),
         }
@@ -59,7 +94,8 @@ impl GameDataIface {
         limit: u32,
     ) -> (String, Vec<Dict>) {
         let page = filter_of(filter).and_then(|f| {
-            let page = self.collection.entries(&f, offset, limit)?;
+            let c = self.read()?;
+            let page = c.entries(&f, offset, limit)?;
             Ok(page.into_iter().map(entry_record).collect())
         });
         match page {
@@ -151,6 +187,16 @@ macro_rules! gamedata_interface {
                 self.entries_on_reply(&volume, &ids)
             }
 
+            /// The collection changed (`announce`): an import added sets, later a delete removed
+            /// some; `changed` is empty in v1.
+            #[zbus(signal)]
+            async fn entries_changed(
+                emitter: &SignalEmitter<'_>,
+                added: &[String],
+                removed: &[String],
+                changed: &[String],
+            ) -> zbus::Result<()>;
+
             $($linux_only)*
         }
     };
@@ -160,7 +206,7 @@ macro_rules! gamedata_interface {
 gamedata_interface! {
     /// The fds are dropped (closed) once the reply is sent: the service keeps none.
     fn open_entry(&self, id: String) -> (String, Vec<(String, zbus::zvariant::OwnedFd)>) {
-        match self.collection.open(&self.opener, &id) {
+        match self.read().and_then(|c| c.open(&self.opener, &id)) {
             Ok(members) => (
                 Status::Ok.as_str().to_owned(),
                 members

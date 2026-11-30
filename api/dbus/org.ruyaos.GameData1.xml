@@ -9,7 +9,7 @@
   The bus policy (org.ruyaos.GameData1.conf): root and ruya-shell call every method; ruya-platform,
   the ROM door of Platform1 (RUY-1155), calls only ListEntries and OpenEntry (ADR-047, its
   per-method allow-list in security-baseline.json "method_callers"); ruya-library calls only
-  ListEntries (Library1's ROM items, ADR-048 point 7, RUY-144). CountEntries and EntriesOn
+  ListEntries (Library1's ROM items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. CountEntries and EntriesOn
   (ADR-048 A11 point 3, RUY-1313) are the shell's: never in a per-method allow-list, so no
   sandbox, and no app through the door, can count the collection or ask where an entry is
   (scripts/lint-bus-policies.ps1 refuses the allow). There is no profile argument
@@ -18,8 +18,16 @@
 
   The collection: /var/lib/ruyaos/roms/<system>/<entry-id>/<member files, original names>
   (directories 0700, files 0644, all owned by ruya-gamedata). The index of the entries (titles,
-  hashes, member names) is the service's own state, /var/lib/ruyaos/gamedata/index.json. No method
+  hashes, member names) is the service's own state, /var/lib/ruyaos/gamedata/index.json, written
+  only by the mover of an import (RUY-1310): each set is copied into a hidden folder, renamed into
+  place whole, and the index written once per job, so no half set is ever an entry. No method
   takes or returns a path.
+
+  An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
+  lists for no system or for more than one, a cue set), is imported as one that NEEDS A SYSTEM: it
+  is kept (in /var/lib/ruyaos/roms/needs-system/<entry-id>/) but no method of this interface lists,
+  counts, places or opens it until it has one (the manager's calls, A12, show it). Its id still
+  arrives in EntriesChanged.
 
   System ids are [a-z0-9_]{1,32} ("all" and "manage" are reserved) and come from one data file,
   /usr/share/ruyaos/systems.toml (id, name, libretro database name). Entry ids are 32 lowercase
@@ -135,5 +143,18 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="members" type="a(sh)" direction="out"/>
     </method>
+
+    <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
+         sent once per job after its index is written, entries that need a system included),
+         `removed` those a delete removed (later, RUY-1366), `changed` those whose record changed
+         (always empty in v1). Never all three empty. A hint: a follower reads the records with
+         ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus
+         policy lets ruya-library receive exactly this signal (image/security-baseline.json
+         "service_signals" and "signal_followers"). -->
+    <signal name="EntriesChanged">
+      <arg name="added" type="as"/>
+      <arg name="removed" type="as"/>
+      <arg name="changed" type="as"/>
+    </signal>
   </interface>
 </node>

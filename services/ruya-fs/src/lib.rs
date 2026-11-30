@@ -39,6 +39,8 @@
 //!   link as a link;
 //! - [`Dir::set_mode`] and [`Dir::read_link`]: a folder's or file's mode set, a link's target
 //!   read, neither through a link;
+//! - [`Dir::sync`] and [`set_file_mode`]: a folder flushed after a create or a rename in it, an
+//!   open file's mode set on its handle (the umask does not apply);
 //! - [`open_file`]: [`Dir::open_file`] for a file whose folder is itself trusted;
 //! - [`write_atomic`]: [`Dir::write`] for a file whose folder is itself trusted.
 //!
@@ -724,6 +726,13 @@ impl Dir {
         }
     }
 
+    /// Flush this folder (`fsync` of its handle): after a [`Self::create_new`] or a
+    /// [`Self::rename`] in it, its entries survive a power cut (ROM sets, RUY-1310). [`Self::write`]
+    /// flushes its own folder.
+    pub fn sync(&self) -> io::Result<()> {
+        self.inner.sync()
+    }
+
     /// The target of the link `rel`, as written (never followed). A link among its folders is
     /// [`NotFollowed`]; something that is not a link is refused.
     pub fn read_link(&self, rel: &Path) -> io::Result<PathBuf> {
@@ -755,6 +764,13 @@ pub fn open_file(path: &Path) -> io::Result<File> {
         _ => Path::new("."),
     };
     Dir::open(folder)?.open_name(name)
+}
+
+/// Set the permission bits of an open file (`fchmod` of its handle, so the umask does not apply
+/// and no path is looked at again): a file made with [`Dir::create_new`] that others must read
+/// (the ROM collection's 0644 members, RUY-1310). Nothing off Linux, as [`Dir::set_mode`].
+pub fn set_file_mode(file: &File, mode: u32) -> io::Result<()> {
+    imp::set_file_mode(file, mode)
 }
 
 /// [`Dir::write`] for `path` in a folder that is itself trusted (a service's own state folder):

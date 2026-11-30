@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use ruya_flatpak::installation::{self, Fingerprint};
 use ruya_library::dbus::{
-    gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, OBJECT_PATH,
+    gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, GAMEDATA_PATH, OBJECT_PATH,
 };
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::roms::{self, SystemNames};
@@ -156,38 +156,71 @@ fn system_names() -> SystemNames {
     }
 }
 
-/// Asks for a read of the ROM collection now and whenever GameData1's bus name gets a new owner
-/// (ruya-gamedata started or restarted). The match is set up before the first ask, so a start in
-/// between is not missed. Returns when the bus closes.
+/// Asks for a read of the ROM collection now, whenever GameData1's bus name gets a new owner
+/// (ruya-gamedata started or restarted) and whenever it sends `EntriesChanged` (an import added
+/// sets, RUY-1310; a hint: the read takes the whole collection again, and asks that queue while a
+/// read runs are one read). Both matches are set up before the first ask, so a change in between
+/// is not missed. Returns when the bus closes.
 async fn follow_gamedata(connection: &zbus::Connection, wanted: &Sender<()>) {
-    let rule = MatchRule::builder()
+    let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
         .and_then(|b| b.member("NameOwnerChanged"))
         .and_then(|b| b.arg(0, GAMEDATA_NAME))
         .map(|b| b.build());
-    let stream = match rule {
+    let changed = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(GAMEDATA_NAME)
+        .and_then(|b| b.path(GAMEDATA_PATH))
+        .and_then(|b| b.interface(GAMEDATA_NAME))
+        .and_then(|b| b.member("EntriesChanged"))
+        .map(|b| b.build());
+    let owner = match owner {
+        Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
+        Err(err) => Err(err),
+    };
+    let changed = match changed {
         Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
         Err(err) => Err(err),
     };
     let _ = wanted.send(());
-    let mut stream = match stream {
-        Ok(stream) => stream,
-        Err(err) => {
-            return eprintln!("ruya-library: cannot follow GameData1, ROMs read on a switch: {err}")
+    let new_owner = async {
+        let mut stream = match owner {
+            Ok(stream) => stream,
+            Err(err) => {
+                return eprintln!(
+                    "ruya-library: cannot follow GameData1's restarts, ROMs read on a switch: {err}"
+                )
+            }
+        };
+        while let Some(message) = futures_lite::StreamExt::next(&mut stream).await {
+            let new_owner = message.ok().and_then(|m| {
+                m.body()
+                    .deserialize::<(String, String, String)>()
+                    .ok()
+                    .map(|(_, _, new)| new)
+            });
+            if new_owner.is_some_and(|new| !new.is_empty()) && wanted.send(()).is_err() {
+                return;
+            }
         }
     };
-    while let Some(message) = futures_lite::StreamExt::next(&mut stream).await {
-        let new_owner = message.ok().and_then(|m| {
-            m.body()
-                .deserialize::<(String, String, String)>()
-                .ok()
-                .map(|(_, _, new)| new)
-        });
-        if new_owner.is_some_and(|new| !new.is_empty()) && wanted.send(()).is_err() {
-            return;
+    let entries_changed = async {
+        let mut stream = match changed {
+            Ok(stream) => stream,
+            Err(err) => {
+                return eprintln!(
+                    "ruya-library: cannot follow GameData1's EntriesChanged, an import shows on a switch: {err}"
+                )
+            }
+        };
+        while let Some(message) = futures_lite::StreamExt::next(&mut stream).await {
+            if message.is_ok() && wanted.send(()).is_err() {
+                return;
+            }
         }
-    }
+    };
+    futures_lite::future::zip(new_owner, entries_changed).await;
 }
 
 /// Reads the ROM collection each time it is asked to (asks that queued meanwhile are one read):
