@@ -1208,6 +1208,7 @@ dependencies = [
 name = "ruya-gamedata"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.2.17",
  "rustix",
  "ruya-accounts",
  "ruya-bus",
@@ -1217,6 +1218,7 @@ dependencies = [
  "ruya-systems",
  "serde",
  "serde_json",
+ "sha1",
  "tempfile",
  "zbus",
 ]

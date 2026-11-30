@@ -75,16 +75,16 @@ impl LibraryIface {
         }
     }
 
-    /// The ROM reader's queue (RUY-144): SetActiveProfile and Rescan ask it for a new read of the
-    /// collection. The read runs on the reader's thread, never in the call.
+    /// The ROM reader's queue (RUY-144): Rescan asks it for a new read of the collection. The read
+    /// runs on the reader's thread, never in the call.
     pub fn with_rom_reader(mut self, reader: Sender<()>) -> Self {
         self.rom_reader = Some(reader);
         self
     }
 
     /// Asks for a new read of the ROM collection (several asks before the reader wakes are one
-    /// read). Until GameData1 sends a change signal (RUY-1310) this and its name's new owner are
-    /// what bring an import into the list.
+    /// read). GameData1's `EntriesChanged` and its name's new owner ask too (`main.rs`
+    /// `follow_gamedata`, RUY-1310): an import shows without a profile switch.
     fn want_roms(&self) {
         if let Some(reader) = &self.rom_reader {
             if reader.send(()).is_err() {
@@ -557,8 +557,6 @@ impl LibraryIface {
         if changed {
             Self::announce(&emitter).await;
         }
-        // Until GameData1 signals a change (RUY-1310), a profile switch is when an import shows.
-        self.want_roms();
         Status::Ok.as_str().to_owned()
     }
 

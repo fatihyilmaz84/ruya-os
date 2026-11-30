@@ -125,6 +125,14 @@
       "interface": "org.freedesktop.DBus.Properties",
       "member": "PropertiesChanged",
       "reason": "ruya-session follows Profiles1.ActiveProfile (watch_active_profile: it freezes the apps of a profile that left and plans the Steam scan of the new one). The third follower the ADR-045 amendment of 2026-11-28 did not name; found by the signal_followers scan (RUY-1275), same reason and shape. A hint only: the service re-reads ActiveProfile by Get. Follower root."
+    },
+    {
+      "user": "ruya-gamedata",
+      "destination": "org.ruyaos.Library1",
+      "path": "/org/ruyaos/GameData1",
+      "interface": "org.ruyaos.GameData1",
+      "member": "EntriesChanged",
+      "reason": "ruya-library follows GameData1.EntriesChanged and reads the collection again (ADR-048 A12 point 10, RUY-1310): without it an imported ROM reaches Games only after a gamedata restart. ruya-gamedata runs as its own user, so Library1's default deny dropped the broadcast. A hint only: the service re-reads with ListEntries. Follower ruya-library: GameData1.conf lets it receive exactly this signal (signal_followers)."
     }
   ],
   "method_callers": {
@@ -160,7 +168,8 @@
       { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "ruya_profiles_client::follow: the Lifecycle gate of the active profile (Gate::ActiveProfile) follows ActiveProfile" },
       { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "watch_active_profile: the apps of a profile that left are frozen (T-165), the Steam scan follows the new one (RUY-1056)" },
       { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "ProfileScanWanted", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "library_feed: Library1.Rescan asks for a profile's Steam scan (RUY-1196)" },
-      { "sender": "ruya-store.service", "name": "org.ruyaos.Store1", "path": "/org/ruyaos/Store1", "interface": "org.ruyaos.Store1", "member": "InstalledChanged", "follower": "ruya-devices", "follower_name": "org.ruyaos.Devices1", "reason": "watch_installed: the app sizes are measured again; a user unit of ruya-shell, which receives Store1's signals like the shell" }
+      { "sender": "ruya-store.service", "name": "org.ruyaos.Store1", "path": "/org/ruyaos/Store1", "interface": "org.ruyaos.Store1", "member": "InstalledChanged", "follower": "ruya-devices", "follower_name": "org.ruyaos.Devices1", "reason": "watch_installed: the app sizes are measured again; a user unit of ruya-shell, which receives Store1's signals like the shell" },
+      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "follow_gamedata: an import's new sets reach Games without a restart (RUY-1310); the ROM reader reads the collection again" }
     ],
     "not_followers": [
       { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow Platform1.Lifecycle as apps do, through the public door (public_bus_doors)" }

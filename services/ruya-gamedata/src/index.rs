@@ -1,8 +1,8 @@
 //! The index of the collection's entries (ADR-048 A8, A10 points 3, 6 and 9): one JSON file in the
 //! service's own state, `/var/lib/ruyaos/gamedata/index.json`, outside the collection, so the
-//! collection holds nothing but `<system>/<entry-id>/<member>`. The mover (import, RUY-1156) writes
-//! it; this module reads it, checks every entry, and answers the pages and the filter of
-//! `ListEntries`.
+//! collection holds nothing but `<system>/<entry-id>/<member>`. The mover (`mover.rs`, RUY-1310)
+//! writes it ([`Index::to_json`], through `Collection::add`); this module reads it, checks every
+//! entry, and answers the pages and the filter of `ListEntries`.
 //!
 //! ```json
 //! {"version": 1, "entries": [
@@ -10,18 +10,26 @@
 //!    "members": [{"name": "Game (USA).nes", "size": 40976, "sha1": "<40 hex>"}]}]}
 //! ```
 //!
+//! An entry whose `system` is `""` needs a system (ADR-048 A11 point 6: its extension names no
+//! system, or several): it is kept in the index and its files in the folder `needs-system/`
+//! (`layout::NEEDS_SYSTEM_DIR`), but it is no entry of `ListEntries`, `CountEntries`, `EntriesOn`
+//! or `OpenEntry` (the A10 record's `system` is always a systems.toml id, and no app or Library
+//! item can use it) until the player gives it one; the ROM Manager lists it (A12, `needs-system`).
+//!
 //! A file that is too big, is not JSON or is not version 1 makes the index unusable (`failed`; it
 //! is never overwritten). An entry that breaks a rule (an id that is not an entry id or is written
-//! twice, a system that is not in systems.toml, no member or more than `MAX_MEMBERS`, a member name
-//! the layout refuses or written twice, a primary that names no member, a sha1 that is not 40
-//! lowercase hex digits, a title or region that is not plain text) is left out alone, and the
-//! reason is logged. crc32 and md5 come with identification (later); until then a record's hashes
-//! hold the sha1 only.
+//! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
+//! a member name the layout refuses or written twice, a primary that names no member, a sha1 that
+//! is not 40 lowercase hex digits, a title or region that is not plain text) is left out alone, and
+//! the reason is logged; it is kept as the file wrote it and written back unchanged, so no write
+//! of the index drops it (RUY-1310 review: a system systems.toml stops listing comes back). crc32 and md5 come with identification (later); until then a record's
+//! hashes hold the sha1 only.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::status::Status;
 use ruya_systems::{display_text, Systems};
@@ -81,14 +89,61 @@ impl Entry {
     pub fn is_on(&self, volume: &str, member_on: impl Fn(&Member, &str) -> bool) -> bool {
         self.members.iter().all(|m| member_on(m, volume))
     }
+
+    /// True for an entry that needs a system (`system` is `""`, module docs): no call but the
+    /// manager's serves it.
+    pub fn needs_system(&self) -> bool {
+        self.system.is_empty()
+    }
+
+    /// The primary member's place in `members`.
+    pub fn primary_index(&self) -> usize {
+        self.primary
+    }
+
+    /// An entry from its parts, by the rules the index file is read with (`check_entry`), so the
+    /// mover can only make an entry the index takes back. `Err` says which rule it breaks.
+    pub fn new(
+        id: String,
+        system: String,
+        title: String,
+        primary: usize,
+        members: Vec<Member>,
+        systems: &Systems,
+    ) -> Result<Entry, String> {
+        check_entry(
+            EntryDoc {
+                id,
+                system,
+                title,
+                region: None,
+                primary,
+                members: members
+                    .into_iter()
+                    .map(|m| MemberDoc {
+                        name: m.name,
+                        size: m.size,
+                        sha1: m.sha1,
+                    })
+                    .collect(),
+            },
+            systems,
+        )
+    }
+
+    /// The bytes this entry adds to the index file (its JSON and the comma before it).
+    pub fn encoded_len(&self) -> u64 {
+        serde_json::to_vec(&EntryOut::of(self)).map_or(u64::MAX, |v| v.len() as u64 + 1)
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)] // the file: version and entries
 struct IndexDoc {
     version: u32,
+    /// Each entry as written, so one that is left out can be written back as it was.
     #[serde(default)]
-    entries: Vec<EntryDoc>,
+    entries: Vec<Box<RawValue>>,
 }
 
 #[derive(Deserialize)]
@@ -112,12 +167,72 @@ struct MemberDoc {
     sha1: String,
 }
 
+/// The file as the mover writes it (the shape `IndexDoc` reads).
+#[derive(Serialize)]
+struct IndexOut<'a> {
+    version: u32,
+    entries: Vec<Out<'a>>,
+}
+
+/// One entry of the written file: a checked entry, or a kept one as it was read.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Out<'a> {
+    Entry(EntryOut<'a>),
+    Kept(&'a RawValue),
+}
+
+#[derive(Serialize)]
+struct EntryOut<'a> {
+    id: &'a str,
+    system: &'a str,
+    title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<&'a str>,
+    primary: usize,
+    members: Vec<MemberOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct MemberOut<'a> {
+    name: &'a str,
+    size: u64,
+    sha1: &'a str,
+}
+
+impl<'a> EntryOut<'a> {
+    fn of(e: &'a Entry) -> EntryOut<'a> {
+        EntryOut {
+            id: &e.id,
+            system: &e.system,
+            title: &e.title,
+            region: e.region.as_deref(),
+            primary: e.primary,
+            members: e
+                .members
+                .iter()
+                .map(|m| MemberOut {
+                    name: &m.name,
+                    size: m.size,
+                    sha1: &m.sha1,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The entries, ordered by system, then title, then id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
     entries: Vec<Entry>,
     /// Entry id -> its place in `entries` (40 000 entries: one lookup, not a scan).
     by_id: HashMap<String, usize>,
+    /// The entries left out, as the file wrote them (RUY-1310 review): `to_json` writes them back
+    /// unchanged, so a write of the index never drops a record a rule refused today (a system
+    /// systems.toml no longer lists comes back when it lists it again).
+    kept: Vec<String>,
+    /// The ids those kept entries carry (where they have one): no new entry takes one.
+    kept_ids: std::collections::HashSet<String>,
 }
 
 /// Why one entry of the file is left out.
@@ -125,7 +240,8 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     if !ruya_ids::valid_entry_id(&doc.id) {
         return Err("its id is not 32 lowercase hex digits".into());
     }
-    if !systems.contains(&doc.system) {
+    // "" is an entry that needs a system (module docs).
+    if !doc.system.is_empty() && !systems.contains(&doc.system) {
         return Err(format!(
             "its system {:?} is not in systems.toml",
             doc.system
@@ -191,23 +307,100 @@ impl Index {
         let mut entries: Vec<Entry> = Vec::with_capacity(doc.entries.len());
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut left_out = Vec::new();
-        for (n, e) in doc.entries.into_iter().enumerate() {
+        let (mut kept, mut kept_ids) = (Vec::new(), std::collections::HashSet::new());
+        for (n, raw) in doc.entries.into_iter().enumerate() {
+            // An entry that is not of the file's shape makes the file unusable, as before.
+            let e: EntryDoc = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
             let id = e.id.clone();
-            match check_entry(e, systems) {
-                Ok(entry) if !seen.insert(entry.id.clone()) => {
-                    left_out.push(format!("entry {n} ({id:?}): its id is written twice"));
+            let why = match check_entry(e, systems) {
+                Ok(entry) if !seen.insert(entry.id.clone()) => "its id is written twice".to_owned(),
+                Ok(entry) => {
+                    entries.push(entry);
+                    continue;
                 }
-                Ok(entry) => entries.push(entry),
-                Err(why) => left_out.push(format!("entry {n} ({id:?}): {why}")),
-            }
+                Err(why) => why,
+            };
+            left_out.push(format!("entry {n} ({id:?}): {why}"));
+            kept_ids.insert(id);
+            kept.push(raw.get().to_owned());
         }
+        let mut index = Index::of(entries);
+        index.kept = kept;
+        index.kept_ids = kept_ids;
+        Ok((index, left_out))
+    }
+
+    /// The index of these entries (ids unique), in its order; nothing kept.
+    fn of(mut entries: Vec<Entry>) -> Index {
         entries.sort_by(|a, b| (&a.system, &a.title, &a.id).cmp(&(&b.system, &b.title, &b.id)));
         let by_id = entries
             .iter()
             .enumerate()
             .map(|(i, e)| (e.id.clone(), i))
             .collect();
-        Ok((Index { entries, by_id }, left_out))
+        Index {
+            entries,
+            by_id,
+            ..Index::default()
+        }
+    }
+
+    /// The ids of the kept (left-out) entries that carry one.
+    pub fn kept_ids(&self) -> &std::collections::HashSet<String> {
+        &self.kept_ids
+    }
+
+    /// True when an entry has `id`, a kept (left-out) one included: the mover draws another.
+    pub fn has_id(&self, id: &str) -> bool {
+        self.by_id.contains_key(id) || self.kept_ids.contains(id)
+    }
+
+    /// This index and `added` (the mover's new entries; an id already here is a broken invariant
+    /// of the mover, which draws ids no entry has: the new entry is dropped and logged).
+    pub fn with_added(&self, added: Vec<Entry>) -> Index {
+        let mut entries = self.entries.clone();
+        let mut new_ids = std::collections::HashSet::new();
+        for e in added {
+            if self.has_id(&e.id) || !new_ids.insert(e.id.clone()) {
+                eprintln!(
+                    "ruya-gamedata: index: the new entry {} is there already; left out",
+                    e.id
+                );
+                continue;
+            }
+            entries.push(e);
+        }
+        let mut next = Index::of(entries);
+        next.kept = self.kept.clone();
+        next.kept_ids = self.kept_ids.clone();
+        next
+    }
+
+    /// The text of the index file of this index (version 1, compact): its entries, then every
+    /// kept entry exactly as it was read.
+    pub fn to_json(&self) -> String {
+        let kept: Vec<Box<RawValue>> = self
+            .kept
+            .iter()
+            // Each was one valid JSON value of the file read.
+            .map(|raw| RawValue::from_string(raw.clone()).expect("a kept entry is JSON"))
+            .collect();
+        let doc = IndexOut {
+            version: 1,
+            entries: self
+                .entries
+                .iter()
+                .map(|e| Out::Entry(EntryOut::of(e)))
+                .chain(kept.iter().map(|raw| Out::Kept(raw)))
+                .collect(),
+        };
+        // Strings, numbers, lists and JSON already checked: serialising cannot fail.
+        serde_json::to_string(&doc).expect("the index serialises")
+    }
+
+    /// Every entry, those that need a system included, in the index's order.
+    pub fn all(&self) -> &[Entry] {
+        &self.entries
     }
 
     /// The index file in `state` (no file: an empty index; a link or anything but a regular file
@@ -226,8 +419,14 @@ impl Index {
         Index::parse(&text, systems).map_err(|e| format!("{shown}: {e}"))
     }
 
+    /// The entry `id`, one that needs a system included.
     pub fn get(&self, id: &str) -> Option<&Entry> {
         self.by_id.get(id).map(|&i| &self.entries[i])
+    }
+
+    /// The entry `id` when the GameData1 calls serve it: not one that needs a system.
+    pub fn served(&self, id: &str) -> Option<&Entry> {
+        self.get(id).filter(|e| !e.needs_system())
     }
 
     /// One page of the entries `filter` takes: `offset` of them skipped, at most `limit` (capped
@@ -297,8 +496,10 @@ impl Filter {
         Ok(Filter { system, sha1s, ids })
     }
 
+    /// An entry that needs a system is taken by no filter (module docs).
     fn takes(&self, e: &Entry) -> bool {
-        self.system.as_ref().map_or(true, |s| *s == e.system)
+        !e.needs_system()
+            && self.system.as_ref().map_or(true, |s| *s == e.system)
             && self
                 .sha1s
                 .as_ref()
@@ -481,6 +682,95 @@ pub(crate) mod tests {
         assert_eq!(Index::read(dir.path(), &systems()).unwrap().0.len(), 1);
         std::fs::write(dir.path().join(INDEX_FILE), "garbled").unwrap();
         assert!(Index::read(dir.path(), &systems()).is_err());
+    }
+
+    /// A11 point 6 (RUY-1310): system "" needs a system. It is read and kept, but no filter takes
+    /// it and `served` does not give it.
+    #[test]
+    fn an_entry_that_needs_a_system_is_kept_but_not_served() {
+        let (index, left_out) = parse(&doc(&[
+            entry_json(1, "", "Disc", 3),
+            entry_json(2, "nes", "Game", 1),
+        ]));
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(index.len(), 2);
+        assert!(index.get(&id(1)).unwrap().needs_system());
+        assert!(index.served(&id(1)).is_none());
+        assert_eq!(index.served(&id(2)).unwrap().title, "Game");
+        assert_eq!(ids_of(index.page(&Filter::default(), 0, 10)), [id(2)]);
+        assert_eq!(index.count(&Filter::default()), (1, 0));
+        let by_sha = Filter::new(None, Some(vec![sha(1)]), None).unwrap();
+        assert!(index.page(&by_sha, 0, 10).is_empty());
+        let by_id = Filter::new(None, None, Some(vec![id(1)])).unwrap();
+        assert!(index.page(&by_id, 0, 10).is_empty());
+    }
+
+    /// What the mover writes reads back the same, and an added entry takes its place in the order.
+    #[test]
+    fn the_written_index_reads_back_and_added_entries_are_ordered() {
+        let s = systems();
+        let (index, _) = parse(&doc(&[
+            entry_json(2, "nes", "B", 1)
+                .replace(r#""members""#, r#""region": "Europe", "members""#),
+            entry_json(3, "", "Needs", 2).replace(r#""members""#, r#""primary": 1, "members""#),
+        ]));
+        let added = Entry::new(
+            id(1),
+            "nes".into(),
+            "A".into(),
+            0,
+            vec![Member {
+                name: "a.nes".into(),
+                size: 7,
+                sha1: sha(9),
+            }],
+            &s,
+        )
+        .unwrap();
+        let len = added.encoded_len();
+        let grown = index.with_added(vec![added.clone()]);
+        let text = grown.to_json();
+        assert_eq!(
+            text.len() as u64,
+            index.to_json().len() as u64 + len,
+            "encoded_len is the bytes the entry adds"
+        );
+        let (back, left_out) = Index::parse(&text, &s).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(back, grown);
+        assert_eq!(
+            back.all().iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+            [id(3), id(1), id(2)],
+            "system, then title: \"\" first"
+        );
+        assert_eq!(back.get(&id(2)).unwrap().region.as_deref(), Some("Europe"));
+        assert_eq!(back.get(&id(3)).unwrap().primary_index(), 1);
+        // An id that is there already is not added twice.
+        assert_eq!(grown.with_added(vec![added]).len(), 3);
+    }
+
+    #[test]
+    fn a_new_entry_keeps_the_rules_of_the_file() {
+        let s = systems();
+        let m = |name: &str| Member {
+            name: name.into(),
+            size: 1,
+            sha1: sha(1),
+        };
+        assert!(Entry::new(id(1), "snes".into(), "T".into(), 0, vec![m("a")], &s).is_err());
+        assert!(Entry::new(
+            id(1),
+            "nes".into(),
+            "a\u{202e}b".into(),
+            0,
+            vec![m("a")],
+            &s
+        )
+        .is_err());
+        assert!(Entry::new(id(1), "nes".into(), "T".into(), 1, vec![m("a")], &s).is_err());
+        assert!(Entry::new(id(1), "nes".into(), "T".into(), 0, vec![m("a"), m("a")], &s).is_err());
+        assert!(Entry::new("x".into(), "nes".into(), "T".into(), 0, vec![m("a")], &s).is_err());
+        assert!(Entry::new(id(1), "".into(), "T".into(), 0, vec![m("a")], &s).is_ok());
     }
 
     fn sample() -> Index {
