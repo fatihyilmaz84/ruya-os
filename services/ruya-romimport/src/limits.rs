@@ -19,6 +19,8 @@ pub struct Limits {
     pub archive_bytes: u64,
     /// [`MAX_RATIO`].
     pub ratio: u64,
+    /// [`MAX_DESCRIPTOR_TEXT`].
+    pub descriptor_text: u64,
 }
 
 impl Limits {
@@ -29,6 +31,7 @@ impl Limits {
         member_bytes: MAX_MEMBER_BYTES,
         archive_bytes: MAX_ARCHIVE_BYTES,
         ratio: MAX_RATIO,
+        descriptor_text: MAX_DESCRIPTOR_TEXT,
     };
 }
 
@@ -42,7 +45,8 @@ pub const MAX_NAME: usize = ruya_fs::MAX_FILE_NAME;
 pub const MAX_PATH: usize = 1024;
 /// Entries (files and folders) in one archive.
 pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
-/// Bytes unpacked for one member of an archive, counted as they are written.
+/// Bytes staged for one file, loose on the drive or a member of an archive, counted as they are
+/// written.
 pub const MAX_MEMBER_BYTES: u64 = 16 << 30;
 /// Bytes unpacked from one archive, counted as they are written.
 pub const MAX_ARCHIVE_BYTES: u64 = 32 << 30;
@@ -56,13 +60,19 @@ pub const MAX_MEMBERS: usize = ruya_ids::MAX_ENTRY_MEMBERS;
 pub const RESERVE_BYTES: u64 = 2 << 30;
 /// The largest set descriptor (cue, gdi, m3u) read; a 99-track cue is about 10 KiB.
 pub const MAX_DESCRIPTOR: u64 = 64 << 10;
+/// The descriptor bytes a job holds at once: one folder's, and those of an archive in it, from
+/// when they are staged until the folder's sets are recognised. It keeps a folder of thousands of
+/// cues under `MemoryMax`; 4 MiB is about 400 cues of 99 tracks in one folder.
+pub const MAX_DESCRIPTOR_TEXT: u64 = 4 << 20;
 /// The wall clock of the walk (names and sizes only; the unit's `RuntimeMaxSec=1h` bounds the
 /// whole request).
 pub const WALK_TIME: Duration = Duration::from_secs(600);
 /// The largest 7z header (the archive's file list) read; 4096 entries with long names fit in
 /// well under 1 MiB.
 pub const MAX_7Z_HEADER: u64 = 4 << 20;
-/// Free space is looked at again after this many bytes of one file were written.
+/// Free space is looked at before each file and again after this many bytes of it were written,
+/// and each time this many bytes more than [`RESERVE_BYTES`] must be free: the reserve is never
+/// written into between two looks.
 pub const SPACE_CHECK_BYTES: u64 = 256 << 20;
 /// Progress is told at most this often.
 pub const PROGRESS_EVERY: Duration = Duration::from_secs(1);

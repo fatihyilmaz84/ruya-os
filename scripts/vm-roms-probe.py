@@ -553,6 +553,7 @@ PROBLEMS = {
     26: "set-nested",
     27: "too-many-members",
     28: "duplicate",
+    29: "too-many-sets",
 }
 FAILURES = {
     1: "stage-failed",

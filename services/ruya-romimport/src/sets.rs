@@ -21,7 +21,7 @@
 //! the first track when all are audio), for an m3u its first disc's primary (a plain image is its
 //! own).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::limits::MAX_MEMBERS;
 use crate::names::extension;
@@ -56,13 +56,14 @@ pub enum ItemKind {
     Other,
 }
 
-/// One name of the folder. `text` is a descriptor's bytes when it was read (at most
-/// `MAX_DESCRIPTOR`); `None` for every other file and for a descriptor too big to read.
+/// One name of the folder. `text` is a descriptor's bytes when they were read, else why not: one
+/// over `MAX_DESCRIPTOR` is [`Problem::SetBad`], one past the job's `descriptor_text` budget
+/// [`Problem::TooManySets`]. It is looked at for a descriptor only.
 #[derive(Debug, Clone, Copy)]
 pub struct Item<'a> {
     pub name: &'a str,
     pub kind: ItemKind,
-    pub text: Option<&'a [u8]>,
+    pub text: Result<&'a [u8], Problem>,
 }
 
 /// A recognised set: indices into the items, the descriptor first, in the order the descriptor
@@ -94,6 +95,7 @@ struct Ref {
 pub fn recognise(items: &[Item]) -> Recognised {
     let mut out = Recognised::default();
     let mut claimed = vec![false; items.len()];
+    let index = Index::new(items);
     let mut descriptors: Vec<(usize, SetKind)> = items
         .iter()
         .enumerate()
@@ -110,6 +112,7 @@ pub fn recognise(items: &[Item]) -> Recognised {
         }
         let mut build = Build {
             items,
+            index: &index,
             claimed: &claimed,
             members: vec![d],
             seen: HashSet::from([d]),
@@ -154,6 +157,7 @@ pub fn recognise(items: &[Item]) -> Recognised {
 /// One set being put together.
 struct Build<'a, 'b> {
     items: &'b [Item<'a>],
+    index: &'b Index<'a>,
     claimed: &'b [bool],
     members: Vec<usize>,
     seen: HashSet<usize>,
@@ -212,8 +216,7 @@ impl Build<'_, '_> {
 
     /// The parsed names of descriptor `d`.
     fn refs(&self, d: usize, kind: SetKind) -> Result<Vec<Ref>, Problem> {
-        let text = self.items[d].text.ok_or(Problem::SetBad)?;
-        let refs = parse(kind, text)?;
+        let refs = parse(kind, self.items[d].text?)?;
         if refs.is_empty() {
             return Err(Problem::SetEmpty);
         }
@@ -241,7 +244,7 @@ impl Build<'_, '_> {
 
     /// The item a name gives, or the problem noted.
     fn resolve(&mut self, name: &str) -> Option<usize> {
-        match resolve(self.items, name) {
+        match resolve(self.items, self.index, name) {
             Ok(i) => {
                 self.touched.push(i);
                 Some(i)
@@ -272,27 +275,42 @@ impl Build<'_, '_> {
     }
 }
 
+/// The folder's names, looked up exactly and with case ignored; built once per folder, so a
+/// lookup does not scan the folder.
+struct Index<'a> {
+    exact: HashMap<&'a str, usize>,
+    /// Each lower-case name: its first item, and whether a second one has it too.
+    lower: HashMap<String, (usize, bool)>,
+}
+
+impl<'a> Index<'a> {
+    fn new(items: &[Item<'a>]) -> Index<'a> {
+        let mut exact = HashMap::with_capacity(items.len());
+        let mut lower: HashMap<String, (usize, bool)> = HashMap::with_capacity(items.len());
+        for (n, i) in items.iter().enumerate() {
+            exact.entry(i.name).or_insert(n);
+            lower
+                .entry(i.name.to_lowercase())
+                .and_modify(|(_, twice)| *twice = true)
+                .or_insert((n, false));
+        }
+        Index { exact, lower }
+    }
+}
+
 /// The folder's file a descriptor's name gives: a plain sibling name, matched exactly, else with
 /// case ignored, and a regular file.
-fn resolve(items: &[Item], name: &str) -> Result<usize, Problem> {
+fn resolve(items: &[Item], index: &Index, name: &str) -> Result<usize, Problem> {
     if name.contains(['/', '\\', ':']) || !ruya_fs::valid_file_name(name) {
         return Err(Problem::MemberNotSibling);
     }
-    let found = match items.iter().position(|i| i.name == name) {
-        Some(i) => i,
-        None => {
-            let lower = name.to_lowercase();
-            let mut matches = items
-                .iter()
-                .enumerate()
-                .filter(|(_, i)| i.name.to_lowercase() == lower)
-                .map(|(n, _)| n);
-            match (matches.next(), matches.next()) {
-                (None, _) => return Err(Problem::MemberMissing),
-                (Some(i), None) => i,
-                (Some(_), Some(_)) => return Err(Problem::MemberAmbiguous),
-            }
-        }
+    let found = match index.exact.get(name) {
+        Some(&i) => i,
+        None => match index.lower.get(&name.to_lowercase()) {
+            None => return Err(Problem::MemberMissing),
+            Some(&(i, false)) => i,
+            Some(&(_, true)) => return Err(Problem::MemberAmbiguous),
+        },
     };
     match items[found].kind {
         ItemKind::File => Ok(found),

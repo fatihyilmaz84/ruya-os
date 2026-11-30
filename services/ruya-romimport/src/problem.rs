@@ -65,7 +65,8 @@ codes! {
         LinkOrDevice = 8, "link-or-device";
         /// An archive with more than `MAX_ARCHIVE_ENTRIES` entries: nothing of it is imported.
         TooManyEntries = 9, "archive-too-many-entries";
-        /// A member that unpacked past `MAX_MEMBER_BYTES`.
+        /// A file (loose on the drive or a member of an archive) of more than
+        /// `MAX_MEMBER_BYTES`, counted as it is written.
         MemberTooLarge = 10, "member-too-large";
         /// An archive that unpacked past `MAX_ARCHIVE_BYTES`: nothing of it is imported.
         ArchiveTooLarge = 11, "archive-too-large";
@@ -107,6 +108,10 @@ codes! {
         /// An entry this job already has (the same files by hash, or a loose copy of a set's
         /// member): not imported twice.
         Duplicate = 28, "duplicate";
+        /// A cue, gdi or m3u read past `MAX_DESCRIPTOR_TEXT`, the bytes of descriptors the job
+        /// holds at once (one folder's, and those of an archive in it): it is not read, and the
+        /// files it names are the folder's loose files.
+        TooManySets = 29, "too-many-sets";
     }
 }
 

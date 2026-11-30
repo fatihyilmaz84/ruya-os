@@ -9,8 +9,10 @@
 //!    drive and `/proc/self/fd/N`) is never sent or logged: an unreadable folder is the problem
 //!    `unreadable` with its path as [`names::shown`] makes it.
 //! 2. **Stage** each folder's files, in name order: a `zip` or `7z` is unpacked
-//!    ([`crate::archive`]), every other regular file is copied to `<job>/<n>` and hashed. A set
-//!    descriptor's bytes are kept (at most `MAX_DESCRIPTOR`).
+//!    ([`crate::archive`]), every other regular file is copied to `<job>/<n>` and hashed (at
+//!    most `member_bytes`). A set descriptor's bytes are kept (at most `MAX_DESCRIPTOR`, and
+//!    within `descriptor_text` for all the job holds at once, else `too-many-sets`) until its
+//!    folder's sets are recognised.
 //! 3. **Recognise** the folder's sets ([`crate::sets`]); each set and each loose file is one
 //!    entry to be.
 //! 4. **Once** per job: an entry whose members are all another entry's (by SHA-1), and a loose
@@ -83,8 +85,9 @@ pub(crate) struct Staged {
     pub id: u32,
     pub size: u64,
     pub hashes: Hashes,
-    /// A set descriptor's bytes (at most `MAX_DESCRIPTOR`).
-    pub text: Option<Vec<u8>>,
+    /// A set descriptor's bytes, or why they were not kept (as [`crate::sets::Item`]'s `text`);
+    /// `None` for every other file.
+    pub text: Option<Result<Vec<u8>, Problem>>,
 }
 
 /// One name of a folder for set recognition; `staged` for a regular file that was staged.
@@ -125,6 +128,8 @@ pub(crate) struct Job<'a> {
     problems: u32,
     last_progress: Duration,
     entries: Vec<Entry>,
+    /// Descriptor bytes staged and not yet released, within `limits.descriptor_text`.
+    text_held: u64,
 }
 
 /// Runs one job under [`Limits::A11`] and sends every message, the last one included; the error
@@ -158,6 +163,7 @@ pub fn run_with<D: Drive>(
         problems: 0,
         last_progress: now(),
         entries: Vec::new(),
+        text_held: 0,
     };
     let ended = match job.import(drive) {
         Ok(done) => Ended::Done(done),
@@ -313,7 +319,9 @@ impl Job<'_> {
             self.problem(Problem::Unreadable, &shown(path), "")?;
             return Ok(None);
         };
-        match self.stage_from(&mut file, set_kind(name).is_some(), &mut |_, _| Ok(())) {
+        let limits = self.limits;
+        let mut cap = |written, next| member_fits(&limits, written, next);
+        match self.stage_from(&mut file, set_kind(name).is_some(), &mut cap) {
             Ok(staged) => {
                 self.progress()?;
                 Ok(Some(staged))
@@ -357,21 +365,26 @@ impl Job<'_> {
         keep_text: bool,
         check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
     ) -> Result<Staged, CopyError> {
-        space_left(&*self.stage, 0).map_err(CopyError::Halt)?;
+        space_left(&*self.stage, SPACE_CHECK_BYTES).map_err(CopyError::Halt)?;
         let id = self.next_id;
         self.next_id += 1;
         let file = self.stage.create(id).map_err(CopyError::Write)?;
+        // One byte past the cap is enough to tell that a descriptor is too big; the job's budget
+        // may leave less room than that.
+        let room =
+            (MAX_DESCRIPTOR + 1).min(self.limits.descriptor_text.saturating_sub(self.text_held));
         let mut out = Keep {
             file,
             text: keep_text.then(Vec::new),
+            room: room as usize,
         };
         let stage = &*self.stage;
-        let mut since_check = 0u64;
+        // Written bytes the last look at the free space allowed for.
+        let mut allowed = SPACE_CHECK_BYTES;
         let copied = copy_hashed(src, &mut out, &mut |written, next| {
-            since_check += next;
-            if since_check >= SPACE_CHECK_BYTES {
-                since_check = 0;
-                space_left(stage, next)?;
+            if written.saturating_add(next) > allowed {
+                space_left(stage, SPACE_CHECK_BYTES)?;
+                allowed = written.saturating_add(SPACE_CHECK_BYTES);
             }
             check(written, next)
         });
@@ -386,12 +399,37 @@ impl Job<'_> {
         self.staged.insert(id);
         self.files += 1;
         self.bytes += size;
+        let text = out.text.map(|t| {
+            let kept = t.len() as u64;
+            if kept > MAX_DESCRIPTOR {
+                Err(Problem::SetBad)
+            } else if kept < size {
+                // Cut short by the budget, not by its own size.
+                Err(Problem::TooManySets)
+            } else {
+                self.text_held += kept;
+                Ok(t)
+            }
+        });
         Ok(Staged {
             id,
             size,
             hashes,
-            text: out.text.filter(|t| t.len() as u64 <= MAX_DESCRIPTOR),
+            text,
         })
+    }
+
+    /// The descriptor bytes of `found` given back to the budget (their sets are recognised, or
+    /// their archive refused).
+    pub(crate) fn release(&mut self, found: &[Found]) {
+        let held: u64 = found
+            .iter()
+            .filter_map(|f| match &f.staged.as_ref()?.text {
+                Some(Ok(t)) => Some(t.len() as u64),
+                _ => None,
+            })
+            .sum();
+        self.text_held = self.text_held.saturating_sub(held);
     }
 
     /// `progress` when a second has passed since the last one (after each staged file).
@@ -422,10 +460,17 @@ impl Job<'_> {
             .map(|f| Item {
                 name: &f.name,
                 kind: f.kind,
-                text: f.staged.as_ref().and_then(|s| s.text.as_deref()),
+                text: match f.staged.as_ref().and_then(|s| s.text.as_ref()) {
+                    Some(Ok(t)) => Ok(t),
+                    Some(Err(p)) => Err(*p),
+                    // Not a descriptor (never looked at).
+                    None => Err(Problem::SetBad),
+                },
             })
             .collect();
         let recognised = sets::recognise(&items);
+        drop(items);
+        self.release(&found);
         for (i, p) in recognised.problems {
             let (path, inner) = place.of(&found[i].name);
             self.problem(p, &path, &inner)?;
@@ -526,18 +571,18 @@ impl Job<'_> {
     }
 }
 
-/// The staged file, and a descriptor's first bytes kept while it is written.
+/// The staged file, and a descriptor's first `room` bytes kept while it is written.
 struct Keep {
     file: Box<dyn io::Write>,
     text: Option<Vec<u8>>,
+    room: usize,
 }
 
 impl io::Write for Keep {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let n = self.file.write(buf)?;
         if let Some(text) = &mut self.text {
-            // One byte past the cap is enough to tell that it is too big.
-            let room = (MAX_DESCRIPTOR as usize + 1).saturating_sub(text.len());
+            let room = self.room.saturating_sub(text.len());
             text.extend_from_slice(&buf[..n.min(room)]);
         }
         Ok(n)
@@ -545,6 +590,16 @@ impl io::Write for Keep {
 
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
+    }
+}
+
+/// The size cap of every staged file, loose or unpacked: `next` more bytes of one that has
+/// `written` must stay within `limits.member_bytes`.
+pub(crate) fn member_fits(limits: &Limits, written: u64, next: u64) -> Result<(), Halt> {
+    if written.saturating_add(next) > limits.member_bytes {
+        Err(Halt::Problem(Problem::MemberTooLarge))
+    } else {
+        Ok(())
     }
 }
 

@@ -7,7 +7,9 @@ mod common;
 use common::*;
 use ruya_romimport::import;
 use ruya_romimport::import::Ended;
-use ruya_romimport::limits::{Limits, MAX_DEPTH, MAX_NAME, MAX_PATH};
+use ruya_romimport::limits::{
+    Limits, MAX_DEPTH, MAX_NAME, MAX_PATH, RESERVE_BYTES, SPACE_CHECK_BYTES,
+};
 use ruya_romimport::problem::{Failure, Problem};
 use ruya_romimport::stage::MemoryStage;
 use ruya_romimport::wire::Message;
@@ -418,6 +420,69 @@ fn a_descriptor_too_big_to_read_is_a_bad_set() {
     has(&run, Problem::SetBad, "g/g.cue", "");
 }
 
+/// A hostile folder of thousands of cues would hold their text past `MemoryMax`: the job holds
+/// at most `descriptor_text` bytes of descriptors at once, and one past it is `too-many-sets`
+/// (its track then a loose file). What a folder (or an archive) held is given back once its sets
+/// are recognised, so the next folder has the whole budget again.
+#[test]
+fn descriptors_past_the_text_budget_are_too_many_sets() {
+    let text = |t: &str| cue(&[(t, "MODE1/2352")]);
+    let one = text("a.bin").len() as u64;
+    let limits = Limits {
+        descriptor_text: 2 * one + one / 2,
+        ..Limits::A11
+    };
+    let mut drive = FakeDrive::new();
+    drive
+        .file(
+            "z.zip",
+            zip(&[Z::file("z.cue", text("z.bin")), Z::file("z.bin", "z")]),
+        )
+        .file("g/a.cue", text("a.bin"))
+        .file("g/a.bin", "a")
+        .file("g/b.cue", text("b.bin"))
+        .file("g/b.bin", "b")
+        .file("g/c.cue", text("c.bin"))
+        .file("g/c.bin", "c")
+        .file("h/h.cue", text("h.bin"))
+        .file("h/h.bin", "h");
+    let run = run_limits(&drive, limits);
+    has(&run, Problem::TooManySets, "g/c.cue", "");
+    assert_eq!(run.codes(), [Problem::TooManySets], "nothing else refused");
+    let mut shapes: Vec<(String, String, String)> = run
+        .shapes()
+        .into_iter()
+        .map(|(kind, path, inner, _)| (kind, path, inner))
+        .collect();
+    shapes.sort();
+    let want = |k: &str, p: &str, i: &str| (k.to_owned(), p.to_owned(), i.to_owned());
+    assert_eq!(
+        shapes,
+        [
+            want("cue", "g/a.cue", ""),
+            want("cue", "g/b.cue", ""),
+            want("cue", "h/h.cue", ""),
+            want("cue", "z.zip", "z.cue"),
+            want("file", "g/c.bin", ""),
+        ]
+    );
+}
+
+#[test]
+fn a_loose_file_over_the_member_cap_is_member_too_large() {
+    let mut drive = FakeDrive::new();
+    drive
+        .file("big.iso", bytes("b", 2000))
+        .file("ok.nes", bytes("o", 1000));
+    let limits = Limits {
+        member_bytes: 1000,
+        ..Limits::A11
+    };
+    let run = run_limits(&drive, limits);
+    has(&run, Problem::MemberTooLarge, "big.iso", "");
+    assert_eq!(run.entries().len(), 1, "ok.nes, at the cap, is staged");
+}
+
 #[test]
 fn the_job_ends_when_the_staging_folder_runs_out_of_space_or_fails() {
     let mut drive = FakeDrive::new();
@@ -425,13 +490,18 @@ fn the_job_ends_when_the_staging_folder_runs_out_of_space_or_fails() {
         .file("a.nes", bytes("a", 100))
         .file("b.nes", bytes("b", 100));
     let stage = MemoryStage::new();
-    stage.memory().free = ruya_romimport::limits::RESERVE_BYTES - 1;
+    stage.memory().free = RESERVE_BYTES - 1;
     let run = run_with(&drive, stage);
     assert_eq!(run.ended, Ended::Failed(Failure::NoSpace));
     assert_eq!(
         run.messages.last(),
         Some(&Message::Failed(Failure::NoSpace))
     );
+    // A file may write `SPACE_CHECK_BYTES` before the next look, so that much more is asked.
+    let stage = MemoryStage::new();
+    stage.memory().free = RESERVE_BYTES + SPACE_CHECK_BYTES - 1;
+    let run = run_with(&drive, stage);
+    assert_eq!(run.ended, Ended::Failed(Failure::NoSpace));
     let stage = MemoryStage::new();
     stage.memory().fail_at = Some(2);
     let run = run_with(&drive, stage);

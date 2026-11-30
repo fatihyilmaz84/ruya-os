@@ -418,6 +418,18 @@ mod tests {
     }
 
     #[test]
+    fn every_problem_code_crosses_the_wire() {
+        for &problem in Problem::ALL {
+            let m = Message::Problem {
+                problem,
+                path: "g/g.cue".into(),
+                inner: String::new(),
+            };
+            assert_eq!(decode(&encode(&m)), Ok(m), "{problem}");
+        }
+    }
+
+    #[test]
     fn the_largest_entry_fits_one_message() {
         let mut e = entry(MAX_MEMBERS);
         e.path = "p".repeat(MAX_PATH);

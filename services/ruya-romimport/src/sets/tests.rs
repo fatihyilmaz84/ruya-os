@@ -33,7 +33,7 @@ impl Folder {
             .map(|(name, kind, text)| Item {
                 name,
                 kind: *kind,
-                text: text.as_deref(),
+                text: text.as_deref().ok_or(Problem::SetBad),
             })
             .collect()
     }

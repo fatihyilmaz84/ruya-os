@@ -30,7 +30,7 @@ use std::rc::Rc;
 use ruya_play_format::{EntryKind as ZipKind, Source, ZipRules, ZipSource};
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 
-use crate::import::{fatal, Drive, Found, Job, Place, Stop};
+use crate::import::{fatal, member_fits, Drive, Found, Job, Place, Stop};
 use crate::limits::Limits;
 use crate::names::{self, archive_kind, ArchiveKind, Names};
 use crate::problem::Problem;
@@ -126,8 +126,8 @@ impl Unpacker<'_> {
     /// they are written (the member cap is for what is staged, the archive's total and the ratio
     /// for everything unpacked, read-past bytes too).
     fn budget(&mut self, written: u64, next: u64, staged: bool) -> Result<(), Halt> {
-        if staged && written.saturating_add(next) > self.limits.member_bytes {
-            return Err(Halt::Problem(Problem::MemberTooLarge));
+        if staged {
+            member_fits(&self.limits, written, next)?;
         }
         self.unpacked = self.unpacked.saturating_add(next);
         self.segment_unpacked = self.segment_unpacked.saturating_add(next);
@@ -268,8 +268,9 @@ pub(crate) fn unpack<D: Drive>(
             Ok(())
         }
         Err(refused) => {
-            for f in found.values().flatten() {
-                if let Some(s) = &f.staged {
+            for found in found.values() {
+                job.release(found);
+                for s in found.iter().filter_map(|f| f.staged.as_ref()) {
                     job.unstage(s.id);
                 }
             }
