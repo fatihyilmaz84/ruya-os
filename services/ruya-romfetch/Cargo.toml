@@ -1,12 +1,38 @@
 [package]
 name = "ruya-romfetch"
-description = "RuyaOS ROM fetch helper (ADR-048 A14): the pure core of the request grammar, the libretro-database and libretro-thumbnails URLs, the clrmamepro dat parser into a bounded table and the table's wire encoding"
+description = "RuyaOS ROM fetch helper (ADR-048 A14): downloads a system's libretro-database dat or one libretro-thumbnails image over HTTPS for ruya-gamedata, parses the dat into the bounded table and vets the image in-process, over a bus-less socket"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+rust-version = "1.85"  # ureq 3 and ureq-proto (ADR-048 A14.6); clippy gates lints on it, so the other crates keep 1.80
 
 [dependencies]
-ruya-ids = { path = "../ruya-ids" }  # plain_text and the sha1 spelling of the collection (valid_sha1)
-ruya-systems = { path = "../ruya-systems" }  # the system id to its libretro name and dat set, display_text
-ruya-seqpacket = { path = "../ruya-seqpacket" }  # the table decoder's Cursor and WireError, the helpers' one reader
+ruya-romfetch-wire = { path = "../ruya-romfetch-wire" }  # the request, the table and the reply, shared with ruya-gamedata (which links no HTTP stack)
+ruya-ids = { path = "../ruya-ids" }  # the sha1 spelling of the collection (the dat parser)
+ruya-systems = { path = "../ruya-systems" }  # systems.toml: the system id to its libretro name and dat set
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection: the peer's uid, one message, a whole send
+ruya-play-art = { path = "../ruya-play-art" }  # vet_thumbnail: the downloaded image decoded memory-safe and re-encoded to WebP in-process
+# The HTTPS stack, exactly as ADR-048 A14.6 decides it: ureq 3 without its defaults (no gzip, no
+# brotli, no webpki-roots, no provider) over rustls 0.23 with the ring provider passed explicitly,
+# and the system's CA bundle parsed by rustls-pki-types. No tokio, no OpenSSL, no aws-lc
+# (deny.toml [bans]).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ruya-users = { path = "../ruya-users" }  # the peer user's uid (getpwnam_r), the one copy of the NSS calls
+# The non-dumpable process: a safe API (linux_raw), already in the tree, the feature adds no crate.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units
+serde_json = "1"  # tests/units.rs reads image/security-baseline.json (already in the tree)
+# The fake HTTPS server's CA and certificate, made at run time (ADR-048 A14.6: no key material is
+# committed); ring and pem only, the provider the helper uses.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+image = { version = "0.25", default-features = false, features = ["png"] }  # the serve tests' PNG (already in the tree via ruya-play-art)
+
+[[bin]]
+name = "ruya-romfetch"
+path = "src/main.rs"

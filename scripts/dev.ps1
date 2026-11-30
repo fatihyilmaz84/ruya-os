@@ -174,8 +174,11 @@ function Do-Rust {
         Set-Item "env:SYSTEM_DEPS_${dep}_NO_PKG_CONFIG" "1"
         Set-Item "env:SYSTEM_DEPS_${dep}_LIB" $sysDeps[$dep]
     }
+    # ruya-romfetch links rustls with the ring provider (ADR-048 A14.6), whose build script compiles C
+    # for the target; this host has no C compiler for Linux, so that one crate is type-checked for
+    # Linux by CI's clippy (ci.yml, on Linux) and the image build, and here for Windows only.
     try {
-        Invoke-Native "clippy linux" { cargo clippy --all-targets --features ruya-platform/dev-mock --locked -q --target x86_64-unknown-linux-gnu -- -D warnings }
+        Invoke-Native "clippy linux" { cargo clippy --workspace --exclude ruya-romfetch --all-targets --features ruya-platform/dev-mock --locked -q --target x86_64-unknown-linux-gnu -- -D warnings }
     } finally {
         foreach ($dep in $sysDeps.Keys) {
             Remove-Item "env:SYSTEM_DEPS_${dep}_NO_PKG_CONFIG", "env:SYSTEM_DEPS_${dep}_LIB" -ErrorAction SilentlyContinue

@@ -4745,6 +4745,123 @@ done
 # grant bound to A's instance and dropped at the end of its run; each can FAIL. One fake over busctl
 # (Platform1 Manage with a state file, Profiles1, Session1), getent, runuser, flatpak, ldd, systemctl and
 # journalctl; FAKE_BUG breaks one fact, FAKE_ROLE is the signed-in profile's role.
+#@@ section romfetch
+# RUY-1423: vm-romfetch-check.sh unit and fetch (ADR-048 A14) against fakes: the socket's mode, the helper's
+# user and groups, the unit as systemd reads it (network on, its address families, the IPAddressDeny prefixes,
+# its limits, the host allow-list), and the replies the probe prints for each request and caller. One fake over
+# systemctl, stat, id, journalctl, systemd-analyze and the probe's romfetch role; FAKE_BUG breaks one fact.
+echo "== vm-romfetch-check.sh unit and fetch: ruya-romfetch@ (RUY-1423) =="
+rf="$tmp/romfetch"; mkdir -p "$rf/bin" "$rf/work"
+cat > "$rf/fake.py" <<'PYEOF'
+import os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+who = os.environ.get("FAKE_AS", "root")
+if tool == "systemctl":
+    if args[0] == "is-active":
+        print("inactive" if "down" in bugs else "active")
+    elif args[0] == "list-units":
+        if "left" in bugs:
+            print("ruya-romfetch@3-1-2.service loaded active running RuyaOS ROM fetch helper")
+    elif args[0] == "show":
+        deny = "127.0.0.0/8 ::1/128 169.254.0.0/16 fe80::/64 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7"
+        if "lan_open" in bugs:
+            deny = deny.replace(" 192.168.0.0/16", "")
+        host = "evil.example" if "other_host" in bugs else "raw.githubusercontent.com"
+        props = {"User": "ruya-romfetch", "CapabilityBoundingSet": "cap_net_raw" if "caps" in bugs else "", "AmbientCapabilities": "",
+                 "NoNewPrivileges": "yes", "PrivateNetwork": "no",
+                 "RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6 AF_NETLINK" if "netlink" in bugs else "AF_INET6 AF_UNIX AF_INET",
+                 "IPAddressDeny": deny, "MemoryMax": "536870912", "RuntimeMaxUSec": "3min", "TasksMax": "4",
+                 "InaccessiblePaths": "/run/dbus -/run/media -/media -/mnt" if "sees_collection" in bugs else "/run/dbus /var/lib/ruyaos -/run/media -/media -/mnt",
+                 "ExecStart": "{ path=/usr/libexec/ruya-romfetch ; argv[]=/usr/libexec/ruya-romfetch %s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }" % host}
+        for k, v in props.items():
+            print("%s=%s" % (k, v))
+    sys.exit(0)
+if tool == "stat":
+    print("666 ruya-gamedata" if "sock_open" in bugs else "600 ruya-gamedata")
+    sys.exit(0)
+if tool == "id":
+    print("ruya-romfetch ruya-romstage" if "grouped" in bugs else "ruya-romfetch")
+    sys.exit(0)
+if tool == "journalctl":
+    print("ruya-romfetch: dat nes: table of 13296 rows (0 duplicates, 2 invalid dropped), 1195889 bytes")
+    print("ruya-romfetch: art nes boxart: webp of 51234 bytes")
+    print("ruya-romfetch: art nes boxart: refused: not-found (not found)")
+    print("ruya-romfetch: refused: unknown-system")
+    print("ruya-romfetch: refused: not-the-peer")
+    if "journal_title" in bugs:
+        print("ruya-romfetch: fetched Super Mario Bros. (World)")
+    sys.exit(0)
+if tool == "systemd-analyze":
+    print("-> Overall exposure level for ruya-romfetch@check.service: 2.1 OK")
+    sys.exit(0)
+if tool == "probe":
+    # vm-roms-probe.py romfetch <request>: what the real helper answers each caller.
+    req = args[1]
+    if who == "nobody":
+        print("CONNECT EACCES")
+    elif who == "root":
+        print("HEADER " + ("ok table 1195889" if "root_served" in bugs else "error not-the-peer"))
+        print("EOF")
+    elif req == "dat nes":
+        print("HEADER ok table 1195889")
+        print("BODY %s of 1195889 table" % ("600000" if "short" in bugs else "1195889"))
+    elif req == "art nes boxart Super Mario Bros. (World)":
+        print("HEADER ok webp 51234")
+        print("BODY 51234 of 51234 %s" % ("other" if "not_webp" in bugs else "webp"))
+    elif "no such game" in req:
+        print("HEADER error not-found")
+        print("EXTRA after a refusal" if "extra" in bugs else "EOF")
+    elif req == "dat n64x":
+        print("HEADER error unknown-system")
+        print("EOF")
+    sys.exit(0)
+PYEOF
+for t in systemctl stat id journalctl systemd-analyze; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rf/fake.py" "$t" > "$rf/bin/$t"; chmod +x "$rf/bin/$t"
+done
+printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rf/bin/setpriv"; chmod +x "$rf/bin/setpriv"
+cat > "$rf/bin/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *vm-roms-probe.py\ romfetch\ *) shift 2; exec "$realpy" "$rf/fake.py" probe "\$@" ;; esac
+exec "$realpy" "\$@"
+SHIMEOF
+chmod +x "$rf/bin/python3"
+romfetch() { # <mode>; FAKE_BUG in the environment
+    ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" PATH="$rf/bin:$shims:$PATH" bash "$here/vm-romfetch-check.sh" "$1" 2>&1
+}
+out="$(romfetch check)"
+for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock is 600 ruya-gamedata" "PASS: ruya-romfetch exists and is in no other group" \
+    "PASS: the helper unit has User=ruya-romfetch" "PASS: the helper unit has CapabilityBoundingSet=" "PASS: the helper unit has PrivateNetwork=no" \
+    "PASS: the helper unit has MemoryMax=536870912" "PASS: the helper unit has RuntimeMaxUSec=3min" "PASS: the helper unit has TasksMax=4" \
+    "PASS: its address families are AF_UNIX AF_INET AF_INET6 only" "PASS: IPAddressDeny holds 127.0.0.0/8" "PASS: IPAddressDeny holds fe80::/64" \
+    "PASS: IPAddressDeny holds 192.168.0.0/16" "PASS: IPAddressDeny holds fc00::/7" "PASS: /var/lib/ruyaos is inaccessible to it" \
+    "PASS: its ExecStart passes the host allow-list" "Overall exposure level for ruya-romfetch@check.service" \
+    "PASS: dat nes answers a table" "PASS: and the whole table arrives" "PASS: a known boxart answers a WebP" "PASS: and the whole WebP arrives" \
+    "PASS: a title without a thumbnail is not-found" "PASS: and nothing follows a refusal" "PASS: an unknown system is refused" \
+    "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the journal has the table's line" "PASS: and the WebP's" \
+    "PASS: and the refused peer" "PASS: the helper's journal names no title" "PASS: no helper instance is left running" "ALL CHECKS PASSED"; do
+    expect_contains "romfetch check: $want" "$out" "$want"
+done
+expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
+[ ! -d "$rf/work" ] && pass "romfetch fetch: removes its work folder" || fail "romfetch fetch: leaves $rf/work behind"
+for case in "down:FAIL: ruya-romfetch.socket is not active" "sock_open:FAIL: $rf/ruya-romfetch.sock is '666 ruya-gamedata'" \
+    "grouped:FAIL: ruya-romfetch's groups are 'ruya-romfetch ruya-romstage'" "caps:FAIL: the helper unit lacks CapabilityBoundingSet=" \
+    "netlink:FAIL: its address families are" "lan_open:FAIL: IPAddressDeny lacks 192.168.0.0/16" "sees_collection:FAIL: InaccessiblePaths lacks /var/lib/ruyaos" \
+    "other_host:FAIL: its ExecStart passes the host allow-list" "short:FAIL: and the whole table arrives" "not_webp:FAIL: and the whole WebP arrives" \
+    "extra:FAIL: and nothing follows a refusal" "root_served:FAIL: root is not the peer" "journal_title:FAIL: the helper's journal names a title" \
+    "left:FAIL: 1 helper instances still run"; do
+    out="$(FAKE_BUG="${case%%:*}" romfetch check)"
+    expect_contains "romfetch check: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "romfetch check: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(romfetch unit)"
+expect_lacks "romfetch unit: fetches nothing" "$out" "dat nes answers"
+expect_contains "romfetch unit: passes" "$out" "ALL CHECKS PASSED"
+out="$(romfetch other)"
+expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
+
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"

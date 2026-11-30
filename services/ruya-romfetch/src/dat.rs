@@ -29,14 +29,14 @@
 //!
 //! **A row is dropped** (counted in [`Parsed::invalid`]) when its rom has no sha1, its sha1 is
 //! not 40 hex digits, its crc is not 8 hex digits, its game has no name, or a value is off
-//! [`crate::table::Row::check`] (a control character, over its cap).
+//! [`ruya_romfetch_wire::table::Row::check`] (a control character, over its cap).
 //!
 //! **Duplicate keys: the first wins, everywhere.** A field written twice in one block keeps its
 //! first value, and a sha1 in a second rom keeps the first rom's row (counted in
 //! [`Parsed::duplicates`]). The real Redump PlayStation dat lists 3348 roms twice under the same
 //! title with another serial, so refusing duplicates would refuse a real dat.
 
-use crate::table::{Row, Table, TableError};
+use ruya_romfetch_wire::table::{Row, Table, TableError};
 
 /// The largest dat read, in bytes (the largest checked on 2026-11-30, Sony - PlayStation 2, is
 /// 4.2 MB).

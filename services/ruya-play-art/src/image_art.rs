@@ -1,4 +1,5 @@
-//! Image slots: header checks first, then decode, sRGB, resize, strip, lossless WebP.
+//! Image slots: header checks first, then decode, sRGB, resize, strip, lossless WebP. ROM
+//! thumbnails ([`vet_thumbnail_bytes`]) take the same steps from bytes in memory.
 
 use std::cell::Cell;
 use std::io::Cursor;
@@ -17,6 +18,14 @@ use crate::{codes, fail, open_regular, read_limited, Fail, Slot};
 pub const MAX_DIMENSION: u32 = 8192;
 /// Largest accepted pixel count: 64 Mi pixels (8192 x 8192 is exactly this).
 pub const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+/// The longest side of a vetted ROM thumbnail (ADR-048 A14 point 3): a larger source is scaled
+/// down to fit, never up.
+pub const THUMBNAIL_SIDE: u32 = 1024;
+/// The longest side of a thumbnail source (libretro-thumbnails' images are a few hundred pixels
+/// a side): its decode stays under 320 MiB ([`peak_decode_bytes`]).
+pub const THUMBNAIL_MAX_SOURCE: u32 = 2048;
+/// The largest thumbnail source file, in bytes.
+pub const THUMBNAIL_MAX_BYTES: u64 = 8 * MIB;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -63,23 +72,37 @@ struct Output {
     h: u32,
 }
 
+/// The shape an image must have.
+#[derive(Clone, Copy)]
+enum Aspect {
+    /// This ratio (w, h) with 1 % tolerance; cropped to it exactly.
+    Ratio(u32, u32),
+    /// Any, at most 4:1 wide (the logo).
+    AtMostFourWide,
+    /// Any (a ROM thumbnail: a box, a screen or a title screen, whatever the system's shape).
+    Any,
+}
+
 struct Spec {
     max_bytes: u64,
     allow_jpeg: bool,
-    /// Aspect ratio as (w, h) with 1 % tolerance, or None for the logo (any, at most 4:1 wide).
-    aspect: Option<(u32, u32)>,
+    aspect: Aspect,
     min_w: u32,
     min_h: u32,
+    /// The longest accepted side (and at most [`MAX_PIXELS`] pixels).
+    max_side: u32,
     keep_alpha: bool,
 }
 
 fn spec_for(slot: Slot) -> Spec {
     let (max_mb, jpeg, aspect, min_w, min_h, alpha) = match slot {
-        Slot::Icon => (2, false, Some((1, 1)), 512, 512, true),
-        Slot::Logo => (2, false, None, 1, 256, true),
-        Slot::Hero => (8, true, Some((16, 9)), 1920, 1080, false),
-        Slot::Cover => (4, true, Some((2, 3)), 600, 900, false),
-        Slot::Screenshot(_) | Slot::TrailerPoster => (4, true, Some((16, 9)), 1280, 720, false),
+        Slot::Icon => (2, false, Aspect::Ratio(1, 1), 512, 512, true),
+        Slot::Logo => (2, false, Aspect::AtMostFourWide, 1, 256, true),
+        Slot::Hero => (8, true, Aspect::Ratio(16, 9), 1920, 1080, false),
+        Slot::Cover => (4, true, Aspect::Ratio(2, 3), 600, 900, false),
+        Slot::Screenshot(_) | Slot::TrailerPoster => {
+            (4, true, Aspect::Ratio(16, 9), 1280, 720, false)
+        }
         Slot::Trailer | Slot::Preview => unreachable!("video slots do not come here"),
     };
     Spec {
@@ -88,7 +111,21 @@ fn spec_for(slot: Slot) -> Spec {
         aspect,
         min_w,
         min_h,
+        max_side: MAX_DIMENSION,
         keep_alpha: alpha,
+    }
+}
+
+/// A ROM thumbnail: a libretro-thumbnails PNG (ADR-048 A14 point 3).
+fn thumbnail_spec() -> Spec {
+    Spec {
+        max_bytes: THUMBNAIL_MAX_BYTES,
+        allow_jpeg: false,
+        aspect: Aspect::Any,
+        min_w: 16,
+        min_h: 16,
+        max_side: THUMBNAIL_MAX_SOURCE,
+        keep_alpha: true,
     }
 }
 
@@ -328,9 +365,105 @@ pub(crate) fn vet_image(slot: Slot, path: &Path, out_dir: &Path) -> Result<Vec<P
     }
     let bytes = read_limited(&mut file, spec.max_bytes, codes::FILE_TOO_LARGE, codes::IO)?;
     drop(file);
+    let (img, icc) = decode_vetted(&bytes, ext_format(path), &spec, &slot.key())?;
+    drop(bytes);
 
-    let format = detect(&bytes)?;
-    if let Some(claimed) = ext_format(path) {
+    let img = match spec.aspect {
+        Aspect::Ratio(w, h) => crop_to_aspect(img, (w, h)),
+        Aspect::AtMostFourWide | Aspect::Any => img,
+    };
+    let transform = match icc {
+        Some(profile) => Some(srgb_transform(&profile)?),
+        None => None,
+    };
+    let (sw, sh) = (img.width(), img.height());
+    let mut written: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    for out in outputs_for(slot, sw, sh) {
+        // Never upscale: a source smaller than the canonical size keeps its width.
+        let (tw, th) = if sw >= out.w && sh >= out.h {
+            (out.w, out.h)
+        } else {
+            let tw = sw.min(out.w);
+            let th = ((u64::from(tw) * u64::from(out.h)) / u64::from(out.w)).max(1) as u32;
+            (tw, th)
+        };
+        let webp = encode_output(&img, (tw, th), transform.as_deref(), spec.keep_alpha)?;
+        written.push((out_dir.join(format!("{}.webp", out.name)), webp));
+    }
+    write_all(out_dir, written)
+}
+
+/// A ROM thumbnail's bytes (a PNG, as its `.png` URL says) to one canonical lossless WebP of at
+/// most [`THUMBNAIL_SIDE`] pixels a side, in memory: the slots' checks and steps (magic and
+/// header before any pixel, the end marker, a bounded colour profile, sRGB, metadata stripped),
+/// any shape, scaled down to fit and never up.
+pub(crate) fn vet_thumbnail_bytes(bytes: &[u8]) -> Result<Vec<u8>, Fail> {
+    let spec = thumbnail_spec();
+    if bytes.len() as u64 > spec.max_bytes {
+        return fail(
+            codes::FILE_TOO_LARGE,
+            format!("{} bytes, at most {}", bytes.len(), spec.max_bytes),
+        );
+    }
+    let (img, icc) = decode_vetted(bytes, Some(Format::Png), &spec, "thumbnail")?;
+    let transform = match icc {
+        Some(profile) => Some(srgb_transform(&profile)?),
+        None => None,
+    };
+    encode_output(
+        &img,
+        fit_within(img.dimensions(), THUMBNAIL_SIDE),
+        transform.as_deref(),
+        spec.keep_alpha,
+    )
+}
+
+/// The size of `(w, h)` scaled down to fit a `side` x `side` square, never up.
+fn fit_within((w, h): (u32, u32), side: u32) -> (u32, u32) {
+    let long = w.max(h);
+    if long <= side {
+        return (w, h);
+    }
+    let scale = |v: u32| ((u64::from(v) * u64::from(side)) / u64::from(long)).max(1) as u32;
+    (scale(w), scale(h))
+}
+
+/// One output: `img` resized to `(tw, th)` (unless it is that size), converted to sRGB, encoded.
+fn encode_output(
+    img: &RgbaImage,
+    (tw, th): (u32, u32),
+    transform: Option<&moxcms::Transform8BitExecutor>,
+    keep_alpha: bool,
+) -> Result<Vec<u8>, Fail> {
+    let mut px = if (tw, th) == img.dimensions() {
+        img.clone()
+    } else {
+        image::imageops::resize(img, tw, th, FilterType::Lanczos3)
+    };
+    if let Some(t) = transform {
+        let mut dst = vec![0u8; px.as_raw().len()];
+        t.transform(px.as_raw(), &mut dst).map_err(|e| Fail {
+            code: codes::COLOUR_PROFILE,
+            message: format!("colour conversion failed: {e}"),
+        })?;
+        px = RgbaImage::from_raw(tw, th, dst).ok_or_else(|| Fail {
+            code: codes::COLOUR_PROFILE,
+            message: "colour conversion changed the size".into(),
+        })?;
+    }
+    encode_webp(&px, keep_alpha)
+}
+
+/// The file's format checked against the one its name claims, its end marker, then its header
+/// against the spec (before any pixel), then its pixels and colour profile.
+fn decode_vetted(
+    bytes: &[u8],
+    claimed: Option<Format>,
+    spec: &Spec,
+    label: &str,
+) -> Result<(RgbaImage, Option<Vec<u8>>), Fail> {
+    let format = detect(bytes)?;
+    if let Some(claimed) = claimed {
         if claimed != format {
             return fail(
                 codes::MAGIC_MISMATCH,
@@ -350,11 +483,11 @@ pub(crate) fn vet_image(slot: Slot, path: &Path, out_dir: &Path) -> Result<Vec<P
     if !allowed {
         return fail(
             codes::FORMAT_UNSUPPORTED,
-            format!("{} is not accepted for {}", format.name(), slot.key()),
+            format!("{} is not accepted for {label}", format.name()),
         );
     }
 
-    check_complete(format, &bytes)?;
+    check_complete(format, bytes)?;
     let corrupt = |e: image::ImageError| Fail {
         // a decoder that checks the dimension limits itself, before any pixel
         code: if matches!(e, image::ImageError::Limits(_)) {
@@ -364,79 +497,38 @@ pub(crate) fn vet_image(slot: Slot, path: &Path, out_dir: &Path) -> Result<Vec<P
         },
         message: e.to_string(),
     };
-    let (img, icc) = match format {
+    match format {
         Format::Png => {
             // Rebuilt from the chunks the decoder needs: the decoder inflates iCCP and compressed
             // text chunks without a budget we could rely on (and drops an over-budget iCCP
             // silently), so those chunks never reach it.
-            let scan = scan_png(&bytes)?;
+            let scan = scan_png(bytes)?;
             let dec = PngDecoder::with_limits(Cursor::new(scan.clean.as_slice()), decode_limits())
                 .map_err(corrupt)?;
-            let (img, _) = header_then_decode(dec, &spec, slot)?;
-            (img, scan.icc)
+            let (img, _) = header_then_decode(dec, spec, label)?;
+            Ok((img, scan.icc))
         }
         Format::Jpeg => {
-            let dec = JpegDecoder::new(Cursor::new(bytes.as_slice())).map_err(corrupt)?;
-            header_then_decode(dec, &spec, slot)?
+            let dec = JpegDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
+            header_then_decode(dec, spec, label)
         }
         Format::Webp => {
-            scan_webp(&bytes)?;
-            let dec = WebPDecoder::new(Cursor::new(bytes.as_slice())).map_err(corrupt)?;
+            scan_webp(bytes)?;
+            let dec = WebPDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
             if dec.has_animation() {
                 return fail(codes::ANIMATED, "animated WebP");
             }
-            header_then_decode(dec, &spec, slot)?
+            header_then_decode(dec, spec, label)
         }
         Format::Gif => unreachable!("refused above"),
-    };
-    drop(bytes);
-
-    let img = match spec.aspect {
-        Some(a) => crop_to_aspect(img, a),
-        None => img,
-    };
-    let transform = match icc {
-        Some(profile) => Some(srgb_transform(&profile)?),
-        None => None,
-    };
-    let (sw, sh) = (img.width(), img.height());
-    let mut written: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    for out in outputs_for(slot, sw, sh) {
-        // Never upscale: a source smaller than the canonical size keeps its width.
-        let (tw, th) = if sw >= out.w && sh >= out.h {
-            (out.w, out.h)
-        } else {
-            let tw = sw.min(out.w);
-            let th = ((u64::from(tw) * u64::from(out.h)) / u64::from(out.w)).max(1) as u32;
-            (tw, th)
-        };
-        let mut px = if (tw, th) == (sw, sh) {
-            img.clone()
-        } else {
-            image::imageops::resize(&img, tw, th, FilterType::Lanczos3)
-        };
-        if let Some(t) = &transform {
-            let mut dst = vec![0u8; px.as_raw().len()];
-            t.transform(px.as_raw(), &mut dst).map_err(|e| Fail {
-                code: codes::COLOUR_PROFILE,
-                message: format!("colour conversion failed: {e}"),
-            })?;
-            px = RgbaImage::from_raw(tw, th, dst).ok_or_else(|| Fail {
-                code: codes::COLOUR_PROFILE,
-                message: "colour conversion changed the size".into(),
-            })?;
-        }
-        let webp = encode_webp(&px, spec.keep_alpha)?;
-        written.push((out_dir.join(format!("{}.webp", out.name)), webp));
     }
-    write_all(out_dir, written)
 }
 
 /// Check the header (size limits, minimum size, aspect), then and only then decode the pixels.
 fn header_then_decode<D: ImageDecoder>(
     mut dec: D,
     spec: &Spec,
-    slot: Slot,
+    label: &str,
 ) -> Result<(RgbaImage, Option<Vec<u8>>), Fail> {
     let (mut w, mut h) = dec.dimensions();
     let orientation = dec.orientation().unwrap_or(Orientation::NoTransforms);
@@ -446,31 +538,30 @@ fn header_then_decode<D: ImageDecoder>(
     if w == 0 || h == 0 {
         return fail(codes::CORRUPT, "zero-sized image");
     }
-    if w > MAX_DIMENSION || h > MAX_DIMENSION || u64::from(w) * u64::from(h) > MAX_PIXELS {
+    let max = spec.max_side;
+    if w > max || h > max || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return fail(
             codes::DIMENSIONS_TOO_LARGE,
-            format!("{w}x{h}: at most {MAX_DIMENSION}x{MAX_DIMENSION} and {MAX_PIXELS} pixels"),
+            format!("{w}x{h}: at most {max}x{max} and {MAX_PIXELS} pixels"),
         );
     }
     if w < spec.min_w || h < spec.min_h {
         return fail(
             codes::TOO_SMALL,
             format!(
-                "{w}x{h} for {}: at least {}x{}",
-                slot.key(),
-                spec.min_w,
-                spec.min_h
+                "{w}x{h} for {label}: at least {}x{}",
+                spec.min_w, spec.min_h
             ),
         );
     }
     match spec.aspect {
-        Some(a) if !aspect_ok(w, h, a) => {
+        Aspect::Ratio(aw, ah) if !aspect_ok(w, h, (aw, ah)) => {
             return fail(
                 codes::ASPECT_RATIO,
-                format!("{w}x{h} for {}: needs {}:{} (+-1 %)", slot.key(), a.0, a.1),
+                format!("{w}x{h} for {label}: needs {aw}:{ah} (+-1 %)"),
             )
         }
-        None if u64::from(w) > 4 * u64::from(h) => {
+        Aspect::AtMostFourWide if u64::from(w) > 4 * u64::from(h) => {
             return fail(codes::ASPECT_RATIO, format!("{w}x{h}: at most 4:1 wide"))
         }
         _ => {}
@@ -556,6 +647,16 @@ pub(crate) fn write_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thumbnail_fits_its_square_and_is_never_upscaled() {
+        assert_eq!(fit_within((300, 200), THUMBNAIL_SIDE), (300, 200));
+        assert_eq!(fit_within((2048, 1024), 1024), (1024, 512));
+        assert_eq!(fit_within((1000, 4000), 1024), (256, 1024));
+        assert_eq!(fit_within((4096, 1), 1024), (1024, 1));
+        // The largest source decodes well inside the fetch helper's MemoryMax (512 MiB).
+        assert!(peak_decode_bytes(THUMBNAIL_MAX_SOURCE, THUMBNAIL_MAX_SOURCE) < 320 * MIB);
+    }
 
     #[test]
     fn crop_is_centred_and_exact() {

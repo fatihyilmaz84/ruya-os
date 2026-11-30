@@ -11,6 +11,9 @@
 //!
 //! This crate opens nothing but the given input files and writes nothing but files in the output
 //! directory. It does not depend on the package-format crate.
+//!
+//! A ROM thumbnail (ADR-048 A14 point 3) takes the image steps from bytes in memory and comes
+//! back as bytes: [`vet_thumbnail`].
 
 mod image_art;
 mod video;
@@ -18,7 +21,10 @@ mod video;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use image_art::{peak_decode_bytes, MAX_DIMENSION, MAX_PIXELS};
+pub use image_art::{
+    peak_decode_bytes, MAX_DIMENSION, MAX_PIXELS, THUMBNAIL_MAX_BYTES, THUMBNAIL_MAX_SOURCE,
+    THUMBNAIL_SIDE,
+};
 
 /// The roles of vetted art files, from the file names `ruya-play-art` writes (05 section 12).
 /// Each slot is its language (only a per-language logo has one) and its files. `icon` is the
@@ -266,6 +272,26 @@ fn vet_one(slot: Slot, path: &Path, out_dir: &Path) -> Outcome {
             message: f.message,
         },
     }
+}
+
+/// A refused image: a stable code of [`codes`] and a message for logs, not for the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// Vet a ROM thumbnail held in memory (ADR-048 A14 point 3, RUY-1423: `ruya-romfetch` vets the
+/// libretro-thumbnails PNG it downloaded before any byte reaches `ruya-gamedata`): the image
+/// slots' checks and steps, any shape, at most [`THUMBNAIL_MAX_SOURCE`] pixels a side and
+/// [`THUMBNAIL_MAX_BYTES`] bytes, out as one canonical lossless WebP of at most
+/// [`THUMBNAIL_SIDE`] pixels a side (scaled down to fit, never up). Nothing is read or written
+/// but the given bytes.
+pub fn vet_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
+    image_art::vet_thumbnail_bytes(bytes).map_err(|f| Refused {
+        code: f.code,
+        message: f.message,
+    })
 }
 
 /// Number of pixel decodes started in this thread (test hook: header checks must refuse a file

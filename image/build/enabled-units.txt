@@ -19,6 +19,7 @@ ruya-notifications.service    notification history and settings per profile (RUY
 ruya-platform.service         org.ruyaos.Platform1, the one door for sandboxed apps (RUY-157)
 ruya-platform-identify.socket identity helper: a caller's .flatpak-info for the door (ADR-022 decision 4, RUY-1129)
 ruya-romimport.socket         ROM import helper: a drive's ROMs unpacked and staged for ruya-gamedata (ADR-048 A11, RUY-1309)
+ruya-romfetch.socket          ROM fetch helper: identification dats and thumbnails over HTTPS for ruya-gamedata (ADR-048 A14, RUY-1423)
 ruya-accounts.socket          accounts helper: the profiles' Unix users for ruya-profiles (ADR-049, RUY-1264)
 ruya-devices.service          audio, network, Bluetooth, batteries (user unit)
 greenboot-healthcheck.service           automatic rollback

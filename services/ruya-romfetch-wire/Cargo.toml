@@ -1,0 +1,12 @@
+[package]
+name = "ruya-romfetch-wire"
+description = "RuyaOS ROM fetch helper's wire (ADR-048 A14, RUY-1423): the one-line request, the identification table with its versioned encoding, and the reply; shared by ruya-gamedata and the helper, without the helper's HTTPS stack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-ids = { path = "../ruya-ids" }  # plain_text and the sha1 spelling of the collection (valid_sha1)
+ruya-systems = { path = "../ruya-systems" }  # the system id to its libretro name and dat set, display_text
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the table decoder's Cursor and WireError, the helpers' one reader

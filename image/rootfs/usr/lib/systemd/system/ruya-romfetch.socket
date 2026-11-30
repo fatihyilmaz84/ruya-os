@@ -1,0 +1,22 @@
+[Unit]
+Description=RuyaOS ROM fetch helper socket (downloads identification dats and thumbnails for ruya-gamedata)
+# ADR-048 A14 (RUY-1423): ruya-gamedata holds the collection, runs with PrivateNetwork=yes and
+# parses nothing from the network; it asks this socket for a system's whole libretro-database dat
+# (as the bounded table) or one libretro-thumbnails image (as a vetted WebP). ruya-gamedata's user
+# only: the socket is 0600 ruya-gamedata, and the helper also refuses any peer whose uid is not
+# ruya-gamedata's, root too.
+Before=ruya-gamedata.service
+
+[Socket]
+ListenSequentialPacket=/run/ruya-romfetch.sock
+SocketUser=ruya-gamedata
+SocketGroup=ruya-gamedata
+SocketMode=0600
+# One helper process per request (ruya-romfetch@.service, Accept=yes). ruya-gamedata fetches one
+# system's dat or one thumbnail at a time; four is the margin for requests it gave up on, and a
+# bound on how much network a misbehaving client can start at once.
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target
