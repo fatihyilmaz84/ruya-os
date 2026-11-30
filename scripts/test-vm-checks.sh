@@ -915,7 +915,29 @@ out="$(runlimits "$(showfor 15461882265 8192 c)" 16777216 "$cgroot")"
 expect_contains "judge_limits: a missing pids.max (not delegated) fails" "$out" "the kernel's pids.max is 'missing'"
 out="$(runlimits "$(showfor 15461882265 8192 gone)" 16777216 "$cgroot")"
 expect_contains "judge_limits: no cgroup directory fails" "$out" "FAIL: limits: no cgroup directory"
-grep -q '| judge_limits "the app unit' "$here/vm-session-check.sh"     && pass "vm-session-check.sh check judges the running unit's limits" || fail "vm-session-check.sh: limits not judged"
+# RUY-1376: the cap is on app.slice (the 0.0.112 state had infinity there: the check must fail on it),
+# and the service and Flatpak's scope must sit below it.
+out="$(runlimits "$(showfor infinity infinity a)" 16777216 "$cgroot")"
+expect_contains "judge_limits: an app.slice without the drop-in (infinity, as on 0.0.112) fails" "$out" "FAIL: limits: MemoryMax is 'infinity'"
+expect_contains "judge_limits: an app.slice without the drop-in returns 1" "$out" "rc=1"
+runinside() { # <unit cgroup> <slice cgroup>
+    bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$limsrc'; judge_inside 'inside' '$1' '$2'; echo \"rc=\$?\"" 2>&1
+}
+slicecg='/user.slice/user-1001.slice/user@1001.service/app.slice'
+out="$(runinside "$slicecg/app-flatpak-org.ruyaos.Test\\x2dSleeper-77.scope" "$slicecg")"
+expect_contains "judge_inside: a scope below app.slice passes" "$out" "PASS: inside: $slicecg/app-flatpak-org.ruyaos.Test"
+expect_contains "judge_inside: a scope below app.slice returns 0" "$out" "rc=0"
+out="$(runinside "/user.slice/user-1001.slice/user@1001.service/background.slice/x.scope" "$slicecg")"
+expect_contains "judge_inside: a scope outside app.slice fails" "$out" "FAIL: inside: /user.slice/user-1001.slice/user@1001.service/background.slice/x.scope is not below the capped slice"
+expect_contains "judge_inside: a scope outside app.slice returns 1" "$out" "rc=1"
+out="$(runinside "${slicecg}2/x.scope" "$slicecg")"
+expect_contains "judge_inside: a sibling that only shares the slice's prefix fails" "$out" "FAIL: inside: "
+out="$(runinside "" "$slicecg")"
+expect_contains "judge_inside: a unit without a cgroup fails" "$out" "FAIL: inside: the unit has no cgroup"
+out="$(runinside "$slicecg/x.scope" "")"
+expect_contains "judge_inside: a slice without a cgroup fails" "$out" "FAIL: inside: the slice has no cgroup"
+grep -q "judge_limits \"app.slice's limits\"" "$here/vm-session-check.sh" && grep -q 'judge_inside "$u" "$unit_cg" "$slice_cg"' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh check judges app.slice's limits and that the service and the scope are below it" || fail "vm-session-check.sh: app.slice limits or containment not judged"
 
 # --- vm-session-check.sh check / steam-pause: an idle app starts nothing in its manager (RUY-1250) -----
 quietsrc="$tmp/quiet.sh"

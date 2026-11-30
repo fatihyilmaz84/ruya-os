@@ -465,11 +465,13 @@ judge_clean_end() {
 }
 # --- judge_clean_end end
 # --- judge_limits begin (test-vm-checks.sh sources these lines)
-# judge_limits <what> <MemTotal kB> [cgroup root] (RUY-855), `systemctl show -p MemoryMax -p TasksMax
-# -p ControlGroup <unit>` on stdin. `show` reports what was configured even when the user manager does
-# not delegate memory and pids, so the kernel's own files decide: <root><ControlGroup>/memory.max must
-# equal MemoryMax (about 90% of RAM, 85-95% here: systemd counts physical memory, MemTotal leaves the
-# kernel's share out) and pids.max must be 8192. A missing file or "max" is a FAIL.
+# judge_limits <what> <MemTotal kB> [cgroup root] (RUY-855, RUY-1376), `systemctl --user show -p
+# MemoryMax -p TasksMax -p ControlGroup app.slice` on stdin: the profile user's app.slice, where the
+# image's drop-in puts the cap (a cap on the ruya-app-*.service held nothing: Flatpak's own scope has
+# the game). `show` reports what was configured even when the user manager does not delegate memory
+# and pids, so the kernel's own files decide: <root><ControlGroup>/memory.max must equal MemoryMax
+# (about 90% of RAM, 85-95% here: systemd counts physical memory, MemTotal leaves the kernel's share
+# out) and pids.max must be 8192. "infinity", a missing file or "max" is a FAIL.
 judge_limits() {
     local out mem tasks cg root dir kmem kpids
     root="${3:-/sys/fs/cgroup}"
@@ -489,6 +491,20 @@ judge_limits() {
     if [ "$kmem" != "$mem" ]; then bad "$1: the kernel's memory.max is '${kmem:-missing}', not $mem (memory not delegated?)"; return 1; fi
     if [ "$kpids" != 8192 ]; then bad "$1: the kernel's pids.max is '${kpids:-missing}', not 8192 (pids not delegated?)"; return 1; fi
     ok "$1: memory.max=$mem bytes and pids.max=8192 in the kernel"
+}
+# judge_inside <what> <unit cgroup> <slice cgroup> (RUY-1376): the cap only holds what runs below
+# it, so a unit's ControlGroup must start with the slice's ControlGroup and a "/".
+judge_inside() {
+    case "$2" in
+        ''|/) bad "$1: the unit has no cgroup"; return 1;;
+    esac
+    case "$3" in
+        ''|/) bad "$1: the slice has no cgroup"; return 1;;
+    esac
+    case "$2" in
+        "$3"/*) ok "$1: $2 is below $3";;
+        *) bad "$1: $2 is not below the capped slice $3"; return 1;;
+    esac
 }
 # --- judge_limits end
 # --- judge_quiet_link begin (test-vm-checks.sh sources these lines)
@@ -1189,9 +1205,6 @@ check)
     # 2>&1 into a pipe: a call over -M hands its stderr to PID 1, which SELinux lets write a pipe
     # of this shell but not the log file this script's output goes to (the call would hang).
     systemctl --user -M "$user@.host" is-active "$inst" </dev/null 2>&1 | grep -q '^active$' && ok "the unit is active in $user's manager" || bad "unit not active in the user manager"
-    # RUY-855 (limits): every app unit carries MemoryMax=90% and TasksMax=8192 (ADR-019 memory pressure).
-    systemctl --user -M "$user@.host" show -p MemoryMax -p TasksMax -p ControlGroup "$inst" </dev/null 2>&1 \
-        | judge_limits "the app unit's limits" "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
     loginctl show-user "$user" -p Linger | grep -q yes && ok "the manager of $user lingers" || bad "no linger"
     if pgrep -u "$user" 'pipewire|wireplumber' >/dev/null; then bad "$user runs PipeWire or WirePlumber (ADR-010)"; ps -u "$user" -o args | head; else ok "$user runs no PipeWire or WirePlumber"; fi
 
@@ -1209,6 +1222,19 @@ check)
     # T-363: the run follows the app's own Flatpak scope (the service logs the attach and the end).
     n=0; while ! journalctl -u ruya-session -b --no-pager -o cat 2>/dev/null | grep -a -q "$inst: attached app-flatpak-$sleeper_re-[0-9]*[.]scope" && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
     [ "$n" -lt 20 ] && ok "the run attached the app's Flatpak scope (after about $n s)" || bad "no 'attached app-flatpak-$sleeper-N.scope' line for $inst in the journal"
+    # RUY-855, RUY-1376 (limits): the cap (MemoryMax=90%, TasksMax=8192, ADR-019 memory pressure) is the
+    # image's drop-in on the profile user's app.slice. Flatpak puts the game in its own scope, not in the
+    # ruya-app service, so the check judges the slice and that the service and the scope are below it.
+    slice_show="$(systemctl --user -M "$user@.host" show -p MemoryMax -p TasksMax -p ControlGroup app.slice </dev/null 2>&1 | cat)"
+    printf '%s\n' "$slice_show" | judge_limits "app.slice's limits" "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+    slice_cg="$(printf '%s\n' "$slice_show" | sed -n 's/^ControlGroup=//p')"
+    app_scope="$(app_scope_names "$user" | head -1)"
+    [ -n "$app_scope" ] && ok "the app's active scope: $app_scope" || bad "no active app-flatpak-$sleeper scope listed"
+    for u in "$inst" "$app_scope"; do
+        [ -n "$u" ] || continue
+        unit_cg="$(systemctl --user -M "$user@.host" show -p ControlGroup "$u" </dev/null 2>&1 | cat | sed -n 's/^ControlGroup=//p')"
+        judge_inside "$u" "$unit_cg" "$slice_cg"
+    done
     # RUY-1250: the app idles and its scope is followed over the one connection to the manager.
     echo "--- an idle app starts nothing in its manager (RUY-1250)"
     quiet_window "$user" "30 s with the app idle"
