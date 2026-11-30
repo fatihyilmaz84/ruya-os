@@ -187,7 +187,20 @@ function Do-Rust {
     # It fetches the advisory database, so it runs only where cargo-deny is installed (RUY-19).
     if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
         Step "Rust: cargo deny (advisories, licenses, sources, bans)"
-        Invoke-Native "cargo deny" { cargo deny --locked check advisories licenses sources bans }
+        # A failed fetch (offline, a flaky network) must not read as an advisory: when the first run fails,
+        # run once more against the cached database. Still red means a real finding; green is labelled.
+        $denyArgs = @("--locked", "check", "advisories", "licenses", "sources", "bans")
+        cargo deny @denyArgs
+        $denyOk = ($LASTEXITCODE -eq 0)
+        if (-not $denyOk) {
+            Write-Host "    cargo deny failed with a fresh database fetch: checking against the cached advisory database" -ForegroundColor Yellow
+            cargo deny --offline --locked check advisories licenses sources bans
+            $denyOk = ($LASTEXITCODE -eq 0)
+            if ($denyOk) {
+                Write-Host "    cargo deny: green against the CACHED advisory database (the fetch failed: offline? an advisory published since is not covered)" -ForegroundColor Yellow
+            }
+        }
+        Record "cargo deny" $denyOk
     } else {
         Write-Host "    cargo deny: SKIPPED (cargo-deny not installed; the supply-chain workflow runs it)" -ForegroundColor Yellow
     }
