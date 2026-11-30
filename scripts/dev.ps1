@@ -731,6 +731,63 @@ function Get-VmLintProblem([string]$Text, [int]$Code) {
     return $problems
 }
 
+# RUY-1393: test-vm-checks.sh runs its sections in parallel processes (its runner block), prints their logs in the order
+# of the file and counts a section that stops before its summary as a failure. The stand-in is the real file's runner
+# and prelude, then four sections of its own (a pass, a FAIL, a stop with exit 3, a pass), then the real ending: the
+# same output with 1 and with 3 jobs but for the timing line, the summary naming 2 failures, and a file without
+# `#@@ end` refused.
+function Test-VmCheckRunner {
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $bash = Find-Bash
+    if (-not $bash) { Record "VM check runner self-check: no bash found (Git for Windows' bash.exe, or one on PATH that is not the WSL launcher)" $false; return }
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-vmt-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $fx | Out-Null
+    $problems = @()
+    try {
+        $real = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "test-vm-checks.sh")) -replace "`r`n", "`n"
+        $firstSection = $real.IndexOf("`n#@@ section ")
+        $endMark = $real.IndexOf("`n#@@ end`n")
+        if ($firstSection -lt 0 -or $endMark -lt 0) { $problems += "test-vm-checks.sh has no '#@@ section' or no '#@@ end' line" }
+        else {
+            $sections = "#@@ shared s1`nshout=shared`n#@@ section a-pass uses s1`npass `"one `$shout`"`n#@@ section b-fail`nfail 'two'`n#@@ section c-stops`necho 'before the stop'`nexit 3`n" +
+                "#@@ section d-pass slow`necho 'last words'`npass 'four'`n"
+            $standIn = Join-Path $fx "test-vm-checks.sh"
+            $enc = New-Object System.Text.UTF8Encoding($false)
+            [IO.File]::WriteAllText($standIn, $real.Substring(0, $firstSection + 1) + $sections + $real.Substring($endMark + 1), $enc)
+            $noEnd = Join-Path $fx "no-end.sh"
+            [IO.File]::WriteAllText($noEnd, $real.Substring(0, $firstSection + 1) + $sections, $enc)
+            $run = {
+                param([string]$File, [string]$Jobs)
+                $env:VMT_JOBS = $Jobs
+                try { $o = (& $bash ($File -replace '\\', '/') 2>&1 | Out-String); return @{ Out = $o; Code = $LASTEXITCODE } }
+                finally { Remove-Item Env:\VMT_JOBS -ErrorAction SilentlyContinue }
+            }
+            $one = & $run $standIn "1"
+            $three = & $run $standIn "3"
+            $strip = { param($t) (($t -split "`r?`n") | Where-Object { $_ -notmatch '^\s+\d+ sections, \d+ at a time' }) -join "`n" }
+            if ((& $strip $one.Out) -ne (& $strip $three.Out)) { $problems += "1 job and 3 jobs print different output:`n$($one.Out)`n---`n$($three.Out)" }
+            $lines = @($three.Out -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
+            $want = @("    ok   one shared", "    FAIL two", "before the stop", "    FAIL section 'c-stops' stopped before its summary (exit code 3)", "last words", "    ok   four")
+            $at = @($want | ForEach-Object { [array]::IndexOf($lines, $_) })
+            if ($at -contains -1) { $problems += "a section's line is missing from the output: $($three.Out)" }
+            elseif ((($at | Sort-Object) -join ",") -ne ($at -join ",")) { $problems += "the sections' logs are not in the order of the file: $($three.Out)" }
+            if (@($lines | Where-Object { $_ -match '^\s*4 sections, 3 at a time, \d+ s; slowest: ' }).Count -ne 1) { $problems += "no timing line ('4 sections, 3 at a time, N s; slowest: ...')" }
+            if ($lines -notcontains "vm-check tests: 2 failed") { $problems += "the summary does not count the FAIL and the stopped section (want 'vm-check tests: 2 failed')" }
+            if ($three.Code -ne 1) { $problems += "exit code $($three.Code), want 1" }
+            $bad = & $run $noEnd "2"
+            if ($bad.Code -eq 0 -or $bad.Out -notmatch "no '#@@ section' lines or no '#@@ end' line") { $problems += "a file without '#@@ end' was not refused: exit $($bad.Code), $($bad.Out)" }
+            $noShared = Join-Path $fx "no-shared.sh"
+            [IO.File]::WriteAllText($noShared, $real.Substring(0, $firstSection + 1) + "#@@ section e uses nothere`npass 'e'`n" + $real.Substring($endMark + 1), $enc)
+            $bad = & $run $noShared "2"
+            if ($bad.Code -eq 0 -or $bad.Out -notmatch "section 'e' uses 'nothere', which is no '#@@ shared' block") { $problems += "a section that uses a missing shared block was not refused: exit $($bad.Code), $($bad.Out)" }
+        }
+    } finally {
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped section is a FAIL, no '#@@ end' is refused, RUY-1393)" (-not $problems)
+}
+
 function Test-VmLintVerdict {
     $full = "    ok   a thing`n    vm-check tests: all passed`n    VM check lint: ok (29 shell scripts, VM check host tests, ISO check refusals)`n"
     $quick = "    SKIPPED (-Quick): test-vm-checks.sh`n    VM check lint: ok, QUICK (29 shell scripts, ISO check refusals; test-vm-checks.sh SKIPPED)`n"
@@ -1646,6 +1703,8 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckCommandModes
     Step "Find-Bash self-check (RUY-1231)"
     Test-FindBash
+    Step "VM check runner self-check (RUY-1393)"
+    Test-VmCheckRunner
     Step "VM check lint verdict and quick-switch lint (RUY-1217)"
     Test-VmLintVerdict
     Step "Shots filter and retry self-check (RUY-511)"
