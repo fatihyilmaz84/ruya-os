@@ -257,7 +257,7 @@
            members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
                                 in bytes, its hashes as above)
            available  b         the entry can be opened now; always true for the internal
-                                collection (a drive's entries are later, RUY-1155)
+                                collection (a drive's entries are later, RUY-1420)
 
          Outside a grant "not-allowed", whether or not the system has entries. "ok",
          "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
@@ -415,7 +415,7 @@
     </method>
 
     <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; in-place
-         locations, RUY-1155): an admin's request to move the entries to `location`. -->
+         locations, RUY-1420): an admin's request to move the entries to `location`. -->
     <method name="Move">
       <arg name="ids" type="as" direction="in"/>
       <arg name="location" type="s" direction="in"/>
@@ -452,14 +452,14 @@
       <arg name="locations" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-1155): an admin's request to add an in-place
+    <!-- Planned (declared only, not served yet; RUY-1420): an admin's request to add an in-place
          location. -->
     <method name="AddLocation">
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-1155): an admin's request to drop a
+    <!-- Planned (declared only, not served yet; RUY-1420): an admin's request to drop a
          location's entries from the index (never its files). -->
     <method name="RemoveLocation">
       <arg name="location" type="s" direction="in"/>
