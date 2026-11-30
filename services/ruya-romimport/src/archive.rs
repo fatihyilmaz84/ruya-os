@@ -11,7 +11,8 @@
 //! archive file ([`Counting`] counts the reads), for a zip per member, for a 7z per block (a
 //! solid block's members share one stream). `MAX_ARCHIVE_ENTRIES` is checked before anything
 //! is unpacked (a zip's end record, a 7z's header), and a 7z's coders and dictionaries before its
-//! stream is decoded ([`crate::header7z`], which reads the header before `sevenz-rust2` does).
+//! stream is decoded ([`crate::header7z`], which reads the header once, before `sevenz-rust2`
+//! reads those bytes).
 //!
 //! An archive is refused as a whole (everything staged from it removed, one problem) when it is
 //! damaged, encrypted, too big, has too many entries, a dictionary over the cap or a member that
@@ -348,9 +349,10 @@ fn kind_7z(e: &ArchiveEntry) -> Kind {
 
 fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> Result<(), Refused> {
     let refuse = |p| Refused::Archive(p, String::new());
-    crate::header7z::check(reader, u.limits.archive_entries).map_err(refuse)?;
+    // The header is read from the device once; the library reads the checked bytes.
+    let mut reader = crate::header7z::check(reader, u.limits.archive_entries).map_err(refuse)?;
     let password = Password::empty();
-    let archive = Archive::read(reader, &password).map_err(|_| refuse(Problem::BadArchive))?;
+    let archive = Archive::read(&mut reader, &password).map_err(|_| refuse(Problem::BadArchive))?;
     // The header check counted the files already; the library's own count is checked again.
     if archive.files.len() > u.limits.archive_entries {
         return Err(refuse(Problem::TooManyEntries));
@@ -358,7 +360,7 @@ fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> R
     for b in 0..archive.blocks.len() {
         u.begin_segment();
         let mut stopped = None;
-        let decoded = BlockDecoder::new(1, b, &archive, &password, reader).for_each_entries(
+        let decoded = BlockDecoder::new(1, b, &archive, &password, &mut reader).for_each_entries(
             &mut |entry: &ArchiveEntry, r: &mut dyn Read| match u.entry(
                 job,
                 &entry.name,

@@ -1,7 +1,8 @@
 //! The 7z header, checked before `sevenz-rust2` reads it. The library allocates what a header's
 //! counts say before it checks them against the header's length, and decodes with whatever
 //! dictionary a coder names, so a few bytes could ask it for gigabytes. This module reads the same
-//! header first, within [`MAX_7Z_HEADER`] bytes and without allocating by any count it has not
+//! header first, once ([`Pinned`]: the library then reads the checked bytes, not a second answer of
+//! the device), within [`MAX_7Z_HEADER`] bytes and without allocating by any count it has not
 //! bounded, and refuses:
 //! - a start header whose CRC does not check out (the library would then search the last MiB of
 //!   the file for a header and parse each guess), a header over [`MAX_7Z_HEADER`] bytes, outside
@@ -15,7 +16,7 @@
 //!
 //! The grammar is 7-Zip's `7zFormat.txt`; only what these checks need is kept.
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 
 use sevenz_rust2::EncoderMethod;
 
@@ -75,52 +76,136 @@ struct Streams {
     unpack_sizes: Vec<u64>,
 }
 
-/// The header checks, with at most `max_entries` of each count; the reader is back at the
-/// start afterwards.
-pub fn check<R: Read + Seek>(r: &mut R, max_entries: usize) -> Result<(), Problem> {
+/// The 7z file behind the header check: what the check read of the device (the start header, the
+/// header and an encoded header's packed stream) is kept, and `sevenz-rust2` reads exactly those
+/// bytes where they lie, so a device that answers a second read differently is not believed. The
+/// rest (the packed data) is read from the device as the library asks.
+pub struct Pinned<R> {
+    inner: R,
+    pos: u64,
+    len: u64,
+    /// `(offset, bytes)`, never overlapping.
+    pins: Vec<(u64, Vec<u8>)>,
+}
+
+impl<R: Read + Seek> Pinned<R> {
+    /// Read `n` bytes at `at` once and keep them; the index of the pin.
+    fn pin(&mut self, at: u64, n: u64) -> Result<usize, Problem> {
+        let end = at
+            .checked_add(n)
+            .filter(|&end| end <= self.len)
+            .ok_or(Problem::BadArchive)?;
+        if self
+            .pins
+            .iter()
+            .any(|(a, b)| at < a + b.len() as u64 && *a < end)
+        {
+            return Err(Problem::BadArchive);
+        }
+        let mut buf = vec![0u8; n as usize];
+        self.inner
+            .seek(SeekFrom::Start(at))
+            .map_err(|_| Problem::BadArchive)?;
+        self.inner
+            .read_exact(&mut buf)
+            .map_err(|_| Problem::BadArchive)?;
+        self.pins.push((at, buf));
+        Ok(self.pins.len() - 1)
+    }
+
+    fn pinned(&self, pin: usize) -> &[u8] {
+        &self.pins[pin].1
+    }
+}
+
+impl<R: Read + Seek> Read for Pinned<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() || self.pos >= self.len {
+            return Ok(0);
+        }
+        let pos = self.pos;
+        let held = self
+            .pins
+            .iter()
+            .find(|(at, b)| *at <= pos && pos < at + b.len() as u64);
+        let n = if let Some((at, bytes)) = held {
+            let from = (pos - at) as usize;
+            let n = buf.len().min(bytes.len() - from);
+            buf[..n].copy_from_slice(&bytes[from..from + n]);
+            n
+        } else {
+            // Up to the next pin, so that what is read here never lies in one.
+            let next = self
+                .pins
+                .iter()
+                .map(|(at, _)| *at)
+                .filter(|&at| at > pos)
+                .min();
+            let want = next.map_or(buf.len() as u64, |at| (buf.len() as u64).min(at - pos));
+            self.inner.seek(SeekFrom::Start(pos))?;
+            self.inner.read(&mut buf[..want as usize])?
+        };
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl<R: Read + Seek> Seek for Pinned<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let (base, delta) = match to {
+            SeekFrom::Start(p) => (0, p as i64),
+            SeekFrom::End(d) => (self.len, d),
+            SeekFrom::Current(d) => (self.pos, d),
+        };
+        self.pos = base
+            .checked_add_signed(delta)
+            .ok_or_else(|| io::Error::other("seek before the start"))?;
+        Ok(self.pos)
+    }
+}
+
+/// The header checks, with at most `max_entries` of each count; the reader returned is at the
+/// start and reads the checked header bytes (see [`Pinned`]).
+pub fn check<R: Read + Seek>(mut r: R, max_entries: usize) -> Result<Pinned<R>, Problem> {
     let max = max_entries as u64;
     let len = r.seek(SeekFrom::End(0)).map_err(|_| Problem::BadArchive)?;
-    let start = read_at(r, 0, START_HEADER, len)?;
-    if start[..6] != SIGNATURE || le32(&start[8..12]) != crc32fast::hash(&start[12..32]) {
-        return Err(Problem::BadArchive);
-    }
-    let (offset, size, crc) = (
-        le64(&start[12..20]),
-        le64(&start[20..28]),
-        le32(&start[28..32]),
-    );
+    let mut p = Pinned {
+        inner: r,
+        pos: 0,
+        len,
+        pins: Vec::new(),
+    };
+    let start = p.pin(0, START_HEADER)?;
+    let (offset, size, crc) = {
+        let start = p.pinned(start);
+        if start[..6] != SIGNATURE || le32(&start[8..12]) != crc32fast::hash(&start[12..32]) {
+            return Err(Problem::BadArchive);
+        }
+        (
+            le64(&start[12..20]),
+            le64(&start[20..28]),
+            le32(&start[28..32]),
+        )
+    };
     if size == 0 || size > MAX_7Z_HEADER {
         return Err(Problem::BadArchive);
     }
     let at = START_HEADER
         .checked_add(offset)
         .ok_or(Problem::BadArchive)?;
-    let header = read_at(r, at, size, len)?;
-    if crc32fast::hash(&header) != crc {
+    let header = p.pin(at, size)?;
+    if crc32fast::hash(p.pinned(header)) != crc {
         return Err(Problem::BadArchive);
     }
-    let plain = if header[0] == K_ENCODED_HEADER {
-        let mut b = &header[1..];
-        let streams = streams_info(&mut b, max)?;
-        decode_header(r, &streams, len)?
+    if p.pinned(header)[0] == K_ENCODED_HEADER {
+        let streams = streams_info(&mut &p.pinned(header)[1..], max)?;
+        let plain = decode_header(&mut p, &streams)?;
+        main_header(&plain, max)?;
     } else {
-        header
-    };
-    main_header(&plain, max)?;
-    r.seek(SeekFrom::Start(0))
-        .map_err(|_| Problem::BadArchive)?;
-    Ok(())
-}
-
-fn read_at<R: Read + Seek>(r: &mut R, at: u64, n: u64, len: u64) -> Result<Vec<u8>, Problem> {
-    if !matches!(at.checked_add(n), Some(end) if end <= len) {
-        return Err(Problem::BadArchive);
+        main_header(p.pinned(header), max)?;
     }
-    let mut buf = vec![0u8; n as usize];
-    r.seek(SeekFrom::Start(at))
-        .map_err(|_| Problem::BadArchive)?;
-    r.read_exact(&mut buf).map_err(|_| Problem::BadArchive)?;
-    Ok(buf)
+    p.pos = 0;
+    Ok(p)
 }
 
 fn le32(b: &[u8]) -> u32 {
@@ -135,7 +220,7 @@ fn le64(b: &[u8]) -> u64 {
 
 /// The encoded header decoded: one LZMA or LZMA2 coder (its dictionary checked first), one packed
 /// stream, at most [`MAX_7Z_HEADER`] bytes each way.
-fn decode_header<R: Read + Seek>(r: &mut R, s: &Streams, len: u64) -> Result<Vec<u8>, Problem> {
+fn decode_header<R: Read + Seek>(p: &mut Pinned<R>, s: &Streams) -> Result<Vec<u8>, Problem> {
     let ([folder], [packed], [size]) = (
         s.folders.as_slice(),
         s.pack_sizes.as_slice(),
@@ -153,7 +238,8 @@ fn decode_header<R: Read + Seek>(r: &mut R, s: &Streams, len: u64) -> Result<Vec
     let at = START_HEADER
         .checked_add(s.pack_pos)
         .ok_or(Problem::BadArchive)?;
-    let data = read_at(r, at, *packed, len)?;
+    let data = p.pin(at, *packed)?;
+    let data = p.pinned(data);
     let dict = match dictionary(&coder.id, &coder.props) {
         Some(Ok(d)) => d as u32,
         _ => return Err(Problem::BadArchive),
@@ -161,13 +247,13 @@ fn decode_header<R: Read + Seek>(r: &mut R, s: &Streams, len: u64) -> Result<Vec
     let bad = |_| Problem::BadArchive;
     let mut out = Vec::new();
     if coder.id == EncoderMethod::ID_LZMA {
-        lzma_rust2::LzmaReader::new_with_props(data.as_slice(), *size, coder.props[0], dict, None)
+        lzma_rust2::LzmaReader::new_with_props(data, *size, coder.props[0], dict, None)
             .map_err(|_| Problem::BadArchive)?
             .take(*size)
             .read_to_end(&mut out)
             .map_err(bad)?;
     } else if coder.id == EncoderMethod::ID_LZMA2 {
-        lzma_rust2::Lzma2Reader::new(data.as_slice(), dict, None)
+        lzma_rust2::Lzma2Reader::new(data, dict, None)
             .take(*size)
             .read_to_end(&mut out)
             .map_err(bad)?;
