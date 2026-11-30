@@ -627,3 +627,52 @@ fn a_refused_archive_gives_its_descriptor_bytes_back() {
     cues.sort();
     assert_eq!(cues, ["g/b.cue", "g/c.cue"]);
 }
+
+/// A device that counts its seeks.
+struct Counted {
+    data: io::Cursor<Vec<u8>>,
+    seeks: Rc<Cell<u32>>,
+}
+
+impl Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.data.read(buf)
+    }
+}
+
+impl Seek for Counted {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.seeks.set(self.seeks.get() + 1);
+        self.data.seek(to)
+    }
+}
+
+/// The helper's device is a `BufReader`, which drops its buffer on every seek, and an LZMA coder
+/// reads its packed bytes one at a time: sequential reads of the packed data must not seek again.
+#[test]
+fn the_packed_data_of_a_7z_is_read_without_a_seek_per_read() {
+    let s = seven_z(&[("a.nes", &bytes("a", 400))], false);
+    let (at, _) = header_7z(&s);
+    assert!(at > 100, "the packed data lies before the header");
+    let seeks = Rc::new(Cell::new(0));
+    let device = Counted {
+        data: io::Cursor::new(s.clone()),
+        seeks: Rc::clone(&seeks),
+    };
+    let mut p = header7z::check(device, 4096).expect("the header checks out");
+    seeks.set(0);
+    p.seek(SeekFrom::Start(32)).expect("seek");
+    let mut got = Vec::new();
+    let mut one = [0u8; 1];
+    while got.len() < at - 32 {
+        p.read_exact(&mut one).expect("one byte");
+        got.push(one[0]);
+    }
+    assert_eq!(got, &s[32..at], "the packed bytes");
+    assert!(
+        seeks.get() <= 1,
+        "{} seeks for {} one-byte reads",
+        seeks.get(),
+        got.len()
+    );
+}

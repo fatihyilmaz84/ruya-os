@@ -84,6 +84,9 @@ pub struct Pinned<R> {
     inner: R,
     pos: u64,
     len: u64,
+    /// Where the device is, when known: it is seeked only when a read is elsewhere (a buffered
+    /// device drops its buffer on every seek, and a coder may read a byte at a time).
+    device_at: Option<u64>,
     /// `(offset, bytes)`, never overlapping.
     pins: Vec<(u64, Vec<u8>)>,
 }
@@ -103,14 +106,23 @@ impl<R: Read + Seek> Pinned<R> {
             return Err(Problem::BadArchive);
         }
         let mut buf = vec![0u8; n as usize];
-        self.inner
-            .seek(SeekFrom::Start(at))
-            .map_err(|_| Problem::BadArchive)?;
+        self.device_to(at).map_err(|_| Problem::BadArchive)?;
         self.inner
             .read_exact(&mut buf)
             .map_err(|_| Problem::BadArchive)?;
+        self.device_at = Some(end);
         self.pins.push((at, buf));
         Ok(self.pins.len() - 1)
+    }
+
+    /// The device at `pos`, seeking only when it is not there already.
+    fn device_to(&mut self, pos: u64) -> io::Result<()> {
+        if self.device_at != Some(pos) {
+            self.device_at = None;
+            self.inner.seek(SeekFrom::Start(pos))?;
+            self.device_at = Some(pos);
+        }
+        Ok(())
     }
 
     fn pinned(&self, pin: usize) -> &[u8] {
@@ -142,8 +154,11 @@ impl<R: Read + Seek> Read for Pinned<R> {
                 .filter(|&at| at > pos)
                 .min();
             let want = next.map_or(buf.len() as u64, |at| (buf.len() as u64).min(at - pos));
-            self.inner.seek(SeekFrom::Start(pos))?;
-            self.inner.read(&mut buf[..want as usize])?
+            self.device_to(pos)?;
+            self.device_at = None;
+            let n = self.inner.read(&mut buf[..want as usize])?;
+            self.device_at = Some(pos + n as u64);
+            n
         };
         self.pos += n as u64;
         Ok(n)
@@ -173,6 +188,7 @@ pub fn check<R: Read + Seek>(mut r: R, max_entries: usize) -> Result<Pinned<R>, 
         inner: r,
         pos: 0,
         len,
+        device_at: None,
         pins: Vec::new(),
     };
     let start = p.pin(0, START_HEADER)?;
