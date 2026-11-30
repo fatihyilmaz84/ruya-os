@@ -3,6 +3,12 @@
 //! links and special files, duplicate names, data before, between or after the entries, an entry
 //! that expands too much, and content that does not match its declared size.
 //!
+//! Every structural region (the end record, the ZIP64 locator and record, the central directory,
+//! each local header, each data descriptor) is read from the device once, through [`Pinned`], and
+//! checked on those bytes: a device that answers a second read of a region differently is never
+//! asked. A member's data is not kept; it is checked on every read against the size and CRC the
+//! checked directory declares.
+//!
 //! The reader is written for this format rather than taken from a general zip crate, so that each
 //! rule above is a line here and a test in `tests/hostile.rs`. It is the tree's one zip reader:
 //! the ROM import helper (`ruya-romimport`, RUY-1309) opens a player's ROM archives with it under
@@ -10,6 +16,7 @@
 //! of on the declared sizes).
 
 use crate::limits::{expansion_exceeds, MAX_ZIP_ENTRIES};
+use crate::pinned::Pinned;
 use crate::problem::{codes, Problem, Problems};
 use crate::source::{Entry, EntryKind, ReadFault, Source};
 use flate2::read::DeflateDecoder;
@@ -48,7 +55,7 @@ struct ZipEntry {
 
 /// A `.play.zip` over any seekable reader.
 pub struct ZipSource<R: Read + Seek> {
-    reader: Mutex<R>,
+    reader: Mutex<Pinned<R>>,
     entries: Vec<ZipEntry>,
     by_name: HashMap<String, usize>,
 }
@@ -73,11 +80,11 @@ fn malformed(what: &str) -> Vec<Problem> {
     )]
 }
 
-fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: usize) -> io::Result<Vec<u8>> {
-    r.seek(SeekFrom::Start(pos))?;
-    let mut buf = vec![0u8; n];
-    r.read_exact(&mut buf)?;
-    Ok(buf)
+/// `n` bytes at `pos`, read from the device once ([`Pinned::pin`]: a region read already is an
+/// error here, so no structural region is asked of the device twice).
+fn read_once<R: Read + Seek>(p: &mut Pinned<R>, pos: u64, n: u64) -> io::Result<Vec<u8>> {
+    let pin = p.pin(pos, n)?;
+    Ok(p.pinned(pin).to_vec())
 }
 
 /// Sizes and offset from a ZIP64 extra field, for the fields whose 32-bit value is saturated.
@@ -184,10 +191,9 @@ impl<R: Read + Seek> ZipSource<R> {
     }
 
     /// [`Self::new`] under `rules` instead of a package's.
-    pub fn with_rules(mut reader: R, rules: ZipRules) -> Result<Self, Vec<Problem>> {
-        let len = reader
-            .seek(SeekFrom::End(0))
-            .map_err(|_| malformed("cannot measure it"))?;
+    pub fn with_rules(reader: R, rules: ZipRules) -> Result<Self, Vec<Problem>> {
+        let mut reader = Pinned::new(reader).map_err(|_| malformed("cannot measure it"))?;
+        let len = reader.size();
         if len < EOCD_LEN {
             return Err(vec![Problem::new(
                 codes::ZIP_NOT_A_ZIP,
@@ -195,13 +201,15 @@ impl<R: Read + Seek> ZipSource<R> {
                 "This is not a zip file.",
             )]);
         }
-        let tail = read_at(&mut reader, len - EOCD_LEN, EOCD_LEN as usize)
+        let tail = read_once(&mut reader, len - EOCD_LEN, EOCD_LEN)
             .map_err(|_| malformed("cannot read the end"))?;
         if le32(&tail, 0) != EOCD_SIG {
             // Look for a record further back to tell "a comment or junk after the archive" from "not a zip".
+            // The window's last bytes are the tail already read: only the rest is read now.
             let window = len.min(EOCD_LEN + 65_535 + 16);
-            let buf = read_at(&mut reader, len - window, window as usize)
+            let mut buf = read_once(&mut reader, len - window, window - EOCD_LEN)
                 .map_err(|_| malformed("cannot read the end"))?;
+            buf.extend_from_slice(&tail);
             let found = buf.windows(4).any(|w| w == EOCD_SIG.to_le_bytes());
             return Err(vec![if found {
                 Problem::new(
@@ -228,26 +236,21 @@ impl<R: Read + Seek> ZipSource<R> {
         }
         let saturated =
             le16(&tail, 10) == 0xFFFF || le32(&tail, 12) == u32::MAX || le32(&tail, 16) == u32::MAX;
-        let has_locator = eocd_pos >= LOCATOR64_LEN && {
-            let loc = read_at(
-                &mut reader,
-                eocd_pos - LOCATOR64_LEN,
-                LOCATOR64_LEN as usize,
-            )
-            .map_err(|_| malformed("cannot read the end"))?;
-            le32(&loc, 0) == LOCATOR64_SIG
+        // A plain end record whose directory ends where the record begins has no ZIP64 locator
+        // between them: those 20 bytes are the directory's last, read with it, once.
+        let plain = !saturated && cd_off.checked_add(cd_size) == Some(eocd_pos);
+        let locator = if plain || eocd_pos < LOCATOR64_LEN {
+            None
+        } else {
+            let loc = read_once(&mut reader, eocd_pos - LOCATOR64_LEN, LOCATOR64_LEN)
+                .map_err(|_| malformed("cannot read the end"))?;
+            (le32(&loc, 0) == LOCATOR64_SIG).then_some(loc)
         };
         let (mut disk, mut cd_disk) = (disk as u32, cd_disk as u32);
-        if has_locator || saturated {
-            if !has_locator {
+        if locator.is_some() || saturated {
+            let Some(loc) = locator else {
                 return Err(malformed("a ZIP64 value without its locator"));
-            }
-            let loc = read_at(
-                &mut reader,
-                eocd_pos - LOCATOR64_LEN,
-                LOCATOR64_LEN as usize,
-            )
-            .map_err(|_| malformed("cannot read the end"))?;
+            };
             let (loc_disk, rec_off, total_disks) = (le32(&loc, 4), le64(&loc, 8), le32(&loc, 16));
             if loc_disk != 0 || total_disks != 1 {
                 return Err(vec![Problem::new(
@@ -263,7 +266,7 @@ impl<R: Read + Seek> ZipSource<R> {
             {
                 return Err(malformed("the ZIP64 record is out of place"));
             }
-            let rec = read_at(&mut reader, rec_off, EOCD64_FIXED as usize)
+            let rec = read_once(&mut reader, rec_off, EOCD64_FIXED)
                 .map_err(|_| malformed("cannot read the ZIP64 record"))?;
             if le32(&rec, 0) != EOCD64_SIG {
                 return Err(malformed("the ZIP64 record is missing"));
@@ -314,29 +317,32 @@ impl<R: Read + Seek> ZipSource<R> {
         if cd_size > MAX_CD_BYTES {
             return Err(malformed("the central directory is too large"));
         }
-        let cd = read_at(&mut reader, cd_off, cd_size as usize)
+        // The directory stays pinned (not copied) while it is parsed.
+        let cd_pin = reader
+            .pin(cd_off, cd_size)
             .map_err(|_| malformed("cannot read the central directory"))?;
+        let cd = reader.pinned(cd_pin);
 
         let mut problems = Problems::new();
         let mut entries: Vec<ZipEntry> = Vec::with_capacity(count as usize);
         let mut pos = 0usize;
         for _ in 0..count {
-            if cd.len() - pos < 46 || le32(&cd, pos) != CD_SIG {
+            if cd.len() - pos < 46 || le32(cd, pos) != CD_SIG {
                 return Err(malformed("the central directory is cut short"));
             }
-            let made_by = le16(&cd, pos + 4);
-            let flags = le16(&cd, pos + 8);
-            let method = le16(&cd, pos + 10);
-            let crc = le32(&cd, pos + 16);
-            let (c32, u32v) = (le32(&cd, pos + 20), le32(&cd, pos + 24));
+            let made_by = le16(cd, pos + 4);
+            let flags = le16(cd, pos + 8);
+            let method = le16(cd, pos + 10);
+            let crc = le32(cd, pos + 16);
+            let (c32, u32v) = (le32(cd, pos + 20), le32(cd, pos + 24));
             let (nlen, elen, clen) = (
-                le16(&cd, pos + 28) as usize,
-                le16(&cd, pos + 30) as usize,
-                le16(&cd, pos + 32) as usize,
+                le16(cd, pos + 28) as usize,
+                le16(cd, pos + 30) as usize,
+                le16(cd, pos + 32) as usize,
             );
-            let disk_start = le16(&cd, pos + 34);
-            let external = le32(&cd, pos + 38);
-            let off32 = le32(&cd, pos + 42);
+            let disk_start = le16(cd, pos + 34);
+            let external = le32(cd, pos + 38);
+            let off32 = le32(cd, pos + 42);
             let next = pos + 46 + nlen + elen + clen;
             if next > cd.len() {
                 return Err(malformed("the central directory is cut short"));
@@ -484,6 +490,9 @@ impl<R: Read + Seek> ZipSource<R> {
         order.sort_by_key(|&i| entries[i].offset);
         let mut expected = 0u64;
         let mut prev_descriptor = false;
+        // The entry whose data descriptor is checked once the next region's start is known: the
+        // descriptor is what lies between its data and that start, read as exactly those bytes.
+        let mut pending: Option<(usize, u64)> = None;
         for (n, &i) in order.iter().enumerate() {
             let off = entries[i].offset;
             let gap_ok = |want: u64, got: u64, desc: bool| {
@@ -513,7 +522,17 @@ impl<R: Read + Seek> ZipSource<R> {
                 );
                 break;
             }
-            let hdr = match read_at(&mut reader, off, LOCAL_FIXED as usize) {
+            if let Some((prev, data_end)) = pending.take() {
+                if !descriptor_ok(&mut reader, &entries[prev], data_end, off) {
+                    problems.add(
+                        codes::ZIP_LOCAL_MISMATCH,
+                        entries[prev].name.clone(),
+                        "The entry's data descriptor disagrees with the central directory.",
+                    );
+                    break;
+                }
+            }
+            let hdr = match read_once(&mut reader, off, LOCAL_FIXED) {
                 Ok(h) if le32(&h, 0) == LOCAL_SIG => h,
                 _ => {
                     problems.add(
@@ -525,7 +544,16 @@ impl<R: Read + Seek> ZipSource<R> {
                 }
             };
             let (nlen, elen) = (le16(&hdr, 26) as u64, le16(&hdr, 28) as u64);
-            let body = match read_at(&mut reader, off + LOCAL_FIXED, (nlen + elen) as usize) {
+            let data_start = off + LOCAL_FIXED + nlen + elen;
+            if data_start > cd_off {
+                problems.add(
+                    codes::ZIP_MALFORMED,
+                    entries[i].name.clone(),
+                    "The entry's data runs past the central directory.",
+                );
+                break;
+            }
+            let body = match read_once(&mut reader, off + LOCAL_FIXED, nlen + elen) {
                 Ok(b) => b,
                 Err(_) => {
                     problems.add(
@@ -572,7 +600,6 @@ impl<R: Read + Seek> ZipSource<R> {
                 );
                 break;
             }
-            let data_start = off + LOCAL_FIXED + nlen + elen;
             let data_end = match data_start.checked_add(e.compressed) {
                 Some(d) if d <= cd_off => d,
                 _ => {
@@ -585,29 +612,28 @@ impl<R: Read + Seek> ZipSource<R> {
                 }
             };
             if descriptor {
-                let room = len.saturating_sub(data_end).min(24) as usize;
-                let ok = read_at(&mut reader, data_end, room).is_ok_and(|b| {
-                    descriptor_matches(&b, entries[i].crc, entries[i].compressed, entries[i].size)
-                });
-                if !ok {
-                    problems.add(
-                        codes::ZIP_LOCAL_MISMATCH,
-                        entries[i].name.clone(),
-                        "The entry's data descriptor disagrees with the central directory.",
-                    );
-                    break;
-                }
+                pending = Some((i, data_end));
             }
             entries[i].data_start = data_start;
             expected = data_end;
             prev_descriptor = descriptor;
         }
-        if problems.is_empty() && !gap_to_cd_ok(expected, cd_off, prev_descriptor) {
-            problems.add(
-                codes::ZIP_GAP,
-                "",
-                "There is unaccounted data between the last entry and the central directory.",
-            );
+        if problems.is_empty() {
+            if !gap_to_cd_ok(expected, cd_off, prev_descriptor) {
+                problems.add(
+                    codes::ZIP_GAP,
+                    "",
+                    "There is unaccounted data between the last entry and the central directory.",
+                );
+            } else if let Some((last, data_end)) = pending {
+                if !descriptor_ok(&mut reader, &entries[last], data_end, cd_off) {
+                    problems.add(
+                        codes::ZIP_LOCAL_MISMATCH,
+                        entries[last].name.clone(),
+                        "The entry's data descriptor disagrees with the central directory.",
+                    );
+                }
+            }
         }
         if !problems.is_empty() {
             return Err(problems.finish());
@@ -630,12 +656,22 @@ impl<R: Read + Seek> ZipSource<R> {
             .enumerate()
             .map(|(i, e)| (e.name.clone(), i))
             .collect();
+        // Nothing reads the structure again: only the members' data is read from here on.
+        reader.forget_pins();
         Ok(ZipSource {
             reader: Mutex::new(reader),
             entries,
             by_name,
         })
     }
+}
+
+/// The descriptor of `e`: the bytes from the end of its data (`at`) to where the next region begins
+/// (`next`), read once, are one of the descriptor shapes and give what the directory gives.
+fn descriptor_ok<R: Read + Seek>(p: &mut Pinned<R>, e: &ZipEntry, at: u64, next: u64) -> bool {
+    let n = next.saturating_sub(at);
+    DESCRIPTOR_LENGTHS.contains(&n)
+        && read_once(p, at, n).is_ok_and(|b| descriptor_matches(&b, e.crc, e.compressed, e.size))
 }
 
 /// The data descriptor after an entry's data (with or without its signature, 32 or 64 bit sizes)
@@ -688,11 +724,11 @@ fn unwrap_single_folder(entries: &mut Vec<ZipEntry>) {
 }
 
 struct Limited<'a, R> {
-    guard: MutexGuard<'a, R>,
+    guard: MutexGuard<'a, Pinned<R>>,
     left: u64,
 }
 
-impl<R: Read> Read for Limited<'_, R> {
+impl<R: Read + Seek> Read for Limited<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.left == 0 || buf.is_empty() {
             return Ok(0);

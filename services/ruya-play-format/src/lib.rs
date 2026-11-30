@@ -18,6 +18,7 @@ pub mod json;
 pub mod limits;
 pub mod manifest;
 pub mod path;
+pub mod pinned;
 pub mod problem;
 pub mod resolve;
 pub mod runner;
@@ -28,6 +29,7 @@ pub mod zip;
 
 pub use folder::FolderSource;
 pub use manifest::Manifest;
+pub use pinned::{Pin, Pinned};
 pub use problem::{codes, Problem};
 pub use runner::BundledRunner;
 pub use source::{Entry, EntryKind, MemorySource, ReadFault, Source};
