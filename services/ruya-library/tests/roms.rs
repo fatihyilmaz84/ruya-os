@@ -24,10 +24,11 @@ fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
     let text = format!(
         r#"{{"version": 1, "entries": [
             {{"id": "{SET}", "system": "psx", "title": "Ashen Odyssey", "region": "Europe", "primary": 1,
+              "added": 1764460800,
               "members": [{{"name": "Ashen Odyssey.m3u", "size": 60, "sha1": "{}"}},
                           {{"name": "Ashen Odyssey (Disc 1).chd", "size": 4096, "sha1": "{}"}},
                           {{"name": "Ashen Odyssey (Disc 2).chd", "size": 4096, "sha1": "{}"}}]}},
-            {{"id": "{SINGLE}", "system": "snes", "title": "Cosmic Kart",
+            {{"id": "{SINGLE}", "system": "snes", "title": "Cosmic Kart", "added": 1764460801,
               "members": [{{"name": "Cosmic Kart.sfc", "size": 1, "sha1": "{}"}}]}}]}}"#,
         sha('a'),
         sha('b'),

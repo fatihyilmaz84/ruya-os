@@ -1,8 +1,9 @@
 //! ruya-gamedata: serves org.ruyaos.GameData1 on the system bus (ADR-048). With `--session`
 //! (development) it serves on the session bus. Paths: the systems file `RUYA_GAMEDATA_SYSTEMS`
-//! (else /usr/share/ruyaos/systems.toml), the index folder `RUYA_GAMEDATA_STATE` (else
-//! /var/lib/ruyaos/gamedata), the read-only view `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro),
-//! the collection `RUYA_GAMEDATA_COLLECTION` (else /var/lib/ruyaos/roms) and the import's staging
+//! (else /usr/share/ruyaos/systems.toml), the state folder `RUYA_GAMEDATA_STATE` (else
+//! /var/lib/ruyaos/gamedata: the index and the manager's settings.json), the read-only view
+//! `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro), the collection `RUYA_GAMEDATA_COLLECTION` (else
+//! /var/lib/ruyaos/roms, whose free space ListLocations reads) and the import's staging
 //! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage). Without a valid systems file it
 //! does not start. It runs no program. At start it sweeps what an import left (`mover::sweep`,
 //! `mover::sweep_staging`).
@@ -16,6 +17,7 @@ use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::layout;
 use ruya_gamedata::mover::{self, CollectionDir, StateDir};
 use ruya_gamedata::open::{self, ViewOpener};
+use ruya_gamedata::settings::{SettingsFile, SettingsStore};
 use ruya_systems::{Systems, SYSTEMS_FILE};
 
 fn main() {
@@ -105,14 +107,22 @@ fn run() -> Result<(), Box<dyn Error>> {
             (Err(why), false)
         }
     };
+    let collection = path_from("RUYA_GAMEDATA_COLLECTION", layout::COLLECTION_DIR);
     sweep(
         &state,
-        &path_from("RUYA_GAMEDATA_COLLECTION", layout::COLLECTION_DIR),
+        &collection,
         &path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
     );
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
-    let iface = GameDataIface::new(Collection::new(systems, index), opener);
+    let settings = SettingsStore::load(SettingsFile::in_state(&state));
+    let free_bytes = Box::new(move || mover::free_bytes(&collection));
+    let iface = GameDataIface::new(
+        Collection::new(systems, index),
+        opener,
+        settings,
+        free_bytes,
+    );
 
     ruya_bus::serve_forever(session, BUS_NAME, OBJECT_PATH, iface)
 }

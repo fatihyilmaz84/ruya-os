@@ -162,6 +162,20 @@ fn every_served_table_equals_its_record_block() {
         block(FILE, "Entry").is_subset(&block(FILE, "ManageEntry")),
         "ManageEntry holds every Entry key with its signature"
     );
+    // GameData1 serves the manager's records with these blocks (RUY-1366): the door's tables
+    // equal them too, so what GameData1 serves is what the door keeps.
+    for (name, table) in [
+        ("ManageEntry", ENTRY_KEYS),
+        ("Location", LOCATION_KEYS),
+        ("Candidate", CANDIDATE_KEYS),
+        ("Settings", SETTINGS_KEYS),
+    ] {
+        assert_eq!(
+            block("org.ruyaos.GameData1.xml", name),
+            pairs(table),
+            "GameData1 {name}"
+        );
+    }
 }
 
 /// No record key either contract documents names a path, a mount, a volume or a directory

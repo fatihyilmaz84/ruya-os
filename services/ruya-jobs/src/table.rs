@@ -184,9 +184,7 @@ impl TableFile {
 
     /// Where a corrupt file goes: `<name>.corrupt`, next to it.
     pub fn corrupt_path(&self) -> PathBuf {
-        let mut name: OsString = self.path.file_name().unwrap_or_default().to_os_string();
-        name.push(CORRUPT_SUFFIX);
-        self.path.with_file_name(name)
+        corrupt_path(&self.path)
     }
 
     /// Whether this start keeps the table in memory only (see the module).
@@ -264,7 +262,7 @@ impl TableFile {
     /// Move the damaged file to `<name>.corrupt` and start empty; memory-only when that fails.
     fn quarantine<T>(&mut self, why: &str) -> Loaded<T> {
         let mut loaded = Loaded::empty();
-        match self.move_aside() {
+        match move_aside(&self.path) {
             Ok(()) => {
                 loaded.quarantined = true;
                 eprintln!(
@@ -285,26 +283,39 @@ impl TableFile {
         }
         loaded
     }
+}
 
-    fn move_aside(&self) -> io::Result<()> {
-        let (Some(name), Some(folder)) = (self.path.file_name(), self.path.parent()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the table's path names no file in a folder",
-            ));
-        };
-        let folder = if folder.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            folder
-        };
-        let dir = ruya_fs::Dir::open(folder)?;
-        let corrupt = self.corrupt_path();
-        let corrupt_name = Path::new(corrupt.file_name().unwrap_or_default());
-        // A rename does not replace a folder: the older `.corrupt`, whatever it is, goes first.
-        dir.remove(corrupt_name, MAX_CORRUPT_DEPTH)?;
-        dir.rename(Path::new(name), &dir, corrupt_name)
-    }
+/// Where the damaged file at `path` goes: `<name>.corrupt`, next to it.
+pub fn corrupt_path(path: &Path) -> PathBuf {
+    let mut name: OsString = path.file_name().unwrap_or_default().to_os_string();
+    name.push(CORRUPT_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// The quarantine of this module's damage policy: renames the file at `path` (its folder is the
+/// service's own) to [`corrupt_path`], whatever is at that name, a file or a folder, removed first
+/// (one kept, the older one replaced). A job table uses it through [`TableFile::load`]; another
+/// small state file of rebuildable data under the same policy (`services/PATTERNS.md`, "A damaged
+/// state file": ruya-gamedata's manager settings) calls it directly. An error leaves the file
+/// where it was: the caller then keeps its state in memory only until the next start.
+pub fn move_aside(path: &Path) -> io::Result<()> {
+    let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the path names no file in a folder",
+        ));
+    };
+    let folder = if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    };
+    let dir = ruya_fs::Dir::open(folder)?;
+    let corrupt = corrupt_path(path);
+    let corrupt_name = Path::new(corrupt.file_name().unwrap_or_default());
+    // A rename does not replace a folder: the older `.corrupt`, whatever it is, goes first.
+    dir.remove(corrupt_name, MAX_CORRUPT_DEPTH)?;
+    dir.rename(Path::new(name), &dir, corrupt_name)
 }
 
 #[cfg(test)]

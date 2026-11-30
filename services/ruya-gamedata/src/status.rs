@@ -5,7 +5,7 @@ pub enum Status {
     Ok,
     InvalidArgument,
     NotFound,
-    /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1366); in the header already, because
+    /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1384); in the header already, because
     /// ruya-platform's manager door forwards it.
     NotAllowed,
     Failed,

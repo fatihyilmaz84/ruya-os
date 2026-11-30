@@ -6,10 +6,13 @@
 //! (the index file written first, then the index in memory swapped, so the two never differ).
 
 use std::collections::HashSet;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 
-use crate::index::{Entry, Filter, Index, Member, MAX_INDEX, MAX_PAGE};
+use crate::index::{
+    Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
+};
 use crate::layout;
 use crate::mover::{poisoned, StateStore};
 use crate::status::Status;
@@ -121,6 +124,51 @@ pub const INTERNAL_VOLUME: &str = "internal";
 /// The longest volume id `EntriesOn` takes, in bytes.
 pub const MAX_VOLUME_ID: usize = 256;
 
+/// One row of `ManageSystems`: (id, display name, entries, bytes).
+pub type SystemCount = (String, String, u32, u64);
+
+/// One identification database entry an entry could be (`Candidates`' record).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// The database entry's id, what FixMatch takes.
+    pub match_id: String,
+    pub title: String,
+    pub system: String,
+    pub region: Option<String>,
+}
+
+/// What a location is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocationKind {
+    /// The internal collection, /var/lib/ruyaos/roms.
+    Internal,
+    /// An in-place location on a drive (RUY-1155; none in v1).
+    Drive,
+}
+
+impl LocationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LocationKind::Internal => "internal",
+            LocationKind::Drive => "drive",
+        }
+    }
+}
+
+/// One location of the collection (`ListLocations`' record): names and sizes, never a path or a
+/// volume (ADR-048 A12 point 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub id: String,
+    /// A drive's label; "" for the internal one, which the app names itself.
+    pub name: String,
+    pub kind: LocationKind,
+    pub present: bool,
+    pub entries: u32,
+    pub bytes: u64,
+    pub free: u64,
+}
+
 /// Where a member file is, until the collection has locations (RUY-1155): every member of every
 /// entry is in the internal collection and nowhere else.
 fn member_on(_member: &Member, volume: &str) -> bool {
@@ -184,6 +232,75 @@ impl Collection {
     pub fn count(&self, filter: &Filter) -> Result<(u32, u64), Status> {
         let (entries, bytes) = self.index()?.count(filter);
         Ok((u32::try_from(entries).unwrap_or(u32::MAX), bytes))
+    }
+
+    /// One page of the manager's entries (`ManageList`), those that need a system included:
+    /// `InvalidArgument` for a limit above `MAX_PAGE` (checked before the index is read).
+    pub fn manage_entries(
+        &self,
+        filter: &ManageFilter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<&Entry>, Status> {
+        if limit as usize > MAX_PAGE {
+            return Err(Status::InvalidArgument);
+        }
+        Ok(self.index()?.manage_page(filter, offset, limit))
+    }
+
+    /// Every system of systems.toml in its order with its entries and their bytes
+    /// (`ManageSystems`), from one pass over the index.
+    pub fn manage_systems(&self) -> Result<Vec<SystemCount>, Status> {
+        let counts = self.index()?.per_system();
+        Ok(self
+            .systems()
+            .iter()
+            .map(|s| {
+                let (n, bytes) = counts.get(s.id.as_str()).copied().unwrap_or_default();
+                (
+                    s.id.clone(),
+                    s.name.clone(),
+                    u32::try_from(n).unwrap_or(u32::MAX),
+                    bytes,
+                )
+            })
+            .collect())
+    }
+
+    /// What the entry `id` could be (`Candidates`): `InvalidArgument` for an id that is not an
+    /// entry id or a query longer than `ruya_ids::MAX_ROM_QUERY` bytes or not plain text,
+    /// `NotFound` when no entry (one that needs a system included) has it. No identification
+    /// source exists yet: every answer is empty.
+    pub fn candidates(&self, id: &str, query: &str) -> Result<Vec<Candidate>, Status> {
+        if !ruya_ids::valid_entry_id(id)
+            || query.len() > ruya_ids::MAX_ROM_QUERY
+            || !ruya_ids::plain_text(query)
+        {
+            return Err(Status::InvalidArgument);
+        }
+        self.index()?.get(id).ok_or(Status::NotFound)?;
+        Ok(Vec::new())
+    }
+
+    /// The collection's locations (`ListLocations`): in v1 the internal one, with every entry of
+    /// the index and `free`, the bytes `free_bytes` (statvfs of the collection's file system)
+    /// says are free above `ruya_ids::ROM_RESERVE_BYTES`. `Failed` when the index or the free
+    /// space cannot be read (logged).
+    pub fn locations(&self, free_bytes: io::Result<u64>) -> Result<Vec<Location>, Status> {
+        let (entries, bytes) = self.index()?.at_location(INTERNAL_LOCATION);
+        let free = free_bytes.map_err(|e| {
+            eprintln!("ruya-gamedata: ListLocations: the free space is not known: {e}");
+            Status::Failed
+        })?;
+        Ok(vec![Location {
+            id: INTERNAL_LOCATION.to_owned(),
+            name: String::new(),
+            kind: LocationKind::Internal,
+            present: true,
+            entries: u32::try_from(entries).unwrap_or(u32::MAX),
+            bytes,
+            free: free.saturating_sub(ruya_ids::ROM_RESERVE_BYTES),
+        }])
     }
 
     /// The ids of `ids` that name an entry and are on `volume`, each once, in the order asked
@@ -463,7 +580,7 @@ mod tests {
             size: 1,
             sha1: crate::index::tests::sha(n),
         };
-        Entry::new(id(n), "nes".into(), "New".into(), 0, vec![m], &systems()).unwrap()
+        Entry::new(id(n), "nes".into(), "New".into(), 0, vec![m], 7, &systems()).unwrap()
     }
 
     /// `add` writes the file first, then swaps; a failed write keeps the old index, and an index
@@ -510,6 +627,100 @@ mod tests {
         );
         assert_eq!(c.count(&Filter::default()), Err(Status::Failed));
         assert_eq!(c.entries_on(INTERNAL_VOLUME, &[id(1)]), Err(Status::Failed));
+        // The manager's calls too (RUY-1366): `failed`, and nothing is written (they only read).
+        assert_eq!(
+            c.manage_entries(&ManageFilter::default(), 0, 10)
+                .map(|p| p.len()),
+            Err(Status::Failed)
+        );
+        assert_eq!(c.manage_systems(), Err(Status::Failed));
+        assert_eq!(c.candidates(&id(1), ""), Err(Status::Failed));
+        assert_eq!(c.locations(Ok(u64::MAX)), Err(Status::Failed));
         assert_eq!(c.systems().len(), 2);
+    }
+
+    /// ManageList: the entries that need a system are the manager's too; a limit above 500 is
+    /// refused (the door caps its own), one of 500 answers.
+    #[test]
+    fn the_manager_lists_every_entry_and_refuses_a_page_over_500() {
+        let c = collection(&[entry_json(1, "", "Needs", 1), entry_json(2, "nes", "A", 1)]);
+        let all = ManageFilter::default();
+        let ids = |page: Vec<&Entry>| page.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(c.manage_entries(&all, 0, 500).unwrap()), [id(1), id(2)]);
+        assert!(c.manage_entries(&all, 0, 0).unwrap().is_empty());
+        assert!(c.manage_entries(&all, 2, 10).unwrap().is_empty());
+        for limit in [501, u32::MAX] {
+            assert_eq!(
+                c.manage_entries(&all, 0, limit).map(|p| p.len()),
+                Err(Status::InvalidArgument)
+            );
+        }
+    }
+
+    /// ManageSystems: every system of the file in its order, a set once with all its bytes, an
+    /// entry that needs a system in no row.
+    #[test]
+    fn manage_systems_counts_every_system_of_the_file() {
+        let c = collection(&[
+            entry_json(1, "psx", "Set", 3),
+            entry_json(2, "psx", "One", 1),
+            entry_json(3, "", "Needs", 2),
+        ]);
+        assert_eq!(
+            c.manage_systems(),
+            Ok(vec![
+                ("nes".into(), "N".into(), 0, 0),
+                ("psx".into(), "P".into(), 2, 30),
+            ])
+        );
+    }
+
+    /// Candidates: no identification source yet, so `ok` and empty for any entry (one that needs
+    /// a system included); the id and the query are checked first.
+    #[test]
+    fn candidates_are_empty_and_check_their_arguments() {
+        let c = collection(&[entry_json(1, "", "Needs", 1), entry_json(2, "nes", "A", 1)]);
+        let max = "q".repeat(ruya_ids::MAX_ROM_QUERY);
+        for (id_, query) in [(id(1), ""), (id(2), "Mario"), (id(2), max.as_str())] {
+            assert_eq!(c.candidates(&id_, query), Ok(vec![]), "{query}");
+        }
+        assert_eq!(c.candidates(&id(9), ""), Err(Status::NotFound));
+        let long = "q".repeat(ruya_ids::MAX_ROM_QUERY + 1);
+        for (id_, query) in [
+            ("../x".to_owned(), ""),
+            ("AB".repeat(16), ""),
+            (id(2), long.as_str()),
+            (id(2), "a\u{7}b"),
+            (id(2), "a\u{202e}b"),
+        ] {
+            assert_eq!(
+                c.candidates(&id_, query),
+                Err(Status::InvalidArgument),
+                "{id_} {query:?}"
+            );
+        }
+    }
+
+    /// ListLocations: the one internal location holds every entry; `free` is above the 2 GiB
+    /// reserve (0 below it); a free space that cannot be read is `failed`.
+    #[test]
+    fn the_internal_location_holds_every_entry_and_its_free_space() {
+        let c = collection(&[entry_json(1, "", "Needs", 3), entry_json(2, "nes", "A", 1)]);
+        let gib = 1u64 << 30;
+        let want = Location {
+            id: "internal".into(),
+            name: String::new(),
+            kind: LocationKind::Internal,
+            present: true,
+            entries: 2,
+            bytes: 30,
+            free: 3 * gib,
+        };
+        assert_eq!(c.locations(Ok(5 * gib)), Ok(vec![want.clone()]));
+        assert_eq!(c.locations(Ok(gib)), Ok(vec![Location { free: 0, ..want }]));
+        assert_eq!(
+            c.locations(Err(io::Error::other("no statvfs"))),
+            Err(Status::Failed)
+        );
     }
 }

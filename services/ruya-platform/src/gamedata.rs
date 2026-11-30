@@ -151,9 +151,12 @@ pub type SystemCount = (String, String, u32, u64);
 /// The GameData1 methods the manager door forwards (ADR-048 A12.10, A12.1 and A12.2: ManageList,
 /// ManageSystems, Candidates, FixMatch, GetSettings, SetSetting, ListJobs, CancelJob,
 /// ImportAvailable, ListLocations), as a trait so the pure tests use a fake (RUY-1364) and the
-/// adapter `roms_manage_dbus::NoManage` until GameData1 serves them (RUY-1366, A12.2 point 6).
-/// **G-M's XML (RUY-1366) must match these names, arguments and records**: `ListJobs() -> (s,
-/// a(sa{sv}))`, the owner profile beside each record, and `CancelJob(job s, profile s, admin b)`.
+/// adapter `roms_manage_dbus::NoManage` until the door opens (RUY-1390, A12.2 point 6).
+/// **GameData1's XML matches these names, arguments and records**: ManageList, ManageSystems,
+/// Candidates, GetSettings, SetSetting and ListLocations are served (RUY-1366; the contract test
+/// holds the door's tables to GameData1's record blocks); FixMatch comes with RUY-1399, and
+/// RUY-1384 adds `ListJobs() -> (s, a(sa{sv}))`, the owner profile beside each record,
+/// `CancelJob(job s, profile s, admin b)` and ImportAvailable.
 /// No GameData1 record carries `owner` or `mine`; the door computes `mine`. Import, Delete,
 /// Move, AddLocation and RemoveLocation are not here: the shell calls them, never ruya-platform.
 /// Each answers its value, else the status it gave (never `Ok`).

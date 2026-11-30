@@ -1,24 +1,33 @@
 //! RUY-403: the interface ruya-gamedata serves is the one in api/dbus/org.ruyaos.GameData1.xml,
-//! and the Entry record has exactly the documented keys (RUY-885).
+//! and its records have exactly the documented keys (RUY-885): Entry, and the manager's
+//! ManageEntry, Candidate, Location and Settings (RUY-1366).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, member_annotations, read_contract,
+    record_signatures,
 };
-use ruya_gamedata::collection::Collection;
-use ruya_gamedata::dbus::{entry_record, filter_of, GameDataIface};
-use ruya_gamedata::index::{Filter, Index};
+use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
+use ruya_gamedata::dbus::{
+    candidate_record, entry_record, filter_of, location_record, manage_record, settings_record,
+    Dict, GameDataIface,
+};
+use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::open::ViewOpener;
+use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
 use ruya_systems::Systems;
 use zbus::zvariant::{OwnedValue, Value};
 
+const FILE: &str = "org.ruyaos.GameData1.xml";
 const SYSTEMS: &str =
     "[[system]]\nid = \"psx\"\nname = \"PlayStation\"\nlibretro = \"Sony - PlayStation\"\n";
 const ENTRY_A: &str = "0123456789abcdef0123456789abcdef";
 const ENTRY_B: &str = "fedcba9876543210fedcba9876543210";
+/// An entry that needs a system (system ""): the manager's calls list it, ListEntries does not.
+const ENTRY_C: &str = "00112233445566778899aabbccddeeff";
 
 fn collection() -> Collection {
     let systems = Systems::parse(SYSTEMS).unwrap();
@@ -26,31 +35,64 @@ fn collection() -> Collection {
     let text = format!(
         r#"{{"version": 1, "entries": [
             {{"id": "{ENTRY_A}", "system": "psx", "title": "Disc", "region": "Europe", "primary": 1,
+              "added": 1764460800,
               "members": [{{"name": "Disc.cue", "size": 120, "sha1": "{}"}},
                           {{"name": "Disc (Track 1).bin", "size": 4096, "sha1": "{}"}}]}},
-            {{"id": "{ENTRY_B}", "system": "psx", "title": "Plain",
-              "members": [{{"name": "Plain.bin", "size": 1, "sha1": "{}"}}]}}]}}"#,
+            {{"id": "{ENTRY_B}", "system": "psx", "title": "Plain", "added": 1764460801,
+              "members": [{{"name": "Plain.bin", "size": 1, "sha1": "{}"}}]}},
+            {{"id": "{ENTRY_C}", "system": "", "title": "Mystery", "added": 1764460802,
+              "members": [{{"name": "Mystery.iso", "size": 7, "sha1": "{}"}}]}}]}}"#,
         sha('a'),
         sha('b'),
-        sha('c')
+        sha('c'),
+        sha('d')
     );
     let (index, left_out) = Index::parse(&text, &systems).unwrap();
     assert!(left_out.is_empty(), "{left_out:?}");
     Collection::new(systems, Ok(index))
 }
 
+/// The interface over `collection`, its settings in `state`, 5 GiB free on /var.
+fn iface_with(collection: Collection, state: &Path) -> GameDataIface {
+    GameDataIface::new(
+        collection,
+        ViewOpener::new(Path::new("/nonexistent")),
+        SettingsStore::load(SettingsFile::in_state(state)),
+        Box::new(|| Ok(5 << 30)),
+    )
+}
+
+fn iface(state: &Path) -> GameDataIface {
+    iface_with(collection(), state)
+}
+
+/// The members the contract marks `org.ruyaos.Caller` "shell" (root and ruya-shell only).
+fn shell_only() -> Vec<String> {
+    let marked = member_annotations(&read_contract(FILE), "org.ruyaos.Caller").unwrap();
+    marked
+        .into_iter()
+        .filter(|(_, who)| who == "shell")
+        .map(|(member, _)| {
+            member
+                .trim_start_matches("org.ruyaos.GameData1.")
+                .to_owned()
+        })
+        .collect()
+}
+
 #[test]
 fn gamedata1_matches_the_contract() {
-    let iface = GameDataIface::new(collection(), ViewOpener::new(Path::new("/nonexistent")));
-    // zvariant has no fd type off Unix: the host build does not serve OpenEntry (dbus.rs); the
-    // Linux build (CI, the image) compares all three.
-    let not_built: &[&str] = if cfg!(target_os = "linux") {
-        &[]
-    } else {
-        &["OpenEntry"]
-    };
-    assert_serves("org.ruyaos.GameData1.xml", &iface, not_built);
-    assert_interfaces_are("org.ruyaos.GameData1.xml", &["org.ruyaos.GameData1"]);
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    // Declared, not built: the shell's executions Delete (RUY-1399), Move, AddLocation and
+    // RemoveLocation (in-place locations, RUY-1155). zvariant has no fd type off Unix: the host
+    // build does not serve OpenEntry either (dbus.rs); the Linux build (CI, the image) compares it.
+    let mut not_built = vec!["Delete", "Move", "AddLocation", "RemoveLocation"];
+    if !cfg!(target_os = "linux") {
+        not_built.push("OpenEntry");
+    }
+    assert_serves(FILE, &iface, &not_built);
+    assert_interfaces_are(FILE, &["org.ruyaos.GameData1"]);
 }
 
 /// The record of an entry with a region and of one without: between them every documented key,
@@ -124,7 +166,8 @@ fn the_filter_reads_its_three_keys() {
 /// counts a set once, with every member's bytes: Disc has 120 + 4096, Plain 1.
 #[test]
 fn count_entries_takes_the_list_filter_and_answers_the_set_once() {
-    let iface = GameDataIface::new(collection(), ViewOpener::new(Path::new("/nonexistent")));
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
     let count = |f: &HashMap<String, OwnedValue>| iface.count_reply(f);
     assert_eq!(count(&dict(&[])), ("ok".into(), 2, 120 + 4096 + 1));
     assert_eq!(
@@ -160,7 +203,8 @@ fn count_entries_takes_the_list_filter_and_answers_the_set_once() {
 /// volume holds any, and the answer is ids only.
 #[test]
 fn entries_on_answers_ids_only_for_the_internal_volume() {
-    let iface = GameDataIface::new(collection(), ViewOpener::new(Path::new("/nonexistent")));
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
     let ask = vec![ENTRY_B.to_owned(), "0".repeat(32), ENTRY_A.to_owned()];
     assert_eq!(
         iface.entries_on_reply("internal", &ask),
@@ -180,11 +224,15 @@ fn entries_on_answers_ids_only_for_the_internal_volume() {
     );
 }
 
-/// CountEntries and EntriesOn are the shell's (ADR-048 A11 point 3): no per-method allow-list of
-/// security-baseline.json (ruya-platform's, ruya-link's) may name them. The lint holds the bus
-/// policy to that table; this holds the table to the two methods.
+/// A method the contract marks `org.ruyaos.Caller` "shell" (ADR-048 A11 point 3, A12.2 point 4)
+/// is root's and the shell's: no per-method allow-list of security-baseline.json (ruya-platform's,
+/// ruya-library's, ruya-link's) may name it. The marked members are read from the contract, never
+/// written here. The lint holds the bus policy to that table; this holds the table to the XML.
 #[test]
-fn no_method_caller_may_call_the_shell_only_methods() {
+fn no_method_caller_may_call_a_shell_only_method() {
+    let shell = shell_only();
+    // Control: the contract does mark members, so the check below has something to refuse.
+    assert!(!shell.is_empty(), "no member is marked org.ruyaos.Caller");
     let baseline: serde_json::Value =
         serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
     let callers = baseline["method_callers"].as_object().unwrap();
@@ -197,12 +245,317 @@ fn no_method_caller_may_call_the_shell_only_methods() {
             listed_gamedata += 1;
             let member = m["member"].as_str().unwrap();
             assert!(
-                !["CountEntries", "EntriesOn"].contains(&member),
+                !shell.iter().any(|s| s == member),
                 "{user} may not call {member}: it is the shell's"
             );
         }
     }
-    // Control: the door's two forwarded methods and the library's ListEntries (RUY-144) are
-    // there, so the loop did look at the table.
-    assert_eq!(listed_gamedata, 3);
+    // Control: the library's ListEntries (RUY-144), the ROM door's two and the manager door's
+    // six forwarded reads (RUY-1366) are there, so the loop did look at the table.
+    assert_eq!(listed_gamedata, 9);
+}
+
+fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {
+    records.iter().map(record_signatures).collect()
+}
+
+/// Every record the manager's calls serve has exactly its block's keys (RUY-885): ManageEntry
+/// (with a region, without, and one that needs a system), Location, Candidate (with and without
+/// a region: Candidates answers none until identification exists, so the record is built from
+/// samples) and Settings.
+#[test]
+fn the_manager_records_have_the_documented_keys() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let (status, page) = iface.manage_list_reply(&dict(&[]), 0, 500);
+    assert_eq!((status.as_str(), page.len()), ("ok", 3));
+    let s = signatures(&page);
+    assert_record_served(
+        FILE,
+        "ManageEntry",
+        &[
+            ("an entry with a region", s[0].clone()),
+            ("an entry without one", s[1].clone()),
+            ("an entry that needs a system", s[2].clone()),
+        ],
+    );
+    let (status, locations) = iface.locations_reply();
+    assert_eq!((status.as_str(), locations.len()), ("ok", 1));
+    assert_record_served(
+        FILE,
+        "Location",
+        &[("internal", record_signatures(&locations[0]))],
+    );
+    let candidate = |region: Option<&str>| Candidate {
+        match_id: "m1".into(),
+        title: "Game".into(),
+        system: "psx".into(),
+        region: region.map(str::to_owned),
+    };
+    assert_record_served(
+        FILE,
+        "Candidate",
+        &[
+            (
+                "with a region",
+                record_signatures(&candidate_record(&candidate(Some("Japan")))),
+            ),
+            (
+                "without",
+                record_signatures(&candidate_record(&candidate(None))),
+            ),
+        ],
+    );
+    let (status, settings) = iface.settings_reply();
+    assert_eq!(status, "ok");
+    assert_record_served(
+        FILE,
+        "Settings",
+        &[("served", record_signatures(&settings))],
+    );
+    assert_eq!(settings_record(Settings::default()), settings);
+}
+
+/// The values v1 serves (ADR-048 A12.1, RUY-1366): every entry is in "internal", unidentified,
+/// available, nothing missing; `added` is the index's; the entry that needs a system has system
+/// "". The one location holds all three entries and the free bytes above the 2 GiB reserve.
+#[test]
+fn the_manager_serves_the_v1_values() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let text = |r: &Dict, k: &str| <&str>::try_from(&*r[k]).unwrap().to_owned();
+    let (_, page) = iface.manage_list_reply(&dict(&[]), 0, 500);
+    let ids: Vec<String> = page.iter().map(|r| text(r, "id")).collect();
+    assert_eq!(ids, [ENTRY_C, ENTRY_A, ENTRY_B], "system \"\" first");
+    assert_eq!(text(&page[0], "system"), "");
+    for r in &page {
+        assert_eq!(text(r, "location"), "internal");
+        assert_eq!(text(r, "match"), "");
+        assert!(!bool::try_from(&*r["identified"]).unwrap());
+        assert!(bool::try_from(&*r["available"]).unwrap());
+        let missing: Vec<String> = Vec::try_from(r["missing"].try_clone().unwrap()).unwrap();
+        assert!(missing.is_empty());
+    }
+    assert_eq!(u64::try_from(&*page[1]["added"]).unwrap(), 1_764_460_800);
+    assert_eq!(u64::try_from(&*page[0]["added"]).unwrap(), 1_764_460_802);
+    // Each ManageEntry holds its Entry record, value for value.
+    let c = collection();
+    let served = c.entries(&Filter::default(), 0, 10).unwrap();
+    for (key, value) in entry_record(served[0]) {
+        assert_eq!(page[1][&key], value, "{key}");
+    }
+    let (_, locations) = iface.locations_reply();
+    let l = &locations[0];
+    assert_eq!(
+        (text(l, "id"), text(l, "name"), text(l, "kind")),
+        ("internal".into(), String::new(), "internal".into())
+    );
+    assert!(bool::try_from(&*l["present"]).unwrap());
+    assert_eq!(u32::try_from(&*l["entries"]).unwrap(), 3);
+    assert_eq!(u64::try_from(&*l["bytes"]).unwrap(), 120 + 4096 + 1 + 7);
+    assert_eq!(u64::try_from(&*l["free"]).unwrap(), 3 << 30);
+    assert_eq!(
+        iface.manage_systems_reply(),
+        (
+            "ok".into(),
+            vec![("psx".into(), "PlayStation".into(), 2, 120 + 4096 + 1)]
+        )
+    );
+    assert_eq!(iface.candidates_reply(ENTRY_C, ""), ("ok".into(), vec![]));
+    // location_record writes each field under its key.
+    let drive = Location {
+        id: ENTRY_A.into(),
+        name: "USB".into(),
+        kind: LocationKind::Drive,
+        present: false,
+        entries: 4,
+        bytes: 5,
+        free: 6,
+    };
+    assert_eq!(text(&location_record(&drive), "kind"), "drive");
+    assert_eq!(manage_record(served[0]).len(), 12);
+}
+
+/// The manage filter as the bus brings it: its four keys, each of its type.
+#[test]
+fn the_manage_filter_reads_its_four_keys() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let ids = |f: &[(&str, Value<'static>)]| -> Vec<String> {
+        let (status, page) = iface.manage_list_reply(&dict(f), 0, 500);
+        assert_eq!(status, "ok", "{f:?}");
+        page.iter()
+            .map(|r| <&str>::try_from(&*r["id"]).unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&[("system", Value::from("psx"))]), [ENTRY_A, ENTRY_B]);
+    assert_eq!(
+        ids(&[("ids", Value::from(vec![ENTRY_C.to_owned()]))]),
+        [ENTRY_C]
+    );
+    assert_eq!(ids(&[("location", Value::from("internal"))]).len(), 3);
+    assert!(ids(&[("location", Value::from(ENTRY_A))]).is_empty());
+    assert_eq!(ids(&[("state", Value::from("needs-system"))]), [ENTRY_C]);
+    assert_eq!(ids(&[("state", Value::from("unidentified"))]).len(), 3);
+    assert!(ids(&[("state", Value::from("unavailable"))]).is_empty());
+    assert_eq!(
+        ManageFilter::default(),
+        ruya_gamedata::dbus::manage_filter_of(&dict(&[])).unwrap()
+    );
+}
+
+/// The abuse cases (RUY-1366 criterion 3): each answers invalid-argument with nothing else.
+#[test]
+fn the_manager_refuses_what_is_not_of_its_form() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let invalid = ("invalid-argument".to_owned(), Vec::<Dict>::new());
+    let too_many: Vec<String> = (0..=500).map(|_| ENTRY_A.to_owned()).collect();
+    for bad in [
+        dict(&[("sha1s", Value::from(vec!["b".repeat(40)]))]),
+        dict(&[("region", Value::from("Europe"))]),
+        dict(&[("system", Value::from(7u32))]),
+        dict(&[("system", Value::from("PSX"))]),
+        dict(&[("ids", Value::from(vec!["../x".to_owned()]))]),
+        dict(&[("ids", Value::from(too_many))]),
+        dict(&[("location", Value::from("/var/lib/ruyaos/roms"))]),
+        dict(&[("location", Value::from(""))]),
+        dict(&[("location", Value::from(vec!["internal"]))]),
+        dict(&[("state", Value::from("lost"))]),
+        dict(&[("state", Value::from(true))]),
+    ] {
+        assert_eq!(iface.manage_list_reply(&bad, 0, 10), invalid, "{bad:?}");
+    }
+    assert_eq!(iface.manage_list_reply(&dict(&[]), 0, 501), invalid);
+    assert_eq!(iface.manage_list_reply(&dict(&[]), 0, u32::MAX), invalid);
+    assert_eq!(iface.manage_list_reply(&dict(&[]), 0, 500).0, "ok");
+    // Candidates: a bad id, an over-long query (bytes, not characters), a control character.
+    let long = "é".repeat(129); // 258 bytes, 129 characters
+    for (id, query) in [
+        ("../x", ""),
+        ("0123456789ABCDEF0123456789ABCDEF", ""),
+        (ENTRY_A, long.as_str()),
+        (ENTRY_A, "a\nb"),
+    ] {
+        assert_eq!(iface.candidates_reply(id, query), invalid, "{id} {query:?}");
+    }
+    assert_eq!(iface.candidates_reply(ENTRY_A, &"é".repeat(128)).0, "ok");
+    assert_eq!(
+        iface.candidates_reply(&"0".repeat(32), "").0,
+        "not-found",
+        "an id no entry has"
+    );
+    // SetSetting: an unknown key, a value of another type; nothing is written.
+    for (key, value) in [
+        ("thumbnails", Value::Bool(false)),
+        ("artwork", Value::from("off")),
+        ("artwork", Value::U32(0)),
+    ] {
+        assert_eq!(
+            iface.set_setting_reply(key, &value),
+            "invalid-argument",
+            "{key}"
+        );
+    }
+    assert!(std::fs::read_dir(state.path()).unwrap().next().is_none());
+    assert_eq!(
+        iface.set_setting_reply("artwork", &Value::Bool(false)),
+        "ok"
+    );
+    let (_, settings) = iface.settings_reply();
+    assert!(!bool::try_from(&*settings["artwork"]).unwrap());
+}
+
+/// No record the manager serves holds a path, a mount, a volume or a dir key (ADR-048 A12 point
+/// 2, A12.1 point 6), looked at in what is served, not only in the contract.
+#[test]
+fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let mut records = iface.manage_list_reply(&dict(&[]), 0, 500).1;
+    records.extend(iface.locations_reply().1);
+    records.push(iface.settings_reply().1);
+    records.push(candidate_record(&Candidate {
+        match_id: "m".into(),
+        title: "t".into(),
+        system: "psx".into(),
+        region: Some("r".into()),
+    }));
+    assert!(records.len() >= 6);
+    for record in &records {
+        for key in record.keys() {
+            let k = key.to_ascii_lowercase();
+            assert!(
+                !(k.contains("path")
+                    || k.starts_with("mount")
+                    || k.starts_with("volume")
+                    || k.starts_with("dir")),
+                "{key}"
+            );
+        }
+    }
+}
+
+/// A corrupt index answers `failed` to every manager read and is never overwritten (they only
+/// read); the settings are a file of their own and still answer.
+#[test]
+fn a_corrupt_index_fails_every_manager_read() {
+    let state = tempfile::tempdir().unwrap();
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let iface = iface_with(
+        Collection::new(systems, Err("garbled".into())),
+        state.path(),
+    );
+    let failed = ("failed".to_owned(), Vec::<Dict>::new());
+    assert_eq!(iface.manage_list_reply(&dict(&[]), 0, 10), failed);
+    assert_eq!(iface.locations_reply(), failed);
+    assert_eq!(iface.candidates_reply(ENTRY_A, ""), failed);
+    assert_eq!(iface.manage_systems_reply(), ("failed".into(), vec![]));
+    assert_eq!(iface.settings_reply().0, "ok");
+    // An argument that is not of its form is still refused first.
+    assert_eq!(
+        iface.manage_list_reply(&dict(&[]), 0, 501).0,
+        "invalid-argument"
+    );
+}
+
+/// ListLocations without a free space (statvfs failed) is `failed`, never a guess.
+#[test]
+fn an_unknown_free_space_fails_list_locations() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = GameDataIface::new(
+        collection(),
+        ViewOpener::new(Path::new("/nonexistent")),
+        SettingsStore::load(SettingsFile::in_state(state.path())),
+        Box::new(|| Err(std::io::Error::other("no statvfs"))),
+    );
+    assert_eq!(iface.locations_reply(), ("failed".into(), vec![]));
+}
+
+/// A damaged settings file is moved aside (the job table's rule, ruya-jobs `table`) and the
+/// defaults are served; a set writes a new file and keeps the damaged copy.
+#[test]
+fn a_damaged_settings_file_is_quarantined_at_start() {
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(state.path().join("settings.json"), "{garbled").unwrap();
+    let iface = iface(state.path());
+    let (status, settings) = iface.settings_reply();
+    assert_eq!(status, "ok");
+    assert!(
+        bool::try_from(&*settings["artwork"]).unwrap(),
+        "the default"
+    );
+    assert_eq!(
+        std::fs::read_to_string(state.path().join("settings.json.corrupt")).unwrap(),
+        "{garbled"
+    );
+    assert!(!state.path().join("settings.json").exists());
+    assert_eq!(
+        iface.set_setting_reply("artwork", &Value::Bool(false)),
+        "ok"
+    );
+    assert_eq!(
+        std::fs::read_to_string(state.path().join("settings.json.corrupt")).unwrap(),
+        "{garbled"
+    );
 }

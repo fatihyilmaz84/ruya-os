@@ -139,7 +139,7 @@ view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target
 write_index() {
     local root="$1"; shift
     python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
-import hashlib, json, os, sys
+import hashlib, json, os, sys, time
 root, system, out, specs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 entries = []
 for spec in specs:
@@ -152,7 +152,8 @@ for spec in specs:
         except OSError:
             sha = "0" * 40
         members.append({"name": n, "size": 16, "sha1": sha})
-    entries.append({"id": eid, "system": system, "title": "check " + eid[-2:], "members": members})
+    # Every index entry has its import time, `added` (RUY-1366: an entry without it makes the index unusable).
+    entries.append({"id": eid, "system": system, "title": "check " + eid[-2:], "added": int(time.time()), "members": members})
 with open(out, "w", encoding="utf-8") as f:
     json.dump({"version": 1, "entries": entries}, f)
 PY
