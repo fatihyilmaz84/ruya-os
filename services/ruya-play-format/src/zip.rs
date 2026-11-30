@@ -259,7 +259,7 @@ impl<R: Read + Seek> ZipSource<R> {
             let locator_pos = eocd_pos - LOCATOR64_LEN;
             if rec_off
                 .checked_add(EOCD64_FIXED)
-                .is_none_or(|e| e > locator_pos)
+                .map_or(true, |e| e > locator_pos)
             {
                 return Err(malformed("the ZIP64 record is out of place"));
             }
