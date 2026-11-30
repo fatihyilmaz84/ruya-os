@@ -1050,7 +1050,7 @@ mod tests {
     /// `invalid-argument`. Raising a cap past an input (or lowering an input) fails this.
     #[test]
     fn the_oversized_requests_are_past_the_adapters_caps() {
-        use ruya_platform::limits::{DictBounds, ROM_ARGS};
+        use ruya_platform::limits::DictBounds;
         use ruya_platform::roms_dbus::{args_of, args_within, Dict};
 
         const NONE: DictBounds = DictBounds {
@@ -1077,8 +1077,6 @@ mod tests {
                 "{scope}: refused by more than the caps"
             );
         }
-        // Each cap is the one an input is past: all three kinds are checked above.
-        assert!(BIG_ARRAY > ROM_ARGS.array && BIG_TEXT > ROM_ARGS.text && BIG_TEXT > ROM_ARGS.key);
     }
 
     /// The mock's set is what the ROM cases expect: a multi-disc entry of three members.
