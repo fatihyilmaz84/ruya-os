@@ -136,6 +136,9 @@ check_identity() {
             v="$(cap_of "$dpid" "$k")"
             [ "$v" = 0000000000000000 ] && ok "the door's $k is 0" || bad "the door's $k is '$v', want 0000000000000000"
         done
+        # RUY-1372: one OpenRom peaks at 2N fds, 512 in flight in all (limits.rs LIMIT_NOFILE), one value.
+        v="$(systemctl show -p LimitNOFILESoft -p LimitNOFILE --value ruya-platform.service 2>/dev/null | tr '\n' ' ')"
+        [ "$v" = "4096 4096 " ] && ok "the door's open-file limit is 4096, soft and hard" || bad "the door's LimitNOFILESoft and LimitNOFILE are '$v', want '4096 4096 '"
     else
         bad "ruya-platform.service has no main process"
     fi

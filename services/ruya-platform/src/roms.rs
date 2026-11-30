@@ -1390,8 +1390,11 @@ pub async fn open_rom<G: GameData>(
             basis
         }
     };
-    // The largest set is reserved before OpenEntry is asked, so the door never holds more than
+    // The largest set is reserved before OpenEntry is asked, so the seat never counts more than
     // MAX_FDS_IN_FLIGHT, not even while an answer arrives; what the set does not use is given back.
+    // The process holds each counted fd up to limits::FD_COPIES times (the peak is 2N per call:
+    // GameData1's reply while it is read, the app's reply while it is sent), which the unit's
+    // LimitNOFILE covers.
     if !seat.carry(MAX_ENTRY_MEMBERS) {
         eprintln!(
             "ruya-platform: {} {}: OpenRom refused, {MAX_FDS_IN_FLIGHT} fds in flight",
