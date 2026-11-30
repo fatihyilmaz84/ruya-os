@@ -73,9 +73,13 @@ Item {
         // How many whole rows the grid is scrolled by (an integer or the grid is not on a whole row).
         function rowsScrolled(grid) { return (grid.contentY - grid.originY + grid.topMargin) / grid.cellHeight }
 
-        function checkScrolledByWholeRows(grid, label) {
+        function onWholeRow(grid) {
             const rows = rowsScrolled(grid)
-            verify(Math.abs(rows - Math.round(rows)) < 0.001, label + ": scrolled by " + rows + " rows")
+            return Math.abs(rows - Math.round(rows)) < 0.001
+        }
+
+        function checkScrolledByWholeRows(grid, label) {
+            verify(onWholeRow(grid), label + ": scrolled by " + rowsScrolled(grid) + " rows")
         }
 
         // The focused card: whole, at full opacity, its caption above the fade of the shade.
@@ -164,6 +168,9 @@ Item {
             const caption = findChild(grid.currentItem, "artCardTitle")
             tryVerify(() => caption.mapToItem(null, 0, caption.height).y <= shadeTop() + 0.5, 2000,
                       "the grid scrolls the card back above the shade")
+            // The grid re-aligns after the resize (`onHeightChanged` -> Qt.callLater(scrollToCurrent)): until it has run, the
+            // old contentY is read against the new row height (RUY-1383: "scrolled by 1.42 rows" under load).
+            tryVerify(() => onWholeRow(grid), 2000, "the grid comes to rest on a whole row after the resize")
             checkFocusedClear(grid, "resized to 720p")
             checkScrolledByWholeRows(grid, "resized to 720p")
         }
