@@ -175,8 +175,9 @@ pub trait CollectionFs {
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
     /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (FixMatch of the system; `<to>`
     /// made 0700 when missing), then flush both folders (and the root when `<to>` is new).
-    /// Nothing at `<from>/<id>` is not an error (it moved already); a folder at `<to>/<id>` as well
-    /// is `AlreadyExists`, and nothing moves.
+    /// Nothing at `<from>/<id>` is `NotFound` (a live FixMatch fails on it; the take-back and the
+    /// sweep read it as "moved already", [`moved_already`]); a folder at `<to>/<id>` as well is
+    /// `AlreadyExists`, and nothing moves.
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
 }
 
@@ -739,7 +740,9 @@ pub struct Swept {
 /// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
 /// does not name it (an import's set the index never got, a Delete's set the index no longer
 /// names). A set a FixMatch moved is put where `index` says: its folder renamed back to `<from>`
-/// or on to `<dir>` (`CollectionFs::move_set`), never removed. `index` is `Some` only when the
+/// or on to `<dir>` (`CollectionFs::move_set`); when `index` no longer names it (a Delete after a
+/// move the plan kept), both `<from>/<id>` and `<dir>/<id>` are removed, as for any set the index
+/// does not name. `index` is `Some` only when the
 /// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
 /// nothing but hidden folders is removed or moved and `pending.json` is kept, so a sweep can never
 /// take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
@@ -770,7 +773,8 @@ pub fn sweep<C: CollectionFs>(
         if let Some(from) = &s.from {
             let Some(index) = index else { continue };
             match sweep_move(fs, index, from, s) {
-                Ok(()) => swept.moved += 1,
+                Ok(Settled::Moved) => swept.moved += 1,
+                Ok(Settled::Removed) => swept.unlisted += 1,
                 Err(why) => {
                     eprintln!("ruya-gamedata: sweep: {}/{}: {why}", s.dir, s.id);
                     all_done = false;
@@ -811,18 +815,23 @@ pub fn sweep<C: CollectionFs>(
 }
 
 /// A FixMatch's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
-/// folder renamed to the system the index names (from wherever of the two it is). An entry the
-/// index does not name, or names under a third folder, is left as it is (an error: the plan is
-/// kept, nothing is guessed).
+/// folder renamed to the system the index names (from wherever of the two it is); both folders
+/// removed when the index no longer names the entry. An entry the index names under a third
+/// folder is left as it is (an error: the plan is kept, nothing is guessed).
 fn sweep_move<C: CollectionFs>(
     fs: &mut C,
     index: &Index,
     from: &str,
     s: &PendingSet,
-) -> Result<(), String> {
-    let entry = index
-        .get(&s.id)
-        .ok_or("the index does not name the moved entry: left as it is")?;
+) -> Result<Settled, String> {
+    let Some(entry) = index.get(&s.id) else {
+        // No entry names it any more (a Delete after the move): neither folder is a set.
+        for dir in [from, s.dir.as_str()] {
+            fs.remove_set(dir, &s.id)
+                .map_err(|e| format!("{dir}/{} not removed: {e}", s.id))?;
+        }
+        return Ok(Settled::Removed);
+    };
     let want = layout::folder_of(&entry.system);
     let other = if want == s.dir {
         from
@@ -831,8 +840,26 @@ fn sweep_move<C: CollectionFs>(
     } else {
         return Err(format!("the index files it under {want:?}: left as it is"));
     };
-    fs.move_set(other, want, &s.id)
+    moved_already(fs.move_set(other, want, &s.id))
+        .map(|()| Settled::Moved)
         .map_err(|e| format!("not moved to {want}: {e}"))
+}
+
+/// What the sweep did with a planned move.
+enum Settled {
+    /// The folder is where the index says.
+    Moved,
+    /// The index no longer names the entry: both folders are gone.
+    Removed,
+}
+
+/// A move whose source is not there is one that happened already (the take-back and the sweep,
+/// which may run after the rename): `Ok`. Any other answer as it is.
+pub(crate) fn moved_already(moved: io::Result<()>) -> io::Result<()> {
+    match moved {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// The folders a job left in the staging folder, removed at start (no job runs then); their
@@ -930,7 +957,10 @@ impl CollectionFs for CollectionDir {
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
         let (src, dst) = (Path::new(from).join(id), Path::new(to).join(id));
         if self.root.kind(&src)?.is_none() {
-            return Ok(());
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{from}/{id} is not there"),
+            ));
         }
         if self.root.kind(&dst)?.is_some() {
             return Err(io::Error::new(
@@ -1153,6 +1183,8 @@ pub(crate) mod tests {
         pub(crate) die_before_move: bool,
         pub(crate) die_after_move: bool,
         pub(crate) move_fails: bool,
+        moves: usize,
+        fail_move_at: Option<usize>,
     }
 
     impl Faulty {
@@ -1168,7 +1200,14 @@ pub(crate) mod tests {
                 die_before_move: false,
                 die_after_move: false,
                 move_fails: false,
+                moves: 0,
+                fail_move_at: None,
             }
+        }
+
+        /// The n-th move from now fails (1: the next), and only that one.
+        pub(crate) fn fail_next_move(&mut self, n: usize) {
+            self.fail_move_at = Some(self.moves + n);
         }
 
         /// The process dies at the n-th set removal from now (1: the next).
@@ -1213,7 +1252,8 @@ pub(crate) mod tests {
             if self.die_before_move {
                 panic!("the process dies before the move");
             }
-            if self.move_fails {
+            self.moves += 1;
+            if self.move_fails || self.fail_move_at == Some(self.moves) {
                 // Once: the take-back after it renames.
                 self.move_fails = false;
                 return Err(io::Error::other("cannot rename"));

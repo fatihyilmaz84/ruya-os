@@ -25,7 +25,9 @@ use std::collections::HashSet;
 use crate::collection::{IndexWrite, Shared};
 use crate::index::{Change, MAX_PAGE, MAX_TITLE};
 use crate::layout;
-use crate::mover::{CollectionFs, Known, PendingSet, Plan, StateStore, PENDING_FILE};
+use crate::mover::{
+    moved_already, CollectionFs, Known, PendingSet, Plan, StateStore, PENDING_FILE,
+};
 use crate::status::Status;
 use ruya_systems::display_text;
 
@@ -238,7 +240,7 @@ fn take_back<C: CollectionFs>(
     set: &PendingSet,
 ) {
     let from = set.from.as_deref().unwrap_or(&set.dir);
-    match fs.move_set(&set.dir, from, &set.id) {
+    match moved_already(fs.move_set(&set.dir, from, &set.id)) {
         Ok(()) => plan.end(store),
         Err(e) => eprintln!(
             "ruya-gamedata: FixMatch {}: not moved back to {from}, left to the next start: {e}",
@@ -614,6 +616,45 @@ mod tests {
                 "{step}"
             );
         }
+    }
+
+    /// Review r1 (blocking): a move the plan kept (its take-back failed) and then a Delete of the
+    /// same entry leave no folder after the next start, and the plan is emptied.
+    #[test]
+    fn a_kept_move_and_a_delete_leave_no_orphan() {
+        let (mut w, set, one) = planted();
+        w.store.index_fails = true;
+        w.fs.fail_next_move(2);
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Err(Status::Failed));
+        assert!(
+            w.path(&format!("psx/{set}/Disc.cue")).exists(),
+            "moved, not taken back"
+        );
+        assert_eq!(w.pending().len(), 1, "the move is kept for the next start");
+        w.store.index_fails = false;
+        assert_eq!(
+            delete_in(&mut w, std::slice::from_ref(&set)),
+            Ok(vec![set.clone()])
+        );
+        let swept = w.restart();
+        assert_eq!(swept.unlisted, 1, "{swept:?}");
+        assert_eq!(agrees(&w), [(one, "nes".to_owned())]);
+        assert!(!w.path(&format!("psx/{set}")).exists());
+        assert!(!w.path(&format!("needs-system/{set}")).exists());
+    }
+
+    /// Review r1: a live FixMatch of an entry whose folder is missing fails and repoints nothing.
+    #[test]
+    fn a_fix_of_an_entry_whose_folder_is_missing_fails() {
+        let (mut w, set, _) = planted();
+        std::fs::remove_dir_all(w.path(&format!("needs-system/{set}"))).unwrap();
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Err(Status::Failed));
+        assert_eq!(
+            w.reread().get(&set).unwrap().system,
+            "",
+            "the index is not repointed"
+        );
+        assert!(w.pending().is_empty(), "nothing moved: the plan is ended");
     }
 
     /// A move that fails, or an index that cannot be written after the move, is taken back at
