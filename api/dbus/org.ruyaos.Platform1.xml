@@ -170,7 +170,7 @@
          instance's connections. `scope` and `args` (an unknown or missing key, or a value of
          another type, is "invalid-argument"; so is a dict of more than 2 keys, a key of more than
          16 bytes, a string or an array element of more than 64 bytes, or an array of more than 16
-         elements, refused before any of it is copied):
+         elements):
            "pick"    system s (required), several b (default false): the shell's picker over one
                      system, one ROM or up to 256
            "hash"    system s, sha1s as: 1 to 16 distinct SHA-1s, 40 lowercase hex digits each,
