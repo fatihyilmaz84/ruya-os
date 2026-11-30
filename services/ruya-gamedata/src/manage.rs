@@ -1,0 +1,674 @@
+//! The ROM Manager's changes of the collection (ADR-048 A12, A12.2; RUY-1399): `Delete` (the
+//! shell's, after the player confirmed) and `FixMatch` (an admin's, the door's or the shell's).
+//! Neither is a second writer: each takes the changes' lock (`Shared::try_job`, so a Delete or a
+//! FixMatch during an import answers `busy` and never waits), plans in `pending.json` what it will
+//! touch (`mover::Plan`), and writes the index through `Shared::write`, the one writer. The start-up
+//! sweep (`mover::sweep`) finishes or takes back a change a crash cut short.
+//!
+//! **Delete**, per call: the plan names every set to delete (`<system>/<id>`), then the index stops
+//! naming them (one write), then each set folder is removed with every member, never through a
+//! link (`ruya_fs::Dir::remove`). A crash before the index write leaves every entry whole (the
+//! sweep keeps a set the index names); after it, the sweep removes every folder the index no
+//! longer names, a half-removed one included. An fd an app holds stays valid: a file goes with its
+//! last fd. A folder that cannot be removed now is left to the next start (the plan kept).
+//!
+//! **FixMatch**: exactly one of `title` (white space trimmed, then display text of at most
+//! `MAX_TITLE` bytes), `system` (a system of systems.toml, never the duplicate of an entry of that
+//! system: the import's rule, `mover::Known`) or `match` (no identification database exists yet:
+//! `not-found`). A title is one index write. A system moves the set's folder whole: the plan names
+//! the move (`from` and `dir`), the folder is renamed (`CollectionFs::move_set`), then the index is
+//! written; a rename or an index write that fails is taken back at once, and a crash at any step
+//! is put right by the sweep, which renames the folder to where the index says.
+
+use std::collections::HashSet;
+
+use crate::collection::{IndexWrite, Shared};
+use crate::index::{Change, MAX_PAGE, MAX_TITLE};
+use crate::layout;
+use crate::mover::{
+    moved_already, CollectionFs, Known, PendingSet, Plan, StateStore, PENDING_FILE,
+};
+use crate::status::Status;
+use ruya_systems::display_text;
+
+/// FixMatch's fix: exactly one of its three keys, each checked for its form ([`Fix::new`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fix {
+    /// An identification database entry's id (a Candidates `match`).
+    Match(String),
+    /// A system id; that it is in systems.toml is checked against the collection's systems.
+    System(String),
+    /// The new display title, trimmed.
+    Title(String),
+}
+
+impl Fix {
+    /// The fix of one key and its text: `InvalidArgument` for another key, a title that is empty
+    /// once trimmed, longer than `MAX_TITLE` bytes or not plain text, a system outside the system-id
+    /// grammar, a match that is empty, longer than `ruya_ids::MAX_ROM_MATCH` bytes or not plain
+    /// text.
+    pub fn new(key: &str, value: &str) -> Result<Fix, Status> {
+        let fix = match key {
+            "title" => {
+                let title = value.trim();
+                display_text(title, MAX_TITLE).then(|| Fix::Title(title.to_owned()))
+            }
+            "system" => ruya_ids::valid_system_id(value).then(|| Fix::System(value.to_owned())),
+            "match" => {
+                display_text(value, ruya_ids::MAX_ROM_MATCH).then(|| Fix::Match(value.to_owned()))
+            }
+            _ => None,
+        };
+        fix.ok_or(Status::InvalidArgument)
+    }
+}
+
+/// Delete the entries `ids` (module docs): the ids removed, each once, in the order asked; an id
+/// no entry has is left out. `InvalidArgument` for no id, more than `MAX_PAGE` or one that is not
+/// an entry id; `Busy` while another change runs; `Failed` when the index could not be read, the
+/// plan or the index could not be written (logged; nothing removed, or the next start finishes).
+pub fn delete<C: CollectionFs>(
+    shared: &Shared,
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    ids: &[String],
+) -> Result<Vec<String>, Status> {
+    if ids.is_empty() || ids.len() > MAX_PAGE || !ids.iter().all(|id| ruya_ids::valid_entry_id(id))
+    {
+        return Err(Status::InvalidArgument);
+    }
+    let _job = shared.try_job()?;
+    let plan = Plan::read(&*store, "Delete")?;
+    let sets: Vec<PendingSet> = {
+        let c = shared.read()?;
+        let index = c.index()?;
+        let mut seen = HashSet::new();
+        ids.iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .filter_map(|id| index.get(id))
+            .map(|e| PendingSet {
+                dir: layout::folder_of(&e.system).to_owned(),
+                id: e.id.clone(),
+                from: None,
+            })
+            .collect()
+    };
+    if sets.is_empty() {
+        return Ok(Vec::new());
+    }
+    plan.write(store, &sets).map_err(|e| {
+        eprintln!("ruya-gamedata: Delete: {PENDING_FILE} not written, nothing removed: {e}");
+        Status::Failed
+    })?;
+    let removed: Vec<String> = sets.iter().map(|s| s.id.clone()).collect();
+    let change = Change {
+        removed: removed.clone(),
+        ..Change::default()
+    };
+    match shared.write(change, store) {
+        IndexWrite::Written => {}
+        IndexWrite::NotWritten(why) => {
+            eprintln!("ruya-gamedata: Delete: {why}; nothing removed");
+            plan.end(store);
+            return Err(Status::Failed);
+        }
+        IndexWrite::Unknown(why) => {
+            // index.json may no longer name them: the plan stays, the next start removes what it
+            // does not name and keeps the rest.
+            eprintln!("ruya-gamedata: Delete: {why}; the sets are left to the next start");
+            return Err(Status::Failed);
+        }
+    }
+    let mut left = false;
+    for s in &sets {
+        if let Err(e) = fs.remove_set(&s.dir, &s.id) {
+            // No entry names it any more; the plan keeps it for the next start's sweep.
+            eprintln!(
+                "ruya-gamedata: Delete: {}/{} not removed now: {e}",
+                s.dir, s.id
+            );
+            left = true;
+        }
+    }
+    if !left {
+        plan.end(store);
+    }
+    Ok(removed)
+}
+
+/// Correct the entry `id` with `fix` (module docs): `Ok(true)` when its record changed, `Ok(false)`
+/// when the fix changes nothing (nothing written). `InvalidArgument` for an id that is not an
+/// entry id, a system not in systems.toml or one that would make a duplicate; `NotFound` when no
+/// entry has the id, and for any match (no identification database yet); `Busy` while another
+/// change runs; `Failed` when the index could not be read, or the plan, the move or the index
+/// could not be written (logged; taken back, or put right by the next start).
+pub fn fix_match<C: CollectionFs>(
+    shared: &Shared,
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    id: &str,
+    fix: &Fix,
+) -> Result<bool, Status> {
+    if !ruya_ids::valid_entry_id(id) {
+        return Err(Status::InvalidArgument);
+    }
+    let _job = shared.try_job()?;
+    let (old_system, fixed) = {
+        let c = shared.read()?;
+        let index = c.index()?;
+        let entry = index.get(id).ok_or(Status::NotFound)?;
+        let (title, system) = match fix {
+            Fix::Match(_) => return Err(Status::NotFound),
+            Fix::Title(title) => (title.as_str(), entry.system.as_str()),
+            Fix::System(system) => {
+                if !c.systems_file().contains(system) {
+                    return Err(Status::InvalidArgument);
+                }
+                if *system != entry.system && Known::of(index).duplicate(system, &entry.members) {
+                    return Err(Status::InvalidArgument);
+                }
+                (entry.title.as_str(), system.as_str())
+            }
+        };
+        if title == entry.title && system == entry.system {
+            return Ok(false);
+        }
+        let fixed = entry
+            .corrected(title, system, c.systems_file())
+            .map_err(|why| {
+                // The fix's form and the system were checked: a broken invariant.
+                eprintln!("ruya-gamedata: FixMatch {id}: {why}");
+                Status::Failed
+            })?;
+        (entry.system.clone(), fixed)
+    };
+    let from = layout::folder_of(&old_system).to_owned();
+    let to = layout::folder_of(&fixed.system).to_owned();
+    let change = Change {
+        replaced: vec![fixed],
+        ..Change::default()
+    };
+    if from == to {
+        return match shared.write(change, store) {
+            IndexWrite::Written => Ok(true),
+            IndexWrite::NotWritten(why) | IndexWrite::Unknown(why) => {
+                eprintln!("ruya-gamedata: FixMatch {id}: {why}");
+                Err(Status::Failed)
+            }
+        };
+    }
+    let plan = Plan::read(&*store, "FixMatch")?;
+    let set = PendingSet {
+        dir: to.clone(),
+        id: id.to_owned(),
+        from: Some(from.clone()),
+    };
+    plan.write(store, std::slice::from_ref(&set)).map_err(|e| {
+        eprintln!("ruya-gamedata: FixMatch {id}: {PENDING_FILE} not written, nothing moved: {e}");
+        Status::Failed
+    })?;
+    if let Err(e) = fs.move_set(&from, &to, id) {
+        eprintln!("ruya-gamedata: FixMatch {id}: {from}/{id} not moved to {to}: {e}");
+        take_back(fs, store, &plan, &set);
+        return Err(Status::Failed);
+    }
+    match shared.write(change, store) {
+        IndexWrite::Written => {
+            plan.end(store);
+            Ok(true)
+        }
+        IndexWrite::NotWritten(why) => {
+            eprintln!("ruya-gamedata: FixMatch {id}: {why}; the move is taken back");
+            take_back(fs, store, &plan, &set);
+            Err(Status::Failed)
+        }
+        IndexWrite::Unknown(why) => {
+            // index.json may name either system: the plan stays, the next start puts the folder
+            // where the index says.
+            eprintln!("ruya-gamedata: FixMatch {id}: {why}; the move is left to the next start");
+            Err(Status::Failed)
+        }
+    }
+}
+
+/// A move the index does not name is taken back (the folder renamed to `from` again, nothing
+/// there is no error); the plan ends when it is, and is left to the next start's sweep otherwise.
+fn take_back<C: CollectionFs>(
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    plan: &Plan,
+    set: &PendingSet,
+) {
+    let from = set.from.as_deref().unwrap_or(&set.dir);
+    match moved_already(fs.move_set(&set.dir, from, &set.id)) {
+        Ok(()) => plan.end(store),
+        Err(e) => eprintln!(
+            "ruya-gamedata: FixMatch {}: not moved back to {from}, left to the next start: {e}",
+            set.id
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::Filter;
+    use crate::mover::tests::{ok, World};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    /// A world with a needs-system cue set of three members (`.cue` names no system in the tests'
+    /// systems) and a single nes file; their ids.
+    fn planted() -> (World, String, String) {
+        let mut w = World::new();
+        let set = w.stage.entry(
+            1,
+            &[
+                ("Disc.cue", b"cue"),
+                ("Disc (Track 1).bin", b"one"),
+                ("Disc (Track 2).bin", b"two"),
+            ],
+        );
+        let one = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let ids = ok(&w.run(&[set, one]).unwrap());
+        (w, ids[0].clone(), ids[1].clone())
+    }
+
+    fn delete_in(w: &mut World, ids: &[String]) -> Result<Vec<String>, Status> {
+        delete(&w.collection, &mut w.fs, &mut w.store, ids)
+    }
+
+    fn fix_in(w: &mut World, id: &str, key: &str, value: &str) -> Result<bool, Status> {
+        let fix = Fix::new(key, value)?;
+        fix_match(&w.collection, &mut w.fs, &mut w.store, id, &fix)
+    }
+
+    fn crashed(f: impl FnOnce()) {
+        assert!(
+            catch_unwind(AssertUnwindSafe(f)).is_err(),
+            "the step did not die"
+        );
+    }
+
+    /// The members of every entry of the index are in its folder and nothing else is below the
+    /// collection (no hidden folder, no folder the index does not name); the plan is empty. The
+    /// entries the index has, as (id, system).
+    fn agrees(w: &World) -> Vec<(String, String)> {
+        let index = w.reread();
+        let mut want: Vec<String> = Vec::new();
+        for e in index.all() {
+            let dir = layout::folder_of(&e.system);
+            want.push(dir.to_owned());
+            want.push(format!("{dir}/{}", e.id));
+            for m in &e.members {
+                want.push(format!("{dir}/{}/{}", e.id, m.name));
+            }
+        }
+        let mut tree: Vec<String> = w.tree();
+        // An empty system folder may stay (a folder of no entry, never a set).
+        tree.retain(|p| p.contains('/') || want.contains(p));
+        want.sort();
+        want.dedup();
+        tree.sort();
+        assert_eq!(tree, want, "the collection is not what the index says");
+        assert!(w.pending().is_empty(), "the plan was not ended");
+        assert_eq!(
+            w.collection.read().unwrap().index().unwrap(),
+            &index,
+            "memory and file differ"
+        );
+        index
+            .all()
+            .iter()
+            .map(|e| (e.id.clone(), e.system.clone()))
+            .collect()
+    }
+
+    fn id(n: u8) -> String {
+        crate::index::tests::id(n)
+    }
+
+    /// Criterion 1: a Delete of a set removes every member and its folder and the index entry; an
+    /// id written twice counts once; an id no entry has is left out of the answer.
+    #[test]
+    fn a_delete_of_a_set_removes_every_member() {
+        let (mut w, set, one) = planted();
+        let asked = [set.clone(), id(77), set.clone()];
+        assert_eq!(delete_in(&mut w, &asked), Ok(vec![set.clone()]));
+        assert_eq!(agrees(&w), [(one.clone(), "nes".to_owned())]);
+        assert!(!w.path(&format!("needs-system/{set}")).exists());
+        // Nothing an entry has: "ok" and nothing removed.
+        assert_eq!(delete_in(&mut w, &[id(78)]), Ok(vec![]));
+        assert_eq!(delete_in(&mut w, std::slice::from_ref(&one)), Ok(vec![one]));
+        assert!(agrees(&w).is_empty());
+    }
+
+    /// Criterion 1: what is not of its form is refused before anything is read or written.
+    #[test]
+    fn a_delete_not_of_its_form_is_refused() {
+        let (mut w, set, one) = planted();
+        let too_many: Vec<String> = (0..=MAX_PAGE).map(|_| set.clone()).collect();
+        for ids in [
+            vec![],
+            too_many,
+            vec![set.clone(), "../x".into()],
+            vec!["AB".repeat(16)],
+        ] {
+            assert_eq!(delete_in(&mut w, &ids), Err(Status::InvalidArgument));
+        }
+        assert_eq!(agrees(&w).len(), 2, "nothing was removed");
+        let at_cap: Vec<String> = (0..MAX_PAGE).map(|_| set.clone()).collect();
+        assert_eq!(delete_in(&mut w, &at_cap), Ok(vec![set]));
+        assert_eq!(agrees(&w), [(one, "nes".to_owned())]);
+    }
+
+    /// Scope 2: a Delete or a FixMatch while an import job (or another change) holds the
+    /// collection answers `busy` at once and changes nothing.
+    #[test]
+    fn a_change_during_an_import_is_busy() {
+        let (mut w, set, one) = planted();
+        let job = w.collection.job().unwrap();
+        assert_eq!(
+            delete(
+                &w.collection,
+                &mut w.fs,
+                &mut w.store,
+                std::slice::from_ref(&set)
+            ),
+            Err(Status::Busy)
+        );
+        let fix = Fix::new("title", "New").unwrap();
+        assert_eq!(
+            fix_match(&w.collection, &mut w.fs, &mut w.store, &one, &fix),
+            Err(Status::Busy)
+        );
+        drop(job);
+        assert_eq!(agrees(&w).len(), 2);
+        assert_eq!(delete_in(&mut w, std::slice::from_ref(&set)), Ok(vec![set]));
+    }
+
+    /// Criterion 1 (a test that kills at each step): a Delete cut short anywhere leaves each entry
+    /// whole or gone after the next start, never a half entry or a folder no entry names.
+    #[test]
+    fn a_delete_cut_short_at_any_step_is_whole_after_the_sweep() {
+        type Kill = fn(&mut World);
+        let steps: [(&str, Kill, bool); 5] = [
+            (
+                "writing the plan",
+                |w| w.store.die_at_next_pending_write(1),
+                false,
+            ),
+            ("writing the index", |w| w.store.index_dies = true, false),
+            (
+                "removing the first set",
+                |w| w.fs.die_at_next_remove(1),
+                true,
+            ),
+            (
+                "removing the second set",
+                |w| w.fs.die_at_next_remove(2),
+                true,
+            ),
+            (
+                "ending the plan",
+                |w| w.store.die_at_next_pending_write(2),
+                true,
+            ),
+        ];
+        for (step, kill, gone) in steps {
+            let (mut w, set, one) = planted();
+            kill(&mut w);
+            let ids = [set.clone(), one.clone()];
+            crashed(|| {
+                let _ = delete_in(&mut w, &ids);
+            });
+            w.restart();
+            let left = agrees(&w);
+            assert_eq!(left.is_empty(), gone, "{step}: {left:?}");
+            if !gone {
+                assert_eq!(left.len(), 2, "{step}");
+            }
+        }
+        // A set half removed when the process died: the rest goes at the next start.
+        let (mut w, set, one) = planted();
+        w.fs.die_at_next_remove(1);
+        crashed(|| {
+            let _ = delete_in(&mut w, std::slice::from_ref(&set));
+        });
+        std::fs::remove_file(w.path(&format!("needs-system/{set}/Disc.cue"))).unwrap();
+        let swept = w.restart();
+        assert_eq!(swept.unlisted, 1);
+        assert_eq!(agrees(&w), [(one, "nes".to_owned())]);
+    }
+
+    /// A Delete whose index cannot be written removes nothing and ends its plan; one whose folder
+    /// cannot be removed answers the ids (no entry names them) and leaves the folder to the next
+    /// start.
+    #[test]
+    fn a_delete_that_cannot_write_removes_nothing() {
+        let (mut w, set, _) = planted();
+        w.store.index_fails = true;
+        assert_eq!(
+            delete_in(&mut w, std::slice::from_ref(&set)),
+            Err(Status::Failed)
+        );
+        assert_eq!(agrees(&w).len(), 2);
+        w.store.index_fails = false;
+        w.fs.cleanup_fails = true;
+        assert_eq!(
+            delete_in(&mut w, std::slice::from_ref(&set)),
+            Ok(vec![set.clone()])
+        );
+        assert!(w.path(&format!("needs-system/{set}/Disc.cue")).exists());
+        assert_eq!(w.pending().len(), 1, "kept for the next start");
+        assert_eq!(w.restart().unlisted, 1);
+        assert_eq!(agrees(&w).len(), 1);
+    }
+
+    /// Scope 2: an entry an app holds open can be deleted, and the app's fd stays valid: it reads
+    /// the member's bytes after the entry is gone.
+    #[test]
+    fn a_held_member_stays_readable_after_its_delete() {
+        use std::io::Read;
+        let (mut w, _, one) = planted();
+        let member = w.path(&format!("nes/{one}/Game.nes"));
+        let mut held = std::fs::File::open(&member).unwrap();
+        assert_eq!(delete_in(&mut w, std::slice::from_ref(&one)), Ok(vec![one]));
+        assert!(!member.exists());
+        let mut bytes = Vec::new();
+        held.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"rom");
+        assert_eq!(agrees(&w).len(), 1);
+    }
+
+    /// Criterion 1: a title is trimmed and must be display text; the record changes, nothing moves.
+    #[test]
+    fn a_title_fix_is_cleaned_and_written() {
+        let (mut w, set, _) = planted();
+        assert_eq!(fix_in(&mut w, &set, "title", "  Zelda \t"), Ok(true));
+        let index = w.reread();
+        assert_eq!(index.get(&set).unwrap().title, "Zelda");
+        assert_eq!(index.get(&set).unwrap().members.len(), 3);
+        agrees(&w);
+        // The same title again changes nothing.
+        assert_eq!(fix_in(&mut w, &set, "title", "Zelda"), Ok(false));
+        let long = "t".repeat(MAX_TITLE + 1);
+        for bad in ["", "   ", "a\u{7}b", "a\u{202e}b", long.as_str()] {
+            assert_eq!(
+                fix_in(&mut w, &set, "title", bad),
+                Err(Status::InvalidArgument),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            fix_in(&mut w, &set, "title", &"t".repeat(MAX_TITLE)),
+            Ok(true)
+        );
+    }
+
+    /// Criterion 1: a system fix files a set that needs one under that system: its folder moves
+    /// whole, and the entry is served from then on.
+    #[test]
+    fn a_system_fix_moves_the_whole_set() {
+        let (mut w, set, one) = planted();
+        let served = |w: &World| w.collection.read().unwrap().count(&Filter::default());
+        assert_eq!(served(&w), Ok((1, 3)));
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Ok(true));
+        let mut left = agrees(&w);
+        left.sort();
+        let mut want = vec![(set.clone(), "psx".to_owned()), (one, "nes".to_owned())];
+        want.sort();
+        assert_eq!(left, want);
+        for m in ["Disc.cue", "Disc (Track 1).bin", "Disc (Track 2).bin"] {
+            assert!(w.path(&format!("psx/{set}/{m}")).exists(), "{m}");
+        }
+        assert_eq!(served(&w), Ok((2, 3 + 3 + 3 + 3)));
+        // On to another system, and the same system again (nothing to do).
+        assert_eq!(fix_in(&mut w, &set, "system", "nes"), Ok(true));
+        assert_eq!(fix_in(&mut w, &set, "system", "nes"), Ok(false));
+        assert_eq!(agrees(&w).len(), 2);
+        assert!(w.path(&format!("nes/{set}/Disc.cue")).exists());
+    }
+
+    /// Criterion 1: a bad id, an id no entry has, a system not in systems.toml, a match (no
+    /// database yet), a duplicate set: each refused with nothing changed.
+    #[test]
+    fn a_fix_is_refused_for_a_bad_id_a_system_not_listed_or_a_duplicate() {
+        let mut w = World::new();
+        // The same bytes: once needing a system, once as nes (not a duplicate across systems).
+        let loose = w.stage.entry(0, &[("Game.bin", b"rom")]);
+        let nes = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let ids = ok(&w.run(&[loose, nes]).unwrap());
+        let (loose, nes) = (ids[0].clone(), ids[1].clone());
+        assert_eq!(
+            fix_in(&mut w, &loose, "system", "nes"),
+            Err(Status::InvalidArgument),
+            "a duplicate of the nes entry"
+        );
+        assert_eq!(
+            fix_in(&mut w, "../x", "title", "A"),
+            Err(Status::InvalidArgument)
+        );
+        assert_eq!(
+            fix_in(&mut w, &"AB".repeat(16), "title", "A"),
+            Err(Status::InvalidArgument)
+        );
+        assert_eq!(fix_in(&mut w, &id(99), "title", "A"), Err(Status::NotFound));
+        assert_eq!(
+            fix_in(&mut w, &nes, "system", "snes"),
+            Err(Status::InvalidArgument),
+            "not in systems.toml"
+        );
+        assert_eq!(fix_in(&mut w, &nes, "match", "m-1"), Err(Status::NotFound));
+        let long = "m".repeat(ruya_ids::MAX_ROM_MATCH + 1);
+        for (key, value) in [
+            ("system", "NES"),
+            ("system", ""),
+            ("match", ""),
+            ("match", long.as_str()),
+            ("match", "a\u{7}"),
+            ("region", "Europe"),
+        ] {
+            assert_eq!(Fix::new(key, value), Err(Status::InvalidArgument), "{key}");
+        }
+        assert_eq!(agrees(&w).len(), 2);
+        assert_eq!(w.reread().get(&loose).unwrap().system, "");
+        // Another system is no duplicate.
+        assert_eq!(fix_in(&mut w, &loose, "system", "psx"), Ok(true));
+    }
+
+    /// Criterion 1 (a test that kills at each step): a system fix cut short anywhere leaves the
+    /// folder where the index says after the next start, whole; the index names one system.
+    #[test]
+    fn a_system_fix_cut_short_at_any_step_agrees_after_the_sweep() {
+        type Kill = fn(&mut World);
+        let steps: [(&str, Kill, &str); 5] = [
+            (
+                "writing the plan",
+                |w| w.store.die_at_next_pending_write(1),
+                "",
+            ),
+            ("before the move", |w| w.fs.die_before_move = true, ""),
+            ("after the move", |w| w.fs.die_after_move = true, ""),
+            ("writing the index", |w| w.store.index_dies = true, ""),
+            (
+                "ending the plan",
+                |w| w.store.die_at_next_pending_write(2),
+                "psx",
+            ),
+        ];
+        for (step, kill, system) in steps {
+            let (mut w, set, _) = planted();
+            kill(&mut w);
+            crashed(|| {
+                let _ = fix_in(&mut w, &set, "system", "psx");
+            });
+            let swept = w.restart();
+            let left = agrees(&w);
+            assert!(
+                left.contains(&(set.clone(), system.to_owned())),
+                "{step}: {left:?}"
+            );
+            assert_eq!(left.len(), 2, "{step}");
+            // Every step after the plan was written leaves a move for the sweep to settle.
+            assert_eq!(
+                swept.moved,
+                usize::from(step != "writing the plan"),
+                "{step}"
+            );
+        }
+    }
+
+    /// Review r1 (blocking): a move the plan kept (its take-back failed) and then a Delete of the
+    /// same entry leave no folder after the next start, and the plan is emptied.
+    #[test]
+    fn a_kept_move_and_a_delete_leave_no_orphan() {
+        let (mut w, set, one) = planted();
+        w.store.index_fails = true;
+        w.fs.fail_next_move(2);
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Err(Status::Failed));
+        assert!(
+            w.path(&format!("psx/{set}/Disc.cue")).exists(),
+            "moved, not taken back"
+        );
+        assert_eq!(w.pending().len(), 1, "the move is kept for the next start");
+        w.store.index_fails = false;
+        assert_eq!(
+            delete_in(&mut w, std::slice::from_ref(&set)),
+            Ok(vec![set.clone()])
+        );
+        let swept = w.restart();
+        assert_eq!(swept.unlisted, 1, "{swept:?}");
+        assert_eq!(agrees(&w), [(one, "nes".to_owned())]);
+        assert!(!w.path(&format!("psx/{set}")).exists());
+        assert!(!w.path(&format!("needs-system/{set}")).exists());
+    }
+
+    /// Review r1: a live FixMatch of an entry whose folder is missing fails and repoints nothing.
+    #[test]
+    fn a_fix_of_an_entry_whose_folder_is_missing_fails() {
+        let (mut w, set, _) = planted();
+        std::fs::remove_dir_all(w.path(&format!("needs-system/{set}"))).unwrap();
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Err(Status::Failed));
+        assert_eq!(
+            w.reread().get(&set).unwrap().system,
+            "",
+            "the index is not repointed"
+        );
+        assert!(w.pending().is_empty(), "nothing moved: the plan is ended");
+    }
+
+    /// A move that fails, or an index that cannot be written after the move, is taken back at
+    /// once: the folder where it was, the plan ended, `failed`.
+    #[test]
+    fn a_system_fix_that_cannot_complete_is_taken_back() {
+        let (mut w, set, _) = planted();
+        w.fs.move_fails = true;
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Err(Status::Failed));
+        assert!(agrees(&w).contains(&(set.clone(), String::new())));
+        w.fs.move_fails = false;
+        w.store.index_fails = true;
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Err(Status::Failed));
+        assert!(agrees(&w).contains(&(set.clone(), String::new())));
+        assert!(w.path(&format!("needs-system/{set}/Disc.cue")).exists());
+    }
+}

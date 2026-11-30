@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import clean seed seedids
+# modes: check service policy fd inplace xdev import manage clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -44,7 +44,15 @@
 #            every staged file 640 ruya-romimport:ruya-romstage and named by a number; root is refused
 #            (not-the-peer), nobody cannot connect, and the helper's journal line names no file of the
 #            drive; prints its exposure
-#   clean    removes what fd, inplace, xdev and seed planted (the first three also clean up at the end and on exit)
+#   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
+#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation) is AccessDenied
+#            as ruya-platform and answered by the service as ruya-shell (Move, AddLocation and RemoveLocation are
+#            declared, not built: UnknownMethod); ruya-platform's forwarded members ManageList, ManageSystems,
+#            Candidates, GetSettings, SetSetting (an unknown key, nothing written), ListLocations and FixMatch answer;
+#            then on a test collection (a cue set that needs a system and a nes file, the service restarted around
+#            it) as root: FixMatch files the set under nes (its folder moves whole) and retitles the file, Delete
+#            answers both ids, their folders are gone and the index no longer names them
+#   clean    removes what fd, inplace, xdev, manage and seed planted (the first four also clean up at the end and on exit)
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
@@ -82,6 +90,9 @@ link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
 ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
 seed_set="$(id_of 22)"; seed_one="$(id_of 23)"
+mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
+# The folder of the entries that need a system (layout::NEEDS_SYSTEM_DIR).
+needs=needs-system
 # A uid of the profile range and one of the guest range (ruya_accounts::account: 1000-49999, 50000-59999).
 profile_uid=1000
 guest_uid=50000
@@ -134,8 +145,9 @@ restart_unit() {
 view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target "$view" 2>&1 | tr -d '\r' | tail -1; }
 
 # write_index <entry spec>...: the index the planted entries need; each spec is
-# <id>:<name>[,<name>...] for files below $coll/$sys/<id>/ (their sha1 is read from <root>, the
-# first argument, so a drive's files can be indexed before the drive is mounted).
+# <id>:<name>[,<name>...][:<system>] for files below $coll/<system>/<id>/ (the system $sys when none is
+# given; "-" is an entry that needs a system, below $coll/needs-system/<id>/; their sha1 is read from
+# <root>, the first argument, so a drive's files can be indexed before the drive is mounted).
 write_index() {
     local root="$1"; shift
     python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
@@ -143,17 +155,20 @@ import hashlib, json, os, sys, time
 root, system, out, specs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 entries = []
 for spec in specs:
-    eid, names = spec.split(":", 1)
+    parts = spec.split(":")
+    eid, names = parts[0], parts[1]
+    esys = parts[2] if len(parts) > 2 else system
+    esys = "" if esys == "-" else esys
     members = []
     for n in names.split(","):
-        p = os.path.join(root, system, eid, n)
+        p = os.path.join(root, esys or "needs-system", eid, n)
         try:
             sha = hashlib.sha1(open(p, "rb").read()).hexdigest() if os.path.isfile(p) and not os.path.islink(p) else "0" * 40
         except OSError:
             sha = "0" * 40
         members.append({"name": n, "size": 16, "sha1": sha})
     # Every index entry has its import time, `added` (RUY-1366: an entry without it makes the index unusable).
-    entries.append({"id": eid, "system": system, "title": "check " + eid[-2:], "added": int(time.time()), "members": members})
+    entries.append({"id": eid, "system": esys, "title": "check " + eid[-2:], "added": int(time.time()), "members": members})
 with open(out, "w", encoding="utf-8") as f:
     json.dump({"version": 1, "entries": entries}, f)
 PY
@@ -185,10 +200,10 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one"; do
-        rm -rf "${coll:?}/$sys/$id"
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$mg_set" "$mg_one"; do
+        rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
-    rmdir "$coll/$sys" 2>/dev/null
+    rmdir "$coll/$sys" "$coll/$needs" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
     rm -rf "$work/index-backup"
@@ -413,6 +428,60 @@ seed() {
     [ "$fail" = 0 ] && planted=0
 }
 
+# manage: who may call the manager's members, then FixMatch and Delete on a planted collection (RUY-1399).
+check_manage() {
+    local out m ghost
+    echo "--- manage: the ROM Manager's members (ADR-048 A12.2)"
+    ghost="$(id_of 99)"
+    # The shell's members: never ruya-platform's (lint-bus-policies rule 7); the shell's calls reach the service.
+    for m in "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move asss 1 $ghost internal p1" \
+        "AddLocation s /org/freedesktop/UDisks2/block_devices/sdz1" "RemoveLocation s $ghost"; do
+        # shellcheck disable=SC2086 # the member and its arguments, split on purpose
+        out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" $m)"
+        expect "ruya-platform may not call ${m%% *} (the shell's)" "$out" 'Access denied|AccessDenied'
+    done
+    expect "ruya-shell may call Delete (an id no entry has: ok, none removed)" \
+        "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$ghost")" '^sas "ok" 0$'
+    out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Move asss 1 "$ghost" internal p1)"
+    expect "ruya-shell reaches Move (declared, not built: UnknownMethod)" "$out" 'UnknownMethod|Unknown method'
+    out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" AddLocation s vol)"
+    expect "ruya-shell reaches AddLocation (declared, not built: UnknownMethod)" "$out" 'UnknownMethod|Unknown method'
+    out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" RemoveLocation s "$ghost")"
+    expect "ruya-shell reaches RemoveLocation (declared, not built: UnknownMethod)" "$out" 'UnknownMethod|Unknown method'
+    # ruya-platform's forwarded members (its method_callers): each answers.
+    expect "ruya-platform may call ManageList" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ManageList 'a{sv}uu' 0 0 1)" '^saa\{sv\} "ok"'
+    expect "ruya-platform may call ManageSystems" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ManageSystems)" '^sa\(ssut\) "ok"'
+    expect "ruya-platform may call Candidates (an id no entry has)" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" Candidates ss "$ghost" '')" '^saa\{sv\} "not-found"'
+    expect "ruya-platform may call GetSettings" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" GetSettings)" '^sa\{sv\} "ok"'
+    expect "ruya-platform may call SetSetting (an unknown key: nothing written)" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" SetSetting sv check-key b false)" '^s "invalid-argument"$'
+    expect "ruya-platform may call ListLocations" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListLocations)" '^saa\{sv\} "ok"'
+    expect "ruya-platform may call FixMatch (an id no entry has)" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" FixMatch 'sa{sv}' "$ghost" 1 title s Check)" '^s "not-found"$'
+    # A test collection: a cue set that needs a system and a nes file.
+    backup_index
+    { private_dir "$coll/$needs/$mg_set" && chown "$gd_user:$gd_user" "$coll/$needs" "$coll/$needs/$mg_set" && entry "$coll" "$mg_one"; } \
+        || { bad "cannot make the manage entries"; return; }
+    for m in set.cue set.bin; do
+        head -c 16 /dev/urandom > "$coll/$needs/$mg_set/$m"; chown "$gd_user:$gd_user" "$coll/$needs/$mg_set/$m"; chmod 0644 "$coll/$needs/$mg_set/$m"
+    done
+    file "$coll" "$mg_one" one.nes
+    write_index "$coll" "$mg_set:set.cue,set.bin:-" "$mg_one:one.nes" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    expect "FixMatch files the set that needs a system under $sys" "$(call FixMatch 'sa{sv}' "$mg_set" 1 system s "$sys")" '^s "ok"$'
+    if [ -f "$coll/$sys/$mg_set/set.cue" ] && [ -f "$coll/$sys/$mg_set/set.bin" ] && [ ! -e "$coll/$needs/$mg_set" ]; then
+        pass "the set's folder moved whole to $sys/"
+    else bad "the set's folder did not move whole: $(ls "$coll/$sys/$mg_set" "$coll/$needs/$mg_set" 2>&1 | tr '\n' ' ')"; fi
+    expect "FixMatch retitles the file" "$(call FixMatch 'sa{sv}' "$mg_one" 1 title s 'Checked title')" '^s "ok"$'
+    out="$(python3 -I -c 'import json, sys; d = {e["id"]: e for e in json.load(open(sys.argv[1]))["entries"]}; print(d[sys.argv[2]]["system"], d[sys.argv[3]]["title"])' "$index" "$mg_set" "$mg_one" 2>&1)"
+    expect "the index files the set under $sys and holds the new title" "$out" "^$sys Checked title$"
+    expect "Delete answers both ids" "$(call Delete as 2 "$mg_set" "$mg_one")" "^sas \"ok\" 2 \"$mg_set\" \"$mg_one\"$"
+    if [ ! -e "$coll/$sys/$mg_set" ] && [ ! -e "$coll/$sys/$mg_one" ]; then pass "their folders are gone"
+    else bad "a deleted entry's folder is left: $(ls "$coll/$sys" 2>&1 | tr '\n' ' ')"; fi
+    out="$(python3 -I -c 'import json, sys; print(len([e for e in json.load(open(sys.argv[1]))["entries"] if e["id"] in sys.argv[2:]]))' "$index" "$mg_set" "$mg_one" 2>&1)"
+    expect "the index no longer names them" "$out" '^0$'
+    unplant
+}
+
 # import_drive <dir>: the fixture drive of check_import (python3's zipfile writes the archive).
 import_drive() {
     python3 -I - "$1" <<'PY'
@@ -516,8 +585,8 @@ case "$mode" in
 clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedids) echo "$seed_set $seed_one"; exit 0 ;;
 seed) seed; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|clean|seed|seedids]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|manage) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|manage|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -525,5 +594,6 @@ esac
 [ "$mode" = check ] || [ "$mode" = inplace ] && check_inplace
 [ "$mode" = check ] || [ "$mode" = xdev ] && check_xdev
 [ "$mode" = check ] || [ "$mode" = import ] && check_import
+[ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

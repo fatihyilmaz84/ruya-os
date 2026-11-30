@@ -1227,6 +1227,7 @@ dependencies = [
 name = "ruya-gamedata"
 version = "0.1.0"
 dependencies = [
+ "blocking",
  "getrandom 0.2.17",
  "rustix",
  "ruya-accounts",

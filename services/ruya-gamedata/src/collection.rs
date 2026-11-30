@@ -2,16 +2,18 @@
 //! entry to open. The opening is behind `Opener` (`open::ViewOpener` on Linux, a fake in tests), so
 //! the order of the checks and the all-or-nothing answer are tested on any host. The service
 //! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
-//! read lock, so a page never sees half of a change; the mover adds entries with [`Shared::add`]
-//! (the index file written first, then the index in memory swapped, so the two never differ).
+//! read lock, so a page never sees half of a change. [`Shared::write`] is the one writer of the
+//! index: the mover's new entries, Delete's removals and FixMatch's corrections (`manage.rs`) are
+//! each an `index::Change` (the index file written first, then the index in memory swapped, so the
+//! two never differ).
 
 use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, TryLockError};
 
 use crate::index::{
-    Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
+    Change, Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
 };
 use crate::layout;
 use crate::mover::{poisoned, StateStore};
@@ -21,18 +23,19 @@ use ruya_systems::{System, Systems};
 /// The collection as the bus calls and the mover share it.
 pub struct Shared {
     collection: RwLock<Collection>,
-    /// One writer at a time (the mover; a delete later), held while the index file is written,
-    /// so the readers wait for the swap only, never for the file.
+    /// One index write at a time, held while the index file is written, so the readers wait
+    /// for the swap only, never for the file.
     writer: Mutex<()>,
-    /// One import job at a time (`mover::import` holds it from its first read to its last
-    /// write): the job's plan in `pending.json` and its duplicate check see no other job. Readers
-    /// never take it.
+    /// One change of the collection at a time: an import job (`mover::import` holds it from its
+    /// first read to its last write), a Delete or a FixMatch (`manage.rs`, which never wait for
+    /// it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
+    /// Readers never take it.
     job: Mutex<()>,
 }
 
-/// What became of an index write (`Shared::add`).
+/// What became of an index write (`Shared::write`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Added {
+pub enum IndexWrite {
     /// Written and swapped in.
     Written,
     /// Not written: the file on disk is the old one (refused, or the write failed before its
@@ -57,39 +60,49 @@ impl Shared {
         self.collection.read().map_err(poisoned)
     }
 
-    /// The import jobs' lock: a second job waits for the first to end.
+    /// The changes' lock for an import job: a second job waits for the first to end.
     pub fn job(&self) -> Result<MutexGuard<'_, ()>, Status> {
         self.job.lock().map_err(poisoned)
     }
 
-    /// Add the mover's new entries: the index with them is made under the read lock, written to
-    /// `store` (atomically, `Index::to_json`, kept entries as they were read) with no lock held but
-    /// the writers', then swapped in under the write lock. Refused with nothing written: an index
-    /// that could not be read (`Err`: a corrupt index is never overwritten), and an index file
-    /// that would be larger than `MAX_INDEX`. A write that reports an error is read back: the new
-    /// text on disk (the rename happened, a later flush failed) counts as written; the old one as
-    /// not written; no answer is `Unknown`.
-    pub fn add(&self, added: Vec<Entry>, store: &mut dyn StateStore) -> Added {
-        let poisoned_lock = || Added::NotWritten("a lock is poisoned".to_owned());
+    /// The changes' lock for a Delete or a FixMatch, which never wait: `Busy` while an import job
+    /// or another change holds it.
+    pub fn try_job(&self) -> Result<MutexGuard<'_, ()>, Status> {
+        match self.job.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::WouldBlock) => Err(Status::Busy),
+            Err(TryLockError::Poisoned(e)) => Err(poisoned(e)),
+        }
+    }
+
+    /// Make `change` (`Index::with_change`): the new index is made under the read lock, written
+    /// to `store` (atomically, `Index::to_json`, kept entries as they were read) with no lock held
+    /// but the writers', then swapped in under the write lock. Refused with nothing written: an
+    /// index that could not be read (`Err`: a corrupt index is never overwritten), and an index
+    /// file that would be larger than `MAX_INDEX`. A write that reports an error is read back: the
+    /// new text on disk (the rename happened, a later flush failed) counts as written; the old one
+    /// as not written; no answer is `Unknown`.
+    pub fn write(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
+        let poisoned_lock = || IndexWrite::NotWritten("a lock is poisoned".to_owned());
         let Ok(_writer) = self.writer.lock() else {
             return poisoned_lock();
         };
         let next = match self.read() {
-            Ok(c) => c.with_added(added),
+            Ok(c) => c.with_change(change),
             Err(_) => return poisoned_lock(),
         };
         let (next, text) = match next {
             Ok(next) => next,
-            Err(why) => return Added::NotWritten(why),
+            Err(why) => return IndexWrite::NotWritten(why),
         };
         if let Err(e) = store.write_index(&text) {
             match store.read_index() {
                 Ok(Some(on_disk)) if on_disk == text => {
                     eprintln!("ruya-gamedata: the index write reported {e}, but the new index is in place");
                 }
-                Ok(_) => return Added::NotWritten(format!("the index was not written: {e}")),
+                Ok(_) => return IndexWrite::NotWritten(format!("the index was not written: {e}")),
                 Err(again) => {
-                    return Added::Unknown(format!(
+                    return IndexWrite::Unknown(format!(
                         "the index write reported {e} and it cannot be read back: {again}"
                     ))
                 }
@@ -98,11 +111,11 @@ impl Shared {
         match self.collection.write() {
             Ok(mut c) => {
                 c.index = Ok(next);
-                Added::Written
+                IndexWrite::Written
             }
             // The file is the new one: the next start reads it.
             Err(_) => {
-                Added::Unknown("the collection's lock is poisoned after the write".to_owned())
+                IndexWrite::Unknown("the collection's lock is poisoned after the write".to_owned())
             }
         }
     }
@@ -196,14 +209,14 @@ impl Collection {
         &self.systems
     }
 
-    /// The index with `added` and the text of its file (`Shared::add`); refused for an index that
-    /// could not be read and for a file larger than `MAX_INDEX`.
-    fn with_added(&self, added: Vec<Entry>) -> Result<(Index, String), String> {
+    /// The index with `change` and the text of its file (`Shared::write`); refused for an index
+    /// that could not be read and for a file larger than `MAX_INDEX`.
+    fn with_change(&self, change: Change) -> Result<(Index, String), String> {
         let index = self
             .index
             .as_ref()
             .map_err(|why| format!("the index is not usable: {why}"))?;
-        let next = index.with_added(added);
+        let next = index.with_change(change);
         let text = next.to_json();
         if text.len() as u64 > MAX_INDEX {
             return Err(format!(
@@ -583,22 +596,32 @@ mod tests {
         Entry::new(id(n), "nes".into(), "New".into(), 0, vec![m], 7, &systems()).unwrap()
     }
 
-    /// `add` writes the file first, then swaps; a failed write keeps the old index, and an index
+    fn added(entries: Vec<Entry>) -> Change {
+        Change {
+            added: entries,
+            ..Change::default()
+        }
+    }
+
+    /// `write` writes the file first, then swaps; a failed write keeps the old index, and an index
     /// that could not be read is never overwritten.
     #[test]
-    fn add_writes_the_index_then_swaps_it() {
+    fn write_writes_the_index_then_swaps_it() {
         let c = Shared::new(collection(&[entry_json(1, "nes", "A", 1)]));
         let mut store = MemStore {
             fail: true,
             ..MemStore::default()
         };
         assert!(matches!(
-            c.add(vec![new_entry(2)], &mut store),
-            Added::NotWritten(_)
+            c.write(added(vec![new_entry(2)]), &mut store),
+            IndexWrite::NotWritten(_)
         ));
         assert_eq!(c.read().unwrap().count(&Filter::default()), Ok((1, 0)));
         store.fail = false;
-        assert_eq!(c.add(vec![new_entry(2)], &mut store), Added::Written);
+        assert_eq!(
+            c.write(added(vec![new_entry(2)]), &mut store),
+            IndexWrite::Written
+        );
         assert_eq!(c.read().unwrap().count(&Filter::default()), Ok((2, 1)));
         let written = Index::parse(store.index.as_deref().unwrap(), &systems())
             .unwrap()
@@ -607,8 +630,8 @@ mod tests {
         let broken = Shared::new(Collection::new(systems(), Err("garbled".into())));
         let mut store = MemStore::default();
         assert!(matches!(
-            broken.add(vec![new_entry(3)], &mut store),
-            Added::NotWritten(_)
+            broken.write(added(vec![new_entry(3)]), &mut store),
+            IndexWrite::NotWritten(_)
         ));
         assert!(
             store.index.is_none(),

@@ -18,6 +18,7 @@ sha1 = "0.10"  # the mover hashes every member it copies in (RustCrypto, already
 getrandom = "0.2"  # the entry ids' random bytes (already in the tree for ruya-play-trust)
 ruya-bus = { path = "../ruya-bus" }  # serving GameData1 on the system or session bus, the one way
 ruya-jobs = { path = "../ruya-jobs" }  # the damaged-state-file quarantine the manager settings share with the job tables (RUY-1366)
+blocking = "1"  # Delete and FixMatch write the collection off the bus's executor (RUY-1399); already in the tree through zbus
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The view root's open and fstat of the fd door (ADR-048 A10; the member's open is ruya-fs's

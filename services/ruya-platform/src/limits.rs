@@ -204,7 +204,7 @@ pub const MAX_CANDIDATES: usize = 50;
 /// `Candidates`' query and `FixMatch`'s `title`.
 pub const MAX_QUERY: usize = ruya_ids::MAX_ROM_QUERY;
 /// `FixMatch`'s `match` (a candidate's opaque id).
-pub const MAX_MATCH: usize = 64;
+pub const MAX_MATCH: usize = ruya_ids::MAX_ROM_MATCH;
 /// A setting's key (`SetSetting`).
 pub const MAX_SETTING: usize = 32;
 

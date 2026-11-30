@@ -12,7 +12,7 @@ use ruya_contract_test::{
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
     candidate_record, entry_record, filter_of, location_record, manage_record, settings_record,
-    Dict, GameDataIface,
+    Dict, Folders, GameDataIface,
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::open::ViewOpener;
@@ -29,10 +29,10 @@ const ENTRY_B: &str = "fedcba9876543210fedcba9876543210";
 /// An entry that needs a system (system ""): the manager's calls list it, ListEntries does not.
 const ENTRY_C: &str = "00112233445566778899aabbccddeeff";
 
-fn collection() -> Collection {
-    let systems = Systems::parse(SYSTEMS).unwrap();
+/// The index file of the three entries.
+fn index_text() -> String {
     let sha = |c: char| c.to_string().repeat(40);
-    let text = format!(
+    format!(
         r#"{{"version": 1, "entries": [
             {{"id": "{ENTRY_A}", "system": "psx", "title": "Disc", "region": "Europe", "primary": 1,
               "added": 1764460800,
@@ -46,20 +46,33 @@ fn collection() -> Collection {
         sha('b'),
         sha('c'),
         sha('d')
-    );
-    let (index, left_out) = Index::parse(&text, &systems).unwrap();
+    )
+}
+
+fn collection() -> Collection {
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let (index, left_out) = Index::parse(&index_text(), &systems).unwrap();
     assert!(left_out.is_empty(), "{left_out:?}");
     Collection::new(systems, Ok(index))
 }
 
-/// The interface over `collection`, its settings in `state`, 5 GiB free on /var.
+/// The interface over `collection`, its settings and index in `state`, the collection's folder
+/// `state/roms` (none there: Delete and FixMatch answer "failed"), 5 GiB free on /var.
 fn iface_with(collection: Collection, state: &Path) -> GameDataIface {
     GameDataIface::new(
         collection,
         ViewOpener::new(Path::new("/nonexistent")),
         SettingsStore::load(SettingsFile::in_state(state)),
         Box::new(|| Ok(5 << 30)),
+        folders(state),
     )
+}
+
+fn folders(state: &Path) -> Folders {
+    Folders {
+        collection: state.join("roms"),
+        state: state.to_owned(),
+    }
 }
 
 fn iface(state: &Path) -> GameDataIface {
@@ -84,10 +97,9 @@ fn shell_only() -> Vec<String> {
 fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
-    // Declared, not built: the shell's executions Delete (RUY-1399), Move, AddLocation and
-    // RemoveLocation (in-place locations, RUY-1420; their shapes are provisional). zvariant has no fd type off Unix: the host
+    // Declared, not built: the shell's executions Move, AddLocation and RemoveLocation (in-place locations, RUY-1420; their shapes are provisional). zvariant has no fd type off Unix: the host
     // build does not serve OpenEntry either (dbus.rs); the Linux build (CI, the image) compares it.
-    let mut not_built = vec!["Delete", "Move", "AddLocation", "RemoveLocation"];
+    let mut not_built = vec!["Move", "AddLocation", "RemoveLocation"];
     if !cfg!(target_os = "linux") {
         not_built.push("OpenEntry");
     }
@@ -250,9 +262,10 @@ fn no_method_caller_may_call_a_shell_only_method() {
             );
         }
     }
-    // Control: the library's ListEntries (RUY-144), the ROM door's two and the manager door's
-    // six forwarded reads (RUY-1366) are there, so the loop did look at the table.
-    assert_eq!(listed_gamedata, 9);
+    // Control: the library's ListEntries (RUY-144), the ROM door's two, the manager door's six
+    // forwarded reads (RUY-1366) and its FixMatch (RUY-1399) are there, so the loop did look at
+    // the table.
+    assert_eq!(listed_gamedata, 10);
 }
 
 fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {
@@ -528,6 +541,7 @@ fn an_unknown_free_space_fails_list_locations() {
         ViewOpener::new(Path::new("/nonexistent")),
         SettingsStore::load(SettingsFile::in_state(state.path())),
         Box::new(|| Err(std::io::Error::other("no statvfs"))),
+        folders(state.path()),
     );
     assert_eq!(iface.locations_reply(), ("failed".into(), vec![]));
 }
@@ -558,4 +572,114 @@ fn a_damaged_settings_file_is_quarantined_at_start() {
         std::fs::read_to_string(state.path().join("settings.json.corrupt")).unwrap(),
         "{garbled"
     );
+}
+
+/// The three entries on disk: the index in `state`, each member a file in `state/roms` (A and B
+/// under psx, C, which needs a system, under needs-system); the interface over them.
+fn planted(state: &Path) -> GameDataIface {
+    std::fs::write(state.join("index.json"), index_text()).unwrap();
+    for (dir, id, names) in [
+        ("psx", ENTRY_A, &["Disc.cue", "Disc (Track 1).bin"][..]),
+        ("psx", ENTRY_B, &["Plain.bin"][..]),
+        ("needs-system", ENTRY_C, &["Mystery.iso"][..]),
+    ] {
+        let folder = state.join("roms").join(dir).join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in names {
+            std::fs::write(folder.join(name), name.as_bytes()).unwrap();
+        }
+    }
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let index = Index::read(state, &systems).map(|(index, _)| index);
+    iface_with(Collection::new(systems, index), state)
+}
+
+fn listed(iface: &GameDataIface) -> Vec<(String, String, String)> {
+    let text = |r: &Dict, k: &str| <&str>::try_from(&*r[k]).unwrap().to_owned();
+    iface
+        .manage_list_reply(&dict(&[]), 0, 500)
+        .1
+        .iter()
+        .map(|r| (text(r, "id"), text(r, "system"), text(r, "title")))
+        .collect()
+}
+
+/// RUY-1399, criterion 1 over the bus's types: FixMatch takes one key of its `a{sv}` and answers
+/// the changed id for EntriesChanged; a system moves the set's folder; Delete answers the ids it
+/// removed and their folders are gone; every refusal changes nothing.
+#[test]
+fn fix_match_and_delete_over_the_bus_types() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = planted(state.path());
+    let roms = state.path().join("roms");
+    let (ok, none) = ("ok".to_owned(), Vec::<String>::new());
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_C, &dict(&[("system", Value::from("psx"))])),
+        (ok.clone(), vec![ENTRY_C.to_owned()])
+    );
+    assert!(roms.join("psx").join(ENTRY_C).join("Mystery.iso").exists());
+    assert!(!roms.join("needs-system").join(ENTRY_C).exists());
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("  Racer "))])),
+        (ok.clone(), vec![ENTRY_A.to_owned()])
+    );
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_B, &dict(&[("system", Value::from("psx"))])),
+        (ok.clone(), none.clone()),
+        "nothing to change: no id to announce"
+    );
+    let mut want = vec![
+        (ENTRY_C.to_owned(), "psx".to_owned(), "Mystery".to_owned()),
+        (ENTRY_B.to_owned(), "psx".to_owned(), "Plain".to_owned()),
+        (ENTRY_A.to_owned(), "psx".to_owned(), "Racer".to_owned()),
+    ];
+    assert_eq!(listed(&iface), want, "ordered by system, then title");
+    let invalid = ("invalid-argument".to_owned(), none.clone());
+    for (id, fix) in [
+        (ENTRY_A, dict(&[("title", Value::from(7u32))])),
+        (ENTRY_A, dict(&[])),
+        (ENTRY_A, dict(&[("system", Value::from("snes"))])),
+        ("../x", dict(&[("title", Value::from("A"))])),
+    ] {
+        assert_eq!(iface.fix_match_reply(id, &fix), invalid, "{id} {fix:?}");
+    }
+    assert_eq!(
+        iface.fix_match_reply(&"0".repeat(32), &dict(&[("title", Value::from("A"))])),
+        ("not-found".to_owned(), none.clone())
+    );
+    assert_eq!(iface.delete_reply(&[]), invalid);
+    assert_eq!(listed(&iface), want, "the refusals changed nothing");
+    assert_eq!(
+        iface.delete_reply(&[ENTRY_A.to_owned(), "0".repeat(32), ENTRY_B.to_owned()]),
+        (ok, vec![ENTRY_A.to_owned(), ENTRY_B.to_owned()])
+    );
+    assert!(!roms.join("psx").join(ENTRY_A).exists());
+    assert!(!roms.join("psx").join(ENTRY_B).exists());
+    want.retain(|(id, _, _)| id == ENTRY_C);
+    assert_eq!(listed(&iface), want);
+    // The index on disk is the one served: a restart reads the same collection.
+    let restarted = iface_with(
+        Collection::new(
+            Systems::parse(SYSTEMS).unwrap(),
+            Index::read(state.path(), &Systems::parse(SYSTEMS).unwrap()).map(|(i, _)| i),
+        ),
+        state.path(),
+    );
+    assert_eq!(listed(&restarted), want);
+}
+
+/// A collection folder that does not open answers Delete and FixMatch `failed`, never a guess.
+#[test]
+fn a_collection_that_does_not_open_fails_the_changes() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    assert_eq!(
+        iface.delete_reply(&[ENTRY_A.to_owned()]),
+        ("failed".to_owned(), vec![])
+    );
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("A"))])),
+        ("failed".to_owned(), vec![])
+    );
+    assert_eq!(listed(&iface).len(), 3);
 }

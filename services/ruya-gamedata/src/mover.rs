@@ -29,12 +29,13 @@
 //!    the staged file removed. Then the folder is flushed, renamed to `<system>/<id>` and its
 //!    parent flushed. A set that fails at any member removes its hidden folder: no half set.
 //!
-//! **One job at a time** (`Shared::job`, held for the whole of `import`; readers never take it).
-//! The job's `pending.json` is the sets an earlier job or the start-up sweep kept for the next
-//! start, then its own; when it ends, the kept ones are written back. A `pending.json` that does
-//! not read refuses the job (it may name folders to remove).
+//! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete and FixMatch,
+//! `manage.rs`, take it too; readers never take it). The change's `pending.json` ([`Plan`]) is the
+//! sets an earlier change or the start-up sweep kept for the next start, then its own; when it
+//! ends, the kept ones are written back. A `pending.json` that does not read refuses the change
+//! (it may name folders to remove).
 //!
-//! **Per job** the index is written once, after every set is in place (`Shared::add`: the file
+//! **Per job** the index is written once, after every set is in place (`Shared::write`: the file
 //! first, then the index in memory). A write that fails removes the job's new folders, and their
 //! entries are `index-failed`; a write that reports an error after its rename is read back, and
 //! when that cannot tell, the sets and the plan are left to the next start. Then `pending.json` is emptied. A crash at any point leaves hidden
@@ -50,8 +51,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use crate::collection::{Added, Shared};
-use crate::index::{Entry, Index, Member, INDEX_FILE, MAX_MEMBERS, MAX_TITLE};
+use crate::collection::{IndexWrite, Shared};
+use crate::index::{Change, Entry, Index, Member, INDEX_FILE, MAX_MEMBERS, MAX_TITLE};
 use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
@@ -169,9 +170,15 @@ pub trait CollectionFs {
     fn finish(&mut self, file: Self::File) -> io::Result<()>;
     /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
     fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
-    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it; nothing there is
-    /// not an error.
+    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
+    /// link; nothing there is not an error.
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
+    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (FixMatch of the system; `<to>`
+    /// made 0700 when missing), then flush both folders (and the root when `<to>` is new).
+    /// Nothing at `<from>/<id>` is `NotFound` (a live FixMatch fails on it; the take-back and the
+    /// sweep read it as "moved already", [`moved_already`]); a folder at `<to>/<id>` as well is
+    /// `AlreadyExists`, and nothing moves.
+    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
 }
 
 /// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
@@ -183,7 +190,7 @@ pub trait StateStore {
     /// `pending.json`; `None` when there is none.
     fn read_pending(&self) -> io::Result<Option<String>>;
     /// `index.json` as it is on disk (`None` when there is none): read back only when its write
-    /// reported an error (`Shared::add`).
+    /// reported an error (`Shared::write`).
     fn read_index(&self) -> io::Result<Option<String>>;
 }
 
@@ -213,12 +220,16 @@ pub struct Moved {
     pub added: Vec<String>,
 }
 
-/// One planned set of `pending.json`.
+/// One planned set of `pending.json`: a set an import fills or a Delete removes is at `<dir>/<id>`
+/// (the sweep removes it when the index does not name it); a set FixMatch moves (`from`) goes from
+/// `<from>/<id>` to `<dir>/<id>` (the sweep puts it where the index says).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingSet {
     pub dir: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -238,19 +249,59 @@ fn pending_text(sets: &[PendingSet]) -> String {
 }
 
 /// The pending sets of `text`; the whole file is refused when one set is not a system folder and
-/// an entry id (it is never acted on in part).
+/// an entry id, or moves from a folder that is not a system folder (it is never acted on in part).
 fn parse_pending(text: &str) -> Result<Vec<PendingSet>, String> {
     let doc: PendingDoc = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if doc.version != 1 {
         return Err(format!("version {}, not 1", doc.version));
     }
+    let folder = |dir: &str| dir == NEEDS_SYSTEM_DIR || ruya_ids::valid_system_id(dir);
     for s in &doc.sets {
-        let dir_ok = s.dir == NEEDS_SYSTEM_DIR || ruya_ids::valid_system_id(&s.dir);
-        if !dir_ok || !ruya_ids::valid_entry_id(&s.id) {
+        if !folder(&s.dir)
+            || !ruya_ids::valid_entry_id(&s.id)
+            || s.from.as_deref().is_some_and(|from| !folder(from))
+        {
             return Err(format!("{:?}/{:?} is not a set folder", s.dir, s.id));
         }
     }
     Ok(doc.sets)
+}
+
+/// The plan of the running change (an import job, a Delete, a FixMatch), in `pending.json`: the
+/// sets an earlier change or the sweep kept for the next start, which every write keeps.
+pub(crate) struct Plan {
+    kept: Vec<PendingSet>,
+}
+
+impl Plan {
+    /// The kept sets of `pending.json`. `Failed` (logged with `what`) when it does not read: it
+    /// may name folders to remove, so it is never overwritten (fail closed).
+    pub(crate) fn read(store: &dyn StateStore, what: &str) -> Result<Plan, Status> {
+        match store
+            .read_pending()
+            .map_err(|e| e.to_string())
+            .and_then(|t| t.map_or(Ok(Vec::new()), |t| parse_pending(&t)))
+        {
+            Ok(kept) => Ok(Plan { kept }),
+            Err(why) => {
+                eprintln!(
+                    "ruya-gamedata: {what}: {PENDING_FILE} is not usable, nothing changed: {why}"
+                );
+                Err(Status::Failed)
+            }
+        }
+    }
+
+    /// Write the kept sets and `own`, before anything of `own` is touched.
+    pub(crate) fn write(&self, store: &mut dyn StateStore, own: &[PendingSet]) -> io::Result<()> {
+        let pending: Vec<PendingSet> = self.kept.iter().chain(own).cloned().collect();
+        store.write_pending(&pending_text(&pending))
+    }
+
+    /// The change is done (or wholly taken back): `pending.json` back to the kept sets.
+    pub(crate) fn end(&self, store: &mut dyn StateStore) {
+        clear_pending(store, &self.kept);
+    }
 }
 
 /// The sha1s of an entry's members, sorted: a set's key, whatever the order of its members.
@@ -260,24 +311,22 @@ fn set_key(sha1s: impl Iterator<Item = String>) -> Vec<String> {
     key
 }
 
-/// What the collection and the job so far hold, for the duplicate rule and the index cap.
-struct Known {
+/// What the collection and the job so far hold, for the duplicate rule (an import's and
+/// FixMatch's, `manage.rs`).
+pub(crate) struct Known {
     /// A set's sorted member sha1s -> the systems of the entries that have them.
     sets: HashMap<Vec<String>, Vec<String>>,
     /// Any member's sha1 -> the systems of the entries that have it.
     files: HashMap<String, Vec<String>>,
     ids: HashSet<String>,
-    /// The bytes of the index file so far.
-    index_len: u64,
 }
 
 impl Known {
-    fn of(index: &Index) -> Known {
+    pub(crate) fn of(index: &Index) -> Known {
         let mut known = Known {
             sets: HashMap::new(),
             files: HashMap::new(),
             ids: HashSet::new(),
-            index_len: index.to_json().len() as u64,
         };
         for e in index.all() {
             known.remember(&e.system, &e.id, &e.members);
@@ -306,8 +355,9 @@ impl Known {
         self.ids.insert(id.to_owned());
     }
 
-    /// Module docs, step 2.
-    fn duplicate(&self, system: &str, members: &[Member]) -> bool {
+    /// Module docs, step 2: an entry of `system` (`""`: a new one that needs a system) with these
+    /// members would be a duplicate.
+    pub(crate) fn duplicate(&self, system: &str, members: &[Member]) -> bool {
         let same = |systems: &Vec<String>| system.is_empty() || systems.iter().any(|s| s == system);
         match members {
             [one] => self.files.get(&one.sha1).is_some_and(same),
@@ -518,24 +568,15 @@ pub fn import<C: CollectionFs, S: Staging>(
     // One job at a time, from the first read to the last write (readers never take it).
     let _job = collection.job()?;
     // The sets an earlier job or the start-up sweep kept for the next start stay named.
-    let kept = match job
-        .store
-        .read_pending()
-        .map_err(|e| e.to_string())
-        .and_then(|t| t.map_or(Ok(Vec::new()), |t| parse_pending(&t)))
-    {
-        Ok(kept) => kept,
-        Err(why) => {
-            // It may name folders to remove: never overwritten (fail closed, logged).
-            eprintln!(
-                "ruya-gamedata: import: {PENDING_FILE} is not usable, nothing imported: {why}"
-            );
-            return Err(Status::Failed);
-        }
-    };
-    let (systems, mut known) = {
+    let plan = Plan::read(&*job.store, "import")?;
+    let (systems, mut known, mut index_len) = {
         let c = collection.read()?;
-        (c.systems_file().clone(), Known::of(c.index()?))
+        let index = c.index()?;
+        (
+            c.systems_file().clone(),
+            Known::of(index),
+            index.to_json().len() as u64,
+        )
     };
     let mut outcomes: Vec<Result<String, Problem>> = vec![Err(Problem::BadEntry); entries.len()];
     let mut planned = Vec::new();
@@ -582,16 +623,14 @@ pub fn import<C: CollectionFs, S: Staging>(
         .map(|p| PendingSet {
             dir: p.dir.clone(),
             id: p.entry.id.clone(),
+            from: None,
         })
         .collect();
-    let pending: Vec<PendingSet> = kept.iter().chain(&own).cloned().collect();
     if !own.is_empty() {
-        job.store
-            .write_pending(&pending_text(&pending))
-            .map_err(|e| {
-                eprintln!("ruya-gamedata: import: {PENDING_FILE} not written, nothing copied: {e}");
-                Status::Failed
-            })?;
+        plan.write(&mut *job.store, &own).map_err(|e| {
+            eprintln!("ruya-gamedata: import: {PENDING_FILE} not written, nothing copied: {e}");
+            Status::Failed
+        })?;
     }
     let mut placed: Vec<Planned> = Vec::new();
     let mut left = false;
@@ -610,7 +649,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 false
             }
         };
-        let done = if known.index_len.saturating_add(len) > job.index_cap {
+        let done = if index_len.saturating_add(len) > job.index_cap {
             Err(Problem::IndexFull)
         } else if !room {
             Err(Problem::NoSpace)
@@ -619,7 +658,7 @@ pub fn import<C: CollectionFs, S: Staging>(
         };
         match done {
             Ok(()) => {
-                known.index_len += len;
+                index_len += len;
                 placed.push(p);
             }
             Err(problem) => outcomes[p.at] = Err(problem),
@@ -627,11 +666,12 @@ pub fn import<C: CollectionFs, S: Staging>(
     }
     let added: Vec<String> = placed.iter().map(|p| p.entry.id.clone()).collect();
     if !placed.is_empty() {
-        let wrote = collection.add(
-            placed.iter().map(|p| p.entry.clone()).collect(),
-            &mut *job.store,
-        );
-        if let Added::Unknown(why) = &wrote {
+        let change = Change {
+            added: placed.iter().map(|p| p.entry.clone()).collect(),
+            ..Change::default()
+        };
+        let wrote = collection.write(change, &mut *job.store);
+        if let IndexWrite::Unknown(why) = &wrote {
             // index.json may name the sets: nothing is removed and pending.json keeps them, so
             // the next start keeps the listed ones and removes the others.
             eprintln!("ruya-gamedata: import: {why}; the job's sets are left to the next start");
@@ -643,7 +683,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 added: Vec::new(),
             });
         }
-        if let Added::NotWritten(why) = wrote {
+        if let IndexWrite::NotWritten(why) = wrote {
             eprintln!("ruya-gamedata: import: {why}; the job's sets are removed");
             for p in &placed {
                 outcomes[p.at] = Err(Problem::IndexFailed);
@@ -656,7 +696,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 }
             }
             if !left {
-                clear_pending(job.store, &kept);
+                plan.end(&mut *job.store);
             }
             return Ok(Moved {
                 outcomes,
@@ -669,12 +709,12 @@ pub fn import<C: CollectionFs, S: Staging>(
     }
     // A folder a failure left stays named in pending.json: the next start removes it.
     if !own.is_empty() && !left {
-        clear_pending(job.store, &kept);
+        plan.end(&mut *job.store);
     }
     Ok(Moved { outcomes, added })
 }
 
-/// Write `pending.json` back to `kept` (the sets an earlier job or the sweep left for the next
+/// Write `pending.json` back to `kept` (the sets an earlier change or the sweep left for the next
 /// start; empty when there are none). A failure is logged: the next start finds every set it
 /// names in the index, or removes it, and empties it then.
 fn clear_pending(store: &mut dyn StateStore, kept: &[PendingSet]) {
@@ -690,16 +730,23 @@ pub struct Swept {
     pub named: usize,
     /// Of those, the ones the index does not name, whose set folders are gone now too.
     pub unlisted: usize,
+    /// The sets a FixMatch moved whose folder is now where the index says (`PendingSet::from`).
+    pub moved: usize,
     /// `pending.json` was kept for the next start (why, logged).
     pub kept: bool,
 }
 
-/// The start-up sweep of the sets a job left (module docs): every set `pending.json` names loses
+/// The start-up sweep of the sets a change left (module docs): every set `pending.json` names loses
 /// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
-/// does not name it. `index` is `Some` only when the index read cleanly (the file read, and no
-/// entry left out): with a corrupt or partly read index nothing but hidden folders is removed and
-/// `pending.json` is kept, so a sweep can never take a listed entry. A `pending.json` that does not
-/// read is kept and nothing is removed. Nothing outside what it names is ever looked at.
+/// does not name it (an import's set the index never got, a Delete's set the index no longer
+/// names). A set a FixMatch moved is put where `index` says: its folder renamed back to `<from>`
+/// or on to `<dir>` (`CollectionFs::move_set`); when `index` no longer names it (a Delete after a
+/// move the plan kept), both `<from>/<id>` and `<dir>/<id>` are removed, as for any set the index
+/// does not name. `index` is `Some` only when the
+/// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
+/// nothing but hidden folders is removed or moved and `pending.json` is kept, so a sweep can never
+/// take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
+/// Nothing outside what it names is ever looked at.
 pub fn sweep<C: CollectionFs>(
     fs: &mut C,
     store: &mut dyn StateStore,
@@ -723,6 +770,18 @@ pub fn sweep<C: CollectionFs>(
     }
     let mut all_done = true;
     for s in &sets {
+        if let Some(from) = &s.from {
+            let Some(index) = index else { continue };
+            match sweep_move(fs, index, from, s) {
+                Ok(Settled::Moved) => swept.moved += 1,
+                Ok(Settled::Removed) => swept.unlisted += 1,
+                Err(why) => {
+                    eprintln!("ruya-gamedata: sweep: {}/{}: {why}", s.dir, s.id);
+                    all_done = false;
+                }
+            }
+            continue;
+        }
         match fs.remove_set(&s.dir, &layout::temp_set_name(&s.id)) {
             Ok(()) => swept.named += 1,
             Err(e) => {
@@ -753,6 +812,54 @@ pub fn sweep<C: CollectionFs>(
         swept.kept = true;
     }
     swept
+}
+
+/// A FixMatch's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
+/// folder renamed to the system the index names (from wherever of the two it is); both folders
+/// removed when the index no longer names the entry. An entry the index names under a third
+/// folder is left as it is (an error: the plan is kept, nothing is guessed).
+fn sweep_move<C: CollectionFs>(
+    fs: &mut C,
+    index: &Index,
+    from: &str,
+    s: &PendingSet,
+) -> Result<Settled, String> {
+    let Some(entry) = index.get(&s.id) else {
+        // No entry names it any more (a Delete after the move): neither folder is a set.
+        for dir in [from, s.dir.as_str()] {
+            fs.remove_set(dir, &s.id)
+                .map_err(|e| format!("{dir}/{} not removed: {e}", s.id))?;
+        }
+        return Ok(Settled::Removed);
+    };
+    let want = layout::folder_of(&entry.system);
+    let other = if want == s.dir {
+        from
+    } else if want == from {
+        s.dir.as_str()
+    } else {
+        return Err(format!("the index files it under {want:?}: left as it is"));
+    };
+    moved_already(fs.move_set(other, want, &s.id))
+        .map(|()| Settled::Moved)
+        .map_err(|e| format!("not moved to {want}: {e}"))
+}
+
+/// What the sweep did with a planned move.
+enum Settled {
+    /// The folder is where the index says.
+    Moved,
+    /// The index no longer names the entry: both folders are gone.
+    Removed,
+}
+
+/// A move whose source is not there is one that happened already (the take-back and the sweep,
+/// which may run after the rename): `Ok`. Any other answer as it is.
+pub(crate) fn moved_already(moved: io::Result<()>) -> io::Result<()> {
+    match moved {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// The folders a job left in the staging folder, removed at start (no job runs then); their
@@ -845,6 +952,31 @@ impl CollectionFs for CollectionDir {
 
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
         self.root.remove(&Path::new(dir).join(name), 1)
+    }
+
+    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
+        let (src, dst) = (Path::new(from).join(id), Path::new(to).join(id));
+        if self.root.kind(&src)?.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{from}/{id} is not there"),
+            ));
+        }
+        if self.root.kind(&dst)?.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{to}/{id} is there already"),
+            ));
+        }
+        let new_system = self.root.kind(Path::new(to))?.is_none();
+        self.root.rename(&src, &self.root, &dst)?;
+        self.root.walk(Path::new(to))?.sync()?;
+        self.root.walk(Path::new(from))?.sync()?;
+        // A system folder the move made is an entry of the collection root: flushed too.
+        if new_system {
+            self.root.sync()?;
+        }
+        Ok(())
     }
 }
 
@@ -955,8 +1087,10 @@ impl Staging for StageJob {
     }
 }
 
+/// The mover's fakes around a real collection and state folder (`World`), shared with the tests of
+/// Delete and FixMatch (`manage.rs`).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
     use crate::index::MAX_INDEX;
@@ -968,7 +1102,7 @@ mod tests {
     /// The clock of the jobs in these tests: every entry they add has it as `added`.
     const ADDED: u64 = 1_764_460_800;
 
-    fn systems() -> Systems {
+    pub(crate) fn systems() -> Systems {
         Systems::parse(
             "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
              [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
@@ -985,7 +1119,7 @@ mod tests {
 
     /// The staged files of one job, in memory: number -> bytes and what fstat says.
     #[derive(Default)]
-    struct FakeStage {
+    pub(crate) struct FakeStage {
         files: BTreeMap<u32, (Vec<u8>, StagedStat)>,
         removed: Vec<u32>,
         next: u32,
@@ -993,7 +1127,7 @@ mod tests {
 
     impl FakeStage {
         /// Stage `bytes` as the helper does; the member it describes.
-        fn put(&mut self, name: &str, bytes: &[u8]) -> StagedMember {
+        pub(crate) fn put(&mut self, name: &str, bytes: &[u8]) -> StagedMember {
             self.next += 1;
             let stat = StagedStat {
                 regular: true,
@@ -1010,7 +1144,7 @@ mod tests {
             }
         }
 
-        fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
+        pub(crate) fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
             StagedEntry {
                 primary,
                 members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
@@ -1036,13 +1170,21 @@ mod tests {
     }
 
     /// What can go wrong around the real collection folder: a create that fails, or a panic (the
-    /// process dies) at the n-th member create, a cleanup that cannot remove.
-    struct Faulty {
+    /// process dies) at the n-th member create, a cleanup that cannot remove; a panic at the n-th
+    /// set removal (a Delete), before or after a set's move (a FixMatch), a move that fails (once).
+    pub(crate) struct Faulty {
         inner: CollectionDir,
         creates: usize,
-        fail_at: Option<usize>,
-        die_at: Option<usize>,
-        cleanup_fails: bool,
+        pub(crate) fail_at: Option<usize>,
+        pub(crate) die_at: Option<usize>,
+        pub(crate) cleanup_fails: bool,
+        removes: usize,
+        pub(crate) die_at_remove: Option<usize>,
+        pub(crate) die_before_move: bool,
+        pub(crate) die_after_move: bool,
+        pub(crate) move_fails: bool,
+        moves: usize,
+        fail_move_at: Option<usize>,
     }
 
     impl Faulty {
@@ -1053,7 +1195,24 @@ mod tests {
                 fail_at: None,
                 die_at: None,
                 cleanup_fails: false,
+                removes: 0,
+                die_at_remove: None,
+                die_before_move: false,
+                die_after_move: false,
+                move_fails: false,
+                moves: 0,
+                fail_move_at: None,
             }
+        }
+
+        /// The n-th move from now fails (1: the next), and only that one.
+        pub(crate) fn fail_next_move(&mut self, n: usize) {
+            self.fail_move_at = Some(self.moves + n);
+        }
+
+        /// The process dies at the n-th set removal from now (1: the next).
+        pub(crate) fn die_at_next_remove(&mut self, n: usize) {
+            self.die_at_remove = Some(self.removes + n);
         }
     }
 
@@ -1080,22 +1239,53 @@ mod tests {
             self.inner.commit_set(set, dir, id)
         }
         fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
+            self.removes += 1;
+            if self.die_at_remove == Some(self.removes) {
+                panic!("the process dies at set removal {}", self.removes);
+            }
             if self.cleanup_fails {
                 return Err(io::Error::other("cannot remove"));
             }
             self.inner.remove_set(dir, name)
         }
+        fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
+            if self.die_before_move {
+                panic!("the process dies before the move");
+            }
+            self.moves += 1;
+            if self.move_fails || self.fail_move_at == Some(self.moves) {
+                // Once: the take-back after it renames.
+                self.move_fails = false;
+                return Err(io::Error::other("cannot rename"));
+            }
+            self.inner.move_set(from, to, id)?;
+            if self.die_after_move {
+                panic!("the process dies after the move");
+            }
+            Ok(())
+        }
     }
 
-    /// The state folder, with an index write that fails or kills the process.
-    struct Store {
+    /// The state folder, with an index write that fails or kills the process, and a pending write
+    /// that kills it.
+    pub(crate) struct Store {
         inner: StateDir,
-        index_fails: bool,
-        index_dies: bool,
+        pub(crate) index_fails: bool,
+        pub(crate) index_dies: bool,
         /// The index is written, then its flush reports an error.
-        index_flush_fails: bool,
+        pub(crate) index_flush_fails: bool,
         /// Reading the index back fails too.
-        index_unreadable: bool,
+        pub(crate) index_unreadable: bool,
+        pending_writes: usize,
+        /// The process dies at the n-th write of pending.json (before it is written).
+        pub(crate) pending_dies_at: Option<usize>,
+    }
+
+    impl Store {
+        /// The process dies at the n-th write of pending.json from now (1: the next).
+        pub(crate) fn die_at_next_pending_write(&mut self, n: usize) {
+            self.pending_dies_at = Some(self.pending_writes + n);
+        }
     }
 
     impl StateStore for Store {
@@ -1119,6 +1309,10 @@ mod tests {
             self.inner.read_index()
         }
         fn write_pending(&mut self, text: &str) -> io::Result<()> {
+            self.pending_writes += 1;
+            if self.pending_dies_at == Some(self.pending_writes) {
+                panic!("the process dies at pending write {}", self.pending_writes);
+            }
             self.inner.write_pending(text)
         }
         fn read_pending(&self) -> io::Result<Option<String>> {
@@ -1127,20 +1321,20 @@ mod tests {
     }
 
     /// A collection folder, a state folder and the service's collection over them.
-    struct World {
-        coll: tempfile::TempDir,
-        state: tempfile::TempDir,
-        collection: Shared,
-        stage: FakeStage,
-        fs: Faulty,
-        store: Store,
+    pub(crate) struct World {
+        pub(crate) coll: tempfile::TempDir,
+        pub(crate) state: tempfile::TempDir,
+        pub(crate) collection: Shared,
+        pub(crate) stage: FakeStage,
+        pub(crate) fs: Faulty,
+        pub(crate) store: Store,
         free: u64,
         draws: Vec<[u8; ENTRY_ID_BYTES]>,
         index_cap: u64,
     }
 
     impl World {
-        fn new() -> World {
+        pub(crate) fn new() -> World {
             let coll = tempfile::tempdir().unwrap();
             let state = tempfile::tempdir().unwrap();
             let fs = Faulty::new(coll.path());
@@ -1150,6 +1344,8 @@ mod tests {
                 index_dies: false,
                 index_flush_fails: false,
                 index_unreadable: false,
+                pending_writes: 0,
+                pending_dies_at: None,
             };
             World {
                 collection: Shared::new(Collection::new(systems(), Ok(Index::default()))),
@@ -1164,7 +1360,7 @@ mod tests {
             }
         }
 
-        fn run(&mut self, entries: &[StagedEntry]) -> Result<Moved, Status> {
+        pub(crate) fn run(&mut self, entries: &[StagedEntry]) -> Result<Moved, Status> {
             let free = self.free;
             let mut draws = std::mem::take(&mut self.draws).into_iter();
             let mut n = 0u8;
@@ -1185,12 +1381,12 @@ mod tests {
             import(&self.collection, &mut job, entries)
         }
 
-        fn path(&self, rel: &str) -> PathBuf {
+        pub(crate) fn path(&self, rel: &str) -> PathBuf {
             self.coll.path().join(rel)
         }
 
         /// Every path below the collection folder, `/`-separated, sorted.
-        fn tree(&self) -> Vec<String> {
+        pub(crate) fn tree(&self) -> Vec<String> {
             fn walk(base: &Path, at: &Path, out: &mut Vec<String>) {
                 for e in std::fs::read_dir(at).unwrap() {
                     let p = e.unwrap().path();
@@ -1212,11 +1408,11 @@ mod tests {
         }
 
         /// The index file as a restarted service reads it.
-        fn reread(&self) -> Index {
+        pub(crate) fn reread(&self) -> Index {
             Index::read(self.state.path(), &systems()).unwrap().0
         }
 
-        fn pending(&self) -> Vec<PendingSet> {
+        pub(crate) fn pending(&self) -> Vec<PendingSet> {
             self.store
                 .read_pending()
                 .unwrap()
@@ -1225,13 +1421,16 @@ mod tests {
         }
 
         /// A restart: the index read again, then the sweep.
-        fn restart(&mut self) -> Swept {
+        pub(crate) fn restart(&mut self) -> Swept {
             let (index, left_out) = Index::read(self.state.path(), &systems()).unwrap();
             assert!(left_out.is_empty(), "{left_out:?}");
             let mut fs = CollectionDir::open(self.coll.path()).unwrap();
             let swept = sweep(&mut fs, &mut self.store, Some(&index));
-            // A new process: a lock the crash poisoned is a new one.
+            // A new process: a lock the crash poisoned is a new one, and so are the fakes.
             self.collection = Shared::new(Collection::new(systems(), Ok(index)));
+            self.fs = Faulty::new(self.coll.path());
+            self.store.pending_dies_at = None;
+            self.store.index_dies = false;
             swept
         }
     }
@@ -1240,7 +1439,7 @@ mod tests {
         ruya_ids::entry_id_from([n; ENTRY_ID_BYTES])
     }
 
-    fn ok(moved: &Moved) -> Vec<String> {
+    pub(crate) fn ok(moved: &Moved) -> Vec<String> {
         moved
             .outcomes
             .iter()
@@ -1451,6 +1650,7 @@ mod tests {
         let listed = PendingSet {
             dir: "nes".into(),
             id: first.added[0].clone(),
+            from: None,
         };
         w.store
             .write_pending(&pending_text(std::slice::from_ref(&listed)))
@@ -1816,6 +2016,7 @@ mod tests {
         let orphan = PendingSet {
             dir: "nes".into(),
             id: id(9),
+            from: None,
         };
         std::fs::create_dir_all(w.path(&format!("nes/{}", id(9)))).unwrap();
         w.store
