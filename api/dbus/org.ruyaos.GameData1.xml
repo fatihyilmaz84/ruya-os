@@ -47,7 +47,7 @@
     "not-allowed"       planned (ADR-048 A12.2 point 1, RUY-1366): CancelJob, the profile it is
                         given may not cancel that job (a non-admin another profile's job, an empty
                         profile); ruya-platform's manager door forwards it unchanged
-    "failed"           internal error: the index could not be read (a corrupt index is never
+    "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves
 -->

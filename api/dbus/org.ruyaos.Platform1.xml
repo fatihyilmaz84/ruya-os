@@ -24,7 +24,8 @@
                                     identity and rate, its own admission (the image's
                                     manager-apps list and installation). No profile user may call
                                     it yet: it opens with RUY-1390, once GameData1 serves its
-                                    forwarded members.
+                                    forwarded members (RUY-1366) and the VM spike has proven the
+                                    image installation and its app-path (A12.2 point 3, RUY-1391).
     org.ruyaos.Platform1.Manage     internal, untagged: the shell (the per-app permission pane,
                                     T-220; the ROM request card and picker) and root (ruya-session,
                                     RUY-1099). The service checks the caller's uid itself as well
@@ -107,8 +108,9 @@
                         its profile was removed, the player turned the capability off)
     "saved"             NotifyLifecycle "stopping": the instance called SaveDone
     "timeout"           NotifyLifecycle "stopping": the deadline passed without a SaveDone
-    "cancelled"         RomAccessResponse (ADR-048 A11): a ROM request ended without access, for
-                        any reason the app is not told apart (the player cancelled or chose Don't
+    "cancelled"         RomAccessResponse (ADR-048 A11) and ManageResponse (A12): a request ended
+                        without access or without being carried out, for any reason the app is
+                        not told apart (the player cancelled or chose Don't
                         allow, a stored no, no match and the player imported none, the instance's
                         earlier refusals, the app's CancelRomAccess, the instance ended, the time
                         ran out)
@@ -117,8 +119,8 @@
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
                         deleted; RomsManage (which sees the whole collection): no such entry or
                         job
-    "unavailable"       the ROM door: a held id whose drive is absent; declared, never returned
-                        until in-place locations exist (ADR-048 A11 point 10)
+    "unavailable"       the ROM door and ManageResponse: a held id whose drive is absent; declared,
+                        never returned until in-place locations exist (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started; the ROM
