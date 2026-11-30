@@ -219,6 +219,13 @@ Shell icons come from Google's **Material Symbols Rounded** (Apache-2.0), bundle
 
 **Consequences.** T-250 becomes the implementation spike (extension skeleton, one themed window with a controller-focused button, a theme switch seen from the app), T-251 builds RuyaKit as the extension's module, T-252 the template and publish recipe; the app-facing capabilities of ADR-022 reach apps through the extension's client bindings and the `Platform1` door (T-352).
 
+**A1 — the first slice is the ROM Manager's (*Accepted (architect, 2026-11-30), lead-60 ROM Manager path review; the runtime choice in point 2 waits for the owner, RUY-1401*).**
+1. The platform is built in the order the ROM Manager needs. RuyaKit is a dynamic QML module built from the same sources as the shell's static one; the shell never gets a copy. Kit-1 extracts the ROM Manager's component list only (RUY-110's lead-58 comment); every other component moves when an app needs it.
+2. Until RUY-65 (the default store), the `org.ruyaos.Platform` extension (API 0.x, all experimental) ships with its runtime and the first-party apps in the image's read-only installation `/usr/lib/ruyaos/flatpak` (owner, 2026-11-29). It carries RuyaKit, the Platform1 QML bindings (Lifecycle, RomsManage, later Roms) and `ruya_rom_materialise_set()`.
+3. Each binding has a mock backend, so an app's QML tests run offscreen in `dev.ps1 test` (the `shell/src/network` pattern).
+4. RUY-111 splits: "first-party app build in image-chain" is needed now; the public template, CI and publishing wait for RUY-65. RUY-108 (HIG) waits; `04` §5.6 is the ROM Manager's spec.
+5. RUY-109 shrinks to the questions the ROM Manager needs; the extraction audit beyond its list and the store update flow become "open, because: after RUY-65".
+
 ### ADR-016 — A web browser: not in the first set of first-party apps — *Accepted (owner, 2026-11-08)*
 **Question.** Should the first-party apps (epic T-248) include a web browser, and on which engine (Qt WebEngine, a wrapped existing browser, none)? A browser is the largest and riskiest app: a large engine, constant security updates, untrusted code.
 
@@ -796,6 +803,21 @@ Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do 
 5. **Signals.** EntriesChanged carries at most 500 ids across its three arrays. Above that, all three are empty, meaning "list again"; it is never sent empty otherwise. JobChanged goes out at most twice a second per job, sending the latest record, and a job's final state is always delivered. Each signal goes only to Registered instances that pass `admit` again at send time.
 6. **Opening.** The interface is served untagged, with no default-context allow, until GameData1 serves the forwarded members (RUY-1366) and a VM check has proven point 3's installation. Until then, every forwarded call answers `failed` (never `unavailable`: in Platform1 that means "drive absent"). GameData1's `not-allowed` maps to `not-allowed`.
 7. **Documentation.** RomsManage is tagged (when it opens) and gets a chapter, mock support and conformance, but no sample: only image apps listed in `manager-apps` are admitted, so a third party could not run one. api-surface.md rule 5 gains: "the manager door is first-party only (ADR-048 A12, owner 2026-11-29); RomManager is its dogfood."
+
+**A13 — ROM play and the one Play-with store (*Accepted (architect, 2026-11-30), lead-60 ROM Manager path review; wins over A6, A7 and A12.1.2 where they differ*).**
+1. **The Play-with store is Library1's**, beside the preferred installation (RUY-137, `Library1.xml:76,321`): no second store. It keeps one choice per profile under `system:<id>` and `item:<id>`, plus RUY-838's "Use for all profiles" layer, in the profile's library file. XML first: `PlayWith(item s, profile s) -> (s, app s, origin s)`, `PlayWithCandidates(item s, profile s) -> (s, aa{sv})`, `SetPlayWith(key s, app s, all_profiles b, profile s) -> s`.
+2. **Candidates** are installed apps whose metainfo `x-ruya-systems` lists the system, plus recomps whose `requires.rom` matches the entry's primary sha1.
+3. **Play of `rom:<id>` is `Session1.LaunchItem("rom:<id>", profile)`** (`Session1.xml:179`). ruya-session resolves the app with `Library1.PlayWith`; with no app it answers the new status `no-app`. Before `flatpak run` it calls Platform1.Manage `GrantLaunch` (A10.8, `Platform1.xml:647`). The instance record carries the item, so play time and now-playing key to `rom:<id>`. This absorbs RUY-1297.
+4. **The app learns its ROM from `Roms.ListRoms("held")` after Register.** There is no launch-argument contract. A running emulator answers `already-running`.
+5. `RomsManage.Play` calls the same `LaunchItem`. `DefaultApp` and `ChooseDefaultApp` come XML-first over Library1 (action `choose-default-app`).
+6. RUY-453 stays the launcher apps' path (Epic). RUY-1157 closes into this text.
+
+**A14 — identification and art (*Accepted (architect, 2026-11-30), lead-60; refines point 8 and A5; the wording of the art privacy line waits for the owner's answer, RUY-1400*).**
+1. **Identification is local.** A fetch helper `ruya-romfetch` (its own sysuser, network access, no view of the collection, hardened like ruya-romimport) downloads whole per-system libretro-database dat files, so nothing about the collection is sent.
+2. The helper parses the untrusted dat into a bounded normalised table (crc32, sha1 to title, region, serial). ruya-gamedata validates that table and matches offline.
+3. **Art comes from libretro-thumbnails by matched title over HTTPS**, to one host allow-list in the unit. Each image is vetted by ruya-play-art (memory-safe decode, re-encoded to WebP) before ruya-gamedata stores it. The title of a matched game is therefore sent; the fingerprint is not; point 8's "only the fingerprint is sent" is corrected accordingly.
+4. With artwork off, nothing is fetched. `DeleteArtwork() -> s` (admin, direct) joins RomsManage and GameData1, XML first.
+5. Art reaches apps through `OpenArt` and `OpenRomArt`, and Library1 `rom` items through the existing art path.
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
