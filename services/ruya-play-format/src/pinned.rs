@@ -158,10 +158,13 @@ mod tests {
         let mut p = device();
         let a = p.pin(10, 10).expect("pin");
         assert_eq!(p.pinned(a), (10u8..20).collect::<Vec<_>>());
-        // Next to it is fine; over any part of it is not (it would be read again).
+        // Next to it is fine.
         p.pin(20, 5).expect("adjacent after");
         p.pin(0, 10).expect("adjacent before");
+        // Over any part of a pin is not (it would be read again).
         for (at, n) in [(10, 10), (5, 6), (19, 3), (0, 11), (12, 2), (8, 30)] {
+            let mut p = device();
+            p.pin(10, 10).expect("pin");
             assert!(p.pin(at, n).is_err(), "{at}+{n} overlaps");
         }
         assert!(p.pin(95, 6).is_err(), "past the end");
