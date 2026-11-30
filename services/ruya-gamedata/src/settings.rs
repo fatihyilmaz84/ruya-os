@@ -23,11 +23,11 @@
 //! **Writes** go through `ruya_fs::write_atomic` (0600, flushed, renamed over the file): the file
 //! first, then the value served ([`SettingsStore::set`]), one writer at a time.
 
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
-use ruya_jobs::table::{corrupt_path, move_aside, Unreadable};
+use ruya_jobs::table::{corrupt_path, move_aside, read_capped, Unreadable};
 use zbus::zvariant::Value;
 
 use crate::mover::poisoned;
@@ -142,7 +142,8 @@ impl SettingsFile {
     /// Read the settings once at start. Never fails: no file is the defaults, a damaged one is
     /// moved aside or left alone as the module says, and what happened is logged once.
     pub fn load(&mut self) -> Settings {
-        let bytes = match self.read() {
+        // A link, a folder or a device is an error, so damaged (the job table's read).
+        let bytes = match read_capped(&self.path, MAX_SETTINGS) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return Settings::default(),
             Err(e) => return self.quarantine(&format!("it cannot be read ({e})")),
@@ -168,20 +169,6 @@ impl SettingsFile {
             return Ok(());
         }
         ruya_fs::write_atomic(&self.path, settings.encode().as_bytes())
-    }
-
-    /// The file's bytes, `None` when nothing is there. A link, a folder or a device is refused by
-    /// `ruya_fs::open_file` (an error, so damaged); one byte past the cap is read so a longer file
-    /// is seen as such.
-    fn read(&self) -> io::Result<Option<Vec<u8>>> {
-        let file = match ruya_fs::open_file(&self.path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let mut bytes = Vec::new();
-        file.take(MAX_SETTINGS + 1).read_to_end(&mut bytes)?;
-        Ok(Some(bytes))
     }
 
     /// Move the damaged file aside and serve the defaults; memory-only when that fails.

@@ -245,18 +245,8 @@ impl TableFile {
         }
     }
 
-    /// The file's bytes, `None` when nothing is there. A link, a folder or a device is refused
-    /// by `ruya_fs::open_file` (an error, so corrupt); one byte past the cap is read so a longer
-    /// file is seen as such.
     fn read(&self) -> io::Result<Option<Vec<u8>>> {
-        let file = match ruya_fs::open_file(&self.path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let mut bytes = Vec::new();
-        file.take(MAX_TABLE_BYTES + 1).read_to_end(&mut bytes)?;
-        Ok(Some(bytes))
+        read_capped(&self.path, MAX_TABLE_BYTES)
     }
 
     /// Move the damaged file to `<name>.corrupt` and start empty; memory-only when that fails.
@@ -283,6 +273,21 @@ impl TableFile {
         }
         loaded
     }
+}
+
+/// The read of this module's damage policy: the bytes of the file at `path`, `None` when nothing
+/// is there. A link, a folder or a device is refused by `ruya_fs::open_file` (an error, so
+/// damaged); one byte past `cap` is read so a longer file is seen as such. A job table reads
+/// through it ([`TableFile::load`]), and so does another small state file under the same policy.
+pub fn read_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
+    let file = match ruya_fs::open_file(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 /// Where the damaged file at `path` goes: `<name>.corrupt`, next to it.
