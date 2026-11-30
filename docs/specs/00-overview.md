@@ -219,7 +219,7 @@ Shell icons come from Google's **Material Symbols Rounded** (Apache-2.0), bundle
 
 **Consequences.** T-250 becomes the implementation spike (extension skeleton, one themed window with a controller-focused button, a theme switch seen from the app), T-251 builds RuyaKit as the extension's module, T-252 the template and publish recipe; the app-facing capabilities of ADR-022 reach apps through the extension's client bindings and the `Platform1` door (T-352).
 
-**A1 — the first slice is the ROM Manager's (*Accepted (architect, 2026-11-30), lead-60 ROM Manager path review; the runtime choice in point 2 waits for the owner, RUY-1401*).**
+**A1 — the first slice is the ROM Manager's (*Accepted (architect, 2026-11-30), lead-60 ROM Manager path review; the runtime choice in point 2 answered by the owner 2026-11-30, RUY-1401: Fedora's KDE6 Flatpak runtime if F44 publishes one, else Flathub `org.kde.Platform` with a source offer*).**
 1. The platform is built in the order the ROM Manager needs. RuyaKit is a dynamic QML module built from the same sources as the shell's static one; the shell never gets a copy. Kit-1 extracts the ROM Manager's component list only (RUY-110's lead-58 comment); every other component moves when an app needs it.
 2. Until RUY-65 (the default store), the `org.ruyaos.Platform` extension (API 0.x, all experimental) ships with its runtime and the first-party apps in the image's read-only installation `/usr/lib/ruyaos/flatpak` (owner, 2026-11-29). It carries RuyaKit, the Platform1 QML bindings (Lifecycle, RomsManage, later Roms) and `ruya_rom_materialise_set()`.
 3. Each binding has a mock backend, so an app's QML tests run offscreen in `dev.ps1 test` (the `shell/src/network` pattern).
@@ -812,7 +812,7 @@ Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do 
 5. `RomsManage.Play` calls the same `LaunchItem`. `DefaultApp` and `ChooseDefaultApp` come XML-first over Library1 (action `choose-default-app`).
 6. RUY-453 stays the launcher apps' path (Epic). RUY-1157 closes into this text.
 
-**A14 — identification and art (*Accepted (architect, 2026-11-30), lead-60; refines point 8 and A5; the wording of the art privacy line waits for the owner's answer, RUY-1400*).**
+**A14 — identification and art (*Accepted (architect, 2026-11-30), lead-60; refines point 8 and A5; art privacy line decided by the owner 2026-11-30, RUY-1400: "Artwork is looked up online by game name. Your files never leave the console."; "Play with" lists door-aware apps only (owner, RUY-1402)*).**
 1. **Identification is local.** A fetch helper `ruya-romfetch` (its own sysuser, network access, no view of the collection, hardened like ruya-romimport) downloads whole per-system libretro-database dat files, so nothing about the collection is sent.
 2. The helper parses the untrusted dat into a bounded normalised table (crc32, sha1 to title, region, serial). ruya-gamedata validates that table and matches offline.
 3. **Art comes from libretro-thumbnails by matched title over HTTPS**, to one host allow-list in the unit. Each image is vetted by ruya-play-art (memory-safe decode, re-encoded to WebP) before ruya-gamedata stores it. The title of a matched game is therefore sent; the fingerprint is not; point 8's "only the fingerprint is sent" is corrected accordingly.
