@@ -1848,6 +1848,8 @@ mod tests {
     #[test]
     fn no_response_before_the_reply_and_the_answer_reaches_the_instance_only() {
         let (t, apps) = setup(&[(1, MANAGER, "1"), (1, MANAGER, "2")]);
+        t.jobs(&apps[1])
+            .expect("another instance of the app, identified and so a name the door knows");
         let mut door = t.door();
         let id = request(
             &mut door,
