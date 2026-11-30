@@ -3,9 +3,19 @@
 //! The numbers: `total` and `free` of the filesystem that holds `/var` (one `statvfs`, cheap, read
 //! on every call), `apps` (the system Flatpak installation) and `data` (the profile homes), which
 //! are directory sizes and so slow on a full disk. Those two are computed off the D-Bus executor,
-//! cached for [`TTL`], recomputed after the Store says the installed apps changed, and a call that
-//! finds the cache stale answers with the old numbers at once and starts a recompute (the service
-//! then sends `SystemUsageChanged`). `system` is what is left of the used space.
+//! cached for [`TTL`], and a call that finds the cache stale answers with the old numbers at once
+//! and starts a recompute (the service then sends `SystemUsageChanged`). `system` is what is left
+//! of the used space.
+//!
+//! The installation is hundreds of thousands of entries (Proton runners, OSTree objects): walking
+//! it fills the kernel's inode and dentry caches, memory charged to this service, and the System
+//! page asks every [`TTL`] while it is open (RUY-1377). So `apps` is walked only when it can have
+//! changed: the installation's fingerprint (`ruya_flatpak::installation::everything`: a few
+//! hundred directory reads) differs from the one at the last walk, the Store said the installed
+//! apps changed ([`SystemUsage::invalidate`]), the last walk failed, or [`FULL_TTL`] has passed
+//! (the backstop for what the fingerprint cannot see, such as an `ostree prune`). Otherwise a
+//! recompute only looks at the fingerprint. The first measurement happens on the first call, not
+//! at service start. `data` (a handful of `readdir`s, partial anyway) is read at every recompute.
 //!
 //! A walk that could not read everything it walked is not reported: its number would count only
 //! what the service may read, so the part is unknown (`-1`). That is the case for `data` today:
@@ -21,6 +31,7 @@
 //! symlink and never crosses into another mount.
 
 use crate::log;
+use ruya_flatpak::installation::{self, Fingerprint};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +40,11 @@ use std::time::Duration;
 
 /// How long computed directory sizes are reused before a call starts a recompute.
 pub const TTL: Duration = Duration::from_secs(60);
+
+/// The longest the installation is trusted without a walk while its fingerprint stays the same:
+/// the backstop for changes the fingerprint cannot see (objects pruned or pulled without a
+/// deployment).
+pub const FULL_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The filesystem that holds apps, games and profile data.
 pub const VAR: &str = "/var";
@@ -74,6 +90,9 @@ pub trait SystemSource: Send + Sync {
     /// The allocated size of the tree under `path`. An error only when `path` itself cannot be
     /// read at all.
     fn tree(&self, path: &str) -> Result<TreeSize, String>;
+    /// What the Flatpak installation at `path` holds, as names only: equal while nothing that
+    /// its size depends on changed. A few hundred directory reads, never a walk of the tree.
+    fn fingerprint(&self, path: &str) -> Fingerprint;
 }
 
 impl<T: SystemSource + ?Sized> SystemSource for Box<T> {
@@ -83,6 +102,10 @@ impl<T: SystemSource + ?Sized> SystemSource for Box<T> {
 
     fn tree(&self, path: &str) -> Result<TreeSize, String> {
         (**self).tree(path)
+    }
+
+    fn fingerprint(&self, path: &str) -> Fingerprint {
+        (**self).fingerprint(path)
     }
 }
 
@@ -135,6 +158,21 @@ struct Cache {
     dirty: bool,
     /// At least one walk finished.
     known: bool,
+    /// The installation's fingerprint when `apps` was last walked (before the walk, so a change
+    /// during it is seen next time); `None` when never, or when that walk failed.
+    apps_fingerprint: Option<Fingerprint>,
+    /// When `apps` was last walked.
+    apps_walked_at: Option<Duration>,
+    /// `invalidate` was called since the last walk began: walk `apps` whatever the fingerprint says.
+    rewalk_apps: bool,
+}
+
+/// What one walk of a tree gave.
+struct Measured {
+    /// `None`: unknown (the walk failed, or could not read everything).
+    bytes: Option<u64>,
+    /// The walk could not even start: worth trying again at the next recompute.
+    failed: bool,
 }
 
 pub struct SystemUsage<S: SystemSource, C: Clock> {
@@ -212,6 +250,7 @@ impl<S: SystemSource, C: Clock> SystemUsage<S, C> {
     /// now on, also when a walk is running right now.
     pub fn invalidate(&self) {
         let mut cache = self.cache();
+        cache.rewalk_apps = true;
         if cache.computing {
             cache.dirty = true;
         } else {
@@ -223,43 +262,71 @@ impl<S: SystemSource, C: Clock> SystemUsage<S, C> {
     /// for the duration of the walks: call it on the blocking pool. A walk that fails leaves that
     /// part unknown; it never fails the call.
     pub fn refresh(&self) -> Refresh {
-        let before = {
+        let (before, rewalk, last_fingerprint, walked_at) = {
             let mut cache = self.cache();
             if cache.computing || !self.is_stale(&cache) {
                 return Refresh::Skipped;
             }
             cache.computing = true;
-            (cache.apps, cache.data, cache.known)
+            // A signal that arrives from here on sets the flag again, for the next recompute.
+            let rewalk = std::mem::take(&mut cache.rewalk_apps);
+            (
+                (cache.apps, cache.data, cache.known),
+                rewalk,
+                cache.apps_fingerprint.clone(),
+                cache.apps_walked_at,
+            )
         };
-        let apps = self.walk(APPS);
-        let data = self.walk(HOMES);
+        // Looked at before the walk: what changes while it runs is seen by the next recompute.
+        let fingerprint = self.source.fingerprint(APPS);
+        let walk_apps = rewalk
+            || last_fingerprint.as_ref() != Some(&fingerprint)
+            || match walked_at {
+                None => true,
+                Some(at) => self.clock.now().saturating_sub(at) >= FULL_TTL,
+            };
+        let measured = walk_apps.then(|| self.walk(APPS));
+        let data = self.walk(HOMES).bytes;
         let now = self.clock.now();
         let mut cache = self.cache();
         cache.computing = false;
-        cache.apps = apps;
+        if let Some(measured) = measured {
+            cache.apps = measured.bytes;
+            cache.apps_fingerprint = (!measured.failed).then_some(fingerprint);
+            cache.apps_walked_at = Some(now);
+        }
         cache.data = data;
         cache.known = true;
         cache.at = if cache.dirty { None } else { Some(now) };
         cache.dirty = false;
-        if before == (apps, data, true) {
+        if before == (cache.apps, data, true) {
             Refresh::Unchanged
         } else {
             Refresh::Changed
         }
     }
 
-    fn walk(&self, path: &str) -> Option<u64> {
+    fn walk(&self, path: &str) -> Measured {
         match self.source.tree(path) {
             Ok(size) if size.partial => {
                 log::warn(&format!(
                     "{path} is not fully readable: its size is unknown"
                 ));
-                None
+                Measured {
+                    bytes: None,
+                    failed: false,
+                }
             }
-            Ok(size) => Some(size.bytes),
+            Ok(size) => Measured {
+                bytes: Some(size.bytes),
+                failed: false,
+            },
             Err(err) => {
                 log::warn(&format!("measuring {path} failed: {err}"));
-                None
+                Measured {
+                    bytes: None,
+                    failed: true,
+                }
             }
         }
     }
@@ -274,7 +341,9 @@ struct FakeInner {
     filesystem: Result<(u64, u64), String>,
     apps: Result<TreeSize, String>,
     data: Result<TreeSize, String>,
-    walks: usize,
+    fingerprint: Fingerprint,
+    apps_walks: usize,
+    data_walks: usize,
 }
 
 impl FakeSource {
@@ -290,7 +359,9 @@ impl FakeSource {
                 filesystem: Ok((total, free)),
                 apps: tree(apps),
                 data: tree(data),
-                walks: 0,
+                fingerprint: Vec::new(),
+                apps_walks: 0,
+                data_walks: 0,
             }),
         }
     }
@@ -311,9 +382,20 @@ impl FakeSource {
         self.inner().data = data;
     }
 
-    /// How many trees were walked (two per recompute).
+    /// What the installation holds now (the disk changed, as far as the fingerprint can tell).
+    pub fn set_fingerprint(&self, names: &[&str]) {
+        self.inner().fingerprint = names.iter().map(|n| (*n).to_owned()).collect();
+    }
+
+    /// How many trees were walked, apps and profile homes together.
     pub fn walks(&self) -> usize {
-        self.inner().walks
+        let inner = self.inner();
+        inner.apps_walks + inner.data_walks
+    }
+
+    /// How many times the installation was walked.
+    pub fn apps_walks(&self) -> usize {
+        self.inner().apps_walks
     }
 }
 
@@ -324,12 +406,17 @@ impl SystemSource for FakeSource {
 
     fn tree(&self, path: &str) -> Result<TreeSize, String> {
         let mut inner = self.inner();
-        inner.walks += 1;
         if path == HOMES {
+            inner.data_walks += 1;
             inner.data.clone()
         } else {
+            inner.apps_walks += 1;
             inner.apps.clone()
         }
+    }
+
+    fn fingerprint(&self, _path: &str) -> Fingerprint {
+        self.inner().fingerprint.clone()
     }
 }
 
@@ -365,6 +452,10 @@ impl SystemSource for LinuxSource {
 
     fn tree(&self, path: &str) -> Result<TreeSize, String> {
         tree_size(Path::new(path))
+    }
+
+    fn fingerprint(&self, path: &str) -> Fingerprint {
+        installation::everything(Path::new(path))
     }
 }
 
@@ -506,6 +597,7 @@ mod tests {
     fn before_the_first_walk_only_total_and_free_are_known() {
         let (_, usage) = core(FakeSource::new(100, 60, 10, 10));
         let now = usage.current();
+        assert_eq!(usage.source.walks(), 0, "nothing is walked at start");
         assert_eq!((now.total_bytes, now.free_bytes), (100, 60));
         assert_eq!(
             (now.apps_bytes, now.data_bytes, now.system_bytes),
@@ -639,6 +731,7 @@ mod tests {
 
         // The disk changed meanwhile: not seen until the cache expires.
         usage.source.set_apps(tree(20));
+        usage.source.set_fingerprint(&["runtime:commit/a/b"]);
         assert_eq!(usage.current().apps_bytes, 10);
 
         clock.advance(Duration::from_secs(1));
@@ -665,6 +758,103 @@ mod tests {
         assert!(!usage.needs_refresh());
     }
 
+    // RUY-1377: the installation is walked when it can have changed, not at every recompute.
+
+    /// Moves the clock `n` recompute intervals on, asking for a recompute each time.
+    fn recompute_often(clock: &FakeClock, usage: &SystemUsage<FakeSource, Arc<FakeClock>>, n: u32) {
+        for _ in 0..n {
+            clock.advance(TTL);
+            usage.refresh();
+        }
+    }
+
+    #[test]
+    fn an_unchanged_installation_is_walked_once_across_many_recomputes() {
+        let (clock, usage) = core(FakeSource::new(100, 60, 10, 10));
+        usage.source.set_fingerprint(&["app/a.b.C"]);
+        assert_eq!(usage.refresh(), Refresh::Changed);
+        assert_eq!(usage.source.apps_walks(), 1);
+        // A day of a System page left open, short of the backstop.
+        recompute_often(&clock, &usage, 1000);
+        assert_eq!(usage.source.apps_walks(), 1);
+        assert_eq!(usage.current().apps_bytes, 10);
+        // The profile homes are still read every time (a handful of readdirs).
+        assert_eq!(usage.source.walks(), 1 + 1001);
+    }
+
+    #[test]
+    fn a_changed_fingerprint_is_walked_once() {
+        let (clock, usage) = core(FakeSource::new(100, 60, 10, 10));
+        usage.source.set_fingerprint(&["app/a.b.C"]);
+        usage.refresh();
+        usage.source.set_apps(tree(25));
+        usage.source.set_fingerprint(&["app/a.b.C", "app/d.e.F"]);
+        clock.advance(TTL);
+        assert_eq!(usage.refresh(), Refresh::Changed);
+        assert_eq!(usage.source.apps_walks(), 2);
+        assert_eq!(usage.current().apps_bytes, 25);
+        recompute_often(&clock, &usage, 5);
+        assert_eq!(
+            usage.source.apps_walks(),
+            2,
+            "the new fingerprint is the baseline"
+        );
+    }
+
+    #[test]
+    fn a_store_signal_is_walked_once_whatever_the_fingerprint_says() {
+        let (clock, usage) = core(FakeSource::new(100, 60, 10, 10));
+        usage.refresh();
+        usage.source.set_apps(tree(15));
+        usage.invalidate();
+        assert_eq!(usage.refresh(), Refresh::Changed);
+        assert_eq!(usage.source.apps_walks(), 2);
+        assert_eq!(usage.current().apps_bytes, 15);
+        recompute_often(&clock, &usage, 5);
+        assert_eq!(usage.source.apps_walks(), 2, "one signal, one walk");
+    }
+
+    #[test]
+    fn the_backstop_walks_an_installation_whose_fingerprint_never_moved() {
+        let (clock, usage) = core(FakeSource::new(100, 60, 10, 10));
+        usage.refresh();
+        usage.source.set_apps(tree(30));
+        clock.advance(FULL_TTL - Duration::from_secs(1));
+        usage.refresh();
+        assert_eq!(usage.source.apps_walks(), 1, "not yet");
+        assert_eq!(usage.current().apps_bytes, 10);
+        clock.advance(TTL);
+        assert_eq!(usage.refresh(), Refresh::Changed);
+        assert_eq!(usage.source.apps_walks(), 2);
+        assert_eq!(usage.current().apps_bytes, 30);
+        // The day starts over from this walk.
+        clock.advance(FULL_TTL - Duration::from_secs(1));
+        usage.refresh();
+        assert_eq!(usage.source.apps_walks(), 2);
+    }
+
+    #[test]
+    fn a_walk_that_failed_is_tried_again_at_the_next_recompute() {
+        let source = FakeSource::new(100, 60, 10, 10);
+        source.set_apps(Err("busy".to_owned()));
+        let (clock, usage) = core(source);
+        usage.refresh();
+        clock.advance(TTL);
+        usage.refresh();
+        assert_eq!(usage.source.apps_walks(), 2, "the fingerprint did not move");
+    }
+
+    #[test]
+    fn a_walk_that_was_partial_waits_for_a_change_like_any_other() {
+        let source = FakeSource::new(100, 60, 10, 10);
+        source.set_apps(partial(3));
+        let (clock, usage) = core(source);
+        usage.refresh();
+        recompute_often(&clock, &usage, 5);
+        assert_eq!(usage.source.apps_walks(), 1);
+        assert_eq!(usage.current().apps_bytes, -1);
+    }
+
     type Rc = Arc<SystemUsage<SignalDuringWalk, Arc<FakeClock>>>;
 
     /// A source that, while it walks, reports a change signal (an install finishing).
@@ -684,6 +874,10 @@ mod tests {
                 usage.invalidate();
             }
             self.inner.tree(path)
+        }
+
+        fn fingerprint(&self, path: &str) -> Fingerprint {
+            self.inner.fingerprint(path)
         }
     }
 

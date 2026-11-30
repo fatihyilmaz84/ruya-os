@@ -1,8 +1,10 @@
 //! Flatpak as the services speak it: the grammar of an app id and the argument lists of the
-//! `flatpak` commands more than one service runs (RUY-923, 03 §4.4). Pure: no I/O and no D-Bus;
+//! `flatpak` commands more than one service runs (RUY-923, 03 §4.4). Pure: no D-Bus;
 //! running a command stays with each service (`ruya-store`'s `flatpak_cli.rs`, `ruya-play`'s
 //! `Runner`). A rule two services need about Flatpak's own formats lives here, not in both.
+//! No I/O, with one exception: `installation`, which only reads directory names (RUY-1377).
 
+pub mod installation;
 pub mod oars;
 pub mod scope;
 

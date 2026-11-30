@@ -757,8 +757,10 @@ STATEOF
     du_apps="$(du -s --block-size=1 -x /var/lib/flatpak 2>/dev/null | awk '{print $1}')"
     echo "du -sx /var/lib/flatpak (hard links counted once): $du_apps"
     if [ -n "$du_apps" ] && [ "$du_apps" -gt 0 ]; then
-        # The service caches apps_bytes (60 s) and a Flathub appstream refresh can land after its first
-        # walk (0.0.48-lead: 7.9 MB against 175 MB): ask again for a while before calling it a mismatch.
+        # The service re-walks the installation only when its fingerprint (deployments, appstream `active`,
+        # remote refs) changes, after the Store's signal or after 24 h (RUY-1377), and looks at that every
+        # 60 s: a Flathub appstream refresh lands after its first walk (0.0.48-lead: 7.9 MB against 175 MB),
+        # so ask again for a while before calling it a mismatch.
         n=0
         while :; do
             d=$((apps - du_apps)); [ "$d" -lt 0 ] && d=$((0 - d))

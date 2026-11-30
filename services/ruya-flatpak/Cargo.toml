@@ -1,9 +1,12 @@
 [package]
 name = "ruya-flatpak"
-description = "RuyaOS Flatpak vocabulary shared by the services: app ids and the argument lists of flatpak commands (pure, no I/O)"
+description = "RuyaOS Flatpak vocabulary shared by the services: app ids and the argument lists of flatpak commands (pure, except `installation`, which only reads directory names)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+tempfile = "3"

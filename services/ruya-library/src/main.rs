@@ -13,12 +13,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use ruya_flatpak::installation::{self, Fingerprint};
 use ruya_library::dbus::{
     gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, OBJECT_PATH,
 };
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::roms::{self, SystemNames};
-use ruya_library::watch::{fingerprint, Fingerprint, Watcher};
+use ruya_library::watch::Watcher;
 use ruya_library::{profile_items, steam};
 use ruya_systems::{Systems, SYSTEMS_FILE};
 use zbus::{MatchRule, MessageStream};
@@ -83,7 +84,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let root = std::env::var_os("RUYA_FLATPAK_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(FLATPAK_ROOT));
-    let baseline = fingerprint(&root);
+    let baseline = installation::apps(&root);
     let sources = Sources {
         lister: lister(session),
         play_root: root.clone(),
@@ -244,13 +245,13 @@ const POLL: Duration = Duration::from_secs(2);
 
 /// Looks at the installation every `POLL`; when apps were installed or removed, scans again and
 /// sends `ItemsChanged` if the list differs (T-163). Runs on its own thread: the scan runs
-/// `flatpak`. The pure change detection is in `ruya_library::watch`.
+/// `flatpak`. The change detection is `ruya_flatpak::installation::apps` and `ruya_library::watch`.
 fn watch_installation(connection: &zbus::Connection, root: &Path, baseline: Fingerprint) {
     let mut watcher = Watcher::new();
     watcher.changed(baseline);
     loop {
         std::thread::sleep(POLL);
-        if !watcher.changed(fingerprint(root)) {
+        if !watcher.changed(installation::apps(root)) {
             continue;
         }
         futures_lite::future::block_on(async {

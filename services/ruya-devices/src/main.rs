@@ -530,8 +530,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         log::warn(&format!("udisks2 not readable yet: {err}"));
     }
 
-    // Directory sizes are measured off the executor, cached, and re-measured when the Store says
-    // the installed apps changed (`sysusage.rs`).
+    // Directory sizes are measured off the executor, on the first call and then only when the
+    // installation changed or the Store says so (`sysusage.rs`); nothing is walked at start.
     let usage: SharedUsage = Arc::new(SystemUsage::new(
         usage_source(session),
         MonotonicClock::new(),
