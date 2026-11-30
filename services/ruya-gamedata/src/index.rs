@@ -7,8 +7,13 @@
 //! ```json
 //! {"version": 1, "entries": [
 //!   {"id": "<32 hex>", "system": "nes", "title": "Game", "region": "USA", "primary": 0,
+//!    "added": 1764460800,
 //!    "members": [{"name": "Game (USA).nes", "size": 40976, "sha1": "<40 hex>"}]}]}
 //! ```
+//!
+//! `added` is when the mover copied the entry in, seconds since the epoch (the ROM Manager's
+//! `added`, RUY-1366); every entry has it (not in production: no index without it is read, owner
+//! 2026-11-27).
 //!
 //! An entry whose `system` is `""` needs a system (ADR-048 A11 point 6: its extension names no
 //! system, or several): it is kept in the index and its files in the folder `needs-system/`
@@ -48,6 +53,9 @@ pub const MAX_TITLE: usize = 256;
 pub const MAX_REGION: usize = 64;
 /// The most entries one page has, and the most sha1s or ids a filter names.
 pub const MAX_PAGE: usize = 500;
+/// The location id of the internal collection (/var/lib/ruyaos/roms; ADR-048 A12.1 point 1): the
+/// one location of v1.
+pub const INTERNAL_LOCATION: &str = "internal";
 
 /// One member file of an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,9 +76,29 @@ pub struct Entry {
     pub members: Vec<Member>,
     /// The member whose hashes are the record's (A10 point 6); always an index into `members`.
     primary: usize,
+    /// When the mover copied it in, seconds since the epoch.
+    pub added: u64,
 }
 
 impl Entry {
+    /// Its location: every entry is in the internal collection until in-place locations exist
+    /// (RUY-1420 adds where else an entry may be).
+    pub fn location(&self) -> &'static str {
+        INTERNAL_LOCATION
+    }
+
+    /// It matched an identification database entry: never until identification exists (a later
+    /// ticket), so its `match` is `""`.
+    pub fn identified(&self) -> bool {
+        false
+    }
+
+    /// Every member can be opened now: always for the internal collection (a drive's entry can
+    /// be absent once in-place locations exist, RUY-1420).
+    pub fn available(&self) -> bool {
+        true
+    }
+
     /// The primary member (A10 point 6: the file itself; for cue/gdi the first data track; for m3u
     /// the first disc's primary), whose sha1 is the record's `hashes.sha1`.
     pub fn primary(&self) -> &Member {
@@ -109,6 +137,7 @@ impl Entry {
         title: String,
         primary: usize,
         members: Vec<Member>,
+        added: u64,
         systems: &Systems,
     ) -> Result<Entry, String> {
         check_entry(
@@ -118,6 +147,7 @@ impl Entry {
                 title,
                 region: None,
                 primary,
+                added,
                 members: members
                     .into_iter()
                     .map(|m| MemberDoc {
@@ -156,6 +186,7 @@ struct EntryDoc {
     region: Option<String>,
     #[serde(default)]
     primary: usize,
+    added: u64,
     members: Vec<MemberDoc>,
 }
 
@@ -190,6 +221,7 @@ struct EntryOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     region: Option<&'a str>,
     primary: usize,
+    added: u64,
     members: Vec<MemberOut<'a>>,
 }
 
@@ -208,6 +240,7 @@ impl<'a> EntryOut<'a> {
             title: &e.title,
             region: e.region.as_deref(),
             primary: e.primary,
+            added: e.added,
             members: e
                 .members
                 .iter()
@@ -291,6 +324,7 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         region: doc.region,
         members,
         primary: doc.primary,
+        added: doc.added,
     })
 }
 
@@ -432,10 +466,19 @@ impl Index {
     /// One page of the entries `filter` takes: `offset` of them skipped, at most `limit` (capped
     /// at `MAX_PAGE`) returned.
     pub fn page(&self, filter: &Filter, offset: u32, limit: u32) -> Vec<&Entry> {
+        self.page_of(|e| filter.takes(e), offset, limit)
+    }
+
+    /// One page of the manager's entries (`ManageList`): those that need a system included.
+    pub fn manage_page(&self, filter: &ManageFilter, offset: u32, limit: u32) -> Vec<&Entry> {
+        self.page_of(|e| filter.takes(e), offset, limit)
+    }
+
+    fn page_of(&self, takes: impl Fn(&Entry) -> bool, offset: u32, limit: u32) -> Vec<&Entry> {
         let limit = (limit as usize).min(MAX_PAGE);
         self.entries
             .iter()
-            .filter(|e| filter.takes(e))
+            .filter(|e| takes(e))
             .skip(offset as usize)
             .take(limit)
             .collect()
@@ -443,12 +486,25 @@ impl Index {
 
     /// How many entries `filter` takes and the bytes of all their members (a set counts once).
     pub fn count(&self, filter: &Filter) -> (u64, u64) {
-        self.entries
-            .iter()
-            .filter(|e| filter.takes(e))
-            .fold((0, 0), |(n, bytes), e| {
-                (n + 1, bytes.saturating_add(e.bytes()))
-            })
+        count_of(self.entries.iter().filter(|e| filter.takes(e)))
+    }
+
+    /// How many entries each system has and the bytes of all their members, in one pass (a set
+    /// counts once; an entry that needs a system is under `""`).
+    pub fn per_system(&self) -> HashMap<&str, (u64, u64)> {
+        let mut counts: HashMap<&str, (u64, u64)> = HashMap::new();
+        for e in &self.entries {
+            let (n, bytes) = counts.entry(e.system.as_str()).or_default();
+            *n += 1;
+            *bytes = bytes.saturating_add(e.bytes());
+        }
+        counts
+    }
+
+    /// How many entries `location` holds and the bytes of all their members, those that need a
+    /// system included.
+    pub fn at_location(&self, location: &str) -> (u64, u64) {
+        count_of(self.entries.iter().filter(|e| e.location() == location))
     }
 
     pub fn len(&self) -> usize {
@@ -498,13 +554,96 @@ impl Filter {
 
     /// An entry that needs a system is taken by no filter (module docs).
     fn takes(&self, e: &Entry) -> bool {
-        !e.needs_system()
-            && self.system.as_ref().map_or(true, |s| *s == e.system)
+        !e.needs_system() && self.matches(e)
+    }
+
+    /// Every key given holds for `e` (the needs-system rule aside: the manager's filter lists
+    /// those entries too).
+    fn matches(&self, e: &Entry) -> bool {
+        self.system.as_ref().map_or(true, |s| *s == e.system)
             && self
                 .sha1s
                 .as_ref()
                 .map_or(true, |l| l.contains(&e.primary().sha1))
             && self.ids.as_ref().map_or(true, |l| l.contains(&e.id))
+    }
+}
+
+/// The entry count and the member bytes of `entries` (a set counts once; the bytes saturate).
+fn count_of<'a>(entries: impl Iterator<Item = &'a Entry>) -> (u64, u64) {
+    entries.fold((0, 0), |(n, bytes), e| {
+        (n + 1, bytes.saturating_add(e.bytes()))
+    })
+}
+
+/// `ManageList`'s `state` filter (ADR-048 A12.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryState {
+    /// No identification database entry matched it: every entry until identification exists.
+    Unidentified,
+    /// Its system is `""`.
+    NeedsSystem,
+    /// It cannot be opened now: none while every entry is in the internal collection.
+    Unavailable,
+}
+
+impl EntryState {
+    /// The state of its word; `None` for any other word.
+    pub fn parse(word: &str) -> Option<EntryState> {
+        match word {
+            "unidentified" => Some(EntryState::Unidentified),
+            "needs-system" => Some(EntryState::NeedsSystem),
+            "unavailable" => Some(EntryState::Unavailable),
+            _ => None,
+        }
+    }
+
+    fn holds(self, e: &Entry) -> bool {
+        match self {
+            EntryState::Unidentified => !e.identified(),
+            EntryState::NeedsSystem => e.needs_system(),
+            EntryState::Unavailable => !e.available(),
+        }
+    }
+}
+
+/// The filter of `ManageList` (ADR-048 A12.8): `ListEntries`' `system` and `ids` with their
+/// rules, plus `location` and `state`; every key given must hold. Unlike [`Filter`] it takes the
+/// entries that need a system.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManageFilter {
+    keys: Filter,
+    location: Option<String>,
+    state: Option<EntryState>,
+}
+
+impl ManageFilter {
+    /// `InvalidArgument` for what `Filter::new` refuses, and for a location that is neither
+    /// [`INTERNAL_LOCATION`] nor a location id (32 lowercase hex digits, the entry ids' form; one
+    /// that names no location takes nothing).
+    pub fn new(
+        system: Option<String>,
+        ids: Option<Vec<String>>,
+        location: Option<String>,
+        state: Option<EntryState>,
+    ) -> Result<ManageFilter, Status> {
+        if location
+            .as_deref()
+            .is_some_and(|l| l != INTERNAL_LOCATION && !ruya_ids::valid_entry_id(l))
+        {
+            return Err(Status::InvalidArgument);
+        }
+        Ok(ManageFilter {
+            keys: Filter::new(system, None, ids)?,
+            location,
+            state,
+        })
+    }
+
+    fn takes(&self, e: &Entry) -> bool {
+        self.keys.matches(e)
+            && self.location.as_ref().map_or(true, |l| l == e.location())
+            && self.state.map_or(true, |s| s.holds(e))
     }
 }
 
@@ -541,10 +680,16 @@ pub(crate) mod tests {
             })
             .collect();
         format!(
-            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "members": [{}]}}"#,
+            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "added": {}, "members": [{}]}}"#,
             id(n),
+            added_at(n),
             members.join(", ")
         )
+    }
+
+    /// The `added` time of `entry_json(n, ..)`.
+    pub(crate) fn added_at(n: u8) -> u64 {
+        1_700_000_000 + u64::from(n)
     }
 
     pub(crate) fn doc(entries: &[String]) -> String {
@@ -660,6 +805,9 @@ pub(crate) mod tests {
                 r#"{"version": 1, "entries": [], "extra": 1}"#.to_owned(),
                 doc(&[entry_json(1, "nes", "A", 1)
                     .replace(r#""members""#, r#""bios": [], "members""#)]),
+                // Every entry has its `added` (module docs).
+                doc(&[entry_json(1, "nes", "A", 1)
+                    .replace(&format!(r#""added": {}, "#, added_at(1)), "")]),
             ]
         {
             assert!(Index::parse(&bad, &s).is_err(), "{bad}");
@@ -724,6 +872,7 @@ pub(crate) mod tests {
                 size: 7,
                 sha1: sha(9),
             }],
+            1_764_460_800,
             &s,
         )
         .unwrap();
@@ -745,6 +894,8 @@ pub(crate) mod tests {
         );
         assert_eq!(back.get(&id(2)).unwrap().region.as_deref(), Some("Europe"));
         assert_eq!(back.get(&id(3)).unwrap().primary_index(), 1);
+        assert_eq!(back.get(&id(1)).unwrap().added, 1_764_460_800);
+        assert_eq!(back.get(&id(2)).unwrap().added, added_at(2));
         // An id that is there already is not added twice.
         assert_eq!(grown.with_added(vec![added]).len(), 3);
     }
@@ -757,20 +908,30 @@ pub(crate) mod tests {
             size: 1,
             sha1: sha(1),
         };
-        assert!(Entry::new(id(1), "snes".into(), "T".into(), 0, vec![m("a")], &s).is_err());
+        assert!(Entry::new(id(1), "snes".into(), "T".into(), 0, vec![m("a")], 0, &s).is_err());
         assert!(Entry::new(
             id(1),
             "nes".into(),
             "a\u{202e}b".into(),
             0,
             vec![m("a")],
+            0,
             &s
         )
         .is_err());
-        assert!(Entry::new(id(1), "nes".into(), "T".into(), 1, vec![m("a")], &s).is_err());
-        assert!(Entry::new(id(1), "nes".into(), "T".into(), 0, vec![m("a"), m("a")], &s).is_err());
-        assert!(Entry::new("x".into(), "nes".into(), "T".into(), 0, vec![m("a")], &s).is_err());
-        assert!(Entry::new(id(1), "".into(), "T".into(), 0, vec![m("a")], &s).is_ok());
+        assert!(Entry::new(id(1), "nes".into(), "T".into(), 1, vec![m("a")], 0, &s).is_err());
+        assert!(Entry::new(
+            id(1),
+            "nes".into(),
+            "T".into(),
+            0,
+            vec![m("a"), m("a")],
+            0,
+            &s
+        )
+        .is_err());
+        assert!(Entry::new("x".into(), "nes".into(), "T".into(), 0, vec![m("a")], 0, &s).is_err());
+        assert!(Entry::new(id(1), "".into(), "T".into(), 0, vec![m("a")], 0, &s).is_ok());
     }
 
     fn sample() -> Index {
@@ -859,5 +1020,106 @@ pub(crate) mod tests {
             Some(vec![id(1); MAX_PAGE])
         )
         .is_ok());
+    }
+
+    fn manage(
+        system: Option<&str>,
+        ids: Option<Vec<String>>,
+        location: Option<&str>,
+        state: Option<EntryState>,
+    ) -> Result<ManageFilter, Status> {
+        ManageFilter::new(
+            system.map(str::to_owned),
+            ids,
+            location.map(str::to_owned),
+            state,
+        )
+    }
+
+    /// ADR-048 A12.8: the manager's list holds the entries that need a system (system ""), and
+    /// its four keys narrow together; v1 has one location and no identification.
+    #[test]
+    fn the_manage_filter_lists_every_entry_and_narrows_by_its_keys() {
+        let (index, _) = parse(&doc(&[
+            entry_json(1, "", "Needs", 2),
+            entry_json(2, "nes", "B", 1),
+            entry_json(3, "psx", "C", 1),
+        ]));
+        let page = |f: ManageFilter| ids_of(index.manage_page(&f, 0, 500));
+        let all = [id(1), id(2), id(3)];
+        assert_eq!(page(ManageFilter::default()), all);
+        assert_eq!(
+            page(manage(Some("nes"), None, None, None).unwrap()),
+            [id(2)]
+        );
+        assert_eq!(
+            page(manage(None, Some(vec![id(1), id(3)]), None, None).unwrap()),
+            [id(1), id(3)]
+        );
+        assert_eq!(
+            page(manage(None, None, Some(INTERNAL_LOCATION), None).unwrap()),
+            all
+        );
+        assert!(page(manage(None, None, Some(&id(9)), None).unwrap()).is_empty());
+        let state = |s: &str| manage(None, None, None, EntryState::parse(s)).unwrap();
+        assert_eq!(page(state("needs-system")), [id(1)]);
+        assert_eq!(page(state("unidentified")), all);
+        assert!(page(state("unavailable")).is_empty());
+        // Keys narrow together: a needs-system entry is no nes entry.
+        assert!(
+            page(manage(Some("nes"), None, None, Some(EntryState::NeedsSystem)).unwrap())
+                .is_empty()
+        );
+        // Pages follow offset and limit as ListEntries' do.
+        assert_eq!(
+            ids_of(index.manage_page(&ManageFilter::default(), 1, 1)),
+            [id(2)]
+        );
+        // ListEntries' filter still leaves the entry that needs a system out.
+        assert_eq!(
+            ids_of(index.page(&Filter::default(), 0, 500)),
+            [id(2), id(3)]
+        );
+    }
+
+    #[test]
+    fn a_bad_manage_filter_value_is_invalid() {
+        let bad = Err(Status::InvalidArgument);
+        assert_eq!(manage(Some("NES"), None, None, None), bad);
+        assert_eq!(manage(None, Some(vec!["../x".into()]), None, None), bad);
+        assert_eq!(
+            manage(None, Some(vec![id(1); MAX_PAGE + 1]), None, None),
+            bad
+        );
+        for location in [
+            "",
+            "Internal",
+            "/var/lib/ruyaos/roms",
+            "usb",
+            &"A".repeat(32),
+        ] {
+            assert_eq!(manage(None, None, Some(location), None), bad, "{location}");
+        }
+        for word in ["", "missing", "Unidentified", "needs_system"] {
+            assert_eq!(EntryState::parse(word), None, "{word}");
+        }
+        assert!(manage(None, Some(vec![id(1); MAX_PAGE]), Some(&id(1)), None).is_ok());
+    }
+
+    /// One pass gives every system's count and bytes; the location's count holds every entry.
+    #[test]
+    fn per_system_and_location_counts_take_each_set_once() {
+        // Members are 0, 10 and 20 bytes (`entry_json`).
+        let (index, _) = parse(&doc(&[
+            entry_json(1, "psx", "Set", 3),
+            entry_json(2, "psx", "One", 2),
+            entry_json(3, "", "Needs", 2),
+        ]));
+        let counts = index.per_system();
+        assert_eq!(counts.get("psx"), Some(&(2, 30 + 10)));
+        assert_eq!(counts.get(""), Some(&(1, 10)));
+        assert_eq!(counts.get("nes"), None);
+        assert_eq!(index.at_location(INTERNAL_LOCATION), (3, 50));
+        assert_eq!(index.at_location(&id(9)), (0, 0));
     }
 }

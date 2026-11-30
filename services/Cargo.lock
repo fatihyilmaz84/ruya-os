@@ -1234,6 +1234,7 @@ dependencies = [
  "ruya-contract-test",
  "ruya-fs",
  "ruya-ids",
+ "ruya-jobs",
  "ruya-systems",
  "serde",
  "serde_json",

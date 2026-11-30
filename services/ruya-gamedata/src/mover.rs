@@ -15,7 +15,7 @@
 //!    never the primary alone; a single file also when it is a member of a known set, so it is not
 //!    counted twice) is `duplicate`;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
-//!    entry has it. Before anything is copied the job's planned sets are written to `pending.json`
+//!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
 //!    (the service's state, beside the index): the start-up [`sweep`] removes only what it names;
 //! 4. the index would stay within `MAX_INDEX` (`index-full`), and /var has the set's bytes free
 //!    above `ruya_ids::ROM_RESERVE_BYTES` (`no-space`; `statvfs` before each set, A11 point 5);
@@ -200,6 +200,9 @@ pub struct Job<'a, C: CollectionFs, S: Staging> {
     pub random: &'a mut dyn FnMut() -> io::Result<[u8; ENTRY_ID_BYTES]>,
     /// The largest index file the job may grow: `MAX_INDEX` (smaller in tests).
     pub index_cap: u64,
+    /// When the job runs, seconds since the epoch: every entry it adds has this `added` (the
+    /// caller reads the clock; RUY-1366).
+    pub added: u64,
 }
 
 /// What a job did: per entry given, its new id or its problem, in order; and the new ids (the
@@ -560,7 +563,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             }
         };
         let id = new_id(job.random, &known)?;
-        let entry = match Entry::new(id, system, title, e.primary, members, &systems) {
+        let entry = match Entry::new(id, system, title, e.primary, members, job.added, &systems) {
             Ok(entry) => entry,
             Err(why) => {
                 eprintln!("ruya-gamedata: import: entry {at}: {why}");
@@ -962,6 +965,8 @@ mod tests {
 
     /// ruya-romimport's uid in these tests.
     const HELPER: u32 = 977;
+    /// The clock of the jobs in these tests: every entry they add has it as `added`.
+    const ADDED: u64 = 1_764_460_800;
 
     fn systems() -> Systems {
         Systems::parse(
@@ -1175,6 +1180,7 @@ mod tests {
                 free_bytes: &move || Ok(free),
                 random: &mut random,
                 index_cap: self.index_cap,
+                added: ADDED,
             };
             import(&self.collection, &mut job, entries)
         }
@@ -1300,6 +1306,8 @@ mod tests {
             (one.system.as_str(), one.title.as_str()),
             ("nes", "Plain (USA)")
         );
+        // Every entry the job added has the job's time as `added`, read back from the file.
+        assert!([set, cue, one].iter().all(|e| e.added == ADDED));
         // On disk: the sets under needs-system/, the file under nes/, nothing hidden left.
         let mut want = vec![
             "needs-system".to_owned(),
@@ -1769,7 +1777,7 @@ mod tests {
     fn a_left_out_entry_survives_an_import_byte_for_byte() {
         let mut w = World::new();
         let kept = format!(
-            r#"{{"id": "{}", "system": "snes", "title": "Kept", "members": [{{"name": "k.sfc", "size": 3, "sha1": "{}"}}]}}"#,
+            r#"{{"id": "{}", "system": "snes", "title": "Kept", "added": 5, "members": [{{"name": "k.sfc", "size": 3, "sha1": "{}"}}]}}"#,
             id(1),
             "a".repeat(40)
         );
@@ -1889,6 +1897,7 @@ mod tests {
                     free_bytes: &|| Ok(u64::MAX),
                     random: &mut random,
                     index_cap: MAX_INDEX,
+                    added: ADDED,
                 };
                 import(&shared, &mut job, &[set]).unwrap()
             })

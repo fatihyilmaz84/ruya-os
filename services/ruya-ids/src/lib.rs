@@ -57,6 +57,9 @@ pub const MAX_ENTRY_MEMBERS: usize = 128;
 /// ruya-gamedata's mover before each set it copies in; A12.1's `free` of the internal location
 /// is what is left above it.
 pub const ROM_RESERVE_BYTES: u64 = 2 << 30;
+/// The most bytes of the ROM Manager's `Candidates` query (ADR-048 A12.8): ruya-gamedata refuses
+/// a longer one, and Platform1's manager door before it forwards.
+pub const MAX_ROM_QUERY: usize = 256;
 
 /// What a Library1 item id names (ADR-041): the source and the id inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

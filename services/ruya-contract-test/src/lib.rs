@@ -241,6 +241,46 @@ pub fn member_comments(xml: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(comments)
 }
 
+/// The value of the annotation `name` on each method, signal and property of a contract file that
+/// carries it, keyed `<interface>.<member>` (an annotation of the interface itself is not a
+/// member's). The tests that hold an allow-list to the contract read who may call a member from
+/// it (`org.ruyaos.Caller`, ADR-048 A12.2 point 4), so no test names the members.
+pub fn member_annotations(xml: &str, name: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut found = BTreeMap::new();
+    let mut reader = StrictReader::new(xml);
+    let mut interface: Option<String> = None;
+    let mut member: Option<String> = None;
+    loop {
+        match reader.next_event()? {
+            Event::Start(e) => match e.name().as_ref() {
+                b"interface" => interface = Some(required(&e, "name", "interface")?),
+                b"method" | b"signal" | b"property" => {
+                    let Some(iface) = interface.as_deref() else {
+                        return Err("a member outside an interface".to_owned());
+                    };
+                    member = Some(format!("{iface}.{}", required(&e, "name", "member")?));
+                }
+                _ => {}
+            },
+            Event::Empty(e) if e.name().as_ref() == b"annotation" => {
+                if let Some(key) = member.as_ref() {
+                    if required(&e, "name", "annotation")? == name {
+                        found.insert(key.clone(), required(&e, "value", "annotation")?);
+                    }
+                }
+            }
+            Event::End(e) => match e.name().as_ref() {
+                b"method" | b"signal" | b"property" => member = None,
+                b"interface" => interface = None,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
 /// Compares what a service serves for `interface` with the contract's `interface`.
 ///
 /// Every member must be the same on both sides, with the same shape. `not_built` names the
@@ -650,6 +690,25 @@ mod tests {
         assert_eq!(check(SERVED), Ok(()));
     }
 
+    /// A member's annotation is read with its member; an interface's, or another name, is not.
+    #[test]
+    fn member_annotations_name_the_members_that_carry_one() {
+        let xml = CONTRACT.replace(
+            "<interface name=\"org.example.One\">",
+            "<interface name=\"org.example.One\">\n    <annotation name=\"x\" value=\"iface\"/>",
+        );
+        assert_eq!(
+            member_annotations(&xml, "x").unwrap(),
+            BTreeMap::from([("org.example.One.Get".to_owned(), "y".to_owned())])
+        );
+        assert!(member_annotations(&xml, "z").unwrap().is_empty());
+        let served = member_annotations(SERVED, "org.freedesktop.DBus.Property.EmitsChangedSignal");
+        assert_eq!(
+            served.unwrap().keys().collect::<Vec<_>>(),
+            ["org.example.One.Level"]
+        );
+    }
+
     /// RUY-403: T-454, `GetBrightness` served `su` where the contract says `(su)`.
     #[test]
     fn a_changed_return_type_is_a_difference() {
@@ -842,7 +901,11 @@ mod tests {
         assert_eq!(
             short,
             [
+                "GameData1.xml Candidate",
                 "GameData1.xml Entry",
+                "GameData1.xml Location",
+                "GameData1.xml ManageEntry",
+                "GameData1.xml Settings",
                 "Input1.xml Device",
                 "Input1.xml Player",
                 "Library1.xml Installation",
