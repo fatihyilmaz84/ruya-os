@@ -130,14 +130,7 @@ pub fn parse<T: Line>(bytes: &[u8], format: u64) -> Result<Loaded<T>, Unreadable
     let Some((found, mut counter)) = numbers else {
         return corrupt("its first line is not a job-table header");
     };
-    if found > format {
-        return Err(Unreadable::Newer(found));
-    }
-    if found != format {
-        return Err(Unreadable::Corrupt(format!(
-            "its format {found} is not {format}"
-        )));
-    }
+    check_format(found, format)?;
     let mut jobs: Vec<T> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut dropped = 0;
@@ -158,80 +151,101 @@ pub fn parse<T: Line>(bytes: &[u8], format: u64) -> Result<Loaded<T>, Unreadable
     })
 }
 
-/// A service's job-table file.
+/// The format rule of the damage policy: a file of a newer format than the service's is
+/// [`Unreadable::Newer`] (left alone), any other format but the service's (format 0, an older
+/// one) is corrupt. Every [`StateFile`] parser checks its format with it.
+pub fn check_format(found: u64, format: u64) -> Result<(), Unreadable> {
+    if found > format {
+        return Err(Unreadable::Newer(found));
+    }
+    if found != format {
+        return Err(Unreadable::Corrupt(format!(
+            "its format {found} is not {format}"
+        )));
+    }
+    Ok(())
+}
+
+/// What [`StateFile::load`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateRead<T> {
+    /// No file: the caller starts from its defaults.
+    Absent,
+    /// The file, parsed.
+    Parsed(T),
+    /// The file was damaged and is moved aside to `<name>.corrupt`: start from the defaults.
+    Quarantined,
+    /// The file is left as it is (a newer format, or the move aside failed): start from the
+    /// defaults, kept in memory only until the next start.
+    LeftAlone,
+}
+
+/// The one holder of this module's damage policy for a small state file of rebuildable data
+/// (`services/PATTERNS.md`, "A damaged state file"): a job table ([`TableFile`]) and ruya-gamedata's
+/// manager settings. The caller parses (with [`check_format`] for its format); this decides what
+/// a damaged file becomes, when the state is kept in memory only, and that `save` and `remove`
+/// then do nothing.
 #[derive(Debug)]
-pub struct TableFile {
+pub struct StateFile {
     path: PathBuf,
-    format: u64,
+    cap: u64,
+    /// What the file is, for the journal ("job table", "settings").
+    what: &'static str,
     memory_only: bool,
 }
 
-impl TableFile {
-    /// The table at `path` (its folder is the service's own, trusted) of `format`, the format
-    /// this service writes.
-    pub fn new(path: impl Into<PathBuf>, format: u64) -> TableFile {
-        TableFile {
+impl StateFile {
+    /// The file at `path` (its folder is the service's own, trusted), at most `cap` bytes.
+    pub fn new(path: impl Into<PathBuf>, cap: u64, what: &'static str) -> StateFile {
+        StateFile {
             path: path.into(),
-            format,
+            cap,
+            what,
             memory_only: false,
         }
     }
 
-    /// The file's path.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Where a corrupt file goes: `<name>.corrupt`, next to it.
-    pub fn corrupt_path(&self) -> PathBuf {
-        corrupt_path(&self.path)
-    }
-
-    /// Whether this start keeps the table in memory only (see the module).
+    /// Whether this start keeps the state in memory only.
     pub fn memory_only(&self) -> bool {
         self.memory_only
     }
 
-    /// Read the table once at start. Never fails: an absent file is an empty table, a damaged one
-    /// is moved aside or left alone as the module says, and what happened is logged once.
-    pub fn load<T: Line>(&mut self) -> Loaded<T> {
-        let bytes = match self.read() {
+    /// Read the file once at start with `parse`. Never fails: what was found is the answer, a
+    /// damaged file is moved aside (or left alone when that fails, memory-only), a newer format
+    /// is left alone (memory-only), and what happened is logged once.
+    pub fn load<T>(&mut self, parse: impl FnOnce(&[u8]) -> Result<T, Unreadable>) -> StateRead<T> {
+        let bytes = match read_capped(&self.path, self.cap) {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return Loaded::empty(),
+            Ok(None) => return StateRead::Absent,
             Err(e) => return self.quarantine(&format!("it cannot be read ({e})")),
         };
-        match parse(&bytes, self.format) {
-            Ok(loaded) => {
-                if loaded.dropped > 0 {
-                    eprintln!(
-                        "job table {}: {} unreadable lines dropped",
-                        self.path.display(),
-                        loaded.dropped
-                    );
-                }
-                loaded
-            }
+        match parse(&bytes) {
+            Ok(parsed) => StateRead::Parsed(parsed),
             Err(Unreadable::Newer(found)) => {
                 self.memory_only = true;
                 eprintln!(
-                    "job table {}: format {found} is newer than {} (a newer image wrote it); \
-                     left as it is, the table is kept in memory only until the next start",
-                    self.path.display(),
-                    self.format
+                    "{} {}: format {found} is newer than this service's (a newer image wrote it); \
+                     left as it is, kept in memory only until the next start",
+                    self.what,
+                    self.path.display()
                 );
-                Loaded::empty()
+                StateRead::LeftAlone
             }
             Err(Unreadable::Corrupt(why)) => self.quarantine(&why),
         }
     }
 
-    /// Write the table (atomically, 0600); nothing in memory-only mode. The caller serialises
-    /// its calls (the temporary file's name is fixed).
-    pub fn save<T: Line>(&self, counter: u64, jobs: &[T]) -> io::Result<()> {
+    /// Write `bytes` (atomically, 0600); nothing in memory-only mode. The caller serialises its
+    /// calls (the temporary file's name is fixed).
+    pub fn save(&self, bytes: &[u8]) -> io::Result<()> {
         if self.memory_only {
             return Ok(());
         }
-        ruya_fs::write_atomic(&self.path, encode(self.format, counter, jobs).as_bytes())
+        ruya_fs::write_atomic(&self.path, bytes)
     }
 
     /// Remove the file (no file is not an error); nothing in memory-only mode.
@@ -245,41 +259,107 @@ impl TableFile {
         }
     }
 
-    fn read(&self) -> io::Result<Option<Vec<u8>>> {
-        read_capped(&self.path, MAX_TABLE_BYTES)
-    }
-
-    /// Move the damaged file to `<name>.corrupt` and start empty; memory-only when that fails.
-    fn quarantine<T>(&mut self, why: &str) -> Loaded<T> {
-        let mut loaded = Loaded::empty();
+    /// Move the damaged file aside; memory-only when that fails.
+    fn quarantine<T>(&mut self, why: &str) -> StateRead<T> {
+        let aside = corrupt_path(&self.path);
         match move_aside(&self.path) {
             Ok(()) => {
-                loaded.quarantined = true;
                 eprintln!(
-                    "job table {} is damaged: {why}; moved to {}, starting with an empty table",
+                    "{} {} is damaged: {why}; moved to {}, starting from nothing",
+                    self.what,
                     self.path.display(),
-                    self.corrupt_path().display()
+                    aside.display()
                 );
+                StateRead::Quarantined
             }
             Err(e) => {
                 self.memory_only = true;
                 eprintln!(
-                    "job table {} is damaged: {why}; moving it to {} failed ({e}), the table is \
-                     kept in memory only until the next start",
+                    "{} {} is damaged: {why}; moving it to {} failed ({e}), kept in memory only \
+                     until the next start",
+                    self.what,
                     self.path.display(),
-                    self.corrupt_path().display()
+                    aside.display()
                 );
+                StateRead::LeftAlone
             }
         }
-        loaded
     }
 }
 
-/// The read of this module's damage policy: the bytes of the file at `path`, `None` when nothing
-/// is there. A link, a folder or a device is refused by `ruya_fs::open_file` (an error, so
-/// damaged); one byte past `cap` is read so a longer file is seen as such. A job table reads
-/// through it ([`TableFile::load`]), and so does another small state file under the same policy.
-pub fn read_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
+/// A service's job-table file: the job table's format on a [`StateFile`].
+#[derive(Debug)]
+pub struct TableFile {
+    file: StateFile,
+    format: u64,
+}
+
+impl TableFile {
+    /// The table at `path` (its folder is the service's own, trusted) of `format`, the format
+    /// this service writes.
+    pub fn new(path: impl Into<PathBuf>, format: u64) -> TableFile {
+        TableFile {
+            file: StateFile::new(path, MAX_TABLE_BYTES, "job table"),
+            format,
+        }
+    }
+
+    /// The file's path.
+    pub fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    /// Where a corrupt file goes: `<name>.corrupt`, next to it.
+    pub fn corrupt_path(&self) -> PathBuf {
+        corrupt_path(self.file.path())
+    }
+
+    /// Whether this start keeps the table in memory only (see the module).
+    pub fn memory_only(&self) -> bool {
+        self.file.memory_only()
+    }
+
+    /// Read the table once at start. Never fails: an absent file is an empty table, a damaged one
+    /// is moved aside or left alone as the module says, and what happened is logged once.
+    pub fn load<T: Line>(&mut self) -> Loaded<T> {
+        let format = self.format;
+        match self.file.load(|bytes| parse(bytes, format)) {
+            StateRead::Parsed(loaded) => {
+                if loaded.dropped > 0 {
+                    eprintln!(
+                        "job table {}: {} unreadable lines dropped",
+                        self.path().display(),
+                        loaded.dropped
+                    );
+                }
+                loaded
+            }
+            StateRead::Quarantined => Loaded {
+                quarantined: true,
+                ..Loaded::empty()
+            },
+            StateRead::Absent | StateRead::LeftAlone => Loaded::empty(),
+        }
+    }
+
+    /// Write the table (atomically, 0600); nothing in memory-only mode. The caller serialises
+    /// its calls (the temporary file's name is fixed).
+    pub fn save<T: Line>(&self, counter: u64, jobs: &[T]) -> io::Result<()> {
+        self.file
+            .save(encode(self.format, counter, jobs).as_bytes())
+    }
+
+    /// Remove the file (no file is not an error); nothing in memory-only mode.
+    pub fn remove(&self) -> io::Result<()> {
+        self.file.remove()
+    }
+}
+
+/// The read of this module's damage policy ([`StateFile::load`]): the bytes of the file at
+/// `path`, `None` when nothing is there. A link, a folder or a device is refused by
+/// `ruya_fs::open_file` (an error, so damaged); one byte past `cap` is read so a longer file is
+/// seen as such.
+fn read_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
     let file = match ruya_fs::open_file(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -299,11 +379,9 @@ pub fn corrupt_path(path: &Path) -> PathBuf {
 
 /// The quarantine of this module's damage policy: renames the file at `path` (its folder is the
 /// service's own) to [`corrupt_path`], whatever is at that name, a file or a folder, removed first
-/// (one kept, the older one replaced). A job table uses it through [`TableFile::load`]; another
-/// small state file of rebuildable data under the same policy (`services/PATTERNS.md`, "A damaged
-/// state file": ruya-gamedata's manager settings) calls it directly. An error leaves the file
-/// where it was: the caller then keeps its state in memory only until the next start.
-pub fn move_aside(path: &Path) -> io::Result<()> {
+/// (one kept, the older one replaced); only [`StateFile`] calls it. An error leaves the file where
+/// it was: the state is then kept in memory only until the next start.
+fn move_aside(path: &Path) -> io::Result<()> {
     let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -590,5 +668,44 @@ mod tests {
         t.save(0, &[job("job-1")]).unwrap();
         let mode = std::fs::metadata(t.path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// The one format rule every StateFile parser shares: newer is left alone, any other is
+    /// corrupt.
+    #[test]
+    fn check_format_tells_newer_from_corrupt() {
+        assert_eq!(check_format(2, 2), Ok(()));
+        assert_eq!(check_format(3, 2), Err(Unreadable::Newer(3)));
+        assert!(matches!(check_format(1, 2), Err(Unreadable::Corrupt(_))));
+        assert!(matches!(check_format(0, 2), Err(Unreadable::Corrupt(_))));
+    }
+
+    /// A StateFile with another parser (a settings file) gets the same outcomes: absent, parsed,
+    /// quarantined (one `.corrupt` kept), and memory-only for a newer format, where save writes
+    /// nothing.
+    #[test]
+    fn a_state_file_applies_the_policy_to_any_parser() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let parse = |b: &[u8]| -> Result<u64, Unreadable> {
+            let n: u64 = std::str::from_utf8(b)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .ok_or_else(|| Unreadable::Corrupt("not a number".into()))?;
+            check_format(n, 1).map(|()| n)
+        };
+        let mut f = StateFile::new(&path, 16, "test");
+        assert_eq!(f.load(parse), StateRead::Absent);
+        std::fs::write(&path, "1").unwrap();
+        assert_eq!(f.load(parse), StateRead::Parsed(1));
+        std::fs::write(&path, "x").unwrap();
+        assert_eq!(f.load(parse), StateRead::Quarantined);
+        assert_eq!(std::fs::read_to_string(corrupt_path(&path)).unwrap(), "x");
+        std::fs::write(&path, "2").unwrap();
+        let mut f = StateFile::new(&path, 16, "test");
+        assert_eq!(f.load(parse), StateRead::LeftAlone);
+        assert!(f.memory_only());
+        f.save(b"1").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "2");
     }
 }

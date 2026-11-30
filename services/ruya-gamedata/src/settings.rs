@@ -13,8 +13,9 @@
 //! settings are rebuildable (one switch the player sets again), so a file that cannot be read or
 //! parsed as a whole (an I/O error other than not-found, a link or anything that is not a regular
 //! file, more than [`MAX_SETTINGS`] bytes, not UTF-8, not a JSON object, no `format`, format 0 or
-//! an older one, a known key of another type) is moved aside to `settings.json.corrupt` by
-//! `ruya_jobs::table::move_aside` (one kept), logged once, and the defaults are served. When that
+//! an older one, a known key of another type) is moved aside to `settings.json.corrupt` (one
+//! kept), logged once, and the defaults are served. The policy lives in one place,
+//! `ruya_jobs::table::StateFile`, which the job tables use too; this module only parses. When that
 //! rename fails, or the format is newer (a bootc rollback: the newer image still needs the file),
 //! the file is left as it is and the settings are kept in memory only until the next start: a
 //! `SetSetting` then changes what is served and writes nothing. A damaged file is never
@@ -24,10 +25,10 @@
 //! first, then the value served ([`SettingsStore::set`]), one writer at a time.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
-use ruya_jobs::table::{corrupt_path, move_aside, read_capped, Unreadable};
+use ruya_jobs::table::{check_format, StateFile, StateRead, Unreadable};
 use zbus::zvariant::Value;
 
 use crate::mover::poisoned;
@@ -99,14 +100,7 @@ impl Settings {
         let Some(format) = doc.get("format").and_then(serde_json::Value::as_u64) else {
             return corrupt("it has no format number");
         };
-        if format > FORMAT {
-            return Err(Unreadable::Newer(format));
-        }
-        if format != FORMAT {
-            return Err(Unreadable::Corrupt(format!(
-                "its format {format} is not {FORMAT}"
-            )));
-        }
+        check_format(format, FORMAT)?;
         let mut settings = Settings::default();
         if let Some(artwork) = doc.get("artwork") {
             let Some(artwork) = artwork.as_bool() else {
@@ -118,79 +112,40 @@ impl Settings {
     }
 }
 
-/// The settings file of the service.
+/// The settings file of the service: the settings' format on ruya-jobs' [`StateFile`], which
+/// holds the damage policy (module docs).
 #[derive(Debug)]
-pub struct SettingsFile {
-    path: PathBuf,
-    memory_only: bool,
-}
+pub struct SettingsFile(StateFile);
 
 impl SettingsFile {
     /// The file `settings.json` in the state folder `state` (the service's own, trusted).
     pub fn in_state(state: &Path) -> SettingsFile {
-        SettingsFile {
-            path: state.join(SETTINGS_FILE),
-            memory_only: false,
-        }
+        SettingsFile(StateFile::new(
+            state.join(SETTINGS_FILE),
+            MAX_SETTINGS,
+            "ruya-gamedata settings",
+        ))
     }
 
     /// Whether this start keeps the settings in memory only (module docs).
     pub fn memory_only(&self) -> bool {
-        self.memory_only
+        self.0.memory_only()
     }
 
-    /// Read the settings once at start. Never fails: no file is the defaults, a damaged one is
-    /// moved aside or left alone as the module says, and what happened is logged once.
+    /// Read the settings once at start. Never fails: what the file holds, else the defaults (no
+    /// file, a damaged one moved aside or left alone; logged once by the policy).
     pub fn load(&mut self) -> Settings {
-        // A link, a folder or a device is an error, so damaged (the job table's read).
-        let bytes = match read_capped(&self.path, MAX_SETTINGS) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => return Settings::default(),
-            Err(e) => return self.quarantine(&format!("it cannot be read ({e})")),
-        };
-        match Settings::parse(&bytes) {
-            Ok(settings) => settings,
-            Err(Unreadable::Newer(found)) => {
-                self.memory_only = true;
-                eprintln!(
-                    "ruya-gamedata: {}: format {found} is newer than {FORMAT} (a newer image wrote \
-                     it); left as it is, the settings are kept in memory only until the next start",
-                    self.path.display()
-                );
+        match self.0.load(Settings::parse) {
+            StateRead::Parsed(settings) => settings,
+            StateRead::Absent | StateRead::Quarantined | StateRead::LeftAlone => {
                 Settings::default()
             }
-            Err(Unreadable::Corrupt(why)) => self.quarantine(&why),
         }
     }
 
     /// Write `settings` (atomically, 0600); nothing in memory-only mode.
     pub fn save(&self, settings: Settings) -> io::Result<()> {
-        if self.memory_only {
-            return Ok(());
-        }
-        ruya_fs::write_atomic(&self.path, settings.encode().as_bytes())
-    }
-
-    /// Move the damaged file aside and serve the defaults; memory-only when that fails.
-    fn quarantine(&mut self, why: &str) -> Settings {
-        let aside = corrupt_path(&self.path);
-        match move_aside(&self.path) {
-            Ok(()) => eprintln!(
-                "ruya-gamedata: {} is damaged: {why}; moved to {}, the defaults are served",
-                self.path.display(),
-                aside.display()
-            ),
-            Err(e) => {
-                self.memory_only = true;
-                eprintln!(
-                    "ruya-gamedata: {} is damaged: {why}; moving it to {} failed ({e}), the \
-                     settings are kept in memory only until the next start",
-                    self.path.display(),
-                    aside.display()
-                );
-            }
-        }
-        Settings::default()
+        self.0.save(settings.encode().as_bytes())
     }
 }
 

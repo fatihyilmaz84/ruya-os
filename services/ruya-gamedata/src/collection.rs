@@ -142,7 +142,7 @@ pub struct Candidate {
 pub enum LocationKind {
     /// The internal collection, /var/lib/ruyaos/roms.
     Internal,
-    /// An in-place location on a drive (RUY-1155; none in v1).
+    /// An in-place location on a drive (RUY-1420; none in v1).
     Drive,
 }
 
@@ -169,7 +169,7 @@ pub struct Location {
     pub free: u64,
 }
 
-/// Where a member file is, until the collection has locations (RUY-1155): every member of every
+/// Where a member file is, until the collection has locations (RUY-1420): every member of every
 /// entry is in the internal collection and nowhere else.
 fn member_on(_member: &Member, volume: &str) -> bool {
     volume == INTERNAL_VOLUME

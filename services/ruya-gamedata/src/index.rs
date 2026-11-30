@@ -82,7 +82,7 @@ pub struct Entry {
 
 impl Entry {
     /// Its location: every entry is in the internal collection until in-place locations exist
-    /// (RUY-1155 adds where else an entry may be).
+    /// (RUY-1420 adds where else an entry may be).
     pub fn location(&self) -> &'static str {
         INTERNAL_LOCATION
     }
@@ -94,7 +94,7 @@ impl Entry {
     }
 
     /// Every member can be opened now: always for the internal collection (a drive's entry can
-    /// be absent once in-place locations exist, RUY-1155).
+    /// be absent once in-place locations exist, RUY-1420).
     pub fn available(&self) -> bool {
         true
     }

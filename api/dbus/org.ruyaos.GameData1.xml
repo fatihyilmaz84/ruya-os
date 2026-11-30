@@ -7,7 +7,7 @@
   image/security-baseline.json "public_bus_doors"; no sandbox reaches it. Served by ruya-gamedata
   (its own system user, no capability, no network) on the system bus at /org/ruyaos/GameData1.
   The bus policy (org.ruyaos.GameData1.conf): root and ruya-shell call every method; ruya-platform,
-  the ROM door of Platform1 (RUY-1155) and its manager door (ADR-048 A12, A12.2), calls only
+  the ROM door of Platform1 (RUY-1306) and its manager door (ADR-048 A12, A12.2), calls only
   ListEntries and OpenEntry and the manager's reads ManageList, ManageSystems, Candidates,
   GetSettings, SetSetting and ListLocations (ADR-047, its per-method allow-list in
   security-baseline.json "method_callers"); ruya-library calls only ListEntries (Library1's ROM
@@ -98,7 +98,7 @@
            members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
                                 in bytes, its hashes as above)
            available  b         the entry can be opened now; always true for the internal
-                                collection (a drive's entries are later, RUY-1155)
+                                collection (a drive's entries are later, RUY-1420)
          Statuses: "ok", "invalid-argument", "failed". -->
     <method name="ListEntries">
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -132,7 +132,7 @@
          holds nothing (an unknown volume is "ok" and empty). An entry is on a volume only when
          ALL its members are: a set with one member elsewhere is not on it (the entry cannot
          open without all of them). Today every entry is on "internal" and on no other
-         volume (an in-place drive is RUY-1155's). No path or volume detail is in the answer.
+         volume (an in-place drive is RUY-1420's). No path or volume detail is in the answer.
          Shell and root only (never ruya-platform). Statuses: "ok", "invalid-argument",
          "failed". -->
     <method name="EntriesOn">
@@ -256,7 +256,7 @@
     </method>
 
     <!-- Where the collection lives: in v1 the one location "internal" (in-place locations are
-         RUY-1155's). No path or volume is in a record.
+         RUY-1420's). No path or volume is in a record.
 
          Location record (a{sv}), keys:
            id       s  "internal", or 32 lowercase hex digits
@@ -284,8 +284,9 @@
       <arg name="removed" type="as" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; in-place locations, RUY-1155, which settles the
-         shape): the shell moves the entries `ids` to `location` as a job started for `owner`, the
+    <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
+         PROVISIONAL until RUY-1420 settles it (it differs from Platform1.RomsManage's request,
+         which returns a request id; this is the shell's execution): the shell moves the entries `ids` to `location` as a job started for `owner`, the
          profile the player is. -->
     <method name="Move">
       <annotation name="org.ruyaos.Caller" value="shell"/>
@@ -296,8 +297,9 @@
       <arg name="job" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-1155, which settles the shape): the shell adds
-         the Devices1 volume `volume` as an in-place location and is answered its location id. -->
+    <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
+         PROVISIONAL until RUY-1420 settles it (Platform1.RomsManage's AddLocation() -> (s, s) is the
+         app's request; this is the shell's execution): the shell adds the Devices1 volume `volume` as an in-place location and is answered its location id. -->
     <method name="AddLocation">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="volume" type="s" direction="in"/>
@@ -305,8 +307,9 @@
       <arg name="location" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; RUY-1155, which settles the shape): the shell drops
-         the location's entries from the index, never its files. -->
+    <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
+         PROVISIONAL until RUY-1420 settles it (Platform1.RomsManage's RemoveLocation -> (s, s) is
+         the app's request; this is the shell's execution): the shell drops the location's entries from the index, never its files. -->
     <method name="RemoveLocation">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="location" type="s" direction="in"/>

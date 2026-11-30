@@ -85,7 +85,7 @@ fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     // Declared, not built: the shell's executions Delete (RUY-1399), Move, AddLocation and
-    // RemoveLocation (in-place locations, RUY-1155). zvariant has no fd type off Unix: the host
+    // RemoveLocation (in-place locations, RUY-1420; their shapes are provisional). zvariant has no fd type off Unix: the host
     // build does not serve OpenEntry either (dbus.rs); the Linux build (CI, the image) compares it.
     let mut not_built = vec!["Delete", "Move", "AddLocation", "RemoveLocation"];
     if !cfg!(target_os = "linux") {
