@@ -14,6 +14,7 @@ ruya-keyfile = { path = "../ruya-keyfile" }  # the one keyfile reader: the calle
 ruya-users = { path = "../ruya-users" }  # the caller's user name and the ruya-shell uid (RUY-1098)
 ruya-profiles-client = { path = "../ruya-profiles-client" }  # following Profiles1 (RUY-1098)
 ruya-fs = { path = "../ruya-fs" }  # the permission files, never through a link (RUY-911)
+ruya-jobs = { path = "../ruya-jobs" }  # the ROM Manager's job record allow-list, shared with ruya-gamedata (ADR-048 A12.1, RUY-1364)
 ruya-platform-identify = { path = "../ruya-platform-identify" }  # the identity helper's wire and the fdinfo rule (ADR-022 decision 4, RUY-1129)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"  # the per-profile permission files (already in the tree)

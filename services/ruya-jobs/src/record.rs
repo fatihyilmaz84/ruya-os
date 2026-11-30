@@ -23,6 +23,31 @@ pub const REASON_PLAYING: &str = "playing";
 /// `failed`).
 pub const REASON_INTERRUPTED: &str = "interrupted";
 
+/// The kinds of the ROM collection's jobs (ruya-gamedata's), the only ones the ROM Manager sees.
+pub const ROM_JOB_KINDS: &[&str] = &["rom-import", "rom-move"];
+
+/// The ROM Manager's job record (ADR-048 A12.1 point 5): the one allow-list of keys, each with
+/// its signature, that ruya-gamedata serves and ruya-platform's manager door filters again. The
+/// common keys a sandboxed app may see, and `mine` (b, the job was started while the profile now
+/// active was). Never `source`, `app`, `position`, `detail` (free text), `path` or a profile id.
+pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
+    ("id", "s"),
+    ("kind", "s"),
+    ("title", "s"),
+    ("state", "s"),
+    ("status", "s"),
+    ("reason", "s"),
+    ("phase", "s"),
+    ("percent", "u"),
+    ("bytes_done", "t"),
+    ("bytes_total", "t"),
+    ("rate_bps", "t"),
+    ("eta_s", "u"),
+    ("started", "x"),
+    ("finished", "x"),
+    ("mine", "b"),
+];
+
 /// Where a job is (`state`). Each service uses the states it has: Play's jobs never pause, the
 /// OS image job is never queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +231,27 @@ mod tests {
         );
         assert_eq!(&*d["state"], &Value::from("running"));
         assert_eq!(&*d["rate_bps"], &Value::from(2u64));
+    }
+
+    /// The ROM Manager's keys are common keys of the served record with the same signature,
+    /// apart from `mine`, which ruya-gamedata adds; no extra is among them.
+    #[test]
+    fn the_rom_job_keys_are_common_keys_and_mine() {
+        let mut r = record();
+        r.detail = Some(String::new());
+        r.path = Some(String::new());
+        let d = r.dict();
+        for (key, sig) in ROM_JOB_KEYS {
+            if *key == "mine" {
+                assert!(!d.contains_key(*key));
+                assert_eq!(*sig, "b");
+            } else {
+                assert_eq!(d[*key].value_signature().to_string(), *sig, "{key}");
+            }
+        }
+        for never in ["source", "app", "position", "detail", "path"] {
+            assert!(ROM_JOB_KEYS.iter().all(|(k, _)| *k != never), "{never}");
+        }
     }
 
     #[test]

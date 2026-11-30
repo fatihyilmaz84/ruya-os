@@ -2,8 +2,10 @@
 //! ruya-platform may call (`ListEntries`, `OpenEntry`; its `method_callers` allow-list), as a
 //! trait the door's flows (`roms.rs`) take, so the pure tests use a fake and the adapter (RUY-1357)
 //! the bus. The records and the fds are opaque to the door: it reads an entry's id, system and
-//! primary SHA-1 to check a grant and forwards the record and the fds unchanged.
+//! primary SHA-1 to check a grant and forwards the record and the fds unchanged. The manager
+//! door's forwarded methods are a second trait, [`GameDataManage`] (`roms_manage.rs`).
 
+use std::collections::BTreeMap;
 use std::future::Future;
 
 /// GameData1's status strings, the ones its header lists (`api/dbus/org.ruyaos.GameData1.xml`).
@@ -83,6 +85,98 @@ pub trait GameData: Sync {
         &self,
         id: &str,
     ) -> impl Future<Output = Result<Vec<(String, Self::Fd)>, GameDataStatus>> + Send;
+}
+
+/// A record GameData1 serves (`a{sv}`), its values as the client reads them.
+pub type Record<V> = BTreeMap<String, V>;
+
+/// What the manager door reads of a forwarded record's value: its D-Bus signature (a key of the
+/// wrong type is dropped) and the text of a string.
+pub trait RecordValue: Clone + Send {
+    fn signature(&self) -> String;
+    fn text(&self) -> Option<&str>;
+}
+
+/// `ManageList`'s filter (A12.8 ListEntries): every key given must hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManageFilter {
+    pub system: Option<String>,
+    pub ids: Option<Vec<String>>,
+    pub location: Option<String>,
+    /// `unidentified`, `needs-system` or `unavailable`.
+    pub state: Option<String>,
+}
+
+/// `FixMatch`'s fix: exactly one of the three.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fix {
+    Match(String),
+    System(String),
+    Title(String),
+}
+
+/// One console-wide manager setting (`SetSetting`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Artwork(bool),
+}
+
+/// One row of `ManageSystems`: (id, name, entries, bytes).
+pub type SystemCount = (String, String, u32, u64);
+
+/// The GameData1 methods the manager door forwards (ADR-048 A12.10 and A12.1: ManageList,
+/// ManageSystems, Candidates, FixMatch, GetSettings, SetSetting, ListJobs, CancelJob,
+/// ImportAvailable, ListLocations), as a trait so the pure tests use a fake (RUY-1364) and the
+/// adapter the bus (M2). **G-M's XML (RUY-1366) must match these names, arguments and records.**
+/// Import, Delete, Move, AddLocation and RemoveLocation are not here: the shell calls them, never
+/// ruya-platform. Each answers its value, else the status it gave (never `Ok`).
+pub trait GameDataManage: Sync {
+    type Value: RecordValue;
+
+    fn manage_list(
+        &self,
+        filter: &ManageFilter,
+        offset: u32,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<Record<Self::Value>>, GameDataStatus>> + Send;
+
+    fn manage_systems(
+        &self,
+    ) -> impl Future<Output = Result<Vec<SystemCount>, GameDataStatus>> + Send;
+
+    fn candidates(
+        &self,
+        id: &str,
+        query: &str,
+    ) -> impl Future<Output = Result<Vec<Record<Self::Value>>, GameDataStatus>> + Send;
+
+    fn fix_match(
+        &self,
+        id: &str,
+        fix: &Fix,
+    ) -> impl Future<Output = Result<(), GameDataStatus>> + Send;
+
+    fn get_settings(
+        &self,
+    ) -> impl Future<Output = Result<Record<Self::Value>, GameDataStatus>> + Send;
+
+    fn set_setting(
+        &self,
+        setting: Setting,
+    ) -> impl Future<Output = Result<(), GameDataStatus>> + Send;
+
+    fn list_jobs(
+        &self,
+    ) -> impl Future<Output = Result<Vec<Record<Self::Value>>, GameDataStatus>> + Send;
+
+    /// Who may cancel which job is GameData1's rule (A12.1 point 5), not the door's.
+    fn cancel_job(&self, id: &str) -> impl Future<Output = Result<(), GameDataStatus>> + Send;
+
+    fn import_available(&self) -> impl Future<Output = Result<bool, GameDataStatus>> + Send;
+
+    fn list_locations(
+        &self,
+    ) -> impl Future<Output = Result<Vec<Record<Self::Value>>, GameDataStatus>> + Send;
 }
 
 #[cfg(test)]
@@ -236,6 +330,105 @@ pub(crate) mod fake {
                     )
                 })
                 .collect())
+        }
+    }
+
+    /// A value of a fake manager record: a string, or any other value by its signature.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum FakeValue {
+        Text(String),
+        Other(&'static str),
+    }
+
+    impl RecordValue for FakeValue {
+        fn signature(&self) -> String {
+            match self {
+                FakeValue::Text(_) => "s".to_owned(),
+                FakeValue::Other(sig) => (*sig).to_owned(),
+            }
+        }
+        fn text(&self) -> Option<&str> {
+            match self {
+                FakeValue::Text(s) => Some(s),
+                FakeValue::Other(_) => None,
+            }
+        }
+    }
+
+    /// GameData1's manager side in memory: what it answers, and every call it was given (by
+    /// method name and argument), so a test sees what the door forwarded and what it did not.
+    #[derive(Default)]
+    pub struct FakeManage {
+        pub entries: Mutex<Vec<Record<FakeValue>>>,
+        pub jobs: Mutex<Vec<Record<FakeValue>>>,
+        pub calls: Mutex<Vec<String>>,
+        /// Every call answers this status instead, when set.
+        pub fail: Mutex<Option<GameDataStatus>>,
+    }
+
+    impl FakeManage {
+        fn call(&self, what: String) -> Result<(), GameDataStatus> {
+            self.calls.lock().expect("fake").push(what);
+            match *self.fail.lock().expect("fake") {
+                Some(status) => Err(status),
+                None => Ok(()),
+            }
+        }
+
+        pub fn calls(&self) -> Vec<String> {
+            self.calls.lock().expect("fake").clone()
+        }
+    }
+
+    impl GameDataManage for FakeManage {
+        type Value = FakeValue;
+
+        async fn manage_list(
+            &self,
+            filter: &ManageFilter,
+            offset: u32,
+            limit: u32,
+        ) -> Result<Vec<Record<FakeValue>>, GameDataStatus> {
+            self.call(format!("ManageList {filter:?} {offset} {limit}"))?;
+            Ok(self.entries.lock().expect("fake").clone())
+        }
+        async fn manage_systems(&self) -> Result<Vec<SystemCount>, GameDataStatus> {
+            self.call("ManageSystems".into())?;
+            Ok(vec![("snes".into(), "SNES".into(), 2, 4096)])
+        }
+        async fn candidates(
+            &self,
+            id: &str,
+            query: &str,
+        ) -> Result<Vec<Record<FakeValue>>, GameDataStatus> {
+            self.call(format!("Candidates {id} {query}"))?;
+            let one: Record<FakeValue> = [("match".to_owned(), FakeValue::Text("m".into()))].into();
+            Ok(vec![one; 60])
+        }
+        async fn fix_match(&self, id: &str, fix: &Fix) -> Result<(), GameDataStatus> {
+            self.call(format!("FixMatch {id} {fix:?}"))
+        }
+        async fn get_settings(&self) -> Result<Record<FakeValue>, GameDataStatus> {
+            self.call("GetSettings".into())?;
+            Ok([("artwork".to_owned(), FakeValue::Other("b"))].into())
+        }
+        async fn set_setting(&self, setting: Setting) -> Result<(), GameDataStatus> {
+            self.call(format!("SetSetting {setting:?}"))
+        }
+        async fn list_jobs(&self) -> Result<Vec<Record<FakeValue>>, GameDataStatus> {
+            self.call("ListJobs".into())?;
+            Ok(self.jobs.lock().expect("fake").clone())
+        }
+        async fn cancel_job(&self, id: &str) -> Result<(), GameDataStatus> {
+            self.call(format!("CancelJob {id}"))
+        }
+        async fn import_available(&self) -> Result<bool, GameDataStatus> {
+            self.call("ImportAvailable".into())?;
+            Ok(true)
+        }
+        async fn list_locations(&self) -> Result<Vec<Record<FakeValue>>, GameDataStatus> {
+            self.call("ListLocations".into())?;
+            Ok(Vec::new())
         }
     }
 }

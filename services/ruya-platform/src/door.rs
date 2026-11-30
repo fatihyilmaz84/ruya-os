@@ -20,6 +20,7 @@ use crate::limits::{
     self, Buckets, CALLER_RATE, MAX_APP_ID, MAX_CAPABILITY, MAX_PROFILE_ID, MAX_ROM_ID,
 };
 use crate::registry::Registry;
+use crate::roms_manage::ManagerApps;
 use crate::store::{Store, WriteError};
 use crate::Status;
 
@@ -101,6 +102,11 @@ pub struct Platform {
     /// (`capabilities::known_system`); `None` until [`Platform::with_systems`]: those keys are
     /// refused.
     systems: Option<Systems>,
+    /// The app ids the manager door admits (`roms_manage::ManagerApps`); empty until
+    /// [`Platform::with_manager_apps`]: then it admits nobody.
+    manager_apps: ManagerApps,
+    /// The last place handed out among both ROM doors' requests ([`Platform::next_sequence`]).
+    sequence: u64,
 }
 
 impl Platform {
@@ -122,7 +128,27 @@ impl Platform {
             registry,
             grants: Grants::default(),
             systems: None,
+            manager_apps: ManagerApps::default(),
+            sequence: 0,
         }
+    }
+
+    /// The door that admits `apps` to the manager door (the admission file read at start).
+    pub fn with_manager_apps(mut self, apps: ManagerApps) -> Platform {
+        self.manager_apps = apps;
+        self
+    }
+
+    /// Is `app_id` one the manager door admits (ADR-048 A12.1)?
+    pub fn is_manager_app(&self, app_id: &str) -> bool {
+        self.manager_apps.contains(app_id)
+    }
+
+    /// The next place among both ROM doors' requests: `ListAccessRequests` lists them oldest
+    /// first across the two tables.
+    pub(crate) fn next_sequence(&mut self) -> u64 {
+        self.sequence += 1;
+        self.sequence
     }
 
     /// The door that knows `systems` (the systems file read at start). Without them every
@@ -303,6 +329,22 @@ impl Platform {
         self.profiles
             .as_ref()
             .is_some_and(|dir| dir.guests.contains(profile))
+    }
+
+    /// Does `profile` play as a guest: a temporary guest, or a kept profile with the guest role?
+    /// The manager door refuses both (ADR-048 A12.1). Unknown before Profiles1 answered: then
+    /// nobody is identified anyway.
+    pub fn plays_as_guest(&self, profile: &str) -> bool {
+        self.profiles
+            .as_ref()
+            .is_some_and(|dir| dir.guests.contains(profile) || dir.guest_role.contains(profile))
+    }
+
+    /// Is `profile` an admin (Profiles1's ListProfiles role)?
+    pub fn is_admin(&self, profile: &str) -> bool {
+        self.profiles
+            .as_ref()
+            .is_some_and(|dir| dir.admins.contains(profile))
     }
 
     /// Profiles1 said which profiles exist (with its admins and temporary guests) and which is
@@ -654,6 +696,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// A hooks-only capability (`Registry::register_hooks`): no one key admits `interface`, even
+    /// for an app the door identifies, and `Registry::served()` serves its handler `H`.
+    pub fn assert_hooks_only<H: crate::registry::Handler>(
+        door: &mut Platform,
+        caller: &Caller<'_>,
+        interface: &str,
+        now: Instant,
+    ) {
+        assert_eq!(door.registry_mut().key_of(interface), None);
+        assert_eq!(
+            door.admit(caller, interface, Gate::ActiveProfile, now)
+                .err(),
+            Some(Status::NotAllowed)
+        );
+        assert!(Registry::served()
+            .expect("registers")
+            .handler_mut::<H>(interface)
+            .is_some());
+    }
+
     /// Profiles1's directory of `ids`, with no admin and no temporary guest.
     pub fn known(ids: &[&str]) -> Directory {
         directory(ids, &[], &[])
@@ -711,7 +773,7 @@ pub(crate) mod tests {
                 s("rom.<sha1>", "ask", false),
                 s("roms.<system>", "ask", false),
                 s("roms.all", "ask", false),
-                s("roms.manage", "ask", true),
+                s("roms.manage", "allow", true),
             ]
         );
     }
@@ -721,12 +783,12 @@ pub(crate) mod tests {
         let (mut f, _a, id) = one_admitted();
         let door = &mut f.door;
         assert_eq!(door.state("p1", APP, "lifecycle"), Ok(State::Allow));
-        for key in [
-            rom_key(),
-            "roms.snes".into(),
-            "roms.all".into(),
-            "roms.manage".into(),
-        ] {
+        assert_eq!(
+            door.state("p1", APP, "roms.manage"),
+            Ok(State::Allow),
+            "the manager door's own key allows while unset (A12.1); its door admits listed apps only"
+        );
+        for key in [rom_key(), "roms.snes".into(), "roms.all".into()] {
             assert_eq!(door.state("p1", APP, &key), Ok(State::Ask), "{key}");
             assert_eq!(door.may_use(&id, &key), Ok(false), "asking is not having");
         }

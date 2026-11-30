@@ -4523,7 +4523,7 @@ shell = bool(os.environ.get("FAKE_AS_USER"))
 APP_A = "org.ruyaos.TestPlatformA"
 SCOPE = "app-flatpak-org.ruyaos.TestPlatformA-4242.scope"
 FAMILIES = ('sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
-            '"roms.all" "ask" false "roms.manage" "ask" true')
+            '"roms.all" "ask" false "roms.manage" "allow" true')
 def load():
     try:
         return json.load(open(state_file))

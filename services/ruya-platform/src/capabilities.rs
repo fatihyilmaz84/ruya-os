@@ -1,9 +1,11 @@
 //! The capability keys (ADR-048 A3 and A10 point 7): one table of families, the only parser of a
 //! key, and what each family is while the player has not chosen (unset). A key that is no
 //! family's is not a capability at all (`invalid-argument` at Manage, refused in a permission
-//! file). A family's default is a decision (ADR-022's tier-B list, ADR-046 point 4, ADR-048): only
-//! "lifecycle" is allowed while unset; the ROM families ask, so an app must ask the player and
-//! an unset key never turns into a silent no.
+//! file). A family's default is a decision (ADR-022's tier-B list, ADR-046 point 4, ADR-048):
+//! "lifecycle" and "roms.manage" are allowed while unset; the ROM access families ask, so an app
+//! must ask the player and an unset key never turns into a silent no. "roms.manage" allows because
+//! its door admits only the image's manager apps and never a guest (ADR-048 A12.1); an admin may
+//! deny it per profile.
 
 use ruya_ids::{valid_sha1, valid_system_id};
 use ruya_systems::Systems;
@@ -93,7 +95,7 @@ pub const ROM: &str = "rom.<sha1>";
 /// (`known_system`).
 pub const ROMS_SYSTEM: &str = "roms.<system>";
 const ROMS_PREFIX: &str = "roms.";
-/// The ROM Manager's own capability (admin only).
+/// The ROM Manager's own capability: allowed while unset, only an admin changes it.
 pub const ROMS_MANAGE: &str = "roms.manage";
 
 /// Every family, in the order ListCapabilities lists them.
@@ -133,7 +135,7 @@ pub const FAMILIES: &[Family] = &[
     Family {
         key: ROMS_MANAGE,
         form: Form::Exact,
-        unset: Unset::Ask,
+        unset: Unset::Allow,
         admin_only: true,
     },
 ];
@@ -240,15 +242,16 @@ mod tests {
     }
 
     #[test]
-    fn unset_is_allow_for_lifecycle_and_ask_for_the_rom_families() {
-        assert_eq!(state_of("lifecycle", None), State::Allow);
-        assert_eq!(state_of("lifecycle", Some(false)), State::Deny);
-        for key in [
-            format!("rom.{SHA1}"),
-            "roms.snes".into(),
-            "roms.all".into(),
-            "roms.manage".into(),
-        ] {
+    fn unset_is_allow_for_lifecycle_and_manage_and_ask_for_the_rom_access_families() {
+        for key in ["lifecycle", ROMS_MANAGE] {
+            assert_eq!(state_of(key, None), State::Allow, "{key}");
+            assert_eq!(
+                state_of(key, Some(false)),
+                State::Deny,
+                "{key}: an admin may deny"
+            );
+        }
+        for key in [format!("rom.{SHA1}"), "roms.snes".into(), "roms.all".into()] {
             assert_eq!(
                 state_of(&key, None),
                 State::Ask,

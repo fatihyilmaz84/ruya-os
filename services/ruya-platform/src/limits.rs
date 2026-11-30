@@ -171,6 +171,19 @@ pub const REQUEST_FOR: Duration = Duration::from_secs(600);
 /// ends `cancelled` at once until it ends.
 pub const MAX_REFUSALS: u32 = 3;
 
+/// The manager door's limits (ADR-048 A12.8; `roms_manage.rs`). Its pages and `Delete`'s ids are
+/// [`MAX_PAGE`].
+/// A job id (`CancelJob`, `AnswerManage`'s `job`): GameData1 makes it; this bounds the text.
+pub const MAX_JOB_ID: usize = 64;
+/// `Candidates`' records.
+pub const MAX_CANDIDATES: usize = 50;
+/// `Candidates`' query and `FixMatch`'s `title`.
+pub const MAX_QUERY: usize = 256;
+/// `FixMatch`'s `match` (a candidate's opaque id).
+pub const MAX_MATCH: usize = 64;
+/// A setting's key (`SetSetting`).
+pub const MAX_SETTING: usize = 32;
+
 #[cfg(test)]
 mod tests {
     use super::*;

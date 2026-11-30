@@ -4,7 +4,8 @@
 //! `--session` (development) it serves on the session bus, keeps its files in the temporary
 //! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory and
 //! `RUYA_PLATFORM_SYSTEMS` the systems file (`/usr/share/ruyaos/systems.toml`) that decides which
-//! `roms.<system>` keys exist.
+//! `roms.<system>` keys exist, and `RUYA_PLATFORM_MANAGER_APPS` the admission list of the manager
+//! door (`/usr/share/ruyaos/platform/manager-apps`).
 //! Off Linux nobody can be identified, so every app call is refused.
 
 use std::error::Error;
@@ -20,6 +21,7 @@ use ruya_platform::identity::{Procfs, Users};
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
+use ruya_platform::roms_manage::{ManagerApps, MANAGER_APPS_FILE};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
 use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -69,6 +71,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     match Systems::read(&systems_file) {
         Ok(systems) => platform = platform.with_systems(systems),
         Err(err) => eprintln!("ruya-platform: roms.<system> keys are refused: {err}"),
+    }
+    // The manager door admits the apps of its list. Unreadable or invalid: log it once, the door
+    // admits nobody (fail closed).
+    let manager_apps = std::env::var_os("RUYA_PLATFORM_MANAGER_APPS")
+        .map_or_else(|| PathBuf::from(MANAGER_APPS_FILE), PathBuf::from);
+    match ManagerApps::read(&manager_apps) {
+        Ok(apps) => platform = platform.with_manager_apps(apps),
+        Err(err) => eprintln!("ruya-platform: the manager door admits nobody: {err}"),
     }
     let core: Shared = Arc::new(Mutex::new(platform));
     let checks = Checks {

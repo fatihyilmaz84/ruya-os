@@ -125,7 +125,7 @@ Item {
             loadCapabilities()
             const want = [["lifecycle", "allow", false], ["rom.<sha1>", "ask", false],
                           ["roms.<system>", "ask", false], ["roms.all", "ask", false],
-                          ["roms.manage", "ask", true]]
+                          ["roms.manage", "allow", true]]
             compare(Platform.capabilities.length, want.length)
             for (let i = 0; i < want.length; ++i) {
                 compare(Platform.capabilities[i].key, want[i][0])

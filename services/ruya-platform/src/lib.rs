@@ -3,7 +3,8 @@
 //! host: who the caller is (`identity`), what the player allowed or denied (`store`, and the key
 //! families in `capabilities`), what an instance holds only this time (`grants`), the
 //! rate and size limits (`limits`), the gate every call passes (`door`), where capabilities plug
-//! in (`registry`) and the first capability (`lifecycle`). `mock` is the developer mock's scenario
+//! in (`registry`), the first capability (`lifecycle`), the ROM door (`roms`) and the manager door
+//! (`roms_manage`). `mock` is the developer mock's scenario
 //! world and control interface (RUY-158: the `ruya-platform-mock` binary; only with the `dev-mock` feature, never in the image).
 
 pub mod capabilities;
@@ -20,6 +21,7 @@ pub mod procfs;
 pub mod registry;
 pub mod roms;
 pub mod roms_dbus;
+pub mod roms_manage;
 pub mod status;
 pub mod store;
 

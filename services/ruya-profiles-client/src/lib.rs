@@ -14,15 +14,19 @@ pub const PATH: &str = "/org/ruyaos/Profiles1";
 
 /// The role Profiles1 gives an admin in ListProfiles.
 const ADMIN: &str = "admin";
+/// The role of a kept profile that plays as a guest.
+const GUEST: &str = "guest";
 
 /// Who exists, as Profiles1 last answered: every profile id (`ids`: the kept profiles of
-/// ListProfiles with the live temporary guests of ListGuests), the admins among them and the
-/// temporary guests.
+/// ListProfiles with the live temporary guests of ListGuests), the admins among them, the
+/// temporary guests, and the kept profiles with the guest role.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Directory {
     pub ids: BTreeSet<String>,
     pub admins: BTreeSet<String>,
     pub guests: BTreeSet<String>,
+    /// Kept profiles whose role is "guest": they keep their choices, unlike a temporary guest.
+    pub guest_role: BTreeSet<String>,
 }
 
 impl Directory {
@@ -36,6 +40,8 @@ impl Directory {
             dir.ids.insert(id.to_owned());
             if role == ADMIN {
                 dir.admins.insert(id.to_owned());
+            } else if role == GUEST {
+                dir.guest_role.insert(id.to_owned());
             }
         }
         for id in guests {
@@ -161,6 +167,7 @@ mod tests {
             set(&["p11"]),
             "a kept profile with the guest role is not a temporary guest"
         );
+        assert_eq!(dir.guest_role, set(&["p3"]), "but it has the guest role");
         assert_eq!(Directory::of([], []), Directory::default());
     }
 }
