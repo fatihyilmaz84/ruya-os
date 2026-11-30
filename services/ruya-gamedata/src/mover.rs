@@ -825,6 +825,24 @@ pub fn random_id_bytes() -> io::Result<[u8; ENTRY_ID_BYTES]> {
     Ok(bytes)
 }
 
+/// The bytes free for this user on the file system of `path` (`statvfs`: available blocks times
+/// the fragment size), for `Job::free_bytes` with the collection folder. Off Linux there is no
+/// statvfs: an error, which the mover answers with `no-space` (it never guesses room).
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let st = rustix::fs::statvfs(path)?;
+        Ok(st.f_bavail.saturating_mul(st.f_frsize))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{}: no statvfs off Linux", path.display()),
+        ))
+    }
+}
+
 /// The job's staging folder on Linux: each staged file opened by ruya-fs's confined walk
 /// (`O_NOFOLLOW`, a regular file only, `O_NONBLOCK`) and `fstat` on that handle.
 #[cfg(target_os = "linux")]
@@ -1477,6 +1495,18 @@ mod tests {
         assert_eq!(w.tree(), Vec::<String>::new());
         w.free = ROM_RESERVE_BYTES + 7;
         assert_eq!(problems(&w.run(&set).unwrap()), ["ok"]);
+    }
+
+    /// The free space comes from statvfs on Linux; off Linux there is none, and no guess.
+    #[test]
+    fn free_bytes_reads_the_file_system_or_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = free_bytes(dir.path());
+        if cfg!(target_os = "linux") {
+            assert!(free.unwrap() > 0);
+        } else {
+            assert_eq!(free.unwrap_err().kind(), io::ErrorKind::Unsupported);
+        }
     }
 
     /// The index stops before it would pass its cap, with a named problem; smaller entries after
