@@ -82,6 +82,16 @@ public:
     Q_INVOKABLE void linkInstallations(const QString &a, const QString &b);
     Q_INVOKABLE void unlinkInstallation(const QString &installation);
 
+    // RUY-1413, Play with (Library1, ADR-048 A13), the signed-in profile's (`profile` as for the runner calls).
+    // playWith asks which app Play of ROM item `item` ("rom:<entry-id>") uses (playWithAnswered: app and origin
+    // "item_all" | "item" | "system_all" | "system" | "only", both "" unless status is "ok"; "no_app" when none).
+    // playWithCandidates lists the apps that can play it (playWithCandidatesListed: [{ app, name, kind, chosen,
+    // isDefault }]). setPlayWith stores app under key ("system:<id>" or "item:rom:<entry-id>"; app "" clears it) in
+    // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed").
+    Q_INVOKABLE void playWith(const QString &item);
+    Q_INVOKABLE void playWithCandidates(const QString &item);
+    Q_INVOKABLE void setPlayWith(const QString &key, const QString &app, bool allProfiles);
+
     // rescanned follows when the service has read its files again.
     Q_INVOKABLE void rescan();
     // Asks for the item to be started. Only emits launchRequested; Shell.qml answers it with
@@ -120,6 +130,9 @@ public:
     // calls ("get", "set", "resolve") answer "failed" from now on ([] none). resetMockForTests ends both.
     Q_INVOKABLE void mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution);
     Q_INVOKABLE void mockFailRunnerCalls(const QStringList &calls);
+    // Tests only, mock only (RUY-1413): the profile ids the mock treats as temporary guests (Profiles1 ListGuests)
+    // for setPlayWith's all-profiles rule. resetMockForTests ends it.
+    Q_INVOKABLE void mockSetTemporaryGuests(const QStringList &guests);
 
 signals:
     void itemsChanged();
@@ -137,6 +150,10 @@ signals:
     void runnerChoiceChanged(const QString &id, const QString &choice);
     // The answer of an installation call of the signed-in profile (status: a Library1 status string).
     void installationCallFinished(const QString &call, const QString &status);
+    // The Play with answers of the signed-in profile (status: a Library1 status string).
+    void playWithAnswered(const QString &item, const QString &status, const QString &app, const QString &origin);
+    void playWithCandidatesListed(const QString &item, const QString &status, const QVariantList &candidates);
+    void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
 
 private:
     // items, games, apps and recent from the last list, its Steam items left out while the service's active

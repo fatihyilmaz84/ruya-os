@@ -28,6 +28,9 @@ public:
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
+    void playWith(const QString &profile, const QString &item) override;
+    void playWithCandidates(const QString &profile, const QString &item) override;
+    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
 
 private slots:
     void onPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);

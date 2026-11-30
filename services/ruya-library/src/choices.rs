@@ -1,15 +1,19 @@
 //! Each profile's choices in the library: the runner choice per `.play` game (RUY-959, 05 section
 //! 6.2: `package`, the default, `bundled` or `system`, the values `ruya-play-launch` takes as
-//! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), and its say over its games (RUY-137,
-//! `games::GameChoices`): the installations it linked and the one Play uses per game.
+//! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), its say over its games (RUY-137,
+//! `games::GameChoices`): the installations it linked and the one Play uses per game, and its Play
+//! with choices (ADR-048 A13, `play_with.rs`); plus the console's all-profiles Play with layer.
 //!
 //! One file per profile, `<dir>/<profile>.json` (`/var/lib/ruyaos/library`, the unit's
-//! StateDirectory), format 2: `{"format":2,"choices":{"play.<id>":"bundled"},
-//! "links":{"<anchor id>":["<item id>"]},"preferred":{"<game id>":"<item id>"}}`. A format 1 file
-//! (`choices` only) reads as one with no links. Written atomically (tmp, sync, rename) like the
-//! other services' stores, always as format 2. A profile with nothing left has no file. A file
-//! that does not parse is logged and moved aside (`<profile>.json.corrupt-<time>`) before the next
-//! write, never overwritten silently; until then the profile reads as having no choices.
+//! StateDirectory), format 3: `{"format":3,"choices":{"play.<id>":"bundled"},
+//! "links":{"<anchor id>":["<item id>"]},"preferred":{"<game id>":"<item id>"},
+//! "play_with":{"system:psx":"<app id>","item:rom:<entry-id>":"<app id>"}}`. The all-profiles layer
+//! is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
+//! profile id), format 1: `{"format":1,"play_with":{...}}`. No setter is stored. Any other format is
+//! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
+//! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
+//! not parse is logged and moved aside (`<file>.corrupt-<time>`) before the next write, never
+//! overwritten silently; until then it reads as empty.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,28 +23,41 @@ use std::sync::Mutex;
 
 use crate::catalog::Item;
 use crate::games::GameChoices;
+use crate::play_with::{self, Layer};
 use ruya_ids::valid_profile_id;
 
 /// The choice a game has when its profile stored none.
 pub const DEFAULT_CHOICE: &str = "package";
-/// More than this in a profile's file is read as garbled (a choice or a link is a few dozen bytes).
+/// More than this in a file is read as garbled (a choice or a link is a few dozen bytes).
 const MAX_FILE_BYTES: u64 = 256 * 1024;
+/// The file of the all-profiles Play with layer, in the choices folder.
+pub const CONSOLE_FILE: &str = "all-profiles.console.json";
+/// The format of a profile's file.
+const PROFILE_FORMAT: u64 = 3;
+/// The format of the console's file.
+const CONSOLE_FORMAT: u64 = 1;
 
 /// The answer of a choice call, and of the root-only calls (Library1 status strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok,
-    /// No item (an installation, or a game for SetPreferredInstallation) with that id is installed.
+    /// No item (an installation, or a game for SetPreferredInstallation; a ROM item for the Play
+    /// with calls) with that id is installed.
     Unknown,
     /// The item is not a `.play` app.
     NotPlay,
     /// A malformed profile id, a choice that is not one of the three, or an installation call that
-    /// makes no sense (an installation linked to itself, one of another game, nothing to separate).
+    /// makes no sense (an installation linked to itself, one of another game, nothing to separate);
+    /// for SetPlayWith a key outside the grammar or of an unknown system, an app that is no
+    /// current candidate.
     Invalid,
     /// The choice could not be stored.
     Failed,
-    /// A root-only call (PutProfileItems, SetActiveProfile) from a caller whose uid is not 0.
+    /// A root-only call (PutProfileItems, SetActiveProfile) from a caller whose uid is not 0; an
+    /// all-profiles SetPlayWith from a temporary guest.
     NotAllowed,
+    /// PlayWith: no app plays the item.
+    NoApp,
 }
 
 impl Status {
@@ -52,6 +69,7 @@ impl Status {
             Status::Invalid => "invalid",
             Status::Failed => "failed",
             Status::NotAllowed => "not_allowed",
+            Status::NoApp => "no_app",
         }
     }
 }
@@ -73,30 +91,85 @@ pub fn valid_choice(choice: &str) -> bool {
     ruya_play_launch::parse_choice(choice).is_some()
 }
 
-/// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package") and
-/// its games' links and preferences.
+/// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package"),
+/// its games' links and preferences, and its Play with layer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileState {
     pub runners: BTreeMap<String, String>,
     pub games: GameChoices,
+    pub play_with: Layer,
+}
+
+/// What the console's file holds: the all-profiles Play with layer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConsoleState {
+    pub play_with: Layer,
+}
+
+/// A state one file holds.
+trait Stored: Default {
+    fn parse(bytes: &[u8]) -> Result<Self, String>;
+    fn serialise(&self) -> Vec<u8>;
+    fn is_empty(&self) -> bool;
+}
+
+impl Stored for ProfileState {
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
+        parse_profile(bytes)
+    }
+
+    fn serialise(&self) -> Vec<u8> {
+        serde_json::json!({
+            "format": PROFILE_FORMAT,
+            "choices": self.runners,
+            "links": self.games.links,
+            "preferred": self.games.preferred,
+            "play_with": self.play_with,
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.runners.is_empty() && self.games.is_empty() && self.play_with.is_empty()
+    }
+}
+
+impl Stored for ConsoleState {
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let v = document(bytes, CONSOLE_FORMAT)?;
+        Ok(ConsoleState {
+            play_with: play_with_layer(&v)?,
+        })
+    }
+
+    fn serialise(&self) -> Vec<u8> {
+        serde_json::json!({ "format": CONSOLE_FORMAT, "play_with": self.play_with })
+            .to_string()
+            .into_bytes()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.play_with.is_empty()
+    }
 }
 
 impl ProfileState {
     pub fn is_empty(&self) -> bool {
-        self.runners.is_empty() && self.games.is_empty()
+        Stored::is_empty(self)
     }
 }
 
-/// The store of every profile's choices.
+/// The store of every profile's choices and of the console's all-profiles layer.
 pub struct Choices {
     dir: PathBuf,
-    /// One change at a time: a change reads, changes and writes a profile's file.
+    /// One change at a time: a change reads, changes and writes a file.
     writing: Mutex<()>,
 }
 
-/// What a profile's file says. Garbled when it does not parse.
-enum Read {
-    State(ProfileState),
+/// What a file says. Garbled when it does not parse.
+enum Read<S> {
+    State(S),
     Garbled(String),
 }
 
@@ -116,22 +189,80 @@ impl Choices {
         self.dir.join(format!("{profile}.json"))
     }
 
-    fn read(&self, profile: &str) -> io::Result<Read> {
-        let path = self.path(profile);
-        let bytes = match fs::read(&path) {
+    fn console_path(&self) -> PathBuf {
+        self.dir.join(CONSOLE_FILE)
+    }
+
+    fn read<S: Stored>(path: &Path) -> io::Result<Read<S>> {
+        let bytes = match fs::read(path) {
             Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Ok(Read::State(ProfileState::default()))
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Read::State(S::default())),
             Err(e) => return Err(e),
         };
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Ok(Read::Garbled("too big".into()));
         }
-        Ok(match parse(&bytes) {
+        Ok(match S::parse(&bytes) {
             Ok(state) => Read::State(state),
             Err(why) => Read::Garbled(why),
         })
+    }
+
+    /// What the file at `path` holds: empty when it holds nothing or is garbled (logged).
+    fn load<S: Stored>(path: &Path) -> Result<S, Status> {
+        match Self::read(path) {
+            Ok(Read::State(state)) => Ok(state),
+            Ok(Read::Garbled(why)) => {
+                eprintln!(
+                    "ruya-library: {} is garbled ({why}); it reads as empty",
+                    path.display()
+                );
+                Ok(S::default())
+            }
+            Err(err) => {
+                eprintln!("ruya-library: {} cannot be read: {err}", path.display());
+                Err(Status::Failed)
+            }
+        }
+    }
+
+    /// Changes the state in the file at `path` with `change` (Ok(true): it changed something) and
+    /// stores the result; the file goes when nothing is left. Answers whether it changed, and the
+    /// state after.
+    fn change<S: Stored>(
+        &self,
+        path: &Path,
+        change: impl FnOnce(&mut S) -> Result<bool, Status>,
+    ) -> Result<(bool, S), Status> {
+        let _one = self.writing.lock().map_err(|_| Status::Failed)?;
+        let fail = |err: io::Error| {
+            eprintln!("ruya-library: {} cannot be written: {err}", path.display());
+            Status::Failed
+        };
+        let mut state = match Self::read(path).map_err(fail)? {
+            Read::State(state) => state,
+            Read::Garbled(why) => {
+                let aside = move_aside(path).map_err(fail)?;
+                eprintln!(
+                    "ruya-library: {} is garbled ({why}); moved aside to {}, it starts empty",
+                    path.display(),
+                    aside.display()
+                );
+                S::default()
+            }
+        };
+        if !change(&mut state)? {
+            return Ok((false, state));
+        }
+        if state.is_empty() {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(fail(e)),
+                _ => {}
+            }
+        } else {
+            write_atomic(&self.dir, path, &state.serialise()).map_err(fail)?;
+        }
+        Ok((true, state))
     }
 
     /// Everything the profile chose: nothing when it chose nothing, or when the file is garbled
@@ -140,23 +271,13 @@ impl Choices {
         if !valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        match self.read(profile) {
-            Ok(Read::State(state)) => Ok(state),
-            Ok(Read::Garbled(why)) => {
-                eprintln!(
-                    "ruya-library: {} is garbled ({why}); the profile reads as having no choices",
-                    self.path(profile).display()
-                );
-                Ok(ProfileState::default())
-            }
-            Err(err) => {
-                eprintln!(
-                    "ruya-library: {} cannot be read: {err}",
-                    self.path(profile).display()
-                );
-                Err(Status::Failed)
-            }
-        }
+        Self::load(&self.path(profile))
+    }
+
+    /// The console's all-profiles layer: empty when there is none, or when the file is garbled
+    /// (logged).
+    pub fn console(&self) -> Result<ConsoleState, Status> {
+        Self::load(&self.console_path())
     }
 
     /// The profile's choice for the game with Flatpak id `app`: [`DEFAULT_CHOICE`] when none is
@@ -204,72 +325,71 @@ impl Choices {
         if !valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        let _one = self.writing.lock().map_err(|_| Status::Failed)?;
-        let path = self.path(profile);
-        let fail = |err: io::Error| {
-            eprintln!("ruya-library: {} cannot be written: {err}", path.display());
-            Status::Failed
-        };
-        let mut state = match self.read(profile).map_err(fail)? {
-            Read::State(state) => state,
-            Read::Garbled(why) => {
-                let aside = move_aside(&path).map_err(fail)?;
-                eprintln!(
-                    "ruya-library: {} is garbled ({why}); moved aside to {}, the profile starts with no choices",
-                    path.display(),
-                    aside.display()
-                );
-                ProfileState::default()
-            }
-        };
-        if !change(&mut state)? {
-            return Ok((false, state));
-        }
-        if state.is_empty() {
-            match fs::remove_file(&path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(fail(e)),
-                _ => {}
-            }
-        } else {
-            write_atomic(&self.dir, &path, &serialise(&state)).map_err(fail)?;
-        }
-        Ok((true, state))
+        self.change(&self.path(profile), change)
+    }
+
+    /// Changes the console's all-profiles layer with `change`, as `update` a profile's.
+    pub fn update_console(
+        &self,
+        change: impl FnOnce(&mut ConsoleState) -> Result<bool, Status>,
+    ) -> Result<(bool, ConsoleState), Status> {
+        self.change(&self.console_path(), change)
     }
 }
 
-fn parse(bytes: &[u8]) -> Result<ProfileState, String> {
+/// The JSON object of a file of `format`.
+fn document(bytes: &[u8], format: u64) -> Result<serde_json::Value, String> {
     let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    let format = v.get("format").and_then(serde_json::Value::as_u64);
-    if !matches!(format, Some(1 | 2)) {
-        return Err("not format 1 or 2".into());
+    if v.get("format").and_then(serde_json::Value::as_u64) != Some(format) {
+        return Err(format!("not format {format}"));
     }
-    // Format 1 has `choices` only, and always; format 2 writes all three.
-    let object = |key: &str| match v.get(key) {
+    Ok(v)
+}
+
+/// The object under `key` (an empty one when it is absent).
+fn object(
+    v: &serde_json::Value,
+    key: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    match v.get(key) {
         Some(o) => o
             .as_object()
             .cloned()
             .ok_or_else(|| format!("{key} is not an object")),
-        None if format == Some(2) || key != "choices" => Ok(serde_json::Map::new()),
-        None => Err(format!("no {key}")),
-    };
-    let runners = object("choices")?
+        None => Ok(serde_json::Map::new()),
+    }
+}
+
+/// The `play_with` object of a file: every key in the grammar, every app a Flatpak id, at most
+/// `play_with::MAX_KEYS`.
+fn play_with_layer(v: &serde_json::Value) -> Result<Layer, String> {
+    let layer = object(v, "play_with")?;
+    if layer.len() > play_with::MAX_KEYS {
+        return Err("too many Play with choices".into());
+    }
+    layer
+        .iter()
+        .map(|(key, app)| match app.as_str() {
+            Some(app) if play_with::valid_entry(key, app) => Ok((key.clone(), app.to_owned())),
+            _ => Err(format!("{key:?} has no valid Play with choice")),
+        })
+        .collect()
+}
+
+fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
+    let v = document(bytes, PROFILE_FORMAT)?;
+    let runners = object(&v, "choices")?
         .iter()
         .map(|(app, c)| match c.as_str() {
             Some(c) if valid_choice(c) && c != DEFAULT_CHOICE => Ok((app.clone(), c.to_owned())),
             _ => Err(format!("{app} has no valid choice")),
         })
         .collect::<Result<_, String>>()?;
-    if format == Some(1) {
-        return Ok(ProfileState {
-            runners,
-            games: GameChoices::default(),
-        });
-    }
     let item = |id: &str| match ruya_ids::parse_item(id) {
         Some(_) => Ok(id.to_owned()),
         None => Err(format!("{id:?} is not an item id")),
     };
-    let links = object("links")?
+    let links = object(&v, "links")?
         .iter()
         .map(|(anchor, members)| {
             let members = members
@@ -285,7 +405,7 @@ fn parse(bytes: &[u8]) -> Result<ProfileState, String> {
             Ok((item(anchor)?, members))
         })
         .collect::<Result<_, String>>()?;
-    let preferred = object("preferred")?
+    let preferred = object(&v, "preferred")?
         .iter()
         .map(|(game, i)| {
             let i = i
@@ -297,18 +417,8 @@ fn parse(bytes: &[u8]) -> Result<ProfileState, String> {
     Ok(ProfileState {
         runners,
         games: GameChoices { links, preferred },
+        play_with: play_with_layer(&v)?,
     })
-}
-
-fn serialise(state: &ProfileState) -> Vec<u8> {
-    serde_json::json!({
-        "format": 2,
-        "choices": state.runners,
-        "links": state.games.links,
-        "preferred": state.games.preferred,
-    })
-    .to_string()
-    .into_bytes()
 }
 
 /// `path` written through `<path>.tmp`, on disk before the rename, so a power cut leaves the old
@@ -361,6 +471,7 @@ mod tests {
             play: play.then(PlayInfo::default),
             declared: Vec::new(),
             rom: None,
+            systems: Vec::new(),
         }
     }
 
@@ -497,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_2() {
+    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_3() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
@@ -515,7 +626,7 @@ mod tests {
         let again = Choices::new(dir.path()).state("p1").unwrap();
         assert_eq!(again, after, "back after a restart");
         let text = fs::read_to_string(dir.path().join("p1.json")).unwrap();
-        assert!(text.contains("\"format\":2"), "{text}");
+        assert!(text.contains("\"format\":3"), "{text}");
         assert_eq!(
             c.state("p2").unwrap(),
             ProfileState::default(),
@@ -533,46 +644,46 @@ mod tests {
         assert!(!dir.path().join("p1.json").exists());
     }
 
+    /// No migration (RuyaOS is not in production): a file of an older format is garbled, read as
+    /// empty and moved aside before the next write.
     #[test]
-    fn a_format_1_file_reads_as_runner_choices_without_links() {
+    fn an_older_format_is_garbled_and_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("p1.json"),
-            br#"{"format":1,"choices":{"play.a":"bundled"}}"#,
-        )
-        .unwrap();
+        let file = dir.path().join("p1.json");
+        fs::write(&file, br#"{"format":2,"choices":{"play.a":"bundled"}}"#).unwrap();
         let c = Choices::new(dir.path());
-        let state = c.state("p1").unwrap();
+        assert_eq!(c.state("p1").unwrap(), ProfileState::default());
+        c.set("p1", "play.b", "system").unwrap();
+        assert_eq!(c.get("p1", "play.a").as_deref(), Ok("package"));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"format\":3"), "{text}");
         assert_eq!(
-            state.runners.get("play.a").map(String::as_str),
-            Some("bundled")
+            fs::read_dir(dir.path()).unwrap().count(),
+            2,
+            "the file and its copy aside"
         );
-        assert!(state.games.is_empty());
-        // The next write is format 2, the old choice kept.
-        c.update("p1", |s| {
-            s.games = linked();
-            Ok(true)
-        })
-        .unwrap();
-        assert_eq!(c.get("p1", "play.a").as_deref(), Ok("bundled"));
-        let text = fs::read_to_string(dir.path().join("p1.json")).unwrap();
-        assert!(text.contains("\"format\":2"), "{text}");
     }
 
     #[test]
     fn a_link_or_preference_that_is_no_item_id_garbles_the_file() {
         for body in [
-            r#"{"format":2,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
-            r#"{"format":2,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
-            r#"{"format":2,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
-            r#"{"format":2,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
-            r#"{"format":2,"choices":{},"links":[],"preferred":{}}"#,
-            r#"{"format":1}"#,
-            r#"{"format":3,"choices":{}}"#,
+            r#"{"format":3,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
+            r#"{"format":3,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
+            r#"{"format":3,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
+            r#"{"format":3,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
+            r#"{"format":3,"choices":{},"links":[],"preferred":{}}"#,
+            r#"{"format":3,"play_with":{"system:PSX":"org.example.Emu"}}"#,
+            r#"{"format":3,"play_with":{"system:psx":"../../bin/sh"}}"#,
+            r#"{"format":3,"play_with":{"item:steam:220":"org.example.Emu"}}"#,
+            r#"{"format":3,"play_with":{"system:psx":7}}"#,
+            r#"{"format":3,"play_with":[]}"#,
+            r#"{"format":2,"choices":{}}"#,
+            r#"{"format":4}"#,
+            r#"{"choices":{}}"#,
         ] {
-            assert!(parse(body.as_bytes()).is_err(), "{body}");
+            assert!(parse_profile(body.as_bytes()).is_err(), "{body}");
         }
-        assert!(parse(br#"{"format":2}"#).unwrap().is_empty());
+        assert!(parse_profile(br#"{"format":3}"#).unwrap().is_empty());
     }
 
     #[test]
@@ -583,10 +694,105 @@ mod tests {
             Status::NotPlay,
             Status::Invalid,
             Status::Failed,
+            Status::NotAllowed,
+            Status::NoApp,
         ];
         let xml = include_str!("../../../api/dbus/org.ruyaos.Library1.xml");
         for s in all {
             assert!(xml.contains(&format!("\"{}\"", s.as_str())), "{s:?}");
         }
+    }
+
+    #[test]
+    fn the_play_with_layer_is_stored_with_the_profile_and_the_console_layer_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Choices::new(dir.path());
+        c.update("p1", |s| {
+            s.play_with
+                .insert("system:psx".into(), "org.example.Emu".into());
+            Ok(true)
+        })
+        .unwrap();
+        c.update_console(|s| {
+            s.play_with
+                .insert("system:snes".into(), "org.example.Other".into());
+            Ok(true)
+        })
+        .unwrap();
+        let again = Choices::new(dir.path());
+        assert_eq!(
+            again
+                .state("p1")
+                .unwrap()
+                .play_with
+                .get("system:psx")
+                .map(String::as_str),
+            Some("org.example.Emu")
+        );
+        assert!(
+            again.state("p2").unwrap().play_with.is_empty(),
+            "per profile"
+        );
+        assert_eq!(
+            again
+                .console()
+                .unwrap()
+                .play_with
+                .get("system:snes")
+                .map(String::as_str),
+            Some("org.example.Other")
+        );
+        let console = fs::read_to_string(dir.path().join(CONSOLE_FILE)).unwrap();
+        assert_eq!(
+            console, r#"{"format":1,"play_with":{"system:snes":"org.example.Other"}}"#,
+            "no setter is stored"
+        );
+        // The console layer emptied: its file goes.
+        c.update_console(|s| {
+            s.play_with.clear();
+            Ok(true)
+        })
+        .unwrap();
+        assert!(!dir.path().join(CONSOLE_FILE).exists());
+    }
+
+    #[test]
+    fn a_corrupt_console_file_reads_as_empty_and_is_moved_aside_before_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(CONSOLE_FILE);
+        fs::write(&file, b"{ not json").unwrap();
+        let c = Choices::new(dir.path());
+        assert_eq!(c.console().unwrap(), ConsoleState::default());
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            b"{ not json",
+            "a read changes nothing"
+        );
+        c.update_console(|s| {
+            s.play_with
+                .insert("system:psx".into(), "org.example.Emu".into());
+            Ok(true)
+        })
+        .unwrap();
+        let aside: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("all-profiles.console.json.corrupt-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(fs::read(aside[0].path()).unwrap(), b"{ not json");
+        assert_eq!(c.console().unwrap().play_with.len(), 1);
+        // Too big is garbled too.
+        fs::write(&file, vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+        assert_eq!(c.console().unwrap(), ConsoleState::default());
+    }
+
+    #[test]
+    fn the_console_file_is_no_profile() {
+        assert!(!valid_profile_id(CONSOLE_FILE.trim_end_matches(".json")));
     }
 }

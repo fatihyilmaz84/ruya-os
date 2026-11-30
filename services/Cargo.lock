@@ -1288,6 +1288,8 @@ version = "0.1.0"
 dependencies = [
  "blocking",
  "futures-lite",
+ "libc",
+ "quick-xml",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-fs",

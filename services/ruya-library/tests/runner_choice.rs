@@ -32,6 +32,7 @@ fn library(root: &Path, state: &Path) -> LibraryIface {
         play_root: root.to_path_buf(),
         play_runners: root.join("runners"),
         choices_dir: state.to_path_buf(),
+        systems: None,
     })
 }
 
@@ -109,6 +110,7 @@ fn resolve_runner_package_is_what_the_item_says() {
         &FixtureLister::new(&rows()),
         root.path(),
         &root.path().join("runners"),
+        None,
     )
     .into_iter()
     .find(|i| i.id == PLAY)
