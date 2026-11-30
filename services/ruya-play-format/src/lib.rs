@@ -32,7 +32,7 @@ pub use problem::{codes, Problem};
 pub use runner::BundledRunner;
 pub use source::{Entry, EntryKind, MemorySource, ReadFault, Source};
 pub use table::FileEntry;
-pub use zip::ZipSource;
+pub use zip::{ZipRules, ZipSource};
 
 use problem::Problems;
 use sha2::{Digest, Sha256};

@@ -16,16 +16,11 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fs::File;
-    use std::io::{self, IoSliceMut, Read};
-    use std::mem::MaybeUninit;
+    use std::io::{self, Read};
     use std::os::fd::{AsFd, AsRawFd, OwnedFd};
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
 
-    use rustix::net::sockopt::socket_peercred;
-    use rustix::net::{
-        recvmsg, send, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendFlags,
-    };
     use ruya_fs::{Dir, NotFollowed};
     use ruya_platform_identify::fdinfo::own_pidfd_pid;
     use ruya_platform_identify::serve::{
@@ -63,46 +58,22 @@ mod linux {
 
     impl Connection for Socket<'_> {
         fn peer_uid(&self) -> Option<u32> {
-            socket_peercred(self.fd).ok().map(|cred| cred.uid.as_raw())
+            ruya_seqpacket::peer_uid(self.fd)
         }
 
         fn receive(&mut self) -> io::Result<Received> {
-            // One byte more than a request, so a longer one is seen.
-            let mut data = [0u8; REQUEST_LEN + 1];
-            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
-            let mut control = RecvAncillaryBuffer::new(&mut space);
-            let msg = recvmsg(
-                self.fd,
-                &mut [IoSliceMut::new(&mut data)],
-                &mut control,
-                RecvFlags::CMSG_CLOEXEC,
-            )?;
-            let mut fds = Vec::new();
-            for message in control.drain() {
-                if let RecvAncillaryMessage::ScmRights(passed) = message {
-                    for fd in passed {
-                        fds.push(fd.as_raw_fd());
-                        self.fds.push(fd);
-                    }
-                }
-            }
+            let msg = ruya_seqpacket::receive(self.fd, REQUEST_LEN, MAX_FDS)?;
+            let fds = msg.fds.iter().map(AsRawFd::as_raw_fd).collect();
+            self.fds.extend(msg.fds);
             Ok(Received {
-                data: data[..msg.bytes.min(data.len())].to_vec(),
+                data: msg.data,
                 fds,
-                truncated: msg
-                    .flags
-                    .intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC),
+                truncated: msg.truncated,
             })
         }
 
         fn send(&mut self, reply: &[u8]) -> io::Result<()> {
-            if send(self.fd, reply, SendFlags::NOSIGNAL)? != reply.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "the reply was cut",
-                ));
-            }
-            Ok(())
+            ruya_seqpacket::send(self.fd, reply)
         }
     }
 

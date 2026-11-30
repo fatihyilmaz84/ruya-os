@@ -1,0 +1,39 @@
+[package]
+name = "ruya-romimport"
+description = "RuyaOS ROM import helper (ADR-048 point 4, A5, A11 points 4-5): walks a drive, unpacks zip and 7z within limits, recognises cue, gdi and m3u sets as one entry, hashes and stages the files for ruya-gamedata over a bus-less socket; the wire, the limits and every rule are a pure lib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-fs = { path = "../ruya-fs" }  # the one bounded walk (DirSource over the drive's fd), the file-name rule, the staging folder's creates (RUY-1305)
+ruya-ids = { path = "../ruya-ids" }  # plain_text and the 128-member cap of an entry (ADR-048 A10 point 3)
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection and the wire error, shared with ruya-platform-identify
+ruya-play-format = { path = "../ruya-play-format" }  # ZipSource, the tree's one hardened zip reader, under the helper's own ZipRules
+# 7z: pure Rust, Apache-2.0, LZMA/LZMA2 and the BCJ filters only (no default features: no AES,
+# bzip2, PPMd or encoder); its one new dependency is lzma-rust2 (Apache-2.0, pure Rust). 0.20 is
+# the newest that builds with Rust 1.92 (0.21 needs 1.93).
+sevenz-rust2 = { version = "0.20", default-features = false }
+# The 7z header check decodes an encoded header itself, after checking its dictionary (the
+# decoder sevenz-rust2 uses, with its features: no new crate).
+lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "optimization"] }
+sha1 = "0.10"  # the record's sha1 (RustCrypto; digest 0.10 is in the tree for sha2)
+md-5 = "0.10"  # the identification databases' md5 (RustCrypto, the same digest 0.10)
+crc32fast = "1.5"  # the databases' crc32 (already in the tree for flate2)
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ruya-users = { path = "../ruya-users" }  # the peer user's uid (getpwnam_r), the one copy of the NSS calls
+# fstatvfs of the staging folder and the non-dumpable process: a safe API (linux_raw), already in
+# the tree, the features add no crate.
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+
+[dev-dependencies]
+# The 7z fixtures: the same crate with its LZMA2 encoder (test builds only).
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress"] }
+flate2 = "1"  # the zip fixtures' deflate (already in the tree)
+serde_json = "1"  # tests/units.rs reads image/security-baseline.json (already in the tree)
+
+[[bin]]
+name = "ruya-romimport"
+path = "src/main.rs"

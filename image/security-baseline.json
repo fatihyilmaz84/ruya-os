@@ -46,6 +46,11 @@
       "max_exposure": 1.8,
       "reason": "estimate (RUY-1264, ADR-049), not measured yet: root, socket-activated per request of ruya-profiles only (0660 root:ruya-profiles socket, SO_PEERCRED), the useradd capabilities ruya-profiles held before (CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID), no bus name (loginctl is its one bus client, so not InaccessiblePaths=/run/dbus), no network, 8 tasks, 20 s, the PIN store hidden; the old ruya-profiles hardening (1.6) plus the tasks for its commands. vm-profiles-check.sh security measures it"
     },
+    "ruya-romimport@.service": {
+      "max_exposure": 1.2,
+      "user": "ruya-romimport",
+      "reason": "estimate (RUY-1309, ADR-048 A5 and A11 points 4-5), not measured yet: its own static user ruya-romimport in the staging group ruya-romstage, socket-activated per import job of ruya-gamedata only (0600 ruya-gamedata socket and SO_PEERCRED), works only on the two folder descriptors it is sent, empty capability set, no bus (InaccessiblePaths=/run/dbus), no network (PrivateNetwork, no address family, ~@network-io but the three calls of its connection), /var/lib/ruyaos and the drive mounts hidden, nothing executable but itself and its libraries (NoExecPaths=/), one task, MemoryMax=512M, RuntimeMaxSec=1h. Below the identity helper's 1.6 (root with two capabilities); vm-roms-check.sh import prints the measured value"
+    },
     "ruya-platform.service": {
       "max_exposure": 1.1,
       "user": "ruya-platform",
@@ -161,6 +166,13 @@
       { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow Platform1.Lifecycle as apps do, through the public door (public_bus_doors)" }
     ]
   },
+  "no_exec": [
+    {
+      "unit": "ruya-romimport@.service",
+      "source": "services/ruya-romimport/src",
+      "reason": "The ROM import helper parses a player's drive and the zip and 7z archives on it (ADR-048 point 4, A5, A11 points 4-5; RUY-1309): it runs no program, so a parser bug can never become a started process, and it is not dumpable. Its unit also maps nothing executable but itself and its libraries (NoExecPaths=/). Read by scripts/lint-private-state.ps1 rule 7."
+    }
+  ],
   "private_state": [
     {
       "path": "/var/lib/ruyaos/profiles",

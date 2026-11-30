@@ -1,0 +1,12 @@
+[package]
+name = "ruya-seqpacket"
+description = "RuyaOS: the connection of a socket-activated, bus-less helper (SOCK_SEQPACKET, Accept=yes): the peer's uid, one message with its descriptors, a whole send, and the wire error of its codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# SO_PEERCRED, recvmsg with SCM_RIGHTS and send, a safe API (linux_raw); already in the tree, the
+# net feature adds no crate.
+rustix = { version = "1", default-features = false, features = ["std", "net"] }

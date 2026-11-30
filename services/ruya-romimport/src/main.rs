@@ -1,0 +1,159 @@
+//! /usr/libexec/ruya-romimport: one import job of `ruya-gamedata` on the connection the socket
+//! unit accepted (`ruya-romimport.socket`, `Accept=yes`, `StandardInput=socket`), the steps of
+//! `serve.rs`, one journal line, exit. It runs as `ruya-romimport` with no capability, no bus and
+//! no network (`ruya-romimport@.service`), on the two folder descriptors it was handed. It starts
+//! no program and is not dumpable (`image/security-baseline.json` `no_exec`, held by
+//! `scripts/lint-private-state.ps1` rule 7).
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    std::process::exit(linux::run());
+    #[cfg(not(target_os = "linux"))]
+    {
+        eprintln!("ruya-romimport: Linux only");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::fs::File;
+    use std::io::{self, BufReader, Write};
+    use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+    use std::path::Path;
+    use std::time::Instant;
+
+    use rustix::process::{set_dumpable_behavior, DumpableBehavior};
+    use ruya_fs::walk::{DirSource, Listing, Meta, ScanSource};
+    use ruya_fs::Dir;
+    use ruya_romimport::import::{self, Drive};
+    use ruya_romimport::serve::{describe, serve, Connection, Received};
+    use ruya_romimport::stage::{Stage, STAGED_MODE};
+    use ruya_romimport::wire::{PEER_USER, REQUEST_FDS, REQUEST_LEN};
+
+    /// More descriptors than a request has, so a request with three is seen (and refused).
+    const MAX_FDS: usize = REQUEST_FDS + 2;
+
+    pub fn run() -> i32 {
+        // No core dump of a drive's bytes, and no peer of the same uid opens /proc/<pid>/mem.
+        let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
+        let stdin = io::stdin();
+        let mut conn = Socket { fd: stdin.as_fd() };
+        let started = Instant::now();
+        let now = move || started.elapsed();
+        // The one peer answered is the collection's user, looked up by name, never assumed.
+        let served = serve(
+            &mut conn,
+            ruya_users::uid_of(PEER_USER),
+            |drive, staging, sink| {
+                let drive = FdDrive::new(drive).ok()?;
+                let mut stage = FdStage::new(staging).ok()?;
+                Some(import::run(&drive, &mut stage, sink, &now))
+            },
+        );
+        match served {
+            Ok(served) => {
+                eprintln!("ruya-romimport: {}", describe(&served));
+                0
+            }
+            Err(err) => {
+                // The kind only: the error text could name a path.
+                eprintln!("ruya-romimport: the connection failed ({:?})", err.kind());
+                1
+            }
+        }
+    }
+
+    /// The accepted connection on stdin.
+    struct Socket<'a> {
+        fd: BorrowedFd<'a>,
+    }
+
+    impl Connection for Socket<'_> {
+        type Fd = OwnedFd;
+
+        fn peer_uid(&self) -> Option<u32> {
+            ruya_seqpacket::peer_uid(self.fd)
+        }
+
+        fn receive(&mut self) -> io::Result<Received<OwnedFd>> {
+            let msg = ruya_seqpacket::receive(self.fd, REQUEST_LEN, MAX_FDS)?;
+            Ok(Received {
+                data: msg.data,
+                fds: msg.fds,
+                truncated: msg.truncated,
+            })
+        }
+
+        fn send(&mut self, message: &[u8]) -> io::Result<()> {
+            ruya_seqpacket::send(self.fd, message)
+        }
+    }
+
+    /// The drive's folder: the walk reads below one handle of it, files are opened below another
+    /// (both `ruya-fs`: never through a link, regular files only).
+    struct FdDrive {
+        source: DirSource,
+        dir: Dir,
+    }
+
+    impl FdDrive {
+        fn new(fd: OwnedFd) -> io::Result<FdDrive> {
+            let second = fd.try_clone()?;
+            Ok(FdDrive {
+                source: DirSource::new(Dir::from_fd(fd)?),
+                dir: Dir::from_fd(second)?,
+            })
+        }
+    }
+
+    impl ScanSource for FdDrive {
+        fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+            self.source.list(dir, max, stop)
+        }
+
+        fn stat(&self, path: &str) -> Result<Meta, String> {
+            self.source.stat(path)
+        }
+    }
+
+    impl Drive for FdDrive {
+        type File = BufReader<File>;
+
+        fn open(&self, rel: &str) -> io::Result<BufReader<File>> {
+            Ok(BufReader::new(self.dir.open_file(Path::new(rel))?))
+        }
+    }
+
+    /// The job's staging folder `<job>/`: files created there by number, its free space from
+    /// `fstatvfs` of the folder itself.
+    struct FdStage {
+        dir: Dir,
+        fd: OwnedFd,
+    }
+
+    impl FdStage {
+        fn new(fd: OwnedFd) -> io::Result<FdStage> {
+            let second = fd.try_clone()?;
+            Ok(FdStage {
+                dir: Dir::from_fd(fd)?,
+                fd: second,
+            })
+        }
+    }
+
+    impl Stage for FdStage {
+        fn create(&mut self, id: u32) -> io::Result<Box<dyn Write>> {
+            Ok(Box::new(self.dir.create_new(&id.to_string(), STAGED_MODE)?))
+        }
+
+        fn remove(&mut self, id: u32) -> io::Result<()> {
+            self.dir.remove(Path::new(&id.to_string()), 0)
+        }
+
+        fn free_bytes(&self) -> io::Result<u64> {
+            let st = rustix::fs::fstatvfs(&self.fd)?;
+            Ok(st.f_bavail.saturating_mul(st.f_frsize))
+        }
+    }
+}

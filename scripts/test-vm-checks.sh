@@ -4213,13 +4213,33 @@ if tool == "systemctl":
         print("inactive" if "down" in bugs else "active")
     elif "MainPID" in line:
         print("MainPID=100")
+    elif "ruya-romimport@check.service" in line:
+        # RUY-1309: the import helper's unit as systemd reads it.
+        calls = ["close", "getsockopt", "openat", "read", "recvmsg", "sendto", "write"]
+        if "imp_connect" in bugs:
+            calls.append("connect")
+        if "imp_norecv" in bugs:
+            calls.remove("recvmsg")
+        props = {"User": "ruya-romimport", "CapabilityBoundingSet": "cap_chown" if "imp_caps" in bugs else "",
+                 "AmbientCapabilities": "", "PrivateNetwork": "no" if "imp_net" in bugs else "yes",
+                 "RestrictAddressFamilies": "none", "MemoryMax": "536870912", "RuntimeMaxUSec": "1h", "TasksMax": "1",
+                 "NoNewPrivileges": "yes", "SystemCallFilter": " ".join(calls)}
+        for k, v in props.items():
+            print("%s=%s" % (k, v))
     sys.exit(0)
 if tool == "id":
+    if args[0] == "-nG":
+        print(args[1] if "ungrouped" in bugs and args[1] == "ruya-romimport" else args[1] + " ruya-romstage")
+        sys.exit(0)
     print("980")
     sys.exit(0)
 if tool == "stat":
     p = args[-1]
-    if p.endswith("systems.toml"):
+    if p.endswith("romstage"):
+        print("2775 ruya-gamedata ruya-romstage" if "stage_open" in bugs else "2770 ruya-gamedata ruya-romstage")
+    elif p.endswith("ruya-romimport.sock"):
+        print("666 ruya-gamedata" if "sock_open" in bugs else "600 ruya-gamedata")
+    elif p.endswith("systems.toml"):
         print("644 root")
     elif p.endswith("state") and "state_root" in bugs:
         print("700 root")
@@ -4261,6 +4281,12 @@ if tool == "busctl":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
         print('sa(sh) "invalid-argument" 0' if allowed else denied)
     sys.exit(0)
+if tool == "journalctl" and "ruya-romimport@*" in line:
+    print("ruya-romimport: done: 16 walked, 4 entries, 4 problems, 23176 bytes staged")
+    print("ruya-romimport: refused: not-the-peer")
+    if "journal_names" in bugs:
+        print("ruya-romimport: cannot open good.nes")
+    sys.exit(0)
 if tool == "journalctl":
     ids = {n: "c0ffee%026x" % n for n in range(1, 22)}
     if "no_leftout" not in bugs:
@@ -4283,6 +4309,37 @@ if tool == "journalctl":
     sys.exit(0)
 if tool == "systemd-analyze":
     print("-> Overall exposure level for ruya-gamedata.service: 0.8 SAFE")
+    sys.exit(0)
+if tool == "probe" and args[0] == "romimport":
+    # vm-roms-probe.py romimport <drive> <job> (RUY-1309): what the real helper sends for the check's
+    # fixture drive, its hashes read from the drive the check made.
+    import hashlib
+    drive = args[1]
+    sha = lambda rel: hashlib.sha1(open(os.path.join(drive, rel), "rb").read()).hexdigest()
+    if who == "nobody":
+        print("CONNECT EACCES" if "nobody_connects" not in bugs else "REFUSED not-the-peer")
+        sys.exit(0)
+    if who == "root" and "peer_ok" not in bugs:
+        print("REFUSED not-the-peer")
+        sys.exit(0)
+    print("ARCHIVE zip/Set.zip")
+    print("PROBLEM link-or-device path=link.nes inner=")
+    print("PROBLEM member-missing path=cue/Missing.cue inner=")
+    print("PROBLEM unsafe-path path=zip/Set.zip inner=../evil.nes")
+    print("PROBLEM nested-archive path=zip/Set.zip inner=inner.zip")
+    tracks = ["Game (Track %d).bin" % n for n in (1, 2, 3)]
+    if "set_split" in bugs:
+        for n, t in enumerate(tracks):
+            print("ENTRY file path=cue/%s inner= members=1 primary=%s names=%s staged=%d" % (t, sha("cue/" + t), t, n + 1))
+    else:
+        print("ENTRY cue path=cue/Game.cue inner= members=4 primary=%s names=Game.cue,%s staged=1,2,3,4" % (sha("cue/" + tracks[0]), ",".join(tracks)))
+    discs = ["Game (Disc 1).cue", "Game (Disc 1).bin", "Game (Disc 2).cue", "Game (Disc 2).bin"]
+    print("ENTRY m3u path=m3u/Game.m3u inner= members=5 primary=%s names=Game.m3u,%s staged=5,6,7,8,9" % (sha("m3u/Game (Disc 2).bin" if "m3u_primary" in bugs else "m3u/Game (Disc 1).bin"), ",".join(discs)))
+    print("ENTRY cue path=zip/Set.zip inner=Set/Set.cue members=2 primary=%s names=Set.cue,Set.bin staged=10,11" % ("0" * 40))
+    print("ENTRY file path=good.nes inner= members=1 primary=%s names=good.nes staged=12" % sha("good.nes"))
+    print("DONE walked=16 entries=%d problems=4 bytes=23176" % (6 if "set_split" in bugs else 4))
+    for n in range(1, 13):
+        print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
     sys.exit(0)
 if tool == "probe":
     # vm-roms-probe.py gd-open <id> [<user>] | gd-call <socket> <member>
@@ -4358,7 +4415,7 @@ printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-d
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-roms-probe.py\ gd-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
@@ -4370,7 +4427,7 @@ roms() { # <mode>; FAKE_BUG in the environment
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
     rm -f "$rt/mounted" "$rt/binds"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
-        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
+        ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
 }
 out="$(roms service)"
 for want in "PASS: ruya-gamedata.service is active" "runs as ruya-gamedata (every uid 980)" "its CapEff is 0" "its CapBnd is 0" "its CapAmb is 0" \
@@ -4505,6 +4562,34 @@ expect_contains "vm-library-check.sh romsjudge present: an unavailable entry fai
 expect_contains "vm-library-check.sh romsjudge gone: none listed passes" "$(rj "$(ij_list)" gone "$S" "$O")" "PASS: roms_judge gone"
 expect_contains "vm-library-check.sh romsjudge gone: one left fails" "$(rj "$(ij_list "$(rj_rec "$O" 1 1)")" gone "$S" "$O")" "rom:$O is still listed"
 expect_contains "vm-library-check.sh romsjudge: no reply fails" "$(rj "" present "$S" "$O")" "no ListItems reply"
+# RUY-1309: import, the ROM import helper (its socket, staging folder, groups and unit; one job over the
+# fixture drive the check makes, the probe's answer faked from that drive's hashes).
+out="$(roms import)"
+for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.sock is 600 ruya-gamedata" \
+    "PASS: $rt/romstage is 2770 ruya-gamedata:ruya-romstage" "PASS: ruya-romimport is in ruya-romstage" "PASS: ruya-gamedata is in ruya-romstage" \
+    "PASS: the helper unit has User=ruya-romimport" "PASS: the helper unit has CapabilityBoundingSet=" "PASS: the helper unit has PrivateNetwork=yes" \
+    "PASS: the helper unit has MemoryMax=536870912" "PASS: the helper unit has RuntimeMaxUSec=1h" "PASS: its syscall filter keeps recvmsg" \
+    "PASS: its syscall filter refuses connect" "PASS: the loose file is one entry" "PASS: the cue and its three tracks are one entry" \
+    "PASS: the m3u of two discs is one entry, its hash the first disc's" "PASS: the zip's cue set is one entry" "PASS: the symlink is refused" \
+    "PASS: the zip's ../ entry is refused" "PASS: the zip inside the zip is not unpacked" "PASS: the cue with a missing track is refused" \
+    "PASS: the job is done with four entries" "PASS: no set member is an entry of its own" "PASS: the 12 members are staged" \
+    "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the helper's journal line has the job's totals" \
+    "PASS: the helper's journal names no file of the drive" "ALL CHECKS PASSED"; do
+    expect_contains "roms import: $want" "$out" "$want"
+done
+expect_lacks "roms import: no FAIL when all is well" "$out" "FAIL"
+[ ! -d "$rt/work/import-drive" ] && pass "roms import: the fixture drive is removed afterwards" || fail "roms import: the fixture drive is left in $rt/work"
+for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_net:FAIL: the helper unit lacks PrivateNetwork=yes" \
+    "imp_connect:FAIL: its syscall filter allows connect" "imp_norecv:FAIL: its syscall filter lacks recvmsg" \
+    "stage_open:FAIL: $rt/romstage is '2775 ruya-gamedata ruya-romstage'" "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
+    "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
+    "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
+    "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket" \
+    "journal_names:FAIL: the helper's journal names a file of the drive" "down:FAIL: ruya-romimport.socket is not active"; do
+    out="$(FAKE_BUG="${case%%:*}" roms import)"
+    expect_contains "roms import: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms import: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
 
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
 # cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch

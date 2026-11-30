@@ -147,11 +147,15 @@ pub fn entry_id_from(random: [u8; ENTRY_ID_BYTES]) -> String {
 /// (U+202A..U+202E, U+2066..U+2069), which would reorder what the shell shows around it. Length
 /// and emptiness are each caller's.
 pub fn plain_text(s: &str) -> bool {
-    !s.chars().any(|c| {
-        c.is_control()
-            || ('\u{202a}'..='\u{202e}').contains(&c)
-            || ('\u{2066}'..='\u{2069}').contains(&c)
-    })
+    s.chars().all(plain_char)
+}
+
+/// One character of [`plain_text`] (a caller that shows somebody else's text replaces the others,
+/// RUY-1309).
+pub fn plain_char(c: char) -> bool {
+    !(c.is_control()
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c))
 }
 
 #[cfg(test)]

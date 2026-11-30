@@ -79,17 +79,8 @@ pub enum Reply {
     Files(Files),
 }
 
-/// A reply or request that is not on the wire's grammar (for the log).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WireError(pub &'static str);
-
-impl std::fmt::Display for WireError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl std::error::Error for WireError {}
+/// A reply or request that is not on the wire's grammar (for the log): the helpers' one wire error.
+pub use ruya_seqpacket::WireError;
 
 impl Refusal {
     pub fn code(self) -> u8 {

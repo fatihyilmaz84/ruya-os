@@ -37,6 +37,9 @@
 #      bus address, which it reaches only through DBUS_SYSTEM_BUS_ADDRESS (or a session address);
 #      ruya-profiles.service sets no such variable and the service connects with
 #      Builder::system(), so that path stays closed (RUY-1264 review).
+#   7. every "no_exec" entry (unit, source, reason: a helper that parses somebody else's bytes, the ROM
+#      import helper ruya-romimport@, RUY-1309) has a reason and its unit in systemd/system, and its
+#      source passes rule 6's two checks: it starts no program and makes itself non-dumpable.
 # A new root unit is covered without a list to edit: it fails here until it carries the line.
 # -SelfTest proves each rule on a temporary tree.
 #
@@ -148,13 +151,44 @@ function Get-HandleOpenReason($settings) {
     return ""
 }
 
+# Rules 6 and 7: no line of `source`'s *.rs files but a comment starts a program, and one makes the
+# process non-dumpable. `unit` and `why` are for the messages.
+function Get-SourceProblems([string]$root, [string]$source, [string]$unit, [string]$why) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $src = Join-Path $root $source
+    $files = @(); if (Test-Path $src) { $files = @(Get-ChildItem $src -Recurse -Filter "*.rs" -File) }
+    if ($files.Count -eq 0) { $out.Add("$($source): no *.rs files (the source of $unit)"); return $out }
+    $dumpable = $false
+    foreach ($f in $files) {
+        $n = 0
+        foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
+            $n++
+            $code = $line.Trim()
+            if ($code.StartsWith("//")) { continue }
+            if ($code -cmatch $ExecPattern) { $out.Add("$source/$($f.Name):$($n): starts a program ($($Matches[0])); $why") }
+            if ($code -cmatch 'DumpableBehavior::NotDumpable') { $dumpable = $true }
+        }
+    }
+    if (-not $dumpable) { $out.Add("$($source): nothing makes $unit non-dumpable (DumpableBehavior::NotDumpable)") }
+    return $out
+}
+
 function Find-PrivateStateProblems([string]$root) {
     $out = New-Object System.Collections.Generic.List[string]
     $baseline = Join-Path $root "image/security-baseline.json"
     $entries = @()
+    $noExec = @()
     if (Test-Path $baseline) {
         $json = [IO.File]::ReadAllText($baseline) | ConvertFrom-Json
         if ($null -ne $json.private_state) { $entries = @($json.private_state) }
+        if ($null -ne $json.no_exec) { $noExec = @($json.no_exec) }
+    }
+    # Rule 7: a helper that parses somebody else's bytes (no_exec: unit, source, reason) starts no
+    # program and is not dumpable, as an owner of private state (rule 6).
+    foreach ($x in $noExec) {
+        if (-not $x.reason) { $out.Add("image/security-baseline.json: the no_exec entry $($x.unit) has no reason") }
+        if (-not (Test-Path (Join-Path $root "image/rootfs/usr/lib/systemd/system/$($x.unit)"))) { $out.Add("image/security-baseline.json: the no_exec unit $($x.unit) is not in systemd/system") }
+        foreach ($p in @(Get-SourceProblems $root ([string]$x.source) ([string]$x.unit) "$($x.unit) runs none (no_exec)")) { $out.Add($p) }
     }
     if ($entries.Count -eq 0) { $out.Add("image/security-baseline.json: no private_state entry (the PIN store, RUY-1130)"); return $out }
     $lib = Join-Path $root "image/rootfs/usr/lib"
@@ -193,21 +227,7 @@ function Find-PrivateStateProblems([string]$root) {
         }
         if ($e.source) {
             # Rule 6: the owner starts no program and is not dumpable.
-            $src = Join-Path $root ([string]$e.source)
-            $files = @(); if (Test-Path $src) { $files = @(Get-ChildItem $src -Recurse -Filter "*.rs" -File) }
-            if ($files.Count -eq 0) { $out.Add("$($e.source): no *.rs files (the source of $owner)") }
-            $dumpable = $false
-            foreach ($f in $files) {
-                $n = 0
-                foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
-                    $n++
-                    $code = $line.Trim()
-                    if ($code.StartsWith("//")) { continue }
-                    if ($code -cmatch $ExecPattern) { $out.Add("$($e.source)/$($f.Name):$($n): starts a program ($($Matches[0])); the owner of $path runs none (ADR-049)") }
-                    if ($code -cmatch 'DumpableBehavior::NotDumpable') { $dumpable = $true }
-                }
-            }
-            if ($files.Count -gt 0 -and -not $dumpable) { $out.Add("$($e.source): nothing makes $owner non-dumpable (DumpableBehavior::NotDumpable)") }
+            foreach ($p in @(Get-SourceProblems $root ([string]$e.source) $owner "the owner of $path runs none (ADR-049)")) { $out.Add($p) }
         }
         foreach ($u in $units) {
             $settings = Get-ServiceSettings $u.FullName
@@ -354,6 +374,27 @@ if ($SelfTest) {
         $ok = ($got.Count -eq 1 -and $got[0] -like "tmpfiles.d: no 'd /var/lib/x/secret 0700 x-owner x-owner' line*")
         Write-Host ("    self-test owner rule 1, a root tmpfiles line for a user's directory: {0}" -f $(if ($ok) { "ok" } else { "WRONG: " + ($got -join ' | ') }))
         if (-not $ok) { $failed = $true }
+
+        # Rule 7 (RUY-1309): a no_exec helper's source starts no program and is not dumpable; its unit exists.
+        $helperSrc = Join-Path $tmp "helper"
+        New-Item -ItemType Directory -Force $helperSrc | Out-Null
+        & $unit "ruya-helper@.service" @("User=ruya-helper", "CapabilityBoundingSet=")
+        $noExecText = { param($reason, $unitName) '{ "private_state": [], "no_exec": [ { "unit": "' + $unitName + '", "source": "helper", "reason": "' + $reason + '" } ] }' }
+        $helperCases = @(
+            @{ Name = "good"; Reason = "fixture"; Unit = "ruya-helper@.service"; Main = $goodMain; Want = "" },
+            @{ Name = "Command::new"; Reason = "fixture"; Unit = "ruya-helper@.service"; Main = ($goodMain + @("fn f() { std::process::Command::new(`"7z`").status(); }")); Want = "helper/main.rs:5: starts a program (process::Command); ruya-helper@.service runs none (no_exec)" },
+            @{ Name = "dumpable"; Reason = "fixture"; Unit = "ruya-helper@.service"; Main = @("fn main() {}"); Want = "helper: nothing makes ruya-helper@.service non-dumpable*" },
+            @{ Name = "no reason"; Reason = ""; Unit = "ruya-helper@.service"; Main = $goodMain; Want = "*the no_exec entry ruya-helper@.service has no reason" },
+            @{ Name = "no unit"; Reason = "fixture"; Unit = "ruya-gone@.service"; Main = $goodMain; Want = "*the no_exec unit ruya-gone@.service is not in systemd/system" }
+        )
+        foreach ($c in $helperCases) {
+            [IO.File]::WriteAllText((Join-Path $tmp "image/security-baseline.json"), (& $noExecText $c.Reason $c.Unit))
+            [IO.File]::WriteAllLines((Join-Path $helperSrc "main.rs"), [string[]]$c.Main)
+            $got = @(Find-PrivateStateProblems $tmp | Where-Object { $_ -like "helper*" -or $_ -like "*no_exec*" })
+            $ok = $(if ($c.Want) { $got.Count -eq 1 -and $got[0] -like $c.Want } else { $got.Count -eq 0 })
+            Write-Host ("    self-test no_exec rule 7, {0}: {1}" -f $c.Name, $(if ($ok) { "ok" } else { "WRONG: " + ($got -join ' | ') }))
+            if (-not $ok) { $failed = $true }
+        }
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
     if ($failed) { exit 1 }
 }

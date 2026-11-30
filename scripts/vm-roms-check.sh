@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev clean seed seedids
+# modes: check service policy fd inplace xdev import clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -32,6 +32,18 @@
 #            point 1, RUY-1344: every fd is held to the view root's unique mount id, not st_dev): a folder
 #            from outside roms/ (same file system) bound onto roms/<sys>/<entry> and a file bound over a
 #            member are refused ("failed", nothing handed out) and the journal names the other mount
+#   import   the ROM import helper ruya-romimport@ (ADR-048 A11 points 4-5, RUY-1309): its socket is active
+#            and 600 ruya-gamedata, the staging folder /var/lib/ruyaos/romstage is 2770
+#            ruya-gamedata:ruya-romstage and both users are in that group, the unit as systemd reads it
+#            (User=ruya-romimport, no capability, PrivateNetwork, no address family, MemoryMax=512M,
+#            RuntimeMaxSec=1h, one task, a syscall filter with recvmsg, sendto and getsockopt but no
+#            socket, connect, bind, listen or accept); then one import job as ruya-gamedata over a fixture
+#            drive (a loose file, a cue of three tracks, an m3u of two discs, a zip holding a cue set, a
+#            symlink, a cue with a missing track): one entry per set with its members and the primary
+#            hash, the named problems (link-or-device, unsafe-path, nested-archive, member-missing),
+#            every staged file 640 ruya-romimport:ruya-romstage and named by a number; root is refused
+#            (not-the-peer), nobody cannot connect, and the helper's journal line names no file of the
+#            drive; prints its exposure
 #   clean    removes what fd, inplace, xdev and seed planted (the first three also clean up at the end and on exit)
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
@@ -56,6 +68,10 @@ systems="${ROMS_SYSTEMS:-/usr/share/ruyaos/systems.toml}"
 proc="${ROMS_PROC:-/proc}"
 work="${ROMS_WORK:-/var/tmp/ruya-roms-check}"
 view=/run/ruya-gamedata/ro
+romstage="${ROMS_STAGE:-/var/lib/ruyaos/romstage}"
+imp_sock="${ROMS_IMPORT_SOCK:-/run/ruya-romimport.sock}"
+imp_user=ruya-romimport
+stage_group=ruya-romstage
 helpers="$work/helpers"
 index="$state/index.json"
 sys=nes
@@ -396,17 +412,117 @@ seed() {
     [ "$fail" = 0 ] && planted=0
 }
 
+# import_drive <dir>: the fixture drive of check_import (python3's zipfile writes the archive).
+import_drive() {
+    python3 -I - "$1" <<'PY'
+import io, os, sys, zipfile
+root = sys.argv[1]
+def put(rel, data):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(data)
+    os.chmod(p, 0o644)
+def cue(tracks):
+    return "".join('FILE "%s" BINARY\n  TRACK %02d %s\n    INDEX 01 00:00:00\n' % (t, n + 1, m) for n, (t, m) in enumerate(tracks)).encode()
+put("good.nes", os.urandom(256))
+put("cue/Game.cue", cue([("Game (Track 1).bin", "MODE1/2352"), ("Game (Track 2).bin", "AUDIO"), ("Game (Track 3).bin", "AUDIO")]))
+for n in (1, 2, 3):
+    put("cue/Game (Track %d).bin" % n, os.urandom(2352))
+put("cue/Missing.cue", cue([("Missing.bin", "MODE1/2352")]))
+put("m3u/Game.m3u", b"Game (Disc 1).cue\nGame (Disc 2).cue\n")
+for n in (1, 2):
+    put("m3u/Game (Disc %d).cue" % n, cue([("Game (Disc %d).bin" % n, "MODE2/2352")]))
+    put("m3u/Game (Disc %d).bin" % n, os.urandom(4096))
+inner = io.BytesIO()
+with zipfile.ZipFile(inner, "w") as z:
+    z.writestr("x.nes", b"x")
+archive = io.BytesIO()
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("Set/Set.cue", cue([("Set.bin", "MODE1/2352")]))
+    z.writestr("Set/Set.bin", os.urandom(4096))
+    z.writestr("../evil.nes", b"evil")
+    z.writestr("inner.zip", inner.getvalue())
+put("zip/Set.zip", archive.getvalue())
+PY
+    ln -s /etc/shadow "$1/link.nes"
+}
+
+check_import() {
+    local out props drive job since u name want sha
+    echo "--- import: the ROM import helper (ruya-romimport@, ADR-048 A11 points 4-5)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    if [ "$(systemctl is-active ruya-romimport.socket 2>&1 | tr -d '\r')" = active ]; then pass "ruya-romimport.socket is active"; else bad "ruya-romimport.socket is not active"; fi
+    expect_modes "$imp_sock" "600 $gd_user"
+    out="$(stat -c '%a %U %G' "$romstage" 2>&1 | tr -d '\r')"
+    if [ "$out" = "2770 $gd_user $stage_group" ]; then pass "$romstage is 2770 $gd_user:$stage_group"; else bad "$romstage is '$out', want 2770 $gd_user $stage_group"; fi
+    for u in "$imp_user" "$gd_user"; do
+        if id -nG "$u" 2>/dev/null | tr -d '\r' | grep -qw "$stage_group"; then pass "$u is in $stage_group"; else bad "$u is not in $stage_group"; fi
+    done
+    # The unit as systemd reads it: an instance of the template, never started here.
+    props="$(systemctl show ruya-romimport@check.service -p User -p CapabilityBoundingSet -p AmbientCapabilities -p PrivateNetwork \
+        -p RestrictAddressFamilies -p MemoryMax -p RuntimeMaxUSec -p TasksMax -p NoNewPrivileges -p SystemCallFilter 2>&1 | tr -d '\r')"
+    for want in "User=$imp_user" "CapabilityBoundingSet=" "AmbientCapabilities=" "PrivateNetwork=yes" "RestrictAddressFamilies=none" \
+        "MemoryMax=536870912" "RuntimeMaxUSec=1h" "TasksMax=1" "NoNewPrivileges=yes"; do
+        if echo "$props" | grep -qxF "$want"; then pass "the helper unit has $want"; else bad "the helper unit lacks $want: '$(echo "$props" | grep "^${want%%=*}=")'"; fi
+    done
+    out=" $(echo "$props" | prop SystemCallFilter) "
+    for name in recvmsg sendto getsockopt; do
+        case "$out" in *" $name "*) pass "its syscall filter keeps $name (its own connection)" ;; *) bad "its syscall filter lacks $name: the helper cannot use its connection" ;; esac
+    done
+    for name in socket connect bind listen accept accept4; do
+        case "$out" in *" $name "*) bad "its syscall filter allows $name (~@network-io)" ;; *) pass "its syscall filter refuses $name" ;; esac
+    done
+    drive="$work/import-drive"
+    job="$romstage/check-$$"
+    rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$work" "$drive"
+    import_drive "$drive" || { bad "cannot make the fixture drive"; return; }
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the loose file is one entry" "$out" '^ENTRY file path=good\.nes inner= members=1 '
+    sha="$(sha1sum "$drive/cue/Game (Track 1).bin" | cut -c1-40)"
+    expect "the cue and its three tracks are one entry, its hash the data track's" "$out" \
+        "^ENTRY cue path=cue/Game\.cue inner= members=4 primary=$sha names=Game\.cue,Game \(Track 1\)\.bin,Game \(Track 2\)\.bin,Game \(Track 3\)\.bin "
+    sha="$(sha1sum "$drive/m3u/Game (Disc 1).bin" | cut -c1-40)"
+    expect "the m3u of two discs is one entry, its hash the first disc's" "$out" \
+        "^ENTRY m3u path=m3u/Game\.m3u inner= members=5 primary=$sha names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin "
+    expect "the zip's cue set is one entry" "$out" '^ENTRY cue path=zip/Set\.zip inner=Set/Set\.cue members=2 '
+    expect "the symlink is refused, never followed" "$out" '^PROBLEM link-or-device path=link\.nes inner=$'
+    expect "the zip's ../ entry is refused" "$out" '^PROBLEM unsafe-path path=zip/Set\.zip inner=\.\./evil\.nes$'
+    expect "the zip inside the zip is not unpacked" "$out" '^PROBLEM nested-archive path=zip/Set\.zip inner=inner\.zip$'
+    expect "the cue with a missing track is refused" "$out" '^PROBLEM member-missing path=cue/Missing\.cue inner=$'
+    expect "the job is done with four entries" "$out" '^DONE walked=[0-9]+ entries=4 problems=4 '
+    if [ "$(echo "$out" | grep -c '^ENTRY')" = 4 ]; then pass "no set member is an entry of its own"; else bad "$(echo "$out" | grep -c '^ENTRY') entries, want 4"; fi
+    out2="$(echo "$out" | grep '^STAGED')"
+    if [ "$(echo "$out2" | grep -c .)" = 12 ] && ! echo "$out2" | grep -vqE "^STAGED [0-9]+ 640 $imp_user $stage_group [0-9]+$"; then
+        pass "the 12 members are staged, each named by a number, 640 $imp_user:$stage_group"
+    else bad "the staged files: '$(echo "$out2" | head -3 | tr '\n' ' ')'"; fi
+    out="$(python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job-root" 2>&1 | tr -d '\r')"
+    expect "root is not the peer" "$out" '^REFUSED not-the-peer$'
+    out="$(setpriv --reuid=nobody --regid=nobody --clear-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "/tmp/ruya-romimport-nobody-$$" 2>&1 | tr -d '\r')"
+    expect "nobody cannot reach the socket" "$out" '^CONNECT EACCES$'
+    out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    expect "the helper's journal line has the job's totals" "$out" '^ruya-romimport: done: [0-9]+ walked, 4 entries, 4 problems, [0-9]+ bytes staged$'
+    expect "and the refused peer" "$out" '^ruya-romimport: refused: not-the-peer$'
+    if echo "$out" | grep -qE 'good\.nes|Game|Set\.zip|evil'; then bad "the helper's journal names a file of the drive: '$(echo "$out" | grep -E 'good|Game|Set|evil' | head -1)'"
+    else pass "the helper's journal names no file of the drive"; fi
+    echo "    $(systemd-analyze security ruya-romimport@check.service --no-pager 2>&1 | grep -i 'overall exposure' | tr -d '\r')"
+    rm -rf "${job:?}" "$job-root" "/tmp/ruya-romimport-nobody-$$" "$drive"
+}
+
 case "$mode" in
 clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedids) echo "$seed_set $seed_one"; exit 0 ;;
 seed) seed; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|clean|seed|seedids]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
 [ "$mode" = check ] || [ "$mode" = fd ] && check_fd
 [ "$mode" = check ] || [ "$mode" = inplace ] && check_inplace
 [ "$mode" = check ] || [ "$mode" = xdev ] && check_xdev
+[ "$mode" = check ] || [ "$mode" = import ] && check_import
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"
