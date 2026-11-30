@@ -4,7 +4,12 @@
 
 mod common;
 
+use std::cell::Cell;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::rc::Rc;
+
 use common::*;
+use ruya_romimport::header7z;
 use ruya_romimport::import;
 use ruya_romimport::import::Ended;
 use ruya_romimport::limits::{
@@ -13,6 +18,7 @@ use ruya_romimport::limits::{
 use ruya_romimport::problem::{Failure, Problem};
 use ruya_romimport::stage::MemoryStage;
 use ruya_romimport::wire::Message;
+use sevenz_rust2::{Archive, Password};
 
 fn run_limits(drive: &FakeDrive, limits: Limits) -> Run {
     let stage = MemoryStage::new();
@@ -521,5 +527,152 @@ fn a_finished_job_ends_with_done_and_its_totals() {
     assert_eq!(
         (done.walked, done.entries, done.problems, done.bytes),
         (3, 2, 0, 150)
+    );
+}
+
+/// A device that serves one image until `swapped` is set, then another of the same size.
+struct Swapping {
+    images: [Vec<u8>; 2],
+    swapped: Rc<Cell<bool>>,
+    pos: u64,
+}
+
+impl Read for Swapping {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let image = &self.images[usize::from(self.swapped.get())];
+        let from = (self.pos as usize).min(image.len());
+        let n = buf.len().min(image.len() - from);
+        buf[..n].copy_from_slice(&image[from..from + n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Swapping {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let len = self.images[0].len() as i64;
+        let (base, delta) = match to {
+            SeekFrom::Start(p) => (0, p as i64),
+            SeekFrom::End(d) => (len, d),
+            SeekFrom::Current(d) => (self.pos as i64, d),
+        };
+        self.pos = (base + delta) as u64;
+        Ok(self.pos)
+    }
+}
+
+#[test]
+fn the_7z_header_is_read_from_the_device_once() {
+    let good = seven_z(&[("a.nes", &bytes("a", 100))], false);
+    let (at, size) = header_7z(&good);
+    assert_eq!(good[at], 0x01, "a small archive's header is written plain");
+    // The same archive with the entry named `b.nes` (its UTF-16 name), sealed again: a header
+    // that checks out too, so only reading it twice can tell the two apart.
+    let mut other = good.clone();
+    let name = [b'a', 0, b'.', 0];
+    let p = other[at..at + size]
+        .windows(4)
+        .position(|w| w == name)
+        .expect("the name")
+        + at;
+    other[p] = b'b';
+    reseal_7z(&mut other);
+    let swapped = Rc::new(Cell::new(false));
+    let device = Swapping {
+        images: [good, other],
+        swapped: Rc::clone(&swapped),
+        pos: 0,
+    };
+    let mut seen = header7z::check(device, 4096).expect("the header checks out");
+    swapped.set(true);
+    let archive = Archive::read(&mut seen, &Password::empty()).expect("the checked header");
+    let names: Vec<&str> = archive.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["a.nes"], "the parser saw what was checked");
+}
+
+/// An archive refused after it staged a cue gives that cue's bytes back to the job's budget: the
+/// folder's own cues after it are still recognised (without it they are `too-many-sets`).
+#[test]
+fn a_refused_archive_gives_its_descriptor_bytes_back() {
+    let text = |t: &str| cue(&[(t, "MODE1/2352")]);
+    let one = text("a.bin").len() as u64;
+    let limits = Limits {
+        descriptor_text: 2 * one + one / 2,
+        archive_bytes: one + 50,
+        ..Limits::A11
+    };
+    let mut drive = FakeDrive::new();
+    // The cue is staged, then the second member passes the archive's total.
+    drive
+        .file(
+            "g/a.zip",
+            zip(&[
+                Z::file("z.cue", text("z.bin")),
+                Z::file("z.bin", bytes("z", 100)),
+            ]),
+        )
+        .file("g/b.cue", text("b.bin"))
+        .file("g/b.bin", "b")
+        .file("g/c.cue", text("c.bin"))
+        .file("g/c.bin", "c");
+    let run = run_limits(&drive, limits);
+    has(&run, Problem::ArchiveTooLarge, "g/a.zip", "z.bin");
+    assert_eq!(run.codes(), [Problem::ArchiveTooLarge], "no too-many-sets");
+    let mut cues: Vec<String> = run
+        .shapes()
+        .into_iter()
+        .filter(|s| s.0 == "cue")
+        .map(|s| s.1)
+        .collect();
+    cues.sort();
+    assert_eq!(cues, ["g/b.cue", "g/c.cue"]);
+}
+
+/// A device that counts its seeks.
+struct Counted {
+    data: io::Cursor<Vec<u8>>,
+    seeks: Rc<Cell<u32>>,
+}
+
+impl Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.data.read(buf)
+    }
+}
+
+impl Seek for Counted {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.seeks.set(self.seeks.get() + 1);
+        self.data.seek(to)
+    }
+}
+
+/// The helper's device is a `BufReader`, which drops its buffer on every seek, and an LZMA coder
+/// reads its packed bytes one at a time: sequential reads of the packed data must not seek again.
+#[test]
+fn the_packed_data_of_a_7z_is_read_without_a_seek_per_read() {
+    let s = seven_z(&[("a.nes", &bytes("a", 400))], false);
+    let (at, _) = header_7z(&s);
+    assert!(at > 100, "the packed data lies before the header");
+    let seeks = Rc::new(Cell::new(0));
+    let device = Counted {
+        data: io::Cursor::new(s.clone()),
+        seeks: Rc::clone(&seeks),
+    };
+    let mut p = header7z::check(device, 4096).expect("the header checks out");
+    seeks.set(0);
+    p.seek(SeekFrom::Start(32)).expect("seek");
+    let mut got = Vec::new();
+    let mut one = [0u8; 1];
+    while got.len() < at - 32 {
+        p.read_exact(&mut one).expect("one byte");
+        got.push(one[0]);
+    }
+    assert_eq!(got, &s[32..at], "the packed bytes");
+    assert!(
+        seeks.get() <= 1,
+        "{} seeks for {} one-byte reads",
+        seeks.get(),
+        got.len()
     );
 }
