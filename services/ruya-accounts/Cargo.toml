@@ -14,6 +14,9 @@ ruya-users = { path = "../ruya-users" }  # the passwd record of a user and the p
 # SO_PEERCRED and recv/send on the accepted socket, a safe API (linux_raw); already in the tree.
 rustix = { version = "1", default-features = false, features = ["std", "net"] }
 
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units (RUY-1389)
+
 [[bin]]
 name = "ruya-accounts"
 path = "src/main.rs"

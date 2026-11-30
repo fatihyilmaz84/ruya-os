@@ -4,35 +4,11 @@
 //! itself runs as its own user without a capability. The VM check (`vm-profiles-check.sh helper`)
 //! measures the same on a booted image.
 
-use std::path::PathBuf;
-
 use ruya_accounts::wire::{PEER_USER, SOCKET};
-
-fn repo_file(rel: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(rel);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
+use ruya_contract_test::unit_files::{one, repo_file, values};
 
 fn unit(name: &str) -> String {
     repo_file(&format!("image/rootfs/usr/lib/systemd/system/{name}"))
-}
-
-/// Every value of `key=` in a unit, in order (comments skipped).
-fn values(text: &str, key: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-        .map(|v| v.trim().to_owned())
-        .collect()
-}
-
-fn one(text: &str, key: &str) -> String {
-    let v = values(text, key);
-    assert_eq!(v.len(), 1, "{key}= must be set exactly once: {v:?}");
-    v[0].clone()
 }
 
 #[test]

@@ -14,6 +14,9 @@ ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection (peer
 ruya-fs = { path = "../ruya-fs" }  # the caller's .flatpak-info and the fdinfo, never through a link (RUY-911)
 ruya-users = { path = "../ruya-users" }  # the door user's uid (getpwnam_r), the one copy of the NSS calls (ADR-047)
 
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units (RUY-1389)
+
 [[bin]]
 name = "ruya-platform-identify"
 path = "src/main.rs"

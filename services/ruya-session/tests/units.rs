@@ -4,30 +4,7 @@
 //! rule lives here, once. The VM check (`vm-session-check.sh check`) measures the same on a booted
 //! image: the kernel's `memory.max` and `pids.max` of `app.slice`, and the scope below it.
 
-use std::path::PathBuf;
-
-fn repo_file(rel: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(rel);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// Every value of `key=` in a unit, in order (comments skipped).
-fn values(text: &str, key: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-        .map(|v| v.trim().to_owned())
-        .collect()
-}
-
-fn one(text: &str, key: &str) -> String {
-    let v = values(text, key);
-    assert_eq!(v.len(), 1, "{key}= must be set exactly once: {v:?}");
-    v[0].clone()
-}
+use ruya_contract_test::unit_files::{one, repo_file};
 
 #[test]
 fn the_profile_users_app_slice_carries_the_app_limits() {

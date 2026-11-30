@@ -9,17 +9,10 @@
 //! format (ADR-022): the sample in samples/controller-profile-example, the example of the
 //! developer chapter (docs/developers/controller-input.md) and the built-in profiles pass both.
 
+use ruya_contract_test::unit_files::repo_file;
 use ruya_inputd::book::Book;
 use ruya_inputd::profile;
 use serde_json::Value;
-use std::path::PathBuf;
-
-fn repo_file(rel: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(rel);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
 
 fn schema() -> Value {
     serde_json::from_str(&repo_file("docs/specs/schemas/input-profile-v1.json"))

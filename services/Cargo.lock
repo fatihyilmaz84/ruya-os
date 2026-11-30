@@ -1159,6 +1159,7 @@ name = "ruya-accounts"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "ruya-contract-test",
  "ruya-ids",
  "ruya-users",
 ]
@@ -1362,6 +1363,7 @@ dependencies = [
 name = "ruya-platform-identify"
 version = "0.1.0"
 dependencies = [
+ "ruya-contract-test",
  "ruya-fs",
  "ruya-keyfile",
  "ruya-seqpacket",
@@ -1479,6 +1481,7 @@ dependencies = [
  "lzma-rust2",
  "md-5",
  "rustix",
+ "ruya-contract-test",
  "ruya-fs",
  "ruya-ids",
  "ruya-play-format",
