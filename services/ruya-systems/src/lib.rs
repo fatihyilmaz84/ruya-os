@@ -1,7 +1,8 @@
 //! The systems the collection knows (ADR-048 A8, A10 point 7): one data file,
 //! `/usr/share/ruyaos/systems.toml`, with an id, a display name and the libretro database name per
-//! system, and an optional list of file `extensions` (ADR-048 A11 point 6), and nothing else (no
-//! BIOS: owner decision (a)). The id grammar is `ruya_ids`'s
+//! system, an optional list of file `extensions` (ADR-048 A11 point 6) and the optional `dat` set
+//! of its identification dat (ADR-048 A14), and nothing else (no BIOS: owner decision (a)). The
+//! id grammar is `ruya_ids`'s
 //! (`valid_system_id`: `[a-z0-9_]{1,32}`, `all` and `manage` reserved); this crate is the one
 //! reader of the file, shared by `ruya-gamedata` (its `ListSystems`) and `ruya-platform` (the
 //! `roms.<system>` keys it accepts); neither has a second parser (a test holds that).
@@ -11,6 +12,7 @@
 //! id = "nes"
 //! name = "Nintendo Entertainment System"
 //! libretro = "Nintendo - Nintendo Entertainment System"
+//! dat = "no-intro"       # optional: "no-intro" or "redump"
 //! extensions = ["nes"]   # optional: lowercase [a-z0-9]{1,8}, each once per system
 //! ```
 //!
@@ -39,6 +41,32 @@ pub struct System {
     /// The file extensions that name this system (lowercase, without the dot), in the file's order.
     /// Another system may list the same one.
     pub extensions: Vec<String>,
+    /// The libretro-database set of the system's identification dat (ADR-048 A14); `None`: the
+    /// system has no dat to fetch.
+    pub dat: Option<DatSet>,
+}
+
+/// The libretro-database set a system's identification dat belongs to, as the file writes it
+/// (`dat = "no-intro"` or `dat = "redump"`; ADR-048 A14). Where the set lives on the network is
+/// `ruya-romfetch`'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DatSet {
+    /// No-Intro: cartridges and downloads.
+    NoIntro,
+    /// Redump: optical discs.
+    Redump,
+}
+
+impl DatSet {
+    /// The value as the file writes it, which is also the set's folder in the database
+    /// (`metadat/no-intro/`, `metadat/redump/`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DatSet::NoIntro => "no-intro",
+            DatSet::Redump => "redump",
+        }
+    }
 }
 
 /// What to do with a file no database entry matched (ADR-048 A11 point 6).
@@ -62,13 +90,15 @@ struct FileDoc {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions
+#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions and dat
 struct SystemDoc {
     id: String,
     name: String,
     libretro: String,
     #[serde(default)]
     extensions: Vec<String>,
+    #[serde(default)]
+    dat: Option<DatSet>,
 }
 
 /// An extension of the file's `extensions` or of a file name: `[a-z0-9]{1,MAX_EXTENSION}`.
@@ -139,6 +169,7 @@ impl Systems {
                 name: s.name,
                 libretro: s.libretro,
                 extensions: s.extensions,
+                dat: s.dat,
             });
         }
         if systems.is_empty() {
@@ -167,7 +198,12 @@ impl Systems {
 
     /// True when `id` is one of the systems.
     pub fn contains(&self, id: &str) -> bool {
-        self.0.iter().any(|s| s.id == id)
+        self.get(id).is_some()
+    }
+
+    /// The system of `id`, if it is one of the systems.
+    pub fn get(&self, id: &str) -> Option<&System> {
+        self.0.iter().find(|s| s.id == id)
     }
 
     /// The systems that list `ext` (lowercase, without the dot), in the file's order.
@@ -229,6 +265,8 @@ libretro = "Nintendo - Super Nintendo Entertainment System"
         );
         assert!(s.contains("snes"));
         assert!(!s.contains("n64"));
+        assert_eq!(s.get("nes").unwrap().name, "Nintendo Entertainment System");
+        assert_eq!(s.get("n64"), None);
     }
 
     /// The file the image ships parses, and every id in it is one `ruya_ids` accepts.
@@ -374,6 +412,41 @@ extensions = {ext}
             one("nes")
         ))
         .is_err());
+    }
+
+    /// ADR-048 A14: the dat set is `no-intro` or `redump`, optional, and nothing else.
+    #[test]
+    fn the_dat_set_is_read_and_defaults_to_none() {
+        let s = Systems::parse(&format!(
+            "{}dat = \"no-intro\"\n{}dat = \"redump\"\n{}",
+            one("nes"),
+            one("psx"),
+            one("chip8")
+        ))
+        .unwrap();
+        let sets: Vec<Option<DatSet>> = s.list().iter().map(|s| s.dat).collect();
+        assert_eq!(sets, [Some(DatSet::NoIntro), Some(DatSet::Redump), None]);
+        assert_eq!(DatSet::NoIntro.as_str(), "no-intro");
+        assert_eq!(DatSet::Redump.as_str(), "redump");
+        for bad in ["\"No-Intro\"", "\"tosec\"", "\"\"", "1", "[\"redump\"]"] {
+            let text = format!("{}dat = {bad}\n", one("nes"));
+            assert!(Systems::parse(&text).is_err(), "{bad}");
+        }
+    }
+
+    /// Every system the image ships names its dat set: the cartridge systems No-Intro, the disc
+    /// systems Redump (each checked against the database on 2026-11-30, RUY-1417).
+    #[test]
+    fn the_image_file_names_a_dat_set_for_every_system() {
+        let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
+        let s = Systems::parse(text).unwrap();
+        for system in s.list() {
+            let want = match system.id.as_str() {
+                "saturn" | "dreamcast" | "psx" | "ps2" | "psp" => DatSet::Redump,
+                _ => DatSet::NoIntro,
+            };
+            assert_eq!(system.dat, Some(want), "{}", system.id);
+        }
     }
 
     #[test]
