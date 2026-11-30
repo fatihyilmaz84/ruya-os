@@ -151,7 +151,7 @@ where
 }
 
 /// RequestRomAccess' args from a JSON object: strings, booleans and string arrays.
-fn args_of(json: &str) -> Result<Map<String, Value<'static>>, String> {
+pub fn args_of(json: &str) -> Result<Map<String, Value<'static>>, String> {
     let object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(json).map_err(|e| format!("bad-args:{e}"))?;
     object
@@ -413,7 +413,11 @@ impl Peer {
         match (words.next(), words.next(), words.next()) {
             (Some("reply"), _, Some(rest)) => Ok(rest.to_owned()),
             (Some("error"), _, Some(name)) => Ok(format!("error {name}")),
-            _ => Err(format!("{command}: {line}")),
+            // A command can be a megabyte (the oversized-request case): name its start only.
+            _ => Err(format!(
+                "{}: {line}",
+                command.chars().take(80).collect::<String>()
+            )),
         }
     }
 

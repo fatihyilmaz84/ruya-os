@@ -521,6 +521,32 @@ async fn call(
         .map_err(|e| format!("{iface}.{member}: no status: {e}"))
 }
 
+/// The text and the key of an oversized request: a mebibyte, thousands of times what any scope takes.
+const BIG_TEXT: usize = 1 << 20;
+/// The elements of an oversized request's string array.
+const BIG_ARRAY: usize = 100_000;
+
+/// The requests of `an-oversized-request-argument-is-invalid` as (scope, args JSON without
+/// spaces): a 100k-element `as`, a 1 MiB string and a 1 MiB key. Each is far past a limit of the
+/// adapter's own (`limits::ROM_ARGS`, RUY-1369) and is well formed up to its size, so the adapter's
+/// caps are what refuse it before it is copied. (The core would refuse each too, with the same
+/// status: the case shows the door survives them and answers the next request, the host test
+/// `the_oversized_requests_are_past_the_adapters_caps` shows each is past a cap.)
+fn oversized_requests() -> Vec<(&'static str, String)> {
+    let sha1s = vec![r#""a""#; BIG_ARRAY].join(",");
+    vec![
+        (
+            "hash",
+            format!(r#"{{"system":"{MOCK_SYSTEM}","sha1s":[{sha1s}]}}"#),
+        ),
+        (
+            "system",
+            format!(r#"{{"system":"{}"}}"#, "s".repeat(BIG_TEXT)),
+        ),
+        ("all", format!(r#"{{"{}":"x"}}"#, "k".repeat(BIG_TEXT))),
+    ]
+}
+
 pub const CASES: &[Case] = &[
     Case {
         name: "register-ok-and-again",
@@ -959,28 +985,25 @@ pub const CASES: &[Case] = &[
         name: "an-oversized-request-argument-is-invalid",
         covers: &[REQUEST],
         run: |ctx| {
-            // RUY-1369: a dict of more keys, a longer key or text, or more SHA-1s than a scope
-            // takes is refused before it is copied; none of them opens a request.
+            // RUY-1369: a string array, a text or a key far past the adapter's limits is refused
+            // before it is copied; none of them opens a request, and the door answers the next.
             let mut app = ctx.app()?;
             app.peer.open()?;
-            let sha1s: Vec<String> = (0..17).map(|i| format!(r#""{i:040x}""#)).collect();
-            let many = format!(
-                r#"{{"system":"{MOCK_SYSTEM}","sha1s":[{}]}}"#,
-                sha1s.join(",")
-            );
-            let extra = format!(r#"{{"system":"{MOCK_SYSTEM}","several":true,"extra":"x"}}"#);
-            let key = format!(r#"{{"{}":"x"}}"#, "k".repeat(17));
-            let text = format!(r#"{{"system":"{}"}}"#, "s".repeat(65));
-            for (scope, args) in [
-                ("hash", many),
-                ("pick", extra),
-                ("all", key),
-                ("system", text),
-            ] {
+            let oversized = oversized_requests();
+            // The app's calls: these, then a request and its cancel. The bucket holds a burst.
+            let calls = oversized.len() + 2;
+            if calls > CALLER_RATE.capacity as usize {
+                return Err(format!(
+                    "the case makes {calls} calls, a burst is {}",
+                    CALLER_RATE.capacity
+                ));
+            }
+            for (scope, args) in &oversized {
                 let command = format!("request 0 {scope} {args}");
                 ctx.roms(&mut app, &command, REQUEST, Status::InvalidArgument)?;
             }
-            // None of them opened anything: the next request is not busy.
+            // None of them opened anything and the door still answers: the next request is `ok`,
+            // not busy.
             let request = ctx.request(&mut app, "all", "{}")?;
             ctx.roms(&mut app, &format!("cancel 0 {request}"), CANCEL, Status::Ok)?;
             ctx.response(&mut app, &request, Status::Cancelled, &[])
@@ -1020,6 +1043,40 @@ mod tests {
     #[test]
     fn every_lifecycle_and_roms_element_has_a_case() {
         assert_eq!(coverage(&apis(ALL)), Ok(Vec::new()));
+    }
+
+    /// RUY-1394: the oversized case's inputs are past the adapter's own caps and nothing else makes
+    /// them wrong at the adapter: read with no bounds the copy succeeds, with `ROM_ARGS` it is
+    /// `invalid-argument`. Raising a cap past an input (or lowering an input) fails this.
+    #[test]
+    fn the_oversized_requests_are_past_the_adapters_caps() {
+        use ruya_platform::limits::DictBounds;
+        use ruya_platform::roms_dbus::{args_of, args_within, Dict};
+
+        const NONE: DictBounds = DictBounds {
+            keys: usize::MAX,
+            key: usize::MAX,
+            text: usize::MAX,
+            array: usize::MAX,
+        };
+        let requests = oversized_requests();
+        assert_eq!(requests.len(), 3, "an array, a text and a key");
+        for (scope, json) in requests {
+            let dict: Dict = crate::peer::args_of(&json)
+                .expect("the peer reads the JSON")
+                .into_iter()
+                .map(|(k, v)| (k, OwnedValue::try_from(v).expect("no fds")))
+                .collect();
+            assert_eq!(
+                args_of(&dict),
+                Err(Status::InvalidArgument),
+                "{scope}: within the caps"
+            );
+            assert!(
+                args_within(&dict, &NONE).is_ok(),
+                "{scope}: refused by more than the caps"
+            );
+        }
     }
 
     /// The mock's set is what the ROM cases expect: a multi-disc entry of three members.
