@@ -5,15 +5,19 @@ pub enum Status {
     Ok,
     InvalidArgument,
     NotFound,
+    /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1366); in the header already, because
+    /// ruya-platform's manager door forwards it.
+    NotAllowed,
     Failed,
 }
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 4] = [
+    pub const ALL: [Status; 5] = [
         Status::Ok,
         Status::InvalidArgument,
         Status::NotFound,
+        Status::NotAllowed,
         Status::Failed,
     ];
 
@@ -22,6 +26,7 @@ impl Status {
             Status::Ok => "ok",
             Status::InvalidArgument => "invalid-argument",
             Status::NotFound => "not-found",
+            Status::NotAllowed => "not-allowed",
             Status::Failed => "failed",
         }
     }

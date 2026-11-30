@@ -38,8 +38,9 @@
 #      `<annotation name="org.ruyaos.Caller" value="root"/>` is denied to ruya-shell in writing: the
 #      `user="ruya-shell"` policy has `deny send_destination="<name>" send_member="<method>"` AFTER its
 #      last `allow send_destination="<name>"` (in dbus policy the last matching rule wins).
-#      The annotation value is exactly "root" or an error naming the interface and member (RUY-1206): `Root`, `admin`
-#      or an empty value would otherwise drop the required deny silently.
+#      The annotation value is exactly "root" or "shell" (root and ruya-shell only, ADR-048 A12.2 point 4: no deny,
+#      rule 7 keeps it off every allow-list), or an error naming the interface and member (RUY-1206): `Root`,
+#      `admin` or an empty value would otherwise drop the required deny silently.
 #   6. Signal followers (RUY-1275, ADR-045 amendment 2026-11-28): image/security-baseline.json "signal_followers"
 #      lists every service that follows an org.ruyaos.* service's broadcasts, one entry per signal (sender unit and
 #      bus name, path, interface, member, follower crate and the bus name it owns). For each entry: the sender's
@@ -54,7 +55,8 @@
 #      "not_followers" paths (each with a reason) are skipped and must still skip something.
 #   7. Per-method callers (RUY-1137, ADR-047): the "method_callers" table itself. Each caller has a reason and is
 #      neither root nor ruya-shell; each method is exact (destination, path, interface, member) with a reason, is a
-#      <method> of that interface in api/dbus/<destination>.xml that is not marked org.ruyaos.Caller (root only), or
+#      <method> of that interface in api/dbus/<destination>.xml that is not marked org.ruyaos.Caller (either value:
+#      "root", root only, or "shell", root and ruya-shell only; ADR-048 A12.2 point 4; the lint holds no member names), or
 #      a property read org.freedesktop.DBus.Properties Get/GetAll (a policy cannot narrow which property: the
 #      destination's properties are audited when it is added, never Set); and some policy allows it (no stale entry).
 #   Every compare of a policy value (user, context, names, interface, member, send_type, receive_type) is
@@ -77,7 +79,8 @@ function Get-RecvNarrowing($Rule) {
 }
 
 # The methods api/dbus/<name>.xml marks root only (org.ruyaos.Caller = root), and the annotations it cannot read
-# (a value that is not exactly "root"): { Members; Problems }, both empty without that file.
+# (a value that is neither exactly "root" nor exactly "shell"; a "shell" method needs no ruya-shell deny):
+# { Members; Problems }, both empty without that file.
 function Get-RootOnlyMembers([string]$ApiDir, [string]$Name) {
     $members = @(); $problems = @()
     if ($Name -cnotmatch '^[A-Za-z0-9_.]+$') { return @{ Members = $members; Problems = $problems } }   # a wildcard or empty name (refused by rule 2)
@@ -97,7 +100,7 @@ function Get-RootOnlyMembers([string]$ApiDir, [string]$Name) {
             if ($an.GetAttribute("name") -ne "org.ruyaos.Caller") { continue }
             $value = $an.GetAttribute("value")
             if ($value -ceq "root") { $members += $m.GetAttribute("name") }
-            else { $problems += "${xml}: $($m.ParentNode.GetAttribute('name')).$($m.GetAttribute('name')) has org.ruyaos.Caller value `"$value`", which is not exactly `"root`"" }
+            elseif ($value -cne "shell") { $problems += "${xml}: $($m.ParentNode.GetAttribute('name')).$($m.GetAttribute('name')) has org.ruyaos.Caller value `"$value`", which is neither exactly `"root`" nor exactly `"shell`"" }
         }
     }
     return @{ Members = $members; Problems = $problems }
@@ -203,7 +206,8 @@ function Get-MethodCallers([string]$BaselinePath) {
 $standardMethods = @{ "org.freedesktop.DBus.Properties" = @("Get", "GetAll") }
 
 # Why a "method_callers" entry is refused (rule 7), or nothing: exact fields and a reason, a method of that interface
-# in api/dbus/<destination>.xml (or a standard read of $standardMethods), and never a root-only one (org.ruyaos.Caller).
+# in api/dbus/<destination>.xml (or a standard read of $standardMethods), and never one marked org.ruyaos.Caller
+# ("root" or "shell").
 function Test-MethodCallerList($Callers, [string]$ApiDir) {
     foreach ($user in @($Callers.Keys | Sort-Object)) {
         if ($user -cin @("root", "ruya-shell")) { "method_callers ${user}: root and ruya-shell call whole services, never under a per-method allow-list" }
@@ -231,7 +235,7 @@ function Test-MethodCallerList($Callers, [string]$ApiDir) {
             $node = $doc.SelectSingleNode("//interface[@name='$($m.interface)']/method[@name='$($m.member)']")
             if ($null -eq $node) { "${who}: $($m.member) is not a <method> of $($m.interface) in $xml"; continue }
             foreach ($an in $node.SelectNodes("annotation")) {
-                if ($an.GetAttribute("name") -eq "org.ruyaos.Caller") { "${who}: $($m.member) is marked org.ruyaos.Caller `"$($an.GetAttribute('value'))`" (root only), never on an allow-list" }
+                if ($an.GetAttribute("name") -eq "org.ruyaos.Caller") { "${who}: $($m.member) is marked org.ruyaos.Caller `"$($an.GetAttribute('value'))`" (root, or root and ruya-shell, only), never on an allow-list" }
             }
         }
     }
@@ -892,6 +896,9 @@ if ($SelfTest) {
         @{ Name = "a Caller annotation with an empty value"; From = ""; To = ""; Api = $api.Replace('value="root"', 'value=""'); Expect = 1 },
         @{ Name = "a Caller annotation without a value"; From = ""; To = ""; Api = $api.Replace(' value="root"', ''); Expect = 1 },
         @{ Name = "a Caller annotation with value admin on a method that is not root only"; From = ""; To = ""; Api = $api.Replace('<method name="Get"/>', '<method name="Get"><annotation name="org.ruyaos.Caller" value="admin"/></method>'); Expect = 1 },
+        # ADR-048 A12.2 point 4: "shell" (root and ruya-shell) is the second value; it needs no ruya-shell deny.
+        @{ Name = "a Caller annotation with value shell and no ruya-shell deny (control: accepted)"; From = ""; To = ""; Api = $api.Replace('<method name="Get"/>', '<method name="Get"/><method name="Count"><annotation name="org.ruyaos.Caller" value="shell"/></method>'); Expect = 0 },
+        @{ Name = "a Caller annotation with value Shell (another case than shell)"; From = ""; To = ""; Api = $api.Replace('<method name="Get"/>', '<method name="Get"/><method name="Count"><annotation name="org.ruyaos.Caller" value="Shell"/></method>'); Expect = 1 },
         # Two doors that differ only in case are two doors: the table keeps the first's interface list (a case-insensitive
         # `@{}` would let the second replace it and refuse the first's own allow).
         @{ Name = "two doors that differ only in case, each with its own interface list (control: accepted)"; From = ""; To = ""; DoorTwin = "org.x.a1"; Expect = 0 },
@@ -975,15 +982,17 @@ if ($SelfTest) {
         $got = @(Test-ServiceSignalList @($t.S)).Count
         if (($got -gt 0) -ne ($t.Expect -gt 0)) { Write-Host "FAIL: self-test: signal list $(if ($t.Expect) {'accepted'} else {'refused'}) $($t.Name)"; $bad++ }
     }
-    # Rule 7 (RUY-1137): the method_callers table itself. org.x.A1's contract ($api): Get, and Put marked root only.
+    # Rule 7 (RUY-1137): the method_callers table itself. org.x.A1's contract ($api): Get, Put marked root only, and
+    # Count marked shell (root and ruya-shell only, ADR-048 A12.2 point 4, as GameData1's CountEntries).
     $dir = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-callers-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force $dir | Out-Null
-    [IO.File]::WriteAllText((Join-Path $dir "org.x.A1.xml"), $api)
+    [IO.File]::WriteAllText((Join-Path $dir "org.x.A1.xml"), $api.Replace('<method name="Get"/>', '<method name="Get"/><method name="Count"><annotation name="org.ruyaos.Caller" value="shell"/></method>'))
     $entry = { param($iface, $member) @{ destination = "org.x.A1"; path = "/org/x/A1"; interface = $iface; member = $member; reason = "r" } }
     foreach ($t in @(
         @{ Name = "a caller with a method of the contract and a property read (control)"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Get"), (& $entry "org.freedesktop.DBus.Properties" "Get"), (& $entry "org.freedesktop.DBus.Properties" "GetAll")); Expect = 0 },
         @{ Name = "a caller with no method yet (control)"; User = "ruya-link"; M = @(); Expect = 0 },
         @{ Name = "a declared method the contract marks root only"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Put")); Expect = 1 },
+        @{ Name = "a declared method the contract marks shell (a CountEntries on ruya-platform's list)"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Count")); Expect = 1 },
         @{ Name = "a declared method the contract lacks"; User = "ruya-platform"; M = @((& $entry "org.x.A1" "Nope")); Expect = 1 },
         @{ Name = "a declared method of another interface than the contract's"; User = "ruya-platform"; M = @((& $entry "org.x.A1.Pub" "Get")); Expect = 1 },
         @{ Name = "a declared Properties.Set (a write, not a read)"; User = "ruya-platform"; M = @((& $entry "org.freedesktop.DBus.Properties" "Set")); Expect = 1 },

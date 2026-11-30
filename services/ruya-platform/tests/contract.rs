@@ -15,6 +15,11 @@ use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::registry::Registry;
 use ruya_platform::roms::{ArgValue, Args, Pending, REQUEST_KEYS, ROM_KEYS};
 use ruya_platform::roms_dbus::{request_record, BusFd, Dict, RomsIface};
+use ruya_platform::roms_manage::{
+    ManagePending, Table, CANDIDATE_KEYS, ENTRY_KEYS, JOB_KEYS, LOCATION_KEYS, MANAGE_REQUEST_KEYS,
+    SETTINGS_KEYS,
+};
+use ruya_platform::roms_manage_dbus::{manage_request_record, NoManage, RomsManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::{Platform, Status};
 
@@ -23,6 +28,7 @@ const FILE: &str = "org.ruyaos.Platform1.xml";
 const MOCK_FILE: &str = "org.ruyaos.Platform1Mock.xml";
 const ROMS: &str = "org.ruyaos.Platform1.Roms";
 const MANAGE: &str = "org.ruyaos.Platform1.Manage";
+const ROMS_MANAGE: &str = "org.ruyaos.Platform1.RomsManage";
 
 /// What the door serves but does not build yet: OpenRomArt is declared only (ADR-048 A11), and
 /// zvariant has no fd type off Unix, so the host build serves no OpenRom (the Linux build, CI and
@@ -39,6 +45,7 @@ fn roms_not_built() -> &'static [&'static str] {
 struct NoGameData;
 
 impl GameData for NoGameData {
+    type Value = zbus::zvariant::OwnedValue;
     type Record = Dict;
     type Fd = BusFd;
 
@@ -77,6 +84,23 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
     )
 }
 
+/// The manager door's members declared and not served (ADR-048 A12.1 points 1 and 2, A12.2): Move,
+/// AddLocation and RemoveLocation until in-place locations exist (RUY-1155), Play until the
+/// Library rom source and the Play-with store (RUY-144, RUY-1148), OpenArt until the fetch helper.
+/// DefaultApp and ChooseDefaultApp are not declared at all.
+const ROMS_MANAGE_NOT_BUILT: &[&str] =
+    &["Move", "AddLocation", "RemoveLocation", "Play", "OpenArt"];
+
+fn roms_manage(core: Shared) -> RomsManageIface<NoManage> {
+    let (wake, _) = async_channel::bounded(1);
+    RomsManageIface::new(
+        core,
+        Arc::new(NoManage),
+        Arc::new(async_executor::Executor::new()),
+        wake,
+    )
+}
+
 #[test]
 fn platform1_matches_the_contract() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -91,8 +115,111 @@ fn platform1_matches_the_contract() {
         &ManageIface::new(core.clone(), checks, Arc::new(NoGameData)),
         &[],
     );
-    assert_serves(FILE, &roms(core), roms_not_built());
-    assert_interfaces_are(FILE, &["org.ruyaos.Platform1.Lifecycle", ROMS, MANAGE]);
+    assert_serves(FILE, &roms(core.clone()), roms_not_built());
+    assert_serves(FILE, &roms_manage(core), ROMS_MANAGE_NOT_BUILT);
+    assert_interfaces_are(
+        FILE,
+        &["org.ruyaos.Platform1.Lifecycle", ROMS, ROMS_MANAGE, MANAGE],
+    );
+}
+
+/// The manager door is internal until it opens (ADR-048 A12.2 point 6): no element of it is
+/// tagged org.ruyaos.Stability, and DefaultApp and ChooseDefaultApp are not declared (A12.1
+/// point 2).
+#[test]
+fn the_manager_door_is_untagged_and_declares_no_default_app() {
+    let xml = read_contract(FILE);
+    let start = xml
+        .find("<interface name=\"org.ruyaos.Platform1.RomsManage\">")
+        .expect("declared");
+    let body = &xml[start..];
+    let body = &body[..body.find("</interface>").expect("closed")];
+    assert!(!body.contains("org.ruyaos.Stability"), "untagged");
+    for member in ["DefaultApp", "ChooseDefaultApp", "CancelManage"] {
+        assert!(
+            !body.contains(&format!("name=\"{member}\"")),
+            "{member} is not declared"
+        );
+    }
+}
+
+/// Each table the doors rebuild their records from equals its XML record block, key for key and
+/// signature for signature (ADR-048 A12.2 point 2); ManageEntry holds every Entry key with the
+/// same signature.
+#[test]
+fn every_served_table_equals_its_record_block() {
+    for (name, table) in [
+        ("ManageEntry", ENTRY_KEYS),
+        ("Location", LOCATION_KEYS),
+        ("Candidate", CANDIDATE_KEYS),
+        ("Settings", SETTINGS_KEYS),
+        ("ManageJob", JOB_KEYS),
+        ("Entry", ROM_KEYS),
+    ] {
+        assert_eq!(block(FILE, name), pairs(table), "{name}");
+    }
+    assert!(
+        block(FILE, "Entry").is_subset(&block(FILE, "ManageEntry")),
+        "ManageEntry holds every Entry key with its signature"
+    );
+}
+
+/// No record key either contract documents names a path, a mount, a volume or a directory
+/// (`path`, `mount*`, `volume*`, `dir*`; ADR-048 A12 point 11, A12.1 point 6), and no
+/// RomsManage job record names `detail`, `app`, `source` or a profile.
+#[test]
+fn no_documented_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
+    for file in [FILE, "org.ruyaos.GameData1.xml"] {
+        let records = parse_records(&read_contract(file)).expect("the contract parses");
+        assert!(!records.is_empty(), "{file}");
+        for (name, keys) in records {
+            for key in keys.keys() {
+                let k = key.to_ascii_lowercase();
+                assert!(
+                    !(k.contains("path")
+                        || k.starts_with("mount")
+                        || k.starts_with("volume")
+                        || k.starts_with("dir")),
+                    "{file} {name}: {key}"
+                );
+            }
+        }
+    }
+    let job = block(FILE, "ManageJob");
+    for never in ["detail", "app", "source", "profile", "owner"] {
+        assert!(job.iter().all(|(k, _)| k != never), "ManageJob: {never}");
+    }
+}
+
+/// The ManageRequest record of ListAccessRequests is what the adapter builds
+/// (`manage_request_record`), for every action's arguments.
+#[test]
+fn the_manage_request_record_has_the_documented_keys() {
+    let pending = |action: &str, args: Args| ManagePending {
+        seq: 1,
+        request: "0".repeat(32),
+        profile: "p1".into(),
+        app: "org.ruyaos.RomManager".into(),
+        action: action.into(),
+        args,
+    };
+    let import: Args = [("location".to_owned(), ArgValue::Str("internal".into()))].into();
+    let delete: Args = [("ids".to_owned(), ArgValue::Strs(vec!["0".repeat(32)]))].into();
+    let records = [
+        manage_request_record(&pending("start-import", import)),
+        manage_request_record(&pending("delete", delete)),
+    ];
+    let samples: Vec<(&str, BTreeMap<String, String>)> = vec![
+        ("an import", record_signatures(&records[0])),
+        ("a delete", record_signatures(&records[1])),
+    ];
+    assert_record_served(FILE, "ManageRequest", &samples);
+    let served: BTreeSet<&str> = samples[0].1.keys().map(String::as_str).collect();
+    assert_eq!(
+        served,
+        MANAGE_REQUEST_KEYS.iter().copied().collect(),
+        "roms_manage::MANAGE_REQUEST_KEYS"
+    );
 }
 
 /// Identity is never an argument (ADR-022): no Lifecycle method takes one, so an app cannot name
@@ -115,34 +242,62 @@ fn no_lifecycle_method_takes_an_argument() {
 
 /// Manage broadcasts nothing of the lifecycle (RUY-1098 round 2): which app of which profile is
 /// saving or stopping is the caller's answer, not a signal every listener could hear. Its only
-/// signals are the ROM door's two to the shell (RUY-1357, ADR-048 A11 point 3): the card the
-/// player has to answer and its closing. The bus policy lets only root and ruya-shell receive
-/// them; an app learns its own outcome from the unicast RomAccessResponse alone.
+/// signals are the two ROM doors' requests to the shell (RUY-1357, ADR-048 A11 point 3, A12
+/// point 9): the card or sheet to show and its closing. The bus policy lets only root and
+/// ruya-shell receive them; an app learns its own outcome from the unicast RomAccessResponse or
+/// ManageResponse alone.
 #[test]
-fn manages_only_signals_are_access_requested_and_access_closed() {
+fn manages_only_signals_are_the_rom_doors_requests_and_closings() {
     let contract = parse(&read_contract(FILE)).expect("the contract parses");
     let manage = &contract[MANAGE];
     let signals: Vec<&str> = manage
         .keys()
         .filter_map(|k| k.strip_prefix("signal "))
         .collect();
-    assert_eq!(signals, ["AccessClosed", "AccessRequested"]);
+    assert_eq!(
+        signals,
+        [
+            "AccessClosed",
+            "AccessRequested",
+            "ManageClosed",
+            "ManageRequested"
+        ]
+    );
 }
 
-/// ListRoms forwards GameData1's records unchanged (ADR-048 A10 point 9): both files document the
-/// same Entry record, key for key.
+/// The (key, signature) pairs of the record block `name` of `file`.
+fn block(file: &str, name: &str) -> BTreeSet<(String, String)> {
+    let records = parse_records(&read_contract(file)).expect("the contract parses");
+    let block = records
+        .get(name)
+        .unwrap_or_else(|| panic!("{file} has no {name} record block"));
+    block
+        .iter()
+        .map(|(key, k)| (key.clone(), k.signature.clone()))
+        .collect()
+}
+
+/// A table of the door (`roms_manage::Table`) as (key, signature) pairs.
+fn pairs(table: Table) -> BTreeSet<(String, String)> {
+    table
+        .iter()
+        .map(|(k, s)| ((*k).to_owned(), (*s).to_owned()))
+        .collect()
+}
+
+/// ListRoms serves GameData1's Entry records rebuilt from its table (ADR-048 A10 point 9, A12.2
+/// point 2): both files document the same Entry record, key for key, and the table is that
+/// block, each key with its signature.
 #[test]
 fn list_roms_documents_gamedata1s_entry_record() {
     let ours = parse_records(&read_contract(FILE)).expect("Platform1 parses");
     let theirs =
         parse_records(&read_contract("org.ruyaos.GameData1.xml")).expect("GameData1 parses");
     assert_eq!(ours.get("Entry"), theirs.get("Entry"));
-    assert!(ours.contains_key("Entry"));
-    let documented: BTreeSet<&str> = ours["Entry"].keys().map(String::as_str).collect();
     assert_eq!(
-        documented,
-        ROM_KEYS.iter().copied().collect(),
-        "roms::ROM_KEYS, which the no-path key test reads"
+        block(FILE, "Entry"),
+        pairs(ROM_KEYS),
+        "roms::ROM_KEYS, the table ListRoms serves and the no-path key test reads"
     );
 }
 
@@ -263,7 +418,52 @@ fn every_rom_member_documents_its_statuses() {
         ),
         (MANAGE, "ListAccessRequests", &[Ok, NotAllowed, Failed]),
         (MANAGE, "HeldOpen", &[Ok, NotAllowed, Failed]),
+        (
+            MANAGE,
+            "AnswerManage",
+            &[Ok, InvalidArgument, NotAllowed, Failed],
+        ),
     ];
+    // RomsManage (ADR-048 A12 point 7, A12.2): the gate's answers on every member, and what each
+    // adds.
+    let gate: &[Status] = &[Ok, NotAnApp, NotAllowed, RateLimited, Failed];
+    let with = |more: &[Status]| -> Vec<Status> { gate.iter().chain(more).copied().collect() };
+    let manage: Vec<(&str, Vec<Status>)> = vec![
+        ("ListEntries", with(&[InvalidArgument])),
+        ("ListSystems", with(&[])),
+        ("Candidates", with(&[InvalidArgument, NotFound])),
+        ("FixMatch", with(&[InvalidArgument, NotFound])),
+        ("Delete", with(&[InvalidArgument, Busy])),
+        ("StartImport", with(&[InvalidArgument, Busy])),
+        ("ListLocations", with(&[])),
+        ("GetSettings", with(&[])),
+        ("SetSetting", with(&[InvalidArgument])),
+        ("ListJobs", with(&[])),
+        ("CancelJob", with(&[InvalidArgument, NotFound])),
+        ("ImportAvailable", with(&[])),
+        (
+            "ManageResponse",
+            vec![
+                Ok,
+                Cancelled,
+                NotAllowed,
+                InvalidArgument,
+                NotFound,
+                Busy,
+                Unavailable,
+                Failed,
+            ],
+        ),
+    ];
+    let table: Vec<(&str, &str, &[Status])> = table
+        .iter()
+        .copied()
+        .chain(
+            manage
+                .iter()
+                .map(|(member, want)| (ROMS_MANAGE, *member, want.as_slice())),
+        )
+        .collect();
     let comments = member_comments(&read_contract(FILE)).expect("the contract parses");
     for (iface, member, want) in table {
         let comment = &comments[&format!("{iface}.{member}")];
@@ -277,8 +477,8 @@ fn every_rom_member_documents_its_statuses() {
     }
 }
 
-/// What the developer mock serves (RUY-158): the service's own Lifecycle, Manage and Roms, so the
-/// mock cannot offer an element Platform1.xml lacks or miss one it has, and its control
+/// What the developer mock serves (RUY-158): the service's own Lifecycle, Manage, Roms and
+/// RomsManage, so the mock cannot offer an element Platform1.xml lacks or miss one it has, and its control
 /// interface, which is in a file of its own and never in Platform1.xml. Its collection's record
 /// is GameData1's Entry record.
 #[cfg(feature = "dev-mock")]
@@ -309,6 +509,7 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     assert_serves(FILE, &objects.lifecycle, &[]);
     assert_serves(FILE, &objects.manage, &[]);
     assert_serves(FILE, &objects.roms, roms_not_built());
+    assert_serves(FILE, &objects.roms_manage, ROMS_MANAGE_NOT_BUILT);
     assert_serves(MOCK_FILE, &objects.control, &[]);
     assert_interfaces_are(MOCK_FILE, &["org.ruyaos.Platform1Mock"]);
 

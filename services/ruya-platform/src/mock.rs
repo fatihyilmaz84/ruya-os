@@ -37,6 +37,8 @@ use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms_dbus::{BusFd, Dict, RomsIface};
+use crate::roms_manage::ManagerApps;
+use crate::roms_manage_dbus::{NoManage, RomsManageIface};
 use crate::store::Store;
 use crate::{Platform, Status};
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
@@ -181,6 +183,16 @@ pub fn env_value<'a>(environ: &'a [u8], key: &str) -> Option<&'a str> {
         .find_map(|entry| entry.strip_prefix(key)?.strip_prefix('='))
 }
 
+/// Where the mock says a scenario app is installed: the image's installation
+/// (`roms_manage::IMAGE_APPS`), as for a first-party app, so a scenario app the admission list
+/// names reaches the manager door.
+pub fn mock_app_path(app_id: &str) -> String {
+    format!(
+        "{}/{app_id}/x86_64/stable/mock/files",
+        crate::roms_manage::IMAGE_APPS
+    )
+}
+
 /// The recipe's reads as the scenario says: a process that is a scenario app shows that app's
 /// `.flatpak-info` and sits in its instance's scope under its own uid's user manager; any other
 /// process has no `.flatpak-info` (an unsandboxed caller). The pidfd is the real one.
@@ -240,8 +252,10 @@ impl Kernel for ScenarioProcfs {
         let app = self.app_of(pid).ok_or(FileError::Missing)?;
         let owner = self.processes.uid(pid).map_err(|_| FileError::Failed)?;
         let info = format!(
-            "[Application]\nname={}\n\n[Instance]\ninstance-id={}\n",
-            app.app_id, app.instance
+            "[Application]\nname={}\n\n[Instance]\ninstance-id={}\napp-path={}\n",
+            app.app_id,
+            app.instance,
+            mock_app_path(&app.app_id)
         );
         Ok(InMemory::new(owner, info.into_bytes()))
     }
@@ -290,8 +304,14 @@ impl Processes for LinuxProcesses {
     }
 }
 
+/// The image's admission list of the manager door, the one source (`roms_manage::ManagerApps`):
+/// the mock admits what the image admits.
+pub const IMAGE_MANAGER_APPS: &str =
+    include_str!("../../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
+
 /// The mock's core: the service's [`Platform`] with every served capability, the scenario's
-/// identities, permissions in `store`, and the scenario's profiles (Profiles1 is not followed).
+/// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed) and the
+/// image's manager apps.
 pub fn core(
     scenario: Arc<Scenario>,
     processes: Box<dyn Processes>,
@@ -301,13 +321,18 @@ pub fn core(
         profile: scenario.profile.clone(),
     };
     let procfs = ScenarioProcfs::new(scenario.clone(), processes);
+    let manager_apps = ManagerApps::parse(IMAGE_MANAGER_APPS).unwrap_or_else(|err| {
+        eprintln!("ruya-platform-mock: the manager door admits nobody: {err}");
+        ManagerApps::default()
+    });
     let mut door = Platform::new(
         Box::new(procfs),
         Box::new(users),
         store,
         Registry::served()?,
     )
-    .with_systems(sample_systems());
+    .with_systems(sample_systems())
+    .with_manager_apps(manager_apps);
     door.follow_profiles(scenario.directory(), scenario.active(), Instant::now());
     Ok(Arc::new(Mutex::new(door)))
 }
@@ -422,6 +447,7 @@ impl MockGameData {
 }
 
 impl GameData for MockGameData {
+    type Value = OwnedValue;
     type Record = Dict;
     type Fd = BusFd;
 
@@ -482,14 +508,16 @@ impl GameData for MockGameData {
 }
 
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
-/// interface sets), the service's own Manage (unchecked, as its `--session`) and Roms over the
-/// mock's collection at `/org/ruyaos/Platform1`, and the control interface at [`MOCK_PATH`]. One
-/// constructor, so the contract test checks exactly what the binary serves. `opened` is for
-/// `roms_dbus::watch_requests`, which the binary runs.
+/// interface sets), the service's own Manage (unchecked, as its `--session`), Roms over the
+/// mock's collection and RomsManage over [`NoManage`] (as the image until GameData1 serves its
+/// manage methods, RUY-1366) at `/org/ruyaos/Platform1`, and the control interface at
+/// [`MOCK_PATH`]. One constructor, so the contract test checks exactly what the binary serves.
+/// `opened` is for `roms_dbus::watch_requests`, which the binary runs.
 pub struct Objects {
     pub lifecycle: MockLifecycle,
     pub manage: ManageIface<MockGameData>,
     pub roms: RomsIface<MockGameData>,
+    pub roms_manage: RomsManageIface<NoManage>,
     pub control: MockIface,
     pub opened: async_channel::Receiver<()>,
 }
@@ -511,7 +539,8 @@ impl Objects {
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
             manage: ManageIface::new(core.clone(), checks, gd.clone()),
-            roms: RomsIface::new(core.clone(), gd.clone(), after, wake),
+            roms: RomsIface::new(core.clone(), gd.clone(), after.clone(), wake.clone()),
+            roms_manage: RomsManageIface::new(core.clone(), Arc::new(NoManage), after, wake),
             control: MockIface::new(core, scenario, faults, gd),
             opened,
         }
@@ -691,6 +720,7 @@ mod tests {
                 scope: "app-flatpak-org.ruyaos.samples.PlatformDemo-1.scope".into(),
                 uid: 1000,
                 profile: "p1".into(),
+                app_path: Some(mock_app_path("org.ruyaos.samples.PlatformDemo")),
             })
         );
     }

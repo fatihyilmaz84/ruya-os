@@ -22,6 +22,7 @@ use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
 use ruya_platform::roms_manage::{ManagerApps, MANAGER_APPS_FILE};
+use ruya_platform::roms_manage_dbus::{NoManage, RomsManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
 use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -118,7 +119,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         server
             .at(
                 OBJECT_PATH,
-                RomsIface::new(core.clone(), gd, after.clone(), opened),
+                RomsIface::new(core.clone(), gd, after.clone(), opened.clone()),
+            )
+            .await?;
+        // The manager door, closed to apps by the bus policy; GameData1 serves no manage method
+        // yet, so every forwarded call answers `failed` (ADR-048 A12.2 point 6, RUY-1366).
+        server
+            .at(
+                OBJECT_PATH,
+                RomsManageIface::new(core.clone(), Arc::new(NoManage), after.clone(), opened),
             )
             .await?;
         connection.request_name(BUS_NAME).await?;

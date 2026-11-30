@@ -1,6 +1,6 @@
 //! ruya-platform: the one door for sandboxed apps (`org.ruyaos.Platform1`, ADR-022 tier B).
-//! Everything here but `dbus.rs` and the Linux readers in `procfs.rs` is pure and tested on any
-//! host: who the caller is (`identity`), what the player allowed or denied (`store`, and the key
+//! Everything here but the adapters (`dbus.rs`, `roms_dbus.rs`, `roms_manage_dbus.rs`) and the
+//! Linux readers in `procfs.rs` is pure and tested on any host: who the caller is (`identity`), what the player allowed or denied (`store`, and the key
 //! families in `capabilities`), what an instance holds only this time (`grants`), the
 //! rate and size limits (`limits`), the gate every call passes (`door`), where capabilities plug
 //! in (`registry`), the first capability (`lifecycle`), the ROM door (`roms`) and the manager door
@@ -22,6 +22,7 @@ pub mod registry;
 pub mod roms;
 pub mod roms_dbus;
 pub mod roms_manage;
+pub mod roms_manage_dbus;
 pub mod status;
 pub mod store;
 

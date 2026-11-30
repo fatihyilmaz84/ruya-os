@@ -11,7 +11,7 @@
   user); scripts/vm-platform-check.sh checks it in the VM. The design is
   docs/specs/03-services-and-apps.md §4.4 and docs/developers/api-surface.md.
 
-  Three interfaces:
+  Four interfaces:
     org.ruyaos.Platform1.Lifecycle  public (every element tagged org.ruyaos.Stability
                                     experimental, Since 0): what a sandboxed app calls through its
                                     one bus permission, system-talk-name org.ruyaos.Platform1.
@@ -19,16 +19,23 @@
                                     door (ADR-048 A10, A11; RUY-1357): an app asks for ROMs, the
                                     player answers in the shell, and the app lists and opens what it
                                     was given as read-only fds. Same permission, same identity.
+    org.ruyaos.Platform1.RomsManage internal, untagged, closed (ADR-048 A12, A12.1, A12.2;
+                                    RUY-1365): the manager door the ROM Manager app will use. Same
+                                    identity and rate, its own admission (the image's
+                                    manager-apps list and installation). No profile user may call
+                                    it yet: it opens with RUY-1390, once GameData1 serves its
+                                    forwarded members.
     org.ruyaos.Platform1.Manage     internal, untagged: the shell (the per-app permission pane,
                                     T-220; the ROM request card and picker) and root (ruya-session,
                                     RUY-1099). The service checks the caller's uid itself as well
                                     (defence in depth; off in the session-bus dev mode):
                                     ListCapabilities, ListPermissions, SetPermission,
-                                    ClearPermission, AnswerAccess, ListAccessRequests and HeldOpen
-                                    root or ruya-shell, NotifyLifecycle and GrantLaunch root only
-                                    (org.ruyaos.Caller "root"). Its two signals, AccessRequested and
-                                    AccessClosed, are broadcasts the bus policy lets only root and
-                                    ruya-shell receive.
+                                    ClearPermission, AnswerAccess, AnswerManage,
+                                    ListAccessRequests and HeldOpen root or ruya-shell,
+                                    NotifyLifecycle and GrantLaunch root only (org.ruyaos.Caller
+                                    "root"). Its signals, AccessRequested, AccessClosed,
+                                    ManageRequested and ManageClosed, are broadcasts the bus policy
+                                    lets only root and ruya-shell receive.
 
   Identity (Lifecycle, Roms): the caller is identified from its connection, never from an argument
   (ADR-022, RUY-157 step 1). GetConnectionCredentials gives ProcessFD (a pidfd of the caller's
@@ -79,7 +86,9 @@
                         profile is not the active one (Register, the Roms methods); the call does
                         not fit the state (SaveDone without a Stopping before it); Roms: the
                         instance holds no grant for that scope or id (whether or not it exists),
-                        or the request is not its own; Manage: the caller may not manage, or may
+                        or the request is not its own; RomsManage: the caller is not admitted, its
+                        profile is no admin for an admin's member, or the job is not its to
+                        cancel; Manage: the caller may not manage, or may
                         not change that key of that profile (an admin-only key, a temporary guest)
     "rate-limited"      too many calls from this connection or this instance; Register: the
                         instance already has 8 registered connections
@@ -103,17 +112,19 @@
                         allow, a stored no, no match and the player imported none, the instance's
                         earlier refusals, the app's CancelRomAccess, the instance ended, the time
                         ran out)
-    "busy"              the ROM door: the instance has a ROM request open already, or an OpenRom
-                        in flight
+    "busy"              the ROM doors: the instance has a request open already on Roms or
+                        RomsManage, or an OpenRom in flight
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
-                        deleted
+                        deleted; RomsManage (which sees the whole collection): no such entry or
+                        job
     "unavailable"       the ROM door: a held id whose drive is absent; declared, never returned
                         until in-place locations exist (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started; the ROM
                         door: GameData1 did not answer, or the instance holds as many ROMs as it
-                        may this time)
+                        may this time; RomsManage: every forwarded member until GameData1 serves
+                        its manage methods, RUY-1366)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -288,6 +299,285 @@
     </method>
   </interface>
 
+  <interface name="org.ruyaos.Platform1.RomsManage">
+    <!-- The manager door (ADR-048 A12, A12.1, A12.2; RUY-1364, RUY-1365): the ROM Manager app
+         reads and changes the console's one ROM collection. INTERNAL until it opens (RUY-1390):
+         untagged, not in image/security-baseline.json "public_bus_doors", and the bus policy lets
+         no profile user call it. Every forwarded member answers "failed" until GameData1 serves
+         its manage methods (RUY-1366; ADR-048 A12.2 point 6).
+
+         Who gets in, on every member and in this order, before any argument is read: the
+         caller's identity (as Lifecycle and Roms) and its rate; its profile is the active one;
+         its app id is listed in the image's /usr/share/ruyaos/platform/manager-apps (one app id
+         per line, first-party only, not extensible by an app; today org.ruyaos.RomManager) and
+         its .flatpak-info [Instance] app-path lies under /usr/lib/ruyaos/flatpak/app/<that id>/,
+         the image's read-only installation (read as a string, never looked up); the profile is
+         no guest (a temporary guest or a kept guest-role profile); "roms.manage" is allowed for
+         (profile, app) (allowed while unset: the admission list is the gate, an admin may deny
+         it per profile); and for Delete, FixMatch, SetSetting, Move, AddLocation and
+         RemoveLocation the profile is an admin. Anything else is "not-allowed", whatever the
+         arguments were, so an app that is not admitted learns nothing.
+
+         Records carry no path, no mount and no volume: every record is rebuilt from its key
+         table (a key not in its block below, or of another type, is dropped). Locations have
+         opaque ids: "internal", or 32 lowercase hex digits.
+
+         Requests (StartImport, Delete; Play when built) return (status, request) at once; the
+         shell shows its own card or sheet over the frozen app, executes the action itself
+         through GameData1 and answers. The outcome is ManageResponse, sent to the calling
+         instance's connections alone (unicast), always after the call replied its id. One
+         request per instance across Roms and RomsManage ("busy"); a request ends with the
+         shell's answer, after 600 s, when its instance ends, with its profile, or on a deny of
+         "roms.manage" (then "cancelled"). There is no app-side cancel.
+
+         The signals go only to the connections of instances that called Lifecycle.Register and
+         pass the gate above again when the signal is sent. -->
+
+    <!-- One page of the collection's entries, ordered by system, then title, then id. `filter`
+         (every key given must hold; an unknown key or another type is "invalid-argument"):
+           system    s   one system id of the image's systems file
+           ids       as  1 to 500 distinct entry ids
+           location  s   "internal" or a location id
+           state     s   one of the words unidentified, needs-system and unavailable (an entry
+                         that cannot be opened now)
+         `offset` skips that many; at most `limit` are returned (capped at 500).
+
+         ManageEntry record (a{sv}), keys:
+           id          s          the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
+           title       s          the display title
+           system      s          its system id; "" when the entry needs a system
+           region      s          the region, as the identification database names it; absent
+                                  when unknown
+           hashes      a{ss}      the primary member's hashes by algorithm ("sha1" always)
+           members     a(sta{ss}) every member file: (its file name, its size, its hashes)
+           available   b          every member can be opened now
+           location    s          where it is: "internal" or a location id
+           identified  b          it matched an entry of the identification database
+           match       s          that database entry's id; "" when unidentified
+           added       t          when it was imported, seconds since the epoch
+           missing     as         the names of the members that cannot be found (empty when
+                                  available)
+
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListEntries">
+      <arg name="filter" type="a{sv}" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="entries" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Every system of the image's systems file: (id, name, entries, bytes), bytes summing every
+         member of its entries. "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListSystems">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="systems" type="a(ssut)" direction="out"/>
+    </method>
+
+    <!-- What the entry `id` could be: at most 50 matches of the identification database for
+         `query` (at most 256 bytes; "" for the best guesses).
+
+         Candidate record (a{sv}), keys:
+           match   s  the database entry's id, what FixMatch takes
+           title   s  its title
+           system  s  its system id
+           region  s  its region; absent when unknown
+
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (no such entry),
+         "rate-limited", "failed". -->
+    <method name="Candidates">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="query" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="candidates" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- An admin's: corrects the entry `id` (a set as one entry, all its members) with exactly one
+         of `fix`'s keys: match s (a Candidates match), system s (a system id) or title s.
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "rate-limited",
+         "failed". -->
+    <method name="FixMatch">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="fix" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- An admin's request: delete the entries `ids` (1 to 500 distinct entry ids; a set is one
+         id and goes whole). The shell asks the player to confirm; ManageResponse tells the
+         outcome. The answer: "ok" and the request id,
+         "not-an-app", "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
+    <method name="Delete">
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; in-place
+         locations, RUY-1155): an admin's request to move the entries to `location`. -->
+    <method name="Move">
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="location" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- A request: open the shell's import sheet (the player chooses the drive, sees a preview,
+         toggles systems). `args`: location s, where the copies go ("internal", the default).
+         ManageResponse carries the import job's id once the shell started it, and no job when
+         the player did not import; the job is then followed with ListJobs and JobChanged. Anyone
+         admitted may (no guest). The answer: "ok" and the request id, "not-an-app",
+         "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
+    <method name="StartImport">
+      <arg name="args" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Where the collection lives: today "internal" only.
+
+         Location record (a{sv}), keys:
+           id       s  "internal", or 32 lowercase hex digits
+           name     s  a drive's label; "" for "internal", which the app names itself
+           kind     s  "internal" or "drive"
+           present  b  it can be read now
+           entries  u  how many entries are there
+           bytes    t  how many bytes they hold
+           free     t  the bytes still usable there ("internal": after a 2 GiB reserve)
+
+         "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListLocations">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="locations" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Planned (declared only, not served yet; RUY-1155): an admin's request to add an in-place
+         location. -->
+    <method name="AddLocation">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Planned (declared only, not served yet; RUY-1155): an admin's request to drop a
+         location's entries from the index (never its files). -->
+    <method name="RemoveLocation">
+      <arg name="location" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- The console-wide manager settings.
+
+         Settings record (a{sv}), keys:
+           artwork  b  box art and metadata are fetched
+
+         "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
+    <method name="GetSettings">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="settings" type="a{sv}" direction="out"/>
+    </method>
+
+    <!-- An admin's: sets one key of the Settings record to a value of its type. "ok",
+         "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
+    <method name="SetSetting">
+      <arg name="key" type="s" direction="in"/>
+      <arg name="value" type="v" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The collection's import and move jobs (kinds "rom-import" and "rom-move"), whoever
+         started them.
+
+         ManageJob record (a{sv}), keys:
+           id           s  the job id, what CancelJob takes
+           kind         s  "rom-import" or "rom-move"
+           title        s  what the job is about
+           state        s  "queued", "running", "paused" or "finished"
+           status       s  how a finished job ended, a word of the job vocabulary; "" before
+           reason       s  why it is paused or failed, a word; "" otherwise
+           phase        s  the step it is in, a word
+           percent      u  0 to 100
+           bytes_done   t  bytes done
+           bytes_total  t  bytes in all
+           rate_bps     t  bytes a second now
+           eta_s        u  seconds left, 0 when unknown
+           started      x  when it started, seconds since the epoch
+           finished     x  when it finished; 0 before
+           mine         b  the caller's profile started it
+
+         "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
+    <method name="ListJobs">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="jobs" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Cancels the job `job`: an admin's profile any job, any other profile only the jobs it
+         started (GameData1 applies the rule to the caller's profile). "ok", "not-an-app",
+         "invalid-argument", "not-allowed" (also: not this profile's job), "not-found",
+         "rate-limited", "failed". -->
+    <method name="CancelJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Whether a removable drive is mounted, so an import could start; no drive is read. "ok",
+         "not-an-app", "not-allowed", "rate-limited", "failed". -->
+    <method name="ImportAvailable">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="available" type="b" direction="out"/>
+    </method>
+
+    <!-- Planned (declared only, not served yet; the Library rom source RUY-144 and the Play-with
+         store RUY-1148): a request to start the entry `id` as the Library item "rom:<id>" with its
+         Play-with app; the shell shows no card. -->
+    <method name="Play">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="request" type="s" direction="out"/>
+    </method>
+
+    <!-- Planned (declared only, not served yet; the fetch helper): a read-only fd of the entry's
+         box art. -->
+    <method name="OpenArt">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="art" type="h" direction="out"/>
+    </method>
+
+    <!-- The outcome of the instance's request, sent to its connections alone, always after the
+         request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
+         "invalid-argument", "not-found", "busy", "unavailable" or "failed". `job` is the import
+         job's id for an "ok" StartImport, else "". -->
+    <signal name="ManageResponse">
+      <arg name="request" type="s"/>
+      <arg name="status" type="s"/>
+      <arg name="job" type="s"/>
+    </signal>
+
+    <!-- Entries were added, removed or changed: their ids, at most 500 across the three arrays;
+         all three empty means "list again" (more changed, or the collection changed as a
+         whole). -->
+    <signal name="EntriesChanged">
+      <arg name="added" type="as"/>
+      <arg name="removed" type="as"/>
+      <arg name="changed" type="as"/>
+    </signal>
+
+    <!-- A job changed: its ManageJob record, at most twice a second per job; its final state is
+         always sent. -->
+    <signal name="JobChanged">
+      <arg name="job" type="a{sv}"/>
+    </signal>
+
+    <!-- The locations changed: list them again. Declared; not sent while "internal" is the only
+         location. -->
+    <signal name="LocationsChanged"/>
+
+    <!-- A removable drive was mounted or the last one went: what ImportAvailable answers now. -->
+    <signal name="ImportAvailableChanged">
+      <arg name="available" type="b"/>
+    </signal>
+  </interface>
+
   <interface name="org.ruyaos.Platform1.Manage">
     <!-- Every capability family and what it is while unset: (key, default, admin only), in the
          order of the one table (capabilities.rs): ("lifecycle", "allow", false),
@@ -427,9 +717,45 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- The open requests waiting for the player, oldest first: what a restarted shell shows again
-         (a request outlives the shell; only its 600 s or its instance's end close it). Each is a
-         Request record, the arguments of AccessRequested:
+    <!-- A manager door request the shell has to execute (ADR-048 A12 point 9, A12.1 point 4):
+         `action` "start-import" (args: location s; the import sheet) or "delete" (args: ids as;
+         the confirm card); "play" (args: id s; no card) is declared for when Play is built. Every
+         key of args is written. Sent once per request, as a broadcast that the bus policy lets
+         only root and ruya-shell receive; the shell executes the action through GameData1 and
+         answers with AnswerManage. -->
+    <signal name="ManageRequested">
+      <arg name="request" type="s"/>
+      <arg name="profile" type="s"/>
+      <arg name="app" type="s"/>
+      <arg name="action" type="s"/>
+      <arg name="args" type="a{sv}"/>
+    </signal>
+
+    <!-- A manager door request the shell was shown ended without its answer (its instance ended,
+         its profile was removed, "roms.manage" was denied, the 600 s ran out): close its card or
+         sheet. -->
+    <signal name="ManageClosed">
+      <arg name="request" type="s"/>
+    </signal>
+
+    <!-- The shell's answer to an open manager door request: the app hears
+         ManageResponse(request, status, job). `status` is one of the statuses RomsManage's
+         ManageResponse lists (never the door's own not-an-app or rate-limited); `job` is the
+         started import job's id (at most 64 bytes) when a start-import ended well, else "". The
+         answer: "ok",
+         "invalid-argument" (an unknown request, another status, a job that does not fit: the
+         request stays open), "not-allowed" (the caller may not manage), "failed". -->
+    <method name="AnswerManage">
+      <arg name="request" type="s" direction="in"/>
+      <arg name="status" type="s" direction="in"/>
+      <arg name="job" type="s" direction="in"/>
+      <arg name="result" type="s" direction="out"/>
+    </method>
+
+    <!-- The open requests waiting for the player, oldest first across both ROM doors: what a
+         restarted shell shows again (a request outlives the shell; only its 600 s or its
+         instance's end close it). A ROM request is a Request record, the arguments of
+         AccessRequested:
 
          Request record (a{sv}), keys:
            request  s      the request id
@@ -437,6 +763,16 @@
            app      s      the app id
            scope    s      "pick", "hash", "system" or "all"
            args     a{sv}  the scope's arguments, every key written (as AccessRequested)
+
+         A manager door request is a ManageRequest record, the arguments of ManageRequested (the
+         key `action` tells the two apart):
+
+         ManageRequest record (a{sv}), keys:
+           request  s      the request id
+           profile  s      the profile of the app that asked
+           app      s      the app id
+           action   s      "start-import" or "delete"
+           args     a{sv}  the action's arguments, every key written (as ManageRequested)
 
          "ok", "not-allowed", "failed". -->
     <method name="ListAccessRequests">

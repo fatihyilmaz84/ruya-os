@@ -12,7 +12,8 @@
   ListEntries (Library1's ROM items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. CountEntries and EntriesOn
   (ADR-048 A11 point 3, RUY-1313) are the shell's: never in a per-method allow-list, so no
   sandbox, and no app through the door, can count the collection or ask where an entry is
-  (scripts/lint-bus-policies.ps1 refuses the allow). There is no profile argument
+  (each is marked org.ruyaos.Caller "shell", root and ruya-shell only: scripts/lint-bus-policies.ps1
+  rule 7 refuses it in any per-method allow-list, ADR-048 A12.2 point 4). There is no profile argument
   and no per-profile state: the collection is shared by every profile (ADR-048 point 2); a
   profile's grants are Platform1's.
 
@@ -43,7 +44,10 @@
                         is empty, longer than 256 bytes or not plain text, an id that is not 32
                         lowercase hex digits, more than 500 ids
     "not-found"         OpenEntry: no entry has that id
-    "failed"            internal error: the index could not be read (a corrupt index is never
+    "not-allowed"       planned (ADR-048 A12.2 point 1, RUY-1366): CancelJob, the profile it is
+                        given may not cancel that job (a non-admin another profile's job, an empty
+                        profile); ruya-platform's manager door forwards it unchanged
+    "failed"           internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves
 -->
@@ -98,6 +102,7 @@
          shows, ADR-048 A11 point 3). Shell and root only (never ruya-platform). A request that
          takes nothing is "ok" with 0 and 0. Statuses: "ok", "invalid-argument", "failed". -->
     <method name="CountEntries">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="filter" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="entries" type="u" direction="out"/>
@@ -117,6 +122,7 @@
          Shell and root only (never ruya-platform). Statuses: "ok", "invalid-argument",
          "failed". -->
     <method name="EntriesOn">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="volume" type="s" direction="in"/>
       <arg name="ids" type="as" direction="in"/>
       <arg name="status" type="s" direction="out"/>

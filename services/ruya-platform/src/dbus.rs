@@ -2,7 +2,8 @@
 //! (`GetConnectionCredentials`, `GetConnectionUnixUser`), calls the core and sends the signals;
 //! every rule is in `door.rs`, `lifecycle.rs` and `roms.rs`. It also follows the bus (a unique
 //! name that leaves) and Profiles1 (which profiles exist, which is active). The Roms interface and
-//! the GameData1 client are `roms_dbus.rs`; Manage's ROM members are here.
+//! the GameData1 client are `roms_dbus.rs`, the manager door `roms_manage_dbus.rs`; Manage's
+//! members of both ROM doors are here.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,8 +17,9 @@ use zbus::{interface, Connection, MatchRule, MessageStream};
 use crate::door::{may_manage, may_notify, with, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
-use crate::roms;
 use crate::roms_dbus::{request_record, send_notices, send_pending, BusGameData, Dict};
+use crate::roms_manage_dbus::{manage_request_record, send_manage_notices, send_manage_pending};
+use crate::{roms, roms_manage};
 use crate::{Platform, Status};
 
 pub const BUS_NAME: &str = "org.ruyaos.Platform1";
@@ -298,7 +300,8 @@ impl<G: BusGameData> ManageIface<G> {
         }
     }
 
-    /// A change by root or the shell: `change` on the core with who asked.
+    /// A change by root or the shell: `change` on the core with who asked. A deny of
+    /// `roms.manage` ends that app's manager door requests: their notices are sent.
     async fn change(
         &self,
         header: &Header<'_>,
@@ -308,7 +311,9 @@ impl<G: BusGameData> ManageIface<G> {
         let Some(by) = self.manager(header, conn).await else {
             return Status::NotAllowed.as_str().to_owned();
         };
-        answer(with(&self.core, |door| change(door, by)))
+        let status = answer(with(&self.core, |door| change(door, by)));
+        send_manage_pending(&self.core, conn).await;
+        status
     }
 }
 
@@ -417,18 +422,46 @@ impl<G: BusGameData> ManageIface<G> {
         status.as_str().to_owned()
     }
 
+    /// Both ROM doors' open requests, oldest first: a Request record for a ROM request, a
+    /// ManageRequest record (its key `action`) for a manager door request.
     async fn list_access_requests(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, Vec<Dict>) {
         self.list(&header, conn, |door| {
-            Ok(roms::list_access_requests(door)?
+            let mut open: Vec<(u64, Dict)> = roms::list_access_requests(door)?
                 .iter()
-                .map(request_record)
-                .collect())
+                .map(|p| (p.seq, request_record(p)))
+                .collect();
+            open.extend(
+                roms_manage::list_manage_requests(door)?
+                    .iter()
+                    .map(|p| (p.seq, manage_request_record(p))),
+            );
+            open.sort_by_key(|(seq, _)| *seq);
+            Ok(open.into_iter().map(|(_, record)| record).collect())
         })
         .await
+    }
+
+    /// The shell's answer to a manager door request; the app hears ManageResponse.
+    async fn answer_manage(
+        &self,
+        request: &str,
+        status: &str,
+        job: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        if self.manager(&header, conn).await.is_none() {
+            return Status::NotAllowed.as_str().to_owned();
+        }
+        let result = answer(with(&self.core, |door| {
+            roms_manage::answer(door, request, status, job)
+        }));
+        send_manage_pending(&self.core, conn).await;
+        result
     }
 
     async fn held_open(
@@ -457,6 +490,19 @@ impl<G: BusGameData> ManageIface<G> {
 
     #[zbus(signal)]
     pub async fn access_closed(emitter: &SignalEmitter<'_>, request: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    pub async fn manage_requested(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        profile: &str,
+        app: &str,
+        action: &str,
+        args: &Dict,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    pub async fn manage_closed(emitter: &SignalEmitter<'_>, request: &str) -> zbus::Result<()>;
 }
 
 /// `NotifyLifecycle` once its caller was checked (also the developer mock's `Fire`): the signal to
@@ -471,12 +517,13 @@ pub async fn notify_lifecycle<G: BusGameData>(
     event: &str,
     value_ms: u64,
 ) -> Status {
-    let (notice, ended) = with(core, |door| {
+    let (notice, ended, managed) = with(core, |door| {
         let notice = lifecycle::notify(door, profile_id, scope, event, value_ms, Instant::now());
-        (notice, roms::drain(door))
+        (notice, roms::drain(door), roms_manage::drain(door))
     })
-    .unwrap_or((Err(Status::Failed), Vec::new()));
+    .unwrap_or((Err(Status::Failed), Vec::new(), Vec::new()));
     send_notices::<G>(conn, ended).await;
+    send_manage_notices(conn, managed).await;
     let notice = match notice {
         Ok(notice) => notice,
         Err(status) => return status,
@@ -547,10 +594,15 @@ pub async fn watch_profiles<G: BusGameData>(connection: Connection, core: Shared
         PROFILES_RETRY,
         true,
         |active, dir| {
-            let (removed, switched, ended) = with(&core, |door| {
+            let (removed, switched, ended, managed) = with(&core, |door| {
                 let switched = door.active() != active;
                 let removed = door.follow_profiles(dir, &active, Instant::now());
-                (removed, switched, roms::drain(door))
+                (
+                    removed,
+                    switched,
+                    roms::drain(door),
+                    roms_manage::drain(door),
+                )
             })
             .unwrap_or_default();
             if switched {
@@ -560,7 +612,10 @@ pub async fn watch_profiles<G: BusGameData>(connection: Connection, core: Shared
                 eprintln!("ruya-platform: permissions of {profile} removed with the profile");
             }
             let connection = connection.clone();
-            async move { send_notices::<G>(&connection, ended).await }
+            async move {
+                send_notices::<G>(&connection, ended).await;
+                send_manage_notices(&connection, managed).await;
+            }
         },
     )
     .await;
