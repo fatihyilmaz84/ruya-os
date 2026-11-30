@@ -4,13 +4,13 @@ description = "RuyaOS .play packages: signatures, trust tiers, key continuity, p
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+rust-version = "1.85"  # ed25519-dalek 3 (RUSTSEC-2026-0620); clippy gates lints on it, so the other crates keep 1.80
 
 [dependencies]
 ruya-play-format = { path = "../ruya-play-format" }  # the one parser: strict JSON, Problem, Source, validate
 ruya-calendar = { path = "../ruya-calendar" }  # day numbers and civil dates (RUY-29)
 # Ed25519 (BSD-3-Clause, pure Rust); verify_strict refuses malleable signatures and weak keys.
-ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "fast", "zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 getrandom = "0.2"  # the seed of a new key (already in the tree via rand_core)
 base64ct = { version = "1.8", features = ["alloc"] }  # strict base64 of keys and signatures (already in the tree)
 serde = { version = "1", features = ["derive"] }

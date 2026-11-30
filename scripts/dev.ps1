@@ -183,6 +183,14 @@ function Do-Rust {
     }
     Step "Rust: tests"
     Invoke-Native "cargo test" { cargo test --features ruya-platform/dev-mock --locked -q }
+    # The supply-chain workflow's own command (RUY-1395: a new advisory reached main first on GitHub).
+    # It fetches the advisory database, so it runs only where cargo-deny is installed (RUY-19).
+    if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
+        Step "Rust: cargo deny (advisories, licenses, sources, bans)"
+        Invoke-Native "cargo deny" { cargo deny --locked check advisories licenses sources bans }
+    } else {
+        Write-Host "    cargo deny: SKIPPED (cargo-deny not installed; the supply-chain workflow runs it)" -ForegroundColor Yellow
+    }
     Pop-Location
 }
 
