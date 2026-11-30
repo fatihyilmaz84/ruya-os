@@ -120,6 +120,7 @@ pub fn item(g: &Game) -> Item {
         play: None,
         declared: Vec::new(),
         rom: None,
+        systems: Vec::new(),
     }
 }
 

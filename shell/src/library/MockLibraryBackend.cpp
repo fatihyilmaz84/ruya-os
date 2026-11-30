@@ -262,6 +262,10 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_preferred.clear();
     m_versions.clear();
     m_unavailable.clear();
+    m_emulates.clear();
+    m_playWith.clear();
+    m_playWithAll.clear();
+    m_temporaryGuests.clear();
     listRunners();
     // "art:<dir>": the default library, each item with a picture from <dir> (tests only, T-281).
     const bool withArt = scenario.startsWith(QLatin1String("art:"));
@@ -402,12 +406,21 @@ void MockLibraryBackend::reset(const QString &scenario)
         // has no Play, so no last played; the Home row is the fallback, ordered by title, a ROM first): a two-disc
         // PlayStation set (an m3u and two cue/bin discs, five files, ONE item) and a Super Nintendo cartridge whose
         // drive is absent (its installation unavailable).
-        if (scenario == QLatin1String("roms")) {
+        const bool playWith = scenario == QLatin1String("playwith");
+        if (scenario == QLatin1String("roms") || playWith) {
             m_items.append(rom("0123456789abcdef0123456789abcdef", "Ashen Odyssey", "psx", "PlayStation", 5, 2));
             LibraryItem kart = rom("fedcba9876543210fedcba9876543210", "Cosmic Kart", "snes", "Super Nintendo", 1, 1);
             kart.romRegion = QStringLiteral("Europe");
             m_unavailable.insert(kart.id);
             m_items.append(kart);
+        }
+        // "playwith": the "roms" scenario and two emulators (RUY-1413): the PlayStation set has two candidates, the
+        // cartridge one (the only one, so Play uses it with nothing chosen).
+        if (playWith) {
+            m_items.append(item("flatpak:org.example.DuckStation", "app", "DuckStation", 0));
+            m_items.append(item("flatpak:org.example.Mednafen", "app", "Mednafen", 0));
+            m_emulates.insert(QStringLiteral("org.example.DuckStation"), {QStringLiteral("psx")});
+            m_emulates.insert(QStringLiteral("org.example.Mednafen"), {QStringLiteral("psx"), QStringLiteral("snes")});
         }
         // "chess": Open Chess, installed with an update in the Store's mock, is in the library too (the game page's
         // update state, RUY-524).
@@ -433,7 +446,7 @@ void MockLibraryBackend::reset(const QString &scenario)
             }
         }
         // "unplayed": all installed, nothing started yet (a fresh image, Home's fallback row); "roms" too.
-        if (scenario == QLatin1String("unplayed") || scenario == QLatin1String("roms")) {
+        if (scenario == QLatin1String("unplayed") || scenario == QLatin1String("roms") || playWith) {
             for (LibraryItem &i : m_items)
                 i.lastPlayed = 0;
         }
@@ -607,6 +620,154 @@ void MockLibraryBackend::setPreferredInstallation(const QString &profile, const 
     const bool changed = m_preferred.value(profile).value(game) != installation;
     m_preferred[profile].insert(game, installation);
     answerInstallationCall(profile, call, QStringLiteral("ok"), changed);
+}
+
+QString MockLibraryBackend::romSystemOf(const QString &item) const
+{
+    for (const LibraryItem &i : m_items) {
+        if (i.id == item && i.source == QLatin1String("rom"))
+            return i.romSystem;
+    }
+    return QString();
+}
+
+QList<LibraryCandidate> MockLibraryBackend::candidatesFor(const QString &system) const
+{
+    QList<LibraryCandidate> out;
+    for (const LibraryItem &i : m_items) {
+        const QString app = i.id.mid(QStringLiteral("flatpak:").size());
+        if (i.source != QLatin1String("flatpak") || !m_emulates.value(app).contains(system))
+            continue;
+        LibraryCandidate c;
+        c.app = app;
+        c.name = i.title;
+        out.append(c);
+    }
+    std::sort(out.begin(), out.end(), [](const LibraryCandidate &a, const LibraryCandidate &b) {
+        const int t = a.name.compare(b.name, Qt::CaseInsensitive);
+        return t != 0 ? t < 0 : a.app < b.app;
+    });
+    return out;
+}
+
+bool MockLibraryBackend::knownSystem(const QString &system) const
+{
+    for (const LibraryItem &i : m_items) {
+        if (i.source == QLatin1String("rom") && i.romSystem == system)
+            return true;
+    }
+    for (const QStringList &systems : m_emulates) {
+        if (systems.contains(system))
+            return true;
+    }
+    return false;
+}
+
+QPair<QString, QString> MockLibraryBackend::resolvePlayWith(const QString &profile, const QString &item,
+                                                            const QString &system,
+                                                            const QList<LibraryCandidate> &candidates,
+                                                            bool systemOnly) const
+{
+    auto candidate = [&](const QString &app) {
+        return std::any_of(candidates.cbegin(), candidates.cend(), [&](const LibraryCandidate &c) { return c.app == app; });
+    };
+    const QMap<QString, QString> mine = m_playWith.value(profile);
+    const QString itemKey = QStringLiteral("item:") + item;
+    const QString systemKey = QStringLiteral("system:") + system;
+    const QList<QPair<QString, QString>> steps = {
+        {systemOnly ? QString() : m_playWithAll.value(itemKey), QStringLiteral("item_all")},
+        {systemOnly ? QString() : mine.value(itemKey), QStringLiteral("item")},
+        {m_playWithAll.value(systemKey), QStringLiteral("system_all")},
+        {mine.value(systemKey), QStringLiteral("system")},
+    };
+    for (const auto &step : steps) {
+        if (!step.first.isEmpty() && candidate(step.first))
+            return step;
+    }
+    if (candidates.size() == 1)
+        return {candidates.constFirst().app, QStringLiteral("only")};
+    return {};
+}
+
+QString MockLibraryBackend::playWithStatus(const QString &profile, const QString &item) const
+{
+    static const QRegularExpression romId(QRegularExpression::anchoredPattern(QStringLiteral("rom:[0-9a-f]{32}")));
+    if (!validProfile(profile) || !romId.match(item).hasMatch())
+        return QStringLiteral("invalid");
+    return romSystemOf(item).isEmpty() ? QStringLiteral("unknown") : QStringLiteral("ok");
+}
+
+void MockLibraryBackend::playWith(const QString &profile, const QString &item)
+{
+    QString status = playWithStatus(profile, item);
+    QPair<QString, QString> found;
+    if (status == QLatin1String("ok")) {
+        const QString system = romSystemOf(item);
+        found = resolvePlayWith(profile, item, system, candidatesFor(system), false);
+        if (found.first.isEmpty())
+            status = QStringLiteral("no_app");
+    }
+    QTimer::singleShot(0, this, [this, profile, item, status, found] {
+        emit playWithAnswered(profile, item, status, found.first, found.second);
+    });
+}
+
+void MockLibraryBackend::playWithCandidates(const QString &profile, const QString &item)
+{
+    const QString status = playWithStatus(profile, item);
+    QList<LibraryCandidate> candidates;
+    if (status == QLatin1String("ok")) {
+        const QString system = romSystemOf(item);
+        candidates = candidatesFor(system);
+        const QString chosen = resolvePlayWith(profile, item, system, candidates, false).first;
+        const QString byDefault = resolvePlayWith(profile, item, system, candidates, true).first;
+        for (LibraryCandidate &c : candidates) {
+            c.chosen = c.app == chosen;
+            c.isDefault = c.app == byDefault;
+        }
+    }
+    QTimer::singleShot(0, this, [this, profile, item, status, candidates] {
+        emit playWithCandidatesListed(profile, item, status, candidates);
+    });
+}
+
+void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+{
+    // Library1's checks in its order: the profile, the key's grammar, its system (or its game), the app, the guest rule.
+    static const QRegularExpression systemKey(QRegularExpression::anchoredPattern(QStringLiteral("system:([a-z0-9_]{1,32})")));
+    static const QRegularExpression itemKey(QRegularExpression::anchoredPattern(QStringLiteral("item:(rom:[0-9a-f]{32})")));
+    const QRegularExpressionMatch bySystem = systemKey.match(key);
+    const QRegularExpressionMatch byItem = itemKey.match(key);
+    QString status = QStringLiteral("ok");
+    QString system;
+    if (!validProfile(profile) || (!bySystem.hasMatch() && !byItem.hasMatch())) {
+        status = QStringLiteral("invalid");
+    } else if (bySystem.hasMatch()) {
+        system = bySystem.captured(1);
+        if (system == QLatin1String("all") || system == QLatin1String("manage") || !knownSystem(system))
+            status = QStringLiteral("invalid");
+    } else if (!app.isEmpty()) {
+        system = romSystemOf(byItem.captured(1));
+        if (system.isEmpty())
+            status = QStringLiteral("unknown");
+    }
+    if (status == QLatin1String("ok") && !app.isEmpty()) {
+        const QList<LibraryCandidate> candidates = candidatesFor(system);
+        if (!std::any_of(candidates.cbegin(), candidates.cend(), [&](const LibraryCandidate &c) { return c.app == app; }))
+            status = QStringLiteral("invalid");
+    }
+    if (status == QLatin1String("ok") && allProfiles && m_temporaryGuests.contains(profile))
+        status = QStringLiteral("not_allowed");
+    if (status == QLatin1String("ok")) {
+        QMap<QString, QString> &layer = allProfiles ? m_playWithAll : m_playWith[profile];
+        if (app.isEmpty())
+            layer.remove(key);
+        else
+            layer.insert(key, app);
+    }
+    QTimer::singleShot(0, this, [this, profile, key, app, allProfiles, status] {
+        emit playWithSet(profile, key, app, allProfiles, status);
+    });
 }
 
 void MockLibraryBackend::profileSelected(const QString &profile)

@@ -64,6 +64,16 @@ impl View {
         &self.active
     }
 
+    /// The Flatpak items of the last scan (the Play-with candidates are among them).
+    pub fn flatpak(&self) -> &[Item] {
+        &self.flatpak
+    }
+
+    /// The ROM item `id` (`rom:<entry-id>`) of the collection's last read.
+    pub fn rom(&self, id: &str) -> Option<&Item> {
+        self.roms.iter().find(|i| i.id == id)
+    }
+
     /// The installations `profile` sees: its Steam items, the Flatpak items and the ROM items.
     fn merged_for(&self, profile: &str) -> Vec<Item> {
         let steam = self.steam.get(profile).cloned().unwrap_or_default();
@@ -201,6 +211,7 @@ mod tests {
             members: 2,
             discs: 1,
             available: true,
+            sha1: None,
         });
         item
     }

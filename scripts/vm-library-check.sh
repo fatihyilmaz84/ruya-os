@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean installations installjudge play playid playjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: check choicejudge clean installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -52,7 +52,7 @@
 #             .play sample (as for `play`), signs in the first profile, links them (LinkInstallations as
 #             ruya-shell: one game under the Flatpak's id, confidence confirmed), sets the Flatpak as the
 #             preferred one (SetPreferredInstallation: the game's launch is the Flatpak's), finds both in
-#             /var/lib/ruyaos/library/<profile>.json (format 2), restarts ruya-library and finds the
+#             /var/lib/ruyaos/library/<profile>.json (format 3), restarts ruya-library and finds the
 #             state back once ruya-session has set the active profile again, then UnlinkInstallation splits
 #             them (two games, nothing of them left in the file). Removes both after (also on a failure).
 #             vm-library-check.sh installations [/root/hello-play-native.play.zip] (vm-play-check.sh next
@@ -68,6 +68,18 @@
 #             both leave the list. vm-roms-check.sh must be next to this script (vm-queue.ps1 copies it);
 #             its policy mode checks that ruya-library may call ListEntries only.
 #             `romsjudge present|gone <set id> <single id>` judges ListItems as busctl --json=short on stdin
+#             (host fixtures)
+#   playwith  RUY-1413 (ADR-048 A13.1-2): vm-roms-check.sh seed plants its two nes entries; two emulator Flatpaks
+#             (TestEmu declares x-ruya-systems "nes", TestEmu2 "snes, nes") and an app with a malformed value
+#             ("nes,../x": no candidate) are installed through Store1. As ruya-shell: PlayWithCandidates of the
+#             single entry lists exactly the two emulators; PlayWith is "no_app" (two, none chosen);
+#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 3 with
+#             play_with; SetPlayWith of the item for all profiles gives "item_all" and writes
+#             all-profiles.console.json (ruya-library's, 0600); both survive `systemctl restart ruya-library`;
+#             a non-candidate app and a malformed key are "invalid". As ruya-library, Profiles1 ListGuests is
+#             allowed and ListProfiles AccessDenied (its allow-list). Clears its choices, removes the apps and the
+#             entries after (also on a failure). Needs a profile (vm-goto.ps1 home) and vm-roms-check.sh next to it.
+#             `pwjudge <status> <app> <origin>` judges a PlayWith reply (busctl's text, `sss ...`) on stdin
 #             (host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
@@ -104,7 +116,7 @@ for rec in (json.load(sys.stdin).get("data") or [[]])[0]:
 }
 signals() { local n; n="$(grep -c '"member":"ItemsChanged"' "$work/signals.log" 2>/dev/null)"; echo "${n:-0}"; }
 
-# make_app <id> <name> <categories>: an app with a desktop entry in the repository. Every call
+# make_app <id> <name> <categories> [systems]: an app with a desktop entry in the repository. Every call
 # builds the directory from scratch (build-finish refuses one that is already finalized), so a
 # second call exports a new commit on `stable`.
 make_app() {
@@ -114,6 +126,9 @@ make_app() {
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=hello\n' "$id" "$rt" "$rt" > "$dir/metadata"
     printf '#!/bin/sh\necho hello\n' > "$dir/files/bin/hello"; chmod 755 "$dir/files/bin/hello"
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=hello\nCategories=%s\n' "$name" "$cats" > "$dir/files/share/applications/$id.desktop"
+    # make_app's optional 4th argument: the x-ruya-systems value of an emulator (RUY-1413).
+    local custom=""
+    [ -n "${4:-}" ] && custom="<custom><value key=\"x-ruya-systems\">$4</value></custom>"
     cat > "$dir/files/share/metainfo/$id.metainfo.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
@@ -124,6 +139,7 @@ make_app() {
   <project_license>MIT</project_license>
   <developer_name>RuyaOS</developer_name>
   <description><p>Nothing to see.</p></description>
+  $custom
 </component>
 EOF
     flatpak build-finish --command=hello "$dir" || return 1
@@ -674,8 +690,8 @@ installations_check() {
     out="$(install_call SetPreferredInstallation sss "$me" "$a" "$a")"
     [ "$out" = 's "ok"' ] && ok "SetPreferredInstallation: ok" || bad "SetPreferredInstallation: $out"
     out="$(installs_are linked "$a" "$b" "$a" 5)" && ok "one game under $a, the Flatpak preferred and launched" || bad "after the link: $out"
-    grep -q '"format":2' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
-        && ok "the link and the preference are in $file (format 2)" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":3' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
+        && ok "the link and the preference are in $file (format 3)" || bad "$file: $(cat "$file" 2>&1)"
     [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
     systemctl restart ruya-library
     out="$(installs_are linked "$a" "$b" "$a" 30)" && ok "the state is back after a restart of ruya-library" || bad "after the restart: $out"
@@ -773,6 +789,90 @@ roms_check() {
     out="$(roms_are gone "$set_id" "$one_id" 30)" && ok "the games leave when the entries go (GameData1 restarted)" || bad "after the clean: $out"
 }
 
+# RUY-1413: pw_judge <status> <app> <origin> reads one PlayWith reply (busctl's text) on stdin.
+pw_judge() {
+    local got want
+    got="$(cat)"; want="sss \"$1\" \"$2\" \"$3\""
+    [ "$got" = "$want" ] && echo PASS || echo "FAIL: '$got', want '$want'"
+}
+pw_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
+emu=org.ruyaos.TestEmu
+emu2=org.ruyaos.TestEmu2
+emubad=org.ruyaos.TestEmuBad
+pw_profile=""
+pw_item=""
+pw_clean() {
+    [ -n "$pw_profile" ] && [ -n "$pw_item" ] && {
+        pw_call SetPlayWith sssb "$pw_profile" "system:nes" "" false >/dev/null
+        pw_call SetPlayWith sssb "$pw_profile" "item:$pw_item" "" true >/dev/null
+    }
+    flatpak uninstall --system -y "$emu" "$emu2" "$emubad" >/dev/null 2>&1
+    pw_profile=""
+}
+# playwith: the Play with store of Library1 against two emulators and the seeded ROM entries.
+playwith_check() {
+    local out me ids one file console n=0
+    [ -f "$roms_here/vm-roms-check.sh" ] || { bad "vm-roms-check.sh is not next to this script"; exit 1; }
+    me="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"' | head -1)"
+    [ -n "$me" ] || { bad "a profile is needed (vm-goto.ps1 home)"; exit 1; }
+    ids="$(bash "$roms_here/vm-roms-check.sh" seedids)"; one="${ids#* }"; pw_item="rom:$one"
+    roms_seeded=1
+    out="$(bash "$roms_here/vm-roms-check.sh" seed 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the two nes entries" || { bad "the seed failed: $out"; exit 1; }
+    roms_are present "${ids% *}" "$one" 30 >/dev/null && ok "Library1 lists them" || { bad "the ROM items are not listed"; exit 1; }
+
+    need_clean=1; pw_profile="$me"
+    build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
+    make_app "$emu" "Test Emu" "Game;Emulator;" "nes" && make_app "$emu2" "Test Emu Two" "Game;Emulator;" "snes, nes" \
+        && make_app "$emubad" "Test Emu Bad" "Game;Emulator;" "nes,../x" \
+        && flatpak build-update-repo $sign "$work/repo" >/dev/null 2>&1 && ok "three emulators in the repository" || { bad "cannot build the emulators"; exit 1; }
+    add_remote || exit 1
+    for a in "$emu" "$emu2" "$emubad"; do install_app "$a" || exit 1; done
+    for a in "$emu" "$emu2" "$emubad"; do wait_listed "$a" yes 180 >/dev/null || { bad "$a never appeared"; exit 1; }; done
+    ok "the emulators are listed"
+
+    echo "--- candidates and resolution"
+    out="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" PlayWithCandidates ss "$me" "$pw_item")"
+    apps="$(echo "$out" | grep -o '"org\.ruyaos\.TestEmu[A-Za-z0-9]*"' | tr -d '"' | sort | tr '\n' ' ')"
+    [ "$apps" = "$emu $emu2 " ] && ok "PlayWithCandidates: exactly the two emulators that declare nes (the malformed value is none)" || bad "PlayWithCandidates: '$apps' ($out)"
+    out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge no_app "" "")"
+    [ "$out" = PASS ] && ok "PlayWith: no_app with two candidates and no choice" || bad "PlayWith before a choice: $out"
+    out="$(pw_call SetPlayWith sssb "$me" "system:nes" "$emu" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:nes for $me: ok" || bad "SetPlayWith system: $out"
+    out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu" system)"
+    [ "$out" = PASS ] && ok "PlayWith: the profile's system choice" || bad "PlayWith after the system choice: $out"
+    file="/var/lib/ruyaos/library/$me.json"
+    grep -q '"format":3' "$file" && grep -q "\"play_with\":{[^}]*\"system:nes\":\"$emu\"" "$file" \
+        && ok "$file is format 3 with the choice" || bad "$file: $(cat "$file" 2>&1)"
+    out="$(pw_call SetPlayWith sssb "$me" "item:$pw_item" "$emu2" true)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith of the game for all profiles: ok" || bad "SetPlayWith all profiles: $out"
+    out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu2" item_all)"
+    [ "$out" = PASS ] && ok "PlayWith: the all-profiles game choice beats the profile's system choice" || bad "PlayWith item_all: $out"
+    console=/var/lib/ruyaos/library/all-profiles.console.json
+    [ "$(stat -c '%U %a' "$console" 2>/dev/null)" = "ruya-library 600" ] && grep -q "\"item:$pw_item\":\"$emu2\"" "$console" \
+        && ok "$console holds it, ruya-library's, 0600" || bad "$console: $(stat -c '%U %a' "$console" 2>&1) $(cat "$console" 2>&1)"
+    systemctl restart ruya-library
+    until pw_call PlayWith ss "$me" "$pw_item" | grep -q '"ok"' || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
+    out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu2" item_all)"
+    [ "$out" = PASS ] && ok "the choices are back after a restart of ruya-library" || bad "after the restart: $out"
+
+    echo "--- refused"
+    out="$(pw_call SetPlayWith sssb "$me" "system:nes" "$game" false)"
+    [ "$out" = 's "invalid"' ] && ok "an app that is no candidate is invalid" || bad "SetPlayWith of a non-candidate: $out"
+    out="$(pw_call SetPlayWith sssb "$me" "system:../nes" "$emu" false)"
+    [ "$out" = 's "invalid"' ] && ok "a malformed key is invalid" || bad "SetPlayWith of a malformed key: $out"
+    out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListGuests 2>&1)"
+    echo "$out" | grep -q '^a(ssu) ' && ok "ruya-library may call Profiles1 ListGuests" || bad "ListGuests as ruya-library: $out"
+    out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>&1)"
+    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-library may not call Profiles1 ListProfiles" || bad "ListProfiles as ruya-library: $out"
+
+    echo "--- clean"
+    out="$(pw_call SetPlayWith sssb "$me" "system:nes" "" false)"; [ "$out" = 's "ok"' ] || bad "clearing the system choice: $out"
+    out="$(pw_call SetPlayWith sssb "$me" "item:$pw_item" "" true)"; [ "$out" = 's "ok"' ] || bad "clearing the all-profiles choice: $out"
+    [ ! -e "$console" ] && ok "the console file goes with its last choice" || bad "$console is still there: $(cat "$console" 2>&1)"
+    pw_clean
+}
+
 clean_all() {
     flatpak uninstall --system -y "$game" "$notes" "$rt" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
@@ -799,6 +899,7 @@ on_exit() {
     # installations stopped between its link and its unlink: the profile keeps no link to the test apps.
     [ -n "${installs_linked:-}" ] && install_call UnlinkInstallation ss ${installs_linked} >/dev/null
     steam_clean
+    [ -n "${pw_profile:-}" ] && pw_clean
     [ "${roms_seeded:-0}" = 1 ] && bash "$roms_here/vm-roms-check.sh" clean >/dev/null 2>&1
     [ -n "${play_id:-}" ] && play_clean
     if [ "$need_clean" = 1 ] && { [ "$keep_on_success" = 0 ] || [ "$fail" != 0 ]; }; then
@@ -837,6 +938,14 @@ installjudge)
     ;;
 roms)
     roms_check
+    ;;
+playwith)
+    playwith_check
+    clean_all
+    ;;
+pwjudge)
+    out="$(pw_judge "${2:-}" "${3:-}" "${4:-}")"
+    [ "$out" = PASS ] && ok "pw_judge: the reply is $2 $3 $4" || bad "pw_judge: ${out#FAIL: }"
     ;;
 romsjudge)
     out="$(roms_judge "${2:-}" "${3:-}" "${4:-}")"

@@ -25,6 +25,7 @@ fn library1_matches_the_contract() {
         play_root: std::path::PathBuf::from("/nonexistent"),
         play_runners: std::path::PathBuf::from("/nonexistent"),
         choices_dir: std::path::PathBuf::from("/nonexistent"),
+        systems: None,
     });
     assert_serves("org.ruyaos.Library1.xml", &iface, &[]);
     assert_interfaces_are("org.ruyaos.Library1.xml", &["org.ruyaos.Library1"]);
@@ -42,6 +43,7 @@ fn library1_item_records_have_the_documented_keys() {
         &FixtureLister::new(&rows),
         dir.path(),
         &dir.path().join("runners"),
+        None,
     );
     // A Steam game as PutProfileItems takes it in (RUY-1056): the reader's document, decoded.
     let steam = profile_items::encode(&[Game {
@@ -92,6 +94,7 @@ fn library1_item_records_have_the_documented_keys() {
             members: 3,
             discs: 2,
             available,
+            sha1: None,
         });
         items.push(rom);
     }
@@ -169,10 +172,12 @@ fn the_installation_calls_are_for_the_shell_and_root() {
 
 /// RUY-144: ruya-library calls GameData1's ListEntries and nothing else of an internal service
 /// (its per-method allow-list): never CountEntries or EntriesOn (the shell's, ADR-048 A11 point 3)
-/// and never OpenEntry (no ROM fd reaches the library). The lint holds the bus policy to this
-/// table; this holds the table to the one method, and the source to the table.
+/// and never OpenEntry (no ROM fd reaches the library). RUY-1413 adds Profiles1's ListGuests (the
+/// guest rule of the all-profiles Play with layer), nothing else of Profiles1. The lint holds the
+/// bus policy to this table; this holds the table to these two methods, and the source to the
+/// table.
 #[test]
-fn the_library_may_call_list_entries_only() {
+fn the_library_may_call_list_entries_and_list_guests_only() {
     let baseline: serde_json::Value =
         serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
     let methods = baseline["method_callers"]["ruya-library"]["methods"]
@@ -189,13 +194,22 @@ fn the_library_may_call_list_entries_only() {
         .collect();
     assert_eq!(
         calls,
-        [("org.ruyaos.GameData1".to_owned(), "ListEntries".to_owned())]
+        [
+            ("org.ruyaos.GameData1".to_owned(), "ListEntries".to_owned()),
+            ("org.ruyaos.Profiles1".to_owned(), "ListGuests".to_owned())
+        ]
     );
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(src).unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap();
-        for member in ["CountEntries", "EntriesOn", "OpenEntry", "ListSystems"] {
+        for member in [
+            "CountEntries",
+            "EntriesOn",
+            "OpenEntry",
+            "ListSystems",
+            "ListProfiles",
+        ] {
             assert!(
                 !text.contains(member),
                 "{} names GameData1.{member}",
@@ -254,4 +268,59 @@ fn library1_runner_and_resolution_records_have_the_documented_keys() {
             ),
         ],
     );
+}
+
+/// RUY-1413: the Candidate record of PlayWithCandidates through the function the service serves it
+/// with, and the key grammar the contract documents is the one the service takes.
+#[test]
+fn library1_candidate_record_and_play_with_keys_are_the_documented_ones() {
+    use ruya_library::dbus::{candidate_record, CandidateChoice};
+    use ruya_library::play_with::{parse_key, Candidate, Key};
+    let c = |chosen, default| CandidateChoice {
+        candidate: Candidate {
+            app: "org.example.Emu".into(),
+            name: "Emu".into(),
+        },
+        chosen,
+        default,
+    };
+    assert_record_served(
+        "org.ruyaos.Library1.xml",
+        "Candidate",
+        &[
+            (
+                "chosen",
+                record_signatures(&candidate_record(&c(true, false))),
+            ),
+            (
+                "default",
+                record_signatures(&candidate_record(&c(false, true))),
+            ),
+        ],
+    );
+    let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
+    let entry = "0123456789abcdef0123456789abcdef";
+    for (documented, key, parsed) in [
+        (
+            "\"system:<id>\"",
+            "system:psx".to_owned(),
+            Key::System("psx"),
+        ),
+        (
+            "\"item:rom:<entry-id>\"",
+            format!("item:rom:{entry}"),
+            Key::Item(&format!("rom:{entry}")),
+        ),
+    ] {
+        assert!(xml.contains(documented), "{documented} is not documented");
+        assert_eq!(parse_key(&key), Some(parsed));
+    }
+    for bad in [
+        "item:steam:220",
+        "item:flatpak:org.example.App",
+        "system:PSX",
+        "psx",
+    ] {
+        assert_eq!(parse_key(bad), None, "{bad}");
+    }
 }

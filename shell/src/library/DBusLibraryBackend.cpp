@@ -92,6 +92,17 @@ QList<T> records(const QVariant &v, Convert convert)
     return out;
 }
 
+LibraryCandidate toCandidate(const QVariantMap &d)
+{
+    LibraryCandidate c;
+    c.app = d.value(QStringLiteral("app")).toString();
+    c.name = d.value(QStringLiteral("name")).toString();
+    c.kind = d.value(QStringLiteral("kind"), c.kind).toString();
+    c.chosen = d.value(QStringLiteral("chosen")).toBool();
+    c.isDefault = d.value(QStringLiteral("default")).toBool();
+    return c;
+}
+
 LibraryInstallation toInstallation(const QVariantMap &d)
 {
     LibraryInstallation i;
@@ -297,6 +308,35 @@ void DBusLibraryBackend::linkInstallations(const QString &profile, const QString
 void DBusLibraryBackend::unlinkInstallation(const QString &profile, const QString &installation)
 {
     installationCall(QStringLiteral("UnlinkInstallation"), profile, {profile, installation});
+}
+
+void DBusLibraryBackend::playWith(const QString &profile, const QString &item)
+{
+    call(QStringLiteral("PlayWith"), {profile, item}, 3, [this, profile, item](bool ok, const QVariantList &out) {
+        if (ok)
+            emit playWithAnswered(profile, item, out.at(0).toString(), out.at(1).toString(), out.at(2).toString());
+        else
+            emit playWithAnswered(profile, item, QStringLiteral("failed"), QString(), QString());
+    });
+}
+
+void DBusLibraryBackend::playWithCandidates(const QString &profile, const QString &item)
+{
+    call(QStringLiteral("PlayWithCandidates"), {profile, item}, 2, [this, profile, item](bool ok, const QVariantList &out) {
+        if (ok)
+            emit playWithCandidatesListed(profile, item, out.at(0).toString(),
+                                          records<LibraryCandidate>(out.at(1), toCandidate));
+        else
+            emit playWithCandidatesListed(profile, item, QStringLiteral("failed"), {});
+    });
+}
+
+void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
+{
+    call(QStringLiteral("SetPlayWith"), {profile, key, app, allProfiles}, 1,
+         [this, profile, key, app, allProfiles](bool ok, const QVariantList &out) {
+             emit playWithSet(profile, key, app, allProfiles, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+         });
 }
 
 void DBusLibraryBackend::rescan()

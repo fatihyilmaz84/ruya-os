@@ -33,6 +33,10 @@ pub struct RomInfo {
     pub discs: u32,
     /// GameData1's `available`: every member is there now.
     pub available: bool,
+    /// The primary member's SHA-1 (the record's `hashes.sha1`, lowercase hex); `None` when the
+    /// record has none that is valid. Not served: a recomp's `requires.rom` is matched against it
+    /// (ADR-048 A13.2, PW-1b).
+    pub sha1: Option<String>,
 }
 
 /// The systems' display names by id (from `systems.toml`, read once at start).
@@ -116,6 +120,12 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
         return None;
     }
     let names_of: Vec<String> = members.into_iter().map(|(name, _, _)| name).collect();
+    let sha1 = record
+        .get("hashes")
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| HashMap::<String, String>::try_from(v).ok())
+        .and_then(|mut hashes| hashes.remove("sha1"))
+        .filter(|sha1| ruya_ids::valid_sha1(sha1));
     // Fail closed: a record that does not say its files are there is shown as not there.
     let available = record
         .get("available")
@@ -141,7 +151,9 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
             members: u32::try_from(names_of.len()).unwrap_or(u32::MAX),
             discs: discs(&names_of),
             available,
+            sha1,
         }),
+        systems: Vec::new(),
     })
 }
 
@@ -217,6 +229,21 @@ mod tests {
         assert_eq!(rom.system_name, "PlayStation");
         assert!(rom.available);
         assert!(items[0].declared.is_empty(), "a ROM declares no key");
+        assert_eq!(
+            rom.sha1.as_deref(),
+            Some("a".repeat(40).as_str()),
+            "the primary sha1 is kept (PW-1b)"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_malformed_sha1_is_none() {
+        let mut r = record(13, "No hash", &["n.bin"], true);
+        r.remove("hashes");
+        assert_eq!(item_of(&r, &names()).unwrap().rom.unwrap().sha1, None);
+        let bad = HashMap::from([("sha1".to_owned(), "../not-hex".to_owned())]);
+        r.insert("hashes".into(), owned(Value::from(bad)));
+        assert_eq!(item_of(&r, &names()).unwrap().rom.unwrap().sha1, None);
     }
 
     #[test]

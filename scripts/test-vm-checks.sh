@@ -2698,6 +2698,13 @@ expect_contains "vm-library-check.sh choicejudge: ss \"ok\" \"package\" is the p
 expect_contains "vm-library-check.sh choicejudge: the one-string form is not the reply" "$(cj 's "ok" "system"' system)" "FAIL: the reply is not ok with the choice system"
 expect_contains "vm-library-check.sh choicejudge: another choice is refused" "$(cj 'ss "ok" "package"' system)" "FAIL: the reply is not ok with the choice system"
 expect_contains "vm-library-check.sh choicejudge: a status that is not ok is refused" "$(cj 'ss "unknown" ""' system)" "FAIL: the reply is not ok with the choice system"
+# RUY-1413: PlayWith returns status, app and origin (three strings, `sss`, Library1's underscore statuses).
+pwj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" pwjudge "${@:2}" 2>&1; }
+expect_contains "vm-library-check.sh pwjudge: the system choice" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system"' ok org.ruyaos.TestEmu system)" "PASS: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: no_app with nothing" "$(pwj 'sss "no_app" "" ""' no_app "" "")" "PASS: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: another origin fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system_all"' ok org.ruyaos.TestEmu system)" "FAIL: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: Session1's dashed status is not Library1's" "$(pwj 'sss "no-app" "" ""' no_app "" "")" "FAIL: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: another app fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu2" "item_all"' ok org.ruyaos.TestEmu item_all)" "FAIL: pw_judge"
 # RUY-1056: the steam mode reads the steam: ids of ListItems (busctl's text), each once and sorted.
 sids="$(printf '%s\n' 'aa{sv} 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 steam:70 " ] && pass "vm-library-check.sh steamids: the two steam: ids, once each" || fail "vm-library-check.sh steamids: '$sids'"

@@ -513,6 +513,7 @@ mod tests {
             play: id.starts_with("flatpak:play.").then(PlayInfo::default),
             declared: Vec::new(),
             rom: None,
+            systems: Vec::new(),
         }
     }
 

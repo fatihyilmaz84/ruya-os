@@ -32,6 +32,7 @@ fn library(root: &Path, state: &Path, with_flatpak: bool) -> LibraryIface {
         play_root: root.to_path_buf(),
         play_runners: root.join("runners"),
         choices_dir: state.to_path_buf(),
+        systems: None,
     });
     lib.activate("p1").unwrap();
     lib

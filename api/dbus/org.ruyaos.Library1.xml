@@ -17,8 +17,8 @@
   one Steam list per profile and serves the view of ActiveProfile: ListItems is the Flatpak items
   plus the Steam items of ActiveProfile ("" = nobody signed in: Flatpak items only). ruya-session
   sets ActiveProfile with SetActiveProfile on every change of Profiles1.ActiveProfile, before any
-  scan, and again when Library1's bus name gets a new owner (ruya-library may not talk to
-  Profiles1). A put for a profile that is not active is kept and changes nothing visible; a change
+  scan, and again when Library1's bus name gets a new owner (ruya-library does not follow
+  Profiles1; it reads it only for SetPlayWith's guest rule, below). A put for a profile that is not active is kept and changes nothing visible; a change
   of the active profile that changes the merged list sends ItemsChanged.
   PutProfileItems and SetActiveProfile are root only (org.ruyaos.Caller "root"): the service
   answers "not_allowed" to any caller whose Unix uid is not 0, and the bus policy denies them to
@@ -51,8 +51,8 @@
       key, and never by title (a same title is only a suggestion, as for every game);
     - its title is the entry's, cleaned as every outside text is (control characters stripped,
       trimmed, cut at 120 characters); an entry whose title is empty after that is left out;
-    - "launch" is "": Play of a ROM game is not built (the launcher-app door, RUY-453, and Play
-      with, RUY-838); Session1 refuses a "rom:" id;
+    - "launch" is "": Session1 refuses a "rom:" id until it starts one through Play with (below,
+      ADR-048 A13.3, a later ticket);
     - "art" is empty until the artwork helper exists (ADR-048 A5).
 
   Contract between shell (Qt/QML) and services (Rust); see docs/specs/03-services-and-apps.md §5.
@@ -194,24 +194,64 @@
     "bundled"    the copy in the package
     "system"     the image's runner
   exactly the values ruya-play-launch takes as its runner argument (ADR-037). The choices are stored per profile
-  under /var/lib/ruyaos/library (one file per profile, with the profile's links and preferred
-  installations); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
+  under /var/lib/ruyaos/library (one file per profile, with the profile's links, preferred
+  installations and Play with choices); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
   profile, ruya-session for the profile it launches for) passes. `id` is a .play installation's id
   ("flatpak:play.<id>"), also when it is not its game's id.
+
+  Play with (ADR-048 A13.1-2, RUY-838, RUY-1413): which app plays a ROM game. The one store of
+  these choices, beside the runner choices and the installations' preferences. A choice is kept
+  under a key:
+    "system:<id>"           the default app for a system ("system:psx"); <id> is a system id of
+                            /usr/share/ruyaos/systems.toml, [a-z0-9_]{1,32}
+    "item:rom:<entry-id>"   the app for one ROM game (its item id after "item:")
+  in one of two layers: the profile's (in its file, above) or the all-profiles layer ("Use for all
+  profiles", one console file, /var/lib/ruyaos/library/all-profiles.console.json; who set it is not
+  kept). Any profile may set the all-profiles layer but a temporary guest (Profiles1 ListGuests):
+  kept profiles with the guest role and Standard profiles may (owner, RUY-838). A key holds at most
+  one app per layer; a layer holds at most 1024 keys.
+  The candidates for a ROM game are the installed Flatpak apps whose AppStream metainfo
+  (<custom><value key="x-ruya-systems">) lists its system: system ids separated by commas, at most
+  32, an id systems.toml does not name dropped, the whole value ignored when one id is malformed
+  (ruya_systems::Systems::declared, the one validator; the metainfo is read up to 256 KiB). Recomps
+  (a .play app's requires.rom) join them later (PW-1b).
+  Play of a game resolves, in this order, to the first value that names a current candidate:
+    "item_all"    the item key in the all-profiles layer
+    "item"        the item key in the profile's layer
+    "system_all"  the system key in the all-profiles layer
+    "system"      the system key in the profile's layer
+    "only"        nothing chosen, and exactly one candidate: that one
+  else nothing ("no_app"). A value that is no current candidate (the app was removed, or no longer
+  declares the system) is kept and ignored, and counts again when it is back.
+
+  Candidate record (a{sv}), keys (PlayWithCandidates):
+    app          s    its Flatpak application id
+    name         s    its title in this library
+    kind         s    "emulator" (recomps come with PW-1b)
+    chosen       b    Play of the game uses it now (PlayWith's answer)
+    default      b    the system's default: what Play uses for a game of the system with no choice of
+                      its own (the system keys, else the only candidate)
+  No path is served.
 
   Status strings (stable API):
     "ok"         done
     "unknown"    no item with that id is installed (an installation; for SetPreferredInstallation
-                 also the game)
+                 also the game; for the Play with calls a ROM item the collection does not hold)
     "not_play"   the item is not a .play app (a Steam game, a plain Flatpak app, a play.* app from
                  another remote)
     "invalid"    a malformed profile id or a choice that is not one of the three; for
                  PutProfileItems and SetActiveProfile a malformed profile id or a refused document;
                  for the installation calls an installation linked to itself, an installation of
                  another game (SetPreferredInstallation) or one no link holds (UnlinkInstallation:
-                 alone, or there by an identical key)
-    "failed"     the choice (or the link, the preference) could not be stored
-    "not_allowed" PutProfileItems or SetActiveProfile from a caller whose uid is not 0
+                 alone, or there by an identical key); for the Play with calls an item that is not
+                 "rom:<entry-id>", and for SetPlayWith a key outside the grammar, a system
+                 systems.toml does not name, or an app that is not a current candidate for it
+    "failed"     the choice (or the link, the preference) could not be stored; SetPlayWith also when
+                 the layer holds 1024 keys already, or Profiles1 did not answer (all_profiles)
+    "not_allowed" PutProfileItems or SetActiveProfile from a caller whose uid is not 0; SetPlayWith
+                 with all_profiles from a temporary guest
+    "no_app"     PlayWith: no app plays the game (no candidate, or several and none chosen).
+                 Session1's own status for that is "no-app" (ADR-048 A13.3)
 
   ResolveRunner's answer holds the six runner keys of the item record, for the choice asked for
   instead of the package's default: the launcher's own resolution with that runner argument
@@ -345,6 +385,45 @@
     <method name="UnlinkInstallation">
       <arg name="profile" type="s" direction="in"/>
       <arg name="installation" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- RUY-1413, Play with (above). The caller rule of SetRunnerChoice: the shell and root (the
+         bus policy); `profile` is a Profiles1 id the caller passes (the shell: the signed-in one;
+         ruya-session: the one it launches for). -->
+
+    <!-- The app Play of ROM item `item` ("rom:<entry-id>") uses for `profile`, and where it comes
+         from ("item_all", "item", "system_all", "system" or "only"). "ok", "no_app", "unknown",
+         "invalid" or "failed"; `app` and `origin` are "" unless "ok". Nothing is stored. -->
+    <method name="PlayWith">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="app" type="s" direction="out"/>
+      <arg name="origin" type="s" direction="out"/>
+    </method>
+
+    <!-- The candidates for ROM item `item` (Candidate records, by name then app id; empty when no
+         app plays its system, which is "ok"), the one PlayWith answers and the system's default
+         marked. "ok", "unknown", "invalid" or "failed"; empty unless "ok". -->
+    <method name="PlayWithCandidates">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="candidates" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- Stores `app` under `key` ("system:<id>" or "item:rom:<entry-id>") in the all-profiles
+         layer (`all_profiles` true) or in `profile`'s; `app` "" clears that layer's value of the
+         key (the other layer keeps its own). To set, `app` must be a current candidate for the
+         key's system (an item key's game must be in the collection); a clear takes any key of the
+         grammar. "ok" (also when nothing changed), "invalid", "unknown", "not_allowed" or
+         "failed"; nothing is stored unless "ok". -->
+    <method name="SetPlayWith">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="key" type="s" direction="in"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="all_profiles" type="b" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 
