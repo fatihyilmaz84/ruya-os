@@ -246,6 +246,47 @@ fn hand_written_envelopes_verify() {
     assert_eq!((list.serial, statement.expires), (1, t() + 30 * 86_400));
 }
 
+/// The order L of the Ed25519 base point, 2^252 + 27742317777372353535851937790883648493, as 32
+/// little-endian bytes (RFC 8032 section 5.1).
+const GROUP_ORDER_LE: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+];
+
+/// `s + L` for the 32 little-endian bytes of `s` (s < L, so the sum cannot overflow 32 bytes).
+fn add_group_order(s: &[u8]) -> Vec<u8> {
+    let mut carry = 0u16;
+    s.iter()
+        .zip(GROUP_ORDER_LE)
+        .map(|(a, b)| {
+            let sum = u16::from(*a) + u16::from(b) + carry;
+            carry = sum >> 8;
+            sum as u8
+        })
+        .collect()
+}
+
+#[test]
+fn a_malleable_signature_with_s_plus_l_is_refused() {
+    // [s + L]B = [s]B because B has order L, so a verifier that reduces s instead of refusing a
+    // non-canonical one accepts this signature too: only the strict rules reject it (RFC 8032 5.1.7).
+    let dev = SecretKey::from_seed(&seed(0x00));
+    let original = envelope::seal(&dev, Domain::PlaySig, PLAY_STATEMENT.as_bytes());
+    assert_eq!(sig_of(&original), PLAY_SIG_SIG);
+    envelope::open(&original, Domain::PlaySig, "play.sig").expect("the golden signature verifies");
+
+    let sig = Base64::decode_vec(PLAY_SIG_SIG).unwrap();
+    assert_eq!(sig.len(), 64);
+    let mut forged = sig[..32].to_vec(); // R, unchanged
+    forged.extend(add_group_order(&sig[32..]));
+    assert_ne!(forged, sig);
+    let malleable = envelope(DEV_KEY, PLAY_STATEMENT, &Base64::encode_string(&forged));
+    assert!(matches!(
+        envelope::open(malleable.as_bytes(), Domain::PlaySig, "play.sig"),
+        Err(ruya_play_trust::TrustError::BadSignature { .. })
+    ));
+}
+
 #[test]
 fn the_vectors_are_in_the_spec() {
     let spec = std::fs::read_to_string(format!(
