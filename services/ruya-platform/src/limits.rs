@@ -163,8 +163,23 @@ pub const MAX_SHA1S: usize = 16;
 /// The records of one `ListRoms` page, and of one GameData1 `ListEntries` page.
 pub const MAX_PAGE: u32 = 500;
 /// The fds the door holds in flight at once, every instance together; beyond it `OpenRom` is
-/// `rate-limited` and every fd of that call is closed.
+/// `rate-limited` and every fd of that call is closed. The seat counts each fd once; the process
+/// holds each counted fd up to [`FD_COPIES`] times, which the unit's file limit ([`LIMIT_NOFILE`])
+/// covers.
 pub const MAX_FDS_IN_FLIGHT: usize = 512;
+/// How many descriptors one counted fd is in the process at its peak, in two separate windows of an
+/// `OpenRom`: while GameData1's reply is read (zvariant's `OwnedFd::deserialize` dups each fd, so
+/// the reply message and the copies live together until the reply is dropped), and while the
+/// door's own reply is sent (zvariant's `add_fd` dups each fd into the outgoing message while the
+/// held members live on). Never three at once.
+pub const FD_COPIES: usize = 2;
+/// The descriptors the process holds apart from the ROM fds in flight: the bus connections, the
+/// identity helper's socket, the state files, the timers and the executor.
+pub const BASE_FDS: usize = 256;
+/// `LimitNOFILE=` of `ruya-platform.service` (soft and hard alike; `tests/units.rs` checks the
+/// unit says this number): the ROM fds in flight at their peak plus the base, with room to spare.
+pub const LIMIT_NOFILE: usize = 4096;
+const _: () = assert!(FD_COPIES * MAX_FDS_IN_FLIGHT + BASE_FDS <= LIMIT_NOFILE);
 /// How long a request waits for its answer before it ends `cancelled`.
 pub const REQUEST_FOR: Duration = Duration::from_secs(600);
 /// After this many requests the player cancelled or denied, an instance's every further request

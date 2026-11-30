@@ -622,6 +622,13 @@ mod tests {
             .expect("a message")
             .build(&("ok", &members))
             .expect("built with its fds");
+        // The peak of one call is 2N (limits::FD_COPIES): the members the door holds and the
+        // message's own copies, until the reply is sent.
+        assert_eq!(
+            open_here(),
+            before + 2 * 3,
+            "the held members and the message's copies together"
+        );
         drop(members);
         assert_eq!(
             open_here(),

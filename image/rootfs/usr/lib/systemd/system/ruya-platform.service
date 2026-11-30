@@ -60,6 +60,10 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
+# One OpenRom holds up to twice its fds (GameData1's reply and the copies, then the app's reply),
+# 512 in flight in all, plus the base: limits.rs LIMIT_NOFILE (checked by tests/units.rs). One
+# value, so soft and hard are the same.
+LimitNOFILE=4096
 
 [Install]
 WantedBy=multi-user.target
