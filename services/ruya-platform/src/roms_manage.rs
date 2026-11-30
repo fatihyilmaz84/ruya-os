@@ -790,6 +790,7 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::InvalidArgument => Status::InvalidArgument,
         GameDataStatus::NotFound => Status::NotFound,
         GameDataStatus::NotAllowed => Status::NotAllowed,
+        GameDataStatus::Busy => Status::Busy,
         GameDataStatus::Ok | GameDataStatus::Failed => Status::Failed,
     }
 }
@@ -1595,6 +1596,27 @@ mod tests {
                 None
             ],
             "FixMatch and SetSetting are direct calls"
+        );
+    }
+
+    /// RUY-1399: GameData1 answers FixMatch `busy` while an import or another change runs; the
+    /// door forwards it as its own `busy` (ask again), never as `failed`.
+    #[test]
+    fn a_busy_collection_answers_fix_match_busy() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        t.active("p1");
+        *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::Busy);
+        let fix: Args = [("title".to_owned(), ArgValue::Str("Racer".into()))].into();
+        assert_eq!(
+            block_on(fix_match(
+                &t.core,
+                &t.gd,
+                &apps[0].caller(),
+                &entry(1),
+                &fix,
+                t.now
+            )),
+            Status::Busy
         );
     }
 

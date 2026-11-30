@@ -1,7 +1,8 @@
 //! The index of the collection's entries (ADR-048 A8, A10 points 3, 6 and 9): one JSON file in the
 //! service's own state, `/var/lib/ruyaos/gamedata/index.json`, outside the collection, so the
 //! collection holds nothing but `<system>/<entry-id>/<member>`. The mover (`mover.rs`, RUY-1310)
-//! writes it ([`Index::to_json`], through `Collection::add`); this module reads it, checks every
+//! writes it, and so do Delete and FixMatch (RUY-1399), each through the one writer `Shared::write`
+//! ([`Index::with_change`], [`Index::to_json`]); this module reads it, checks every
 //! entry, and answers the pages and the filter of `ListEntries`.
 //!
 //! ```json
@@ -161,6 +162,25 @@ impl Entry {
         )
     }
 
+    /// This entry with `title` and `system` (FixMatch, RUY-1399), every other part as it is, by the
+    /// rules the index file is read with (`check_entry`), so a fix can only make an entry the
+    /// index takes back. `Err` says which rule it breaks.
+    pub fn corrected(&self, title: &str, system: &str, systems: &Systems) -> Result<Entry, String> {
+        let mut entry = Entry::new(
+            self.id.clone(),
+            system.to_owned(),
+            title.to_owned(),
+            self.primary,
+            self.members.clone(),
+            self.added,
+            systems,
+        )?;
+        if let Some(region) = &self.region {
+            entry.region = Some(region.clone());
+        }
+        Ok(entry)
+    }
+
     /// The bytes this entry adds to the index file (its JSON and the comma before it).
     pub fn encoded_len(&self) -> u64 {
         serde_json::to_vec(&EntryOut::of(self)).map_or(u64::MAX, |v| v.len() as u64 + 1)
@@ -252,6 +272,15 @@ impl<'a> EntryOut<'a> {
                 .collect(),
         }
     }
+}
+
+/// What one write of the index changes (`Index::with_change`, through `Shared::write`, the one
+/// writer): an import's new entries, FixMatch's corrected entry (the same id), Delete's ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    pub added: Vec<Entry>,
+    pub replaced: Vec<Entry>,
+    pub removed: Vec<String>,
 }
 
 /// The entries, ordered by system, then title, then id.
@@ -389,12 +418,29 @@ impl Index {
         self.by_id.contains_key(id) || self.kept_ids.contains(id)
     }
 
-    /// This index and `added` (the mover's new entries; an id already here is a broken invariant
-    /// of the mover, which draws ids no entry has: the new entry is dropped and logged).
-    pub fn with_added(&self, added: Vec<Entry>) -> Index {
-        let mut entries = self.entries.clone();
+    /// This index with `change` made (`Shared::write`): its removed ids gone, its replaced entries
+    /// in place of the ones with their ids, its added entries in. A broken invariant of the writer
+    /// is logged and that part dropped: an added id an entry has already (the mover draws ids no
+    /// entry has), a replaced id no entry has. Kept (left-out) entries stay as they were.
+    pub fn with_change(&self, change: Change) -> Index {
+        let removed: std::collections::HashSet<&str> =
+            change.removed.iter().map(String::as_str).collect();
+        let mut replaced: HashMap<String, Entry> = change
+            .replaced
+            .into_iter()
+            .map(|e| (e.id.clone(), e))
+            .collect();
+        let mut entries: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|e| !removed.contains(e.id.as_str()))
+            .map(|e| replaced.remove(&e.id).unwrap_or_else(|| e.clone()))
+            .collect();
+        for id in replaced.keys() {
+            eprintln!("ruya-gamedata: index: the changed entry {id} is not there; left out");
+        }
         let mut new_ids = std::collections::HashSet::new();
-        for e in added {
+        for e in change.added {
             if self.has_id(&e.id) || !new_ids.insert(e.id.clone()) {
                 eprintln!(
                     "ruya-gamedata: index: the new entry {} is there already; left out",
@@ -877,7 +923,10 @@ pub(crate) mod tests {
         )
         .unwrap();
         let len = added.encoded_len();
-        let grown = index.with_added(vec![added.clone()]);
+        let grown = index.with_change(Change {
+            added: vec![added.clone()],
+            ..Change::default()
+        });
         let text = grown.to_json();
         assert_eq!(
             text.len() as u64,
@@ -897,7 +946,88 @@ pub(crate) mod tests {
         assert_eq!(back.get(&id(1)).unwrap().added, 1_764_460_800);
         assert_eq!(back.get(&id(2)).unwrap().added, added_at(2));
         // An id that is there already is not added twice.
-        assert_eq!(grown.with_added(vec![added]).len(), 3);
+        let again = Change {
+            added: vec![added],
+            ..Change::default()
+        };
+        assert_eq!(grown.with_change(again).len(), 3);
+    }
+
+    /// RUY-1399: a change removes ids and replaces entries by id in one new index, in the index's
+    /// order; an id no entry has is neither removed nor replaced, and a kept (left-out) entry is
+    /// written back as it was.
+    #[test]
+    fn a_change_removes_and_replaces_by_id() {
+        let s = systems();
+        let kept = entry_json(9, "snes", "Kept", 1);
+        let (index, left_out) = parse(&doc(&[
+            entry_json(1, "nes", "A", 1),
+            entry_json(2, "", "Needs", 2),
+            entry_json(3, "psx", "C", 3),
+            kept.clone(),
+        ]));
+        assert_eq!(left_out.len(), 1);
+        let fixed = index
+            .get(&id(2))
+            .unwrap()
+            .corrected("Zelda", "nes", &s)
+            .unwrap();
+        let mut ghost = index
+            .get(&id(1))
+            .unwrap()
+            .corrected("A", "psx", &s)
+            .unwrap();
+        ghost.id = id(7);
+        let next = index.with_change(Change {
+            replaced: vec![fixed.clone(), ghost],
+            removed: vec![id(3), id(8)],
+            ..Change::default()
+        });
+        let ids: Vec<&str> = next.all().iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, [id(1), id(2)], "nes A, then nes Zelda; C removed");
+        assert_eq!(next.get(&id(2)), Some(&fixed));
+        assert_eq!(next.get(&id(2)).unwrap().members.len(), 2);
+        assert!(next.get(&id(7)).is_none(), "a replaced id no entry has");
+        assert!(
+            next.to_json().contains(&kept),
+            "the kept entry is written back"
+        );
+        assert_eq!(index.len(), 3, "the old index is untouched");
+    }
+
+    /// A correction keeps every part but the title and the system, by the file's rules: a title
+    /// that is not display text or a system that is not listed is refused.
+    #[test]
+    fn a_correction_keeps_the_rules_of_the_file() {
+        let s = systems();
+        let (index, _) = parse(&doc(&[entry_json(1, "nes", "A", 3).replace(
+            r#""members""#,
+            r#""region": "Europe", "primary": 2, "members""#,
+        )]));
+        let e = index.get(&id(1)).unwrap();
+        let fixed = e.corrected("B", "psx", &s).unwrap();
+        assert_eq!((fixed.title.as_str(), fixed.system.as_str()), ("B", "psx"));
+        assert_eq!(
+            (
+                &fixed.id,
+                fixed.region.as_deref(),
+                fixed.primary_index(),
+                fixed.added,
+                &fixed.members
+            ),
+            (&e.id, Some("Europe"), 2, e.added, &e.members)
+        );
+        for (title, system) in [("", "nes"), ("a\u{7}b", "nes"), ("B", "snes")] {
+            assert!(
+                e.corrected(title, system, &s).is_err(),
+                "{title:?} {system}"
+            );
+        }
+        assert!(e.corrected(&"t".repeat(MAX_TITLE + 1), "nes", &s).is_err());
+        assert!(
+            e.corrected("B", "", &s).is_ok(),
+            "an entry that needs a system"
+        );
     }
 
     #[test]

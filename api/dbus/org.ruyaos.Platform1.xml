@@ -396,7 +396,8 @@
 
     <!-- An admin's: corrects the entry `id` (a set as one entry, all its members) with exactly one
          of `fix`'s keys: match s (a Candidates match), system s (a system id) or title s.
-         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "rate-limited",
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "busy" (an import
+         or another change of the collection runs: ask again when it ended), "rate-limited",
          "failed". -->
     <method name="FixMatch">
       <arg name="id" type="s" direction="in"/>

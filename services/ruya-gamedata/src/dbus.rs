@@ -1,9 +1,11 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
-//! `layout.rs`, `fdrule.rs`, `mover.rs` and `settings.rs`; this file converts the filters, the
-//! records and the id lists, and sends `EntriesChanged`.
+//! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs` and `settings.rs`; this file converts the
+//! filters, the records and the id lists, runs Delete and FixMatch off the bus's executor, and
+//! sends `EntriesChanged`.
 
 use std::collections::HashMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, RwLockReadGuard};
 
 use zbus::interface;
@@ -11,7 +13,9 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::collection::{Candidate, Collection, Location, Shared, SystemCount};
-use crate::index::{Entry, EntryState, Filter, ManageFilter};
+use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
+use crate::manage::{self, Fix};
+use crate::mover::{CollectionDir, StateDir};
 use crate::open::ViewOpener;
 use crate::settings::{Setting, Settings, SettingsStore};
 use crate::status::Status;
@@ -25,6 +29,57 @@ pub type Dict = HashMap<String, OwnedValue>;
 /// tests), for ListLocations' `free`.
 pub type FreeBytes = Box<dyn Fn() -> io::Result<u64> + Send + Sync>;
 
+/// The most ids one `EntriesChanged` carries across its three arrays (ADR-048 A12.2 point 5): a
+/// change of more is sent with all three empty, "list again" (a follower reads pages of
+/// `MAX_PAGE`).
+pub const MAX_SIGNAL_IDS: usize = MAX_PAGE;
+
+/// The folders Delete and FixMatch write: the collection (`/var/lib/ruyaos/roms`) and the
+/// service's state with the index and `pending.json` (`/var/lib/ruyaos/gamedata`); each call opens
+/// them (`CollectionDir`, `StateDir`: no link followed).
+#[derive(Debug, Clone)]
+pub struct Folders {
+    pub collection: PathBuf,
+    pub state: PathBuf,
+}
+
+impl Folders {
+    /// Run `change` on the opened folders; `Failed` (logged) when either does not open.
+    fn change<T>(
+        &self,
+        what: &str,
+        change: impl FnOnce(&mut CollectionDir, &mut StateDir) -> Result<T, Status>,
+    ) -> Result<T, Status> {
+        let opened = CollectionDir::open(&self.collection)
+            .and_then(|fs| StateDir::open(&self.state).map(|store| (fs, store)));
+        match opened {
+            Ok((mut fs, mut store)) => change(&mut fs, &mut store),
+            Err(e) => {
+                eprintln!("ruya-gamedata: {what}: the collection or its state does not open: {e}");
+                Err(Status::Failed)
+            }
+        }
+    }
+}
+
+/// The three arrays `EntriesChanged` carries for a change (ADR-048 A12.2 point 5): `None` when
+/// nothing changed (no signal); all three empty when more than `MAX_SIGNAL_IDS` ids changed (the
+/// reader lists again); else the ids as they are.
+pub fn signal_ids(
+    added: &[String],
+    removed: &[String],
+    changed: &[String],
+) -> Option<[Vec<String>; 3]> {
+    let total = added.len() + removed.len() + changed.len();
+    if total == 0 {
+        None
+    } else if total > MAX_SIGNAL_IDS {
+        Some([Vec::new(), Vec::new(), Vec::new()])
+    } else {
+        Some([added.to_vec(), removed.to_vec(), changed.to_vec()])
+    }
+}
+
 pub struct GameDataIface {
     /// Shared with the mover's thread (`shared`): every call reads under one read lock, so a page
     /// never sees half of the mover's index swap.
@@ -32,6 +87,8 @@ pub struct GameDataIface {
     /// The manager's settings (GetSettings, SetSetting).
     settings: SettingsStore,
     free_bytes: FreeBytes,
+    /// What Delete and FixMatch write.
+    folders: Folders,
     /// OpenEntry's (Linux only, above).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     opener: ViewOpener,
@@ -43,11 +100,13 @@ impl GameDataIface {
         opener: ViewOpener,
         settings: SettingsStore,
         free_bytes: FreeBytes,
+        folders: Folders,
     ) -> Self {
         GameDataIface {
             collection: Arc::new(Shared::new(collection)),
             settings,
             free_bytes,
+            folders,
             opener,
         }
     }
@@ -61,20 +120,36 @@ impl GameDataIface {
         self.collection.read()
     }
 
-    /// `EntriesChanged` for what a job or a delete changed (each set's id once; `changed` is
-    /// empty in v1). Nothing is sent when all three are empty.
+    /// `EntriesChanged` for what a job, a Delete or a FixMatch changed (each set's id once), as
+    /// `signal_ids` caps it; nothing is sent when nothing changed.
     pub async fn announce(
         emitter: &SignalEmitter<'_>,
         added: &[String],
         removed: &[String],
         changed: &[String],
     ) {
-        if added.is_empty() && removed.is_empty() && changed.is_empty() {
+        let Some([added, removed, changed]) = signal_ids(added, removed, changed) else {
             return;
-        }
-        if let Err(e) = Self::entries_changed(emitter, added, removed, changed).await {
+        };
+        if let Err(e) = Self::entries_changed(emitter, &added, &removed, &changed).await {
             eprintln!("ruya-gamedata: EntriesChanged not sent: {e}");
         }
+    }
+
+    /// Delete: the status and the ids removed (`manage::delete` on the opened folders). Blocking
+    /// (the bus method runs it off the executor).
+    pub fn delete_reply(&self, ids: &[String]) -> (String, Vec<String>) {
+        delete_in(&self.collection, &self.folders, ids)
+    }
+
+    /// FixMatch: the status and the id whose record changed (none when nothing changed or the
+    /// fix was refused). Blocking, as `delete_reply`.
+    pub fn fix_match_reply(
+        &self,
+        id: &str,
+        fix: &HashMap<String, OwnedValue>,
+    ) -> (String, Vec<String>) {
+        fix_in(&self.collection, &self.folders, id, fix)
     }
 
     fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
@@ -161,6 +236,40 @@ impl GameDataIface {
             let locations = c.locations(free)?;
             Ok(locations.iter().map(location_record).collect())
         }))
+    }
+}
+
+fn delete_in(shared: &Shared, folders: &Folders, ids: &[String]) -> (String, Vec<String>) {
+    reply(folders.change("Delete", |fs, store| manage::delete(shared, fs, store, ids)))
+}
+
+fn fix_in(
+    shared: &Shared,
+    folders: &Folders,
+    id: &str,
+    fix: &HashMap<String, OwnedValue>,
+) -> (String, Vec<String>) {
+    let changed = fix_of(fix).and_then(|fix| {
+        folders.change("FixMatch", |fs, store| {
+            manage::fix_match(shared, fs, store, id, &fix)
+        })
+    });
+    reply(changed.map(|changed| {
+        if changed {
+            vec![id.to_owned()]
+        } else {
+            Vec::new()
+        }
+    }))
+}
+
+/// FixMatch's `fix` from its `a{sv}`: exactly one key, its value an `s` (`Fix::new` checks the
+/// rest); anything else is `InvalidArgument`.
+pub fn fix_of(dict: &HashMap<String, OwnedValue>) -> Result<Fix, Status> {
+    let mut pairs = dict.iter();
+    match (pairs.next(), pairs.next()) {
+        (Some((key, value)), None) => Fix::new(key, &string(value)?),
+        _ => Err(Status::InvalidArgument),
     }
 }
 
@@ -359,8 +468,35 @@ macro_rules! gamedata_interface {
                 self.locations_reply()
             }
 
-            /// The collection changed (`announce`): an import added sets, later a delete removed
-            /// some; `changed` is empty in v1.
+            /// Writes the collection off the executor (`blocking::unblock`), then announces what it
+            /// changed.
+            async fn fix_match(
+                &self,
+                #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+                id: String,
+                fix: HashMap<String, OwnedValue>,
+            ) -> String {
+                let (shared, folders) = (self.shared(), self.folders.clone());
+                let (status, changed) =
+                    blocking::unblock(move || fix_in(&shared, &folders, &id, &fix)).await;
+                Self::announce(&emitter, &[], &[], &changed).await;
+                status
+            }
+
+            /// As `fix_match`: the removed ids are announced, then answered.
+            async fn delete(
+                &self,
+                #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+                ids: Vec<String>,
+            ) -> (String, Vec<String>) {
+                let (shared, folders) = (self.shared(), self.folders.clone());
+                let reply = blocking::unblock(move || delete_in(&shared, &folders, &ids)).await;
+                Self::announce(&emitter, &[], &reply.1, &[]).await;
+                reply
+            }
+
+            /// The collection changed (`announce`): an import added sets, a Delete removed some, a
+            /// FixMatch changed one; at most `MAX_SIGNAL_IDS` ids, else all three empty.
             #[zbus(signal)]
             async fn entries_changed(
                 emitter: &SignalEmitter<'_>,
@@ -393,3 +529,66 @@ gamedata_interface! {
 
 #[cfg(not(target_os = "linux"))]
 gamedata_interface! {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(n: usize, tag: &str) -> Vec<String> {
+        (0..n).map(|i| format!("{tag}{i}")).collect()
+    }
+
+    /// Criterion 2 (ADR-048 A12.2 point 5): at most 500 ids across the three arrays; 501 sends
+    /// three empty arrays ("list again"); nothing changed sends nothing; otherwise never empty.
+    #[test]
+    fn entries_changed_carries_at_most_500_ids() {
+        assert_eq!(signal_ids(&[], &[], &[]), None);
+        let empty = Some([Vec::new(), Vec::new(), Vec::new()]);
+        assert_eq!(signal_ids(&ids(501, "a"), &[], &[]), empty);
+        assert_eq!(
+            signal_ids(&ids(200, "a"), &ids(200, "r"), &ids(101, "c")),
+            empty
+        );
+        let at_cap = signal_ids(&ids(300, "a"), &ids(199, "r"), &ids(1, "c")).unwrap();
+        assert_eq!(at_cap, [ids(300, "a"), ids(199, "r"), ids(1, "c")]);
+        assert_eq!(
+            signal_ids(&[], &ids(1, "r"), &[]),
+            Some([vec![], ids(1, "r"), vec![]])
+        );
+        assert_eq!(MAX_SIGNAL_IDS, 500);
+    }
+
+    fn dict(pairs: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
+        pairs
+            .iter()
+            .map(|(k, v)| {
+                (
+                    (*k).to_owned(),
+                    OwnedValue::try_from(v.try_clone().unwrap()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// FixMatch's `fix`: exactly one key, a string; the key's own rules are `Fix::new`'s.
+    #[test]
+    fn a_fix_is_one_key_and_a_string() {
+        assert_eq!(
+            fix_of(&dict(&[("title", Value::from(" A "))])),
+            Ok(Fix::Title("A".into()))
+        );
+        assert_eq!(
+            fix_of(&dict(&[("system", Value::from("nes"))])),
+            Ok(Fix::System("nes".into()))
+        );
+        for bad in [
+            dict(&[]),
+            dict(&[("title", Value::from("A")), ("system", Value::from("nes"))]),
+            dict(&[("title", Value::from(7u32))]),
+            dict(&[("system", Value::from(vec!["nes"]))]),
+            dict(&[("region", Value::from("Europe"))]),
+        ] {
+            assert_eq!(fix_of(&bad), Err(Status::InvalidArgument), "{bad:?}");
+        }
+    }
+}

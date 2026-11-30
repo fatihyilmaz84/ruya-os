@@ -446,7 +446,7 @@ fn every_rom_member_documents_its_statuses() {
         ("ListEntries", with(&[InvalidArgument])),
         ("ListSystems", with(&[])),
         ("Candidates", with(&[InvalidArgument, NotFound])),
-        ("FixMatch", with(&[InvalidArgument, NotFound])),
+        ("FixMatch", with(&[InvalidArgument, NotFound, Busy])),
         ("Delete", with(&[InvalidArgument, Busy])),
         ("StartImport", with(&[InvalidArgument, Busy])),
         ("ListLocations", with(&[])),
