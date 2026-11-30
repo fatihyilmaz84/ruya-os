@@ -74,6 +74,7 @@ mod served;
 pub use served::served_interface_names;
 mod statuses;
 pub use statuses::{documented_statuses, status_drift};
+pub mod unit_files;
 
 /// One interface: its members by kind and name, each with its canonical shape.
 pub type Members = BTreeMap<String, String>;

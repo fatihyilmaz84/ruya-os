@@ -3,25 +3,11 @@
 //! `limits::LIMIT_NOFILE` open files, one value (soft and hard alike). The VM check
 //! (`vm-platform-check.sh`) measures the same on a booted image.
 
-use std::path::PathBuf;
-
+use ruya_contract_test::unit_files::{repo_file, values};
 use ruya_platform::limits::LIMIT_NOFILE;
 
 fn unit(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../image/rootfs/usr/lib/systemd/system")
-        .join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// Every value of `key=` in a unit, in order (comments skipped).
-fn values(text: &str, key: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-        .map(|v| v.trim().to_owned())
-        .collect()
+    repo_file(&format!("image/rootfs/usr/lib/systemd/system/{name}"))
 }
 
 #[test]

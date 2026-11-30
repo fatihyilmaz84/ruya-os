@@ -1,6 +1,6 @@
 [package]
 name = "ruya-contract-test"
-description = "Test helper: compares the D-Bus interface a service serves with its api/dbus XML (RUY-403). A dev-dependency of every service, never shipped."
+description = "Test helper: compares the D-Bus interface a service serves with its api/dbus XML (RUY-403) and reads the image's unit files (RUY-1389). A dev-dependency of every service, never shipped."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
