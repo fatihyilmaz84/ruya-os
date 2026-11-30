@@ -1471,6 +1471,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-romfetch"
+version = "0.1.0"
+dependencies = [
+ "ruya-ids",
+ "ruya-seqpacket",
+ "ruya-systems",
+]
+
+[[package]]
 name = "ruya-romimport"
 version = "0.1.0"
 dependencies = [

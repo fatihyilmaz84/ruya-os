@@ -144,6 +144,7 @@ pub enum Message {
     Refused(Refusal),
 }
 
+use ruya_seqpacket::Cursor;
 /// A message or request that is not on the wire's grammar: the helpers' one wire error.
 pub use ruya_seqpacket::WireError;
 
@@ -221,64 +222,11 @@ pub fn encode(msg: &Message) -> Vec<u8> {
     out
 }
 
-/// A reader over one message's bytes.
-struct Cursor<'a>(&'a [u8]);
-
-impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
-        if self.0.len() < n {
-            return Err(WireError("the message is cut short"));
-        }
-        let (head, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Ok(head)
-    }
-
-    fn u8(&mut self) -> Result<u8, WireError> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], WireError> {
-        let mut a = [0u8; N];
-        a.copy_from_slice(self.take(N)?);
-        Ok(a)
-    }
-
-    fn u16(&mut self) -> Result<u16, WireError> {
-        Ok(u16::from_le_bytes(self.array()?))
-    }
-
-    fn u32(&mut self) -> Result<u32, WireError> {
-        Ok(u32::from_le_bytes(self.array()?))
-    }
-
-    fn u64(&mut self) -> Result<u64, WireError> {
-        Ok(u64::from_le_bytes(self.array()?))
-    }
-
-    fn str(&mut self, cap: usize) -> Result<String, WireError> {
-        let len = usize::from(self.u16()?);
-        if len > cap {
-            return Err(WireError("a string is longer than its cap"));
-        }
-        let bytes = self.take(len)?;
-        String::from_utf8(bytes.to_vec()).map_err(|_| WireError("a string is not UTF-8"))
-    }
-
-    fn end(&self) -> Result<(), WireError> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(WireError("bytes after the end"))
-        }
-    }
-}
-
 pub fn decode(bytes: &[u8]) -> Result<Message, WireError> {
     if bytes.len() > MAX_MESSAGE {
         return Err(WireError("the message is too long"));
     }
-    let mut c = Cursor(bytes);
+    let mut c = Cursor::new(bytes);
     if c.u8()? != VERSION {
         return Err(WireError("unknown version"));
     }
