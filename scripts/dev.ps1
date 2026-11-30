@@ -757,10 +757,11 @@ function Test-VmCheckRunner {
             $noEnd = Join-Path $fx "no-end.sh"
             [IO.File]::WriteAllText($noEnd, $real.Substring(0, $firstSection + 1) + $sections, $enc)
             $run = {
-                param([string]$File, [string]$Jobs)
+                param([string]$File, [string]$Jobs, [string]$Limit = "")
                 $env:VMT_JOBS = $Jobs
+                if ($Limit) { $env:VMT_TIMEOUT = $Limit }
                 try { $o = (& $bash ($File -replace '\\', '/') 2>&1 | Out-String); return @{ Out = $o; Code = $LASTEXITCODE } }
-                finally { Remove-Item Env:\VMT_JOBS -ErrorAction SilentlyContinue }
+                finally { Remove-Item Env:\VMT_JOBS, Env:\VMT_TIMEOUT -ErrorAction SilentlyContinue }
             }
             $one = & $run $standIn "1"
             $three = & $run $standIn "3"
@@ -780,12 +781,19 @@ function Test-VmCheckRunner {
             [IO.File]::WriteAllText($noShared, $real.Substring(0, $firstSection + 1) + "#@@ section e uses nothere`npass 'e'`n" + $real.Substring($endMark + 1), $enc)
             $bad = & $run $noShared "2"
             if ($bad.Code -eq 0 -or $bad.Out -notmatch "section 'e' uses 'nothere', which is no '#@@ shared' block") { $problems += "a section that uses a missing shared block was not refused: exit $($bad.Code), $($bad.Out)" }
+            # A hung section ends at VMT_TIMEOUT as one named FAIL (exit 124), the others still print. The prelude's sleep is a
+            # shim that returns at once, so the section waits in the real one (a PATH without the shims), exec'd so the timeout kills it.
+            $hang = Join-Path $fx "hang.sh"
+            [IO.File]::WriteAllText($hang, $real.Substring(0, $firstSection + 1) + "#@@ section f-hangs`nPATH=/usr/bin:/bin exec sleep 120`n#@@ section g-pass`npass 'g'`n" + $real.Substring($endMark + 1), $enc)
+            $hung = & $run $hang "2" "10"
+            $hungLines = @($hung.Out -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
+            if ($hungLines -notcontains "    FAIL section 'f-hangs' stopped before its summary (exit code 124, it hung: killed after 10 s)" -or $hungLines -notcontains "    ok   g" -or $hungLines -notcontains "vm-check tests: 1 failed" -or $hung.Code -ne 1) { $problems += "a hung section was not ended as one named FAIL (exit $($hung.Code)): $($hung.Out)" }
         }
     } finally {
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped section is a FAIL, no '#@@ end' is refused, RUY-1393)" (-not $problems)
+    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL, no '#@@ end' is refused, RUY-1393)" (-not $problems)
 }
 
 function Test-VmLintVerdict {

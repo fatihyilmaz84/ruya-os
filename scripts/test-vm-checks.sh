@@ -78,13 +78,13 @@ here="${VMT_HERE:-$(cd "$(dirname "$self")" && pwd)}"
 # then the biggest first (the size heuristic of dev.ps1's Invoke-QmlShards, whose pattern this is), each in its own process
 # with its own temp directory and log, and prints the logs in the order of the file, so the output is the same on every
 # run and the same as when the sections ran one after the other. A section that dies before its summary (a `set -u`
-# stop, a crash) is one FAIL line naming it. `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
+# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it with exit 124) is one FAIL line naming it. `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
 # `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
 if [ -z "${VMT_SECTION:-}" ]; then
     jobs="${VMT_JOBS:-4}"
     work="$(mktemp -d)"
-    trap 'rm -rf "$work"' EXIT
+    trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT   # a killed runner leaves no section running
     declare -A shared_from=() shared_to=()
     names=(); starts=(); ends=(); uses=(); slows=(); endmark=0; prelude_end=0; cur=""; curkind=""
     close_block() { # <last line of the block that is open>
@@ -126,7 +126,7 @@ if [ -z "${VMT_SECTION:-}" ]; then
     mapfile -t order < <(printf '%s\n' "${order[@]}" | sort -k1,1n -k2,2nr -k3,3n)
     run_section() { # <name>
         local began=$SECONDS
-        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" bash "$work/$1.sh" > "$work/$1.out" 2>&1
+        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" timeout "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1
         echo $? > "$work/$1.rc"
         echo $((SECONDS - began)) > "$work/$1.secs"
     }
@@ -141,7 +141,7 @@ if [ -z "${VMT_SECTION:-}" ]; then
     for n in "${names[@]}"; do
         cat "$work/$n.out"
         if [ -s "$work/$n.fails" ]; then read -r f < "$work/$n.fails"; total=$((total + f))
-        else read -r rc < "$work/$n.rc"; echo "    FAIL section '$n' stopped before its summary (exit code $rc)"; total=$((total + 1)); fi
+        else read -r rc < "$work/$n.rc"; echo "    FAIL section '$n' stopped before its summary (exit code $rc$([ "$rc" != 124 ] || echo ", it hung: killed after ${VMT_TIMEOUT:-1800} s"))"; total=$((total + 1)); fi
         read -r s < "$work/$n.secs"; slow+=("$s $n")
     done
     echo "    ${#names[@]} sections, $jobs at a time, $((SECONDS - started)) s; slowest: $(printf '%s\n' "${slow[@]}" | sort -nr | head -3 | sed 's/^\([0-9]*\) \(.*\)$/\2 \1 s/' | paste -sd, - | sed 's/,/, /g')"
