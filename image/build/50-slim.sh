@@ -85,11 +85,17 @@ if [ "${#to_remove[@]}" -eq 0 ]; then
 fi
 echo "slim: removing ${#to_remove[@]} requested packages"
 
+# The requested names as a set. (Not `printf ... | grep -q`: under pipefail grep exits at its first
+# match, printf then dies of SIGPIPE and the pipeline reports "not found" at random; 0.0.113 failed
+# on that, refusing two packages that were on the list.)
+declare -A asked=()
+for n in "${to_remove[@]}"; do asked["$n"]=1; done
+
 # Fedora protects sudo in dnf itself (/etc/dnf/protected.d/sudo.conf and dnf5's
 # libdnf.conf.d/protect-sudo.conf), so dnf refuses RUY-18's removal of sudo outright. Drop only
 # that protection, and only when sudo is on the list; this script's own `protected` list still
 # guards everything else (0.0.84 failed here: "would result in removing ... protected packages: sudo").
-if printf '%s\n' "${to_remove[@]}" | grep -qx sudo; then
+if [ -n "${asked[sudo]:-}" ]; then
     rm -f /etc/dnf/protected.d/sudo.conf /usr/share/dnf5/libdnf.conf.d/protect-sudo.conf
 fi
 
@@ -108,7 +114,7 @@ while read -r n; do
     if matches "$n" "${protected[@]}"; then
         echo "slim: REFUSED, the transaction removes protected package: $n"
         bad=1
-    elif ! printf '%s\n' "${to_remove[@]}" | grep -qxF "$n" && ! matches "$n" "${allowed_extra[@]}"; then
+    elif [ -z "${asked[$n]:-}" ] && ! matches "$n" "${allowed_extra[@]}"; then
         echo "slim: REFUSED, the transaction removes a package nobody asked for: $n"
         bad=1
     fi
