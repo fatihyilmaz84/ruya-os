@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host tests of the VM check scripts (T-296): the parts of scripts/vm-*-check.sh that can run without a
 # VM, on canned data and with fake tools in front of PATH. Run by scripts/lint-vm-checks.ps1 (dev.ps1 test,
-# CI); also directly:  bash scripts/test-vm-checks.sh
+# CI); also directly:  bash scripts/test-vm-checks.sh   (its sections run in parallel: see "the runner" below)
 # It proves that a check FAILS when the thing it checks is broken, not only that it passes when fine:
 #   - vm-devices-check.sh  picks the volume by its keys, whatever the order of the keys
 #   - vm-storage-check.sh  a refused action is pkcheck exit 1 (not any non-zero); an error reply from
@@ -65,7 +65,92 @@
 #                          vouched-for stand-ins and hardware, each with its origin, owner, mode, tags and RUN
 # Needs bash and python3 (python on Windows). Exit 0 = all pass.
 set -u
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+self="${BASH_SOURCE[0]}"
+here="${VMT_HERE:-$(cd "$(dirname "$self")" && pwd)}"
+
+# --- the runner (RUY-1393) ---------------------------------------------------------------------------
+# The file is the prelude below (the helpers and fake tools), then SECTIONS, each starting at a
+# `#@@ section <name> [slow] [uses <shared>...]` line, then the summary after `#@@ end`. A section is independent: it
+# defines the functions and files it uses and reads nothing another section made; what two of them need is in the
+# prelude, or is a `#@@ shared <name>` block (set-up that prints nothing, put before the section's own lines by every
+# section that `uses` it). The runner builds prelude + shared blocks + section + summary into one script per section,
+# runs them $VMT_JOBS at a time (default 4: the lanes share the machine; 1 = one after the other), the slow ones first and
+# then the biggest first (the size heuristic of dev.ps1's Invoke-QmlShards, whose pattern this is), each in its own process
+# with its own temp directory and log, and prints the logs in the order of the file, so the output is the same on every
+# run and the same as when the sections ran one after the other. A section that dies before its summary (a `set -u`
+# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it with exit 124) is one FAIL line naming it. `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
+# that took a large part of the run alone (it would otherwise start last and the run would wait for it).
+# `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
+if [ -z "${VMT_SECTION:-}" ]; then
+    jobs="${VMT_JOBS:-4}"
+    work="$(mktemp -d)"
+    trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT   # a killed runner leaves no section running
+    declare -A shared_from=() shared_to=()
+    names=(); starts=(); ends=(); uses=(); slows=(); endmark=0; prelude_end=0; cur=""; curkind=""
+    close_block() { # <last line of the block that is open>
+        case "$curkind" in
+            section) ends+=("$1") ;;
+            shared) shared_to[$cur]="$1" ;;
+        esac
+    }
+    while IFS=: read -r no text; do
+        spec="${text#"#@@ "}"; kind="${spec%% *}"
+        case "$kind" in
+            end) [ -z "$curkind" ] || close_block "$((no - 1))"; endmark="$no"; continue ;;
+            section|shared) ;;
+            *) echo "    FAIL $self line $no: '#@@ $kind' is not section, shared or end"; exit 1 ;;
+        esac
+        [ "$prelude_end" != 0 ] || prelude_end=$((no - 1))
+        [ -z "$curkind" ] || close_block "$((no - 1))"
+        spec="${spec#* }"; cur="${spec%% *}"; curkind="$kind"
+        rest="${spec#"$cur"}"; rest="${rest# }"
+        isslow=0; case "$rest" in slow|"slow "*) isslow=1; rest="${rest#slow}"; rest="${rest# }" ;; esac
+        if [ "$kind" = section ]; then names+=("$cur"); starts+=("$no"); slows+=("$isslow"); uses+=("${rest#uses }")
+        else shared_from[$cur]="$no"; fi
+    done < <(grep -n '^#@@ ' "$self")
+    if [ "${#names[@]}" = 0 ] || [ "$endmark" = 0 ]; then echo "    FAIL $self has no '#@@ section' lines or no '#@@ end' line"; exit 1; fi
+    order=()
+    for i in "${!names[@]}"; do
+        n="${names[$i]}"
+        for s in ${uses[$i]}; do
+            [ -n "${shared_from[$s]:-}" ] || { echo "    FAIL section '$n' uses '$s', which is no '#@@ shared' block"; exit 1; }
+        done
+        {
+            sed -n "1,${prelude_end}p" "$self"
+            for s in ${uses[$i]}; do sed -n "${shared_from[$s]},${shared_to[$s]}p" "$self"; done
+            sed -n "${starts[$i]},${ends[$i]}p" "$self"
+            sed -n "${endmark},\$p" "$self"
+        } > "$work/$n.sh"
+        order+=("$((1 - slows[i])) $((ends[i] - starts[i])) $i")
+    done
+    mapfile -t order < <(printf '%s\n' "${order[@]}" | sort -k1,1n -k2,2nr -k3,3n)
+    run_section() { # <name>
+        local began=$SECONDS
+        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" timeout "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1
+        echo $? > "$work/$1.rc"
+        echo $((SECONDS - began)) > "$work/$1.secs"
+    }
+    started=$SECONDS; running=0
+    for o in "${order[@]}"; do
+        while [ "$running" -ge "$jobs" ]; do wait -n; running=$((running - 1)); done
+        run_section "${names[${o##* }]}" &
+        running=$((running + 1))
+    done
+    wait
+    total=0; slow=()
+    for n in "${names[@]}"; do
+        cat "$work/$n.out"
+        if [ -s "$work/$n.fails" ]; then read -r f < "$work/$n.fails"; total=$((total + f))
+        else read -r rc < "$work/$n.rc"; echo "    FAIL section '$n' stopped before its summary (exit code $rc$([ "$rc" != 124 ] || echo ", it hung: killed after ${VMT_TIMEOUT:-1800} s"))"; total=$((total + 1)); fi
+        read -r s < "$work/$n.secs"; slow+=("$s $n")
+    done
+    echo "    ${#names[@]} sections, $jobs at a time, $((SECONDS - started)) s; slowest: $(printf '%s\n' "${slow[@]}" | sort -nr | head -3 | sed 's/^\([0-9]*\) \(.*\)$/\2 \1 s/' | paste -sd, - | sed 's/,/, /g')"
+    [ -z "${VMT_TIMES:-}" ] || printf '    %s\n' "${slow[@]}"   # every section's seconds, in the file's order
+    echo
+    if [ "$total" = 0 ]; then echo "vm-check tests: all passed"; else echo "vm-check tests: $total failed"; fi
+    exit $(( total > 0 ))
+fi
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
@@ -119,7 +204,13 @@ printf '#!/bin/sh\nexit "${FAKE_PKCHECK_RC:-0}"\n' > "$shims/pkcheck"
 printf '#!/bin/sh\nif [ "$2" = ruya-shell ]; then echo 1000; else exec /usr/bin/id "$@"; fi\n' > "$shims/id"
 chmod +x "$shims"/*
 export PATH="$shims:$PATH"
+# Used by more than one section (a section reads nothing another one made, so what two share lives here):
+# the real python the fakes run under, the play check's `parse` mode and the installations list of a ListItems reply.
+realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
+pc() { PATH="$shims:$PATH" bash "$here/vm-play-check.sh" parse "$@"; }
+ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
 
+#@@ section devices
 # --- vm-devices-check.sh: volumes are picked by key, not by position in the text --------------------
 echo "vm-devices-check.sh: pick_removable_volume"
 python3 -I - "$tmp" <<'PYEOF'
@@ -170,6 +261,7 @@ PYEOF
 cat "$tmp/devices.out"
 fails=$((fails + $(grep -c '^    FAIL' "$tmp/devices.out")))
 
+#@@ section storage
 # --- vm-storage-check.sh -------------------------------------------------------------------------
 echo "vm-storage-check.sh: polkit_expect refuses only on exit 1"
 (
@@ -217,6 +309,7 @@ for step in eject meject; do
     expect_lacks "$step: an empty list is not 'ListVolumes failed'" "$out" "ListVolumes failed"
 done
 
+#@@ section security
 # --- vm-security-check.sh: every step can fail (T-424) ----------------------------------------------
 echo "vm-security-check.sh: each step fails on a worse fixture"
 sec="$tmp/sec"; mkdir -p "$sec/bin" "$sec/units"
@@ -568,6 +661,7 @@ done
 out="$(bash "$here/dell-perf-bench.sh" --compare 2>&1)"
 expect_contains "dell-perf-bench.sh --compare wants two files" "$out" "usage:"
 
+#@@ section sample
 # --- vm-sample-check.sh: an early failure still cleans -----------------------------------------------
 echo "vm-sample-check.sh: cleanup runs when a step fails early"
 printf '#!/bin/sh\nexit 3\n' > "$shims/systemctl"
@@ -582,6 +676,7 @@ expect_contains "the override is reset" "$log" "override --system --reset org.ru
 expect_contains "the app is uninstalled" "$log" "uninstall --system -y --noninteractive org.ruyaos.HelloGame"
 expect_contains "the remote is deleted" "$log" "remote-delete --system --force ruyaos-hello-test"
 
+#@@ section gaming
 # --- vm-gaming-check.sh (RUY-525, RUY-527): each assertion can fail ---------------------------------
 echo "vm-gaming-check.sh: ntsync and the two sysctls, each can fail"
 gm="$tmp/gaming/bin"; mkdir -p "$gm"
@@ -646,6 +741,7 @@ out="$(rungame flatpak)"; rc=$?
 expect_contains "flatpak without an app id is a usage error" "$out" "usage: vm-gaming-check.sh flatpak <app-id>"
 [ "$rc" = 2 ] && pass "flatpak without an app id: exit 2" || fail "flatpak without an app id: exit $rc"
 
+#@@ section session
 # --- vm-session-check.sh: the EXIT trap (RUY-404) -------------------------------------------------
 # The trap logic is the block between the "restore trap" markers; a child bash runs it with fake
 # systemctl/loginctl that log their calls, sets the flags the way the Freeze part does and exits.
@@ -1183,6 +1279,7 @@ grep -q 'for _ in \$(seq 36); do perms_call GetPermissions s "\$papp" >/dev/null
     && pass "vm-store-check.sh perms times a GetPermissions and the batch among 36 parallel reads, and all of them (RUY-1190)" \
     || fail "vm-store-check.sh perms: the timing assertion of the reads is gone"
 
+#@@ section profiles-guests
 # --- vm-profiles-check.sh guests (RUY-125): each assertion can fail ---------------------------------
 # A fake Profiles1 (busctl --json=short) and getent over one JSON state file; FAKE_BUG breaks one rule.
 # The paths go in as arguments (a Windows python reads converted arguments, not MSYS paths in env).
@@ -1389,6 +1486,7 @@ for case in \
     expect_contains "create, bug $bug: caught" "$out" "$needle"
     [ "$rc" = 1 ] && pass "create, bug $bug: exit 1" || fail "create, bug $bug: exit $rc"
 done
+#@@ section profiles-follow
 # follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
 # Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
 # ruya_profiles_client::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
@@ -1555,6 +1653,7 @@ for case in \
     expect_contains "follow, bug $bug: caught" "$out" "$needle"
     [ "$rc" = 1 ] && pass "follow, bug $bug: exit 1" || fail "follow, bug $bug: exit $rc"
 done
+#@@ section profiles-private
 # private (RUY-1130, ADR-049): fake systemctl (units from a table: unit|User|InaccessiblePaths|MainPID|
 # CapabilityBoundingSet|SystemCallFilter), nsenter (a pid sees the store when $PRIV_NS/<pid> exists, its
 # /sysroot copy when $PRIV_NS/<pid>.sysroot does), systemd-run (the /proc/<pid>/root probe: answers DENIED
@@ -1766,6 +1865,7 @@ for case in \
     expect_contains "helper, bug $bug: caught" "$out" "$needle"
     [ "$rc" = 1 ] && pass "helper, bug $bug: exit 1" || fail "helper, bug $bug: exit $rc"
 done
+#@@ section input
 # --- vm-input-check.sh uinput (RUY-1063): the probe and its module, the two profiles, a probe FAIL fails ----------
 echo "vm-input-check.sh uinput: the probe gets both profiles and vm_uinput_trust.py next to it"
 ui="$tmp/uinput"; mkdir -p "$ui/bin" "$ui/alone" "$ui/nomod" "$ui/with" "$ui/tmp"
@@ -2144,6 +2244,7 @@ for case in "wrong-ok|FAIL: VerifyPin p7 0000" "signs-in|FAIL: after a wrong Ver
     expect_contains "join, bug $bug: the joiner is removed after a FAIL too" "$(cat "$tmp/join.log")" "DeleteProfile sss p1 1234 p7"
 done
 
+#@@ section devices-bluetooth-smart
 # --- vm-devices-check.sh bluetooth, two adapters (RUY-648): both adapters on, the two properties read "" ---------
 echo "vm-devices-check.sh: bluetooth_two_adapters_check, PrimaryAdapterOff and AdapterInUse"
 cat > "$tmp/bt2.canned" <<'BTEOF'
@@ -2206,6 +2307,7 @@ out="$(FAKE_DISK=sda FAKE_SMART_KEYS='"smart" s "failing"' smartrun)"
 expect_contains "a failing drive: FAIL" "$out" "FAIL: a drive reports smart failing"
 expect_contains "a real disk: info only" "$out" "info: no virtio disk here"
 
+#@@ section boot-watchdog
 # --- vm-boot-check.sh watchdog (RUY-483): the unit's settings, no early trip, the SIGSTOP restart ------------------
 echo "vm-boot-check.sh watchdog: WatchdogSec=30s, no trip since boot, a stopped shell is restarted by the watchdog"
 wdd="$tmp/watchdog"; mkdir -p "$wdd/bin" "$wdd/state"
@@ -2289,6 +2391,7 @@ expect_contains "watchdog: a restart without the trip line: FAIL" "$out" "FAIL: 
 out="$(RUYA_WD_START_S=1 FAKE_NO_START2=1 runwd)"
 expect_contains "watchdog: no start line from the new shell: FAIL" "$out" "FAIL: the new shell (pid 2002) did not log"
 
+#@@ section notifications
 # --- vm-notifications-check.sh (RUY-730): each assertion can fail -------------------------------
 # A fake Notifications1 and Profiles1 behind busctl, systemctl, systemd-analyze, journalctl, runuser, id,
 # stdbuf and sleep, over a few state files; the signals and calls a real busctl monitor would see go to a
@@ -2517,8 +2620,8 @@ for c in "${bugcases[@]}"; do
     expect_contains "notifications, bug ${c%%|*}: caught" "$out" "${c#*|}"
 done
 
+#@@ section play-json
 echo "== vm-play-check.sh: JSON by key (RUY-829) =="
-pc() { PATH="$shims:$PATH" bash "$here/vm-play-check.sh" parse "$@"; }
 jobs_a='{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"job-1"},"state":{"type":"s","data":"finished"},"status":{"type":"s","data":"bad-signature"}},{"status":{"type":"s","data":""},"state":{"type":"s","data":"running"},"id":{"type":"s","data":"job-2"}}]]}'
 got="$(echo "$jobs_a" | pc job job-1)"
 [ "$got" = "finished bad-signature" ] && pass "play: a finished job's state and status" || fail "play: job-1 read as '$got'"
@@ -2612,7 +2715,6 @@ ij_rec() { # <id> <launch id> <confidence> <installation json>...
     local IFS=,
     printf '{"id":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"confidence":{"type":"s","data":"%s"},"installations":{"type":"aa{sv}","data":[%s]}}' "$id" "$launch" "$conf" "$*"
 }
-ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
 ij() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" installjudge "${@:2}" 2>&1; }
 A=flatpak:org.ruyaos.TestGame; B=flatpak:play.org.example.hello_library
 linked="$(ij_list "$(ij_rec "$A" "$A" confirmed "$(ij_inst "$B" false)" "$(ij_inst "$A" true)")")"
@@ -2884,6 +2986,7 @@ grep -q 'SKIP: no profile on this VM' "$here/vm-play-check.sh" && ! grep -q 'bad
 grep -q 'share/ruyaos/play/trust.json' "$here/vm-play-check.sh" && grep -q '"1 unverified None None False"' "$here/vm-play-check.sh" && pass "vm-play-check.sh checks the trust record" || fail "vm-play-check.sh: the trust record is not checked"
 [ "$(grep -c '^zin = zipfile.ZipFile(src)' "$here/vm-play-check.sh")" = 2 ] && pass "vm-play-check.sh re-opens the source before the bomb" || fail "vm-play-check.sh: the bomb reuses the tampered zip's ZipInfo objects"
 
+#@@ section library-play
 echo "== vm-library-check.sh: a .play app in Library1 (RUY-852) =="
 plroot="$tmp/plroot"; mkdir -p "$plroot"; : > "$plroot/icon-512.webp"; : > "$plroot/card-540.webp"
 for i in 0 1; do : > "$plroot/screenshot-$i-1080.webp"; done
@@ -2949,6 +3052,7 @@ n="$(grep -c 'with_id "\$zip"' "$here/vm-play-check.sh")"; m="$(grep 'with_id "\
 [ "$n" = 6 ] && [ "$m" = 6 ] && pass "vm-play-check.sh: a failed with_id ends the mode with one FAIL (RUY-878)" || fail "vm-play-check.sh: with_id calls $n, ending the mode $m"
 grep -q 'play_clean$' "$here/vm-library-check.sh" && grep -q 'rm -f "$play_state/incoming/vm-library-check.play.zip"' "$here/vm-library-check.sh" && pass "vm-library-check.sh play removes the sample and the incoming file" || fail "vm-library-check.sh play: no clean-up"
 
+#@@ section play-launch
 echo "== vm-play-check.sh: launch and launch-windows (RUY-902) =="
 lp="$tmp/launch"; mkdir -p "$lp"
 # RUY-1039: the sandbox probe of the library loads: LD_LIBRARY_PATH starts with the runner's library
@@ -3395,6 +3499,7 @@ grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -
     && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 head -2 "$here/vm-play-check.sh" | grep -q '^# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid running signals sysrunner verify winpkg withid$' && pass "vm-play-check.sh: the mode list is the header's (the rollback step added no mode; RUY-1265 added lastjob and running)" || fail "vm-play-check.sh: the header's mode list changed"
 
+#@@ section library-runners
 echo "== vm-library-check.sh runners: Library1 ListRunners and the runner choice (RUY-959) =="
 rj() { printf '%s' "$1" | bash "$here/vm-library-check.sh" runnersjudge 2>&1; }
 ge='{"type":"s","data":"proton-ge"}'
@@ -3411,6 +3516,7 @@ out="$(rj '{"type":"aa{sv}","data":[[{"family":'"$ge"',"kind":{"type":"s","data"
 grep -q 'systemctl restart ruya-library' "$here/vm-library-check.sh" && grep -q 'set_choice "$prof" "$id" system' "$here/vm-library-check.sh" && grep -q 'play_install "$1" || return' "$here/vm-library-check.sh" && pass "vm-library-check.sh runners stores a choice for the installed sample and restarts the service" || fail "vm-library-check.sh runners: no choice across a restart"
 grep -q 'StateDirectory=ruyaos/library' "$here/../image/rootfs/usr/lib/systemd/system/ruya-library.service" && grep -q 'file=/var/lib/ruyaos/library/' "$here/vm-library-check.sh" && pass "the choice file the check looks at is the unit's StateDirectory" || fail "ruya-library.service StateDirectory and vm-library-check.sh runners disagree"
 
+#@@ section play-vm-files
 echo "== .play VM files (RUY-860) =="
 # lib-samples.sh's clean-up removes the build outputs of the named samples only, and
 # scripts/ci-samples-linux.sh and scripts/play-vm-files.sh both use it (no second copy).
@@ -3429,6 +3535,7 @@ expect_contains "samples_clean_outputs: another sample is untouched" "$left" "sa
 ! grep -q 'rm -rf "\$p/package' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" && pass "no copy of the sample clean-up outside lib-samples.sh" || fail "a copy of the sample clean-up"
 grep -q 'trap .samples_clean_outputs' "$here/play-vm-files.sh" && grep -q 'output/play-vm' "$here/play-vm-files.sh" && pass "play-vm-files.sh cleans up on exit and writes output/play-vm" || fail "play-vm-files.sh: no clean-up trap or wrong folder"
 
+#@@ section runner-play
 echo "== vm-runner-check.sh: the Play platform on /usr (RUY-34) =="
 # A fake image under $rr: the real tmpfiles file, a launcher, one Proton and one Wine runner, ruya-pack and
 # readlink fakes.
@@ -3761,6 +3868,7 @@ grep -q 'unshare -n runuser -u "$user" -- env -i' "$here/vm-runner-check.sh" && 
 # The real script's own logic (the runner choice and the Proton argv and environment) on the host.
 python3 -I "$here/../samples/hello-runner/test_run_windows.py" > "$tmp/sample-unit.log" 2>&1 && pass "samples/hello-runner/test_run_windows.py passes" || { cat "$tmp/sample-unit.log"; fail "samples/hello-runner/test_run_windows.py failed"; }
 
+#@@ section install-runners
 echo "== install-runners.sh: the image build's runner step (RUY-34) =="
 ir="$tmp/install-runners"; ish="$tmp/install-shims"; mkdir -p "$ir/runners/ProtonGE11" "$ir/rel/GE-X/files" "$ish"
 printf '#!/bin/sh\necho proton\n' > "$ir/rel/GE-X/proton"; chmod 0755 "$ir/rel/GE-X/proton"
@@ -3928,6 +4036,7 @@ out="$(env MSYS=winsymlinks:nativestrict FAKE_RELEASE="$ir/release-link.tar.gz" 
 [ -f "$ir/outside/lib/libxk.so.0" ] && pass "install-runners: the file outside the runner's tree survives the prune" || fail "install-runners: the prune deleted a file outside the tree"
 rm -rf "$ir/play" "$ir/runners/ProtonGE11/prune"
 
+#@@ section image-misc
 echo "== check-image-manifest.sh: the Play platform's files have rows (RUY-34) =="
 msh="$tmp/manifest-shims"; mkdir -p "$msh"
 # podman run --rm <image> bash -c <script>: a documented leaf for dnf leaves, $FAKE_PLATFORM for the platform.
@@ -3979,6 +4088,7 @@ grep -q 'qt6-qtimageformats' "$here/../image/build/20-base.sh" && pass "20-base.
 
 # RUY-29: vm-update-check.sh `download` reads GetDownloadJob's record by key and the cached layers of each run
 # from ruya-update's journal line, which must still be the line the service writes.
+#@@ section update-state
 echo "== vm-update-check.sh: the download job's record and journal lines (RUY-29) =="
 uc() { bash "$here/vm-update-check.sh" parse "$@" | tr -d '\r'; }
 rec='{"type":"sa{sv}","data":["ok",{"resumable":{"type":"b","data":false},"state":{"type":"s","data":"paused"},"bytes_done":{"type":"t","data":209715200},"id":{"type":"s","data":"os-1795435200"}}]}'
@@ -4035,9 +4145,9 @@ grep -q 'const JOB_FILE: &str = "download_job";' "$here/../services/ruya-update/
 # the PIN store), and the confused deputy's verdicts; each can FAIL. One fake over systemctl, stat,
 # journalctl, systemd-run, runuser, setpriv, busctl, getent, ls and the probe's helper command; FAKE_BUG
 # breaks one fact.
+#@@ section platform-identity
 echo "== vm-platform-check.sh identity and deputy: the identity helper (RUY-1129) =="
 pt="$tmp/platform"; mkdir -p "$pt/bin" "$pt/proc/100" "$pt/proc/200" "$pt/work"
-realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
 cat > "$pt/fake.py" <<'PYEOF'
 import os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
@@ -4233,7 +4343,7 @@ done
 # systemctl, busctl, setpriv, id, stat, nsenter, journalctl, mount, umount, chown, mkfifo, ln,
 # systemd-analyze, xdg-dbus-proxy, ls of the fake /proc/<pid>/root and the probe's GameData1 roles; the
 # planting and the index (python3) run for real in a temporary collection. FAKE_BUG breaks one fact.
-echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
+#@@ shared roms-fake
 rt="$tmp/roms"; mkdir -p "$rt/bin" "$rt/proc/100/net" "$rt/coll" "$rt/state" "$rt/work"
 cat > "$rt/fake.py" <<'PYEOF'
 import os, sys
@@ -4464,6 +4574,8 @@ roms() { # <mode>; FAKE_BUG in the environment
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
         ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
 }
+#@@ section roms-service uses roms-fake
+echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
 out="$(roms service)"
 for want in "PASS: ruya-gamedata.service is active" "runs as ruya-gamedata (every uid 980)" "its CapEff is 0" "its CapBnd is 0" "its CapAmb is 0" \
     "no network: its namespace has lo only" "it is not dumpable" "$rt/coll is 700 ruya-gamedata" "$rt/state is 700 ruya-gamedata" \
@@ -4499,6 +4611,7 @@ for case in "platform_all:FAIL: ruya-platform may not call ListSystems" "profile
     out="$(FAKE_BUG="${case%%:*}" roms policy)"
     expect_contains "roms policy: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
+#@@ section roms-fd slow uses roms-fake
 out="$(roms fd)"
 for want in "PASS: the entry of 129 members is left out" "PASS: a good member: ok, one fd" "PASS: its fd is O_RDONLY" "PASS: it reopens read-only" \
     "PASS: root cannot reopen it for writing: EROFS" "PASS: nobody cannot reopen it for writing" "PASS: a set of three: three fds in the index's order" \
@@ -4531,6 +4644,7 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 roms fd >/dev/null
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && pass "roms fd: the real index is put back" || fail "roms fd: the real index is not put back: $(cat "$rt/state/index.json")"
 rm -f "$rt/state/index.json"
+#@@ section roms-drive uses roms-fake
 out="$(roms inplace)"
 for want in "PASS: the drive reached the service's view read-write" "PASS: a 0666 file on the drive is refused" \
     "PASS: a file a profile uid owns on the drive is refused" "PASS: a good file on the drive: ok, one fd" "PASS: its fd does not reopen for writing as nobody" "ALL CHECKS PASSED"; do
@@ -4631,6 +4745,7 @@ done
 # grant bound to A's instance and dropped at the end of its run; each can FAIL. One fake over busctl
 # (Platform1 Manage with a state file, Profiles1, Session1), getent, runuser, flatpak, ldd, systemctl and
 # journalctl; FAKE_BUG breaks one fact, FAKE_ROLE is the signed-in profile's role.
+#@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"
 cat > "$pp/fake.py" <<'PYEOF'
@@ -4747,6 +4862,7 @@ for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a 
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
+#@@ section play-fixes
 # --- RUY-1318: vm-play-check.sh fixes found by the 0.0.110 queue --------------------------------------------
 echo "== vm-play-check.sh: rollback reads, check/running cleanup and sign-in (RUY-1318) =="
 pcs="$here/vm-play-check.sh"
@@ -4826,6 +4942,7 @@ sed -n '/^display-clean)/,/^clean)/p' "$here/vm-session-check.sh" | grep -q 'dro
 grep -q 'ORDER MATTERS' "$here/vm-queue.ps1" && grep -q 'Get-QueueOrderWarnings \$Checks' "$here/vm-queue.ps1" && grep -q 'Get-CheckResult \$code' "$here/vm-queue.ps1" && ! grep -q '^function Keyline' "$here/vm-queue.ps1" \
     && pass "vm-queue.ps1 documents the order, warns about it and takes its verdict and key line from the library (lint-vm-checks.ps1 tests those)" || fail "vm-queue.ps1: order warning, result mapping or key line is not wired"
 
-echo
-if [ "$fails" = 0 ]; then echo "vm-check tests: all passed"; else echo "vm-check tests: $fails failed"; fi
-exit $(( fails > 0 ))
+#@@ end
+# What a section hands the runner: its number of FAIL lines (the runner prints the summary line).
+echo "$fails" > "$VMT_RESULT"
+exit 0
