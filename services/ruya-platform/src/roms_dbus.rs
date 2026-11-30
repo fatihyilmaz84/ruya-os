@@ -27,6 +27,7 @@ use zbus::{interface, Connection};
 use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
 use crate::door::with;
 use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
+use crate::limits::{MAX_ROM_ARGS, MAX_ROM_ARG_KEY, MAX_ROM_ARG_TEXT, MAX_SHA1S};
 use crate::roms::{self, ArgValue, Args, Held, Lookup, Notice, Opened, Pending};
 use crate::Status;
 
@@ -180,23 +181,52 @@ impl GameData for GameDataClient {
 }
 
 /// A request's `args` (a{sv}) for the core: a string, a boolean and a string array are what the
-/// grammar takes; any other value is `Other` (the core answers `invalid-argument`).
-pub fn args_of(dict: &Dict) -> Args {
+/// grammar takes; any other value is `Other` (the core answers `invalid-argument`, and nothing of
+/// it is copied). The dict is bounded before any of it is copied: every length is read on the
+/// borrowed dict, key, string and array, and one over its limit (`MAX_ROM_ARGS` keys, keys of
+/// `MAX_ROM_ARG_KEY` bytes, strings of `MAX_ROM_ARG_TEXT`, arrays of `MAX_SHA1S`) is
+/// `invalid-argument`. (zbus read the message into the dict before the method ran; the bus's
+/// message limit bounds that.)
+pub fn args_of(dict: &Dict) -> Result<Args, Status> {
+    if dict.len() > MAX_ROM_ARGS {
+        return Err(Status::InvalidArgument);
+    }
     dict.iter()
-        .map(|(key, value)| (key.clone(), arg_value(value)))
+        .map(|(key, value)| {
+            if key.len() > MAX_ROM_ARG_KEY {
+                return Err(Status::InvalidArgument);
+            }
+            Ok((key.clone(), arg_value(value)?))
+        })
         .collect()
 }
 
-fn arg_value(value: &Value<'_>) -> ArgValue {
+fn arg_value(value: &Value<'_>) -> Result<ArgValue, Status> {
+    let text = |s: &str| {
+        if s.len() > MAX_ROM_ARG_TEXT {
+            Err(Status::InvalidArgument)
+        } else {
+            Ok(s.to_owned())
+        }
+    };
     match value {
-        Value::Str(s) => ArgValue::Str(s.as_str().to_owned()),
-        Value::Bool(b) => ArgValue::Bool(*b),
-        _ if value.value_signature() == "as" => value
-            .try_clone()
-            .ok()
-            .and_then(|v| Vec::<String>::try_from(v).ok())
-            .map_or(ArgValue::Other, ArgValue::Strs),
-        _ => ArgValue::Other,
+        Value::Str(s) => text(s.as_str()).map(ArgValue::Str),
+        Value::Bool(b) => Ok(ArgValue::Bool(*b)),
+        Value::Array(items) if items.signature() == "as" => {
+            if items.len() > MAX_SHA1S {
+                return Err(Status::InvalidArgument);
+            }
+            items
+                .inner()
+                .iter()
+                .map(|item| match item {
+                    Value::Str(s) => text(s.as_str()),
+                    _ => Err(Status::InvalidArgument),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(ArgValue::Strs)
+        }
+        _ => Ok(ArgValue::Other),
     }
 }
 
@@ -382,9 +412,8 @@ impl<G: BusGameData> RomsIface<G> {
         header: &Header<'_>,
         conn: &Connection,
     ) -> Opened {
-        let args = args_of(args);
         as_app(&self.core, header, conn, Opened::refused, |door, caller| {
-            roms::request_access(door, caller, scope, &args, Instant::now())
+            roms::request_access(door, caller, scope, || args_of(args), Instant::now())
         })
         .await
     }
@@ -527,18 +556,55 @@ mod tests {
     fn args_are_read_by_type() {
         let mut dict = Dict::new();
         dict.insert("system".into(), owned(Value::from("snes")));
-        dict.insert("several".into(), owned(Value::from(true)));
         dict.insert("sha1s".into(), owned(Value::from(vec!["a".to_owned()])));
-        dict.insert("other".into(), owned(Value::from(7u32)));
-        let args = args_of(&dict);
+        let args = args_of(&dict).expect("within the limits");
         assert_eq!(args["system"], ArgValue::Str("snes".into()));
-        assert_eq!(args["several"], ArgValue::Bool(true));
         assert_eq!(args["sha1s"], ArgValue::Strs(vec!["a".into()]));
-        assert_eq!(args["other"], ArgValue::Other);
         // What the shell is shown reads back the same.
-        let mut known = args.clone();
-        known.remove("other");
-        assert_eq!(args_of(&args_dict(&known)), known);
+        assert_eq!(args_of(&args_dict(&args)), Ok(args));
+        // A boolean is read; a value of another type is `Other` and copies nothing.
+        let args = args_of(&one("several", Value::from(true))).expect("a boolean");
+        assert_eq!(args["several"], ArgValue::Bool(true));
+        let args = args_of(&one("other", Value::from(7u32))).expect("another type");
+        assert_eq!(args["other"], ArgValue::Other);
+    }
+
+    fn one(key: &str, value: Value<'_>) -> Dict {
+        let mut dict = Dict::new();
+        dict.insert(key.to_owned(), owned(value));
+        dict
+    }
+
+    fn strings(n: usize, len: usize) -> Value<'static> {
+        Value::from(vec!["a".repeat(len); n])
+    }
+
+    /// RUY-1369: `args` is bounded on the borrowed dict, key, string and array before any of it is
+    /// copied; each over its limit is `invalid-argument`, each exactly at it passes.
+    #[test]
+    fn oversized_args_are_refused_before_they_are_copied() {
+        const MIB: usize = 1 << 20;
+        let refused = |dict: Dict| assert_eq!(args_of(&dict), Err(Status::InvalidArgument));
+
+        let mut keys = Dict::new();
+        for key in ["system", "several", "extra"] {
+            keys.insert(key.to_owned(), owned(Value::from("x")));
+        }
+        refused(keys);
+        refused(one("sha1s", strings(MAX_SHA1S + 1, 40)));
+        refused(one("sha1s", strings(100_000, 1)));
+        refused(one(&"k".repeat(MIB), Value::from("x")));
+        refused(one("system", Value::from("s".repeat(MIB))));
+        refused(one("sha1s", strings(MAX_SHA1S, MIB)));
+
+        // The boundaries still pass: two keys, sixteen SHA-1s, a key and a text at their limits.
+        let mut two = one("system", Value::from("s".repeat(MAX_ROM_ARG_TEXT)));
+        two.insert("several".to_owned(), owned(Value::from(false)));
+        assert_eq!(args_of(&two).expect("two keys").len(), 2);
+        let sha1s = args_of(&one("sha1s", strings(MAX_SHA1S, 40))).expect("sixteen");
+        assert_eq!(sha1s["sha1s"], ArgValue::Strs(vec!["a".repeat(40); 16]));
+        let key = "k".repeat(MAX_ROM_ARG_KEY);
+        assert!(args_of(&one(&key, strings(1, MAX_ROM_ARG_TEXT))).is_ok());
     }
 
     /// RUY-1357 criterion 4 (Linux, CI): the fds of an OpenRom round trip, counted in

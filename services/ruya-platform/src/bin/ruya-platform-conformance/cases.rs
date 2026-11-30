@@ -955,6 +955,37 @@ pub const CASES: &[Case] = &[
             Ok(())
         },
     },
+    Case {
+        name: "an-oversized-request-argument-is-invalid",
+        covers: &[REQUEST],
+        run: |ctx| {
+            // RUY-1369: a dict of more keys, a longer key or text, or more SHA-1s than a scope
+            // takes is refused before it is copied; none of them opens a request.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let sha1s: Vec<String> = (0..17).map(|i| format!(r#""{i:040x}""#)).collect();
+            let many = format!(
+                r#"{{"system":"{MOCK_SYSTEM}","sha1s":[{}]}}"#,
+                sha1s.join(",")
+            );
+            let extra = format!(r#"{{"system":"{MOCK_SYSTEM}","several":true,"extra":"x"}}"#);
+            let key = format!(r#"{{"{}":"x"}}"#, "k".repeat(17));
+            let text = format!(r#"{{"system":"{}"}}"#, "s".repeat(65));
+            for (scope, args) in [
+                ("hash", many),
+                ("pick", extra),
+                ("all", key),
+                ("system", text),
+            ] {
+                let command = format!("request 0 {scope} {args}");
+                ctx.roms(&mut app, &command, REQUEST, Status::InvalidArgument)?;
+            }
+            // None of them opened anything: the next request is not busy.
+            let request = ctx.request(&mut app, "all", "{}")?;
+            ctx.roms(&mut app, &format!("cancel 0 {request}"), CANCEL, Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Cancelled, &[])
+        },
+    },
 ];
 
 /// The elements each case covers, by name.

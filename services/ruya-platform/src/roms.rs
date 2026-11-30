@@ -802,11 +802,14 @@ impl Opened {
 }
 
 /// `Roms.RequestRomAccess(scope, args)` from `caller`, under the core's lock; no GameData1 call.
+/// The order is the token bucket, then `args` (the adapter's bounded copy of the caller's dict, so
+/// a caller the bucket refuses costs no copy), then the parse; an `args` that answers an error
+/// ends the request with that status before anything opens or counts.
 pub fn request_access(
     door: &mut Platform,
     caller: &Caller<'_>,
     scope: &str,
-    args: &Args,
+    args: impl FnOnce() -> Result<Args, Status>,
     now: Instant,
 ) -> Opened {
     match open_request(door, caller, scope, args, now) {
@@ -819,11 +822,12 @@ fn open_request(
     door: &mut Platform,
     caller: &Caller<'_>,
     scope: &str,
-    args: &Args,
+    args: impl FnOnce() -> Result<Args, Status>,
     now: Instant,
 ) -> Result<Opened, Status> {
     let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
-    let scope = Scope::parse(scope, args, door.systems())?;
+    let args = args()?;
+    let scope = Scope::parse(scope, &args, door.systems())?;
     let inst = instance(&who);
     if instance_busy(door, &inst) {
         return Err(Status::Busy);
@@ -1557,7 +1561,7 @@ mod tests {
 
         fn request_at(&self, a: &App, scope: &str, args: &Args, now: Instant) -> Opened {
             let mut door = self.door();
-            let opened = request_access(&mut door, &a.caller(), scope, args, now);
+            let opened = request_access(&mut door, &a.caller(), scope, || Ok(args.clone()), now);
             replied(&mut door, &opened.request);
             opened
         }
@@ -1964,6 +1968,50 @@ mod tests {
         assert_eq!(t.list(&apps[0], "all").err(), Some(Status::RateLimited));
         assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::RateLimited));
         assert_eq!(t.gd.calls(), 0);
+    }
+
+    /// RUY-1369: a request's `args` are read after the token bucket: a caller it refuses costs no
+    /// copy.
+    #[test]
+    fn a_rate_limited_request_never_reads_its_args() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        for _ in 0..10 {
+            assert_eq!(t.list(&apps[0], "all").err(), Some(Status::NotAllowed));
+        }
+        let read = std::cell::Cell::new(false);
+        let opened = request_access(
+            &mut t.door(),
+            &apps[0].caller(),
+            "all",
+            || {
+                read.set(true);
+                Ok(Args::new())
+            },
+            t.now,
+        );
+        assert_eq!(opened.status, Status::RateLimited);
+        assert!(
+            !read.get(),
+            "the bucket refused it before the args were read"
+        );
+    }
+
+    /// RUY-1369: `args` that cannot be read end the request `invalid-argument`: nothing opens
+    /// (the instance's next request is not `busy`), nothing goes to the shell or the app.
+    #[test]
+    fn args_that_cannot_be_read_open_nothing() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let opened = request_access(
+            &mut t.door(),
+            &apps[0].caller(),
+            "all",
+            || Err(Status::InvalidArgument),
+            t.now,
+        );
+        assert_eq!(opened.status, Status::InvalidArgument);
+        assert!(opened.request.is_empty());
+        assert!(t.notices().is_empty(), "no AccessRequested, no response");
+        assert_eq!(t.request(&apps[0], "all", &Args::new()).status, Status::Ok);
     }
 
     // ---- D1a criterion 4: AnswerAccess ----
@@ -2431,7 +2479,13 @@ mod tests {
         for a in &apps[1..] {
             identity(&t, a);
         }
-        let opened = request_access(&mut t.door(), &apps[0].caller(), "all", &Args::new(), t.now);
+        let opened = request_access(
+            &mut t.door(),
+            &apps[0].caller(),
+            "all",
+            || Ok(Args::new()),
+            t.now,
+        );
         assert_eq!((opened.status, opened.request.len()), (Status::Ok, 32));
         assert!(t.notices().is_empty(), "nothing before the reply was sent");
         assert!(t.notices().is_empty(), "nor on a later drain");
@@ -2455,7 +2509,7 @@ mod tests {
             &mut t.door(),
             &apps[0].caller(),
             "system",
-            &sys("snes"),
+            || Ok(sys("snes")),
             t.now,
         );
         let notices = t.notices();

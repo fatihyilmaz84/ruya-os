@@ -1353,15 +1353,17 @@ mod tests {
             Err(Status::Busy)
         );
         let pick: Args = [("system".to_owned(), ArgValue::Str("snes".into()))].into();
-        let opened =
-            crate::roms::request_access(&mut t.door(), &apps[0].caller(), "pick", &pick, t.now);
+        let request = |app: &App| {
+            let ok = || Ok(pick.clone());
+            crate::roms::request_access(&mut t.door(), &app.caller(), "pick", ok, t.now)
+        };
+        let opened = request(&apps[0]);
         assert_eq!(
             opened.status,
             Status::Busy,
             "the ROM door sees the manage request"
         );
-        let opened =
-            crate::roms::request_access(&mut t.door(), &apps[1].caller(), "pick", &pick, t.now);
+        let opened = request(&apps[1]);
         assert_eq!(opened.status, Status::Ok);
         crate::roms::replied(&mut t.door(), &opened.request);
         assert_eq!(

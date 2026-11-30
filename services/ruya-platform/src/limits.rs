@@ -160,6 +160,15 @@ pub const MAX_REQUEST: usize = 64;
 pub const MAX_ROM_SCOPE: usize = ruya_ids::MAX_SYSTEM_ID;
 /// The SHA-1s of one `hash` request.
 pub const MAX_SHA1S: usize = 16;
+/// The keys of a request's `args` dict: the most a scope takes (`pick`: `system` and `several`).
+/// The adapter refuses a longer dict before it copies any of it.
+pub const MAX_ROM_ARGS: usize = 2;
+/// A key of a request's `args` dict, in bytes: the longest a scope takes is `several` (7), the
+/// bound is generous to the next one.
+pub const MAX_ROM_ARG_KEY: usize = 16;
+/// A string of a request's `args` (a `system` id, a SHA-1) or one element of its string array, in
+/// bytes: the longest valid one is a SHA-1's 40 hex digits.
+pub const MAX_ROM_ARG_TEXT: usize = 64;
 /// The records of one `ListRoms` page, and of one GameData1 `ListEntries` page.
 pub const MAX_PAGE: u32 = 500;
 /// The fds the door holds in flight at once, every instance together; beyond it `OpenRom` is
