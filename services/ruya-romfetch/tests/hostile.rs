@@ -3,7 +3,7 @@
 //! shape of the real libretro-database files (no real dat content is committed).
 
 use ruya_romfetch::dat::{parse, DatError, MAX_DAT_BYTES, MAX_LINE, MAX_ROMS_PER_GAME};
-use ruya_romfetch::table::{TableError, MAX_ENTRIES, MAX_TITLE};
+use ruya_romfetch_wire::table::{TableError, MAX_ENTRIES, MAX_TITLE};
 
 const HEADER: &str = "clrmamepro (\n\tname \"Nintendo - Nintendo Entertainment System\"\n\tversion \"2026.11.14\"\n)\n\n";
 
@@ -289,6 +289,6 @@ fn a_parsed_table_crosses_the_wire() {
         .map(|n| game(n, &format!("Game {n} (USA)")))
         .collect();
     let p = parse(dat(&games).as_bytes()).unwrap();
-    let bytes = ruya_romfetch::table::encode(&p.table);
-    assert_eq!(ruya_romfetch::table::decode(&bytes).unwrap(), p.table);
+    let bytes = ruya_romfetch_wire::table::encode(&p.table);
+    assert_eq!(ruya_romfetch_wire::table::decode(&bytes).unwrap(), p.table);
 }

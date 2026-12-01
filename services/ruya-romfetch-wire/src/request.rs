@@ -10,18 +10,43 @@
 //! which gives its libretro name and dat set; a `dat` request also needs the set. The only free
 //! string is the title, the rest of the line: `ruya_systems::display_text` within
 //! [`crate::table::MAX_TITLE`] (not empty, no control character, no direction override). Its
-//! characters ``&*/:`<>?\|`` become `_` and the rest is percent-encoded when the URL is built
-//! ([`crate::url`]), never in the request.
+//! characters ``&*/:`<>?\|`` become `_` and the rest is percent-encoded when the helper builds
+//! the URL (`ruya-romfetch`'s `url`), never in the request.
 //!
-//! A refusal is a [`RequestError`], whose word is the helper's reply (RUY-1423).
+//! A refusal is a [`RequestError`], whose word is the helper's reply ([`crate::reply`]).
 
 use ruya_systems::{DatSet, System, Systems};
 
 use crate::table::MAX_TITLE;
-use crate::url::{art_url, dat_url, ArtKind};
 
 /// The longest request, in bytes, with its `\n`.
 pub const MAX_REQUEST: usize = 512;
+
+/// A thumbnail's kind, a word of the request (its folder in a libretro-thumbnails repository is
+/// the helper's `url`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtKind {
+    Boxart,
+    Snap,
+    Title,
+}
+
+impl ArtKind {
+    pub const ALL: [ArtKind; 3] = [ArtKind::Boxart, ArtKind::Snap, ArtKind::Title];
+
+    /// The word of the request grammar.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArtKind::Boxart => "boxart",
+            ArtKind::Snap => "snap",
+            ArtKind::Title => "title",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<ArtKind> {
+        ArtKind::ALL.into_iter().find(|k| k.as_str() == word)
+    }
+}
 
 /// A parsed request, with the system it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,18 +150,6 @@ impl Request {
             } => format!("art {} {} {title}\n", system.id, kind.as_str()),
         }
     }
-
-    /// The URL to fetch.
-    pub fn url(&self) -> String {
-        match self {
-            Request::Dat { system, set } => dat_url(&system.libretro, *set),
-            Request::Art {
-                system,
-                kind,
-                title,
-            } => art_url(&system.libretro, *kind, title),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -172,28 +185,22 @@ libretro = "CHIP-8"
     }
 
     #[test]
-    fn a_dat_request_names_its_system_and_url() {
+    fn a_dat_request_names_its_system_and_set() {
         let r = parse("dat psx\n").unwrap();
-        assert!(matches!(&r, Request::Dat { system, set: DatSet::Redump } if system.id == "psx"));
-        assert_eq!(
-            r.url(),
-            "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/redump/Sony%20-%20PlayStation.dat"
+        assert!(
+            matches!(&r, Request::Dat { system, set: DatSet::Redump } if system.id == "psx" && system.libretro == "Sony - PlayStation")
         );
         assert_eq!(r.line(), "dat psx\n");
     }
 
     #[test]
-    fn an_art_request_keeps_its_title_and_builds_its_url() {
+    fn an_art_request_keeps_its_title() {
         let r = parse("art nes boxart Advanced Dungeons & Dragons - DragonStrike (USA)\n").unwrap();
         let Request::Art { kind, title, .. } = &r else {
             panic!("{r:?}");
         };
         assert_eq!(*kind, ArtKind::Boxart);
         assert_eq!(title, "Advanced Dungeons & Dragons - DragonStrike (USA)");
-        assert_eq!(
-            r.url(),
-            "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/Advanced%20Dungeons%20_%20Dragons%20-%20DragonStrike%20%28USA%29.png"
-        );
         assert_eq!(Request::parse(r.line().as_bytes(), &systems()), Ok(r));
         // Every kind, and a title with spaces at its ends and inside.
         for kind in ArtKind::ALL {
@@ -269,21 +276,6 @@ libretro = "CHIP-8"
             Request::parse(b"art nes boxart \xff\n", &systems()),
             Err(RequestError::BadRequest)
         );
-    }
-
-    /// A title with path separators stays one file name in one path segment.
-    #[test]
-    fn a_title_with_path_separators_stays_in_its_segment() {
-        let r = parse("art nes title ../../a/b\\c:d\n").unwrap();
-        assert_eq!(
-            r.url(),
-            "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Titles/.._.._a_b_c_d.png"
-        );
-        for title in ["/", "..", "a/b", "C:\\x"] {
-            let url = parse(&format!("art nes title {title}\n")).unwrap().url();
-            let file = url.rsplit_once("/Named_Titles/").unwrap().1;
-            assert!(!file.contains(['/', '\\']), "{file}");
-        }
     }
 
     #[test]

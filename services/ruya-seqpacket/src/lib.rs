@@ -7,8 +7,8 @@
 //! one [`WireError`].
 //!
 //! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-romimport` (the drive's and the
-//! staging folder's descriptors), `ruya-romfetch` (its table's decoder: [`Cursor`] and
-//! [`WireError`]).
+//! staging folder's descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
+//! table's decoder: [`Cursor`] and [`WireError`]).
 
 /// A message that is not on a helper's wire grammar (for the log): the rule it breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -40,6 +40,18 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
+# ADR-048 A14.6 (RUY-1423): ruya-romfetch's HTTPS stack is ureq 3 over rustls with the ring provider
+# and the system's CA bundle. Bundled roots, a second TLS backend or an async runtime would arrive
+# through a feature or a new crate: refused here until that ADR entry is amended. None is pulled in
+# today, so no crate needs a wrapper exception.
+deny = [
+    { crate = "webpki-roots", reason = "ADR-048 A14.6: trust roots come only from the system's CA bundle" },
+    { crate = "aws-lc-rs", reason = "ADR-048 A14.6: rustls uses the ring provider" },
+    { crate = "aws-lc-sys", reason = "ADR-048 A14.6: rustls uses the ring provider" },
+    { crate = "openssl-sys", reason = "ADR-048 A14.6: no native-tls/OpenSSL" },
+    { crate = "native-tls", reason = "ADR-048 A14.6: no native-tls/OpenSSL" },
+    { crate = "tokio", reason = "ADR-048 A14.6: the HTTP client is blocking (ureq); no async runtime" },
+]
 
 [sources]
 unknown-registry = "deny"

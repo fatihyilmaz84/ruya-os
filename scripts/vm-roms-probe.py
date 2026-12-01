@@ -14,6 +14,11 @@ type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.s
                     (PROBLEM, ARCHIVE, PROGRESS, ENTRY, DONE, FAILED, REFUSED; the wire of
                     services/ruya-romimport/src/wire.rs), then STAGED <name> <mode> <user> <group> <size>
                     for each file the job left in <job>; CONNECT <errno> when the socket refuses the caller
+Roles of vm-romfetch-check.sh:
+  romfetch <request>   one request line (without its newline) to the ROM fetch helper (RUY-1423, ADR-048 A14) at
+                    /run/ruya-romfetch.sock, as ruya-gamedata sends it: prints HEADER <the reply's header>,
+                    then for `ok` BODY <received> of <announced> table|webp|other (the body's magic), for a
+                    refusal EOF (nothing after it); CONNECT <errno> when the socket refuses the caller
 Roles of the spike:
   gamedata <root>   owns org.ruyaos.SpikeGamedata: OpenRom(s id) -> (s status, a(sh) members), one
                     read-only fd per file of <root>/<id>/ (the stand-in for ruya-gamedata)
@@ -662,9 +667,43 @@ def role_romimport(drive, job):
         print(f"STAGED {name} {st.st_mode & 0o7777:o} {user} {group} {st.st_size}")
 
 
+# The ROM fetch helper's reply (services/ruya-romfetch-wire/src/reply.rs, RUY-1423): one header line
+# `ok table <len>`, `ok webp <len>` or `error <word>`, then the body in messages of at most CHUNK bytes.
+ROMFETCH_SOCKET = "/run/ruya-romfetch.sock"
+ROMFETCH_CHUNK = 64 * 1024
+
+
+def role_romfetch(request):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    try:
+        s.connect(ROMFETCH_SOCKET)
+    except OSError as e:
+        print(f"CONNECT {errno.errorcode.get(e.errno, e.errno)}")
+        return
+    s.send(request.encode("utf-8") + b"\n")
+    s.settimeout(300)
+    header = s.recv(64).decode("ascii", "replace").rstrip("\n")
+    print(f"HEADER {header}")
+    words = header.split(" ")
+    if words[0] != "ok":
+        print("EOF" if not s.recv(ROMFETCH_CHUNK) else "EXTRA after a refusal")
+        return
+    want, body = int(words[2]), bytearray()
+    while len(body) < want:
+        msg = s.recv(ROMFETCH_CHUNK)
+        if not msg:
+            break
+        body += msg
+    head = bytes(body[:12])
+    kind = "table" if head[:4] == b"RFTB" else "webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else "other"
+    print(f"BODY {len(body)} of {want} {kind}")
+
+
 def main(a):
     if a[0] == "romimport":
         role_romimport(a[1], a[2])
+    elif a[0] == "romfetch":
+        role_romfetch(a[1])
     elif a[0] == "gd-open":
         role_gd_open(a[1], a[2] if len(a) > 2 else "")
     elif a[0] == "gd-call":

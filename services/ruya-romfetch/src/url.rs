@@ -14,45 +14,22 @@
 //! percent-encoded byte by byte, everything but `A-Z a-z 0-9 - . _ ~`, so no name can add a
 //! segment, a query or a fragment.
 
+use ruya_romfetch_wire::request::{ArtKind, Request};
 use ruya_systems::DatSet;
 
 /// The one host the helper connects to.
 pub const HOST: &str = "raw.githubusercontent.com";
-/// The hosts the helper may connect to: the allow-list its unit passes to the HTTPS client
-/// (RUY-1423).
+/// The hosts the helper may connect to: its unit passes exactly these as the ExecStart
+/// arguments (`tests/units.rs`), and the HTTPS client refuses a URL of any other host
+/// ([`crate::fetch`]).
 pub const ALLOWED_HOSTS: [&str; 1] = [HOST];
 
-/// A thumbnail's kind and its folder in a libretro-thumbnails repository.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArtKind {
-    Boxart,
-    Snap,
-    Title,
-}
-
-impl ArtKind {
-    pub const ALL: [ArtKind; 3] = [ArtKind::Boxart, ArtKind::Snap, ArtKind::Title];
-
-    /// The word of the request grammar.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ArtKind::Boxart => "boxart",
-            ArtKind::Snap => "snap",
-            ArtKind::Title => "title",
-        }
-    }
-
-    pub fn from_word(word: &str) -> Option<ArtKind> {
-        ArtKind::ALL.into_iter().find(|k| k.as_str() == word)
-    }
-
-    /// The repository's folder.
-    fn folder(self) -> &'static str {
-        match self {
-            ArtKind::Boxart => "Named_Boxarts",
-            ArtKind::Snap => "Named_Snaps",
-            ArtKind::Title => "Named_Titles",
-        }
+/// A thumbnail kind's folder in a libretro-thumbnails repository.
+fn folder(kind: ArtKind) -> &'static str {
+    match kind {
+        ArtKind::Boxart => "Named_Boxarts",
+        ArtKind::Snap => "Named_Snaps",
+        ArtKind::Title => "Named_Titles",
     }
 }
 
@@ -92,14 +69,78 @@ pub fn art_url(libretro: &str, kind: ArtKind, title: &str) -> String {
     format!(
         "https://{HOST}/libretro-thumbnails/{}/master/{}/{}.png",
         percent_encode(&libretro.replace(' ', "_")),
-        kind.folder(),
+        folder(kind),
         percent_encode(&thumbnail_name(title))
     )
+}
+
+/// The URL of a request.
+pub fn url_of(request: &Request) -> String {
+    match request {
+        Request::Dat { system, set } => dat_url(&system.libretro, *set),
+        Request::Art {
+            system,
+            kind,
+            title,
+        } => art_url(&system.libretro, *kind, title),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruya_systems::Systems;
+
+    fn systems() -> Systems {
+        Systems::parse(
+            r#"
+[[system]]
+id = "nes"
+name = "Nintendo Entertainment System"
+libretro = "Nintendo - Nintendo Entertainment System"
+dat = "no-intro"
+
+[[system]]
+id = "psx"
+name = "PlayStation"
+libretro = "Sony - PlayStation"
+dat = "redump"
+"#,
+        )
+        .unwrap()
+    }
+
+    fn url(line: &str) -> String {
+        url_of(&Request::parse(line.as_bytes(), &systems()).unwrap())
+    }
+
+    /// A request's URL is its system's (these asserts were in the request's tests until the
+    /// request moved to `ruya-romfetch-wire`, RUY-1423).
+    #[test]
+    fn a_request_names_its_url() {
+        assert_eq!(
+            url("dat psx\n"),
+            "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/redump/Sony%20-%20PlayStation.dat"
+        );
+        assert_eq!(
+            url("art nes boxart Advanced Dungeons & Dragons - DragonStrike (USA)\n"),
+            "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/Advanced%20Dungeons%20_%20Dragons%20-%20DragonStrike%20%28USA%29.png"
+        );
+    }
+
+    /// A title with path separators stays one file name in one path segment.
+    #[test]
+    fn a_title_with_path_separators_stays_in_its_segment() {
+        assert_eq!(
+            url("art nes title ../../a/b\\c:d\n"),
+            "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Titles/.._.._a_b_c_d.png"
+        );
+        for title in ["/", "..", "a/b", "C:\\x"] {
+            let url = url(&format!("art nes title {title}\n"));
+            let file = url.rsplit_once("/Named_Titles/").unwrap().1;
+            assert!(!file.contains(['/', '\\']), "{file}");
+        }
+    }
 
     /// The URLs checked against the repositories on 2026-11-30 (each answered 200).
     #[test]

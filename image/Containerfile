@@ -18,8 +18,9 @@ RUN cmake -S /src/shell -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_IN
 # ---- Rust services ------------------------------------------------------------------
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS services-build
 # glibc-static for the static .play launcher below (Fedora ships no musl Rust std); binutils for
-# its check; flatpak-devel for ruya-store's libflatpak transactions (RUY-28).
-RUN dnf -y install --setopt=install_weak_deps=False cargo rust glibc-static binutils flatpak-devel \
+# its check; flatpak-devel for ruya-store's libflatpak transactions (RUY-28); gcc for ring's C and
+# assembly, the crypto provider of ruya-romfetch's rustls (ADR-048 A14.6, RUY-1423).
+RUN dnf -y install --setopt=install_weak_deps=False cargo rust gcc glibc-static binutils flatpak-devel \
     && dnf clean all
 COPY services /src/services
 # ruya-pack is not shipped (/tools is not copied into the image): the play-runners-check stage
@@ -40,6 +41,7 @@ RUN cd /src/services \
     && install -Dm755 target/release/ruya-platform-identify /out/usr/libexec/ruya-platform-identify \
     && install -Dm755 target/release/ruya-accounts /out/usr/libexec/ruya-accounts \
     && install -Dm755 target/release/ruya-romimport /out/usr/libexec/ruya-romimport \
+    && install -Dm755 target/release/ruya-romfetch /out/usr/libexec/ruya-romfetch \
     && install -Dm755 target/release/ruya-play /out/usr/bin/ruya-play
 # The .play launcher (ADR-038): a static program (glibc with crt-static, static-pie), so the
 # freedesktop runtime branch an app runs on does not matter. It must not use NSS, iconv or dlopen
@@ -201,7 +203,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
     && for f in /usr/bin/pkexec /usr/bin/pam_timestamp_check; do if [ -e "$f" ]; then chmod u-s,g-s "$f"; fi; done \
     && (cd /ctx/rootfs && find . -mindepth 1 ! -type l -print0 | xargs -0 -I{} find "/{}" -maxdepth 0 -perm /022 > /tmp/writable \
         && test ! -s /tmp/writable || { echo "group/world-writable files shipped from image/rootfs:"; cat /tmp/writable; exit 1; }) \
-    && systemctl enable ruya-compositor@tty1.service ruya-inputd.service ruya-profiles.service ruya-session.service ruya-library.service ruya-gamedata.service ruya-store.service ruya-play.service ruya-update.service ruya-notifications.service ruya-platform.service ruya-platform-identify.socket ruya-accounts.socket ruya-romimport.socket ruya-flathub-remote.service ruya-boot-marker.service ruya-grub-menu.service bluetooth.service \
+    && systemctl enable ruya-compositor@tty1.service ruya-inputd.service ruya-profiles.service ruya-session.service ruya-library.service ruya-gamedata.service ruya-store.service ruya-play.service ruya-update.service ruya-notifications.service ruya-platform.service ruya-platform-identify.socket ruya-accounts.socket ruya-romimport.socket ruya-romfetch.socket ruya-flathub-remote.service ruya-boot-marker.service ruya-grub-menu.service bluetooth.service \
     && systemctl --global enable ruya-devices.service \
     && systemctl enable greenboot-healthcheck.service greenboot-set-rollback-trigger.service \
     && systemctl set-default graphical.target \

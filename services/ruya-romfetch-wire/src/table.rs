@@ -1,6 +1,6 @@
 //! The normalised identification table (ADR-048 A14 point 2): one row per ROM, keyed by its
 //! SHA-1, with its CRC-32 when the dat knows it, the game's title, region and serial. The helper
-//! builds it from a dat ([`crate::dat`]); `ruya-gamedata` receives it as [`encode`]'s bytes and
+//! builds it from a dat (`ruya-romfetch`'s `dat`); `ruya-gamedata` receives it as [`encode`]'s bytes and
 //! takes it only through [`decode`], which checks every rule again, and then matches offline.
 //!
 //! **Rows.** `sha1` is the collection's spelling (`ruya_ids::valid_sha1`: 40 lowercase hex), one
