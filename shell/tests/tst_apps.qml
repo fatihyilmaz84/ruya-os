@@ -78,6 +78,15 @@ Item {
 
         function cardIds(grid) { return grid.ids.slice() }
 
+        // The card's image (`artIcon` or `artImage`) has decoded: its own status, looked up on every poll. The decode
+        // runs on a loader thread, so under load it is the wait that varies; a card the grid rebuilt meanwhile would
+        // leave an item captured once destroyed.
+        function imageReady(cardName, imageName) {
+            const card = find(cardName)
+            const image = card ? findChild(card, imageName) : null
+            return image !== null && image.status === Image.Ready
+        }
+
         function test_the_nav_has_apps_between_games_and_media() {
             start("")
             compare(find("sectionNav").keys, ["home", "games", "apps", "media", "store", "settings", "notifications"])
@@ -156,16 +165,17 @@ Item {
             const grid = find("appsGrid")
             tryVerify(() => grid.count === 11, 2000)
             const u = grid.u
+            tryVerify(() => imageReady("appCard_flatpak:org.example.Files", "artIcon"), 30000, "the icon has loaded (Image.Ready)")
             const withIcon = find("appCard_flatpak:org.example.Files")
             const icon = findChild(withIcon, "artIcon")
-            tryVerify(() => icon.visible, 5000, "the icon has loaded")
+            verify(icon.visible, "a loaded icon is drawn")
             compare(icon.width, 128 * u)
             compare(icon.height, 128 * u)
             fuzzyCompare(icon.x, (withIcon.width - icon.width) / 2, 0.5)
             compare(icon.y, 26 * u, "its top is 26 u from the art's top")
             verify(!findChild(withIcon, "artMonogram").visible, "the icon replaces the letter")
+            tryVerify(() => imageReady("appCard_flatpak:org.example.MediaHub", "artImage"), 30000, "the picture has loaded (Image.Ready)")
             const withPicture = find("appCard_flatpak:org.example.MediaHub")
-            tryVerify(() => findChild(withPicture, "artImage").visible, 5000, "the picture has loaded")
             verify(!findChild(withPicture, "artIcon").visible, "a picture covers the tint, no icon")
             verify(!findChild(withPicture, "artMonogram").visible, "no letter under a loaded picture (a peek card shows through)")
             const bare = find("appCard_flatpak:org.example.Notes")
