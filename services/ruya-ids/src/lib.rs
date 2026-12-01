@@ -64,6 +64,11 @@ pub const MAX_ROM_QUERY: usize = 256;
 /// Manager's `FixMatch` takes; ADR-048 A12.8): ruya-gamedata refuses a longer one, and Platform1's
 /// manager door before it forwards.
 pub const MAX_ROM_MATCH: usize = 64;
+/// The most entries one page of the manage listing has, and the most ids or sha1s a filter, a
+/// `Delete` or an `EntriesChanged` signal names (ADR-048 A10 and A12: the 500 the D-Bus contracts
+/// state). ruya-gamedata refuses more, and Platform1's doors cap their own pages and id lists at
+/// the same number.
+pub const MAX_PAGE: usize = 500;
 
 /// What a Library1 item id names (ADR-041): the source and the id inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +178,12 @@ pub fn plain_char(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manage_page_is_500_as_the_contracts_state() {
+        // GameData1.xml and Platform1.xml say "500" for ListEntries, Delete and EntriesChanged.
+        assert_eq!(MAX_PAGE, 500);
+    }
 
     #[test]
     fn plain_text_refuses_controls_and_direction_overrides() {

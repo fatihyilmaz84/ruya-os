@@ -401,6 +401,7 @@ Item {
 
         // RUY-504: Rename and Forget for a Bluetooth pad.
         function page(name) { return findChild(find("page_controller"), name) }
+        function hintsOf(p) { return p.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|") }
 
         readonly property string wc: "bluetooth-054c-0ce6-aa0000000004"
         // A Bluetooth pad that Devices1 knows too (one gamepad, one paired device): the page matches it.
@@ -430,16 +431,18 @@ Item {
             addMatchedPad()
             openController(tc.wc)
             tryVerify(() => find("capsHeading").visible, 2000)
-            verify(page("rowPadRename").visible && page("rowPadForget").visible, "Bluetooth: both rows")
-            verify(page("rowPadRename").label.startsWith("Rename "), page("rowPadRename").label)
-            verify(page("rowPadForget").label.startsWith("Forget "), page("rowPadForget").label)
+            tryVerify(() => page("rowPadRename").visible && page("rowPadForget").visible, 2000, "Bluetooth: both rows")
+            tryVerify(() => page("rowPadRename").label.startsWith("Rename "), 2000, "the Rename label")
+            tryVerify(() => page("rowPadForget").label.startsWith("Forget "), 2000, "the Forget label")
             verify(page("rowPadRename").y < find("capsHeading").y && page("rowPadForget").y > page("rowPadRename").y, "before the group")
+            tryVerify(() => page("rowGamesLayout").visible, 2000, "the layout row is shown")
             page("rowGamesLayout").forceActiveFocus()
+            tryVerify(() => page("rowGamesLayout").activeFocus, 2000, "the layout row has the focus")
             keyClick(Qt.Key_Down)
-            verify(page("rowPadRename").activeFocus, "Rename after the settings rows")
-            compare(find("page_controller").hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|"), "accept Select|back Back")
+            tryVerify(() => page("rowPadRename").activeFocus, 2000, "Rename after the settings rows")
+            tryVerify(() => hintsOf(find("page_controller")) === "accept Select|back Back", 2000, "the hints are Select and Back")
             keyClick(Qt.Key_Down)
-            verify(page("rowPadForget").activeFocus, "Forget after Rename")
+            tryVerify(() => page("rowPadForget").activeFocus, 2000, "Forget after Rename")
         }
 
         function test_rename_opens_the_keyboard_and_calls_the_service() {

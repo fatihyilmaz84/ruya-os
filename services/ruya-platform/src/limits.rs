@@ -170,7 +170,7 @@ pub const MAX_ROM_ARG_KEY: usize = 16;
 /// bytes: the longest valid one is a SHA-1's 40 hex digits.
 pub const MAX_ROM_ARG_TEXT: usize = 64;
 /// The records of one `ListRoms` page, and of one GameData1 `ListEntries` page.
-pub const MAX_PAGE: u32 = 500;
+pub const MAX_PAGE: u32 = ruya_ids::MAX_PAGE as u32;
 /// The fds the door holds in flight at once, every instance together; beyond it `OpenRom` is
 /// `rate-limited` and every fd of that call is closed. The seat counts each fd once; the process
 /// holds each counted fd up to [`FD_COPIES`] times, which the unit's file limit ([`LIMIT_NOFILE`])
@@ -245,6 +245,12 @@ mod tests {
         capacity: 3,
         refill: Duration::from_secs(1),
     };
+
+    #[test]
+    fn the_page_cap_is_gamedatas_and_the_contracts() {
+        assert_eq!(MAX_PAGE as usize, ruya_ids::MAX_PAGE);
+        assert_eq!(MAX_PAGE, 500, "the number the D-Bus XML states");
+    }
 
     #[test]
     fn a_burst_then_one_per_refill() {
