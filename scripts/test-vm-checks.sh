@@ -4379,7 +4379,7 @@ if tool == "systemctl":
             calls.remove("recvmsg")
         props = {"User": "ruya-romimport", "CapabilityBoundingSet": "cap_chown" if "imp_caps" in bugs else "",
                  "AmbientCapabilities": "", "PrivateNetwork": "no" if "imp_net" in bugs else "yes",
-                 "RestrictAddressFamilies": "none", "MemoryMax": "536870912", "RuntimeMaxUSec": "1h", "TasksMax": "1",
+                 "RestrictAddressFamilies": "~" if "imp_af" in bugs else "", "MemoryMax": "536870912", "RuntimeMaxUSec": "1h", "TasksMax": "1",
                  "NoNewPrivileges": "yes", "SystemCallFilter": " ".join(calls)}
         for k, v in props.items():
             print("%s=%s" % (k, v))
@@ -4798,6 +4798,7 @@ done
 expect_lacks "roms import: no FAIL when all is well" "$out" "FAIL"
 [ ! -d "$rt/work/import-drive" ] && pass "roms import: the fixture drive is removed afterwards" || fail "roms import: the fixture drive is left in $rt/work"
 for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_net:FAIL: the helper unit lacks PrivateNetwork=yes" \
+    "imp_af:FAIL: the helper unit lacks RestrictAddressFamilies=: 'RestrictAddressFamilies=~'" \
     "imp_connect:FAIL: its syscall filter allows connect" "imp_norecv:FAIL: its syscall filter lacks recvmsg" \
     "stage_open:FAIL: $rt/romstage is '2775 ruya-gamedata ruya-romstage'" "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \

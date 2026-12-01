@@ -532,7 +532,10 @@ check_import() {
     # The unit as systemd reads it: an instance of the template, never started here.
     props="$(systemctl show ruya-romimport@check.service -p User -p CapabilityBoundingSet -p AmbientCapabilities -p PrivateNetwork \
         -p RestrictAddressFamilies -p MemoryMax -p RuntimeMaxUSec -p TasksMax -p NoNewPrivileges -p SystemCallFilter 2>&1 | tr -d '\r')"
-    for want in "User=$imp_user" "CapabilityBoundingSet=" "AmbientCapabilities=" "PrivateNetwork=yes" "RestrictAddressFamilies=none" \
+    # `RestrictAddressFamilies=none` in the unit is an empty allow-list, which systemd 259 shows as an EMPTY value;
+    # a unit that sets nothing shows `~` (an empty deny-list), so the empty value is the strict answer (the VM,
+    # 2026-12-01: ruya-romimport@ `=`, sshd.service `=~`).
+    for want in "User=$imp_user" "CapabilityBoundingSet=" "AmbientCapabilities=" "PrivateNetwork=yes" "RestrictAddressFamilies=" \
         "MemoryMax=536870912" "RuntimeMaxUSec=1h" "TasksMax=1" "NoNewPrivileges=yes"; do
         if echo "$props" | grep -qxF "$want"; then pass "the helper unit has $want"; else bad "the helper unit lacks $want: '$(echo "$props" | grep "^${want%%=*}=")'"; fi
     done
