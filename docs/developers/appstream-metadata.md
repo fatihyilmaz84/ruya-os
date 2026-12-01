@@ -2,7 +2,7 @@
 
 The AppStream file (`metainfo.xml`) is how the console knows your game's name, picture, age rating and controller support. The Store reads it, and so will parental controls. Write it once, validate it, and the same file serves Flathub.
 
-*Checked against the code as of 2026-11-25. Items marked **planned** are not built yet.*
+*Checked against the code as of 2026-12-01. Items marked **planned** are not built yet.*
 
 ## The rules
 
@@ -100,6 +100,7 @@ Replace the licence, the developer, the URLs and the `org.ruyaos` id with yours.
 | `x-ruya-hero`, `x-ruya-logo` | The Store's pictures | built |
 | `x-ruya-min-api-level` | The lowest API level the app needs, an integer (default 0; missing, negative or not a number counts as 0). The Store hides an app above the console's `RUYA_API_LEVEL` and its page says "Needs a newer RuyaOS" with Install off | built (`ruya-store`, RUY-156) |
 | `x-ruya-launch-mode` | How the shell starts the app | **planned**: nothing reads it yet; set `fullscreen` |
+| `x-ruya-systems` | For an emulator: the ROM systems it plays, as system ids separated by commas (`psx,snes`; the ids of `/usr/share/ruyaos/systems.toml`). The console offers the app in "Play with" for games of those systems. Rules, all enforced by the code: the `<value>` must sit inside `<custom>`; only the first `<value key="x-ruya-systems">` counts; at most 32 ids, each 1 to 32 characters of `a-z`, `0-9` and `_` (blanks around an id are fine; `all` and `manage` are reserved); one bad id (capitals, a slash, a semicolon, an empty element) or more than 32 ids makes the console ignore the whole value; an id the console does not know is dropped, and a repeated id counts once; the metainfo file is not read at all above 256 KiB. An example is under the table | **experimental** (ADR-048 A13.2, RUY-1413): the console reads it for its Play with choices; starting a ROM game with the app and the Store's system filter are **planned** |
 | `<screenshots>` with `<image>` and `<caption>` | The picture row on the app page and its full-screen viewer. At most 10, the `type="default"` one first, then file order. The size rule is under the table | built (`ruya-store`, RUY-523) |
 | `<releases>` | The newest `<release>` (by `timestamp`, else `date`; on a tie the first in the file) gives the page's Updated row and, for an app that is not installed yet, its Version row (its `version` attribute; an installed app shows its installed version). Its `<description>` (`<p>`, `<li>`) is the "What's new" text, shown only while an update is ready to install | built (`ruya-store`, RUY-523) |
 | `<project_license>` | The page's Licence row, shown as you wrote it (an SPDX expression, nothing is checked or translated) | built (`ruya-store`, RUY-523) |
@@ -108,6 +109,20 @@ Replace the licence, the developer, the URLs and the `org.ruyaos` id with yours.
 | `x-ruya-save-paths`, `x-ruya-cache-paths` | Narrow what the backup copies ([Saves and data](saves-and-data.md)) | **planned** (T-215) |
 
 Only apps of type `desktop-application`, `desktop`, `console-application` (or no type) are listed; runtimes and add-ons are skipped.
+
+**An emulator names its systems** inside `<custom>`, next to the other `x-ruya-*` keys (a fragment of its metainfo; the rest is as in the example above):
+
+```xml
+<component type="desktop-application">
+  <id>org.example.Emulator</id>
+  <custom>
+    <value key="x-ruya-controller">full</value>
+    <value key="x-ruya-systems">psx,snes</value>
+  </custom>
+</component>
+```
+
+With this file the console offers the app in "Play with" for PlayStation and Super Nintendo games. Written without `<custom>` around it, written a second time (the first one wins), or with one bad id (`psx;snes`, `PSX`, `psx,,snes`), the value gives no system at all.
 
 **Screenshot size rule (as of 2026-11-25; the numbers may change with a note here).** Put a `width` attribute on every `<image>` and give its text as a URL the console can reach: an image without a width is never picked by size, and an `<image xml:lang="...">` is ignored. Per `<screenshot>` the console picks two pictures:
 
@@ -160,4 +175,4 @@ Both keys take a URL (`https:` or `file:`). If a picture is missing the shell dr
 
 ## Sources
 
-Checked on 2026-11-06 (screenshots, releases, licence and categories: 2026-11-25) against: `services/ruya-store/src/appstream.rs` (which fields are read, `severity` and the age label, `x-ruya-*`, `is_app`, only untranslated text; `MAX_SCREENSHOTS`, `MAX_IMAGE_WIDTH`, `MIN_THUMB_WIDTH`, the release choice, `project_license`, `categories`); `api/dbus/org.ruyaos.Store1.xml` (the record keys); `shell/qml/AppDetailPage.qml` (`controllerText`, `ageText`, `categoryText`, the Information rows), `GameAbout.qml` (notes only with an update) and `ScreenshotRow.qml`/`ScreenshotViewer.qml` (`thumb` and `image`) and `StorePage.qml` (`tile` and `hero` use); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.5a; `docs/specs/02-shell.md` section 6; `docs/tasks/T-211-parental-controls-service.md` (planned age limit, unrated counts as 18+); `samples/hello-game/data/org.ruyaos.HelloGame.metainfo.xml` validated with `appstreamcli` 1.1.3 (`--no-net`, passes; pedantic: capital letters in the id).
+Checked on 2026-11-06 (screenshots, releases, licence and categories: 2026-11-25) against: `services/ruya-store/src/appstream.rs` (which fields are read, `severity` and the age label, `x-ruya-*`, `is_app`, only untranslated text; `MAX_SCREENSHOTS`, `MAX_IMAGE_WIDTH`, `MIN_THUMB_WIDTH`, the release choice, `project_license`, `categories`); `api/dbus/org.ruyaos.Store1.xml` (the record keys); `services/ruya-library/src/flatpak.rs` (`metainfo_value`, `MAX_EXPORT_BYTES`, `declared_systems`), `services/ruya-systems/src/lib.rs` (`declared`, `MAX_DECLARED_SYSTEMS`) and `services/ruya-ids/src/lib.rs` (`valid_system_id`) for `x-ruya-systems` (2026-12-01); `shell/qml/AppDetailPage.qml` (`controllerText`, `ageText`, `categoryText`, the Information rows), `GameAbout.qml` (notes only with an update) and `ScreenshotRow.qml`/`ScreenshotViewer.qml` (`thumb` and `image`) and `StorePage.qml` (`tile` and `hero` use); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.5a; `docs/specs/02-shell.md` section 6; `docs/tasks/T-211-parental-controls-service.md` (planned age limit, unrated counts as 18+); `samples/hello-game/data/org.ruyaos.HelloGame.metainfo.xml` validated with `appstreamcli` 1.1.3 (`--no-net`, passes; pedantic: capital letters in the id).

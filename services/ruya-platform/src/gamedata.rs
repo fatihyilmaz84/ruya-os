@@ -19,16 +19,19 @@ pub enum GameDataStatus {
     NotFound,
     /// CancelJob's actor may not cancel that job (ADR-048 A12.2 point 1).
     NotAllowed,
+    /// FixMatch: an import or another change of the collection runs (RUY-1399).
+    Busy,
     Failed,
 }
 
 impl GameDataStatus {
     /// Every status, in the order of GameData1's header.
-    pub const ALL: [GameDataStatus; 5] = [
+    pub const ALL: [GameDataStatus; 6] = [
         GameDataStatus::Ok,
         GameDataStatus::InvalidArgument,
         GameDataStatus::NotFound,
         GameDataStatus::NotAllowed,
+        GameDataStatus::Busy,
         GameDataStatus::Failed,
     ];
 
@@ -38,6 +41,7 @@ impl GameDataStatus {
             GameDataStatus::InvalidArgument => "invalid-argument",
             GameDataStatus::NotFound => "not-found",
             GameDataStatus::NotAllowed => "not-allowed",
+            GameDataStatus::Busy => "busy",
             GameDataStatus::Failed => "failed",
         }
     }
@@ -154,7 +158,7 @@ pub type SystemCount = (String, String, u32, u64);
 /// adapter `roms_manage_dbus::NoManage` until the door opens (RUY-1390, A12.2 point 6).
 /// **GameData1's XML matches these names, arguments and records**: ManageList, ManageSystems,
 /// Candidates, GetSettings, SetSetting and ListLocations are served (RUY-1366; the contract test
-/// holds the door's tables to GameData1's record blocks); FixMatch comes with RUY-1399, and
+/// holds the door's tables to GameData1's record blocks); FixMatch is served since RUY-1399, and
 /// RUY-1384 adds `ListJobs() -> (s, a(sa{sv}))`, the owner profile beside each record,
 /// `CancelJob(job s, profile s, admin b)` and ImportAvailable.
 /// No GameData1 record carries `owner` or `mine`; the door computes `mine`. Import, Delete,
@@ -530,7 +534,10 @@ mod tests {
         for s in GameDataStatus::ALL {
             assert_eq!(GameDataStatus::parse(s.as_str()), s);
         }
-        assert_eq!(GameDataStatus::parse("busy"), GameDataStatus::Failed);
+        assert_eq!(
+            GameDataStatus::parse("rate-limited"),
+            GameDataStatus::Failed
+        );
         assert_eq!(GameDataStatus::parse(""), GameDataStatus::Failed);
     }
 }

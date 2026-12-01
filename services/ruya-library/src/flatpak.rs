@@ -4,6 +4,12 @@
 use crate::catalog::{Item, Kind, Source};
 
 use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use ruya_systems::Systems;
 
 /// Runs `flatpak list` and reads exported desktop entries; a trait so the rest is testable
 /// without Flatpak.
@@ -93,41 +99,123 @@ impl AppLister for FlatpakCli {
     }
 
     fn desktop_entry(&self, id: &str) -> Option<String> {
-        // An id with a separator would leave the exports directory.
-        if id.contains('/') || id.contains('\\') {
-            return None;
-        }
-        read_text(
-            &std::path::Path::new(SYSTEM_INSTALLATION)
-                .join("exports/share/applications")
-                .join(format!("{id}.desktop")),
-        )
+        desktop_entry_in(Path::new(SYSTEM_INSTALLATION), id)
     }
 
     fn metainfo(&self, id: &str) -> Option<String> {
-        if id.contains('/') || id.contains('\\') {
-            return None;
-        }
-        // Flatpak exports the metainfo next to the desktop entry; the app's own files are the
-        // fallback (the `current` branch's active deployment).
-        let root = std::path::Path::new(SYSTEM_INSTALLATION);
-        [
-            root.join(format!("exports/share/metainfo/{id}.metainfo.xml")),
-            root.join(format!("exports/share/appdata/{id}.appdata.xml")),
-            root.join(format!(
-                "app/{id}/current/active/files/share/metainfo/{id}.metainfo.xml"
-            )),
-        ]
-        .iter()
-        .find_map(|p| read_text(p))
+        metainfo_in(Path::new(SYSTEM_INSTALLATION), id)
     }
 }
 
-#[cfg(target_os = "linux")]
-fn read_text(path: &std::path::Path) -> Option<String> {
-    std::fs::read(path)
-        .ok()
+/// More than this in an app's exported desktop entry or metainfo is not read (the app wrote the
+/// file; ADR-048 A13.2 bounds the metainfo read).
+pub const MAX_EXPORT_BYTES: u64 = 256 * 1024;
+
+/// The bytes of the regular file at `path`, or `None` when it is not one (a folder, a FIFO, a
+/// device), cannot be read or holds more than `max` bytes. A link is followed: the installation's
+/// exports are links into the app's deployment, all of it written by Flatpak as root.
+/// The file is opened first (non-blocking on Unix, so a FIFO swapped in never blocks the open) and
+/// its type checked on the open descriptor, so nothing changes between the check and the read.
+pub fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= max).then_some(bytes)
+}
+
+/// The text of the first of `paths` that `read_capped` reads (`MAX_EXPORT_BYTES`).
+fn first_text(paths: &[PathBuf]) -> Option<String> {
+    paths
+        .iter()
+        .find_map(|p| read_capped(p, MAX_EXPORT_BYTES))
         .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// An id with a separator would leave the folders below (`valid_app_id` is the full grammar).
+fn safe_id(id: &str) -> bool {
+    ruya_flatpak::valid_app_id(id)
+}
+
+/// The exported desktop entry of app `id` in the installation at `root`.
+pub fn desktop_entry_in(root: &Path, id: &str) -> Option<String> {
+    if !safe_id(id) {
+        return None;
+    }
+    first_text(&[root
+        .join("exports/share/applications")
+        .join(format!("{id}.desktop"))])
+}
+
+/// The installed metainfo of app `id` in the installation at `root`: Flatpak exports it next to
+/// the desktop entry; the app's own files are the fallback (the `current` branch's active
+/// deployment).
+pub fn metainfo_in(root: &Path, id: &str) -> Option<String> {
+    if !safe_id(id) {
+        return None;
+    }
+    first_text(&[
+        root.join(format!("exports/share/metainfo/{id}.metainfo.xml")),
+        root.join(format!("exports/share/appdata/{id}.appdata.xml")),
+        root.join(format!(
+            "app/{id}/current/active/files/share/metainfo/{id}.metainfo.xml"
+        )),
+    ])
+}
+
+/// The AppStream custom value of `key` (`<custom><value key="...">text</value></custom>`): its
+/// text, unescaped and trimmed, of the first such value; `None` when there is none or the document
+/// is not XML up to it.
+pub fn metainfo_value(xml: &str, key: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut in_custom = 0usize;
+    let mut in_value = false;
+    let mut text = String::new();
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(e) => match e.name().as_ref() {
+                b"custom" => in_custom += 1,
+                b"value" if in_custom > 0 => {
+                    in_value = e.attributes().flatten().any(|a| {
+                        a.key.as_ref() == b"key" && a.unescape_value().is_ok_and(|v| v == key)
+                    });
+                }
+                _ => {}
+            },
+            Event::Text(t) if in_value => text.push_str(&t.unescape().ok()?),
+            Event::CData(t) if in_value => text.push_str(std::str::from_utf8(&t).ok()?),
+            Event::End(e) => match e.name().as_ref() {
+                b"value" if in_value => return Some(text.trim().to_owned()),
+                b"custom" => in_custom = in_custom.saturating_sub(1),
+                _ => {}
+            },
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
+/// The AppStream key an emulator names the systems it plays with (ADR-048 A13.2).
+pub const SYSTEMS_KEY: &str = "x-ruya-systems";
+
+/// The systems an app's metainfo says it plays (`SYSTEMS_KEY`, validated by
+/// `ruya_systems::Systems::declared`); none without a systems file.
+pub fn declared_systems(metainfo: &str, systems: Option<&Systems>) -> Vec<String> {
+    match (systems, metainfo_value(metainfo, SYSTEMS_KEY)) {
+        (Some(systems), Some(value)) => systems.declared(&value),
+        _ => Vec::new(),
+    }
 }
 
 /// True when the `[Desktop Entry]` group's `Categories` list contains `Game`. Other groups and
@@ -228,15 +316,18 @@ fn is_placeholder(listed: &str, id: &str) -> bool {
 /// `Name=` (every launchable app has one, and it is the name the app calls itself), then the
 /// installed metainfo `<name>`; the id is the last resort. A listed name that merely equals the
 /// last id part ("Notes" for `org.ruyaos.Notes`) is kept when the files do not say otherwise.
-fn title_of(id: &str, listed: &str, lister: &dyn AppLister) -> String {
-    if !is_placeholder(listed, id) {
-        return listed.to_owned();
-    }
-    lister
-        .desktop_entry(id)
-        .and_then(|d| desktop_name(&d))
-        .or_else(|| lister.metainfo(id).and_then(|m| metainfo_name(&m)))
-        .unwrap_or_else(|| if listed.is_empty() { id } else { listed }.to_owned())
+/// Every name is somebody else's text (the remote's catalog, the app's own files), so the result is
+/// clipped (`catalog::clip`); a name that is nothing after that falls back to the id.
+fn title_of(id: &str, listed: &str, desktop: Option<&str>, metainfo: Option<&str>) -> String {
+    let named = if is_placeholder(listed, id) {
+        desktop
+            .and_then(desktop_name)
+            .or_else(|| metainfo.and_then(metainfo_name))
+            .unwrap_or_else(|| listed.to_owned())
+    } else {
+        listed.to_owned()
+    };
+    crate::catalog::clip(&named).unwrap_or_else(|| id.to_owned())
 }
 
 /// The ids of the rows whose origin (third column) is the remote `ruya-play` installs from.
@@ -252,18 +343,26 @@ pub fn play_origin_ids(output: &str) -> std::collections::HashSet<String> {
 }
 
 /// One item per row. A row without an application id is skipped; a missing name falls back to
-/// the id (see `title_of`). The origin column is not used yet. The kind is `game` when the desktop entry's
-/// categories say so (`is_game`), else `app`.
-pub fn parse_list(output: &str, lister: &dyn AppLister) -> Vec<Item> {
+/// the id (see `title_of`). The origin column is not used yet. The kind is `game` when the desktop
+/// entry's categories say so (`is_game`), else `app`; `systems` are the ones its metainfo declares
+/// (`declared_systems`, known to `systems`). Each app's desktop entry and metainfo are read once.
+pub fn parse_list(output: &str, lister: &dyn AppLister, systems: Option<&Systems>) -> Vec<Item> {
     output
         .lines()
         .filter_map(|line| {
             let mut cols = line.split('\t').map(str::trim);
             let id = cols.next().filter(|id| !id.is_empty())?;
-            let title = title_of(id, cols.next().unwrap_or(""), lister);
+            let desktop = lister.desktop_entry(id);
+            let metainfo = lister.metainfo(id);
+            let title = title_of(
+                id,
+                cols.next().unwrap_or(""),
+                desktop.as_deref(),
+                metainfo.as_deref(),
+            );
             Some(Item {
                 id: format!("flatpak:{id}"),
-                kind: if lister.desktop_entry(id).is_some_and(|d| is_game(&d)) {
+                kind: if desktop.as_deref().is_some_and(is_game) {
                     Kind::Game
                 } else {
                     Kind::App
@@ -276,6 +375,10 @@ pub fn parse_list(output: &str, lister: &dyn AppLister) -> Vec<Item> {
                 play: None,
                 declared: Vec::new(),
                 rom: None,
+                systems: metainfo
+                    .as_deref()
+                    .map(|m| declared_systems(m, systems))
+                    .unwrap_or_default(),
             })
         })
         .collect()
@@ -295,7 +398,7 @@ mod tests {
         if let Some(text) = desktop {
             lister = lister.with_desktop("x.Y", text);
         }
-        parse_list(row, &lister)[0].kind
+        parse_list(row, &lister, None)[0].kind
     }
 
     #[test]
@@ -340,7 +443,7 @@ mod tests {
         if let Some(text) = metainfo {
             lister = lister.with_metainfo("org.example.TestGame", text);
         }
-        parse_list(row, &lister)[0].title.clone()
+        parse_list(row, &lister, None)[0].title.clone()
     }
 
     const PLACEHOLDER: &str = "org.example.TestGame\tTestGame\ttest\n";
@@ -422,10 +525,62 @@ mod tests {
         );
     }
 
+    /// Every name is third-party text (RUY-1435): the listed one, the desktop entry's and the
+    /// metainfo's lose control characters and bidirectional overrides and are cut at
+    /// `MAX_TEXT_CHARS`; a name that is nothing after that is the id. `ListItems` serves these
+    /// titles and `PlayWithCandidates` the same ones (`play_with::candidates`).
+    #[test]
+    fn hostile_names_are_clipped_from_every_source() {
+        let id = "org.example.TestGame";
+        let hostile = |name: &str| format!("\u{7} \u{202e}{name}\u{2066}\u{1b}\u{9b}");
+        let big = "A".repeat(1 << 20);
+        let listed_row = |name: &str| format!("{id}\t{name}\ttest\n");
+        let desktop = |name: &str| format!("[Desktop Entry]\nName={name}\n");
+        let metainfo = |name: &str| format!("<component><name>{name}</name></component>");
+        let clipped = "A".repeat(crate::catalog::MAX_TEXT_CHARS);
+
+        for name in [hostile("Evil"), big.clone()] {
+            let want = if name.len() > 1000 { &clipped } else { "Evil" };
+            assert_eq!(title_with(&listed_row(&name), None, None), want, "listed");
+            assert_eq!(
+                title_with(PLACEHOLDER, Some(&desktop(&name)), None),
+                want,
+                "desktop"
+            );
+            assert_eq!(
+                title_with(PLACEHOLDER, None, Some(&metainfo(&name))),
+                want,
+                "metainfo"
+            );
+        }
+        // Nothing left of the name: the id.
+        let nothing = hostile("");
+        assert_eq!(title_with(&listed_row(&nothing), None, None), id);
+        assert_eq!(title_with(PLACEHOLDER, Some(&desktop(&nothing)), None), id);
+
+        // The served titles: a hostile emulator's name reaches PlayWithCandidates clipped.
+        let systems = ruya_systems::Systems::parse(SYSTEMS).unwrap();
+        let emu = emulator("psx").replace("<name>Emu</name>", &format!("<name>{big}</name>"));
+        let row = "org.example.Emu\tEmu\tflathub\n";
+        let lister = FixtureLister::new(row)
+            .with_desktop("org.example.Emu", &desktop(&hostile("Evil Emu")))
+            .with_metainfo("org.example.Emu", &emu);
+        let items = parse_list(row, &lister, Some(&systems));
+        assert_eq!(items[0].title, "Evil Emu");
+        assert_eq!(
+            crate::play_with::candidates(&items, "psx")[0].name,
+            "Evil Emu"
+        );
+        let row = format!("org.example.Emu\t{big}\tflathub\n");
+        let lister = FixtureLister::new(&row).with_metainfo("org.example.Emu", &emu);
+        let items = parse_list(&row, &lister, Some(&systems));
+        assert_eq!(crate::play_with::candidates(&items, "psx")[0].name, clipped);
+    }
+
     #[test]
     fn empty_output_is_no_items() {
-        assert!(parse_list("", &none()).is_empty());
-        assert!(parse_list("\n\n", &none()).is_empty());
+        assert!(parse_list("", &none(), None).is_empty());
+        assert!(parse_list("\n\n", &none(), None).is_empty());
     }
 
     #[test]
@@ -433,6 +588,7 @@ mod tests {
         let items = parse_list(
             "org.example.Racer\tTurbo Racer\tflathub\norg.example.Doc\tDocs\tflathub\n",
             &none(),
+            None,
         );
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].id, "flatpak:org.example.Racer");
@@ -447,6 +603,7 @@ mod tests {
         let items = parse_list(
             "org.example.OnlyId\norg.example.NoOrigin\tNamed\n\torphan name\t\n",
             &none(),
+            None,
         );
         assert_eq!(items.len(), 2, "the row without an id is skipped");
         assert_eq!(items[0].title, "org.example.OnlyId");
@@ -455,8 +612,110 @@ mod tests {
 
     #[test]
     fn windows_line_endings_and_blank_rows() {
-        let items = parse_list("a.b.C\tCee\tflathub\r\n\r\n", &none());
+        let items = parse_list("a.b.C\tCee\tflathub\r\n\r\n", &none(), None);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Cee");
+    }
+
+    const SYSTEMS: &str = "[[system]]\nid = \"psx\"\nname = \"PlayStation\"\nlibretro = \"P\"\n\
+                           [[system]]\nid = \"snes\"\nname = \"Super Nintendo\"\nlibretro = \"S\"\n";
+
+    fn emulator(value: &str) -> String {
+        format!(
+            "<component><id>org.example.Emu</id><name>Emu</name>\
+             <custom><value key=\"x-ruya-controller\">full</value>\
+             <value key=\"x-ruya-systems\">{value}</value></custom></component>"
+        )
+    }
+
+    /// ADR-048 A13.2: an app's systems are its metainfo's `x-ruya-systems`, through the one
+    /// validator (`Systems::declared`); a value in another element, a lookalike key or garbage
+    /// gives none.
+    #[test]
+    fn the_metainfo_names_the_systems_an_app_plays() {
+        let systems = ruya_systems::Systems::parse(SYSTEMS).unwrap();
+        let row = "org.example.Emu\tEmu\tflathub\n";
+        let systems_of = |metainfo: &str| {
+            let lister = FixtureLister::new(row).with_metainfo("org.example.Emu", metainfo);
+            parse_list(row, &lister, Some(&systems))[0].systems.clone()
+        };
+        assert_eq!(systems_of(&emulator("snes, psx")), ["snes", "psx"]);
+        assert_eq!(systems_of(&emulator("psx,n64")), ["psx"]);
+        assert_eq!(
+            systems_of(&emulator("&#112;sx")),
+            ["psx"],
+            "XML escapes are text"
+        );
+        assert_eq!(systems_of(&emulator("<![CDATA[psx]]>")), ["psx"]);
+        for hostile in [
+            emulator("psx/../snes"),
+            emulator("psx;snes"),
+            emulator(&vec!["psx"; 33].join(",")),
+            "<component><value key=\"x-ruya-systems\">psx</value></component>".to_owned(),
+            "<component><custom><value key=\"x-ruya-systemsx\">psx</value></custom></component>"
+                .to_owned(),
+            "<component><custom><value key=\"x-ruya-systems\">psx".to_owned(),
+            "not xml at all <<<".to_owned(),
+        ] {
+            assert!(systems_of(&hostile).is_empty(), "{hostile}");
+        }
+        // No systems file: nothing is a candidate.
+        let lister = FixtureLister::new(row).with_metainfo("org.example.Emu", &emulator("psx"));
+        assert!(parse_list(row, &lister, None)[0].systems.is_empty());
+    }
+
+    /// The metainfo is read from the installation with a cap (`MAX_EXPORT_BYTES`): a larger file,
+    /// a folder in its place and an id that would leave the installation give nothing.
+    #[test]
+    fn the_metainfo_read_is_bounded() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "org.example.Emu";
+        let file = root
+            .path()
+            .join(format!("app/{id}/current/active/files/share/metainfo"))
+            .join(format!("{id}.metainfo.xml"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let body = emulator("psx");
+        std::fs::write(&file, &body).unwrap();
+        assert_eq!(metainfo_in(root.path(), id).as_deref(), Some(body.as_str()));
+        let mut big = body.into_bytes();
+        big.resize(MAX_EXPORT_BYTES as usize + 1, b' ');
+        std::fs::write(&file, &big).unwrap();
+        assert_eq!(metainfo_in(root.path(), id), None, "one byte over the cap");
+        big.truncate(MAX_EXPORT_BYTES as usize);
+        std::fs::write(&file, &big).unwrap();
+        assert!(metainfo_in(root.path(), id).is_some(), "at the cap");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(metainfo_in(root.path(), id), None, "a folder");
+        for bad in ["../org.example.Emu", "org/example", "a..b.c", ""] {
+            assert_eq!(metainfo_in(root.path(), bad), None, "{bad}");
+            assert_eq!(desktop_entry_in(root.path(), bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_desktop_entry_and_the_metainfo_are_read_once_per_app() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(AtomicUsize, AtomicUsize);
+        impl AppLister for Counting {
+            fn list(&self) -> Result<String, String> {
+                Ok(String::new())
+            }
+            fn desktop_entry(&self, _id: &str) -> Option<String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Some("[Desktop Entry]\nCategories=Game;\n".into())
+            }
+            fn metainfo(&self, _id: &str) -> Option<String> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                Some("<component><name>Named</name></component>".into())
+            }
+        }
+        let lister = Counting(AtomicUsize::new(0), AtomicUsize::new(0));
+        let items = parse_list("a.b.C\tC\tx\nd.e.F\tF\tx\n", &lister, None);
+        assert_eq!(items[0].title, "Named");
+        assert_eq!(items[0].kind, Kind::Game);
+        assert_eq!(lister.0.load(Ordering::SeqCst), 2);
+        assert_eq!(lister.1.load(Ordering::SeqCst), 2);
     }
 }

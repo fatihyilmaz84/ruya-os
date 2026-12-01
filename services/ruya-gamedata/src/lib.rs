@@ -3,7 +3,9 @@
 //! the layout of the collection (`layout.rs`), the index of its entries and its pages
 //! (`index.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
 //! (`collection.rs`), and the mover that copies an import's staged sets in and writes the index
-//! (`mover.rs`, RUY-1310), and the ROM Manager's settings file (`settings.rs`, RUY-1366). The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
+//! (`mover.rs`, RUY-1310), the ROM Manager's settings file (`settings.rs`, RUY-1366) and its
+//! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
+//! RUY-1399). The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
 //! through the read-only view, is Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
 
 pub mod collection;
@@ -11,6 +13,7 @@ pub mod dbus;
 pub mod fdrule;
 pub mod index;
 pub mod layout;
+pub mod manage;
 pub mod mover;
 pub mod open;
 pub mod settings;

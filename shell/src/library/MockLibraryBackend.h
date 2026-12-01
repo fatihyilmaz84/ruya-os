@@ -2,6 +2,7 @@
 
 #include "LibraryBackend.h"
 
+#include <QPair>
 #include <QSet>
 
 // In-memory library: ten items (Steam and Flatpak, games and apps, varied last_played), in the
@@ -41,6 +42,15 @@ public:
     void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) override;
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
+    // RUY-1413, Play with, by Library1's rules: the candidates of a ROM item are the mock's installed emulator apps
+    // that declare its system (the "playwith" scenario has two), the choices are kept per profile and in one
+    // all-profiles layer in memory, and resolution is item (all profiles, then the profile's), system (likewise),
+    // the only candidate. A system is known when a mock ROM item or emulator names it.
+    void playWith(const QString &profile, const QString &item) override;
+    void playWithCandidates(const QString &profile, const QString &item) override;
+    void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    // Tests only: the profile ids that are temporary guests (setPlayWith with allProfiles answers "not_allowed").
+    void setTemporaryGuests(const QStringList &guests) { m_temporaryGuests = guests; }
     // Tests only: the runners ListRunners answers from now on, and a ListRunners reply after ms.
     void setRunners(const QList<LibraryRunner> &runners) { m_runners = runners; }
     void listRunnersDelayed(int ms);
@@ -54,8 +64,10 @@ public:
     // Tests only. scenario: "", "empty", "unplayed" or "art:<dir>" (the default items, each with
     // art.tile and art.icon = a picture of <dir>, see mockArtPath), or "installations" (the default items
     // and a .play "Turbo Racer", the title of the Flatpak one, never played: RUY-137), or "roms" (the default
-    // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144). Every scenario lists
-    // the pinned runner again and forgets the runner choices, the links and the preferences.
+    // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144), or "playwith" (the
+    // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413). Every scenario
+    // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices
+    // and the temporary guests.
     void reset(const QString &scenario);
     // Tests only: drops the item and announces the change (Library1's ItemsChanged after an app went).
     void removeItem(const QString &id);
@@ -75,6 +87,15 @@ private:
     // An installation call's answer, one event-loop turn later, after itemsChanged when the active
     // profile's list changed.
     void answerInstallationCall(const QString &profile, const QString &call, const QString &status, bool changed);
+    // Play with: the system of ROM item id ("" when the mock has no such ROM), the candidates for system (by name, then
+    // app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
+    QString romSystemOf(const QString &item) const;
+    QList<LibraryCandidate> candidatesFor(const QString &system) const;
+    bool knownSystem(const QString &system) const;
+    QPair<QString, QString> resolvePlayWith(const QString &profile, const QString &item, const QString &system,
+                                            const QList<LibraryCandidate> &candidates, bool systemOnly) const;
+    // The status of a read call for profile and item ("ok" when it is a ROM item of the mock).
+    QString playWithStatus(const QString &profile, const QString &item) const;
 
     QList<LibraryItem> m_items; // every installed item, Steam ones included
     QString m_active; // Library1 ActiveProfile
@@ -86,5 +107,9 @@ private:
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation
     QMap<QString, QString> m_versions;                  // installation id -> its display version
     QSet<QString> m_unavailable;                        // installations whose files are absent (a ROM on a drive)
+    QMap<QString, QStringList> m_emulates;              // emulator app id -> the systems it declares
+    QMap<QString, QMap<QString, QString>> m_playWith;   // profile -> Play with key -> app
+    QMap<QString, QString> m_playWithAll;               // the all-profiles layer: key -> app
+    QStringList m_temporaryGuests;
     int m_pending = 0; // ListItems and ListRunners replies not delivered yet
 };

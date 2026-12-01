@@ -5,7 +5,9 @@
 //! point 6, `index.rs`) is in `needs-system/<entry-id>/` ([`NEEDS_SYSTEM_DIR`]: a hyphen is outside
 //! the system-id grammar, so no system folder can be it). While the mover fills a set it is the
 //! hidden folder `<system>/.<entry-id>/` ([`temp_set_name`]): no entry id and no member name starts
-//! with a dot, so it can collide with nothing. A drive's copy (`RuyaOS/ROMs/`, later) has the same
+//! with a dot, so it can collide with nothing. A FixMatch of the system (RUY-1399) renames
+//! `<old>/<entry-id>` to `<new>/<entry-id>` whole (`CollectionFs::move_set`); a Delete removes it
+//! (never through a link). A drive's copy (`RuyaOS/ROMs/`, later) has the same
 //! layout. This module is the one place that turns ids and names into a path: every part is
 //! checked first, so nothing a caller or the index says reaches the file system as `..`, a slash
 //! or a hidden name.
@@ -27,12 +29,21 @@ pub const NEEDS_SYSTEM_DIR: &str = "needs-system";
 /// The folder below the collection root that holds the entries of `system` (`""`: those that
 /// need one). A system that is not in `systems` is `InvalidArgument`.
 pub fn system_dir<'a>(systems: &Systems, system: &'a str) -> Result<&'a str, Status> {
-    if system.is_empty() {
-        Ok(NEEDS_SYSTEM_DIR)
-    } else if systems.contains(system) {
-        Ok(system)
+    if system.is_empty() || systems.contains(system) {
+        Ok(folder_of(system))
     } else {
         Err(Status::InvalidArgument)
+    }
+}
+
+/// The folder of a system the index already checked (an index entry's `system`): `""` is
+/// [`NEEDS_SYSTEM_DIR`], any other the system id itself. A caller with a system it has not checked
+/// uses [`system_dir`].
+pub fn folder_of(system: &str) -> &str {
+    if system.is_empty() {
+        NEEDS_SYSTEM_DIR
+    } else {
+        system
     }
 }
 

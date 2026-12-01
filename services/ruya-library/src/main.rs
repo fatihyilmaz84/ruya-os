@@ -85,6 +85,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(FLATPAK_ROOT));
     let baseline = installation::apps(&root);
+    let systems = systems();
+    let names = system_names(systems.as_ref());
     let sources = Sources {
         lister: lister(session),
         play_root: root.clone(),
@@ -99,6 +101,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             },
             PathBuf::from,
         ),
+        systems,
     };
     let (rom_wanted, rom_queue) = mpsc::channel();
     let iface = LibraryIface::new(sources).with_rom_reader(rom_wanted.clone());
@@ -108,7 +111,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     } else {
         iface
     };
-    let names = system_names();
 
     futures_lite::future::block_on(async {
         let builder = if session {
@@ -137,23 +139,31 @@ fn run() -> Result<(), Box<dyn Error>> {
     })
 }
 
-/// The systems' display names (the one systems file, `RUYA_LIBRARY_SYSTEMS` overrides its path).
-/// Without a readable file every system reads as its id (logged): the ROM items still show.
-fn system_names() -> SystemNames {
+/// The systems (the one systems file, `RUYA_LIBRARY_SYSTEMS` overrides its path), read once.
+/// Without a readable file (logged) every system reads as its id, so the ROM items still show, and
+/// no system is known to Play with: no app is a candidate and no system key is taken.
+fn systems() -> Option<Systems> {
     let path = std::env::var_os("RUYA_LIBRARY_SYSTEMS")
         .map_or_else(|| PathBuf::from(SYSTEMS_FILE), PathBuf::from);
-    match Systems::read(&path) {
-        Ok(systems) => SystemNames::new(
+    Systems::read(&path)
+        .map_err(|err| {
+            eprintln!(
+                "ruya-library: no systems ({err}): ROM items show the system id, Play with knows no system"
+            )
+        })
+        .ok()
+}
+
+/// The systems' display names; none without a systems file.
+fn system_names(systems: Option<&Systems>) -> SystemNames {
+    systems.map_or_else(SystemNames::default, |systems| {
+        SystemNames::new(
             systems
                 .list()
                 .iter()
                 .map(|s| (s.id.as_str(), s.name.as_str())),
-        ),
-        Err(err) => {
-            eprintln!("ruya-library: no system names ({err}): ROM items show the system id");
-            SystemNames::default()
-        }
-    }
+        )
+    })
 }
 
 /// Asks for a read of the ROM collection now, whenever GameData1's bus name gets a new owner

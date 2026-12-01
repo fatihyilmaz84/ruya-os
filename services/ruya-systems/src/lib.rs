@@ -31,6 +31,8 @@ pub const MAX_SYSTEMS_FILE: usize = 64 * 1024;
 pub const MAX_NAME: usize = 128;
 /// The longest file extension, in bytes (`[a-z0-9]{1,MAX_EXTENSION}`).
 pub const MAX_EXTENSION: usize = 8;
+/// The most systems one app's `x-ruya-systems` value may name (ADR-048 A13.2).
+pub const MAX_DECLARED_SYSTEMS: usize = 32;
 
 /// One system of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +206,27 @@ impl Systems {
     /// The system of `id`, if it is one of the systems.
     pub fn get(&self, id: &str) -> Option<&System> {
         self.0.iter().find(|s| s.id == id)
+    }
+
+    /// The systems an app says it plays, from its AppStream metainfo
+    /// `<custom><value key="x-ruya-systems">` (ADR-048 A13.2): the one validator of that value, for
+    /// ruya-library's Play-with candidates and the Store's system filter alike. The grammar is
+    /// system ids separated by commas, blanks around each allowed; a value with more than
+    /// `MAX_DECLARED_SYSTEMS` ids, an empty element or one outside `ruya_ids::valid_system_id` is
+    /// refused whole (no system at all: an app that writes garbage plays nothing). An id this file
+    /// does not name is dropped; each id counts once, in the value's order.
+    pub fn declared(&self, value: &str) -> Vec<String> {
+        let ids: Vec<&str> = value.split(',').map(str::trim).collect();
+        if ids.len() > MAX_DECLARED_SYSTEMS || !ids.iter().all(|id| ruya_ids::valid_system_id(id)) {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = Vec::new();
+        for id in ids {
+            if self.contains(id) && !out.iter().any(|known| known == id) {
+                out.push(id.to_owned());
+            }
+        }
+        out
     }
 
     /// The systems that list `ext` (lowercase, without the dot), in the file's order.
@@ -514,6 +537,34 @@ extensions = {ext}
             s.for_extension("chip8").is_empty(),
             "chip8 is another ticket's"
         );
+    }
+
+    /// ADR-048 A13.2: an app's `x-ruya-systems` value. Known ids in the value's order, once each;
+    /// an unknown one dropped; garbage of any kind (a bad id, an empty element, too many) refuses
+    /// the whole value.
+    #[test]
+    fn a_declared_systems_value_keeps_the_known_ids_and_refuses_garbage() {
+        let s = Systems::parse(GOOD).unwrap();
+        assert_eq!(s.declared("snes,nes"), ["snes", "nes"]);
+        assert_eq!(s.declared(" nes , snes ,nes"), ["nes", "snes"]);
+        assert_eq!(s.declared("nes,n64"), ["nes"], "an unknown id is dropped");
+        assert!(s.declared("n64").is_empty());
+        for bad in [
+            "",
+            "nes,",
+            "nes,,snes",
+            "NES",
+            "nes;snes",
+            "nes snes",
+            "../nes",
+            "nes,all",
+            &"x".repeat(33),
+        ] {
+            assert!(s.declared(bad).is_empty(), "{bad:?}");
+        }
+        let many = |n: usize| vec!["nes"; n].join(",");
+        assert_eq!(s.declared(&many(MAX_DECLARED_SYSTEMS)), ["nes"]);
+        assert!(s.declared(&many(MAX_DECLARED_SYSTEMS + 1)).is_empty());
     }
 
     #[test]

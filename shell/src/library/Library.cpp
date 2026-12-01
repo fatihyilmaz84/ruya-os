@@ -67,6 +67,28 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                 if (profile == m_profile)
                     emit installationCallFinished(call, status);
             });
+    connect(m_backend.get(), &LibraryBackend::playWithAnswered, this,
+            [this](const QString &profile, const QString &item, const QString &status, const QString &app,
+                   const QString &origin) {
+                if (profile == m_profile)
+                    emit playWithAnswered(item, status, app, origin);
+            });
+    connect(m_backend.get(), &LibraryBackend::playWithCandidatesListed, this,
+            [this](const QString &profile, const QString &item, const QString &status,
+                   const QList<LibraryCandidate> &candidates) {
+                if (profile != m_profile)
+                    return;
+                QVariantList list;
+                for (const LibraryCandidate &c : candidates)
+                    list.append(c.toVariant());
+                emit playWithCandidatesListed(item, status, list);
+            });
+    connect(m_backend.get(), &LibraryBackend::playWithSet, this,
+            [this](const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                   const QString &status) {
+                if (profile == m_profile)
+                    emit playWithSet(key, app, allProfiles, status);
+            });
     m_backend->listItems();
     m_backend->listRunners();
 }
@@ -172,6 +194,27 @@ void Library::linkInstallations(const QString &a, const QString &b)
 void Library::unlinkInstallation(const QString &installation)
 {
     m_backend->unlinkInstallation(m_profile, installation);
+}
+
+void Library::playWith(const QString &item)
+{
+    m_backend->playWith(m_profile, item);
+}
+
+void Library::playWithCandidates(const QString &item)
+{
+    m_backend->playWithCandidates(m_profile, item);
+}
+
+void Library::setPlayWith(const QString &key, const QString &app, bool allProfiles)
+{
+    m_backend->setPlayWith(m_profile, key, app, allProfiles);
+}
+
+void Library::mockSetTemporaryGuests(const QStringList &guests)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setTemporaryGuests(guests);
 }
 
 void Library::mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution)

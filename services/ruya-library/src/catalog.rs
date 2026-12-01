@@ -6,6 +6,7 @@ use crate::flatpak::{self, AppLister};
 use crate::games::Key;
 use crate::play::{self, PlayInfo};
 use crate::roms::RomInfo;
+use ruya_systems::Systems;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -60,6 +61,10 @@ pub struct Item {
     pub declared: Vec<Key>,
     /// Set for a ROM entry (`roms.rs`); `None` for every other source.
     pub rom: Option<RomInfo>,
+    /// The ROM systems a Flatpak app says it plays (its metainfo `x-ruya-systems`, known to
+    /// `systems.toml`; ADR-048 A13.2): it is a Play-with candidate for their games (`play_with.rs`).
+    /// Empty for every other app and source. Not served in the item record.
+    pub systems: Vec<String>,
 }
 
 /// Last played first, then title (case-insensitive), then id, so equal titles keep a fixed order.
@@ -79,21 +84,28 @@ pub fn merge(steam: Vec<Item>, flatpak: Vec<Item>) -> Vec<Item> {
 /// `play.json`, a profile's Steam item).
 pub const MAX_TEXT_CHARS: usize = 120;
 
-/// Text from a file this service does not control, as an item shows it: control characters
-/// stripped, trimmed, cut at `MAX_TEXT_CHARS`; `None` when nothing is left.
+/// Text from a file this service does not control, as an item shows it: control characters and
+/// bidirectional overrides stripped (`ruya_ids::plain_char`), trimmed, cut at `MAX_TEXT_CHARS`;
+/// `None` when nothing is left.
 pub fn clip(s: &str) -> Option<String> {
-    let clean: String = s.chars().filter(|c| !c.is_control()).collect();
+    let clean: String = s.chars().filter(|&c| ruya_ids::plain_char(c)).collect();
     let clean = clean.trim();
     (!clean.is_empty()).then(|| clean.chars().take(MAX_TEXT_CHARS).collect())
 }
 
-/// The Flatpak items of the system installation (a `.play` app with its extra keys), in the
-/// order of `merge`. A failing lister gives nothing (and is logged). The Steam items are per
-/// profile and come in through `PutProfileItems` (ADR-045, `view.rs`): this service reads no home.
-pub fn scan(lister: &dyn AppLister, play_root: &Path, runners_dir: &Path) -> Vec<Item> {
+/// The Flatpak items of the system installation (a `.play` app with its extra keys, an emulator
+/// with the systems it plays, known to `systems`), in the order of `merge`. A failing lister gives
+/// nothing (and is logged). The Steam items are per profile and come in through `PutProfileItems`
+/// (ADR-045, `view.rs`): this service reads no home.
+pub fn scan(
+    lister: &dyn AppLister,
+    play_root: &Path,
+    runners_dir: &Path,
+    systems: Option<&Systems>,
+) -> Vec<Item> {
     let flatpak_items = match lister.list() {
         Ok(text) => {
-            let mut items = flatpak::parse_list(&text, lister);
+            let mut items = flatpak::parse_list(&text, lister, systems);
             // Only apps from the console's own remote: another remote's `play.*` app could
             // ship a trust.json of its own.
             let ours = flatpak::play_origin_ids(&text);
@@ -136,6 +148,7 @@ mod tests {
             play: None,
             declared: Vec::new(),
             rom: None,
+            systems: Vec::new(),
         }
     }
 
@@ -176,7 +189,7 @@ mod tests {
         let lister = FixtureLister::new("a.b.C\tCee\tflathub\nd.e.Game\tTux\tflathub\n")
             .with_desktop("d.e.Game", "[Desktop Entry]\nCategories=Game;\n");
         let none = Path::new("/nonexistent");
-        let kinds: Vec<(String, Kind)> = scan(&lister, none, none)
+        let kinds: Vec<(String, Kind)> = scan(&lister, none, none, None)
             .into_iter()
             .map(|i| (i.id, i.kind))
             .collect();
@@ -187,13 +200,16 @@ mod tests {
                 ("flatpak:d.e.Game".to_owned(), Kind::Game)
             ]
         );
-        assert!(scan(&Broken, none, none).is_empty());
+        assert!(scan(&Broken, none, none, None).is_empty());
     }
 
     #[test]
     fn clip_strips_control_characters_trims_and_cuts() {
         assert_eq!(clip("  a\u{7}b\nc  ").as_deref(), Some("abc"));
         assert_eq!(clip(" \t\n "), None);
+        // A bidirectional override or isolate would reorder what the shell shows around it.
+        assert_eq!(clip("a\u{202e}b\u{2066}c\u{2069}").as_deref(), Some("abc"));
+        assert_eq!(clip("\u{202e}\u{2067}"), None);
         assert_eq!(
             clip(&"\u{e9}".repeat(130)).unwrap().chars().count(),
             MAX_TEXT_CHARS

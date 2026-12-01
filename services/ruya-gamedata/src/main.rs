@@ -3,7 +3,7 @@
 //! (else /usr/share/ruyaos/systems.toml), the state folder `RUYA_GAMEDATA_STATE` (else
 //! /var/lib/ruyaos/gamedata: the index and the manager's settings.json), the read-only view
 //! `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro), the collection `RUYA_GAMEDATA_COLLECTION` (else
-//! /var/lib/ruyaos/roms, whose free space ListLocations reads) and the import's staging
+//! /var/lib/ruyaos/roms, whose free space ListLocations reads and which Delete and FixMatch write) and the import's staging
 //! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage). Without a valid systems file it
 //! does not start. It runs no program. At start it sweeps what an import left (`mover::sweep`,
 //! `mover::sweep_staging`).
@@ -12,7 +12,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use ruya_gamedata::collection::Collection;
-use ruya_gamedata::dbus::{GameDataIface, BUS_NAME, OBJECT_PATH};
+use ruya_gamedata::dbus::{Folders, GameDataIface, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::layout;
 use ruya_gamedata::mover::{self, CollectionDir, StateDir};
@@ -116,12 +116,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
     let settings = SettingsStore::load(SettingsFile::in_state(&state));
+    let folders = Folders {
+        collection: collection.clone(),
+        state,
+    };
     let free_bytes = Box::new(move || mover::free_bytes(&collection));
     let iface = GameDataIface::new(
         Collection::new(systems, index),
         opener,
         settings,
         free_bytes,
+        folders,
     );
 
     ruya_bus::serve_forever(session, BUS_NAME, OBJECT_PATH, iface)

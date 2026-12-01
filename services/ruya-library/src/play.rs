@@ -4,12 +4,12 @@
 //! is no metainfo). Nothing here verifies a signature: the tier and the signer are what
 //! `ruya-play` recorded at install time.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use ruya_play_format::resolve::Override;
 
 use crate::catalog::{clip, Item};
+use crate::flatpak::read_capped;
 use crate::runners::{resolve_in_place, Resolution};
 
 /// The runners the image ships; the launcher sees them as `/app/runners` (ADR-038). Read-only
@@ -49,21 +49,13 @@ pub struct PlayInfo {
     pub version: Option<String>,
 }
 
+/// The JSON of the file at `path`: a regular file that is no link (`flatpak::read_capped` reads it,
+/// at most `MAX_JSON_BYTES`).
 fn read_json(path: &Path) -> Option<serde_json::Value> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_JSON_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_JSON_BYTES {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice(&read_capped(path, MAX_JSON_BYTES)?).ok()
 }
 
 /// At most this many genres (05 section 4).

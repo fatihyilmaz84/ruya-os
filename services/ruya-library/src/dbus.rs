@@ -1,5 +1,5 @@
 //! org.ruyaos.Library1 on D-Bus. Thin adapter: the rules live in `catalog.rs`, `view.rs`,
-//! `games.rs`, `profile_items.rs`, `runners.rs` and `choices.rs`.
+//! `games.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs` and `choices.rs`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,12 +14,14 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
 
 use ruya_play_format::resolve::Override;
+use ruya_systems::Systems;
 
 use crate::catalog::{self, Item};
 use crate::choices::{self, Choices, Status};
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
 use crate::play;
+use crate::play_with::{self, Candidate, Key, Layers, Origin};
 use crate::profile_items;
 use crate::runners::{self, Resolution, Runner};
 use crate::view::{may_put, View};
@@ -40,6 +42,9 @@ pub struct Sources {
     /// Where each profile's runner choices are kept (`/var/lib/ruyaos/library`; a temporary
     /// folder in tests and with `--session`).
     pub choices_dir: PathBuf,
+    /// The systems of `systems.toml` (read once at start): the systems a Play-with key may name
+    /// and an emulator may declare. `None` when the file cannot be read: no system is known.
+    pub systems: Option<Systems>,
 }
 
 pub struct LibraryIface {
@@ -58,7 +63,17 @@ fn scan(sources: &Sources) -> Vec<Item> {
         sources.lister.as_ref(),
         &sources.play_root,
         &sources.play_runners,
+        sources.systems.as_ref(),
     )
+}
+
+/// One candidate of PlayWithCandidates: the app, whether Play uses it now (`chosen`) and whether it
+/// is the system's default (`default`, what Play uses for a game with no choice of its own).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidateChoice {
+    pub candidate: Candidate,
+    pub chosen: bool,
+    pub default: bool,
 }
 
 impl LibraryIface {
@@ -243,6 +258,167 @@ impl LibraryIface {
         })
     }
 
+    /// The system of ROM item `item` and its Play-with candidates, from the current view: `invalid`
+    /// for an id that is not `rom:<entry-id>`, `unknown` for one the collection does not hold.
+    fn rom_candidates(&self, item: &str) -> Result<(String, Vec<Candidate>), Status> {
+        if !matches!(ruya_ids::parse_item(item), Some(ruya_ids::ItemId::Rom(_))) {
+            return Err(Status::Invalid);
+        }
+        let view = self.view.lock().map_err(|_| Status::Failed)?;
+        let system = view
+            .rom(item)
+            .and_then(|i| i.rom.as_ref())
+            .map(|r| r.system.clone())
+            .ok_or(Status::Unknown)?;
+        let candidates = play_with::candidates(view.flatpak(), &system);
+        Ok((system, candidates))
+    }
+
+    /// The all-profiles layer and `profile`'s (two small file reads).
+    fn layers(&self, profile: &str) -> Result<(play_with::Layer, play_with::Layer), Status> {
+        let mine = self.choices.state(profile)?.play_with;
+        let all = self.choices.console()?.play_with;
+        Ok((all, mine))
+    }
+
+    /// `PlayWith`'s rule: the app Play of ROM item `item` uses for `profile`, and where the choice
+    /// comes from; `no_app` when nothing resolves.
+    pub fn play_with_app(&self, profile: &str, item: &str) -> Result<(String, Origin), Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::Invalid);
+        }
+        let (system, candidates) = self.rom_candidates(item)?;
+        let (all, mine) = self.layers(profile)?;
+        let layers = Layers {
+            all: &all,
+            profile: &mine,
+        };
+        layers
+            .resolve(item, &system, &candidates)
+            .ok_or(Status::NoApp)
+    }
+
+    /// `PlayWithCandidates`' rule: the apps that play ROM item `item`, the one Play uses for
+    /// `profile` and the system's default marked.
+    pub fn play_with_choices(
+        &self,
+        profile: &str,
+        item: &str,
+    ) -> Result<Vec<CandidateChoice>, Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::Invalid);
+        }
+        let (system, candidates) = self.rom_candidates(item)?;
+        let (all, mine) = self.layers(profile)?;
+        let layers = Layers {
+            all: &all,
+            profile: &mine,
+        };
+        let chosen = layers
+            .resolve(item, &system, &candidates)
+            .map(|(app, _)| app);
+        let default = layers.default_app(&system, &candidates).map(|(app, _)| app);
+        Ok(candidates
+            .into_iter()
+            .map(|c| CandidateChoice {
+                chosen: chosen.as_deref() == Some(c.app.as_str()),
+                default: default.as_deref() == Some(c.app.as_str()),
+                candidate: c,
+            })
+            .collect())
+    }
+
+    /// `SetPlayWith`'s checks before anything is stored: a profile id, a key in the grammar whose
+    /// system `systems.toml` knows (or, to set one, whose ROM item the collection holds) and, unless
+    /// `app` is "" (a clear), an app that is a current candidate for that system.
+    pub fn check_play_with(&self, profile: &str, key: &str, app: &str) -> Result<(), Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::Invalid);
+        }
+        let system = match play_with::parse_key(key).ok_or(Status::Invalid)? {
+            Key::System(system) => {
+                let known = self
+                    .sources
+                    .systems
+                    .as_ref()
+                    .is_some_and(|s| s.contains(system));
+                if !known {
+                    return Err(Status::Invalid);
+                }
+                system.to_owned()
+            }
+            // A clear needs no item: a choice for a game that left the collection can still go.
+            Key::Item(_) if app.is_empty() => return Ok(()),
+            Key::Item(item) => self.rom_candidates(item)?.0,
+        };
+        if app.is_empty() {
+            return Ok(());
+        }
+        if !ruya_flatpak::valid_app_id(app) {
+            return Err(Status::Invalid);
+        }
+        let view = self.view.lock().map_err(|_| Status::Failed)?;
+        let candidate = play_with::candidates(view.flatpak(), &system)
+            .iter()
+            .any(|c| c.app == app);
+        if candidate {
+            Ok(())
+        } else {
+            Err(Status::Invalid)
+        }
+    }
+
+    /// `SetPlayWith`'s rule (`temporary_guest`: Profiles1 lists `profile` among its temporary
+    /// guests; the D-Bus adapter asks only for `all_profiles`): sets or clears (`app` "") `key` in
+    /// the all-profiles layer or in `profile`'s. True when the layer changed.
+    pub fn store_play_with(
+        &self,
+        profile: &str,
+        key: &str,
+        app: &str,
+        all_profiles: bool,
+        temporary_guest: bool,
+    ) -> Result<bool, Status> {
+        self.check_play_with(profile, key, app)?;
+        let set = |layer: &mut play_with::Layer| {
+            play_with::store(layer, key, app).map_err(|play_with::Full| {
+                eprintln!(
+                    "ruya-library: SetPlayWith {key:?}: already {} choices, not stored",
+                    play_with::MAX_KEYS
+                );
+                Status::Failed
+            })
+        };
+        if all_profiles {
+            // Owner (RUY-838): every profile may set the all-profiles layer but a temporary guest.
+            if temporary_guest {
+                return Err(Status::NotAllowed);
+            }
+            return self
+                .choices
+                .update_console(|s| set(&mut s.play_with))
+                .map(|(changed, _)| changed);
+        }
+        self.choices
+            .update(profile, |s| set(&mut s.play_with))
+            .map(|(changed, _)| changed)
+    }
+
+    /// `SetPlayWith` after Profiles1's answer: `guests` is ListGuests' ids (or why it failed),
+    /// asked by the D-Bus adapter for `all_profiles` only (`Ok` of none otherwise). The guest rule
+    /// (`play_with::guest_rule`) fails closed: no answer stores nothing and is `failed`.
+    pub fn store_play_with_guests(
+        &self,
+        profile: &str,
+        key: &str,
+        app: &str,
+        all_profiles: bool,
+        guests: Result<Vec<String>, String>,
+    ) -> Result<bool, Status> {
+        let temporary_guest = play_with::guest_rule(guests, profile)?;
+        self.store_play_with(profile, key, app, all_profiles, temporary_guest)
+    }
+
     /// What `ListItems` serves now.
     pub fn list(&self) -> Vec<Dict> {
         match self.view.lock() {
@@ -306,6 +482,32 @@ impl LibraryIface {
 /// (its `method_callers` entry in image/security-baseline.json).
 pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
 pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
+
+/// Profiles1 (ADR-048 A13.1): ruya-library calls its `ListGuests` only (its `method_callers`
+/// entry), for SetPlayWith's rule that a temporary guest may not set the all-profiles layer.
+pub const PROFILES_NAME: &str = "org.ruyaos.Profiles1";
+pub const PROFILES_PATH: &str = "/org/ruyaos/Profiles1";
+
+/// The ids of Profiles1's live temporary guests (`ListGuests`, `a(ssu)`: id, avatar colour,
+/// number). A plain method call, no proxy: a proxy's property cache could ask `GetAll`, which the
+/// allow-list does not hold. (Not the shared Profiles1 client's `fetch`: it reads the kept
+/// profiles and the ActiveProfile property too, and that crate's `follow` would make this service
+/// a Profiles1 follower in lint-bus-policies' eyes.)
+pub async fn temporary_guests(connection: &Connection) -> Result<Vec<String>, String> {
+    let reply = connection
+        .call_method(
+            Some(PROFILES_NAME),
+            PROFILES_PATH,
+            Some(PROFILES_NAME),
+            "ListGuests",
+            &(),
+        )
+        .await
+        .map_err(|err| err.to_string())?;
+    let guests: Vec<(String, String, u32)> =
+        reply.body().deserialize().map_err(|err| err.to_string())?;
+    Ok(guests.into_iter().map(|(id, _, _)| id).collect())
+}
 
 /// One `GameData1.ListEntries` page of the whole collection (an empty filter): its records, or why
 /// not (a bus error, a status that is not "ok"). A plain method call, no proxy: a proxy's property
@@ -456,6 +658,17 @@ fn resolution_entries(r: &Resolution) -> Vec<(&'static str, Value<'static>)> {
 /// The `a{sv}` record `ResolveRunner` serves (public for the contract test).
 pub fn resolution_record(r: &Resolution) -> Dict {
     dict(resolution_entries(r))
+}
+
+/// The `a{sv}` record `PlayWithCandidates` serves for one candidate (public for the contract test).
+pub fn candidate_record(c: &CandidateChoice) -> Dict {
+    dict(vec![
+        ("app", Value::from(c.candidate.app.clone())),
+        ("name", Value::from(c.candidate.name.clone())),
+        ("kind", Value::from(play_with::EMULATOR)),
+        ("chosen", Value::from(c.chosen)),
+        ("default", Value::from(c.default)),
+    ])
 }
 
 /// The `a{sv}` record `ListRunners` serves for one runner (public for the contract test).
@@ -655,6 +868,57 @@ impl LibraryIface {
         Self::answer(result, "UnlinkInstallation", &emitter).await
     }
 
+    fn play_with(&self, profile: &str, item: &str) -> (String, String, String) {
+        match self.play_with_app(profile, item) {
+            Ok((app, origin)) => (
+                Status::Ok.as_str().to_owned(),
+                app,
+                origin.as_str().to_owned(),
+            ),
+            Err(status) => (status.as_str().to_owned(), String::new(), String::new()),
+        }
+    }
+
+    fn play_with_candidates(&self, profile: &str, item: &str) -> (String, Vec<Dict>) {
+        match self.play_with_choices(profile, item) {
+            Ok(list) => (
+                Status::Ok.as_str().to_owned(),
+                list.iter().map(candidate_record).collect(),
+            ),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
+    }
+
+    async fn set_play_with(
+        &self,
+        profile: &str,
+        key: &str,
+        app: &str,
+        all_profiles: bool,
+        #[zbus(connection)] connection: &Connection,
+    ) -> String {
+        // Profiles1 is asked only for the all-profiles layer, and only for a request that is
+        // otherwise good: one ListGuests.
+        let guests = if all_profiles {
+            if let Err(status) = self.check_play_with(profile, key, app) {
+                return status.as_str().to_owned();
+            }
+            temporary_guests(connection).await
+        } else {
+            Ok(Vec::new())
+        };
+        match self.store_play_with_guests(profile, key, app, all_profiles, guests) {
+            Ok(_) => Status::Ok.as_str().to_owned(),
+            Err(status) => {
+                eprintln!(
+                    "ruya-library: SetPlayWith {key:?} {app:?} for {profile:?} (all profiles {all_profiles}) answered {}",
+                    status.as_str()
+                );
+                status.as_str().to_owned()
+            }
+        }
+    }
+
     #[zbus(signal)]
     async fn runner_choice_changed(
         emitter: &SignalEmitter<'_>,
@@ -682,6 +946,7 @@ mod tests {
             play,
             declared: Vec::new(),
             rom: None,
+            systems: Vec::new(),
         }
     }
 

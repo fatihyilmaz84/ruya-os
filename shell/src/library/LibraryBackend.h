@@ -210,6 +210,27 @@ struct LibraryRunner
     }
 };
 
+// One app that can play a ROM game (Library1 "Candidate record", PlayWithCandidates, RUY-1413).
+struct LibraryCandidate
+{
+    QString app;            // its Flatpak id
+    QString name;           // its title in the library
+    QString kind = QStringLiteral("emulator");
+    bool chosen = false;    // Play of the game uses it now
+    bool isDefault = false; // the system's default (Library1 "default")
+
+    QVariantMap toVariant() const
+    {
+        return {
+            {QStringLiteral("app"), app},
+            {QStringLiteral("name"), name},
+            {QStringLiteral("kind"), kind},
+            {QStringLiteral("chosen"), chosen},
+            {QStringLiteral("isDefault"), isDefault},
+        };
+    }
+};
+
 // Transport behind the Library QML singleton: org.ruyaos.Library1 over D-Bus, or a mock.
 // Results arrive asynchronously through signals.
 class LibraryBackend : public QObject
@@ -239,6 +260,14 @@ public:
     virtual void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) = 0;
     virtual void linkInstallations(const QString &profile, const QString &a, const QString &b) = 0;
     virtual void unlinkInstallation(const QString &profile, const QString &installation) = 0;
+    // RUY-1413, Play with (ADR-048 A13): which app plays ROM item `item` ("rom:<entry-id>"). playWith answers
+    // with playWithAnswered (app and origin "" unless status is "ok"), playWithCandidates with
+    // playWithCandidatesListed, setPlayWith (key "system:<id>" or "item:rom:<entry-id>", app "" clears, allProfiles:
+    // the console's all-profiles layer) with playWithSet. status: a Library1 status string ("ok", "no_app",
+    // "unknown", "invalid", "not_allowed", "failed").
+    virtual void playWith(const QString &profile, const QString &item) = 0;
+    virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
+    virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
 
 signals:
     void itemsListed(const QList<LibraryItem> &items);
@@ -255,6 +284,12 @@ signals:
     // Library1 ActiveProfile changed (PropertiesChanged).
     void activeProfileChanged(const QString &profile);
     void installationCallFinished(const QString &profile, const QString &call, const QString &status);
+    void playWithAnswered(const QString &profile, const QString &item, const QString &status, const QString &app,
+                          const QString &origin);
+    void playWithCandidatesListed(const QString &profile, const QString &item, const QString &status,
+                                  const QList<LibraryCandidate> &candidates);
+    void playWithSet(const QString &profile, const QString &key, const QString &app, bool allProfiles,
+                     const QString &status);
 
 protected:
     // Replies can arrive out of order: number each ListItems request when it is sent and report a

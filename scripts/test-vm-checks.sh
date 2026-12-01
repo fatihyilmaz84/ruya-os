@@ -2698,6 +2698,18 @@ expect_contains "vm-library-check.sh choicejudge: ss \"ok\" \"package\" is the p
 expect_contains "vm-library-check.sh choicejudge: the one-string form is not the reply" "$(cj 's "ok" "system"' system)" "FAIL: the reply is not ok with the choice system"
 expect_contains "vm-library-check.sh choicejudge: another choice is refused" "$(cj 'ss "ok" "package"' system)" "FAIL: the reply is not ok with the choice system"
 expect_contains "vm-library-check.sh choicejudge: a status that is not ok is refused" "$(cj 'ss "unknown" ""' system)" "FAIL: the reply is not ok with the choice system"
+# RUY-1413: PlayWith returns status, app and origin (three strings, `sss`, Library1's underscore statuses).
+pwj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" pwjudge "${@:2}" 2>&1; }
+expect_contains "vm-library-check.sh pwjudge: the system choice" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system"' ok org.ruyaos.TestEmu system)" "PASS: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: no_app with nothing" "$(pwj 'sss "no_app" "" ""' no_app "" "")" "PASS: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: another origin fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system_all"' ok org.ruyaos.TestEmu system)" "FAIL: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: Session1's dashed status is not Library1's" "$(pwj 'sss "no-app" "" ""' no_app "" "")" "FAIL: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: another app fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu2" "item_all"' ok org.ruyaos.TestEmu item_all)" "FAIL: pw_judge"
+# RUY-1413 round 2: the playwith mode's temporary guest is the id of an "ok" CreateGuest reply, nothing otherwise.
+gid() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" guestid 2>&1; }
+[ "$(gid 'ssu "ok" "p11" 1')" = "p11" ] && pass "vm-library-check.sh guestid: the id of an ok CreateGuest" || fail "vm-library-check.sh guestid ok: '$(gid 'ssu "ok" "p11" 1')'"
+[ -z "$(gid 'ssu "not-allowed" "" 0')" ] && pass "vm-library-check.sh guestid: nothing for a refused CreateGuest" || fail "vm-library-check.sh guestid refused: '$(gid 'ssu "not-allowed" "" 0')'"
+[ -z "$(gid 'ssu "ok" "../p1" 1')" ] && pass "vm-library-check.sh guestid: nothing for an id that is no profile id" || fail "vm-library-check.sh guestid: a bad id gave '$(gid 'ssu "ok" "../p1" 1')'"
 # RUY-1056: the steam mode reads the steam: ids of ListItems (busctl's text), each once and sorted.
 sids="$(printf '%s\n' 'aa{sv} 3 7 "id" s "steam:70" "kind" s "game" 7 "id" s "flatpak:org.x.A" 7 "id" s "steam:220" "launch" s "steam://rungameid/220" "x" s "steam:220"' | bash "$here/vm-library-check.sh" steamids 2>&1 | tr '\n' ' ')"
 [ "$sids" = "steam:220 steam:70 " ] && pass "vm-library-check.sh steamids: the two steam: ids, once each" || fail "vm-library-check.sh steamids: '$sids'"
@@ -4425,6 +4437,63 @@ if tool == "busctl":
     elif member == "OpenEntry":
         allowed = who in ("root", "ruya-shell", "ruya-platform") or (who == "ruya-library" and "library_open" in bugs)
         print('sa(sh) "invalid-argument" 0' if allowed else denied)
+    elif member in ("Delete", "Move", "AddLocation", "RemoveLocation"):
+        # RUY-1399: the shell's members (org.ruyaos.Caller "shell"); Delete is built, the other three are not.
+        allowed = (who == "root" or (who == "ruya-shell" and "shell_denied" not in bugs)
+                   or (who == "ruya-platform" and member == "Delete" and "platform_delete" in bugs))
+        if not allowed:
+            print(denied)
+        elif member != "Delete":
+            print("Call failed: Unknown method '%s'" % member)
+        else:
+            import json, shutil
+            rest = args[args.index(member) + 1:]
+            ids = rest[2:2 + int(rest[1])]
+            path = os.path.join(rt, "state", "index.json")
+            try:
+                doc = json.load(open(path, encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = {"version": 1, "entries": []}
+            gone = [e for e in doc["entries"] if e["id"] in ids]
+            if "delete_keeps" not in bugs:
+                for e in gone:
+                    shutil.rmtree(os.path.join(rt, "coll", e["system"] or "needs-system", e["id"]), ignore_errors=True)
+            doc["entries"] = [e for e in doc["entries"] if e["id"] not in ids]
+            if gone:
+                json.dump(doc, open(path, "w", encoding="utf-8"))
+            print(" ".join(['sas "ok" %d' % len(gone)] + ['"%s"' % e["id"] for e in gone]))
+    elif member in ("ManageList", "ManageSystems", "Candidates", "GetSettings", "SetSetting", "ListLocations", "FixMatch"):
+        # RUY-1366, RUY-1399: ruya-platform's forwarded members; root and the shell call them too.
+        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_reads_denied" not in bugs)
+        if not allowed:
+            print(denied)
+        elif member == "FixMatch":
+            import json, shutil
+            rest = args[args.index(member) + 1:]
+            eid, key, value = rest[1], rest[3], rest[5]
+            path = os.path.join(rt, "state", "index.json")
+            try:
+                doc = json.load(open(path, encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = {"version": 1, "entries": []}
+            found = [e for e in doc["entries"] if e["id"] == eid]
+            if not found:
+                print('s "not-found"')
+                sys.exit(0)
+            e = found[0]
+            if key == "system":
+                if "fix_stays" not in bugs:
+                    os.makedirs(os.path.join(rt, "coll", value), exist_ok=True)
+                    shutil.move(os.path.join(rt, "coll", e["system"] or "needs-system", eid), os.path.join(rt, "coll", value, eid))
+                e["system"] = value
+            else:
+                e["title"] = value
+            json.dump(doc, open(path, "w", encoding="utf-8"))
+            print('s "ok"')
+        else:
+            print({"ManageList": 'saa{sv} "ok" 0', "ManageSystems": 'sa(ssut) "ok" 1 "nes" "N" 0 0',
+                   "Candidates": 'saa{sv} "not-found" 0', "GetSettings": 'sa{sv} "ok" 1 "artwork" b true',
+                   "SetSetting": 's "invalid-argument"', "ListLocations": 'saa{sv} "ok" 1'}[member])
     sys.exit(0)
 if tool == "journalctl" and "ruya-romimport@*" in line:
     print("ruya-romimport: done: 16 walked, 4 entries, 4 problems, 23176 bytes staged")
@@ -4739,6 +4808,32 @@ for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_n
     expect_contains "roms import: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms import: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+# RUY-1399: manage, the ROM Manager's members: who may call which, then FixMatch and Delete on a planted
+# collection (the fake GameData1 moves and removes the planted folders and rewrites the index as the service does).
+#@@ section roms-manage uses roms-fake
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(roms manage)"
+for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "PASS: ruya-platform may not call Delete" \
+    "PASS: ruya-platform may not call Move" "PASS: ruya-platform may not call AddLocation" "PASS: ruya-platform may not call RemoveLocation" \
+    "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-shell reaches AddLocation" "PASS: ruya-shell reaches RemoveLocation" \
+    "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
+    "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \
+    "PASS: ruya-platform may call FixMatch" "PASS: FixMatch files the set that needs a system under nes" "PASS: the set's folder moved whole to nes/" \
+    "PASS: FixMatch retitles the file" "PASS: the index files the set under nes and holds the new title" "PASS: Delete answers both ids" \
+    "PASS: their folders are gone" "PASS: the index no longer names them" "ALL CHECKS PASSED"; do
+    expect_contains "roms manage: $want" "$out" "$want"
+done
+expect_lacks "roms manage: no FAIL when all is well" "$out" "FAIL"
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/coll/needs-system" ] && [ ! -d "$rt/work/index-backup" ] \
+    && pass "roms manage: the planted entries are gone and the real index is back" || fail "roms manage: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
+for case in "platform_delete:FAIL: ruya-platform may not call Delete" "shell_denied:FAIL: ruya-shell may call Delete" \
+    "platform_reads_denied:FAIL: ruya-platform may call ManageList" "fix_stays:FAIL: the set's folder did not move whole" \
+    "delete_keeps:FAIL: a deleted entry's folder is left"; do
+    out="$(FAKE_BUG="${case%%:*}" roms manage)"
+    expect_contains "roms manage: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+rm -f "$rt/state/index.json"
 
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
 # cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch

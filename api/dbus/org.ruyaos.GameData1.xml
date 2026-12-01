@@ -8,8 +8,8 @@
   (its own system user, no capability, no network) on the system bus at /org/ruyaos/GameData1.
   The bus policy (org.ruyaos.GameData1.conf): root and ruya-shell call every method; ruya-platform,
   the ROM door of Platform1 (RUY-1306) and its manager door (ADR-048 A12, A12.2), calls only
-  ListEntries and OpenEntry and the manager's reads ManageList, ManageSystems, Candidates,
-  GetSettings, SetSetting and ListLocations (ADR-047, its per-method allow-list in
+  ListEntries and OpenEntry, the manager's reads ManageList, ManageSystems, Candidates,
+  GetSettings, SetSetting and ListLocations and the manager's FixMatch (ADR-047, its per-method allow-list in
   security-baseline.json "method_callers"); ruya-library calls only ListEntries (Library1's ROM
   items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. A method marked
   org.ruyaos.Caller "shell" is root's and ruya-shell's only, never in a per-method allow-list
@@ -17,15 +17,18 @@
   EntriesOn (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
   RemoveLocation (A12 point 4: the shell confirms, then calls them itself). The manager's calls
-  trust their caller for who may (A12.2 point 1: the admin gate of SetSetting is the door's and the
-  shell's). There is no profile argument and no per-profile state: the collection and its
+  trust their caller for who may (A12.2 point 1: the admin gate of SetSetting and FixMatch is the
+  door's and the shell's). There is no profile argument and no per-profile state: the collection and its
   settings are shared by every profile (ADR-048 point 2); a profile's grants are Platform1's.
 
   The collection: /var/lib/ruyaos/roms/<system>/<entry-id>/<member files, original names>
   (directories 0700, files 0644, all owned by ruya-gamedata). The index of the entries (titles,
   hashes, member names) is the service's own state, /var/lib/ruyaos/gamedata/index.json, written
-  only by the mover of an import (RUY-1310): each set is copied into a hidden folder, renamed into
-  place whole, and the index written once per job, so no half set is ever an entry. The manager's
+  by one writer: the mover of an import (RUY-1310), Delete and FixMatch (RUY-1399), one at a time.
+  Each set is copied into a hidden folder, renamed into place whole, and the index written once per
+  job, so no half set is ever an entry; what a change will touch is planned first in pending.json
+  beside the index, and the service's start makes the collection agree with the index again after a
+  crash (no half entry, no folder the index does not name). The manager's
   settings are a second small file beside it, settings.json (a damaged one is moved aside to
   settings.json.corrupt and the defaults are served, the job-table rule of ruya-jobs). No method
   takes or returns a path.
@@ -54,16 +57,26 @@
                         "internal" or 32 lowercase hex digits, a state that is not one of its three
                         words, a limit above 500; Candidates: a query longer than 256 bytes or not
                         plain text; SetSetting: a key the Settings record does not have, a value of
-                        another type
-    "not-found"         OpenEntry, Candidates: no entry has that id
+                        another type; Delete: no id or more than 500, an id that is not 32 lowercase
+                        hex digits; FixMatch: a fix that is not exactly one key of its three, each a
+                        string, a title that is empty, longer than 256 bytes or not plain text, a
+                        system that is not in systems.toml, a match longer than 64 bytes or not plain
+                        text, a system that would make the entry a duplicate (another entry of that
+                        system has the same member sha1s)
+    "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: no
+                        identification database entry has that match (none exists yet)
     "not-allowed"       planned (ADR-048 A12.2 point 1, RUY-1384): CancelJob, the profile it is
                         given may not cancel that job (a non-admin another profile's job, an empty
                         profile); ruya-platform's manager door forwards it unchanged
+    "busy"              Delete, FixMatch: an import job or another change of the collection runs;
+                        nothing was changed (ask again when it ended)
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
                         SetSetting: the settings file could not be written (the setting is
-                        unchanged); ListLocations: the free space could not be read
+                        unchanged); ListLocations: the free space could not be read; Delete,
+                        FixMatch: the index or a folder could not be written (nothing changed, or
+                        the service's next start completes or takes back the change)
 -->
 <node>
   <interface name="org.ruyaos.GameData1">
@@ -234,6 +247,26 @@
       <arg name="candidates" type="aa{sv}" direction="out"/>
     </method>
 
+    <!-- Corrects the entry `id` (a set whole, every member) with exactly one key of `fix`, a string:
+           title   the new display title (leading and trailing white space removed; then 1 to 256
+                   bytes of plain text)
+           system  a system id of systems.toml: the entry is filed under that system (an entry that
+                   needs a system gets one); its folder moves from <old>/<id> to <system>/<id>,
+                   all or nothing, with its plan in pending.json, so a crash at any step leaves the
+                   folder where the index says. Refused ("invalid-argument") when another entry of
+                   that system has the same member sha1s (the import's duplicate rule)
+           match   an identification database entry (a Candidates match): no database exists yet,
+                   so a match of its form is "not-found"
+         A fix that changes nothing is "ok" and writes nothing. A changed entry's id goes out in
+         EntriesChanged's `changed`. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
+         It waits for no import: while a job or another change runs it is "busy". Statuses: "ok",
+         "invalid-argument", "not-found", "busy", "failed". -->
+    <method name="FixMatch">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="fix" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- The console-wide manager settings (settings.json beside the index; absent or moved aside
          as damaged: the defaults).
 
@@ -274,9 +307,16 @@
       <arg name="locations" type="aa{sv}" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; RUY-1399):
-         the shell deletes the entries `ids` (1 to 500; a set goes whole, all or nothing) after the
-         player confirmed, and is answered the ids removed. -->
+    <!-- The shell deletes the entries `ids` (1 to 500 entry ids; one written twice counts once)
+         after the player confirmed (ADR-048 A12 point 4), and is answered the ids it removed, in
+         the order asked; an id no entry has is left out, not an error. A set goes whole: the index
+         stops naming the entry first (the plan in pending.json written before), then its folder
+         and every member are removed, never through a link; a crash at any step leaves either the
+         whole entry or none of it, and the service's next start removes what the index no longer
+         names. An app holding an fd of a member keeps reading it (the file goes with its last fd).
+         The removed ids go out in EntriesChanged's `removed`. It waits for no import: while a job
+         or another change runs it is "busy". Statuses: "ok", "invalid-argument", "busy",
+         "failed". -->
     <method name="Delete">
       <annotation name="org.ruyaos.Caller" value="shell"/>
       <arg name="ids" type="as" direction="in"/>
@@ -318,8 +358,9 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a delete removed (later, RUY-1399), `changed` those whose record changed
-         (always empty in v1). Never all three empty. A hint: a follower reads the records with
+         `removed` those a Delete removed, `changed` the one a FixMatch changed. At most 500 ids
+         across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three
+         empty, which means "list again"; otherwise never all three empty. A hint: a follower reads the records with
          ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus
          policy lets ruya-library receive exactly this signal (image/security-baseline.json
          "service_signals" and "signal_followers"). -->

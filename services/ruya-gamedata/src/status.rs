@@ -8,16 +8,19 @@ pub enum Status {
     /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1384); in the header already, because
     /// ruya-platform's manager door forwards it.
     NotAllowed,
+    /// Delete, FixMatch: an import job or another change holds the collection (`Shared::try_job`).
+    Busy,
     Failed,
 }
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 5] = [
+    pub const ALL: [Status; 6] = [
         Status::Ok,
         Status::InvalidArgument,
         Status::NotFound,
         Status::NotAllowed,
+        Status::Busy,
         Status::Failed,
     ];
 
@@ -27,6 +30,7 @@ impl Status {
             Status::InvalidArgument => "invalid-argument",
             Status::NotFound => "not-found",
             Status::NotAllowed => "not-allowed",
+            Status::Busy => "busy",
             Status::Failed => "failed",
         }
     }
