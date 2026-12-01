@@ -316,14 +316,18 @@ fn is_placeholder(listed: &str, id: &str) -> bool {
 /// `Name=` (every launchable app has one, and it is the name the app calls itself), then the
 /// installed metainfo `<name>`; the id is the last resort. A listed name that merely equals the
 /// last id part ("Notes" for `org.ruyaos.Notes`) is kept when the files do not say otherwise.
+/// Every name is somebody else's text (the remote's catalog, the app's own files), so the result is
+/// clipped (`catalog::clip`); a name that is nothing after that falls back to the id.
 fn title_of(id: &str, listed: &str, desktop: Option<&str>, metainfo: Option<&str>) -> String {
-    if !is_placeholder(listed, id) {
-        return listed.to_owned();
-    }
-    desktop
-        .and_then(desktop_name)
-        .or_else(|| metainfo.and_then(metainfo_name))
-        .unwrap_or_else(|| if listed.is_empty() { id } else { listed }.to_owned())
+    let named = if is_placeholder(listed, id) {
+        desktop
+            .and_then(desktop_name)
+            .or_else(|| metainfo.and_then(metainfo_name))
+            .unwrap_or_else(|| listed.to_owned())
+    } else {
+        listed.to_owned()
+    };
+    crate::catalog::clip(&named).unwrap_or_else(|| id.to_owned())
 }
 
 /// The ids of the rows whose origin (third column) is the remote `ruya-play` installs from.
@@ -519,6 +523,58 @@ mod tests {
             ),
             "TestGame"
         );
+    }
+
+    /// Every name is third-party text (RUY-1435): the listed one, the desktop entry's and the
+    /// metainfo's lose control characters and bidirectional overrides and are cut at
+    /// `MAX_TEXT_CHARS`; a name that is nothing after that is the id. `ListItems` serves these
+    /// titles and `PlayWithCandidates` the same ones (`play_with::candidates`).
+    #[test]
+    fn hostile_names_are_clipped_from_every_source() {
+        let id = "org.example.TestGame";
+        let hostile = |name: &str| format!("\u{7} \u{202e}{name}\u{2066}\u{1b}\u{9b}");
+        let big = "A".repeat(1 << 20);
+        let listed_row = |name: &str| format!("{id}\t{name}\ttest\n");
+        let desktop = |name: &str| format!("[Desktop Entry]\nName={name}\n");
+        let metainfo = |name: &str| format!("<component><name>{name}</name></component>");
+        let clipped = "A".repeat(crate::catalog::MAX_TEXT_CHARS);
+
+        for name in [hostile("Evil"), big.clone()] {
+            let want = if name.len() > 1000 { &clipped } else { "Evil" };
+            assert_eq!(title_with(&listed_row(&name), None, None), want, "listed");
+            assert_eq!(
+                title_with(PLACEHOLDER, Some(&desktop(&name)), None),
+                want,
+                "desktop"
+            );
+            assert_eq!(
+                title_with(PLACEHOLDER, None, Some(&metainfo(&name))),
+                want,
+                "metainfo"
+            );
+        }
+        // Nothing left of the name: the id.
+        let nothing = hostile("");
+        assert_eq!(title_with(&listed_row(&nothing), None, None), id);
+        assert_eq!(title_with(PLACEHOLDER, Some(&desktop(&nothing)), None), id);
+
+        // The served titles: a hostile emulator's name reaches PlayWithCandidates clipped.
+        let systems = ruya_systems::Systems::parse(SYSTEMS).unwrap();
+        let emu = emulator("psx").replace("<name>Emu</name>", &format!("<name>{big}</name>"));
+        let row = "org.example.Emu\tEmu\tflathub\n";
+        let lister = FixtureLister::new(row)
+            .with_desktop("org.example.Emu", &desktop(&hostile("Evil Emu")))
+            .with_metainfo("org.example.Emu", &emu);
+        let items = parse_list(row, &lister, Some(&systems));
+        assert_eq!(items[0].title, "Evil Emu");
+        assert_eq!(
+            crate::play_with::candidates(&items, "psx")[0].name,
+            "Evil Emu"
+        );
+        let row = format!("org.example.Emu\t{big}\tflathub\n");
+        let lister = FixtureLister::new(&row).with_metainfo("org.example.Emu", &emu);
+        let items = parse_list(&row, &lister, Some(&systems));
+        assert_eq!(crate::play_with::candidates(&items, "psx")[0].name, clipped);
     }
 
     #[test]
