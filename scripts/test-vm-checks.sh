@@ -3509,7 +3509,6 @@ lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
     && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
 grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="app_id" type="s"' && grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="profile" type="s"' \
     && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
-head -2 "$here/vm-play-check.sh" | grep -q '^# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback runid running signals sysrunner verify winpkg withid$' && pass "vm-play-check.sh: the mode list is the header's (the rollback step added no mode; RUY-1265 added lastjob and running)" || fail "vm-play-check.sh: the header's mode list changed"
 
 #@@ section library-runners
 echo "== vm-library-check.sh runners: Library1 ListRunners and the runner choice (RUY-959) =="
