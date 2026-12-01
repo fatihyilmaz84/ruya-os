@@ -84,10 +84,11 @@ pub fn merge(steam: Vec<Item>, flatpak: Vec<Item>) -> Vec<Item> {
 /// `play.json`, a profile's Steam item).
 pub const MAX_TEXT_CHARS: usize = 120;
 
-/// Text from a file this service does not control, as an item shows it: control characters
-/// stripped, trimmed, cut at `MAX_TEXT_CHARS`; `None` when nothing is left.
+/// Text from a file this service does not control, as an item shows it: control characters and
+/// bidirectional overrides stripped (`ruya_ids::plain_char`), trimmed, cut at `MAX_TEXT_CHARS`;
+/// `None` when nothing is left.
 pub fn clip(s: &str) -> Option<String> {
-    let clean: String = s.chars().filter(|c| !c.is_control()).collect();
+    let clean: String = s.chars().filter(|&c| ruya_ids::plain_char(c)).collect();
     let clean = clean.trim();
     (!clean.is_empty()).then(|| clean.chars().take(MAX_TEXT_CHARS).collect())
 }
@@ -206,6 +207,9 @@ mod tests {
     fn clip_strips_control_characters_trims_and_cuts() {
         assert_eq!(clip("  a\u{7}b\nc  ").as_deref(), Some("abc"));
         assert_eq!(clip(" \t\n "), None);
+        // A bidirectional override or isolate would reorder what the shell shows around it.
+        assert_eq!(clip("a\u{202e}b\u{2066}c\u{2069}").as_deref(), Some("abc"));
+        assert_eq!(clip("\u{202e}\u{2067}"), None);
         assert_eq!(
             clip(&"\u{e9}".repeat(130)).unwrap().chars().count(),
             MAX_TEXT_CHARS
