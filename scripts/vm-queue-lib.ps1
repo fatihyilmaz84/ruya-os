@@ -268,6 +268,26 @@ function Get-VmDispatchedModes([string]$Path) {
     return @{ modes = @($found | Sort-Object); default = $default; unreadable = @($unreadable) }
 }
 
+# What is wrong with a script's modes (the lint's side, RUY-1287): no `# modes:` line, a dispatch that cannot
+# be read, a mode the script dispatches but the line does not list, a mode the line lists but the script does
+# not dispatch. Both directions, for any script: adding a mode to the line and the case together needs no
+# other edit (nothing pins the list). Returns the messages (none: fine).
+function Get-VmModesProblems([string]$Path) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $listed = Get-VmModes $Path
+    if ($null -eq $listed) { $out.Add("no '# modes: <mode> ...' line ('# modes: none' when it takes no mode)"); return $out.ToArray() }
+    $dispatch = Get-VmDispatchedModes $Path
+    foreach ($u in $dispatch.unreadable) {
+        $out.Add("cannot read the mode dispatch ($u); use mode=`"`${1:-...}`" + case `"`$mode`" (see Get-VmDispatchedModes), or '# modes: none' and no `$1`/`$@`/`$*` outside functions")
+    }
+    $dispatched = @($dispatch.modes)
+    $missing = @($dispatched | Where-Object { $_ -notin $listed })
+    $extra = @($listed | Where-Object { $_ -notin $dispatched })
+    if ($missing) { $out.Add("dispatches but does not list in '# modes:': $($missing -join ' ')") }
+    if ($extra) { $out.Add("lists in '# modes:' but does not dispatch: $($extra -join ' ')") }
+    return $out.ToArray()
+}
+
 # The packages and ruya-pack the .play checks copy:
 # @{ files = <paths that exist>; ready = <native sample and ruya-pack exist>; windows = <the Windows sample exists> }.
 # The Windows sample (launch-windows, RUY-902, and bundled, RUY-1248) needs the MinGW cross compilers in WSL; without

@@ -70,17 +70,8 @@ foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.ps1") {
 
 # 1c. The modes line (RUY-860): the queue reads it, so it must say what the script dispatches.
 foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
-    $listed = Get-VmModes $f.FullName
-    if ($null -eq $listed) { $problems.Add("scripts/$($f.Name): no '# modes: <mode> ...' line ('# modes: none' when it takes no mode)"); continue }
-    $dispatch = Get-VmDispatchedModes $f.FullName
-    foreach ($u in $dispatch.unreadable) {
-        $problems.Add("scripts/$($f.Name): cannot read the mode dispatch ($u); use mode=`"`${1:-...}`" + case `"`$mode`" (see Get-VmDispatchedModes), or '# modes: none' and no `$1`/`$@`/`$*` outside functions")
-    }
-    $dispatched = @($dispatch.modes)
-    $missing = @($dispatched | Where-Object { $_ -notin $listed })
-    $extra = @($listed | Where-Object { $_ -notin $dispatched })
-    if ($missing) { $problems.Add("scripts/$($f.Name): dispatches but does not list in '# modes:': $($missing -join ' ')") }
-    if ($extra) { $problems.Add("scripts/$($f.Name): lists in '# modes:' but does not dispatch: $($extra -join ' ')") }
+    foreach ($p in @(Get-VmModesProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
+    if ($null -eq (Get-VmModes $f.FullName)) { continue }
     # the `# needs:` lines (RUY-1163): readable, a known keyword, every mode named is one the script lists
     foreach ($p in @(Get-VmNeedsProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
     foreach ($p in @(Get-VmSignsOutProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
@@ -241,6 +232,21 @@ try {
         if ($s.unreadable -eq 0 -and ($d.modes -join " ") -ne $s.modes) { $problems.Add("mode dispatch fixture '$($s.name)': read modes '$($d.modes -join ' ')', want '$($s.modes)'") }
         if ($s.ContainsKey("default") -and $d.default -ne $s.default) { $problems.Add("mode dispatch fixture '$($s.name)': default mode '$($d.default)', want '$($s.default)'") }
         if ($d.unreadable.Count -ne $s.unreadable) { $problems.Add("mode dispatch fixture '$($s.name)': $($d.unreadable.Count) unreadable lines, want $($s.unreadable)") }
+    }
+    # The header against the case, both directions (RUY-1287): a clean pair has no problem, a header naming a mode
+    # the case does not handle and a case handling a mode the header does not name each fail, a missing line fails.
+    $agree = @(
+        @{ name = "agree"; want = ""; header = "# modes: check extra"; labels = @("check", "extra") },
+        @{ name = "header-only"; want = "lists in '# modes:' but does not dispatch: ghost"; header = "# modes: check extra ghost"; labels = @("check", "extra") },
+        @{ name = "case-only"; want = "dispatches but does not list in '# modes:': extra"; header = "# modes: check"; labels = @("check", "extra") },
+        @{ name = "no-header"; want = "no '# modes:"; header = "# a comment"; labels = @("check") }
+    )
+    foreach ($a in $agree) {
+        $ap = Join-Path $qs "agree-$($a.name).sh"
+        [IO.File]::WriteAllText($ap, "#!/usr/bin/env bash`n$($a.header)`nmode=`"`${1:-check}`"`ncase `"`$mode`" in`n" + (($a.labels | ForEach-Object { "    $_) ;;`n" }) -join "") + "esac`n")
+        $got = (@(Get-VmModesProblems $ap) -join " | ")
+        if ($a.want -eq "" -and $got) { $problems.Add("modes fixture '$($a.name)': a header that agrees with its case has a problem: $got") }
+        if ($a.want -ne "" -and $got -notlike "*$($a.want)*") { $problems.Add("modes fixture '$($a.name)': want a problem containing '$($a.want)', got: '$got'") }
     }
     $rules = @(
         @{ check = "vm-a-check.sh"; skip = $false },
