@@ -52,8 +52,9 @@ pub const MAX_MEMBERS: usize = ruya_ids::MAX_ENTRY_MEMBERS;
 pub const MAX_TITLE: usize = 256;
 /// The longest region, in bytes.
 pub const MAX_REGION: usize = 64;
-/// The most entries one page has, and the most sha1s or ids a filter names.
-pub const MAX_PAGE: usize = 500;
+/// The most entries one page has, and the most sha1s or ids a filter names (`ruya_ids::MAX_PAGE`,
+/// the one number the door shares).
+pub const MAX_PAGE: usize = ruya_ids::MAX_PAGE;
 /// The location id of the internal collection (/var/lib/ruyaos/roms; ADR-048 A12.1 point 1): the
 /// one location of v1.
 pub const INTERNAL_LOCATION: &str = "internal";
@@ -1097,6 +1098,11 @@ pub(crate) mod tests {
         assert!(index.page(&all, 40, 10).is_empty());
         assert!(index.page(&all, u32::MAX, 10).is_empty());
         assert!(index.page(&all, 0, 0).is_empty());
+    }
+
+    #[test]
+    fn the_page_cap_is_the_one_the_door_shares() {
+        assert_eq!(MAX_PAGE, ruya_ids::MAX_PAGE);
     }
 
     #[test]
