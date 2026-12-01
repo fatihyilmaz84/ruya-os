@@ -6,7 +6,8 @@ The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand 
 
 - **Merged (3):** RUY-1428 (tst_apps icon wait; cause never reproduced, so if `tst_apps` flakes again, reopen), RUY-1435 (`catalog::clip` now uses `ruya_ids::plain_char`, strips bidi; `title_of` clips every branch), RUY-1436 (docs: x-ruya-systems rules and emulator fragment). Gate: 2638 QML passed, 0 failed. Filed inbox RUY-1439 (samples/hello-emulator), RUY-1440 (real-lister 256 KiB cap test). Range lead-61: 350f257e..HEAD. D: 93 GB free after `cargo clean`.
 - **No simple ROM Manager ticket is buildable:** RM-0..RM-4 (1408-1412) wait on the spikes (109, 1391, 1385), DS-1 (1403) and Kit-1. Small ones left: 1429 (MAX_PAGE), 1425 (Dell bench), 1432, 1382 (the clip part of it is done now), 1433.
-- **RUY-1423 still In Review, PARTIAL (hard, security; needs the full test first, then an Opus review).** The owner asked for simple tasks only and weekly usage was 72 %, so I left it. Worktree `D:\dev\RuyaOS-worktrees\RUY-1423` kept.
+- **RUY-1423 merged later the same session (owner: "review 1423 first"):** Opus review APPROVE, no blocking findings; gate ALL GREEN (2638 QML). Its own branch run had two reds that were not its code: `cargo deny` RUSTSEC-2026-0624 on sevenz-rust2 (main was red on it too: dated ignore in `services/deny.toml`, upgrade = RUY-1445, builder, complex) and a `ruya-session` timing assert (RUY-1446, load flake). Follow-ups: RUY-1441 (IPAddressDeny ranges; never deny 64:ff9b::/96), 1442 (F-1c: 40 games = 40 handshakes, design first), 1443, 1444. The branch needed a merge of main first (one conflict in PATTERNS.md, resolved). VM queue (RUY-390 comment): `vm-romfetch-check.sh unit`, `fetch`; the first image build also proves ring compiles in the image.
+- **The unlocked ROM Manager chain now:** ID-1 = RUY-1418 (after 1423, now free) still needs the spike results; 1421, 1382 also touch this area.
 
 ## State after lead-60 (Sonnet, 2026-11-30/12-01; the owner was present; owner priority: the ROM Manager)
 
@@ -38,6 +39,6 @@ The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand 
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-01 (lead-61) | 350f257e..HEAD | 3 merged (1428, 1435, 1436); 1423 open | 0 blocking; my pre-build review widened 1435 (bidi in `clip`); 2 inbox filed | 2638 QML, 0 failed | not run (no image) |
+| 2026-12-01 (lead-61) | 350f257e..HEAD | 4 merged (1428, 1435, 1436, 1423) | 0 blocking; my pre-build review widened 1435 (bidi in `clip`); 8 inbox filed (1439-1446) | 2638 QML, 0 failed (2 gates) | not run (no image) |
 | 2026-12-01 (lead-60) | 53eb114a..HEAD | 9 merged (1397, 1389, 1393, 1417, 1366, 1398, 1394, 1399, 1413); 1423, 1428 open | round 2 on 1393, 1366, 1399, 1413; 17 inbox filed; 25 ROM Manager tickets planned; ADRs 015 A1, 048 A13, A14, A14.6 | 2629 QML, 0 failed (3 gates, one red then green: tst_apps flake) | image 0.0.113 failed in slim, not rebuilt |
 | 2026-11-30 (lead-59) | a420a975..HEAD | 10 merged | round 2 on 1309, 1310, 1387; 8 inbox filed; A12.2 | 2629 QML | 0.0.113 build started |
