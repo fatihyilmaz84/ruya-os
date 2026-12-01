@@ -17,6 +17,8 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "2026-11-10: zvariant unmaintained, merged into zbus 6; no safe upgrade within zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "2026-11-10: zbus_names unmaintained, merged into zbus 6; no safe upgrade within zbus 5" },
     { id = "RUSTSEC-2026-0372", reason = "2026-11-10: zvariant_derive unmaintained, merged into zbus 6; no safe upgrade within zbus 5" },
+    # sevenz-rust2 0.20 -> >=0.21.1 is a breaking API upgrade of the ROM import helper's archive reader.
+    { id = "RUSTSEC-2026-0624", reason = "2026-12-01: sevenz-rust2 built-in extraction could write outside its destination; ruya-romimport never calls an extraction function (it reads entries through Archive and BlockDecoder into its own staging, and checks every name itself); needs the 0.21.1 upgrade, RUY-1445" },
 ]
 
 [licenses]
