@@ -181,10 +181,42 @@ Item {
             compare(launchItemStatus("flatpak:org.example.Racer", "nobody"), "unknown-profile")
             compare(launchItemStatus("steam:70", "nobody"), "unknown-profile")
             compare(launchItemStatus("steam:70", ""), "invalid")
-            for (const bad of ["", "flatpak:", "steam:", "steam:7a", "play:x", "org.example.Racer"])
+            for (const bad of ["", "flatpak:", "steam:", "steam:7a", "play:x", "org.example.Racer", "rom:",
+                               "rom:0123", "rom:0123456789ABCDEF0123456789ABCDEF"])
                 compare(launchItemStatus(bad, "p1"), "invalid", bad)
             compare(launched.count, 1, "launchItem answers with launchItemFinished only")
             compare(Session.running.length, 1, "no refused Steam game left a record")
+        }
+
+        // LaunchItem of a ROM (RUY-1414, ADR-048 A13.3), as ruya-session: without the player's choice it is
+        // "no-app" and nothing is granted or started; with one the chosen app is granted the ROM, then runs
+        // with the ROM as its item; a running emulator is "already-running" whatever it plays.
+        function test_launch_rom_item() {
+            const rom = "rom:0123456789abcdef0123456789abcdef"
+            const other = "rom:fedcba9876543210fedcba9876543210"
+            compare(launchItemStatus(rom, "p1"), "no-app")
+            compare(Session.mockCalls(), [], "nothing granted without a choice")
+            compare(Session.running.length, 0)
+
+            Session.mockRomApp(rom, "org.example.Emu")
+            Session.mockRomApp(other, "org.example.Emu")
+            compare(launchItemStatus(rom, ""), "invalid")
+            compare(launchItemStatus(rom, "nobody"), "unknown-profile")
+            const first = launchItemAnswer(rom, "p1")
+            compare(first.status, "ok")
+            compare(Session.mockCalls(), ["grant 0123456789abcdef0123456789abcdef org.example.Emu"])
+            tryVerify(() => Session.running.length === 1)
+            const r = Session.running[0]
+            compare([r.instance, r.appId, r.item, r.parent], [first.instance, "org.example.Emu", rom, ""])
+            compare(launchItemStatus(other, "p1"), "already-running")
+            compare(launchItemStatus("flatpak:org.example.Emu", "p1"), "already-running")
+            compare(Session.mockCalls().length, 1, "a refused launch grants nothing")
+
+            Session.mockRomApp(other, "")
+            compare(launchItemStatus(other, "p2"), "no-app", "a cleared choice is no choice")
+            Session.mockRomApp(other, "org.nope.Missing")
+            compare(launchItemStatus(other, "p2"), "unknown-app")
+            compare(Session.running.length, 1)
         }
 
         // LaunchItem of a Steam game (RUY-1067), as ruya-session: Steam is launched with the game or

@@ -32,7 +32,7 @@ use ruya_play_format::{EntryKind as ZipKind, Source, ZipRules, ZipSource};
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 
 use crate::import::{fatal, member_fits, Drive, Found, Job, Place, Stop};
-use crate::limits::Limits;
+use crate::limits::{Limits, MAX_DICTIONARY};
 use crate::names::{self, archive_kind, ArchiveKind, Names};
 use crate::problem::Problem;
 use crate::sets::{set_kind, ItemKind};
@@ -347,12 +347,54 @@ fn kind_7z(e: &ArchiveEntry) -> Kind {
     Kind::File
 }
 
+/// The memory limit, in KiB, `sevenz-rust2` checks each decoder against (sevenz-rust2 0.27
+/// decoder.rs:124-158): the larger of an LZMA decoder with the largest probability model (lc 8,
+/// lp 4) and an LZMA2 decoder, each of a [`MAX_DICTIONARY`] dictionary, by lzma-rust2's own
+/// formulas (lzma_reader.rs:29, lzma2_reader.rs:53). [`crate::header7z`] refuses a larger
+/// dictionary first, to the byte, as [`Problem::DictionaryTooLarge`]; this is the library's
+/// refusal behind it, to the KiB. The same value caps the library's header buffer
+/// (reader.rs:650), far above the [`crate::limits::MAX_7Z_HEADER`] the header check allows.
+pub fn memory_limit_7z_kib() -> usize {
+    const DICTIONARY: u32 = MAX_DICTIONARY as u32;
+    const _: () = assert!(MAX_DICTIONARY == DICTIONARY as u64);
+    // Both inputs are valid (lc <= 8, lp <= 4, the dictionary under 4 GiB); an error would refuse
+    // every coder, never allow one.
+    let lzma = lzma_rust2::lzma_get_memory_usage(DICTIONARY, 8, 4).unwrap_or(0);
+    lzma.max(lzma_rust2::lzma2_get_memory_usage(DICTIONARY)) as usize
+}
+
+/// `sevenz-rust2`'s read of a 7z's header, its encoded header decoded under
+/// [`memory_limit_7z_kib`]; any refusal is [`Problem::BadArchive`].
+pub fn read_7z<R: Read + Seek>(reader: &mut R) -> Result<Archive, Problem> {
+    Archive::read_with_memory_limit(reader, &Password::empty(), memory_limit_7z_kib())
+        .map_err(|_| Problem::BadArchive)
+}
+
+/// Decodes block `b` of `archive`, single-threaded, each coder under [`memory_limit_7z_kib`],
+/// and hands every entry of it to `each` (`Ok(false)` skips the rest of the block); a refusal or
+/// damaged data is [`Problem::BadArchive`].
+pub fn decode_7z_block<R, F>(
+    archive: &Archive,
+    b: usize,
+    reader: &mut R,
+    mut each: F,
+) -> Result<(), Problem>
+where
+    R: Read + Seek,
+    F: FnMut(&ArchiveEntry, &mut dyn Read) -> Result<bool, sevenz_rust2::Error>,
+{
+    let password = Password::empty();
+    BlockDecoder::new_with_memory_limit(1, memory_limit_7z_kib(), b, archive, &password, reader)
+        .for_each_entries(&mut each)
+        .map(|_| ())
+        .map_err(|_| Problem::BadArchive)
+}
+
 fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> Result<(), Refused> {
     let refuse = |p| Refused::Archive(p, String::new());
     // The header is read from the device once; the library reads the checked bytes.
     let mut reader = crate::header7z::check(reader, u.limits.archive_entries).map_err(refuse)?;
-    let password = Password::empty();
-    let archive = Archive::read(&mut reader, &password).map_err(|_| refuse(Problem::BadArchive))?;
+    let archive = read_7z(&mut reader).map_err(refuse)?;
     // The header check counted the files already; the library's own count is checked again.
     if archive.files.len() > u.limits.archive_entries {
         return Err(refuse(Problem::TooManyEntries));
@@ -360,26 +402,21 @@ fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> R
     for b in 0..archive.blocks.len() {
         u.begin_segment();
         let mut stopped = None;
-        let decoded = BlockDecoder::new(1, b, &archive, &password, &mut reader).for_each_entries(
-            &mut |entry: &ArchiveEntry, r: &mut dyn Read| match u.entry(
-                job,
-                &entry.name,
-                kind_7z(entry),
-                entry.size,
-                r,
-                true,
-            ) {
+        // `Ok(false)` makes the library skip the rest of the block (since 0.25) without decoding
+        // it; the archive is then refused whole on `stopped`, so nothing of it is read again.
+        let decoded = decode_7z_block(&archive, b, &mut reader, |entry, r| {
+            match u.entry(job, &entry.name, kind_7z(entry), entry.size, r, true) {
                 Ok(()) => Ok(true),
                 Err(e) => {
                     stopped = Some(e);
                     Ok(false)
                 }
-            },
-        );
+            }
+        });
         if let Some(e) = stopped {
             return Err(e);
         }
-        decoded.map_err(|_| refuse(Problem::BadArchive))?;
+        decoded.map_err(refuse)?;
     }
     // Entries without data (empty files, folders) are in no block.
     for (i, entry) in archive.files.iter().enumerate() {

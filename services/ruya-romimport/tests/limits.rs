@@ -9,11 +9,13 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::rc::Rc;
 
 use common::*;
+use ruya_romimport::archive;
 use ruya_romimport::header7z;
 use ruya_romimport::import;
 use ruya_romimport::import::Ended;
 use ruya_romimport::limits::{
-    Limits, MAX_DEPTH, MAX_NAME, MAX_PATH, RESERVE_BYTES, SPACE_CHECK_BYTES,
+    Limits, MAX_7Z_HEADER, MAX_DEPTH, MAX_DICTIONARY, MAX_NAME, MAX_PATH, RESERVE_BYTES,
+    SPACE_CHECK_BYTES,
 };
 use ruya_romimport::problem::{Failure, Problem};
 use ruya_romimport::stage::MemoryStage;
@@ -315,16 +317,9 @@ fn an_archive_inside_an_archive_is_not_unpacked() {
 #[test]
 fn a_7z_dictionary_over_64_mib_is_refused_before_it_is_decoded() {
     let mut s = seven_z(&[("a.nes", &bytes("a", 100))], false);
-    let (at, size) = header_7z(&s);
+    let (at, _) = header_7z(&s);
     assert_eq!(s[at], 0x01, "a small archive's header is written plain");
-    // The LZMA2 coder: flags 0x21 (id size 1, properties), id 0x21, 1 property byte.
-    let header = &s[at..at + size];
-    let p = header
-        .windows(3)
-        .position(|w| w == [0x21, 0x21, 0x01])
-        .expect("the LZMA2 coder")
-        + at
-        + 3;
+    let p = lzma2_dictionary_at(&s);
     s[p] = 28;
     reseal_7z(&mut s);
     let run = common::run(&one_archive("x.7z", s.clone()));
@@ -336,8 +331,20 @@ fn a_7z_dictionary_over_64_mib_is_refused_before_it_is_decoded() {
     assert!(run.entries().is_empty());
 }
 
-#[test]
-fn a_7z_with_an_encoded_header_reads_and_a_broken_start_header_does_not() {
+/// Where the dictionary byte of the one LZMA2 coder of a plain 7z header is.
+fn lzma2_dictionary_at(s: &[u8]) -> usize {
+    let (at, size) = header_7z(s);
+    // The LZMA2 coder: flags 0x21 (id size 1, properties), id 0x21, 1 property byte.
+    s[at..at + size]
+        .windows(3)
+        .position(|w| w == [0x21, 0x21, 0x01])
+        .expect("the LZMA2 coder")
+        + at
+        + 3
+}
+
+/// A solid 7z of 60 files whose header `sevenz-rust2` writes encoded (similar names compress).
+fn encoded_7z() -> Vec<u8> {
     let data: Vec<Vec<u8>> = (0..60).map(|n| bytes(&format!("{n}"), 50)).collect();
     let names: Vec<String> = (0..60)
         .map(|n| format!("Some Long Game Title (Europe) (Rev {n}).nes"))
@@ -347,7 +354,70 @@ fn a_7z_with_an_encoded_header_reads_and_a_broken_start_header_does_not() {
         .map(String::as_str)
         .zip(data.iter().map(Vec::as_slice))
         .collect();
-    let s = seven_z(&files, true);
+    seven_z(&files, true)
+}
+
+#[test]
+fn the_library_refuses_a_7z_dictionary_over_the_cap_behind_the_header_check() {
+    // header7z refuses these first (the test above); here they reach sevenz-rust2 directly, as if
+    // the header check had let them through, and its own memory limit refuses them.
+    let limit = archive::memory_limit_7z_kib() as u64;
+    assert!(
+        (MAX_DICTIONARY / 1024..MAX_DICTIONARY / 1024 + (8 << 10)).contains(&limit),
+        "the dictionary cap plus the decoder's model: {limit} KiB"
+    );
+    assert!(
+        limit * 1024 >= MAX_7Z_HEADER,
+        "the same limit caps the header buffer"
+    );
+    let entries = |s: &[u8]| -> Result<usize, Problem> {
+        let mut r = io::Cursor::new(s);
+        let a = archive::read_7z(&mut r)?;
+        let mut n = 0;
+        archive::decode_7z_block(&a, 0, &mut r, |_, data| {
+            n += 1;
+            io::copy(data, &mut io::sink())?;
+            Ok(true)
+        })?;
+        Ok(n)
+    };
+    // A block's LZMA2 coder (a plain header): 64 MiB decodes, 96 MiB is refused before an entry.
+    let mut s = seven_z(&[("a.nes", &bytes("a", 100))], false);
+    let p = lzma2_dictionary_at(&s);
+    s[p] = 28;
+    reseal_7z(&mut s);
+    assert_eq!(entries(&s), Ok(1), "64 MiB is the cap");
+    s[p] = 29;
+    reseal_7z(&mut s);
+    assert_eq!(entries(&s), Err(Problem::BadArchive));
+    // The encoded header's LZMA coder: flags 0x23 (id size 3, properties), id 03 01 01, 5
+    // property bytes (lc/lp/pb, then the dictionary, little-endian).
+    let mut s = encoded_7z();
+    let (at, size) = header_7z(&s);
+    assert_eq!(s[at], 0x17, "the header is encoded");
+    let d = s[at..at + size]
+        .windows(5)
+        .position(|w| w == [0x23, 0x03, 0x01, 0x01, 0x05])
+        .expect("the encoded header's LZMA coder")
+        + at
+        + 6;
+    s[d..d + 4].copy_from_slice(&(MAX_DICTIONARY as u32).to_le_bytes());
+    reseal_7z(&mut s);
+    assert!(
+        archive::read_7z(&mut io::Cursor::new(&s)).is_ok(),
+        "64 MiB is the cap"
+    );
+    s[d..d + 4].copy_from_slice(&((MAX_DICTIONARY + (32 << 20)) as u32).to_le_bytes());
+    reseal_7z(&mut s);
+    assert_eq!(
+        archive::read_7z(&mut io::Cursor::new(&s)).err(),
+        Some(Problem::BadArchive)
+    );
+}
+
+#[test]
+fn a_7z_with_an_encoded_header_reads_and_a_broken_start_header_does_not() {
+    let s = encoded_7z();
     let (at, _) = header_7z(&s);
     assert_eq!(
         s[at], 0x17,

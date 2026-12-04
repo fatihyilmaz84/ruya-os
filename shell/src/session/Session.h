@@ -91,8 +91,12 @@ public:
     // A ListRunning reply computed now reaches this client after `ms` (RUY-1238): the race of a reply that
     // crosses a stop, whose "running" overwrites the "stopping" AppStopping set until the next refresh.
     Q_INVOKABLE void mockListRunningLate(int ms);
-    // "freeze <instance>", "thaw <instance>", "stop <instance>", "kill <instance>" and "forward steam:<appid>"
-    // (a Steam game handed to the running Steam) in the order they were asked.
+    // The app the player chose to play ROM item `item` ("rom:<entry-id>"), as Library1's stored Play-with
+    // choice; "" clears it (and mockReset clears all): LaunchItem of the ROM answers "no-app" (RUY-1414).
+    Q_INVOKABLE void mockRomApp(const QString &item, const QString &appId);
+    // "freeze <instance>", "thaw <instance>", "stop <instance>", "kill <instance>", "forward steam:<appid>"
+    // (a Steam game handed to the running Steam) and "grant <entry-id> <appId>" (Platform1's GrantLaunch
+    // before a ROM's app starts) in the order they were asked.
     Q_INVOKABLE QStringList mockCalls() const;
 
 signals:

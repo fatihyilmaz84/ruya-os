@@ -96,6 +96,8 @@ pub enum Status {
     NotAllowed,
     /// InstanceOfPid: the process is in no running instance (T-459).
     NotFound,
+    /// LaunchItem of a ROM: no app plays it that the player chose (ADR-048 A13.3, RUY-1414).
+    NoApp,
 }
 
 impl Status {
@@ -111,6 +113,7 @@ impl Status {
             Status::NotRunning => "not-running",
             Status::NotAllowed => "not-allowed",
             Status::NotFound => "not-found",
+            Status::NoApp => "no-app",
         }
     }
 }
@@ -459,9 +462,8 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         &mut self.directory
     }
 
-    /// Returns the status and the instance name ("" unless the status is `Ok`). `unix` is the
-    /// wall clock in seconds, for the `started` field. `launch_args` follow the app id
-    /// (`Spawner::start`); the adapter asks for them before it takes the lock.
+    /// `launch` of the app's own Flatpak item (`flatpak:<app_id>`): `Launch`, and `LaunchItem` of a
+    /// Flatpak item.
     pub fn launch(
         &mut self,
         app_id: &str,
@@ -469,11 +471,19 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         unix: i64,
         launch_args: &[String],
     ) -> (Status, String) {
+        self.launch_item(app_id, &flatpak_item(app_id), profile, unix, launch_args)
+    }
+
+    /// Everything `launch_item` checks before it starts anything (RUY-1414): the profile's Unix
+    /// user, or the refusal (`invalid`, `unknown-profile`, `already-running` for a run of the app
+    /// in the profile, also one still ending, `unknown-app`). Pure: the adapter asks it before a
+    /// ROM's `GrantLaunch`, so a launch that would be refused never grants anything.
+    pub fn check_launch(&self, app_id: &str, profile: &str) -> Result<String, Status> {
         if !valid_session_app_id(app_id) || !valid_profile_id(profile) {
-            return (Status::Invalid, String::new());
+            return Err(Status::Invalid);
         }
         let Some(user) = self.directory.unix_user(profile) else {
-            return (Status::UnknownProfile, String::new());
+            return Err(Status::UnknownProfile);
         };
         // The app's own instance; a Steam game's child carries Steam's app id too.
         let same =
@@ -484,7 +494,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             .filter(same)
             .any(|i| i.state != State::Stopping)
         {
-            return (Status::AlreadyRunning, String::new());
+            return Err(Status::AlreadyRunning);
         }
         if self.instances.iter().any(|i| same(&i)) {
             // The old unit was told to stop and is not gone yet: its name is still taken. The
@@ -492,11 +502,32 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             // wait ran out. With the 30 s backstop (RUY-736) a run may stay that long: it is still
             // there, so "already-running" (the shell says the game is still closing).
             eprintln!("ruya-session: {app_id} is still ending, not launched");
-            return (Status::AlreadyRunning, String::new());
+            return Err(Status::AlreadyRunning);
         }
         if !self.spawner.is_installed(app_id) {
-            return (Status::UnknownApp, String::new());
+            return Err(Status::UnknownApp);
         }
+        Ok(user)
+    }
+
+    /// Launches `app_id` as `profile` for the Library1 item `item` (its own `flatpak:<app_id>`, or
+    /// the ROM `rom:<entry-id>` it plays, ADR-048 A13.3): the record carries `item`, so play time
+    /// and now-playing name it. The checks are `check_launch`'s. Returns the status and the
+    /// instance name ("" unless the status is `Ok`). `unix` is the wall clock in seconds, for the
+    /// `started` field. `launch_args` follow the app id (`Spawner::start`); the adapter asks for
+    /// them before it takes the lock.
+    pub fn launch_item(
+        &mut self,
+        app_id: &str,
+        item: &str,
+        profile: &str,
+        unix: i64,
+        launch_args: &[String],
+    ) -> (Status, String) {
+        let user = match self.check_launch(app_id, profile) {
+            Ok(user) => user,
+            Err(status) => return (status, String::new()),
+        };
         let mut env = app_env(&self.env, self.wayland_dir.as_deref(), &user);
         if let Some(dir) = self.pulse_dir.as_deref() {
             // The profile's own sound server must listen before the app looks for it. Without it
@@ -512,7 +543,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     unit: unit.clone(),
                     user: user.clone(),
                     app_id: app_id.to_owned(),
-                    item: flatpak_item(app_id),
+                    item: item.to_owned(),
                     parent: String::new(),
                     freeze_own: self.spawner.may_freeze(app_id),
                     profile: profile.to_owned(),

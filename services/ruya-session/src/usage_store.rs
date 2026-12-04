@@ -100,13 +100,14 @@ enum Line {
     Row(DayRow),
 }
 
-/// An item a line of the second form may carry for the app `app_id`: a Steam game, or the app's
-/// own Flatpak item (never another app's).
+/// An item a line of the second form may carry for the app `app_id`: a Steam game, a ROM the app
+/// played (ADR-048 A13.3: any app the player chose may play one), or the app's own Flatpak item
+/// (never another app's).
 fn valid_item(item: &str, app_id: &str) -> bool {
     match parse_item(item) {
         Some(ItemId::Flatpak(id)) => id == app_id,
-        Some(ItemId::Steam(_)) => true,
-        Some(ItemId::Rom(_)) | None => false,
+        Some(ItemId::Steam(_)) | Some(ItemId::Rom(_)) => true,
+        None => false,
     }
 }
 
@@ -602,6 +603,25 @@ mod tests {
             "R2\tsteam:70\torg.ruyaos.Racer\t5\t6\t1\t6\t7\t8\n"
         );
         assert_eq!(parsed(&encode_row(&r)).0.rows, [r]);
+    }
+
+    #[test]
+    fn a_rom_played_by_any_app_is_kept_with_its_item() {
+        // ADR-048 A13.3 (RUY-1414): play time of a ROM goes to rom:<entry-id>, whatever app the
+        // player chose to play it with.
+        let entry = "0123456789abcdef0123456789abcdef";
+        let mut s = rec(A, 1_000, 60, 0);
+        s.item = format!("rom:{entry}");
+        let text = encode_session(&s);
+        assert!(
+            text.starts_with(&format!("S2\trom:{entry}\torg.ruyaos.Racer\t")),
+            "{text:?}"
+        );
+        assert_eq!(parsed(&text).0.sessions, [s]);
+        let row = format!("R2\trom:{entry}\torg.ruyaos.Racer\t5\t6\t1\t6\t7\t8\n");
+        assert_eq!(parsed(&row).0.rows[0].item, format!("rom:{entry}"));
+        // A ROM id out of form is no item.
+        assert!(parse_ledger("R2\trom:0123\torg.ruyaos.Racer\t5\t6\t1\t6\t7\t8\n").is_err());
     }
 
     /// `parse_ledger` of a text that must parse.
