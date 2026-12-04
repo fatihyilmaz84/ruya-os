@@ -4419,10 +4419,6 @@ if tool == "getfacl":
         print("user:ruya-gamedata:" + ("r-x" if "acl_gd_list" in bugs else "--x"))
     print("group::---")
     sys.exit(0)
-if tool == "nsenter" and "--" in args:
-    # RUY-1449: a command run in the service's namespace; the shims (setpriv, python3) answer it.
-    i = args.index("setpriv")
-    os.execvp("setpriv", args[i:])
 if tool == "nsenter":
     if os.path.exists(os.path.join(rt, "mounted")) and "no_propagation" not in bugs:
         # findmnt --target prints every stacked mount, the one underneath first (RUY-1342).
@@ -4648,6 +4644,15 @@ done
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rt/bin/setpriv"; chmod +x "$rt/bin/setpriv"
 # No chown on the host; mkfifo and ln -s make plain files; mount and umount mark the drive; the proxy exits.
 printf '#!/bin/sh\nexit 0\n' > "$rt/bin/chown"; chmod +x "$rt/bin/chown"
+cp "$rt/bin/chown" "$rt/bin/mkfs.vfat"
+# RUY-1449: nsenter running a command (setpriv ...) in the service's namespace is that command here; the
+# other nsenter calls (findmnt) are the fake's.
+cat > "$rt/bin/nsenter" <<SHIMEOF
+#!/bin/sh
+case " \$* " in *" setpriv "*) while [ "\$1" != setpriv ]; do shift; done; exec "\$@" ;; esac
+exec "$realpy" "$rt/fake.py" nsenter "\$@"
+SHIMEOF
+chmod +x "$rt/bin/nsenter"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/mkfifo"; chmod +x "$rt/bin/mkfifo"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/ln"; chmod +x "$rt/bin/ln"
 # A bind (xdev) is one line in $rt/binds, the drive (inplace) the file $rt/mounted.
@@ -4675,9 +4680,9 @@ roms() { # <mode>; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds"
+    rm -f "$rt/mounted" "$rt/binds"; mkdir -p "$rt/gdrun"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
-        ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
+        ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
 }
 #@@ section roms-service uses roms-fake
 echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
@@ -4848,7 +4853,7 @@ done
 # RUY-1449: access, what the image gives the import: the media folder's ACL, gamedata's search of a stick,
 # the staging folder it may write and the helper's group (the probe's answers faked per user and bug).
 out="$(roms access)"
-for want in "PASS: $rt/media/ruya-shell is 750 root:root" "PASS: $rt/media/ruya-shell has the ACL entry user:ruya-shell:r-x"     "PASS: $rt/media/ruya-shell has the ACL entry user:ruya-gamedata:--x" "PASS: ruya-gamedata.service has ReadWritePaths=$rt/romstage"     "PASS: the helper unit has Group=ruya-romstage" "PASS: the helper unit has no SupplementaryGroups" "PASS: ruya-shell lists $rt/media/ruya-shell"     "PASS: ruya-gamedata cannot list $rt/media/ruya-shell" "PASS: ruya-gamedata opens the stick's mount_point by path"     "PASS: ruya-gamedata makes a job folder" "PASS: a file written as the helper" "PASS: ruya-gamedata reads the staged file"     "PASS: and removes the job folder" "ALL CHECKS PASSED"; do
+for want in "PASS: $rt/media/ruya-shell is 750 root:root" "PASS: $rt/media/ruya-shell has the ACL entry user:ruya-shell:r-x"     "PASS: $rt/media/ruya-shell has the ACL entry user:ruya-gamedata:--x" "PASS: ruya-gamedata.service has ReadWritePaths=/var/lib/ruyaos/romstage"     "PASS: the helper unit has Group=ruya-romstage" "PASS: the helper unit has no SupplementaryGroups" "PASS: ruya-shell lists $rt/media/ruya-shell"     "PASS: ruya-gamedata cannot list $rt/media/ruya-shell" "PASS: ruya-gamedata opens the stick's mount_point by path"     "PASS: ruya-gamedata makes a job folder" "PASS: a file written as the helper" "PASS: ruya-gamedata reads the staged file"     "PASS: and removes the job folder" "ALL CHECKS PASSED"; do
     expect_contains "roms access: $want" "$out" "$want"
 done
 expect_lacks "roms access: no FAIL when all is well" "$out" "FAIL"

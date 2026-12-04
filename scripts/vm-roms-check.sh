@@ -612,7 +612,7 @@ check_access() {
         if echo "$acl" | grep -qxF "$out"; then pass "$media has the ACL entry $out"; else bad "$media lacks the ACL entry $out: '$(echo "$acl" | tr '\n' ' ')'"; fi
     done
     props="$(systemctl show "$unit" -p ReadWritePaths 2>&1 | tr -d '\r')"
-    if [ "$(echo "$props" | prop ReadWritePaths)" = "$romstage" ]; then pass "$unit has ReadWritePaths=$romstage"; else bad "$unit: '$props', want ReadWritePaths=$romstage"; fi
+    if [ "$(echo "$props" | prop ReadWritePaths)" = /var/lib/ruyaos/romstage ]; then pass "$unit has ReadWritePaths=/var/lib/ruyaos/romstage"; else bad "$unit: '$props', want ReadWritePaths=/var/lib/ruyaos/romstage"; fi
     props="$(systemctl show ruya-romimport@check.service -p Group -p SupplementaryGroups 2>&1 | tr -d '\r')"
     if [ "$(echo "$props" | prop Group)" = "$stage_group" ]; then pass "the helper unit has Group=$stage_group"; else bad "the helper unit: '$props', want Group=$stage_group"; fi
     if [ -z "$(echo "$props" | prop SupplementaryGroups)" ]; then pass "the helper unit has no SupplementaryGroups"; else bad "the helper unit has SupplementaryGroups: '$props'"; fi
