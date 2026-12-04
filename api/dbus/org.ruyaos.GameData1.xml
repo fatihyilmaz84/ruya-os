@@ -41,7 +41,10 @@
   first data track, for a gdi its first data track (type 4), for an m3u its first disc's primary;
   the index keeps no crc32): the table's row of that sha1 is the entry's `match` (the row's sha1),
   and its title and region become the row's, unless the title is the player's (a FixMatch title,
-  which every later match keeps). Fetch policy: a system's table is fetched when the system has an
+  which every later match keeps). An m3u set is the whole game but matches through its first
+  disc, whose row a dat titles "Game (Region) (Disc 1)": its title drops every "(Disc N...)"
+  group and reads "Game (Region)"; a lone disc keeps the row's title. Fetch policy: a system's
+  table is fetched when the system has an
   unidentified entry and no table: at start, when an import adds an entry to it, when FixMatch
   files an entry under it, and when artwork is turned on. One fetch at a time; a fetch that failed
   or a table that is refused is not asked again until the next start (no retry loop). The table is
@@ -279,7 +282,8 @@
                    folder where the index says. Refused ("invalid-argument") when another entry of
                    that system has the same member sha1s (the import's duplicate rule)
            match   a row of the entry's system's identification table (a Candidates match): the
-                   entry's `match` becomes it, its title and region the row's, unless the title is
+                   entry's `match` becomes it, its title (an m3u set's without the row's "(Disc N)"
+                   group, IDENTIFICATION above) and region the row's, unless the title is
                    the player's (a title fix before; the player's title wins over every later
                    match). A title fix makes the title the player's. A system fix drops the entry's
                    match (it named a row of the other system's table)

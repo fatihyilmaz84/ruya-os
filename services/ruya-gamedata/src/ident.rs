@@ -607,7 +607,11 @@ mod tests {
         assert_eq!(changed, want);
         assert_eq!(ident.pass("dc", &mut t.w.store), [ids[3].clone()]);
         assert_eq!(t.entry(&ids[0]).title, "Game (USA)");
-        assert_eq!(t.entry(&ids[1]).title, "Saga (Europe) (Disc 1)");
+        assert_eq!(
+            t.entry(&ids[1]).title,
+            "Saga (Europe)",
+            "the set is the whole game: no (Disc 1)"
+        );
         assert_eq!(t.entry(&ids[1]).match_id(), sha1_of(b"saga disc one"));
         assert_eq!(t.entry(&ids[3]).title, "Dream (Japan)");
         assert!(

@@ -231,22 +231,68 @@ impl Entry {
 
     /// This entry matched to `row` of its system's identification table (ADR-048 A14, RUY-1418):
     /// `match` is the row's sha1, the region the row's (absent when the row names none), and the
-    /// title the row's unless it is the player's (`own_title`). `Err` says which rule of the file
-    /// it breaks (a checked row breaks none: its title and region are display text within the
-    /// index's caps).
+    /// title the row's unless it is the player's (`own_title`). A multi-disc set
+    /// ([`Entry::is_multi_disc`]) matches through its first disc, whose row a dat names
+    /// "Game (Region) (Disc 1)": the set is the whole game, so its title drops the `(Disc N)`
+    /// group ([`without_disc_group`]). `Err` says which rule of the file it breaks (a checked row
+    /// breaks none: its title and region are display text within the index's caps).
     pub fn matched(&self, row: &Row, systems: &Systems) -> Result<Entry, String> {
         let mut doc = self.doc();
         doc.matched = Some(row.sha1.clone());
         doc.region = Some(row.region.clone()).filter(|r| !r.is_empty());
         if !self.own_title {
-            doc.title = row.title.clone();
+            doc.title = if self.is_multi_disc() {
+                without_disc_group(&row.title)
+            } else {
+                row.title.clone()
+            };
         }
         check_entry(doc, systems)
+    }
+
+    /// A multi-disc set: one of its members is an m3u playlist (A10 point 6: the import makes an
+    /// m3u and its discs one entry; a cue or a gdi alone is one disc).
+    pub fn is_multi_disc(&self) -> bool {
+        self.members.iter().any(|m| {
+            m.name
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("m3u"))
+        })
     }
 
     /// The bytes this entry adds to the index file (its JSON and the comma before it).
     pub fn encoded_len(&self) -> u64 {
         serde_json::to_vec(&EntryOut::of(self)).map_or(u64::MAX, |v| v.len() as u64 + 1)
+    }
+}
+
+/// `title` without its disc groups: every `(Disc N...)` group (Redump's "(Disc 1)", TOSEC's
+/// "(Disc 1 of 3)") and the space before it, so "Saga (Europe) (Disc 1)" is "Saga (Europe)".
+/// A title that is nothing but a disc group stays as it is (an entry needs a title).
+fn without_disc_group(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some(open) = rest.find('(') {
+        let inner = &rest[open + 1..];
+        let disc = inner
+            .strip_prefix("Disc ")
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+        match (disc, inner.find(')')) {
+            (Some(_), Some(close)) => {
+                out.push_str(rest[..open].trim_end_matches(' '));
+                rest = &inner[close + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = inner;
+            }
+        }
+    }
+    out.push_str(rest);
+    if out.trim().is_empty() {
+        title.to_owned()
+    } else {
+        out
     }
 }
 
@@ -1168,6 +1214,58 @@ pub(crate) mod tests {
             parse(&doc(&[entry_json(2, "nes", "B", 1)
                 .replace(r#""members""#, r#""match": "m-1", "members""#)]));
         assert!(left_out[0].contains("its match"), "{left_out:?}");
+    }
+
+    /// Criterion (review round 2): an m3u set matched through its first disc is the whole game,
+    /// so its title drops the dat's `(Disc N)` group; a lone disc keeps it.
+    #[test]
+    fn a_disc_group_is_dropped_only_from_a_multi_disc_set() {
+        for (title, want) in [
+            ("Saga (Europe) (Disc 1)", "Saga (Europe)"),
+            ("Saga (Disc 2) (Europe)", "Saga (Europe)"),
+            ("Saga (Europe) (Disc 1 of 3)", "Saga (Europe)"),
+            (
+                "Saga (Europe) (Discworld) (Disc 1)",
+                "Saga (Europe) (Discworld)",
+            ),
+            ("Saga (Europe)", "Saga (Europe)"),
+            ("(Disc 1)", "(Disc 1)"),
+            ("Saga (Disc 1", "Saga (Disc 1"),
+        ] {
+            assert_eq!(without_disc_group(title), want, "{title}");
+        }
+        let s = systems();
+        let m = |name: &str, sha1: String| Member {
+            name: name.into(),
+            size: 1,
+            sha1,
+        };
+        let row = Row {
+            sha1: sha(7),
+            crc32: None,
+            title: "Saga (Europe) (Disc 1)".into(),
+            region: "Europe".into(),
+            serial: String::new(),
+        };
+        let new = |members: Vec<Member>, primary| {
+            Entry::new(id(1), "nes".into(), "Saga".into(), primary, members, 0, &s).unwrap()
+        };
+        let set = new(
+            vec![
+                m("Saga.M3U", sha(1)),
+                m("Saga (Disc 1).bin", sha(7)),
+                m("Saga (Disc 2).bin", sha(8)),
+            ],
+            1,
+        );
+        assert!(set.is_multi_disc());
+        assert_eq!(set.matched(&row, &s).unwrap().title, "Saga (Europe)");
+        let disc = new(vec![m("Saga (Disc 1).bin", sha(7))], 0);
+        assert!(!disc.is_multi_disc());
+        assert_eq!(
+            disc.matched(&row, &s).unwrap().title,
+            "Saga (Europe) (Disc 1)"
+        );
     }
 
     #[test]
