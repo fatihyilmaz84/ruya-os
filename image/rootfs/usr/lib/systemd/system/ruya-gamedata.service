@@ -12,8 +12,8 @@ User=ruya-gamedata
 Group=ruya-gamedata
 # The collection, /var/lib/ruyaos/roms/<system>/<entry-id>/<member> (folders 0700, files 0644,
 # ADR-048 A8; made at boot by tmpfiles.d/ruyaos.conf, because the other root units hide it), and
-# the index of its entries, /var/lib/ruyaos/gamedata/index.json. The only places it may write:
-# only the mover (import, RUY-1156) writes through them.
+# the index of its entries, /var/lib/ruyaos/gamedata/index.json. With the staging folder below, the
+# only places it may write: only the mover (import, RUY-1156) writes through the first two.
 StateDirectory=ruyaos/roms ruyaos/gamedata
 StateDirectoryMode=0700
 # The read-only view every handed-out fd is opened through (ADR-048 A10 point 1): the fd carries

@@ -737,6 +737,7 @@ def role_media_open(path, name):
 
 def role_stage_job(path):
     try:
+        os.umask(0o077)  # the unit's UMask
         os.mkdir(path, 0o770)
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         os.fchmod(fd, 0o770)

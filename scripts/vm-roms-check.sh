@@ -52,7 +52,12 @@
 #            Group=ruya-romstage with no supplementary group; gamedata makes a job folder in the staging
 #            folder (mkdir, fchmod 0770: 770 ruya-gamedata:ruya-romstage), a file written as the helper
 #            (ruya-romimport, group ruya-romstage, umask 0027) is 640 ruya-romimport:ruya-romstage, gamedata
-#            reads it and removes the job folder
+#            reads it and removes the job folder. It cannot prove what the unit's sandbox does to those calls:
+#            gd_probe (nsenter -m + setpriv) takes the unit's mount namespace, uid and groups only, not its
+#            seccomp filter (RestrictSUIDSGID, @system-service), NoNewPrivileges, capability bounds or UMask,
+#            and stage-write runs as the helper's uid and group outside its unit; a pass is not proof that
+#            mkdir + fchmod(0770) works under RestrictSUIDSGID. The real helper runs in `import`, the real
+#            gamedata job folder with RUY-1384.
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move, AddLocation and RemoveLocation are
