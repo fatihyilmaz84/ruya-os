@@ -26,7 +26,9 @@
                         child is starting, running or stopping (the answer names that child)
     "unknown-instance"  no running instance with that name
     "invalid"           malformed argument (empty id, bad characters; LaunchItem: an unknown item
-                        prefix too)
+                        prefix too, or a ROM that is not in the collection)
+    "no-app"            LaunchItem of a ROM: no app plays it that the player chose (ADR-048 A13.3);
+                        the shell asks the player (Play with) and stores the answer in Library1
     "failed"            internal error
 
   Freeze and Thaw (T-457, ADR-033 point 3) have these extra statuses:
@@ -86,8 +88,11 @@
   front and has a running child, the shell's front instance is the child: ReportPresence names the
   child, so its play time goes to the child's item. AppStarted and AppExited of a child carry the
   parent's app_id; the shell reads ListRunning again when AppStarted names an instance it does not
-  know (a game started inside Steam's own UI becomes a child too). Every other instance has `item`
-  "flatpak:<app_id>" and `parent` "". Built: the keys, LaunchItem for Flatpak items, the ledger's
+  know (a game started inside Steam's own UI becomes a child too). An app LaunchItem started to
+  play a ROM (ADR-048 A13.3, RUY-1414) has `item` "rom:<entry-id>" and `parent` "": it is no child,
+  its play time and now-playing name the ROM; one taken over after a restart of the service is its
+  app's own item again (the ROM is not recorded outside the service's memory). Every other instance
+  has `item` "flatpak:<app_id>" and `parent` "". Built: the keys, LaunchItem for Flatpak items, the ledger's
   `item`, Steam children (RUY-1052: a game's scope is told by the Steam app ids of its sandbox's
   top process, read as the profile user; a child is "running" from its first scope, adopted games
   become children again after a restart; Stop, Kill, Freeze, Thaw and InstanceOfPid as above), and
@@ -101,7 +106,8 @@
   Running record (a{sv}), keys:
     instance   s    opaque instance name
     app_id     s    Flatpak application id (a Steam child: Steam's)
-    item       s    Library1 item id: "flatpak:<app_id>", or "steam:<appid>" for a Steam child
+    item       s    Library1 item id: "flatpak:<app_id>", "steam:<appid>" for a Steam child, or
+                    "rom:<entry-id>" for an app LaunchItem started to play that ROM
     parent     s    the parent's instance name for a child instance, else ""
     profile    s    profile id the app runs as
     started    x    unix seconds
@@ -126,7 +132,8 @@
 
   Session record (a{sv}), keys:
     app_id              s    Flatpak application id (a Steam game's session: Steam's)
-    item                s    Library1 item id of what ran ("flatpak:<app_id>" or "steam:<appid>")
+    item                s    Library1 item id of what ran ("flatpak:<app_id>", "steam:<appid>" or
+                             "rom:<entry-id>")
     app_version         s    version at the start ("" if unknown); an update mid-session continues
                              the session
     start               x    unix seconds (UTC)
@@ -138,7 +145,7 @@
 
   Day record (a{sv}), keys (one row of GetTotals per item and local day; the day is in the device time zone):
     app_id     s    Flatpak application id (a Steam game's row: Steam's)
-    item       s    Library1 item id ("flatpak:<app_id>" or "steam:<appid>")
+    item       s    Library1 item id ("flatpak:<app_id>", "steam:<appid>" or "rom:<entry-id>")
     day        s    "YYYY-MM-DD"
     seconds    u    foreground seconds on that day
     sessions   u    sessions whose first day with counted time is that day
@@ -170,12 +177,25 @@
          instance: it is "starting" until its scope appears (then "running", AppStarted with Steam's
          app_id), and ends with AppExited "launch-failed" (exit code -1) after 120 s without one. A
          Steam game whose child is starting, running or stopping (launched here or from Steam's own
-         UI) answers "already-running" with that child's instance, and nothing is started. Statuses:
-         ok, invalid (a malformed item, an unknown prefix, or a bad profile id), unknown-app (the
-         item's app is not installed; a Steam game: Steam is not), unknown-profile, already-running
-         (a Steam game also while Steam's own run is still ending, then with ""), failed (as Launch's;
-         a running Steam: the forwarder could not be started). `instance` is "" unless the status is "ok", or
-         "already-running" for a Steam game's child. -->
+         UI) answers "already-running" with that child's instance, and nothing is started.
+         "rom:<entry-id>" (ADR-048 A13.3-4, RUY-1414) starts the app the player chose for that ROM:
+         the service asks Library1 PlayWith(profile, item) and launches only a stored choice (origin
+         "item_all", "item", "system_all" or "system"); the single installed candidate ("only"),
+         Library1's "no_app" and an empty origin answer "no-app" and nothing is granted or started,
+         since any app may declare any system (the shell asks the player and stores the answer with
+         SetPlayWith). Then, in the launch turn every Launch and LaunchItem takes, the app's checks
+         (as Launch's), Platform1.Manage GrantLaunch(profile, app, entry-id) (the ROM for the app's
+         next instance; any answer but "ok", or none within 2 s, is "failed" and nothing is started),
+         and the start: the record's `item` is the ROM. The app learns its ROM from
+         Platform1.Roms ListRoms("held") once it registered; it gets no launch argument. An app that
+         runs (or is still ending) for the profile is "already-running", with "", whatever it plays.
+         Statuses: ok, invalid (a malformed item, an unknown prefix, or a bad profile id; a ROM that
+         is not in the collection), unknown-app (the item's app is not installed; a Steam game:
+         Steam is not; a ROM: the chosen app), unknown-profile, already-running (a Steam game also
+         while Steam's own run is still ending, then with ""), no-app (a ROM), failed (as Launch's;
+         a running Steam: the forwarder could not be started; a ROM: Library1 or Platform1 failed or
+         did not answer). `instance` is "" unless the status is "ok", or "already-running" for a
+         Steam game's child. -->
     <method name="LaunchItem">
       <arg name="item" type="s" direction="in"/>
       <arg name="profile" type="s" direction="in"/>

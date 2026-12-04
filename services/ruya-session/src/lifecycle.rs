@@ -13,6 +13,10 @@
 //! here can keep a freeze, a thaw or a stop from happening, and a stop waits at most its deadline.
 //! When a run has ended, `Ended` goes to each scope it had (RUY-1154), which come with the notice
 //! (`LifecycleNotice::scopes`) because a scope that has gone cannot be listed.
+//!
+//! Play of a ROM (ADR-048 A13.3, RUY-1414) also goes to Platform1's Manage from here: the one
+//! `GrantLaunch` call (`platform_grant`, `grant_launch`), which `rom_play.rs` makes before the
+//! chosen app starts.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -60,6 +64,48 @@ pub fn platform_notify(connection: Connection) -> Notify {
                 .deserialize::<String>()
         })
     })
+}
+
+/// `GrantLaunch(profile_id, app_id, rom_id)`: Platform1 (`platform_grant`) or a fake.
+pub type Grant = Arc<dyn Fn(String, String, String) -> Reply + Send + Sync>;
+
+/// `Manage.GrantLaunch` over `connection` (root-only in Platform1, ADR-048 A10.8; this service is
+/// root): the pending "only this time" grant of a ROM for the next instance of the app.
+pub fn platform_grant(connection: Connection) -> Grant {
+    Arc::new(move |profile, app_id, rom_id| {
+        let connection = connection.clone();
+        Box::pin(async move {
+            connection
+                .call_method(
+                    Some(PLATFORM_NAME),
+                    PLATFORM_PATH,
+                    Some(MANAGE_INTERFACE),
+                    "GrantLaunch",
+                    &(profile.as_str(), app_id.as_str(), rom_id.as_str()),
+                )
+                .await?
+                .body()
+                .deserialize::<String>()
+        })
+    })
+}
+
+/// One `GrantLaunch` of the ROM entry `rom_id` for `app_id` of `profile`, for at most `limit`
+/// (ADR-048 A13.3, RUY-1414): `Ok` only when Platform1 answered "ok"; its other status, a failed
+/// call or no answer in time is the sentence for the journal, and the launch does not go on.
+pub async fn grant_launch(
+    grant: &Grant,
+    limit: Duration,
+    profile: &str,
+    app_id: &str,
+    rom_id: &str,
+) -> Result<(), String> {
+    let call = grant(profile.to_owned(), app_id.to_owned(), rom_id.to_owned());
+    match ask_within(limit, call).await {
+        Ok(status) if status == "ok" => Ok(()),
+        Ok(status) => Err(format!("Platform1 answered \"{status}\"")),
+        Err(why) => Err(why),
+    }
 }
 
 /// The way to Platform1: the call, its slack, and whether its failure was logged yet.

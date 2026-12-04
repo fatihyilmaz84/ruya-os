@@ -17,6 +17,7 @@ pub mod follow;
 pub mod library_feed;
 pub mod lifecycle;
 pub mod profile_scan;
+pub mod rom_play;
 pub mod runner_choice;
 pub mod scope;
 pub mod session;
