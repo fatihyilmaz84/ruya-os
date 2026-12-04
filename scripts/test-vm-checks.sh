@@ -4991,7 +4991,7 @@ if tool == "systemctl":
         if "left" in bugs:
             print("ruya-romfetch@3-1-2.service loaded active running RuyaOS ROM fetch helper")
     elif args[0] == "show":
-        deny = "127.0.0.0/8 ::1/128 169.254.0.0/16 fe80::/64 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 0.0.0.0/8 100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 fe80::/10 2002::/16"
+        deny = "127.0.0.0/8 ::1/128 169.254.0.0/16 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 0.0.0.0/8 100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 fe80::/10 2002::/16"
         if "lan_open" in bugs:
             deny = deny.replace(" 192.168.0.0/16", "")
         host = "evil.example" if "other_host" in bugs else "raw.githubusercontent.com"
@@ -5061,7 +5061,7 @@ out="$(romfetch check)"
 for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock is 600 ruya-gamedata" "PASS: ruya-romfetch exists and is in no other group" \
     "PASS: the helper unit has User=ruya-romfetch" "PASS: the helper unit has CapabilityBoundingSet=" "PASS: the helper unit has PrivateNetwork=no" \
     "PASS: the helper unit has MemoryMax=536870912" "PASS: the helper unit has RuntimeMaxUSec=3min" "PASS: the helper unit has TasksMax=4" \
-    "PASS: its address families are AF_UNIX AF_INET AF_INET6 only" "PASS: IPAddressDeny holds 127.0.0.0/8" "PASS: IPAddressDeny holds fe80::/64" \
+    "PASS: its address families are AF_UNIX AF_INET AF_INET6 only" "PASS: IPAddressDeny holds 127.0.0.0/8" \
     "PASS: IPAddressDeny holds 192.168.0.0/16" "PASS: IPAddressDeny holds fc00::/7" "PASS: IPAddressDeny holds 100.64.0.0/10" "PASS: IPAddressDeny holds fe80::/10" "PASS: IPAddressDeny holds 2002::/16" "PASS: /var/lib/ruyaos is inaccessible to it" \
     "PASS: its ExecStart passes the host allow-list" "Overall exposure level for ruya-romfetch@check.service" \
     "PASS: dat nes answers a table" "PASS: and the whole table arrives" "PASS: a known boxart answers a WebP" "PASS: and the whole WebP arrives" \

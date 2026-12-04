@@ -56,9 +56,10 @@ check_unit() {
     # systemd prints the families in its own order.
     words="$(echo "$props" | prop RestrictAddressFamilies | tr ' ' '\n' | sort | tr '\n' ' ')"
     if [ "$words" = "AF_INET AF_INET6 AF_UNIX " ]; then pass "its address families are AF_UNIX AF_INET AF_INET6 only"; else bad "its address families are '$words'"; fi
-    # systemd prints the deny list as prefixes: localhost, link-local and multicast expanded.
+    # systemd prints the deny list as prefixes: localhost, link-local and multicast expanded. It reduces overlapping
+    # prefixes when it parses the unit (in_addr_prefixes_reduce), so link-local's fe80::/64 is folded into fe80::/10.
     out=" $(echo "$props" | prop IPAddressDeny) "
-    for w in 127.0.0.0/8 ::1/128 169.254.0.0/16 fe80::/64 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 0.0.0.0/8 100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 fe80::/10 2002::/16; do
+    for w in 127.0.0.0/8 ::1/128 169.254.0.0/16 224.0.0.0/4 ff00::/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 0.0.0.0/8 100.64.0.0/10 192.0.0.0/24 198.18.0.0/15 240.0.0.0/4 fe80::/10 2002::/16; do
         case "$out" in *" $w "*) pass "IPAddressDeny holds $w" ;; *) bad "IPAddressDeny lacks $w: '$out'" ;; esac
     done
     out=" $(echo "$props" | prop InaccessiblePaths) "
