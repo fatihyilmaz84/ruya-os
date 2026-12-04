@@ -27,6 +27,20 @@ Item {
         function strip() { return find("screenshotStrip") }
         function viewer() { return find("screenshotViewer") }
 
+        // The first asynchronous Image load of the process starts the pixmap reader thread and loads the
+        // image plugins: on a busy machine that took 12 s (RUY-1447), and the first test paid it inside its
+        // 3 s wait for the viewer's failed state. One throw-away load here pays it once, outside any test;
+        // it waits on the Image's own Error status. The tests keep their short waits on the viewer.
+        Component {
+            id: warmUpComponent
+            Image { asynchronous: true; source: "file:///nonexistent/warm-up.png" }
+        }
+
+        function initTestCase() {
+            const warm = createTemporaryObject(warmUpComponent, host)
+            tryCompare(warm, "status", Image.Error, 60000, "the image loader starts")
+        }
+
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             DeviceSettings.reducedMotion = false
