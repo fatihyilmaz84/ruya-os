@@ -1112,7 +1112,7 @@ impl PipeWire for FakePipeWire {
 
     fn restore_profile(&mut self, card: &str, state: &str) -> Result<(), String> {
         let (profile, route) = state.split_once('/').ok_or("bad state")?;
-        if !self.card.as_ref().is_some_and(|c| c.name == card) {
+        if self.card.as_ref().is_none_or(|c| c.name != card) {
             return Err("no such card".to_owned());
         }
         self.move_card(profile, route);

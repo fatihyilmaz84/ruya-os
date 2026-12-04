@@ -135,9 +135,9 @@ mod tests {
         assert_eq!(check(&four), Ok(Names::Plain));
         let five = [name.as_str(); 5];
         assert_eq!(check(&five), Err(Problem::PathTooLong));
-        let deep: Vec<&str> = std::iter::repeat("d").take(MAX_DEPTH + 1).collect();
+        let deep: Vec<&str> = std::iter::repeat_n("d", MAX_DEPTH + 1).collect();
         assert_eq!(check(&deep), Ok(Names::Plain), "16 folders and the file");
-        let deeper: Vec<&str> = std::iter::repeat("d").take(MAX_DEPTH + 2).collect();
+        let deeper: Vec<&str> = std::iter::repeat_n("d", MAX_DEPTH + 2).collect();
         assert_eq!(check(&deeper), Err(Problem::TooDeep));
     }
 

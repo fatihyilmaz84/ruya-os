@@ -518,7 +518,7 @@ impl UserWatch {
             self.list_and_look(link, sink, now);
             return;
         }
-        if !self.follower.is_done() && self.look_at.map_or(true, |at| now >= at) {
+        if !self.follower.is_done() && self.look_at.is_none_or(|at| now >= at) {
             for end in self.follower.look_at_all(link) {
                 deliver(sink, end, now);
             }

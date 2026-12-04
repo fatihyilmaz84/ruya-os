@@ -368,7 +368,7 @@ mod linux {
                         continue;
                     }
                     let strength = num(&d, "Strength");
-                    if best.as_ref().map_or(true, |(s, _)| strength > *s) {
+                    if best.as_ref().is_none_or(|(s, _)| strength > *s) {
                         let keys = num(&d, "WpaFlags") | num(&d, "RsnFlags");
                         best = Some((
                             strength,

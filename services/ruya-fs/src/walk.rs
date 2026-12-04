@@ -114,7 +114,7 @@ pub fn list_capped(
             break;
         }
         seen += 1;
-        if seen % CHECK_EVERY == 0 && stop() {
+        if seen.is_multiple_of(CHECK_EVERY) && stop() {
             listing.truncated = true;
             break;
         }
@@ -293,7 +293,7 @@ pub fn walk<S: ScanSource>(
                 break 'dirs;
             }
             entries += 1;
-            if entries % CHECK_EVERY == 0 && stopped(&mut out) {
+            if entries.is_multiple_of(CHECK_EVERY) && stopped(&mut out) {
                 break 'dirs;
             }
             let path = join(&dir.path, name);

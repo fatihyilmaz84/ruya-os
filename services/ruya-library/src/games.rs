@@ -151,7 +151,7 @@ fn installation_order(a: &Item, b: &Item) -> Ordering {
 /// member of its set is on an absent drive); always true for the other sources until drives can go
 /// missing (RUY-139).
 pub fn available(item: &Item) -> bool {
-    item.rom.as_ref().map_or(true, |rom| rom.available)
+    item.rom.as_ref().is_none_or(|rom| rom.available)
 }
 
 /// A title as suggestions compare it: its letters and digits, lower case.

@@ -342,9 +342,9 @@ pub(crate) mod fake {
                 return Err(status);
             }
             let takes = |e: &FakeEntry| {
-                filter.system.as_ref().map_or(true, |s| *s == e.system)
-                    && filter.sha1s.as_ref().map_or(true, |l| l.contains(&e.sha1))
-                    && filter.ids.as_ref().map_or(true, |l| l.contains(&e.id))
+                filter.system.as_ref().is_none_or(|s| *s == e.system)
+                    && filter.sha1s.as_ref().is_none_or(|l| l.contains(&e.sha1))
+                    && filter.ids.as_ref().is_none_or(|l| l.contains(&e.id))
             };
             Ok(self
                 .entries

@@ -433,7 +433,7 @@ pub fn run_helper(
         os.log("XDG_RUNTIME_DIR is not set");
         return fail;
     };
-    if !wayland.is_some_and(|w| !w.is_empty()) {
+    if wayland.is_none_or(|w| w.is_empty()) {
         os.log("WAYLAND_DISPLAY is not set");
         return fail;
     }

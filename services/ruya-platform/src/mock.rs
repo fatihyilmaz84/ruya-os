@@ -458,15 +458,15 @@ impl GameData for MockGameData {
         limit: u32,
     ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let takes = filter.system.as_ref().map_or(true, |s| s == MOCK_SYSTEM)
+        let takes = filter.system.as_ref().is_none_or(|s| s == MOCK_SYSTEM)
             && filter
                 .sha1s
                 .as_ref()
-                .map_or(true, |l| l.iter().any(|s| s == MOCK_SHA1))
+                .is_none_or(|l| l.iter().any(|s| s == MOCK_SHA1))
             && filter
                 .ids
                 .as_ref()
-                .map_or(true, |l| l.iter().any(|i| i == MOCK_ENTRY));
+                .is_none_or(|l| l.iter().any(|i| i == MOCK_ENTRY));
         if !takes || offset > 0 || limit == 0 {
             return Ok(Vec::new());
         }

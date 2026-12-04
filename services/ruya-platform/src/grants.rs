@@ -87,10 +87,10 @@ impl Grants {
     pub fn identified(&mut self, id: &Identity, now: Instant) -> Option<String> {
         self.expire(now);
         let key = (id.profile.clone(), id.app_id.clone());
-        if !self
+        if self
             .pending
             .get(&key)
-            .is_some_and(|p| !p.before.contains(&id.scope))
+            .is_none_or(|p| p.before.contains(&id.scope))
         {
             return None;
         }

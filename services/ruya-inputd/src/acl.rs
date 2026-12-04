@@ -35,7 +35,7 @@ pub fn only_user(uid: u32) -> Vec<u8> {
 type Entry = (u16, u16, u32);
 
 fn parse(bytes: &[u8]) -> Option<Vec<Entry>> {
-    if bytes.len() < 4 || (bytes.len() - 4) % 8 != 0 {
+    if bytes.len() < 4 || !(bytes.len() - 4).is_multiple_of(8) {
         return None;
     }
     if u32::from_le_bytes(bytes[0..4].try_into().ok()?) != VERSION {

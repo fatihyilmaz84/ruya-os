@@ -418,7 +418,7 @@ impl Performance {
         let rediscover = match &inner.layout {
             Some((at, _)) => now
                 .checked_duration_since(*at)
-                .map_or(true, |d| d >= DISCOVER_EVERY),
+                .is_none_or(|d| d >= DISCOVER_EVERY),
             None => true,
         };
         if rediscover {
