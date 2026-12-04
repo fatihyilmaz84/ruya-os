@@ -6,13 +6,17 @@
 //! /var/lib/ruyaos/roms, whose free space ListLocations reads and which Delete and FixMatch write) and the import's staging
 //! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage). Without a valid systems file it
 //! does not start. It runs no program. At start it sweeps what an import left (`mover::sweep`,
-//! `mover::sweep_staging`).
+//! `mover::sweep_staging`). Its identification thread (`ident::Identifier`) asks the ROM fetch
+//! helper's socket `RUYA_GAMEDATA_ROMFETCH` (else /run/ruya-romfetch.sock) for the tables it needs,
+//! starting with every system that has an unidentified entry.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use ruya_gamedata::collection::Collection;
 use ruya_gamedata::dbus::{Folders, GameDataIface, BUS_NAME, OBJECT_PATH};
+use ruya_gamedata::fetch::HelperDat;
+use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::layout;
 use ruya_gamedata::mover::{self, CollectionDir, StateDir};
@@ -118,7 +122,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let settings = SettingsStore::load(SettingsFile::in_state(&state));
     let folders = Folders {
         collection: collection.clone(),
-        state,
+        state: state.clone(),
     };
     let free_bytes = Box::new(move || mover::free_bytes(&collection));
     let iface = GameDataIface::new(
@@ -128,6 +132,43 @@ fn run() -> Result<(), Box<dyn Error>> {
         free_bytes,
         folders,
     );
+    let identifier = Identifier::new(
+        iface.shared(),
+        iface.tables(),
+        iface.settings(),
+        HelperDat::new(path_from(
+            "RUYA_GAMEDATA_ROMFETCH",
+            ruya_romfetch_wire::SOCKET,
+        )),
+    );
+    let shared = iface.shared();
 
-    ruya_bus::serve_forever(session, BUS_NAME, OBJECT_PATH, iface)
+    let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
+    let (wake, wakes) = std::sync::mpsc::channel::<Vec<String>>();
+    shared.on_unidentified(Box::new(move |systems| {
+        // The thread ends only with the process: a send cannot fail but at exit.
+        let _ = wake.send(systems);
+    }));
+    let signals = connection.clone();
+    std::thread::Builder::new()
+        .name("identification".into())
+        .spawn(move || {
+            identifier.run(
+                wakes,
+                &state,
+                |changed| match zbus::object_server::SignalEmitter::new(&signals, OBJECT_PATH) {
+                    Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
+                        &emitter,
+                        &[],
+                        &[],
+                        changed,
+                    )),
+                    Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
+                },
+            )
+        })?;
+    shared.wake_unidentified();
+    futures_lite::future::block_on(std::future::pending::<()>());
+    drop(connection);
+    Ok(())
 }

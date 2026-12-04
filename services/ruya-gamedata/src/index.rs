@@ -8,13 +8,19 @@
 //! ```json
 //! {"version": 1, "entries": [
 //!   {"id": "<32 hex>", "system": "nes", "title": "Game", "region": "USA", "primary": 0,
-//!    "added": 1764460800,
+//!    "added": 1764460800, "match": "<40 hex>", "own_title": true,
 //!    "members": [{"name": "Game (USA).nes", "size": 40976, "sha1": "<40 hex>"}]}]}
 //! ```
 //!
 //! `added` is when the mover copied the entry in, seconds since the epoch (the ROM Manager's
 //! `added`, RUY-1366); every entry has it (not in production: no index without it is read, owner
 //! 2026-11-27).
+//!
+//! `match` (absent: unidentified) is the sha1 of the identification table's row the entry matched
+//! (ADR-048 A14, RUY-1418, `ident.rs`): the row of its primary member's sha1, or the one FixMatch
+//! chose. A match sets the entry's title and region from the row ([`Entry::matched`]), unless
+//! `own_title` (absent: false) says the title is the player's (a FixMatch `title`), which every
+//! later match keeps.
 //!
 //! An entry whose `system` is `""` needs a system (ADR-048 A11 point 6: its extension names no
 //! system, or several): it is kept in the index and its files in the folder `needs-system/`
@@ -26,10 +32,11 @@
 //! is never overwritten). An entry that breaks a rule (an id that is not an entry id or is written
 //! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
 //! a member name the layout refuses or written twice, a primary that names no member, a sha1 that
-//! is not 40 lowercase hex digits, a title or region that is not plain text) is left out alone, and
-//! the reason is logged; it is kept as the file wrote it and written back unchanged, so no write
-//! of the index drops it (RUY-1310 review: a system systems.toml stops listing comes back). crc32 and md5 come with identification (later); until then a record's
-//! hashes hold the sha1 only.
+//! is not 40 lowercase hex digits, a title or region that is not plain text, a `match` that is not
+//! a sha1) is left out alone, and the reason is logged; it is kept as the file wrote it and
+//! written back unchanged, so no write of the index drops it (RUY-1310 review: a system
+//! systems.toml stops listing comes back). The index keeps no crc32 or md5 (identification matches
+//! the primary member's sha1 alone): a record's hashes hold the sha1 only.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -38,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::status::Status;
+use ruya_romfetch_wire::table::Row;
 use ruya_systems::{display_text, Systems};
 
 /// The index file in the service's state folder.
@@ -80,6 +88,10 @@ pub struct Entry {
     primary: usize,
     /// When the mover copied it in, seconds since the epoch.
     pub added: u64,
+    /// The sha1 of the identification table's row it matched (module docs); `None`: unidentified.
+    matched: Option<String>,
+    /// The title is the player's (a FixMatch `title`): a match keeps it.
+    own_title: bool,
 }
 
 impl Entry {
@@ -89,10 +101,19 @@ impl Entry {
         INTERNAL_LOCATION
     }
 
-    /// It matched an identification database entry: never until identification exists (a later
-    /// ticket), so its `match` is `""`.
+    /// It matched a row of its system's identification table (`ident.rs`).
     pub fn identified(&self) -> bool {
-        false
+        self.matched.is_some()
+    }
+
+    /// The matched row's id, its sha1 (the ManageEntry record's `match`); `""` when unidentified.
+    pub fn match_id(&self) -> &str {
+        self.matched.as_deref().unwrap_or("")
+    }
+
+    /// The title is the player's (a FixMatch `title`), which a match keeps.
+    pub fn own_title(&self) -> bool {
+        self.own_title
     }
 
     /// Every member can be opened now: always for the internal collection (a drive's entry can
@@ -150,6 +171,8 @@ impl Entry {
                 region: None,
                 primary,
                 added,
+                matched: None,
+                own_title: false,
                 members: members
                     .into_iter()
                     .map(|m| MemberDoc {
@@ -163,23 +186,62 @@ impl Entry {
         )
     }
 
-    /// This entry with `title` and `system` (FixMatch, RUY-1399), every other part as it is, by the
-    /// rules the index file is read with (`check_entry`), so a fix can only make an entry the
-    /// index takes back. `Err` says which rule it breaks.
-    pub fn corrected(&self, title: &str, system: &str, systems: &Systems) -> Result<Entry, String> {
-        let mut entry = Entry::new(
-            self.id.clone(),
-            system.to_owned(),
-            title.to_owned(),
-            self.primary,
-            self.members.clone(),
-            self.added,
-            systems,
-        )?;
-        if let Some(region) = &self.region {
-            entry.region = Some(region.clone());
+    /// The document of this entry, which `check_entry` reads back: each change below is made on it,
+    /// so a change can only make an entry the index takes back.
+    fn doc(&self) -> EntryDoc {
+        EntryDoc {
+            id: self.id.clone(),
+            system: self.system.clone(),
+            title: self.title.clone(),
+            region: self.region.clone(),
+            primary: self.primary,
+            added: self.added,
+            matched: self.matched.clone(),
+            own_title: self.own_title,
+            members: self
+                .members
+                .iter()
+                .map(|m| MemberDoc {
+                    name: m.name.clone(),
+                    size: m.size,
+                    sha1: m.sha1.clone(),
+                })
+                .collect(),
         }
-        Ok(entry)
+    }
+
+    /// This entry with the player's `title` (FixMatch `title`, RUY-1399), which every later match
+    /// keeps (RUY-1418); every other part as it is. `Err` says which rule of the file it breaks.
+    pub fn titled(&self, title: &str, systems: &Systems) -> Result<Entry, String> {
+        let mut doc = self.doc();
+        doc.title = title.to_owned();
+        doc.own_title = true;
+        check_entry(doc, systems)
+    }
+
+    /// This entry filed under `system` (FixMatch `system`, RUY-1399): its match is dropped, as it
+    /// named a row of the other system's table, so the entry is unidentified there until it
+    /// matches again; title and region stay. `Err` says which rule of the file it breaks.
+    pub fn filed(&self, system: &str, systems: &Systems) -> Result<Entry, String> {
+        let mut doc = self.doc();
+        doc.system = system.to_owned();
+        doc.matched = None;
+        check_entry(doc, systems)
+    }
+
+    /// This entry matched to `row` of its system's identification table (ADR-048 A14, RUY-1418):
+    /// `match` is the row's sha1, the region the row's (absent when the row names none), and the
+    /// title the row's unless it is the player's (`own_title`). `Err` says which rule of the file
+    /// it breaks (a checked row breaks none: its title and region are display text within the
+    /// index's caps).
+    pub fn matched(&self, row: &Row, systems: &Systems) -> Result<Entry, String> {
+        let mut doc = self.doc();
+        doc.matched = Some(row.sha1.clone());
+        doc.region = Some(row.region.clone()).filter(|r| !r.is_empty());
+        if !self.own_title {
+            doc.title = row.title.clone();
+        }
+        check_entry(doc, systems)
     }
 
     /// The bytes this entry adds to the index file (its JSON and the comma before it).
@@ -208,6 +270,10 @@ struct EntryDoc {
     #[serde(default)]
     primary: usize,
     added: u64,
+    #[serde(default, rename = "match")]
+    matched: Option<String>,
+    #[serde(default)]
+    own_title: bool,
     members: Vec<MemberDoc>,
 }
 
@@ -243,6 +309,10 @@ struct EntryOut<'a> {
     region: Option<&'a str>,
     primary: usize,
     added: u64,
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    matched: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    own_title: bool,
     members: Vec<MemberOut<'a>>,
 }
 
@@ -262,6 +332,8 @@ impl<'a> EntryOut<'a> {
             region: e.region.as_deref(),
             primary: e.primary,
             added: e.added,
+            matched: e.matched.as_deref(),
+            own_title: e.own_title,
             members: e
                 .members
                 .iter()
@@ -327,6 +399,13 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
             return Err("its region is empty, too long or not plain text".into());
         }
     }
+    if doc
+        .matched
+        .as_deref()
+        .is_some_and(|m| !ruya_ids::valid_sha1(m))
+    {
+        return Err("its match is not 40 lowercase hex digits".into());
+    }
     let mut members: Vec<Member> = Vec::with_capacity(doc.members.len());
     for m in doc.members {
         if !ruya_fs::valid_file_name(&m.name) {
@@ -355,6 +434,8 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         members,
         primary: doc.primary,
         added: doc.added,
+        matched: doc.matched,
+        own_title: doc.own_title,
     })
 }
 
@@ -626,7 +707,7 @@ fn count_of<'a>(entries: impl Iterator<Item = &'a Entry>) -> (u64, u64) {
 /// `ManageList`'s `state` filter (ADR-048 A12.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryState {
-    /// No identification database entry matched it: every entry until identification exists.
+    /// No row of its system's identification table matched it (`Entry::identified`).
     Unidentified,
     /// Its system is `""`.
     NeedsSystem,
@@ -971,13 +1052,10 @@ pub(crate) mod tests {
         let fixed = index
             .get(&id(2))
             .unwrap()
-            .corrected("Zelda", "nes", &s)
+            .filed("nes", &s)
+            .and_then(|e| e.titled("Zelda", &s))
             .unwrap();
-        let mut ghost = index
-            .get(&id(1))
-            .unwrap()
-            .corrected("A", "psx", &s)
-            .unwrap();
+        let mut ghost = index.get(&id(1)).unwrap().filed("psx", &s).unwrap();
         ghost.id = id(7);
         let next = index.with_change(Change {
             replaced: vec![fixed.clone(), ghost],
@@ -996,39 +1074,100 @@ pub(crate) mod tests {
         assert_eq!(index.len(), 3, "the old index is untouched");
     }
 
-    /// A correction keeps every part but the title and the system, by the file's rules: a title
-    /// that is not display text or a system that is not listed is refused.
+    /// A correction keeps every part but the title or the system, by the file's rules: a title
+    /// that is not display text or a system that is not listed is refused. A title becomes the
+    /// player's; a new system drops the match.
     #[test]
     fn a_correction_keeps_the_rules_of_the_file() {
         let s = systems();
         let (index, _) = parse(&doc(&[entry_json(1, "nes", "A", 3).replace(
             r#""members""#,
-            r#""region": "Europe", "primary": 2, "members""#,
+            &format!(
+                r#""region": "Europe", "primary": 2, "match": "{}", "members""#,
+                sha(3)
+            ),
         )]));
         let e = index.get(&id(1)).unwrap();
-        let fixed = e.corrected("B", "psx", &s).unwrap();
-        assert_eq!((fixed.title.as_str(), fixed.system.as_str()), ("B", "psx"));
-        assert_eq!(
+        assert!(e.identified() && !e.own_title());
+        let same = |f: &Entry| {
             (
-                &fixed.id,
-                fixed.region.as_deref(),
-                fixed.primary_index(),
-                fixed.added,
-                &fixed.members
-            ),
-            (&e.id, Some("Europe"), 2, e.added, &e.members)
+                f.id.clone(),
+                f.region.clone(),
+                f.primary_index(),
+                f.added,
+                f.members.clone(),
+            )
+        };
+        let titled = e.titled("B", &s).unwrap();
+        assert_eq!(
+            (titled.title.as_str(), titled.system.as_str()),
+            ("B", "nes")
         );
-        for (title, system) in [("", "nes"), ("a\u{7}b", "nes"), ("B", "snes")] {
-            assert!(
-                e.corrected(title, system, &s).is_err(),
-                "{title:?} {system}"
-            );
-        }
-        assert!(e.corrected(&"t".repeat(MAX_TITLE + 1), "nes", &s).is_err());
+        assert!(titled.own_title() && titled.match_id() == sha(3));
+        assert_eq!(same(&titled), same(e));
+        let filed = e.filed("psx", &s).unwrap();
+        assert_eq!((filed.title.as_str(), filed.system.as_str()), ("A", "psx"));
         assert!(
-            e.corrected("B", "", &s).is_ok(),
-            "an entry that needs a system"
+            !filed.identified(),
+            "its match named the other system's row"
         );
+        assert_eq!(same(&filed), same(e));
+        for title in ["", "a\u{7}b", &"t".repeat(MAX_TITLE + 1)] {
+            assert!(e.titled(title, &s).is_err(), "{title:?}");
+        }
+        assert!(e.filed("snes", &s).is_err());
+        assert!(e.filed("", &s).is_ok(), "an entry that needs a system");
+    }
+
+    /// RUY-1418: a match sets `match`, the title and the region from the row (no region when the
+    /// row names none), but keeps the player's title; both read back from the file. A `match`
+    /// that is not a sha1 leaves the entry out.
+    #[test]
+    fn a_match_sets_title_and_region_unless_the_title_is_the_players() {
+        let s = systems();
+        let (index, _) = parse(&doc(&[entry_json(1, "nes", "game (usa)", 1)]));
+        let e = index.get(&id(1)).unwrap();
+        assert!(!e.identified() && e.match_id().is_empty());
+        let row = Row {
+            sha1: sha(7),
+            crc32: None,
+            title: "Game (USA)".into(),
+            region: "USA".into(),
+            serial: String::new(),
+        };
+        let m = e.matched(&row, &s).unwrap();
+        assert_eq!(
+            (m.title.as_str(), m.region.as_deref(), m.match_id()),
+            ("Game (USA)", Some("USA"), sha(7).as_str())
+        );
+        assert!(m.identified());
+        let no_region = Row {
+            region: String::new(),
+            ..row.clone()
+        };
+        assert_eq!(m.matched(&no_region, &s).unwrap().region, None);
+        let own = e.titled("My Game", &s).unwrap().matched(&row, &s).unwrap();
+        assert_eq!(
+            (own.title.as_str(), own.region.as_deref(), own.match_id()),
+            ("My Game", Some("USA"), sha(7).as_str()),
+            "the player's title wins over a later match"
+        );
+        let next = index.with_change(Change {
+            replaced: vec![own.clone()],
+            ..Change::default()
+        });
+        let text = next.to_json();
+        assert!(text.contains(&format!(r#""match":"{}""#, sha(7))), "{text}");
+        assert!(text.contains(r#""own_title":true"#), "{text}");
+        let (back, left_out) = Index::parse(&text, &s).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(back.get(&id(1)), Some(&own));
+        // An unmatched entry writes neither key.
+        assert!(!index.to_json().contains("match") && !index.to_json().contains("own_title"));
+        let (_, left_out) =
+            parse(&doc(&[entry_json(2, "nes", "B", 1)
+                .replace(r#""members""#, r#""match": "m-1", "members""#)]));
+        assert!(left_out[0].contains("its match"), "{left_out:?}");
     }
 
     #[test]

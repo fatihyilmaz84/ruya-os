@@ -274,8 +274,8 @@ fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {
 
 /// Every record the manager's calls serve has exactly its block's keys (RUY-885): ManageEntry
 /// (with a region, without, and one that needs a system), Location, Candidate (with and without
-/// a region: Candidates answers none until identification exists, so the record is built from
-/// samples) and Settings.
+/// a region, built from samples here; a served one is in `candidates_and_fix_match_carry_the_rows_match`)
+/// and Settings.
 #[test]
 fn the_manager_records_have_the_documented_keys() {
     let state = tempfile::tempdir().unwrap();
@@ -329,7 +329,7 @@ fn the_manager_records_have_the_documented_keys() {
     assert_eq!(settings_record(Settings::default()), settings);
 }
 
-/// The values v1 serves (ADR-048 A12.1, RUY-1366): every entry is in "internal", unidentified,
+/// The values v1 serves (ADR-048 A12.1, RUY-1366): every entry is in "internal", unidentified (no table kept),
 /// available, nothing missing; `added` is the index's; the entry that needs a system has system
 /// "". The one location holds all three entries and the free bytes above the 2 GiB reserve.
 #[test]
@@ -682,4 +682,64 @@ fn a_collection_that_does_not_open_fails_the_changes() {
         ("failed".to_owned(), vec![])
     );
     assert_eq!(listed(&iface).len(), 3);
+}
+
+/// RUY-1418 over the bus's types: with psx's table kept in the state folder, Candidates answers
+/// its rows, the exact row of the primary's sha1 first, each record's `match` the row's sha1;
+/// FixMatch takes such a match and ManageList then serves the entry identified with that `match`,
+/// the row's title and region; a match of no row is "not-found".
+#[test]
+fn candidates_and_fix_match_carry_the_rows_match() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = planted(state.path());
+    let row = |c: char, title: &str| ruya_romfetch_wire::table::Row {
+        sha1: c.to_string().repeat(40),
+        crc32: None,
+        title: title.to_owned(),
+        region: "Japan".to_owned(),
+        serial: String::new(),
+    };
+    let mut t = ruya_romfetch_wire::table::Table::new();
+    for r in [row('e', "Disc Two (Japan)"), row('b', "Disc (Japan)")] {
+        t.insert(r).unwrap();
+    }
+    iface
+        .tables()
+        .store("psx", &ruya_romfetch_wire::table::encode(&t))
+        .unwrap();
+    let text = |r: &Dict, k: &str| <&str>::try_from(&*r[k]).unwrap().to_owned();
+    let (status, found) = iface.candidates_reply(ENTRY_A, "");
+    assert_eq!(status, "ok");
+    let matches: Vec<String> = found.iter().map(|r| text(r, "match")).collect();
+    assert_eq!(
+        matches,
+        ["b".repeat(40), "e".repeat(40)],
+        "the exact row first"
+    );
+    assert_record_served(
+        FILE,
+        "Candidate",
+        &[("a row", record_signatures(&found[0]))],
+    );
+    let (_, found) = iface.candidates_reply(ENTRY_A, "two");
+    assert_eq!(found.len(), 1);
+    assert_eq!(iface.candidates_reply(ENTRY_C, "").1, vec![], "no table");
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Value::from("f".repeat(40)))])),
+        ("not-found".to_owned(), vec![])
+    );
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Value::from("e".repeat(40)))])),
+        ("ok".to_owned(), vec![ENTRY_A.to_owned()])
+    );
+    let (_, page) = iface.manage_list_reply(&dict(&[("ids", Value::from(vec![ENTRY_A]))]), 0, 1);
+    assert_eq!(text(&page[0], "match"), "e".repeat(40));
+    assert!(bool::try_from(&*page[0]["identified"]).unwrap());
+    assert_eq!(
+        (text(&page[0], "title"), text(&page[0], "region")),
+        ("Disc Two (Japan)".to_owned(), "Japan".to_owned())
+    );
+    let (_, unidentified) =
+        iface.manage_list_reply(&dict(&[("state", Value::from("unidentified"))]), 0, 10);
+    assert!(unidentified.iter().all(|r| text(r, "id") != ENTRY_A));
 }

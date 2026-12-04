@@ -471,7 +471,7 @@
     <!-- The console-wide manager settings.
 
          Settings record (a{sv}), keys:
-           artwork  b  box art and metadata are fetched
+           artwork  b  identification data and box art are fetched (false: nothing is fetched)
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="GetSettings">

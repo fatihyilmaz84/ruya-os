@@ -4382,6 +4382,25 @@ if tool == "systemctl":
                  "NoNewPrivileges": "yes", "SystemCallFilter": " ".join(calls)}
         for k, v in props.items():
             print("%s=%s" % (k, v))
+    elif "PrivateNetwork" in line:
+        # RUY-1418 (ident): the service's unit keeps no network and AF_UNIX only.
+        print("PrivateNetwork=%s" % ("no" if "ident_net" in bugs else "yes"))
+        print("RestrictAddressFamilies=%s" % ("AF_INET AF_UNIX" if "ident_af" in bugs else "AF_UNIX"))
+    elif args[0] == "restart":
+        # RUY-1418 (ident): the start's offline match of the kept table, as ident.rs makes it.
+        import json, struct
+        tp, ip = os.path.join(rt, "state", "dat-nes.table"), os.path.join(rt, "state", "index.json")
+        if os.path.exists(tp) and os.path.exists(ip) and "ident_nomatch" not in bugs:
+            b = open(tp, "rb").read()
+            sha, n = b[9:49].decode(), struct.unpack_from("<H", b, 54)[0]
+            title = b[56:56 + n].decode()
+            d = json.load(open(ip, encoding="utf-8"))
+            hit = [e for e in d["entries"] if "match" not in e and e["members"][e.get("primary", 0)]["sha1"] == sha]
+            for e in hit:
+                e["match"], e["title"] = sha, title
+            if hit:
+                json.dump(d, open(ip, "w", encoding="utf-8"))
+                open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
     sys.exit(0)
 if tool == "id":
     if args[0] == "-nG":
@@ -4399,6 +4418,8 @@ if tool == "stat":
         print("644 root")
     elif p.endswith("state") and "state_root" in bugs:
         print("700 root")
+    elif p.endswith(".table") and os.path.exists(p):
+        print("644 ruya-gamedata" if "table_open" in bugs else "600 ruya-gamedata")
     else:
         print("755 ruya-gamedata" if "coll_open" in bugs and p.endswith("coll") else "700 ruya-gamedata")
     sys.exit(0)
@@ -4466,6 +4487,23 @@ if tool == "busctl":
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_reads_denied" not in bugs)
         if not allowed:
             print(denied)
+        elif member == "SetSetting" and "artwork" in args:
+            # RUY-1418 (ident): artwork off fetches nothing; on, the helper's table of one row is kept when an nes
+            # entry waits (ident.rs's wake), written as ruya_romfetch_wire::table encodes it.
+            import json, struct
+            on = args[-1] == "true"
+            log = open(os.path.join(rt, "ident-log"), "a")
+            ip = os.path.join(rt, "state", "index.json")
+            waiting = os.path.exists(ip) and any(e["system"] == "nes" and "match" not in e for e in json.load(open(ip, encoding="utf-8"))["entries"])
+            if (on or "ident_fetch_off" in bugs) and waiting and "ident_nofetch" not in bugs:
+                title = "Check Game (World)".encode()
+                row = ("ab" * 20).encode() + bytes([0]) + struct.pack("<I", 0) + struct.pack("<H", len(title)) + title
+                row += struct.pack("<H", 5) + b"World" + struct.pack("<H", 0)
+                open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
+                log.write("ruya-gamedata: identification: nes: table of 1 rows\n")
+            elif not on:
+                log.write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
+            print('s "ok"')
         elif member == "FixMatch":
             import json, shutil
             rest = args[args.index(member) + 1:]
@@ -4500,7 +4538,16 @@ if tool == "journalctl" and "ruya-romimport@*" in line:
     if "journal_names" in bugs:
         print("ruya-romimport: cannot open good.nes")
     sys.exit(0)
+if tool == "journalctl" and "ruya-romfetch@*" in line:
+    # RUY-1418 (ident): the helper is asked only when the check's bug says so.
+    if "ident_asked" in bugs:
+        print("ruya-romfetch: dat nes: table of 1 rows (0 duplicates, 0 invalid dropped), 80 bytes")
+    sys.exit(0)
 if tool == "journalctl":
+    try:
+        sys.stdout.write(open(os.path.join(rt, "ident-log"), encoding="utf-8").read())
+    except OSError:
+        pass
     ids = {n: "c0ffee%026x" % n for n in range(1, 22)}
     if "no_leftout" not in bugs:
         print('ruya-gamedata: index: left out entry 7 ("%s"): 129 members, not 1 to 128' % ids[8])
@@ -4638,9 +4685,10 @@ roms() { # <mode>; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
-        ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
+        ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
+        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
 }
 #@@ section roms-service uses roms-fake
 echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
@@ -4834,6 +4882,32 @@ for case in "platform_delete:FAIL: ruya-platform may not call Delete" "shell_den
     expect_contains "roms manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 rm -f "$rt/state/index.json"
+
+#@@ section roms-ident uses roms-fake
+# RUY-1418: vm-roms-check.sh ident against the fake: artwork off fetches nothing, on keeps the helper's table, a known
+# sha1 is matched at the next start (the fake reads the real check's planted index), the table and setting put back.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(roms ident)"
+for want in "PASS: the service keeps PrivateNetwork=yes" "PASS: the service keeps RestrictAddressFamilies=AF_UNIX" \
+    "PASS: SetSetting turns artwork off" "PASS: artwork off: no table of nes is fetched" "PASS: artwork off: the service says it fetches nothing" \
+    "PASS: artwork off: the helper is not asked" "PASS: SetSetting turns artwork on" "PASS: $rt/state/dat-nes.table is 600 ruya-gamedata" \
+    "PASS: the service kept the table the helper sent" "PASS: an unknown sha1 stays unidentified" \
+    "PASS: a known sha1 identifies: its match and title are the row's" "PASS: the service says it identified it" \
+    "PASS: a kept table is not fetched again" "ALL CHECKS PASSED"; do
+    expect_contains "roms ident: $want" "$out" "$want"
+done
+expect_lacks "roms ident: no FAIL when all is well" "$out" "FAIL"
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -e "$rt/state/dat-nes.table" ] && [ ! -d "$rt/work/ident-backup" ] \
+    && pass "roms ident: the planted entries and the fetched table are gone" || fail "roms ident: left '$(cat "$rt/state/index.json")', $(ls "$rt/state" 2>&1 | tr '\n' ' ')"
+for case in "ident_net:FAIL: the service lacks PrivateNetwork=yes" "ident_af:FAIL: the service lacks RestrictAddressFamilies=AF_UNIX" \
+    "ident_fetch_off:FAIL: artwork off: a table of nes was fetched" "ident_asked:FAIL: artwork off: the helper was asked" \
+    "ident_nofetch:FAIL: the service kept the table the helper sent" "table_open:FAIL: $rt/state/dat-nes.table is '644 ruya-gamedata'" \
+    "ident_nomatch:FAIL: a known sha1 identifies"; do
+    out="$(FAKE_BUG="${case%%:*}" roms ident)"
+    expect_contains "roms ident: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms ident: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+rm -f "$rt/state/index.json" "$rt/state/dat-nes.table"
 
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
 # cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch

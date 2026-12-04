@@ -44,7 +44,9 @@ ProtectKernelLogs=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-# AF_UNIX: the system bus. No network at all.
+# AF_UNIX: the system bus, and the ROM fetch helper's path socket /run/ruya-romfetch.sock (ADR-048
+# A14, RUY-1418: a path socket is reached through the file system, so PrivateNetwork=yes does not
+# hide it). No network at all: the helper downloads, this service only reads its bounded reply.
 RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes

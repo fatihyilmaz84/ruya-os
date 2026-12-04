@@ -14,8 +14,11 @@
 //!
 //! **FixMatch**: exactly one of `title` (white space trimmed, then display text of at most
 //! `MAX_TITLE` bytes), `system` (a system of systems.toml, never the duplicate of an entry of that
-//! system: the import's rule, `mover::Known`) or `match` (no identification database exists yet:
-//! `not-found`). A title is one index write. A system moves the set's folder whole: the plan names
+//! system: the import's rule, `mover::Known`; the entry's match is dropped, `Entry::filed`) or
+//! `match` (a row's sha1 in the entry's system's identification table, `ident::Tables`, else
+//! `not-found`; `Entry::matched`: the row's title, unless the title is the player's, and region).
+//! A title becomes the player's (`Entry::titled`), which a later match keeps. A title or a match is
+//! one index write. A system moves the set's folder whole: the plan names
 //! the move (`from` and `dir`), the folder is renamed (`CollectionFs::move_set`), then the index is
 //! written; a rename or an index write that fails is taken back at once, and a crash at any step
 //! is put right by the sweep, which renames the folder to where the index says.
@@ -23,6 +26,7 @@
 use std::collections::HashSet;
 
 use crate::collection::{IndexWrite, Shared};
+use crate::ident::Tables;
 use crate::index::{Change, MAX_PAGE, MAX_TITLE};
 use crate::layout;
 use crate::mover::{
@@ -139,11 +143,13 @@ pub fn delete<C: CollectionFs>(
 /// Correct the entry `id` with `fix` (module docs): `Ok(true)` when its record changed, `Ok(false)`
 /// when the fix changes nothing (nothing written). `InvalidArgument` for an id that is not an
 /// entry id, a system not in systems.toml or one that would make a duplicate; `NotFound` when no
-/// entry has the id, and for any match (no identification database yet); `Busy` while another
+/// entry has the id, and for a match that is no row of the entry's system's table (none kept, or
+/// an entry that needs a system: `ident::Tables`); `Busy` while another
 /// change runs; `Failed` when the index could not be read, or the plan, the move or the index
 /// could not be written (logged; taken back, or put right by the next start).
 pub fn fix_match<C: CollectionFs>(
     shared: &Shared,
+    tables: &Tables,
     fs: &mut C,
     store: &mut dyn StateStore,
     id: &str,
@@ -153,33 +159,54 @@ pub fn fix_match<C: CollectionFs>(
         return Err(Status::InvalidArgument);
     }
     let _job = shared.try_job()?;
+    // A match's row is in the entry's system's table, read before the read lock (no I/O under it;
+    // the changes' lock keeps the entry as it is meanwhile).
+    let table = match fix {
+        Fix::Match(_) => {
+            let system = {
+                let c = shared.read()?;
+                let index = c.index()?;
+                index.get(id).ok_or(Status::NotFound)?.system.clone()
+            };
+            tables.get(&system)
+        }
+        Fix::Title(_) | Fix::System(_) => None,
+    };
     let (old_system, fixed) = {
         let c = shared.read()?;
         let index = c.index()?;
+        let systems = c.systems_file();
         let entry = index.get(id).ok_or(Status::NotFound)?;
-        let (title, system) = match fix {
-            Fix::Match(_) => return Err(Status::NotFound),
-            Fix::Title(title) => (title.as_str(), entry.system.as_str()),
-            Fix::System(system) => {
-                if !c.systems_file().contains(system) {
-                    return Err(Status::InvalidArgument);
-                }
-                if *system != entry.system && Known::of(index).duplicate(system, &entry.members) {
-                    return Err(Status::InvalidArgument);
-                }
-                (entry.title.as_str(), system.as_str())
+        let fixed = match fix {
+            Fix::Match(m) => {
+                let row = table
+                    .as_deref()
+                    .and_then(|t| t.get(m))
+                    .ok_or(Status::NotFound)?;
+                entry.matched(row, systems)
             }
-        };
-        if title == entry.title && system == entry.system {
+            Fix::Title(title) => entry.titled(title, systems),
+            Fix::System(system) => {
+                if !systems.contains(system) {
+                    return Err(Status::InvalidArgument);
+                }
+                if *system == entry.system {
+                    return Ok(false);
+                }
+                if Known::of(index).duplicate(system, &entry.members) {
+                    return Err(Status::InvalidArgument);
+                }
+                entry.filed(system, systems)
+            }
+        }
+        .map_err(|why| {
+            // The fix's form, the system and the row were checked: a broken invariant.
+            eprintln!("ruya-gamedata: FixMatch {id}: {why}");
+            Status::Failed
+        })?;
+        if fixed == *entry {
             return Ok(false);
         }
-        let fixed = entry
-            .corrected(title, system, c.systems_file())
-            .map_err(|why| {
-                // The fix's form and the system were checked: a broken invariant.
-                eprintln!("ruya-gamedata: FixMatch {id}: {why}");
-                Status::Failed
-            })?;
         (entry.system.clone(), fixed)
     };
     let from = layout::folder_of(&old_system).to_owned();
@@ -279,7 +306,8 @@ mod tests {
 
     fn fix_in(w: &mut World, id: &str, key: &str, value: &str) -> Result<bool, Status> {
         let fix = Fix::new(key, value)?;
-        fix_match(&w.collection, &mut w.fs, &mut w.store, id, &fix)
+        let tables = Tables::in_state(w.state.path());
+        fix_match(&w.collection, &tables, &mut w.fs, &mut w.store, id, &fix)
     }
 
     fn crashed(f: impl FnOnce()) {
@@ -378,7 +406,14 @@ mod tests {
         );
         let fix = Fix::new("title", "New").unwrap();
         assert_eq!(
-            fix_match(&w.collection, &mut w.fs, &mut w.store, &one, &fix),
+            fix_match(
+                &w.collection,
+                &Tables::in_state(w.state.path()),
+                &mut w.fs,
+                &mut w.store,
+                &one,
+                &fix
+            ),
             Err(Status::Busy)
         );
         drop(job);
@@ -529,8 +564,8 @@ mod tests {
         assert!(w.path(&format!("nes/{set}/Disc.cue")).exists());
     }
 
-    /// Criterion 1: a bad id, an id no entry has, a system not in systems.toml, a match (no
-    /// database yet), a duplicate set: each refused with nothing changed.
+    /// Criterion 1: a bad id, an id no entry has, a system not in systems.toml, a match of no
+    /// table, a duplicate set: each refused with nothing changed.
     #[test]
     fn a_fix_is_refused_for_a_bad_id_a_system_not_listed_or_a_duplicate() {
         let mut w = World::new();
@@ -574,6 +609,60 @@ mod tests {
         assert_eq!(w.reread().get(&loose).unwrap().system, "");
         // Another system is no duplicate.
         assert_eq!(fix_in(&mut w, &loose, "system", "psx"), Ok(true));
+    }
+
+    /// RUY-1418: a match is a row's sha1 of the entry's system's table: FixMatch sets `match`, the
+    /// row's title and region; the player's title (an earlier title fix) wins over a later match;
+    /// a row of no table, or an entry that needs a system, is `not-found`; filing the entry under
+    /// another system drops its match.
+    #[test]
+    fn a_match_fix_carries_the_row_and_keeps_the_players_title() {
+        let (mut w, set, one) = planted();
+        let row = |sha1: &str, title: &str| ruya_romfetch_wire::table::Row {
+            sha1: sha1.to_owned(),
+            crc32: None,
+            title: title.to_owned(),
+            region: "Japan".to_owned(),
+            serial: String::new(),
+        };
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let mut t = ruya_romfetch_wire::table::Table::new();
+        t.insert(row(&a, "Game A (Japan)")).unwrap();
+        t.insert(row(&b, "Game B (Japan)")).unwrap();
+        Tables::in_state(w.state.path())
+            .store("nes", &ruya_romfetch_wire::table::encode(&t))
+            .unwrap();
+        assert_eq!(
+            fix_in(&mut w, &one, "match", &"c".repeat(40)),
+            Err(Status::NotFound)
+        );
+        assert_eq!(
+            fix_in(&mut w, &set, "match", &a),
+            Err(Status::NotFound),
+            "needs a system"
+        );
+        assert_eq!(fix_in(&mut w, &one, "match", &a), Ok(true));
+        let e = w.reread().get(&one).unwrap().clone();
+        assert_eq!(
+            (e.match_id(), e.title.as_str(), e.region.as_deref()),
+            (a.as_str(), "Game A (Japan)", Some("Japan"))
+        );
+        assert_eq!(
+            fix_in(&mut w, &one, "match", &a),
+            Ok(false),
+            "the match it has"
+        );
+        assert_eq!(fix_in(&mut w, &one, "title", "Mine"), Ok(true));
+        assert_eq!(fix_in(&mut w, &one, "match", &b), Ok(true));
+        let e = w.reread().get(&one).unwrap().clone();
+        assert_eq!(
+            (e.match_id(), e.title.as_str()),
+            (b.as_str(), "Mine"),
+            "the player's title wins over a later match"
+        );
+        assert_eq!(fix_in(&mut w, &one, "system", "psx"), Ok(true));
+        assert!(!w.reread().get(&one).unwrap().identified());
+        agrees(&w);
     }
 
     /// Criterion 1 (a test that kills at each step): a system fix cut short anywhere leaves the

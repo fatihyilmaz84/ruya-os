@@ -1,6 +1,6 @@
 [package]
 name = "ruya-gamedata"
-description = "RuyaOS game data: the console's one shared ROM collection (org.ruyaos.GameData1, ADR-048): its systems, the entry index and read-only fds of an entry's members"
+description = "RuyaOS game data: the console's one shared ROM collection (org.ruyaos.GameData1, ADR-048): its systems, the entry index, read-only fds of an entry's members and the identification of its entries"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,9 @@ getrandom = "0.2"  # the entry ids' random bytes (already in the tree for ruya-p
 ruya-bus = { path = "../ruya-bus" }  # serving GameData1 on the system or session bus, the one way
 ruya-jobs = { path = "../ruya-jobs" }  # the damaged-state-file quarantine the manager settings share with the job tables (RUY-1366)
 blocking = "1"  # Delete and FixMatch write the collection off the bus's executor (RUY-1399); already in the tree through zbus
+ruya-romfetch-wire = { path = "../ruya-romfetch-wire" }  # the dat request, the reply and the identification table it decodes again (RUY-1418), without the helper's HTTPS stack
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the client's connection to ruya-romfetch's socket: connect, send, receive (RUY-1418)
+futures-lite = "2"  # the identification thread sends EntriesChanged (block_on; already in the tree through zbus and ruya-bus)
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The view root's open and fstat of the fd door (ADR-048 A10; the member's open is ruya-fs's

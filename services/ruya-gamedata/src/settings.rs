@@ -44,7 +44,8 @@ pub const MAX_SETTINGS: u64 = 4096;
 /// The Settings record's values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
-    /// Box art and metadata are fetched (on by default: the owner's decision of RUY-1148, 04 §5.6).
+    /// Identification data and box art are fetched (on by default: the owner's decision of
+    /// RUY-1148, 04 §5.6); off, the service does not connect to ruya-romfetch (`ident.rs`).
     pub artwork: bool,
 }
 
