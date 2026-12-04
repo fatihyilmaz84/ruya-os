@@ -14,6 +14,15 @@ type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.s
                     (PROBLEM, ARCHIVE, PROGRESS, ENTRY, DONE, FAILED, REFUSED; the wire of
                     services/ruya-romimport/src/wire.rs), then STAGED <name> <mode> <user> <group> <size>
                     for each file the job left in <job>; CONNECT <errno> when the socket refuses the caller
+Roles of vm-roms-check.sh access (RUY-1449, ADR-048 A11.4 and A11.5), each as the caller's own user:
+  media-list <dir>   LIST ok <n names> or LIST <errno>: whether the caller may list the folder
+  media-open <dir> <file>   opens <dir> with O_DIRECTORY|O_NOFOLLOW, then <file> in it by descriptor:
+                    OPEN ok <first 16 bytes> or OPEN <errno> (the way ruya-gamedata opens a drive's mount_point)
+  stage-job <dir>   as ruya-gamedata makes a job folder: mkdir 0770 then fchmod 0770 (never a setgid mode, which
+                    RestrictSUIDSGID refuses): JOB ok <mode> <user> <group> or JOB <errno>
+  stage-write <dir> <name>   as the import helper stages a file (umask 0027): WROTE <mode> <user> <group> or WROTE <errno>
+  stage-read <dir> <name>    as ruya-gamedata reads a staged file and removes the job folder: READ ok <bytes>
+                    then REMOVED ok, or READ <errno>
 Roles of vm-romfetch-check.sh:
   romfetch <request>   one request line (without its newline) to the ROM fetch helper (RUY-1423, ADR-048 A14) at
                     /run/ruya-romfetch.sock, as ruya-gamedata sends it: prints HEADER <the reply's header>,
@@ -699,8 +708,85 @@ def role_romfetch(request):
     print(f"BODY {len(body)} of {want} {kind}")
 
 
+def code(e):
+    return errno.errorcode.get(e.errno, str(e.errno))
+
+
+def names(uid, gid):
+    import grp
+    import pwd
+
+    return pwd.getpwuid(uid).pw_name, grp.getgrgid(gid).gr_name
+
+
+def role_media_list(path):
+    try:
+        print("LIST ok", len(os.listdir(path)))
+    except OSError as e:
+        print("LIST", code(e))
+
+
+def role_media_open(path, name):
+    try:
+        dfd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        print("OPEN ok", os.read(fd, 16).decode("ascii", "replace"))
+    except OSError as e:
+        print("OPEN", code(e))
+
+
+def role_stage_job(path):
+    try:
+        os.umask(0o077)  # the unit's UMask
+        os.mkdir(path, 0o770)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.fchmod(fd, 0o770)
+        st = os.fstat(fd)
+        print("JOB ok", oct(st.st_mode & 0o7777)[2:], *names(st.st_uid, st.st_gid))
+    except OSError as e:
+        print("JOB", code(e))
+
+
+def role_stage_write(path, name):
+    try:
+        os.umask(0o027)
+        dfd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640, dir_fd=dfd)
+        os.write(fd, b"staged")
+        st = os.fstat(fd)
+        print("WROTE", oct(st.st_mode & 0o7777)[2:], *names(st.st_uid, st.st_gid))
+    except OSError as e:
+        print("WROTE", code(e))
+
+
+def role_stage_read(path, name):
+    try:
+        dfd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        print("READ ok", len(os.read(fd, 4096)))
+    except OSError as e:
+        print("READ", code(e))
+        return
+    try:
+        os.unlink(name, dir_fd=dfd)
+        os.rmdir(path)
+        print("REMOVED ok")
+    except OSError as e:
+        print("REMOVED", code(e))
+
+
 def main(a):
-    if a[0] == "romimport":
+    if a[0] == "media-list":
+        role_media_list(a[1])
+    elif a[0] == "media-open":
+        role_media_open(a[1], a[2])
+    elif a[0] == "stage-job":
+        role_stage_job(a[1])
+    elif a[0] == "stage-write":
+        role_stage_write(a[1], a[2])
+    elif a[0] == "stage-read":
+        role_stage_read(a[1], a[2])
+    elif a[0] == "romimport":
         role_romimport(a[1], a[2])
     elif a[0] == "romfetch":
         role_romfetch(a[1])

@@ -20,7 +20,7 @@
     "ruya-gamedata.service": {
       "max_exposure": 0.8,
       "user": "ruya-gamedata",
-      "reason": "estimate (RUY-1153, ADR-048 A5), not measured yet: own user ruya-gamedata, empty capability set, no network (PrivateNetwork, AF_UNIX only), writes only its two StateDirectories, the collection bound read-only into its own namespace for the fds it hands out; ruya-library's hardening (0.8) plus ProcSubset=pid. vm-roms-check.sh service prints the measured value"
+      "reason": "estimate (RUY-1153, ADR-048 A5), not measured yet: own user ruya-gamedata, empty capability set, no network (PrivateNetwork, AF_UNIX only), writes only its two StateDirectories and the import's staging folder /var/lib/ruyaos/romstage (ReadWritePaths, A11.4), the collection bound read-only into its own namespace for the fds it hands out; ruya-library's hardening (0.8) plus ProcSubset=pid. vm-roms-check.sh service prints the measured value"
     },
     "ruya-inputd.service": {
       "max_exposure": 1.2,

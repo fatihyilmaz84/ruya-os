@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import manage clean seed seedids
+# modes: check service policy fd inplace xdev import access manage clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -44,6 +44,20 @@
 #            every staged file 640 ruya-romimport:ruya-romstage and named by a number; root is refused
 #            (not-the-peer), nobody cannot connect, and the helper's journal line names no file of the
 #            drive; prints its exposure
+#   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
+#            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
+#            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
+#            list it but opens a loop-mounted vfat stick's mount_point by path (O_DIRECTORY|O_NOFOLLOW) and
+#            reads a file on it; the unit has ReadWritePaths=/var/lib/ruyaos/romstage and the helper unit
+#            Group=ruya-romstage with no supplementary group; gamedata makes a job folder in the staging
+#            folder (mkdir, fchmod 0770: 770 ruya-gamedata:ruya-romstage), a file written as the helper
+#            (ruya-romimport, group ruya-romstage, umask 0027) is 640 ruya-romimport:ruya-romstage, gamedata
+#            reads it and removes the job folder. It cannot prove what the unit's sandbox does to those calls:
+#            gd_probe (nsenter -m + setpriv) takes the unit's mount namespace, uid and groups only, not its
+#            seccomp filter (RestrictSUIDSGID, @system-service), NoNewPrivileges, capability bounds or UMask,
+#            and stage-write runs as the helper's uid and group outside its unit; a pass is not proof that
+#            mkdir + fchmod(0770) works under RestrictSUIDSGID. The real helper runs in `import`, the real
+#            gamedata job folder with RUY-1384.
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
 #            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move, AddLocation and RemoveLocation are
@@ -77,6 +91,8 @@ proc="${ROMS_PROC:-/proc}"
 work="${ROMS_WORK:-/var/tmp/ruya-roms-check}"
 view=/run/ruya-gamedata/ro
 romstage="${ROMS_STAGE:-/var/lib/ruyaos/romstage}"
+media="${ROMS_MEDIA:-/run/media/ruya-shell}"
+gd_run="${ROMS_GD_RUN:-/run/ruya-gamedata}"
 imp_sock="${ROMS_IMPORT_SOCK:-/run/ruya-romimport.sock}"
 imp_user=ruya-romimport
 stage_group=ruya-romstage
@@ -584,12 +600,56 @@ check_import() {
     rm -rf "${job:?}" "$job-root" "/tmp/ruya-romimport-nobody-$$" "$drive"
 }
 
+# check_access: the drive mounts and the staging folder as the unit's users meet them (RUY-1449).
+check_access() {
+    local pid acl out props img mnt job drive_user
+    echo "--- access: the shell's mounts and the staging folder (ADR-048 A11.4, A11.5)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    pid="$(main_pid)"
+    drive_user="ruya-shell"
+    # The service has its own /var/tmp (PrivateTmp), so its namespace sees the probe only in its RuntimeDirectory.
+    install -m 0644 "$here/vm-roms-probe.py" "$gd_run/vm-roms-probe.py" || { bad "cannot copy the probe to $gd_run"; return; }
+    gd_probe() { nsenter -t "$pid" -m setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$gd_run/vm-roms-probe.py" "$@"; }
+    out="$(stat -c '%a %U %G' "$media" 2>&1 | tr -d '\r')"
+    if [ "$out" = "750 root root" ]; then pass "$media is 750 root:root"; else bad "$media is '$out', want 750 root root"; fi
+    acl="$(getfacl -cp "$media" 2>&1 | tr -d '\r')"
+    for out in "user:$drive_user:r-x" "user:$gd_user:--x"; do
+        if echo "$acl" | grep -qxF "$out"; then pass "$media has the ACL entry $out"; else bad "$media lacks the ACL entry $out: '$(echo "$acl" | tr '\n' ' ')'"; fi
+    done
+    props="$(systemctl show "$unit" -p ReadWritePaths 2>&1 | tr -d '\r')"
+    if [ "$(echo "$props" | prop ReadWritePaths)" = /var/lib/ruyaos/romstage ]; then pass "$unit has ReadWritePaths=/var/lib/ruyaos/romstage"; else bad "$unit: '$props', want ReadWritePaths=/var/lib/ruyaos/romstage"; fi
+    props="$(systemctl show ruya-romimport@check.service -p Group -p SupplementaryGroups 2>&1 | tr -d '\r')"
+    if [ "$(echo "$props" | prop Group)" = "$stage_group" ]; then pass "the helper unit has Group=$stage_group"; else bad "the helper unit: '$props', want Group=$stage_group"; fi
+    if [ -z "$(echo "$props" | prop SupplementaryGroups)" ]; then pass "the helper unit has no SupplementaryGroups"; else bad "the helper unit has SupplementaryGroups: '$props'"; fi
+    # A vfat stick as udisks mounts it for the shell, made here as root: a loop image mounted below the folder.
+    img="$work/access-stick.img"; mnt="$media/ruya-check"
+    rm -f "$img"; mkdir -p "$work" "$mnt" && chmod 0755 "$work" && truncate -s 8M "$img" && mkfs.vfat -n RUYACHECK "$img" >/dev/null 2>&1         && mount -o loop,nosuid,nodev,noexec,uid=0,gid=0,fmask=0022,dmask=0022 "$img" "$mnt" || { bad "cannot mount the fixture stick at $mnt"; rm -f "$img"; rmdir "$mnt" 2>/dev/null; return; }
+    printf 'ruya-check-stick' > "$mnt/good.nes"
+    out="$(as "$drive_user" python3 -I "$helpers/vm-roms-probe.py" media-list "$media" | tr -d '\r')"
+    expect "ruya-shell lists $media" "$out" '^LIST ok [1-9]'
+    out="$(gd_probe media-list "$media" 2>&1 | tr -d '\r')"
+    expect "ruya-gamedata cannot list $media (search only)" "$out" '^LIST EACCES$'
+    out="$(gd_probe media-open "$mnt" good.nes 2>&1 | tr -d '\r')"
+    expect "ruya-gamedata opens the stick's mount_point by path and reads a file on it" "$out" '^OPEN ok ruya-check-stick'
+    umount "$mnt"; rmdir "$mnt" 2>/dev/null; rm -f "$img"
+    # The staging folder: gamedata makes the job folder, the helper stages into it, gamedata reads and removes it.
+    job="$romstage/access-$$"
+    out="$(gd_probe stage-job "$job" 2>&1 | tr -d '\r')"
+    expect "ruya-gamedata makes a job folder (mkdir, fchmod 0770): 770 $gd_user:$stage_group" "$out" "^JOB ok 770 $gd_user $stage_group\$"
+    out="$(setpriv --reuid="$imp_user" --regid="$stage_group" --clear-groups -- python3 -I "$helpers/vm-roms-probe.py" stage-write "$job" 1 2>&1 | tr -d '\r')"
+    expect "a file written as the helper (primary group $stage_group, umask 0027) is 640 $imp_user:$stage_group" "$out" "^WROTE 640 $imp_user $stage_group\$"
+    out="$(gd_probe stage-read "$job" 1 2>&1 | tr -d '\r')"
+    expect "ruya-gamedata reads the staged file" "$out" '^READ ok 6$'
+    expect "and removes the job folder" "$out" '^REMOVED ok$'
+    rm -rf "${job:?}" "$gd_run/vm-roms-probe.py"
+}
+
 case "$mode" in
 clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedids) echo "$seed_set $seed_one"; exit 0 ;;
 seed) seed; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|manage) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|manage|clean|seed|seedids]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|access|manage) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|access|manage|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -597,6 +657,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = inplace ] && check_inplace
 [ "$mode" = check ] || [ "$mode" = xdev ] && check_xdev
 [ "$mode" = check ] || [ "$mode" = import ] && check_import
+[ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

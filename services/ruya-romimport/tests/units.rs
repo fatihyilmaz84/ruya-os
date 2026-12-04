@@ -38,12 +38,14 @@ fn the_socket_is_gamedatas_only() {
 fn the_helper_is_its_own_user_without_capability_bus_or_network() {
     let helper = unit("ruya-romimport@.service");
     assert_eq!(one(&helper, "User"), HELPER_USER);
-    assert_eq!(one(&helper, "Group"), HELPER_USER);
+    // The staging group is its primary group (RUY-1449): a staged file takes the process's group,
+    // and ruya-gamedata reads it through ruya-romstage, not through ruya-romimport.
+    assert_eq!(one(&helper, "Group"), STAGE_GROUP);
     assert!(
         values(&helper, "DynamicUser").is_empty(),
         "a static user (A11.4)"
     );
-    assert_eq!(one(&helper, "SupplementaryGroups"), STAGE_GROUP);
+    assert!(values(&helper, "SupplementaryGroups").is_empty());
     assert_eq!(one(&helper, "CapabilityBoundingSet"), "");
     assert!(values(&helper, "AmbientCapabilities")
         .iter()
