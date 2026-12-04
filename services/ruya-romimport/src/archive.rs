@@ -357,8 +357,8 @@ fn kind_7z(e: &ArchiveEntry) -> Kind {
 pub fn memory_limit_7z_kib() -> usize {
     const DICTIONARY: u32 = MAX_DICTIONARY as u32;
     const _: () = assert!(MAX_DICTIONARY == DICTIONARY as u64);
-    // Both inputs are valid (lc <= 8, lp <= 4, the dictionary under 4 GiB); an error would refuse
-    // every coder, never allow one.
+    // Both inputs are valid (lc <= 8, lp <= 4, the dictionary under 4 GiB), so the call cannot
+    // fail; were it to, `unwrap_or(0)` makes the LZMA figure 0 and the limit is the LZMA2 one.
     let lzma = lzma_rust2::lzma_get_memory_usage(DICTIONARY, 8, 4).unwrap_or(0);
     lzma.max(lzma_rust2::lzma2_get_memory_usage(DICTIONARY)) as usize
 }
