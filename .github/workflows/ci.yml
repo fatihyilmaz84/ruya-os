@@ -94,9 +94,9 @@ jobs:
         working-directory: services
     steps:
       - uses: actions/checkout@v4
-      # Same toolchain as the dev host (dev-setup.md), so clippy here and in dev.ps1 knows the
-      # same lints. Bump both together.
-      - run: rustup toolchain install 1.93.1 --profile minimal -c clippy,rustfmt && rustup default 1.93.1
+      # The version lives in rust-toolchain.toml (repo root): the host, worktrees and CI all use it,
+      # so clippy here and in dev.ps1 knows the same lints. rustup installs it on first use.
+      - run: rustup show active-toolchain || rustup toolchain install
       # ruya-store's transactions link libflatpak (RUY-28); pkg-config finds it and glib.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev
       - run: cargo fmt --check
