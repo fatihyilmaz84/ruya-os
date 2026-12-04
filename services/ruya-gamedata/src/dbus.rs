@@ -1,7 +1,7 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
 //! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs` and `settings.rs`; this file converts the
 //! filters, the records and the id lists, runs Delete and FixMatch off the bus's executor, and
-//! sends `EntriesChanged`.
+//! sends `EntriesChanged` (the identification's too, from its thread: `announce`).
 
 use std::collections::HashMap;
 use std::io;
@@ -13,6 +13,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::collection::{Candidate, Collection, Location, Shared, SystemCount};
+use crate::ident::{self, Tables};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
 use crate::manage::{self, Fix};
 use crate::mover::{CollectionDir, StateDir};
@@ -84,8 +85,11 @@ pub struct GameDataIface {
     /// Shared with the mover's thread (`shared`): every call reads under one read lock, so a page
     /// never sees half of the mover's index swap.
     collection: Arc<Shared>,
-    /// The manager's settings (GetSettings, SetSetting).
-    settings: SettingsStore,
+    /// The manager's settings (GetSettings, SetSetting), shared with the identification thread.
+    settings: Arc<SettingsStore>,
+    /// The identification tables in the state folder (Candidates, FixMatch's match), shared with
+    /// the identification thread.
+    tables: Arc<Tables>,
     free_bytes: FreeBytes,
     /// What Delete and FixMatch write.
     folders: Folders,
@@ -104,7 +108,8 @@ impl GameDataIface {
     ) -> Self {
         GameDataIface {
             collection: Arc::new(Shared::new(collection)),
-            settings,
+            settings: Arc::new(settings),
+            tables: Arc::new(Tables::in_state(&folders.state)),
             free_bytes,
             folders,
             opener,
@@ -114,6 +119,16 @@ impl GameDataIface {
     /// The collection, for the mover (`mover::import` on its own thread).
     pub fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.collection)
+    }
+
+    /// The settings, for the identification thread (artwork on or off).
+    pub fn settings(&self) -> Arc<SettingsStore> {
+        Arc::clone(&self.settings)
+    }
+
+    /// The identification tables, for the identification thread.
+    pub fn tables(&self) -> Arc<Tables> {
+        Arc::clone(&self.tables)
     }
 
     fn read(&self) -> Result<RwLockReadGuard<'_, Collection>, Status> {
@@ -149,7 +164,7 @@ impl GameDataIface {
         id: &str,
         fix: &HashMap<String, OwnedValue>,
     ) -> (String, Vec<String>) {
-        fix_in(&self.collection, &self.folders, id, fix)
+        fix_in(&self.collection, &self.tables, &self.folders, id, fix)
     }
 
     fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
@@ -213,20 +228,34 @@ impl GameDataIface {
         reply(self.read().and_then(|c| c.manage_systems()))
     }
 
+    /// Candidates: the entry is looked up under the read lock, its system's table read after it
+    /// (memory, else one file), then searched (`ident::candidates`).
     pub fn candidates_reply(&self, id: &str, query: &str) -> (String, Vec<Dict>) {
-        reply(self.read().and_then(|c| {
-            let found = c.candidates(id, query)?;
-            Ok(found.iter().map(candidate_record).collect())
-        }))
+        reply(
+            self.read()
+                .and_then(|c| c.candidates_for(id, query))
+                .map(|entry| {
+                    let table = self.tables.get(&entry.system);
+                    ident::candidates(&entry, table.as_deref(), query)
+                        .iter()
+                        .map(candidate_record)
+                        .collect()
+                }),
+        )
     }
 
     pub fn settings_reply(&self) -> (String, Dict) {
         reply(self.settings.get().map(settings_record))
     }
 
+    /// SetSetting; artwork turned on wakes the identification of every system with an
+    /// unidentified entry (ADR-048 A14 point 4: nothing was fetched while it was off).
     pub fn set_setting_reply(&self, key: &str, value: &Value<'_>) -> String {
-        let set = Setting::parse(key, value).and_then(|s| self.settings.set(s));
-        reply(set).0
+        let set = Setting::parse(key, value).and_then(|s| self.settings.set(s).map(|()| s));
+        if set == Ok(Setting::Artwork(true)) {
+            self.collection.wake_unidentified();
+        }
+        reply(set.map(|_| ())).0
     }
 
     /// ListLocations: the free space is read (one statvfs) before the index's read lock.
@@ -245,13 +274,14 @@ fn delete_in(shared: &Shared, folders: &Folders, ids: &[String]) -> (String, Vec
 
 fn fix_in(
     shared: &Shared,
+    tables: &Tables,
     folders: &Folders,
     id: &str,
     fix: &HashMap<String, OwnedValue>,
 ) -> (String, Vec<String>) {
     let changed = fix_of(fix).and_then(|fix| {
         folders.change("FixMatch", |fs, store| {
-            manage::fix_match(shared, fs, store, id, &fix)
+            manage::fix_match(shared, tables, fs, store, id, &fix)
         })
     });
     reply(changed.map(|changed| {
@@ -313,14 +343,14 @@ pub fn entry_record(e: &Entry) -> Dict {
 }
 
 /// The `ManageEntry` record `ManageList` serves: the Entry record and the manager's keys (public
-/// for the contract test). `match` is "" and `missing` empty until identification and in-place
-/// locations exist.
+/// for the contract test). `match` is the matched row's sha1 ("" when unidentified); `missing` is
+/// empty until in-place locations exist.
 pub fn manage_record(e: &Entry) -> Dict {
     let mut record = entry_record(e);
     record.extend(dict([
         ("location", Value::from(e.location())),
         ("identified", Value::from(e.identified())),
-        ("match", Value::from("")),
+        ("match", Value::from(e.match_id().to_owned())),
         ("added", Value::from(e.added)),
         ("missing", Value::from(Vec::<String>::new())),
     ]));
@@ -476,9 +506,9 @@ macro_rules! gamedata_interface {
                 id: String,
                 fix: HashMap<String, OwnedValue>,
             ) -> String {
-                let (shared, folders) = (self.shared(), self.folders.clone());
+                let (shared, tables, folders) = (self.shared(), self.tables(), self.folders.clone());
                 let (status, changed) =
-                    blocking::unblock(move || fix_in(&shared, &folders, &id, &fix)).await;
+                    blocking::unblock(move || fix_in(&shared, &tables, &folders, &id, &fix)).await;
                 Self::announce(&emitter, &[], &[], &changed).await;
                 status
             }

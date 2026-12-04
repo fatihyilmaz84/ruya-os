@@ -33,6 +33,28 @@
   settings.json.corrupt and the defaults are served, the job-table rule of ruya-jobs). No method
   takes or returns a path.
 
+  IDENTIFICATION (ADR-048 A14, RUY-1418). An entry is identified offline against its system's
+  identification table, the libretro-database dat of the system's `dat` set in systems.toml, which
+  the ROM fetch helper ruya-romfetch downloads whole and sends as a bounded table (its socket
+  /run/ruya-romfetch.sock; the request names the system only, nothing about the collection is
+  sent). The match is by the entry's primary member's sha1 alone (the file itself; for a cue its
+  first data track, for a gdi its first data track (type 4), for an m3u its first disc's primary;
+  the index keeps no crc32): the table's row of that sha1 is the entry's `match` (the row's sha1),
+  and its title and region become the row's, unless the title is the player's (a FixMatch title,
+  which every later match keeps). An m3u set is the whole game but matches through its first
+  disc, whose row a dat titles "Game (Region) (Disc 1)": its title drops every "(Disc N...)"
+  group and reads "Game (Region)"; a lone disc keeps the row's title. Fetch policy: a system's
+  table is fetched when the system has an
+  unidentified entry and no table: at start, when an import adds an entry to it, when FixMatch
+  files an entry under it, and when artwork is turned on. One fetch at a time; a fetch that failed
+  or a table that is refused is not asked again until the next start (no retry loop). The table is
+  kept as the helper sent it, /var/lib/ruyaos/gamedata/dat-<system>.table (0600), decoded and
+  checked again whenever it is read (a damaged one is moved aside to <name>.corrupt), and never
+  fetched again once kept. With the Settings record's `artwork` off the service does not connect
+  to the helper at all (nothing is fetched; a table kept before still matches). The matches are
+  written to the index through its one writer (waiting for an import or another change to end) and
+  their ids go out in EntriesChanged's `changed`.
+
   An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
   lists for no system or for more than one, a cue set), is imported as one that NEEDS A SYSTEM: it
   is kept (in /var/lib/ruyaos/roms/needs-system/<entry-id>/) but ListEntries, CountEntries,
@@ -60,11 +82,12 @@
                         another type; Delete: no id or more than 500, an id that is not 32 lowercase
                         hex digits; FixMatch: a fix that is not exactly one key of its three, each a
                         string, a title that is empty, longer than 256 bytes or not plain text, a
-                        system that is not in systems.toml, a match longer than 64 bytes or not plain
-                        text, a system that would make the entry a duplicate (another entry of that
+                        system that is not in systems.toml, a match that is empty, longer than 64 bytes or not
+                        plain text, a system that would make the entry a duplicate (another entry of that
                         system has the same member sha1s)
-    "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: no
-                        identification database entry has that match (none exists yet)
+    "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
+                        is no row of the entry's system's identification table (none is kept, or the
+                        entry needs a system)
     "not-allowed"       planned (ADR-048 A12.2 point 1, RUY-1384): CancelJob, the profile it is
                         given may not cancel that job (a non-admin another profile's job, an empty
                         profile); ruya-platform's manager door forwards it unchanged
@@ -190,8 +213,8 @@
            ids       as  only these entry ids, at most 500
            location  s   only the entries there: "internal", or a location id (32 lowercase hex
                          digits; none exists in v1, so it takes nothing)
-           state     s   "unidentified" (no identification database entry matched it: every
-                         entry until identification is built), "needs-system" (its system is "")
+           state     s   "unidentified" (no row of its system's identification table matched
+                         it, IDENTIFICATION above), "needs-system" (its system is "")
                          or "unavailable" (it cannot be opened now: none in v1)
          `offset` skips that many matching entries; at most `limit` are returned, and a limit above
          500 is "invalid-argument" (the door caps its own at 500). A page past the end is "ok" and
@@ -201,14 +224,14 @@
            id          s          the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
            title       s          the display title
            system      s          its system id; "" when the entry needs a system
-           region      s          the region, as the identification database names it; absent
-                                  when unknown
+           region      s          the region, as the identification table's matched row names it;
+                                  absent when unknown
            hashes      a{ss}      the primary member's hashes by algorithm ("sha1" always)
            members     a(sta{ss}) every member file: (its file name, its size, its hashes)
            available   b          every member can be opened now (always true in v1)
            location    s          where it is: "internal" or a location id ("internal" in v1)
-           identified  b          it matched an entry of the identification database (false in v1)
-           match       s          that database entry's id; "" when unidentified
+           identified  b          it matched a row of its system's identification table
+           match       s          that row's id, its sha1 (40 lowercase hex); "" when unidentified
            added       t          when it was imported, seconds since the epoch (the mover's)
            missing     as         the names of the members that cannot be found (empty when
                                   available)
@@ -229,12 +252,15 @@
       <arg name="systems" type="a(ssut)" direction="out"/>
     </method>
 
-    <!-- What the entry `id` could be: identification database entries for `query` (at most 256
-         bytes of plain text; "" asks for the best guesses). No identification source exists yet
-         (a later ticket): every answer is "ok" and empty.
+    <!-- What the entry `id` could be: at most 50 rows of its system's identification table, in the
+         table's order (none when no table is kept or the entry needs a system; Candidates fetches
+         nothing). `query` (at most 256 bytes of plain text) takes the rows whose title holds every
+         word of it (runs of letters and digits, case ignored); "" asks for the best guesses: the
+         row of the entry's primary sha1 first, when there is one, then the rows whose title holds
+         every word of the entry's title outside "()" and "[]".
 
          Candidate record (a{sv}), keys:
-           match   s  the database entry's id, what FixMatch takes
+           match   s  the row's id, its sha1 (40 lowercase hex): what FixMatch takes
            title   s  its title
            system  s  its system id
            region  s  its region; absent when unknown
@@ -255,9 +281,14 @@
                    all or nothing, with its plan in pending.json, so a crash at any step leaves the
                    folder where the index says. Refused ("invalid-argument") when another entry of
                    that system has the same member sha1s (the import's duplicate rule)
-           match   an identification database entry (a Candidates match): no database exists yet,
-                   so a match of its form is "not-found"
-         A fix that changes nothing is "ok" and writes nothing. A changed entry's id goes out in
+           match   a row of the entry's system's identification table (a Candidates match): the
+                   entry's `match` becomes it, its title (an m3u set's without the row's "(Disc N)"
+                   group, IDENTIFICATION above) and region the row's, unless the title is
+                   the player's (a title fix before; the player's title wins over every later
+                   match). A title fix makes the title the player's. A system fix drops the entry's
+                   match (it named a row of the other system's table)
+         A fix that changes nothing (the player's title again, the same system, the match the entry
+         has) is "ok" and writes nothing. A changed entry's id goes out in
          EntriesChanged's `changed`. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
          It waits for no import: while a job or another change runs it is "busy". Statuses: "ok",
          "invalid-argument", "not-found", "busy", "failed". -->
@@ -271,7 +302,8 @@
          as damaged: the defaults).
 
          Settings record (a{sv}), keys:
-           artwork  b  box art and metadata are fetched (true by default)
+           artwork  b  identification data and box art are fetched (true by default); false: the
+                       service does not connect to ruya-romfetch at all (IDENTIFICATION above)
 
          Statuses: "ok", "failed". -->
     <method name="GetSettings">
@@ -358,7 +390,8 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a Delete removed, `changed` the one a FixMatch changed. At most 500 ids
+         `removed` those a Delete removed, `changed` the one a FixMatch changed or those the
+         identification matched (IDENTIFICATION above). At most 500 ids
          across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three
          empty, which means "list again"; otherwise never all three empty. A hint: a follower reads the records with
          ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus

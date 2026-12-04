@@ -3,14 +3,14 @@
 //! the order of the checks and the all-or-nothing answer are tested on any host. The service
 //! shares the collection between the bus and the mover as [`Shared`]: every call reads under one
 //! read lock, so a page never sees half of a change. [`Shared::write`] is the one writer of the
-//! index: the mover's new entries, Delete's removals and FixMatch's corrections (`manage.rs`) are
-//! each an `index::Change` (the index file written first, then the index in memory swapped, so the
-//! two never differ).
+//! index: the mover's new entries, Delete's removals, FixMatch's corrections (`manage.rs`) and the
+//! identification's matches (`ident.rs`) are each an `index::Change` (the index file written first,
+//! then the index in memory swapped, so the two never differ).
 
 use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, TryLockError};
+use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, TryLockError};
 
 use crate::index::{
     Change, Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
@@ -31,7 +31,14 @@ pub struct Shared {
     /// it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
     /// Readers never take it.
     job: Mutex<()>,
+    /// Told the systems of the unidentified entries a write added or changed (`ident.rs`'s thread,
+    /// RUY-1418: an import's new entries, a FixMatch's entry filed under another system); none
+    /// until the service sets it ([`Shared::on_unidentified`]).
+    wake: OnceLock<Wake>,
 }
+
+/// What [`Shared`] tells about unidentified entries: their systems, each once, sorted.
+pub type Wake = Box<dyn Fn(Vec<String>) + Send + Sync>;
 
 /// What became of an index write (`Shared::write`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +59,34 @@ impl Shared {
             collection: RwLock::new(collection),
             writer: Mutex::new(()),
             job: Mutex::new(()),
+            wake: OnceLock::new(),
+        }
+    }
+
+    /// From now on every index write that adds or changes an unidentified entry calls `wake`
+    /// with their systems (after the write, no lock held); set once, a second call is ignored.
+    pub fn on_unidentified(&self, wake: Wake) {
+        if self.wake.set(wake).is_err() {
+            eprintln!("ruya-gamedata: the identification wake is set already");
+        }
+    }
+
+    /// Call the wake with every system that has an unidentified entry now (the start, and
+    /// artwork turned on); nothing when none has or no wake is set.
+    pub fn wake_unidentified(&self) {
+        let systems = match self.read() {
+            Ok(c) => match c.index() {
+                Ok(index) => unidentified_systems(index.all().iter()),
+                Err(_) => return,
+            },
+            Err(_) => return,
+        };
+        self.wake_with(systems);
+    }
+
+    fn wake_with(&self, systems: Vec<String>) {
+        if let (Some(wake), false) = (self.wake.get(), systems.is_empty()) {
+            wake(systems);
         }
     }
 
@@ -81,8 +116,18 @@ impl Shared {
     /// index that could not be read (`Err`: a corrupt index is never overwritten), and an index
     /// file that would be larger than `MAX_INDEX`. A write that reports an error is read back: the
     /// new text on disk (the rename happened, a later flush failed) counts as written; the old one
-    /// as not written; no answer is `Unknown`.
+    /// as not written; no answer is `Unknown`. Once written, the systems of the unidentified entries
+    /// the change added or replaced go to the wake ([`Shared::on_unidentified`]).
     pub fn write(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
+        let touched = unidentified_systems(change.added.iter().chain(&change.replaced));
+        let written = self.write_index(change, store);
+        if written == IndexWrite::Written {
+            self.wake_with(touched);
+        }
+        written
+    }
+
+    fn write_index(&self, change: Change, store: &mut dyn StateStore) -> IndexWrite {
         let poisoned_lock = || IndexWrite::NotWritten("a lock is poisoned".to_owned());
         let Ok(_writer) = self.writer.lock() else {
             return poisoned_lock();
@@ -121,6 +166,16 @@ impl Shared {
     }
 }
 
+/// The systems of the unidentified entries among `entries` (those that need a system aside: they
+/// have no table), each once, sorted.
+fn unidentified_systems<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<String> {
+    let systems: std::collections::BTreeSet<&str> = entries
+        .filter(|e| !e.identified() && !e.needs_system())
+        .map(|e| e.system.as_str())
+        .collect();
+    systems.into_iter().map(str::to_owned).collect()
+}
+
 /// Opens the members of one entry, every one or none.
 pub trait Opener {
     /// What one opened member is (an `OwnedFd` on Linux).
@@ -140,10 +195,10 @@ pub const MAX_VOLUME_ID: usize = 256;
 /// One row of `ManageSystems`: (id, display name, entries, bytes).
 pub type SystemCount = (String, String, u32, u64);
 
-/// One identification database entry an entry could be (`Candidates`' record).
+/// One row of the identification table an entry could be (`Candidates`' record, `ident.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
-    /// The database entry's id, what FixMatch takes.
+    /// The row's id, its sha1: what FixMatch's `match` takes.
     pub match_id: String,
     pub title: String,
     pub system: String,
@@ -280,19 +335,18 @@ impl Collection {
             .collect())
     }
 
-    /// What the entry `id` could be (`Candidates`): `InvalidArgument` for an id that is not an
-    /// entry id or a query longer than `ruya_ids::MAX_ROM_QUERY` bytes or not plain text,
-    /// `NotFound` when no entry (one that needs a system included) has it. No identification
-    /// source exists yet: every answer is empty.
-    pub fn candidates(&self, id: &str, query: &str) -> Result<Vec<Candidate>, Status> {
+    /// The entry `Candidates(id, query)` asks about, a copy (its system's table is read after the
+    /// lock, `ident::candidates`): `InvalidArgument` for an id that is not an entry id or a query
+    /// longer than `ruya_ids::MAX_ROM_QUERY` bytes or not plain text, `NotFound` when no entry (one
+    /// that needs a system included) has it.
+    pub fn candidates_for(&self, id: &str, query: &str) -> Result<Entry, Status> {
         if !ruya_ids::valid_entry_id(id)
             || query.len() > ruya_ids::MAX_ROM_QUERY
             || !ruya_ids::plain_text(query)
         {
             return Err(Status::InvalidArgument);
         }
-        self.index()?.get(id).ok_or(Status::NotFound)?;
-        Ok(Vec::new())
+        self.index()?.get(id).cloned().ok_or(Status::NotFound)
     }
 
     /// The collection's locations (`ListLocations`): in v1 the internal one, with every entry of
@@ -657,7 +711,10 @@ mod tests {
             Err(Status::Failed)
         );
         assert_eq!(c.manage_systems(), Err(Status::Failed));
-        assert_eq!(c.candidates(&id(1), ""), Err(Status::Failed));
+        assert_eq!(
+            c.candidates_for(&id(1), "").map(|e| e.id),
+            Err(Status::Failed)
+        );
         assert_eq!(c.locations(Ok(u64::MAX)), Err(Status::Failed));
         assert_eq!(c.systems().len(), 2);
     }
@@ -698,16 +755,23 @@ mod tests {
         );
     }
 
-    /// Candidates: no identification source yet, so `ok` and empty for any entry (one that needs
-    /// a system included); the id and the query are checked first.
+    /// Candidates: any entry's (one that needs a system included) is looked up; the id and the
+    /// query are checked first (what the table answers is `ident.rs`'s).
     #[test]
-    fn candidates_are_empty_and_check_their_arguments() {
+    fn candidates_check_their_arguments() {
         let c = collection(&[entry_json(1, "", "Needs", 1), entry_json(2, "nes", "A", 1)]);
         let max = "q".repeat(ruya_ids::MAX_ROM_QUERY);
         for (id_, query) in [(id(1), ""), (id(2), "Mario"), (id(2), max.as_str())] {
-            assert_eq!(c.candidates(&id_, query), Ok(vec![]), "{query}");
+            assert_eq!(
+                c.candidates_for(&id_, query).map(|e| e.id),
+                Ok(id_.clone()),
+                "{query}"
+            );
         }
-        assert_eq!(c.candidates(&id(9), ""), Err(Status::NotFound));
+        assert_eq!(
+            c.candidates_for(&id(9), "").map(|e| e.id),
+            Err(Status::NotFound)
+        );
         let long = "q".repeat(ruya_ids::MAX_ROM_QUERY + 1);
         for (id_, query) in [
             ("../x".to_owned(), ""),
@@ -717,7 +781,7 @@ mod tests {
             (id(2), "a\u{202e}b"),
         ] {
             assert_eq!(
-                c.candidates(&id_, query),
+                c.candidates_for(&id_, query).map(|e| e.id),
                 Err(Status::InvalidArgument),
                 "{id_} {query:?}"
             );

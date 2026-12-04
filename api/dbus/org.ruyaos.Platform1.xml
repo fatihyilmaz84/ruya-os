@@ -348,14 +348,14 @@
            id          s          the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
            title       s          the display title
            system      s          its system id; "" when the entry needs a system
-           region      s          the region, as the identification database names it; absent
-                                  when unknown
+           region      s          the region, as its matched row names it; absent when unknown
            hashes      a{ss}      the primary member's hashes by algorithm ("sha1" always)
            members     a(sta{ss}) every member file: (its file name, its size, its hashes)
            available   b          every member can be opened now
            location    s          where it is: "internal" or a location id
-           identified  b          it matched an entry of the identification database
-           match       s          that database entry's id; "" when unidentified
+           identified  b          it matched a row of its system's identification table
+           match       s          that row's id, its sha1 (40 lowercase hex); "" when
+                                  unidentified
            added       t          when it was imported, seconds since the epoch
            missing     as         the names of the members that cannot be found (empty when
                                   available)
@@ -376,11 +376,13 @@
       <arg name="systems" type="a(ssut)" direction="out"/>
     </method>
 
-    <!-- What the entry `id` could be: at most 50 matches of the identification database for
-         `query` (at most 256 bytes; "" for the best guesses).
+    <!-- What the entry `id` could be: at most 50 rows of its system's identification table
+         (none when no table is kept or the entry needs a system). `query` (at most 256 bytes of
+         plain text) takes the rows whose title holds every word of it, case ignored; "" asks for
+         the best guesses: the row of the entry's own sha1 first, then rows by its title's words.
 
          Candidate record (a{sv}), keys:
-           match   s  the database entry's id, what FixMatch takes
+           match   s  the row's id, its sha1 (40 lowercase hex): what FixMatch takes
            title   s  its title
            system  s  its system id
            region  s  its region; absent when unknown
@@ -395,7 +397,12 @@
     </method>
 
     <!-- An admin's: corrects the entry `id` (a set as one entry, all its members) with exactly one
-         of `fix`'s keys: match s (a Candidates match), system s (a system id) or title s.
+         of `fix`'s keys, a string:
+           match   a Candidates match: the entry's `match`, title and region become the row's,
+                   unless the player set the title; an empty match is "invalid-argument", one
+                   that is no row of the entry's system's table "not-found"
+           system  a system id: the entry is filed under it and its match is dropped
+           title   the player's own title, which every later match keeps
          "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "busy" (an import
          or another change of the collection runs: ask again when it ended), "rate-limited",
          "failed". -->
@@ -471,7 +478,7 @@
     <!-- The console-wide manager settings.
 
          Settings record (a{sv}), keys:
-           artwork  b  box art and metadata are fetched
+           artwork  b  identification data and box art are fetched (false: nothing is fetched)
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="GetSettings">

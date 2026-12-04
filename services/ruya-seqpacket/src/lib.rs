@@ -2,13 +2,16 @@
 //! with `Accept=yes` and `ListenSequentialPacket=`, the helper's `StandardInput=socket`): one
 //! copy of what every such helper does on it (RUY-1309). [`peer_uid`] is the `SO_PEERCRED` uid
 //! the helper checks before it reads anything, [`receive`] reads one message and the descriptors
-//! that came with it (`SCM_RIGHTS`, close-on-exec), [`send`] sends one message whole. The wire
+//! that came with it (`SCM_RIGHTS`, close-on-exec), [`send`] sends one message whole. The client
+//! side starts with [`connect`]: a new connection to a helper's socket path, with its socket
+//! timeouts set (RUY-1418), on which the client then sends and receives the same way. The wire
 //! of each helper stays its own; its decoder reads with the one [`Cursor`] and its error is the
 //! one [`WireError`].
 //!
 //! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-romimport` (the drive's and the
 //! staging folder's descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
-//! table's decoder: [`Cursor`] and [`WireError`]).
+//! table's decoder: [`Cursor`] and [`WireError`]), `ruya-gamedata` (the client of
+//! `ruya-romfetch`: [`connect`], [`send`], [`receive`]).
 
 /// A message that is not on a helper's wire grammar (for the log): the rule it breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,18 +88,37 @@ impl<'a> Cursor<'a> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{peer_uid, receive, send, Received};
+pub use linux::{connect, peer_uid, receive, send, Received};
 
 #[cfg(target_os = "linux")]
 mod linux {
     use std::io::{self, IoSliceMut};
     use std::mem::MaybeUninit;
     use std::os::fd::{BorrowedFd, OwnedFd};
+    use std::path::Path;
+    use std::time::Duration;
 
-    use rustix::net::sockopt::socket_peercred;
+    use rustix::net::sockopt::{set_socket_timeout, socket_peercred, Timeout};
     use rustix::net::{
-        recvmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendFlags,
+        recvmsg, socket_with, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags,
+        ReturnFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType,
     };
+
+    /// A new `SOCK_SEQPACKET` connection (close-on-exec) to the helper's socket at `path`, where
+    /// every send and every receive gives up after `timeout` (`SO_SNDTIMEO`, `SO_RCVTIMEO`: a
+    /// helper that stops answering ends in an error, never a hang).
+    pub fn connect(path: &Path, timeout: Duration) -> io::Result<OwnedFd> {
+        let sock = socket_with(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )?;
+        set_socket_timeout(&sock, Timeout::Send, Some(timeout))?;
+        set_socket_timeout(&sock, Timeout::Recv, Some(timeout))?;
+        rustix::net::connect(&sock, &SocketAddrUnix::new(path)?)?;
+        Ok(sock)
+    }
 
     /// One message as the socket gave it.
     #[derive(Debug)]
@@ -245,6 +267,40 @@ mod tests {
         assert!(
             peer_uid(b.as_fd()).is_some(),
             "a socketpair has credentials"
+        );
+    }
+
+    /// RUY-1418: a client connects to a listening path socket, and what it sends arrives whole on
+    /// the accepted connection; a path nobody listens on is an error, never a hang.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_client_connects_to_a_path_and_its_message_arrives() {
+        use rustix::net::{
+            accept, bind, listen, socket_with, AddressFamily, SocketAddrUnix, SocketFlags,
+            SocketType,
+        };
+        use std::os::fd::AsFd;
+        use std::time::Duration;
+        let path = std::env::temp_dir().join(format!("ruya-seqpacket-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = socket_with(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .expect("socket");
+        bind(&listener, &SocketAddrUnix::new(&path).expect("addr")).expect("bind");
+        listen(&listener, 1).expect("listen");
+        let client = connect(&path, Duration::from_secs(5)).expect("connect");
+        let server = accept(&listener).expect("accept");
+        send(client.as_fd(), b"dat nes\n").expect("send");
+        let got = receive(server.as_fd(), 64, 0).expect("receive");
+        assert_eq!(got.data, b"dat nes\n");
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            connect(&path, Duration::from_secs(1)).is_err(),
+            "nobody listens"
         );
     }
 }

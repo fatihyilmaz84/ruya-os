@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import access manage clean seed seedids
+# modes: check service policy fd inplace xdev import access manage ident clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -66,7 +66,15 @@
 #            then on a test collection (a cue set that needs a system and a nes file, the service restarted around
 #            it) as root: FixMatch files the set under nes (its folder moves whole) and retitles the file, Delete
 #            answers both ids, their folders are gone and the index no longer names them
-#   clean    removes what fd, inplace, xdev, manage and seed planted (the first four also clean up at the end and on exit)
+#   ident    identification through the ROM fetch helper (ADR-048 A14, RUY-1418; needs the Internet): the unit keeps
+#            PrivateNetwork=yes and AF_UNIX only; with artwork off (SetSetting) a restarted service with an
+#            unidentified nes entry and no table fetches nothing (no table, its journal says so, the helper's journal
+#            has no `dat nes`); artwork on makes it fetch the table through the helper's path socket (kept 600
+#            ruya-gamedata as dat-nes.table, its journal line), the unknown sha1 stays unidentified; an entry planted
+#            with the table's first row's sha1 is matched offline at the next start (match and title the row's in
+#            index.json, its journal line) and the kept table is not fetched again. The table and the setting are
+#            put back
+#   clean    removes what fd, inplace, xdev, manage, ident and seed planted (all but seed also clean up at the end and on exit)
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
@@ -107,6 +115,12 @@ ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
 seed_set="$(id_of 22)"; seed_one="$(id_of 23)"
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
+id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
+# ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
+# up after 120 s) and for a restarted service's offline match; the pause that lets an off switch be seen.
+table="$state/dat-$sys.table"
+ident_tries="${ROMS_IDENT_TRIES:-150}"
+ident_pause="${ROMS_IDENT_PAUSE:-3}"
 # The folder of the entries that need a system (layout::NEEDS_SYSTEM_DIR).
 needs=needs-system
 # A uid of the profile range and one of the guest range (ruya_accounts::account: 1000-49999, 50000-59999).
@@ -216,13 +230,20 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$mg_set" "$mg_one"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$mg_set" "$mg_one" "$id_unknown" "$id_known"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
     rmdir "$coll/$sys" "$coll/$needs" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
     rm -rf "$work/index-backup"
+    # ident: the table and the artwork setting as they were (the table it fetched goes).
+    if [ -d "$work/ident-backup" ]; then
+        rm -f "$table"
+        [ -f "$work/ident-backup/dat-$sys.table" ] && mv "$work/ident-backup/dat-$sys.table" "$table"
+        [ -f "$work/ident-backup/artwork" ] && call SetSetting sv artwork b "$(cat "$work/ident-backup/artwork")" >/dev/null
+        rm -rf "$work/ident-backup"
+    fi
     planted=0
     # A check must never report green while it leaves the service dead for the next one.
     restart_unit >/dev/null 2>&1 || { echo "FAIL: $unit did not come back after the clean-up"; exit 1; }
@@ -498,6 +519,83 @@ check_manage() {
     unplant
 }
 
+# first_row <table>: "<sha1> <title>" of the first row of a kept identification table (ruya_romfetch_wire::table,
+# version 1: magic RFTB, version, rows u32, then sha1, has_crc u8, crc32 u32 and the title as len u16 + UTF-8).
+first_row() {
+    python3 -I - "$1" <<'PY'
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+if b[:5] != b"RFTB\x01" or struct.unpack_from("<I", b, 5)[0] == 0:
+    sys.exit("not a table with a row")
+at = 9
+sha = b[at:at + 40].decode("ascii")
+at += 40 + 1 + 4
+n = struct.unpack_from("<H", b, at)[0]
+print(sha, b[at + 2:at + 2 + n].decode("utf-8"))
+PY
+}
+
+# match_of <id>: "<match> <title>" of an entry in the index on disk ("-" when it has no match).
+match_of() {
+    python3 -I -c 'import json, sys; e = {e["id"]: e for e in json.load(open(sys.argv[1]))["entries"]}[sys.argv[2]]; print(e.get("match", "-"), e["title"])' "$index" "$1" 2>&1
+}
+
+check_ident() {
+    local props want out since was row sha title i
+    echo "--- ident: identification through ruya-romfetch (ADR-048 A14, RUY-1418; needs the Internet)"
+    props="$(systemctl show "$unit" -p PrivateNetwork -p RestrictAddressFamilies 2>&1 | tr -d '\r')"
+    for want in PrivateNetwork=yes RestrictAddressFamilies=AF_UNIX; do
+        if echo "$props" | grep -qxF "$want"; then pass "the service keeps $want"; else bad "the service lacks $want: '$(echo "$props" | grep "^${want%%=*}=")'"; fi
+    done
+    # The table and the setting as they were: unplant puts them back.
+    if [ ! -d "$work/ident-backup" ]; then
+        private_dir "$work/ident-backup" || { bad "cannot make $work/ident-backup"; return; }
+        was="$(call GetSettings | sed -n 's/.*"artwork" b \(true\|false\).*/\1/p')"
+        echo "${was:-true}" > "$work/ident-backup/artwork"
+        [ -f "$table" ] && mv "$table" "$work/ident-backup/"
+    fi
+    backup_index
+    { entry "$coll" "$id_unknown" && file "$coll" "$id_unknown" unknown.nes; } || { bad "cannot make the ident entry"; return; }
+    write_index "$coll" "$id_unknown:unknown.nes" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    # Artwork off: the start's pass finds an unidentified entry and no table, and connects to nothing.
+    expect "SetSetting turns artwork off" "$(call SetSetting sv artwork b false)" '^s "ok"$'
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    sleep "$ident_pause"
+    if [ -e "$table" ]; then bad "artwork off: a table of $sys was fetched"; else pass "artwork off: no table of $sys is fetched"; fi
+    out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    expect "artwork off: the service says it fetches nothing" "$out" "^ruya-gamedata: identification: $sys: no table, and artwork is off: nothing fetched$"
+    out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    if echo "$out" | grep -q "dat $sys"; then bad "artwork off: the helper was asked: '$(echo "$out" | grep "dat $sys" | head -1)'"
+    else pass "artwork off: the helper is not asked"; fi
+    # Artwork on: the service asks the helper through its path socket, PrivateNetwork=yes and AF_UNIX only.
+    expect "SetSetting turns artwork on" "$(call SetSetting sv artwork b true)" '^s "ok"$'
+    for i in $(seq 1 "$ident_tries"); do [ -f "$table" ] && break; sleep 1; done
+    expect_modes "$table" "600 $gd_user"
+    out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    expect "the service kept the table the helper sent" "$out" "^ruya-gamedata: identification: $sys: table of [1-9][0-9]* rows$"
+    expect "an unknown sha1 stays unidentified" "$(match_of "$id_unknown")" '^- '
+    # A known sha1 (the kept table's first row): planted, then matched offline at the next start.
+    row="$(first_row "$table" 2>&1)"
+    sha="${row%% *}"; title="${row#* }"
+    if ! echo "$sha" | grep -qE '^[0-9a-f]{40}$'; then bad "the kept table has no row: '$row'"; return; fi
+    { entry "$coll" "$id_known" && file "$coll" "$id_known" known.nes; } || { bad "cannot make the known entry"; return; }
+    write_index "$coll" "$id_unknown:unknown.nes" "$id_known:known.nes" || { bad "cannot write $index"; return; }
+    python3 -I -c 'import json, sys; p, i, s = sys.argv[1:]; d = json.load(open(p)); [m.update(sha1=s) for e in d["entries"] if e["id"] == i for m in e["members"]]; json.dump(d, open(p, "w"))' "$index" "$id_known" "$sha" \
+        || { bad "cannot plant the known sha1"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    for i in $(seq 1 "$ident_tries"); do match_of "$id_known" | grep -q "^$sha " && break; sleep 1; done
+    expect "a known sha1 identifies: its match and title are the row's" "$(match_of "$id_known")" "^$sha $(printf '%s' "$title" | sed 's/[][\.*^$()+?{}|]/\\&/g')$"
+    out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    expect "the service says it identified it" "$out" "^ruya-gamedata: identification: $sys: 1 entries identified$"
+    out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    if echo "$out" | grep -q "dat $sys"; then bad "a kept table was fetched again"; else pass "a kept table is not fetched again"; fi
+    unplant
+}
+
 # import_drive <dir>: the fixture drive of check_import (python3's zipfile writes the archive).
 import_drive() {
     python3 -I - "$1" <<'PY'
@@ -645,11 +743,11 @@ check_access() {
 }
 
 case "$mode" in
-clean) [ -d "$work/index-backup" ] && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
+clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedids) echo "$seed_set $seed_one"; exit 0 ;;
 seed) seed; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|access|manage) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|access|manage|clean|seed|seedids]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|access|manage|ident) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|access|manage|ident|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -659,5 +757,6 @@ esac
 [ "$mode" = check ] || [ "$mode" = import ] && check_import
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
+[ "$mode" = check ] || [ "$mode" = ident ] && check_ident
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

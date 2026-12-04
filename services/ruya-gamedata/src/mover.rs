@@ -1324,7 +1324,7 @@ pub(crate) mod tests {
     pub(crate) struct World {
         pub(crate) coll: tempfile::TempDir,
         pub(crate) state: tempfile::TempDir,
-        pub(crate) collection: Shared,
+        pub(crate) collection: std::sync::Arc<Shared>,
         pub(crate) stage: FakeStage,
         pub(crate) fs: Faulty,
         pub(crate) store: Store,
@@ -1335,6 +1335,11 @@ pub(crate) mod tests {
 
     impl World {
         pub(crate) fn new() -> World {
+            World::with_systems(systems())
+        }
+
+        /// A world whose collection has `systems` (`reread` reads with this module's).
+        pub(crate) fn with_systems(systems: Systems) -> World {
             let coll = tempfile::tempdir().unwrap();
             let state = tempfile::tempdir().unwrap();
             let fs = Faulty::new(coll.path());
@@ -1348,7 +1353,10 @@ pub(crate) mod tests {
                 pending_dies_at: None,
             };
             World {
-                collection: Shared::new(Collection::new(systems(), Ok(Index::default()))),
+                collection: std::sync::Arc::new(Shared::new(Collection::new(
+                    systems,
+                    Ok(Index::default()),
+                ))),
                 coll,
                 state,
                 stage: FakeStage::default(),
@@ -1427,7 +1435,8 @@ pub(crate) mod tests {
             let mut fs = CollectionDir::open(self.coll.path()).unwrap();
             let swept = sweep(&mut fs, &mut self.store, Some(&index));
             // A new process: a lock the crash poisoned is a new one, and so are the fakes.
-            self.collection = Shared::new(Collection::new(systems(), Ok(index)));
+            self.collection =
+                std::sync::Arc::new(Shared::new(Collection::new(systems(), Ok(index))));
             self.fs = Faulty::new(self.coll.path());
             self.store.pending_dies_at = None;
             self.store.index_dies = false;
@@ -1824,7 +1833,10 @@ pub(crate) mod tests {
     #[test]
     fn a_corrupt_index_refuses_the_import_and_is_never_overwritten() {
         let mut w = World::new();
-        w.collection = Shared::new(Collection::new(systems(), Err("garbled".into())));
+        w.collection = std::sync::Arc::new(Shared::new(Collection::new(
+            systems(),
+            Err("garbled".into()),
+        )));
         let set = w.stage.entry(0, &[("A.nes", b"a")]);
         assert_eq!(w.run(&[set]), Err(Status::Failed));
         assert_eq!(w.tree(), Vec::<String>::new());
@@ -1988,7 +2000,7 @@ pub(crate) mod tests {
         .unwrap();
         let (index, left_out) = Index::read(w.state.path(), &systems()).unwrap();
         assert_eq!(left_out.len(), 1, "{left_out:?}");
-        w.collection = Shared::new(Collection::new(systems(), Ok(index)));
+        w.collection = std::sync::Arc::new(Shared::new(Collection::new(systems(), Ok(index))));
         let a = w.stage.entry(0, &[("A.nes", b"a")]);
         let moved = w.run(&[a]).unwrap();
         // The id source's first draw is the kept entry's id: drawn again.
