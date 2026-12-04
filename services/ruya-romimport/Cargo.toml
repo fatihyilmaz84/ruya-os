@@ -12,12 +12,14 @@ ruya-ids = { path = "../ruya-ids" }  # plain_text and the 128-member cap of an e
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection and the wire error, shared with ruya-platform-identify
 ruya-play-format = { path = "../ruya-play-format" }  # ZipSource, the tree's one hardened zip reader, under the helper's own ZipRules
 # 7z: pure Rust, Apache-2.0, LZMA/LZMA2 and the BCJ filters only (no default features: no AES,
-# bzip2, PPMd or encoder); its one new dependency is lzma-rust2 (Apache-2.0, pure Rust). 0.20 is
-# the newest that builds with Rust 1.92 (0.21 needs 1.93).
-sevenz-rust2 = { version = "0.20", default-features = false }
+# bzip2, PPMd or encoder); its one new dependency is lzma-rust2 (Apache-2.0, pure Rust). 0.27
+# (Rust 1.93) bounds a header's counts by the header's length and allocates them fallibly, and
+# checks each decoder against the memory limit it is handed (archive.rs memory_limit_7z_kib);
+# src/header7z.rs still checks the header first, against the helper's own, smaller limits.
+sevenz-rust2 = { version = "0.27", default-features = false }
 # The 7z header check decodes an encoded header itself, after checking its dictionary (the
-# decoder sevenz-rust2 uses, with its features: no new crate).
-lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "optimization"] }
+# decoder sevenz-rust2 uses, with its features: no new crate, one copy in Cargo.lock).
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization"] }
 sha1 = "0.10"  # the record's sha1 (RustCrypto; digest 0.10 is in the tree for sha2)
 md-5 = "0.10"  # the identification databases' md5 (RustCrypto, the same digest 0.10)
 crc32fast = "1.5"  # the databases' crc32 (already in the tree for flate2)
@@ -31,7 +33,7 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units (RUY-1389)
 # The 7z fixtures: the same crate with its LZMA2 encoder (test builds only).
-sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 flate2 = "1"  # the zip fixtures' deflate (already in the tree)
 serde_json = "1"  # tests/units.rs reads image/security-baseline.json (already in the tree)
 
