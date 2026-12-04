@@ -22,7 +22,7 @@ All three earlier branches start from dae3a965 (before the lock fix): they must 
 
 ## Do first
 1. Each lane above: review, merge, merge-gate, `worktree-done.ps1`, vm-queue comments (`vm-romfetch-check.sh ident`, `vm-platform-check.sh romlaunch`, `vm-roms-check.sh` new mode, `vm-roms-check.sh import`).
-2. **Owner decision RUY-1451** (sandbox escapes: (a) withdraw console-wide, recommended). Asked in lead-63's report; record the answer.
+2. **Owner decided RUY-1451: (a)** (2026-12-04): sandbox escapes withdrawn console-wide, no re-grant (A15.2 updated). RUY-1452 gives the deny list, RUY-1456 enforces it.
 3. Next ROM Manager steps: spike RUY-1452 (lead, Dell: escapes, instance-id route, what `extra-args` holds for Session1's `--device=input`, see RUY-1457 comment); DS-1 RUY-1403 (design, lead); Kit-1 RUY-1404 (Opus pre-build review, runs alone in shell/qml; RUY-109 findings in its comment); RUY-1450 ID-1b needs its acceptance criteria written (findings listed in it); RUY-1384 after 1449 (and the job folder mkdir + fchmod 0770 from RUY-1385).
 4. Image: after the four lanes merge, build an image (0.0.114) and run the VM queue; A15/A2 facts were simulated read-only /usr, not composefs.
 
