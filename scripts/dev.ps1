@@ -27,7 +27,11 @@ param(
     # test/shell only (T-463): how many Qt Quick test processes run at the same time (each runs one
     # test file); 1 = one after the other. About 3 is the sweet spot: more only adds timing noise.
     [ValidateRange(1, 16)]
-    [int]$Shards = 3
+    [int]$Shards = 3,
+    # qml only (RUY-1448): run the named test files N times in a row (one build), stop at the first red,
+    # end with `qml repeat: N runs, P passed, F failed`. The proof for "passes 20 in a row alone".
+    [ValidateRange(1, 1000)]
+    [int]$Repeat = 1
 )
 
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
@@ -1860,6 +1864,10 @@ function Test-QmlNameParsing {
 
 $PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
 $TestNames = @(ConvertTo-TestNames $Tests)
+if ($PSBoundParameters.ContainsKey("Repeat") -and $Command -ne "qml") {
+    Write-Host "-Repeat only applies to 'qml': .\scripts\dev.ps1 qml tst_themes -Repeat 20" -ForegroundColor Red
+    exit 2
+}
 if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots") {
     Write-Host "Only 'qml' and 'shots' take test file names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
@@ -1897,9 +1905,18 @@ switch ($Command) {
             Remove-Item (Join-Path $ShellBuild "ruya-qmltest-*.txt") -ErrorAction SilentlyContinue
             Do-Build "tst_ruyashell"
             if ($script:Failures.Count -eq 0) {
-                foreach ($f in $files) {
-                    Step "Qt Quick tests (offscreen): $([IO.Path]::GetFileName($f)) only"
-                    Run-QmlTests $null $f
+                $runs = 0
+                for ($i = 1; $i -le $Repeat -and $script:Failures.Count -eq 0; $i++) {
+                    $runs++
+                    foreach ($f in $files) {
+                        Step "Qt Quick tests (offscreen): $([IO.Path]::GetFileName($f)) only$(if ($Repeat -gt 1) { " (run $i of $Repeat)" })"
+                        Run-QmlTests $null $f
+                    }
+                }
+                if ($Repeat -gt 1) {
+                    $red = if ($script:Failures.Count -gt 0) { 1 } else { 0 }
+                    Close-Step
+                    Write-Host "qml repeat: $runs runs, $($runs - $red) passed, $red failed"
                 }
             }
         }
