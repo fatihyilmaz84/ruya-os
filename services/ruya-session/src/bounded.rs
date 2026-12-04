@@ -160,7 +160,13 @@ mod tests {
 
         let started = Instant::now();
         assert!(run_bounded(&child("hang"), Duration::from_millis(500)).is_none());
-        assert!(started.elapsed() < Duration::from_secs(10));
+        // The child sleeps 60 s, so any return well under that proves the kill: a missing kill
+        // leaves `wait` blocked for the whole sleep. 30 s leaves the child's start (the spawn is
+        // timed too) a 30 s margin on a loaded machine; it is not tuned to a measured time.
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the kill did not end the child"
+        );
 
         let (ok, out) = run_bounded_status(&child("fail"), Duration::from_secs(20)).unwrap();
         assert!(!ok);
