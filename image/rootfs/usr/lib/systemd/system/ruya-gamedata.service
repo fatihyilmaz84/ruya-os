@@ -22,6 +22,10 @@ StateDirectoryMode=0700
 RuntimeDirectory=ruya-gamedata
 RuntimeDirectoryMode=0700
 BindReadOnlyPaths=/var/lib/ruyaos/roms:/run/ruya-gamedata/ro
+# The import's staging folder (ADR-048 A11.4; made 2770 ruya-gamedata:ruya-romstage by
+# tmpfiles.d/ruyaos.conf): it makes each job's folder in it and removes it. Not StateDirectory=,
+# which would take the folder over as 0700 ruya-gamedata and cut the helper off.
+ReadWritePaths=/var/lib/ruyaos/romstage
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

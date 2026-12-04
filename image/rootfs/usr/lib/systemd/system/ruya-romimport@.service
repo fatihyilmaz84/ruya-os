@@ -3,7 +3,7 @@ Description=RuyaOS ROM import helper (one import job of ruya-gamedata)
 # ADR-048 point 4, A5 and A11 points 4 and 5 (RUY-1309). It answers only the ruya-gamedata user
 # (SO_PEERCRED; its uid looked up by name, root refused too) and works only on the two folder
 # descriptors it is sent: the drive's folder (read: the walk, the files, the archives) and the
-# job's staging folder /var/lib/ruyaos/romstage/<job>/ (2770 ruya-gamedata:ruya-romstage, made by
+# job's staging folder /var/lib/ruyaos/romstage/<job>/ (0770, group ruya-romstage, made by
 # ruya-gamedata), where it writes each file it stages as <n> (0640). It takes no path, parses the
 # archives within A11's limits, runs no program and exits; ruya-gamedata's mover then checks and
 # copies the staged files into the collection.
@@ -18,10 +18,11 @@ StandardInput=socket
 StandardOutput=journal
 StandardError=journal
 # A static user, not DynamicUser= (A11 point 4: a stable uid the fd rule and the lints can name),
-# in the staging group that ruya-gamedata is in too (sysusers.d/ruyaos.conf).
+# whose primary group is the staging group that ruya-gamedata is in too (sysusers.d/ruyaos.conf):
+# a staged file is ruya-romimport:ruya-romstage, which gamedata reads (RUY-1449: with its own group
+# the files were ruya-romimport:ruya-romimport and unreadable to gamedata).
 User=ruya-romimport
-Group=ruya-romimport
-SupplementaryGroups=ruya-romstage
+Group=ruya-romstage
 # The staged files are 0640: ruya-gamedata reads them through the group.
 UMask=0027
 CapabilityBoundingSet=

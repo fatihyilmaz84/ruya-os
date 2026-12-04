@@ -4369,6 +4369,13 @@ if tool == "systemctl":
         print("inactive" if "down" in bugs else "active")
     elif "MainPID" in line:
         print("MainPID=100")
+    elif "ReadWritePaths" in line:
+        # RUY-1449: the service's writable path (the staging folder).
+        print("ReadWritePaths=" + ("" if "rw_missing" in bugs else "/var/lib/ruyaos/romstage"))
+    elif "-p Group" in line:
+        # RUY-1449: the helper's group (its primary one is the staging group).
+        print("Group=" + ("ruya-romimport" if "helper_group" in bugs else "ruya-romstage"))
+        print("SupplementaryGroups=" + ("ruya-romstage" if "helper_supp" in bugs else ""))
     elif "ruya-romimport@check.service" in line:
         # RUY-1309: the import helper's unit as systemd reads it.
         calls = ["close", "getsockopt", "openat", "read", "recvmsg", "sendto", "write"]
@@ -4391,7 +4398,9 @@ if tool == "id":
     sys.exit(0)
 if tool == "stat":
     p = args[-1]
-    if p.endswith("romstage"):
+    if p.endswith("ruya-shell"):
+        print("755 root root" if "media_open" in bugs else "750 root root")
+    elif p.endswith("romstage"):
         print("2775 ruya-gamedata ruya-romstage" if "stage_open" in bugs else "2770 ruya-gamedata ruya-romstage")
     elif p.endswith("ruya-romimport.sock"):
         print("666 ruya-gamedata" if "sock_open" in bugs else "600 ruya-gamedata")
@@ -4402,6 +4411,18 @@ if tool == "stat":
     else:
         print("755 ruya-gamedata" if "coll_open" in bugs and p.endswith("coll") else "700 ruya-gamedata")
     sys.exit(0)
+if tool == "getfacl":
+    # RUY-1449: the media folder's ACL as getfacl -cp prints it.
+    print("user::rwx")
+    print("user:ruya-shell:r-x")
+    if "acl_gd_missing" not in bugs:
+        print("user:ruya-gamedata:" + ("r-x" if "acl_gd_list" in bugs else "--x"))
+    print("group::---")
+    sys.exit(0)
+if tool == "nsenter" and "--" in args:
+    # RUY-1449: a command run in the service's namespace; the shims (setpriv, python3) answer it.
+    i = args.index("setpriv")
+    os.execvp("setpriv", args[i:])
 if tool == "nsenter":
     if os.path.exists(os.path.join(rt, "mounted")) and "no_propagation" not in bugs:
         # findmnt --target prints every stacked mount, the one underneath first (RUY-1342).
@@ -4554,6 +4575,22 @@ if tool == "probe" and args[0] == "romimport":
     for n in range(1, 13):
         print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
     sys.exit(0)
+if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "stage-write", "stage-read"):
+    # RUY-1449: what each user meets in the media folder and the staging folder.
+    if args[0] == "media-list":
+        print("LIST ok 1" if who == "ruya-shell" or "acl_gd_list" in bugs else "LIST EACCES")
+    elif args[0] == "media-open":
+        print("OPEN EACCES" if "acl_gd_missing" in bugs else "OPEN ok ruya-check-stick")
+    elif args[0] == "stage-job":
+        print("JOB EROFS" if "rw_missing" in bugs else "JOB ok %s ruya-gamedata ruya-romstage" % ("2770" if "job_setgid" in bugs else "770"))
+    elif args[0] == "stage-write":
+        print("WROTE 640 ruya-romimport %s" % ("ruya-romimport" if "helper_group" in bugs else "ruya-romstage"))
+    elif "helper_group" in bugs:
+        print("READ EACCES")
+    else:
+        print("READ ok 6")
+        print("REMOVED ok")
+    sys.exit(0)
 if tool == "probe":
     # vm-roms-probe.py gd-open <id> [<user>] | gd-call <socket> <member>
     if args[0] == "gd-call":
@@ -4604,7 +4641,7 @@ if tool == "probe":
         ok(["y.nes"]) if "xd_file_leaves" in bugs else print(refused)
     sys.exit(0)
 PYEOF
-for t in systemctl busctl id stat nsenter journalctl systemd-analyze; do
+for t in systemctl busctl id stat nsenter journalctl systemd-analyze getfacl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rt/fake.py" "$t" > "$rt/bin/$t"; chmod +x "$rt/bin/$t"
 done
 # setpriv as a user: the fake tools read who calls from FAKE_AS.
@@ -4628,7 +4665,7 @@ printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-d
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
@@ -4807,6 +4844,19 @@ for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_n
     out="$(FAKE_BUG="${case%%:*}" roms import)"
     expect_contains "roms import: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms import: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# RUY-1449: access, what the image gives the import: the media folder's ACL, gamedata's search of a stick,
+# the staging folder it may write and the helper's group (the probe's answers faked per user and bug).
+out="$(roms access)"
+for want in "PASS: $rt/media/ruya-shell is 750 root:root" "PASS: $rt/media/ruya-shell has the ACL entry user:ruya-shell:r-x"     "PASS: $rt/media/ruya-shell has the ACL entry user:ruya-gamedata:--x" "PASS: ruya-gamedata.service has ReadWritePaths=$rt/romstage"     "PASS: the helper unit has Group=ruya-romstage" "PASS: the helper unit has no SupplementaryGroups" "PASS: ruya-shell lists $rt/media/ruya-shell"     "PASS: ruya-gamedata cannot list $rt/media/ruya-shell" "PASS: ruya-gamedata opens the stick's mount_point by path"     "PASS: ruya-gamedata makes a job folder" "PASS: a file written as the helper" "PASS: ruya-gamedata reads the staged file"     "PASS: and removes the job folder" "ALL CHECKS PASSED"; do
+    expect_contains "roms access: $want" "$out" "$want"
+done
+expect_lacks "roms access: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/gdrun/vm-roms-probe.py" ] && [ ! -e "$rt/work/access-stick.img" ] && pass "roms access: the probe copy and the stick image are removed afterwards" || fail "roms access: left files in $rt/gdrun or $rt/work"
+for case in "media_open:FAIL: $rt/media/ruya-shell is '755 root root'" "acl_gd_missing:FAIL: $rt/media/ruya-shell lacks the ACL entry user:ruya-gamedata:--x"     "acl_gd_list:FAIL: $rt/media/ruya-shell lacks the ACL entry user:ruya-gamedata:--x" "acl_gd_list:FAIL: ruya-gamedata cannot list"     "acl_gd_missing:FAIL: ruya-gamedata opens the stick's mount_point by path" "rw_missing:FAIL: ruya-gamedata.service:"     "rw_missing:FAIL: ruya-gamedata makes a job folder" "job_setgid:FAIL: ruya-gamedata makes a job folder"     "helper_group:FAIL: the helper unit:" "helper_supp:FAIL: the helper unit has SupplementaryGroups"     "helper_group:FAIL: a file written as the helper" "helper_group:FAIL: ruya-gamedata reads the staged file"; do
+    out="$(FAKE_BUG="${case%%:*}" roms access)"
+    expect_contains "roms access: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms access: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 # RUY-1399: manage, the ROM Manager's members: who may call which, then FixMatch and Delete on a planted
 # collection (the fake GameData1 moves and removes the planted folders and rewrites the index as the service does).
