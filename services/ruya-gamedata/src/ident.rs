@@ -474,6 +474,17 @@ mod tests {
             ok(&self.w.run(entries).unwrap())
         }
 
+        /// One NES entry imported, and a helper whose NES table knows it as "A (USA)".
+        fn one_known_nes_entry(&mut self) -> (Vec<String>, FakeSource) {
+            let staged = self.w.stage.entry(0, &[("a.nes", b"nes a")]);
+            let ids = self.import(&[staged]);
+            let source = FakeSource {
+                dats: HashMap::from([("nes".into(), encode(&[row(b"nes a", "A (USA)", "USA")]))]),
+                ..FakeSource::default()
+            };
+            (ids, source)
+        }
+
         fn entry(&self, id: &str) -> Entry {
             let c = self.shared.read().unwrap();
             c.index().unwrap().get(id).unwrap().clone()
@@ -611,12 +622,7 @@ mod tests {
     fn artwork_off_fetches_nothing() {
         let mut t = Ident::new();
         t.settings.set(Setting::Artwork(false)).unwrap();
-        let staged = t.w.stage.entry(0, &[("a.nes", b"nes a")]);
-        let ids = t.import(&[staged]);
-        let source = FakeSource {
-            dats: HashMap::from([("nes".into(), encode(&[row(b"nes a", "A (USA)", "USA")]))]),
-            ..FakeSource::default()
-        };
+        let (ids, source) = t.one_known_nes_entry();
         let mut ident = t.identifier(&source);
         assert!(ident.pass("nes", &mut t.w.store).is_empty());
         assert!(source.calls().is_empty(), "artwork off: no fetch at all");
@@ -775,12 +781,7 @@ mod tests {
     #[test]
     fn the_thread_passes_each_woken_system_once_and_announces_its_matches() {
         let mut t = Ident::new();
-        let staged = t.w.stage.entry(0, &[("a.nes", b"nes a")]);
-        let ids = t.import(&[staged]);
-        let source = FakeSource {
-            dats: HashMap::from([("nes".into(), encode(&[row(b"nes a", "A (USA)", "USA")]))]),
-            ..FakeSource::default()
-        };
+        let (ids, source) = t.one_known_nes_entry();
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(vec!["nes".to_owned()]).unwrap();
         tx.send(vec!["nes".to_owned(), "psx".to_owned()]).unwrap();
