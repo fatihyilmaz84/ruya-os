@@ -1,7 +1,9 @@
-//! The 7z header, checked before `sevenz-rust2` reads it. The library allocates what a header's
-//! counts say before it checks them against the header's length, and decodes with whatever
-//! dictionary a coder names, so a few bytes could ask it for gigabytes. This module reads the same
-//! header first, once ([`Pinned`], the tree's one read-once device: the library then reads the checked bytes, not a second answer of
+//! The 7z header, checked before `sevenz-rust2` reads it. The library (0.27) bounds a header's
+//! counts only by the header's own length (`bounded_count`, reader.rs:1525: one byte per counted
+//! item) and allocates them fallibly, so a 4 MiB header can still ask it for millions of entries,
+//! and it decodes with any dictionary under the memory limit it is handed
+//! ([`crate::archive::memory_limit_7z_kib`], the backstop of the dictionary rule here). This
+//! module reads the same header first, once ([`Pinned`], the tree's one read-once device: the library then reads the checked bytes, not a second answer of
 //! the device), within [`MAX_7Z_HEADER`] bytes and without allocating by any count it has not
 //! bounded, and refuses:
 //! - a start header whose CRC does not check out (the library would then search the last MiB of
@@ -160,11 +162,13 @@ fn decode_header<R: Read + Seek>(p: &mut Pinned<R>, s: &Streams) -> Result<Vec<u
     let bad = |_| Problem::BadArchive;
     let mut out = Vec::new();
     if coder.id == EncoderMethod::ID_LZMA {
-        lzma_rust2::LzmaReader::new_with_props(data, *size, coder.props[0], dict, None)
-            .map_err(|_| Problem::BadArchive)?
-            .take(*size)
-            .read_to_end(&mut out)
-            .map_err(bad)?;
+        let mut lzma =
+            lzma_rust2::LzmaReader::new_with_props(data, *size, coder.props[0], dict, None)
+                .map_err(|_| Problem::BadArchive)?;
+        // As the library's own LZMA decoder (sevenz-rust2 decoder.rs:144): the range coder must
+        // end in its terminal state at the declared size.
+        lzma.set_relaxed_end_condition(false);
+        lzma.take(*size).read_to_end(&mut out).map_err(bad)?;
     } else if coder.id == EncoderMethod::ID_LZMA2 {
         lzma_rust2::Lzma2Reader::new(data, dict, None)
             .take(*size)
