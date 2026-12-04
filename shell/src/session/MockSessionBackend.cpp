@@ -9,6 +9,7 @@ const QString NoLaunch = QStringLiteral("nolaunch");
 
 const QString FlatpakItem = QStringLiteral("flatpak:");
 const QString SteamItem = QStringLiteral("steam:");
+const QString RomItem = QStringLiteral("rom:");
 // The Steam Flatpak, the parent of every Steam game (ruya-session's STEAM_APP_ID).
 const QString SteamAppId = QStringLiteral("com.valvesoftware.Steam");
 
@@ -29,6 +30,18 @@ bool isSteamItem(const QString &item)
         return false;
     for (const QChar c : appid) {
         if (c < QLatin1Char('0') || c > QLatin1Char('9'))
+            return false;
+    }
+    return true;
+}
+
+// "rom:<entry-id>" with 32 lowercase hex digits, as ruya-ids' parse_item.
+bool isRomItem(const QString &item)
+{
+    if (!item.startsWith(RomItem) || item.size() != RomItem.size() + 32)
+        return false;
+    for (const QChar c : item.mid(RomItem.size())) {
+        if (!((c >= QLatin1Char('0') && c <= QLatin1Char('9')) || (c >= QLatin1Char('a') && c <= QLatin1Char('f'))))
             return false;
     }
     return true;
@@ -86,6 +99,7 @@ void MockSessionBackend::reset()
     m_stopAnswer.clear();
     m_childWaitMs = ChildLaunchWaitMs;
     m_endingAs.clear();
+    m_romApps.clear();
     m_lastActive = m_activeProfile ? m_activeProfile().value_or(QString()) : QString();
     emit runningListed(m_running);
 }
@@ -118,12 +132,34 @@ void MockSessionBackend::launchItem(const QString &item, const QString &profile)
         status = start(item.mid(FlatpakItem.size()), profile, &instance);
     else if (isSteamItem(item))
         status = launchSteamGame(item, profile, &instance);
+    else if (isRomItem(item))
+        status = launchRom(item, profile, &instance);
     QTimer::singleShot(0, this, [this, item, profile, status, instance] {
         emit launchItemFinished(item, profile, status, instance);
     });
 }
 
-QString MockSessionBackend::start(const QString &appId, const QString &profile, QString *instance)
+void MockSessionBackend::setRomApp(const QString &item, const QString &appId)
+{
+    if (appId.isEmpty())
+        m_romApps.remove(item);
+    else
+        m_romApps.insert(item, appId);
+}
+
+QString MockSessionBackend::launchRom(const QString &item, const QString &profile, QString *instance)
+{
+    // As ruya-session's rom_play (RUY-1414): only a stored choice launches; the grant precedes the start.
+    if (profile.isEmpty())
+        return QStringLiteral("invalid");
+    const QString appId = m_romApps.value(item);
+    if (appId.isEmpty())
+        return QStringLiteral("no-app");
+    return start(appId, profile, instance, item, item.mid(RomItem.size()));
+}
+
+QString MockSessionBackend::start(const QString &appId, const QString &profile, QString *instance,
+                                  const QString &item, const QString &granted)
 {
     QString status = QStringLiteral("ok");
     if (appId.isEmpty() || profile.isEmpty())
@@ -140,11 +176,13 @@ QString MockSessionBackend::start(const QString &appId, const QString &profile, 
     }
     if (status != QLatin1String("ok"))
         return status;
+    if (!granted.isEmpty())
+        m_calls.append(QStringLiteral("grant %1 %2").arg(granted, appId));
 
     RunningApp r;
     r.instance = QStringLiteral("mock-%1.%2").arg(m_next++).arg(appId);
     r.appId = appId;
-    r.item = FlatpakItem + appId;
+    r.item = item.isEmpty() ? FlatpakItem + appId : item;
     r.profile = profile;
     r.started = QDateTime::currentSecsSinceEpoch();
     r.pid = 4000 + m_next - 1;

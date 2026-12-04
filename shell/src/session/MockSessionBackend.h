@@ -39,7 +39,8 @@
 // only those name an instance; any other pid is "not-found", 0 or less "invalid".
 //
 // Items and children (ADR-041, RUY-1051): every launched record has item "flatpak:<appId>" and parent "".
-// LaunchItem follows ruya-session: "flatpak:<id>" is Launch(id), anything but "steam:<digits>" "invalid".
+// LaunchItem follows ruya-session: "flatpak:<id>" is Launch(id), anything but "steam:<digits>" or
+// "rom:<entry-id>" "invalid".
 // startChild is the seam for a Steam game's scope: a running child record under a running instance (item
 // "steam:<appid>", parent that instance, the parent's app id and profile), announced with AppStarted;
 // endChild ends it with AppExited "quit". Stop and Kill on a parent end its children first ("stop <child>"
@@ -54,6 +55,13 @@
 // "running", AppStarted). Without that it ends with AppExited "launch-failed" (-1) after the child launch
 // wait (ChildLaunchWaitMs, setChildLaunchWait). Stop or Kill of a starting child logs nothing and ends it
 // with "quit" / "killed" (-1); Stop or Kill of its parent ends it with "launch-failed".
+//
+// LaunchItem of "rom:<entry-id>" (RUY-1414, ADR-048 A13.3) follows ruya-session: setRomApp(item, appId) is the
+// app the player chose to play that ROM (Library1's stored Play-with choice; "" or none: no choice, which
+// includes a single installed candidate the player never picked) and makes the answer "no-app" with nothing
+// granted or started. With a choice the app is launched as Launch would (its statuses: "already-running" when
+// it runs for the profile, whatever it plays), "grant <entry-id> <appId>" is logged before the record exists
+// (Platform1's GrantLaunch), and the record's item is the ROM. A malformed ROM id is "invalid".
 //
 // AppStopping (RUY-1235) follows ruya-session: every record that becomes "stopping" (Stop, Kill, stopAll,
 // a parent's Stop or Kill, a starting child ended) announces it once, children before their parent, and
@@ -100,6 +108,8 @@ public:
     void setKillAnswer(const QString &status) { m_killAnswer = status; }
     // Stop answers `status` and changes nothing ("": the normal answer), RUY-1238.
     void setStopAnswer(const QString &status) { m_stopAnswer = status; }
+    // The app the player chose for ROM item `item` ("rom:<entry-id>"); "" clears it (RUY-1414).
+    void setRomApp(const QString &item, const QString &appId);
     // ruya-session's STOP_GRACE: an ignored Stop is killed this long after it (RUY-736).
     static constexpr int BackstopMs = 30000;
     // ruya-session's CHILD_LAUNCH_WAIT: a Steam game without its scope this long is "launch-failed" (RUY-1067).
@@ -116,8 +126,13 @@ public:
 
 private:
     int indexOf(const QString &instance) const;
-    // Launch's checks and start: the status, and the new instance on "ok".
-    QString start(const QString &appId, const QString &profile, QString *instance);
+    // Launch's checks and start: the status, and the new instance on "ok". The record's item is `item`, or
+    // the app's own "flatpak:<appId>" when it is empty; `granted` (a ROM entry id) is logged as Platform1's
+    // GrantLaunch after the checks, before the record exists.
+    QString start(const QString &appId, const QString &profile, QString *instance, const QString &item = {},
+                  const QString &granted = {});
+    // LaunchItem of a ROM (RUY-1414): the status, and the new instance on "ok".
+    QString launchRom(const QString &item, const QString &profile, QString *instance);
     // LaunchItem of a Steam game: the status, and the child's instance on "ok" or "already-running".
     QString launchSteamGame(const QString &item, const QString &profile, QString *instance);
     // A Steam game `item` in the run of the record at `parentIndex` (its app id and profile), in `state`
@@ -160,4 +175,6 @@ private:
     int m_childWaitMs = ChildLaunchWaitMs;
     // The Steam games ended before their scope came, and the reason their AppExited will carry.
     QHash<QString, QString> m_endingAs;
+    // The app the player chose per ROM item (setRomApp).
+    QHash<QString, QString> m_romApps;
 };

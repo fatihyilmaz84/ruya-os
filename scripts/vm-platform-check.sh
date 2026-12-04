@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms
-# needs: profile check identity deputy perms
+# modes: check clean identity deputy perms romlaunch
+# needs: profile check identity deputy perms romlaunch
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -39,6 +39,14 @@
 # an admin, as root it is ok; GrantLaunch is root only (the shell gets AccessDenied); a launch grant
 # given before A starts binds to A's instance (the door's journal) and is dropped when A's run ends
 # (ruya-session's NotifyLifecycle "ended", the journal's "ended, 1 grant(s) dropped").
+# Mode `romlaunch` (RUY-1414, ADR-048 A13.3-4): vm-roms-check.sh seed plants its nes entries (it must be next to
+# this script); with no emulator of nes LaunchItem("rom:<id>") as the shell is "no-app"; A built as an emulator of
+# nes (x-ruya-systems in its metainfo) is Library1's only candidate, and LaunchItem is still "no-app" with no grant
+# asked of the door and A not started; after SetPlayWith system:nes A it is "ok", the door's journal has exactly one
+# "a launch grant of <id> waits", A's ListRoms("held") lists exactly that entry, ListRunning names the ROM as A's
+# item; a second LaunchItem is "already-running" with no second grant; after 14 s reported in front (ReportPresence)
+# and a Stop, ListSessions names the ROM and the door logs "ended, 1 grant(s) dropped". The choices, the apps and
+# the seeded entries are removed at the end.
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py) are copied to a world-readable
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
@@ -66,6 +74,9 @@ proc="${PLAT_PROC:-/proc}"
 sock="${PLAT_SOCK:-/run/ruya-platform-identify.sock}"
 state="${PLAT_STATE:-/var/lib/ruyaos/platform}"
 pstore="${PLAT_PSTORE:-/var/lib/ruyaos/profiles}"
+# romlaunch: the ROM seeder and the seconds between two presence reports.
+roms_check="${PLAT_ROMS_CHECK:-$here/vm-roms-check.sh}"
+presence_every="${PLAT_PRESENCE_EVERY:-2}"
 # CAP_DAC_READ_SEARCH (bit 2) and CAP_SYS_PTRACE (bit 19), as /proc/<pid>/status shows a set.
 helper_caps=0000000000080004
 helper_exe=/usr/libexec/ruya-platform-identify
@@ -106,6 +117,14 @@ export PYTHONHOME=/run/host/usr
 exec /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64 /run/host$py -I /app/share/vm-platform-probe.py app "\$XDG_DATA_HOME/platform.log"
 EOF
         chmod 755 "$work/$id/files/bin/run"
+        # romlaunch (RUY-1414): A is an emulator of $emu_systems, so Library1 lists it as a Play with candidate.
+        if [ "$id" = "$appa" ] && [ -n "${emu_systems:-}" ]; then
+            mkdir -p "$work/$id/files/share/applications" "$work/$id/files/share/metainfo"
+            printf '[Desktop Entry]\nType=Application\nName=Test Platform Emu\nExec=run\nCategories=Game;Emulator;\n' \
+                > "$work/$id/files/share/applications/$id.desktop"
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<component type="desktop-application">\n  <id>%s</id>\n  <name>Test Platform Emu</name>\n  <summary>The Platform1 check'"'"'s emulator</summary>\n  <metadata_license>CC0-1.0</metadata_license>\n  <custom><value key="x-ruya-systems">%s</value></custom>\n</component>\n' \
+                "$id" "$emu_systems" > "$work/$id/files/share/metainfo/$id.metainfo.xml"
+        fi
         printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
         flatpak build-finish --command=run --system-talk-name="$dest" --filesystem=host-os:ro "$work/$id" >/dev/null 2>&1 || return 1
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
@@ -385,6 +404,84 @@ check_grant() {
         && ok "A's run ended: ruya-session told the door, the grant is gone" || bad "no 'ended, 1 grant(s) dropped' for $sa in the door's journal"
 }
 
+# RUY-1414 (ADR-048 A13.3-4): Play of a ROM through Session1.LaunchItem, as the shell.
+item_as_shell() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" LaunchItem ss "$1" "$pid" 2>&1; }
+lsvc=org.ruyaos.Library1
+lpath=/org/ruyaos/Library1
+play_with_as_shell() { as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" "$@" 2>&1; }
+# The door's journal since $1: how many launch grants of ROM $2 were asked for.
+grants_since() { journalctl -b -u ruya-platform.service --since "@$1" -o cat --no-pager 2>/dev/null | grep -cF ": a launch grant of $2 waits"; }
+rl_item=""
+rl_clean() {
+    [ -n "$rl_item" ] && {
+        play_with_as_shell SetPlayWith sssb "$pid" "system:nes" "" false >/dev/null
+        play_with_as_shell SetPlayWith sssb "$pid" "item:$rl_item" "" true >/dev/null
+        play_with_as_shell SetPlayWith sssb "$pid" "item:$rl_item" "" false >/dev/null
+    }
+    stop_all; drop_apps
+    bash "$roms_check" clean >/dev/null 2>&1
+}
+check_romlaunch() {
+    local ids one out inst t0 n sa
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    ids="$(bash "$roms_check" seedids)"; one="${ids#* }"; rl_item="rom:$one"
+    out="$(bash "$roms_check" seed 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries" || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    # Library1 lists the ROM item (it reads GameData1 on EntriesChanged).
+    n=0; until play_with_as_shell PlayWithCandidates ss "$pid" "$rl_item" | grep -q '"ok"' || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
+    t0="$(date +%s)"
+    echo "--- no app plays nes: no-app"
+    out="$(item_as_shell "$rl_item")"
+    [ "$out" = 'ss "no-app" ""' ] && ok "LaunchItem $rl_item with no candidate: no-app" || bad "LaunchItem with no candidate: $out"
+
+    echo "--- A is the only candidate: still no-app (no player choice, A13.3)"
+    emu_systems=nes setup_apps || return
+    n=0; until play_with_as_shell PlayWithCandidates ss "$pid" "$rl_item" | grep -qF "\"$appa\"" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    out="$(play_with_as_shell PlayWith ss "$pid" "$rl_item")"
+    [ "$out" = "sss \"ok\" \"$appa\" \"only\"" ] && ok "Library1 PlayWith: A, origin only" || bad "PlayWith with A installed: $out (another nes emulator in the image?)"
+    out="$(item_as_shell "$rl_item")"
+    [ "$out" = 'ss "no-app" ""' ] && ok "LaunchItem with A the only candidate: no-app" || bad "LaunchItem with the only candidate: $out"
+    [ "$(grants_since "$t0" "$one")" = 0 ] && ok "no launch grant without the player's choice" || bad "the door was asked for a grant of $one without a choice"
+    [ -e "$(log_of "$appa")" ] && bad "A was started without a choice" || ok "A was not started"
+
+    echo "--- the player chose A for nes: ok, granted, held"
+    out="$(play_with_as_shell SetPlayWith sssb "$pid" "system:nes" "$appa" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:nes A: ok" || { bad "SetPlayWith system:nes: $out"; return; }
+    out="$(item_as_shell "$rl_item")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$inst" ] && ok "LaunchItem $rl_item with the choice: ok ($inst)" || { bad "LaunchItem with the choice: $out"; return; }
+    [ "$(grants_since "$t0" "$one")" = 1 ] && ok "ruya-session asked the door for one grant of $one" || bad "grants of $one asked for: $(grants_since "$t0" "$one"), want 1"
+    if wait_line "$appa" '^held ' 30; then
+        out="$(grep '^held ' "$(log_of "$appa")" | head -1)"
+        [ "$out" = "held ok $one" ] && ok "A's ListRoms(\"held\") lists exactly $one" || bad "A's ListRoms(\"held\"): '$out', want 'held ok $one'"
+    else
+        bad "A did not get to ListRoms: $(tr '\n' ' ' < "$(log_of "$appa")" 2>&1)"
+    fi
+    out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1)"
+    echo "$out" | grep -qF "\"$rl_item\"" && ok "ListRunning names the ROM as A's item" || bad "ListRunning has no $rl_item: $out"
+
+    echo "--- a running emulator: already-running, no second grant"
+    out="$(item_as_shell "$rl_item")"
+    [ "$out" = 'ss "already-running" ""' ] && ok "LaunchItem while A runs: already-running" || bad "LaunchItem while A runs: $out"
+    [ "$(grants_since "$t0" "$one")" = 1 ] && ok "still one grant" || bad "grants of $one after already-running: $(grants_since "$t0" "$one")"
+
+    echo "--- play time names the ROM, the run's end drops the grant"
+    # The probe has no window: the check reports A in front, as the shell would, for 14 s (10 s count).
+    n=0; while [ "$n" -lt 7 ]; do
+        as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ReportPresence sss "$pid" "$inst" active >/dev/null 2>&1
+        sleep "$presence_every"; n=$((n + 1))
+    done
+    sa="$(scope_of "$appa")"
+    stop_app "$inst" || bad "A ($inst) is still in ListRunning 15 s after Stop"
+    out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListSessions sxu "$pid" 0 50 2>&1)"
+    echo "$out" | grep -qF "\"$rl_item\"" && ok "the ledger's session of A names $rl_item" || bad "ListSessions has no $rl_item: $out"
+    n=0
+    until journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>/dev/null | grep -qF "ruya-platform: $pid $sa ended, 1 grant(s) dropped" || [ "$n" -ge 10 ]; do
+        sleep 1; n=$((n + 1))
+    done
+    journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>/dev/null | grep -qF "ruya-platform: $pid $sa ended, 1 grant(s) dropped" \
+        && ok "A's run ended: its grant was dropped" || bad "no '$pid $sa ended, 1 grant(s) dropped' in the door's journal"
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -401,8 +498,14 @@ perms)
     setup_apps && check_grant
     stop_all; drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+romlaunch)
+    signed_in || exit 1
+    stop_all; drop_apps
+    check_romlaunch
+    rl_clean
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch]"; exit 2 ;;
 esac
 
 echo "--- the service"

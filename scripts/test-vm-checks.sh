@@ -45,7 +45,9 @@
 #                          to root, a profile user's refused connect, and the confused deputy's three verdicts each
 #                          can FAIL; (RUY-1154) the `perms` mode: the five families, set/list/clear as the shell,
 #                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch grant
-#                          bound and dropped at the end of the run, each can FAIL
+#                          bound and dropped at the end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode:
+#                          no-app with no candidate and with the only one, one grant after the choice, the held ROM,
+#                          the record's and the ledger's item, already-running, the grant dropped, each can FAIL
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -5146,6 +5148,142 @@ for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a 
     out="$(FAKE_BUG="${case%%:*}" perms)"
     expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+
+#@@ section platform-romlaunch
+# RUY-1414: vm-platform-check.sh romlaunch (ADR-048 A13.3-4): Play of a ROM through Session1.LaunchItem. One
+# fake over busctl (Session1 as ruya-session answers it, Library1's Play with, Profiles1), flatpak, journalctl
+# (the door's grant and end lines), systemctl and the ROM seeder; FAKE_BUG breaks one fact.
+echo "== vm-platform-check.sh romlaunch: Play of a ROM, its grant and its item (RUY-1414) =="
+rl="$tmp/romlaunch"; mkdir -p "$rl/bin" "$rl/home"
+cat > "$rl/fake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+state_file = os.environ["FAKE_STATE"]
+APP_A = "org.ruyaos.TestPlatformA"
+SCOPE = "app-flatpak-org.ruyaos.TestPlatformA-4242.scope"
+INST = "ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service"
+def load():
+    try:
+        return json.load(open(state_file))
+    except OSError:
+        return {"installed": False, "chosen": False, "running": False, "grants": [], "ended": False, "ran": ""}
+st = load()
+def save():
+    json.dump(st, open(state_file, "w"))
+if tool == "flatpak":
+    if args and args[0] == "install":
+        st["installed"] = True
+        save()
+    elif args and args[0] == "uninstall":
+        st["installed"] = False
+        save()
+    elif args and args[0] == "info":
+        sys.exit(0 if st["installed"] else 1)
+    sys.exit(0)
+if tool == "systemctl":
+    if "list-units" in args and "--state=active" in args and st["running"]:
+        print(SCOPE + " loaded active running app")
+    sys.exit(0)
+if tool == "journalctl":
+    for rom in st["grants"]:
+        print("ruya-platform: p1 %s: a launch grant of %s waits" % (APP_A, rom))
+    if st["ended"] and "ended" not in bugs:
+        print("ruya-platform: p1 %s ended, 1 grant(s) dropped" % SCOPE)
+    sys.exit(0)
+if tool != "busctl":
+    sys.exit(0)
+if args[1] == "get-property":
+    print('s "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if method == "PlayWithCandidates":
+    print('saa{sv} "ok" 1 2 "app" s "%s" "kind" s "emulator"' % APP_A if st["installed"] else 'saa{sv} "ok" 0')
+elif method == "PlayWith":
+    if st["chosen"]:
+        print('sss "ok" "%s" "system"' % APP_A)
+    elif st["installed"]:
+        print('sss "ok" "%s" "only"' % APP_A)
+    else:
+        print('sss "no_app" "" ""')
+elif method == "SetPlayWith":
+    if rest[2] == "system:nes":
+        st["chosen"] = rest[3] == APP_A
+        save()
+    print('s "ok"')
+elif method == "LaunchItem":
+    rom = rest[1][len("rom:"):]
+    launches = st["chosen"] or (st["installed"] and "only_grants" in bugs)
+    if not launches:
+        print('ss "no-app" ""')
+    elif st["running"]:
+        if "second_grant" in bugs:
+            st["grants"].append(rom)
+            save()
+        print('ss "already-running" ""')
+    else:
+        if "no_grant" not in bugs:
+            st["grants"].append(rom)
+        st["running"], st["ran"] = True, rest[1]
+        save()
+        print('ss "ok" "%s"' % INST)
+elif method == "ListRunning":
+    item = "flatpak:" + APP_A if "item_flatpak" in bugs else st["ran"]
+    print('aa{sv} 1 2 "instance" s "%s" "item" s "%s"' % (INST, item) if st["running"] else "aa{sv} 0")
+elif method == "Stop":
+    st["running"], st["ended"] = False, True
+    save()
+    print('s "ok"')
+elif method == "ListSessions":
+    item = "" if "no_ledger" in bugs else st["ran"]
+    print('saa{sv} "ok" 1 1 "item" s "%s"' % item if st["ran"] else 'saa{sv} "ok" 0')
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak ldd systemctl journalctl systemd-run; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rl/fake.py" "$t" > "$rl/bin/$t"; chmod +x "$rl/bin/$t"
+done
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$rl/bin/getent"; chmod +x "$rl/bin/getent"
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$rl/bin/runuser"; chmod +x "$rl/bin/runuser"
+# A started app's probe log at the POSIX path the check reads (a Windows python gets a C: path): Register,
+# then what ListRoms("held") listed, the entry of the item it was started for.
+cat > "$rl/bin/busctl" <<SHIMEOF
+#!/bin/sh
+out="\$("$realpy" "$rl/fake.py" busctl "\$@")"
+echo "\$out"
+if [ "\$6" = LaunchItem ] && [ "\${out#ss \"ok\"}" != "\$out" ]; then
+    held="\${8#rom:}"; [ "\$FAKE_BUG" = held_none ] && held=""
+    mkdir -p "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data"
+    printf 'register ok\nheld ok %s\nlistening\n' "\$held" > "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log"
+fi
+SHIMEOF
+chmod +x "$rl/bin/busctl"
+printf '#!/bin/sh\ncase "$1" in seedids) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef" ;; seed) echo "ALL CHECKS PASSED" ;; esac\n' > "$rl/roms-check.sh"
+romlaunch() { # FAKE_BUG in the environment
+    rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json"
+    FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
+        PATH="$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
+}
+out="$(romlaunch)"
+for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789abcdef0123456789abcdef with no candidate: no-app" \
+    "Library1 PlayWith: A, origin only" "LaunchItem with A the only candidate: no-app" "no launch grant without the player's choice" \
+    "A was not started" "SetPlayWith system:nes A: ok" "with the choice: ok (ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service)" \
+    "ruya-session asked the door for one grant of 0123456789abcdef0123456789abcdef" \
+    "A's ListRoms(\"held\") lists exactly 0123456789abcdef0123456789abcdef" "ListRunning names the ROM as A's item" \
+    "LaunchItem while A runs: already-running" "still one grant" "the ledger's session of A names rom:0123456789abcdef0123456789abcdef" \
+    "A's run ended: its grant was dropped" "ALL CHECKS PASSED"; do
+    expect_contains "platform romlaunch: $want" "$out" "$want"
+done
+expect_lacks "platform romlaunch: no FAIL when all is well" "$out" "FAIL"
+for case in "only_grants:FAIL: LaunchItem with the only candidate" "no_grant:FAIL: grants of 0123456789abcdef0123456789abcdef asked for: 0" \
+    "held_none:FAIL: A's ListRoms(\"held\"): 'held ok '" "item_flatpak:FAIL: ListRunning has no rom:" \
+    "second_grant:FAIL: grants of 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
+    "ended:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope ended, 1 grant(s) dropped'"; do
+    out="$(FAKE_BUG="${case%%:*}" romlaunch)"
+    expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform romlaunch: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
 #@@ section play-fixes

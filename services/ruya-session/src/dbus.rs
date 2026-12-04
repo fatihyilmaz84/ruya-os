@@ -12,8 +12,10 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
 use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapshot};
+use crate::lifecycle::platform_grant;
 use crate::profile_scan::Trigger;
-use crate::runner_choice::runner_args_from_library;
+use crate::rom_play::{ask_play_with, RomLauncher};
+use crate::runner_choice::{runner_args_from_library, ASK_LIMIT};
 use crate::session::{
     ExitReason, FrozenChange, Notice, RunningApp, Session, Status, StoppingNotice,
 };
@@ -22,7 +24,7 @@ use crate::steam_tool::STEAM_APP_ID;
 use crate::usage::{DayRow, EndReason, SessionRecord, SystemZone, MAX_LIST};
 use crate::usage_store::FileStore;
 use crate::usage_tracker::{clear_route, may_read, Attention, ClearRoute, LiveApp, Tracker};
-use ruya_ids::{parse_item, valid_profile_id, ItemId};
+use ruya_ids::{parse_item, rom_item, valid_profile_id, ItemId};
 
 pub const BUS_NAME: &str = "org.ruyaos.Session1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Session1";
@@ -510,10 +512,17 @@ pub struct SessionIface {
     /// Freeze sent ahead of it and leave the game frozen. The freeze of a profile that leaves
     /// (`watch_active_profile`, T-165) takes the same turns.
     freezer_turn: FreezerTurn,
+    /// Every `Launch` and `LaunchItem` (a Flatpak app, a Steam game, a ROM) takes this turn from
+    /// its checks through its spawn (RUY-1414): a ROM's `GrantLaunch` comes between the two, and
+    /// Platform1 keeps one pending grant per profile and app, so a second launch of the same app
+    /// must see the first one's run before it could grant anything.
+    launch_turn: LaunchTurn,
 }
 
 /// The turns of the freezer, shared by `SessionIface` and `watch_active_profile`.
 pub type FreezerTurn = Arc<async_lock::Mutex<()>>;
+/// The launch turn (`SessionIface::launch_turn`).
+pub type LaunchTurn = Arc<async_lock::Mutex<()>>;
 
 impl SessionIface {
     pub fn new(session: Shared, usage: SharedUsage, system: bool) -> Self {
@@ -522,6 +531,7 @@ impl SessionIface {
             usage,
             system,
             freezer_turn: Arc::new(async_lock::Mutex::new(())),
+            launch_turn: Arc::new(async_lock::Mutex::new(())),
         }
     }
 
@@ -594,6 +604,23 @@ impl SessionIface {
         Ok(())
     }
 
+    /// `before_launch`, then the launch arguments: a .play game's runner choice, asked of
+    /// Library1 before the lock is taken (a slow answer holds up this call only, and never fails
+    /// the launch, RUY-904). `Err` is the call's "failed".
+    async fn ready_to_launch(
+        &self,
+        app_id: &str,
+        profile: &str,
+        connection: &Connection,
+    ) -> Result<Vec<String>, ()> {
+        self.before_launch(app_id, profile, connection).await?;
+        Ok(if self.system {
+            runner_args_from_library(connection, profile, app_id).await
+        } else {
+            Vec::new()
+        })
+    }
+
     /// `Launch(app_id, profile)`, and `LaunchItem` of a Flatpak item: the one launch path
     /// (RUY-1051).
     async fn launch_app(
@@ -602,22 +629,42 @@ impl SessionIface {
         profile: &str,
         connection: &Connection,
     ) -> (String, String) {
-        if self
-            .before_launch(app_id, profile, connection)
-            .await
-            .is_err()
-        {
+        let Ok(launch_args) = self.ready_to_launch(app_id, profile, connection).await else {
             return ("failed".to_owned(), String::new());
-        }
-        // A .play game's runner choice, asked of Library1 before the lock is taken: a slow answer
-        // holds up this call only, and never fails the launch (RUY-904).
-        let launch_args = if self.system {
-            runner_args_from_library(connection, profile, app_id).await
-        } else {
-            Vec::new()
         };
+        let _turn = self.launch_turn.lock().await;
         let (status, instance) =
             lock(&self.session).launch(app_id, profile, unix_now(), &launch_args);
+        (status.as_str().to_owned(), instance)
+    }
+
+    /// `LaunchItem` of the ROM entry `entry` (ADR-048 A13.3, RUY-1414): the app the player chose in
+    /// Library1, granted the ROM by Platform1 before it runs (`rom_play.rs`).
+    async fn launch_rom(
+        &self,
+        entry: &str,
+        profile: &str,
+        connection: &Connection,
+    ) -> (String, String) {
+        if !valid_profile_id(profile) {
+            return ("invalid".to_owned(), String::new());
+        }
+        let grant = platform_grant(connection.clone());
+        let launcher = RomLauncher {
+            session: &self.session,
+            turn: &self.launch_turn,
+            grant: &grant,
+            limit: ASK_LIMIT,
+        };
+        let (status, instance) = launcher
+            .launch(
+                entry,
+                profile,
+                unix_now(),
+                ask_play_with(connection, profile, &rom_item(entry)),
+                |app| async move { self.ready_to_launch(&app, profile, connection).await },
+            )
+            .await;
         (status.as_str().to_owned(), instance)
     }
 
@@ -646,7 +693,8 @@ impl SessionIface {
     }
 
     /// ADR-041 point 3: a Flatpak item is `Launch`; a Steam game is the core's
-    /// `launch_steam_game` (RUY-1067), after the same preamble with Steam's app id.
+    /// `launch_steam_game` (RUY-1067), after the same preamble with Steam's app id; a ROM is
+    /// played by the app the player chose for it (ADR-048 A13.3, `launch_rom`).
     async fn launch_item(
         &self,
         item: &str,
@@ -663,6 +711,7 @@ impl SessionIface {
                 {
                     return ("failed".to_owned(), String::new());
                 }
+                let _turn = self.launch_turn.lock().await;
                 let (status, instance) = lock(&self.session).launch_steam_game(
                     appid,
                     profile,
@@ -671,8 +720,8 @@ impl SessionIface {
                 );
                 (status.as_str().to_owned(), instance)
             }
-            // A ROM item is started by Platform1 (ADR-048 A6), not here.
-            Some(ItemId::Rom(_)) | None => ("invalid".to_owned(), String::new()),
+            Some(ItemId::Rom(entry)) => self.launch_rom(entry, profile, connection).await,
+            None => ("invalid".to_owned(), String::new()),
         }
     }
 

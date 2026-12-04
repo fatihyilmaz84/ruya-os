@@ -3,7 +3,8 @@
 python3 through /run/host) or unsandboxed as a profile user, and talks to org.ruyaos.Platform1 with the
 minimal client in vm_dbus.py (next to this script). Every line it writes is "<word> <details>":
 
-  app LOG       Register; then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
+  app LOG       Register; then what the instance holds, "held <status> <entry ids>" (Roms.ListRoms
+                "held", a ROM a launch grant gave it, RUY-1414); then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
                 services), each "refused <what> <error name>" or "REACHED <what> <reply>"; then every
                 message that arrives, "signal <interface>.<member> <value_ms>"; on Stopping it calls SaveDone
                 ("savedone <status>"). Runs until it is stopped, or 900 s.
@@ -17,6 +18,7 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
 """
 
 import os
+import re
 import socket
 import struct
 import sys
@@ -49,6 +51,22 @@ def register(bus):
         return "error " + e.name
 
 
+ROMS = "org.ruyaos.Platform1.Roms"
+# A record's "id" key and its string value in a ListRoms reply (aa{sv}): the key, the variant's signature
+# "s", the padding to 4, the length 32 and the entry id (RUY-1414).
+ENTRY_ID = re.compile(rb"\x02\x00\x00\x00id\x00\x01s\x00\x00*\x20\x00\x00\x00([0-9a-f]{32})\x00")
+
+
+def held(bus):
+    """ListRoms("held", 0, 500): "<status> <entry ids, comma-separated>" (what a launch grant gave this
+    instance, RUY-1414), or "error <error name>"."""
+    try:
+        status = bus.call(DEST, PATH, ROMS, "ListRoms", ["held", 0, 500])
+    except DBusError as e:
+        return "error " + e.name
+    return "%s %s" % (status, ",".join(m.decode() for m in ENTRY_ID.findall(bus.body)))
+
+
 def u64(body):
     return struct.unpack_from("<Q", body, 0)[0] if len(body) >= 8 else -1
 
@@ -57,6 +75,7 @@ def app(log_path):
     log = open(log_path, "a", buffering=1)
     bus = Bus()
     log.write("register %s\n" % register(bus))
+    log.write("held %s\n" % held(bus))
     for label, dest, path, iface, member, args in FORBIDDEN:
         try:
             reply = bus.call(dest, path, iface, member, args)
