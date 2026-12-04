@@ -2,7 +2,7 @@
 //! may write the staging folder and nothing else it did not have, and may open the shell's drive
 //! mounts by path through the search ACL on /run/media/ruya-shell.
 
-use ruya_contract_test::unit_files::{one, repo_file, values};
+use ruya_contract_test::unit_files::{one, repo_file};
 
 const STAGING: &str = "/var/lib/ruyaos/romstage";
 
