@@ -126,7 +126,14 @@ mod tests {
                 }
                 let _ = out.flush();
             }
-            Ok("hang") => std::thread::sleep(Duration::from_secs(60)),
+            Ok("hang") => {
+                // Tell the parent the child is running, so it measures the bound from here and
+                // not from a process start that a loaded machine may take seconds over.
+                if let Ok(ready) = std::env::var("RUYA_BOUNDED_READY") {
+                    let _ = std::fs::write(ready, b"up");
+                }
+                std::thread::sleep(Duration::from_secs(60));
+            }
             Ok("fail") => {
                 println!("inactive");
                 std::process::exit(3);
@@ -158,9 +165,38 @@ mod tests {
         assert_eq!(out.matches('x').count(), 300 * 1024);
         assert!(started.elapsed() < Duration::from_secs(15), "took too long");
 
-        let started = Instant::now();
-        assert!(run_bounded(&child("hang"), Duration::from_millis(500)).is_none());
-        assert!(started.elapsed() < Duration::from_secs(10));
+        // The bound plus the kill is measured from the moment the child is up (its ready file
+        // appears), never from the spawn: a start under load is not what is under test. A missing
+        // kill leaves `wait` blocked for the child's 60 s sleep.
+        let ready = std::env::temp_dir().join(format!("ruya-bounded-{}", std::process::id()));
+        let _ = std::fs::remove_file(&ready);
+        std::env::set_var("RUYA_BOUNDED_READY", &ready);
+        let up = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = {
+            let (ready, up, done) = (ready.clone(), up.clone(), done.clone());
+            std::thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    if ready.exists() {
+                        *up.lock().unwrap() = Some(Instant::now());
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        let hang = child("hang");
+        assert!(run_bounded(&hang, Duration::from_secs(3)).is_none());
+        let returned = Instant::now();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        watcher.join().unwrap();
+        std::env::remove_var("RUYA_BOUNDED_READY");
+        let _ = std::fs::remove_file(&ready);
+        let up = up.lock().unwrap().expect("the hanging child came up");
+        assert!(
+            returned.duration_since(up) < Duration::from_secs(10),
+            "the kill did not end the child"
+        );
 
         let (ok, out) = run_bounded_status(&child("fail"), Duration::from_secs(20)).unwrap();
         assert!(!ok);
