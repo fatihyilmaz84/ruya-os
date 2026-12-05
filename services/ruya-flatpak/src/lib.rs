@@ -1,5 +1,7 @@
-//! Flatpak as the services speak it: the grammar of an app id and the argument lists of the
-//! `flatpak` commands more than one service runs (RUY-923, 03 §4.4). Pure: no D-Bus;
+//! Flatpak as the services speak it: the grammar of an app id, the argument lists of the
+//! `flatpak` commands more than one service runs (RUY-923, 03 §4.4) and the one builder of
+//! `flatpak run` with the installation an app runs from (`run_command`, `installation_for`,
+//! ADR-048 A15). Pure: no D-Bus;
 //! running a command stays with each service (`ruya-store`'s `flatpak_cli.rs`, `ruya-play`'s
 //! `Runner`). A rule two services need about Flatpak's own formats lives here, not in both.
 //! No I/O, with one exception: `installation`, which only reads directory names (RUY-1377).
@@ -7,6 +9,8 @@
 pub mod installation;
 pub mod oars;
 pub mod scope;
+
+use std::path::Path;
 
 /// The system Flatpak remote `ruya-play` installs every `.play` app from. Only apps that came
 /// from it carry files the console wrote (art, `trust.json`); `ruya-library` trusts nothing from
@@ -105,6 +109,100 @@ pub fn show_command(id: &str) -> Vec<String> {
         .to_vec()
 }
 
+/// The `FLATPAK_USER_DIR` of every `flatpak run` (ADR-048 A15 amendment c): an empty directory
+/// of the image (RUY-1456 ships it), so no per-user installation and no user override, which
+/// would beat the system's global override, is ever read. `run_command` sets it.
+pub const NO_USER_DIR: &str = "/usr/share/ruyaos/flatpak/no-user";
+
+/// Where the system installation (`--system`) lives. A reader of an installed app's files takes
+/// its directory from `installation_for(id).root()`, never from this constant.
+pub const SYSTEM_ROOT: &str = "/var/lib/flatpak";
+
+/// Where the image's own installation `ruyaos` lives (ADR-048 A15.6; read-only, made by the
+/// image build, RUY-1368).
+pub const IMAGE_ROOT: &str = "/usr/lib/ruyaos/flatpak";
+
+/// A Flatpak installation an app is run from and its files are read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Installation {
+    /// The system installation under `SYSTEM_ROOT`: everything the Store and `ruya-play` install.
+    System,
+    /// The image's installation `ruyaos` under `IMAGE_ROOT` (ADR-048 A15.6).
+    Image,
+}
+
+impl Installation {
+    /// The `flatpak run` option that picks this installation and no other.
+    pub fn option(self) -> &'static str {
+        match self {
+            Installation::System => "--system",
+            Installation::Image => "--installation=ruyaos",
+        }
+    }
+
+    /// The installation's directory (`<root>/app/<id>/current` for an installed app).
+    pub fn root(self) -> &'static Path {
+        Path::new(match self {
+            Installation::System => SYSTEM_ROOT,
+            Installation::Image => IMAGE_ROOT,
+        })
+    }
+}
+
+/// The installation `app_id` is run from and read in (ADR-048 A15.6): the one place that decides
+/// it. Today the system installation for every id: the image installation `ruyaos` does not exist
+/// yet, and naming it would stop every `org.ruyaos.*` app. RUY-1368 creates it and makes this
+/// `Installation::Image` for the `org.ruyaos.*` ids.
+pub fn installation_for(_app_id: &str) -> Installation {
+    Installation::System
+}
+
+/// A change to a child's environment: a value to set, or `None` to remove the variable.
+pub type EnvChange = (String, Option<String>);
+
+/// A `flatpak run`: its argument list (`flatpak` by name, found on the runner's `PATH`) and the
+/// changes to the runner's environment it runs with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCommand {
+    pub argv: Vec<String>,
+    pub env: Vec<EnvChange>,
+}
+
+const USER_DIR_VAR: &str = "FLATPAK_USER_DIR";
+const NOTIFY_VAR: &str = "NOTIFY_SOCKET";
+
+/// The one builder of `flatpak run` (ADR-048 A15 amendment c): `flatpak run <the installation's
+/// option> <options> <app_id> <args>`, with `env`, then `FLATPAK_USER_DIR=NO_USER_DIR` and
+/// `NOTIFY_SOCKET` removed (an entry of `env` for either is dropped, so no caller changes them).
+/// No service writes `flatpak run` itself (`scripts/lint-shared-homes.ps1`). `options` are the
+/// caller's own (`--device=input`); the id is checked here (`check_app_id`), so it is never read
+/// as an option.
+pub fn run_command(
+    app_id: &str,
+    installation: Installation,
+    options: &[&str],
+    args: &[String],
+    env: &[EnvChange],
+) -> Result<RunCommand, AppIdFault> {
+    check_app_id(app_id)?;
+    let mut argv = vec![
+        "flatpak".to_owned(),
+        "run".to_owned(),
+        installation.option().to_owned(),
+    ];
+    argv.extend(options.iter().map(|&o| o.to_owned()));
+    argv.push(app_id.to_owned());
+    argv.extend(args.iter().cloned());
+    let mut env: Vec<EnvChange> = env
+        .iter()
+        .filter(|(key, _)| key != USER_DIR_VAR && key != NOTIFY_VAR)
+        .cloned()
+        .collect();
+    env.push((USER_DIR_VAR.to_owned(), Some(NO_USER_DIR.to_owned())));
+    env.push((NOTIFY_VAR.to_owned(), None));
+    Ok(RunCommand { argv, env })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +286,116 @@ mod tests {
             reset_command("org.example.Racer"),
             args(&["override", "--system", "--reset", "org.example.Racer"])
         );
+    }
+
+    #[test]
+    fn every_id_runs_from_the_system_installation_until_the_image_has_its_own() {
+        // RUY-1368 creates the image installation `ruyaos` and turns the org.ruyaos.* answer to
+        // `Installation::Image` (ADR-048 A15.6); until then `--installation=ruyaos` would stop
+        // every org.ruyaos.* app, the VM checks' fixtures included.
+        for id in [
+            "org.ruyaos.RomManager",
+            "org.ruyaos.Test",
+            "com.valvesoftware.Steam",
+            "play.com.example.hop",
+        ] {
+            assert_eq!(installation_for(id), Installation::System, "{id}");
+        }
+        assert_eq!(Installation::System.option(), "--system");
+        assert_eq!(Installation::Image.option(), "--installation=ruyaos");
+        assert_eq!(Installation::System.root(), Path::new("/var/lib/flatpak"));
+        assert_eq!(
+            Installation::Image.root(),
+            Path::new("/usr/lib/ruyaos/flatpak")
+        );
+    }
+
+    #[test]
+    fn run_command_names_the_installation_and_sets_the_user_dir() {
+        let env = |pairs: &[(&str, Option<&str>)]| -> Vec<EnvChange> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.map(str::to_owned)))
+                .collect()
+        };
+        let run = run_command(
+            "org.example.Racer",
+            Installation::System,
+            &["--device=input"],
+            &args(&["-fullscreen"]),
+            &env(&[("WAYLAND_DISPLAY", Some("wayland-0")), ("DISPLAY", None)]),
+        )
+        .expect("valid");
+        assert_eq!(
+            run.argv,
+            args(&[
+                "flatpak",
+                "run",
+                "--system",
+                "--device=input",
+                "org.example.Racer",
+                "-fullscreen"
+            ])
+        );
+        assert_eq!(
+            run.env,
+            env(&[
+                ("WAYLAND_DISPLAY", Some("wayland-0")),
+                ("DISPLAY", None),
+                (
+                    "FLATPAK_USER_DIR",
+                    Some("/usr/share/ruyaos/flatpak/no-user")
+                ),
+                ("NOTIFY_SOCKET", None),
+            ])
+        );
+        let image =
+            run_command("org.ruyaos.Test", Installation::Image, &[], &[], &[]).expect("valid");
+        assert_eq!(
+            image.argv,
+            args(&["flatpak", "run", "--installation=ruyaos", "org.ruyaos.Test"])
+        );
+    }
+
+    #[test]
+    fn no_caller_changes_the_user_dir_or_keeps_the_notify_socket() {
+        let run = run_command(
+            "org.example.Racer",
+            Installation::System,
+            &[],
+            &[],
+            &[
+                (
+                    "FLATPAK_USER_DIR".to_owned(),
+                    Some("/home/x/.local".to_owned()),
+                ),
+                ("NOTIFY_SOCKET".to_owned(), Some("/run/x/notify".to_owned())),
+                ("FLATPAK_USER_DIR".to_owned(), None),
+            ],
+        )
+        .expect("valid");
+        assert_eq!(
+            run.env,
+            [
+                ("FLATPAK_USER_DIR".to_owned(), Some(NO_USER_DIR.to_owned())),
+                ("NOTIFY_SOCKET".to_owned(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn run_command_refuses_an_id_that_could_be_an_option() {
+        for bad in [
+            "--command=sh",
+            "org.example",
+            "org.example.Racer --user",
+            "",
+        ] {
+            assert!(
+                run_command(bad, Installation::System, &[], &[], &[]).is_err(),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

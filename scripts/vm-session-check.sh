@@ -144,6 +144,23 @@ print("missing")
 ' "$1"
 }
 # --- running_item end
+# --- run_env begin
+# run_env_problem: reads `systemctl show -p Environment -p UnsetEnvironment <unit>` on stdin and prints, one per
+# line, what an app unit that runs `flatpak run` lacks of the environment ruya_flatpak::run_command gives every
+# run (RUY-1453, ADR-048 A15 amendment c): FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user, NOTIFY_SOCKET
+# not set and in UnsetEnvironment. Prints nothing when the unit has all of it.
+run_env_problem() {
+    local show env_ unset_
+    show="$(cat)"
+    env_="$(printf '%s\n' "$show" | sed -n 's/^Environment=//p' | tr ' ' '\n')"
+    unset_="$(printf '%s\n' "$show" | sed -n 's/^UnsetEnvironment=//p' | tr ' ' '\n')"
+    printf '%s\n' "$env_" | grep -qx 'FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user' \
+        || echo "no FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user"
+    if printf '%s\n' "$env_" | grep -q '^NOTIFY_SOCKET='; then echo "NOTIFY_SOCKET is set"; fi
+    printf '%s\n' "$unset_" | grep -qx 'NOTIFY_SOCKET' || echo "NOTIFY_SOCKET is not in UnsetEnvironment"
+    return 0
+}
+# --- run_env end
 # --- steam_pair begin
 # steam_pair: reads a ListRunning answer (busctl --json=short) on stdin and prints
 # "<steam instance>|<game instance>|<game appid>" of the first Steam instance with a game child
@@ -1241,6 +1258,10 @@ check)
     # T-435: no X server on the console, so Electron/Chromium must be told it is a Wayland session.
     systemctl --user -M "$user@.host" show -p Environment "$inst" </dev/null 2>&1 | cat | tr ' ' '\n' | grep -q "^XDG_SESSION_TYPE=wayland$" \
         && ok "the app got XDG_SESSION_TYPE=wayland (Electron picks Wayland)" || bad "the app has no XDG_SESSION_TYPE=wayland"
+    # RUY-1453 (ADR-048 A15 amendment c): the unit's flatpak run reads no user installation or override.
+    problem="$(systemctl --user -M "$user@.host" show -p Environment -p UnsetEnvironment "$inst" </dev/null 2>&1 | cat | run_env_problem)"
+    [ -z "$problem" ] && ok "the app's flatpak run has FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user and NOTIFY_SOCKET unset" \
+        || bad "the app's run environment: $(printf '%s' "$problem" | tr '\n' ';')"
     # T-435: a second scope of the same app (as the Flatpak portal makes for an Electron zygote),
     # entered after the run attached its own; Stop must reach it too.
     extra_scope "$user" "app-flatpak-$sleeper_unit-4242.scope" 3001

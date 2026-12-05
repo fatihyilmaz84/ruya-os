@@ -2,7 +2,6 @@
 //! over a channel (`forward`) and leave as signals; a timer kills apps that ignore `Stop`.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,6 +23,7 @@ use crate::steam_tool::STEAM_APP_ID;
 use crate::usage::{DayRow, EndReason, SessionRecord, SystemZone, MAX_LIST};
 use crate::usage_store::FileStore;
 use crate::usage_tracker::{clear_route, may_read, Attention, ClearRoute, LiveApp, Tracker};
+use ruya_flatpak::installation_for;
 use ruya_ids::{parse_item, rom_item, valid_profile_id, ItemId};
 
 pub const BUS_NAME: &str = "org.ruyaos.Session1";
@@ -35,8 +35,6 @@ pub type Shared = Arc<Mutex<Session<DynSpawner, ProfileSnapshot>>>;
 /// The play ledger (T-247), shared by the interface and the event loop.
 pub type SharedUsage = Arc<Mutex<Tracker<FileStore, SystemZone>>>;
 
-/// Where Flatpak keeps the installed apps (for the version a session records).
-pub const FLATPAK_ROOT: &str = "/var/lib/flatpak";
 /// How often (seconds) the usage data of deleted profiles is looked for.
 const PURGE_EVERY_SECS: u64 = 60;
 
@@ -317,7 +315,7 @@ pub async fn adopt_running(
 
 fn live_app(a: &RunningApp) -> LiveApp {
     LiveApp {
-        version: flatpak_app_version(Path::new(FLATPAK_ROOT), &a.app_id),
+        version: flatpak_app_version(installation_for(&a.app_id).root(), &a.app_id),
         instance: a.instance.clone(),
         profile: a.profile.clone(),
         app_id: a.app_id.clone(),

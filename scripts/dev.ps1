@@ -1244,13 +1244,14 @@ function Test-BusPolicies {
     Record "bus policy lint" ($LASTEXITCODE -eq 0)
 }
 
-# The rules live in scripts\lint-ids.ps1 (shared with CI): profile user names are built only by ruya-ids (RUY-1021).
-function Test-Ids {
-    Step "profile id lint (no hand-built ruya-<id> user name outside services/ruya-ids)"
-    & (Join-Path $PSScriptRoot "lint-ids.ps1")
-    Record "profile id lint" ($LASTEXITCODE -eq 0)
-    & (Join-Path $PSScriptRoot "lint-ids.ps1") -SelfTest
-    Record "profile id lint self-test (a hit, a marked line, a test module, tests.rs, ruya-ids)" ($LASTEXITCODE -eq 0)
+# The rules live in scripts\lint-shared-homes.ps1 (shared with CI): profile user names are built only by ruya-ids
+# (RUY-1021), every `flatpak run` only by ruya_flatpak::run_command (RUY-1453).
+function Test-SharedHomes {
+    Step "shared-homes lint (no hand-built ruya-<id> user name outside ruya-ids, no flatpak run outside ruya-flatpak)"
+    & (Join-Path $PSScriptRoot "lint-shared-homes.ps1")
+    Record "shared-homes lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-shared-homes.ps1") -SelfTest
+    Record "shared-homes lint self-test (each rule: hits, a marked line, test items, tests.rs, its home crate)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-regex-anchors.ps1 (shared with CI): whole-string regexes use anchoredPattern (RUY-709).
@@ -1742,7 +1743,7 @@ function Test-ScriptSelfChecks {
     Test-QmlNameParsing
     Test-Duplicates
     Test-KitBoundary
-    Test-Ids
+    Test-SharedHomes
     Test-RegexAnchors
     Test-AppTable
     Test-PrivateState
