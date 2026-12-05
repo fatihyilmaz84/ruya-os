@@ -45,4 +45,24 @@ void setInputProvider(InputSource::Provider provider)
     Hooks::provider<InputSource>() = std::move(provider);
 }
 
+void setArtFetcher(const QString &scheme, ArtFetcher fetcher)
+{
+    const QString key = scheme.toLower();
+    // Local pictures never reach a fetcher: ArtPalette reads them itself (a one-letter scheme is the drive
+    // of a Windows path).
+    if (key.size() < 2 || key == QLatin1String("file") || key == QLatin1String("qrc")) {
+        qWarning("RuyaKit: no art fetcher can be set for the scheme \"%s\": the kit reads local pictures itself",
+                 qPrintable(scheme));
+        return;
+    }
+    auto &fetchers = Hooks::artFetchers();
+    if (!fetcher) {
+        fetchers.remove(key);
+        return;
+    }
+    if (fetchers.contains(key))
+        qWarning("RuyaKit: the art fetcher for \"%s\" replaces an earlier one", qPrintable(key));
+    fetchers.insert(key, std::move(fetcher));
+}
+
 }

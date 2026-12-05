@@ -220,6 +220,15 @@ export PATH="$shims:$PATH"
 # the real python the fakes run under, the play check's `parse` mode and the installations list of a ListItems reply.
 realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
 pc() { PATH="$shims:$PATH" bash "$here/vm-play-check.sh" parse "$@"; }
+# A fake guest /usr for scripts/lib/vm-flatpak-rt.sh (RT_SRC_ROOT): bash, a python3 with a standard library and a
+# lib-dynload, and a python3 shim that answers the library's two sysconfig questions (RUY-1515). The fixtures that run
+# vm-platform-check.sh's build_repo with fake flatpak and ldd put $rtroot/bin first in PATH and set RT_SRC_ROOT=$rtroot/src.
+rtroot="$tmp/rtroot"; mkdir -p "$rtroot/bin" "$rtroot/src/usr/bin" "$rtroot/src/usr/lib/python3.99" "$rtroot/src/usr/lib64/python3.99/lib-dynload"
+echo bash > "$rtroot/src/usr/bin/bash"; echo py > "$rtroot/src/usr/bin/python3.99"; ln -sf python3.99 "$rtroot/src/usr/bin/python3"
+echo x > "$rtroot/src/usr/lib/python3.99/os.py"; echo x > "$rtroot/src/usr/lib64/python3.99/lib-dynload/_x.so"
+printf '#!/bin/sh
+case "$*" in *platstdlib*) echo /usr/lib64/python3.99 ;; *stdlib*) echo /usr/lib/python3.99 ;; *) exec "%s" "$@" ;; esac
+' "$realpy" > "$rtroot/bin/python3"; chmod +x "$rtroot/bin/python3"
 ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
 
 #@@ section devices
@@ -5389,7 +5398,7 @@ chmod +x "$pp/bin/busctl"
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS_USER=1 exec "$@"\n' > "$pp/bin/runuser"; chmod +x "$pp/bin/runuser"
 perms() { # FAKE_BUG and FAKE_ROLE in the environment
     rm -rf "$pp/work" "$pp/home/.var" "$pp/state.json"
-    FAKE_STATE="$pp/state.json" FAKE_HOME="$pp/home" PLAT_WORK="$pp/work" PATH="$pp/bin:$shims:$PATH" \
+    FAKE_STATE="$pp/state.json" FAKE_HOME="$pp/home" PLAT_WORK="$pp/work" RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$pp/bin:$shims:$PATH" \
         bash "$here/vm-platform-check.sh" perms 2>&1
 }
 out="$(perms)"
@@ -5526,7 +5535,7 @@ printf '#!/bin/sh\ncase "$1" in seedids) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 
 romlaunch() { # FAKE_BUG in the environment
     rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json"
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
-        PATH="$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
 }
 out="$(romlaunch)"
 for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789abcdef0123456789abcdef with no candidate: no-app" \
@@ -5624,7 +5633,7 @@ platroms() { # FAKE_BUG in the environment
     rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/running" "$ro/proc/4242/fd/99"
     FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" PLAT_WORK="$ro/work" \
         PLAT_PROC="$ro/proc" PLAT_ROMS_CHECK="$ro/roms-check.sh" PLAT_ROMS_COLL="$ro/coll" \
-        PATH="$ro/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" roms 2>&1
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$ro/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" roms 2>&1
 }
 out="$(platroms)"
 for want in "GameData1 holds the seeded nes entries, one of 128 members" "the plant of $ro_big has 128 members" \
@@ -5943,6 +5952,53 @@ sed -n '/^display-clean)/,/^clean)/p' "$here/vm-session-check.sh" | grep -q 'dro
     && pass "vm-session-check.sh display-clean really drops the test app (why -PadShutdown must not follow it)" || fail "vm-session-check.sh display-clean no longer drops the Wayland test app: the -PadShutdown message is stale"
 grep -q 'ORDER MATTERS' "$here/vm-queue.ps1" && grep -q 'Get-QueueOrderWarnings \$Checks' "$here/vm-queue.ps1" && grep -q 'Get-CheckResult \$code' "$here/vm-queue.ps1" && ! grep -q '^function Keyline' "$here/vm-queue.ps1" \
     && pass "vm-queue.ps1 documents the order, warns about it and takes its verdict and key line from the library (lint-vm-checks.ps1 tests those)" || fail "vm-queue.ps1: order warning, result mapping or key line is not wired"
+
+#@@ section flatpak-rt
+# RUY-1515: scripts/lib/vm-flatpak-rt.sh, the test runtime every Flatpak fixture builds (no --filesystem=host-os): sh and
+# its libraries, a program and its ldd closure, a tree (Qt plugins, Python's stdlib) with the closure of its shared
+# objects, a library outside /usr refused, the metadata and the export. A fake tree stands in for the guest's /usr
+# (RT_SRC_ROOT), a fake ldd and a fake flatpak for the tools.
+echo "== vm-flatpak-rt.sh: the fixtures' own runtime (RUY-1515) =="
+rtd="$tmp/rt"; mkdir -p "$rtd/src/usr/bin" "$rtd/src/usr/lib64/pulseaudio" "$rtd/src/usr/lib64/qt6/plugins" "$rtd/bin"
+echo bash > "$rtd/src/usr/bin/bash"; echo prog > "$rtd/src/usr/bin/prog"
+for f in lib64/libc.so.6 lib64/ld-linux-x86-64.so.2 lib64/pulseaudio/libpc.so; do echo x > "$rtd/src/usr/$f"; done
+echo x > "$rtd/src/usr/lib64/qt6/plugins/plug.so"; echo data > "$rtd/src/usr/lib64/qt6/plugins/data.txt"
+cat > "$rtd/bin/ldd" <<'LDD'
+#!/bin/bash
+echo "bin:"
+echo "    linux-vdso.so.1 (0x00007ffd)"
+echo "    libc.so.6 => /lib64/libc.so.6 (0x00007f01)"
+echo "    /lib64/ld-linux-x86-64.so.2 (0x00007f02)"
+case "$*" in *plug.so*) echo "    libpc.so => /usr/lib64/pulseaudio/libpc.so (0x00007f03)" ;; esac
+[ -z "${FAKE_OUTSIDE:-}" ] || echo "    libx.so => /opt/libx.so (0x00007f04)"
+LDD
+cat > "$rtd/bin/flatpak" <<'FP'
+#!/bin/bash
+echo "$*" >> "$FAKE_LOG"
+FP
+chmod +x "$rtd/bin/ldd" "$rtd/bin/flatpak"
+rtrun() { # <script run after sourcing the lib>
+    ( export PATH="$rtd/bin:$PATH" RT_SRC_ROOT="$rtd/src" FAKE_LOG="$rtd/flatpak.log"; rt=org.test.Rt; . "$here/lib/vm-flatpak-rt.sh"; eval "$1" ) 2>&1
+}
+w="$rtd/work"
+out="$(rtrun "rt_init $w && rt_add_program $rtd/src/usr/bin/prog && rt_add_tree /usr/lib64/qt6/plugins && rt_export; echo rc=\$?")"
+case "$out" in *rc=0) pass "flatpak-rt: init, program, tree and export succeed" ;; *) fail "flatpak-rt: $out" ;; esac
+[ -f "$w/rt/usr/bin/sh" ] && [ -f "$w/rt/usr/bin/prog" ] && pass "flatpak-rt: sh and the program are in /usr/bin" || fail "flatpak-rt: sh or the program missing"
+[ -f "$w/rt/usr/lib64/libc.so.6" ] && [ -f "$w/rt/usr/lib64/ld-linux-x86-64.so.2" ] && pass "flatpak-rt: the ldd closure is in /usr/lib64 (/lib64 maps to /usr/lib64)" || fail "flatpak-rt: closure missing"
+[ -f "$w/rt/usr/lib64/qt6/plugins/data.txt" ] && [ -f "$w/rt/usr/lib64/qt6/plugins/plug.so" ] && pass "flatpak-rt: a tree is copied at its own path" || fail "flatpak-rt: tree missing"
+[ -f "$w/rt/usr/lib64/pulseaudio/libpc.so" ] && pass "flatpak-rt: a library of a tree's shared object keeps its directory" || fail "flatpak-rt: closure of the tree missing"
+grep -q '^name=org.test.Rt$' "$w/rt/metadata" && grep -q 'build-export --runtime' "$rtd/flatpak.log" && pass "flatpak-rt: export writes the metadata and exports the runtime" || fail "flatpak-rt: export"
+cp "$rtd/src/usr/lib64/libc.so.6" "$rtd/src/usr/lib64/ld-linux-x86-64.so.2" "$rtroot/src/usr/lib64/"   # what the fake ldd names
+out="$( export PATH="$rtd/bin:$rtroot/bin:$PATH" RT_SRC_ROOT="$rtroot/src" FAKE_LOG="$rtd/flatpak.log"; rt=org.test.Rt; . "$here/lib/vm-flatpak-rt.sh"; rt_init "$rtd/w4" && rt_add_python; echo rc=$? )"
+w4="$rtd/w4/rt/usr"
+case "$out" in *rc=0) ;; *) fail "flatpak-rt: rt_add_python: $out" ;; esac
+[ -e "$w4/bin/python3" ] && pass "flatpak-rt: rt_add_python copies the interpreter as python3" || fail "flatpak-rt: the interpreter is missing"
+[ -f "$w4/lib/python3.99/os.py" ] && pass "flatpak-rt: rt_add_python copies the standard library" || fail "flatpak-rt: the stdlib is missing"
+[ -f "$w4/lib64/python3.99/lib-dynload/_x.so" ] && pass "flatpak-rt: rt_add_python copies the platform library with lib-dynload" || fail "flatpak-rt: lib-dynload is missing"
+out="$(FAKE_OUTSIDE=1 rtrun "rt_init $rtd/w2 && rt_add_program $rtd/src/usr/bin/prog; echo rc=\$?")"
+case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a library outside /usr fails" ;; *) fail "flatpak-rt: a library outside /usr: $out" ;; esac
+out="$(rtrun "rt_init $rtd/w3 && rt_add_tree /etc; echo rc=\$?")"
+case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a tree outside /usr fails" ;; *) fail "flatpak-rt: a tree outside /usr: $out" ;; esac
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).

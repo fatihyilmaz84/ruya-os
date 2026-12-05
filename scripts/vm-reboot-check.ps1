@@ -50,7 +50,7 @@ if ($SavedOutput) {
 # The two halves around the reboot: `shutdown` before it, `shutdown-verify` after it, of this script, which
 # needs these files in /root.
 $halves = $null
-if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"; files = @("vm-session-check.sh") } }
+if ($Shutdown) { $halves = @{ script = "vm-session-check.sh"; files = @("vm-session-check.sh"); lib = $true } }   # its shutdown can build the test repository (RUY-1515)
 if ($PadShutdown) {
     $halves = @{ script = "vm-input-check.sh"; files = @("vm-input-check.sh", "vm-input-probe.py", "vm_dbus.py", "vm_uinput_trust.py", "vm-inject-key.py") }
 }
@@ -68,6 +68,10 @@ if ($halves) {
     $scp = @($o[0..($o.Count - 3)] + @("-P", "2222"))
     $files = @($halves.files | ForEach-Object { Join-Path $PSScriptRoot $_ })
     scp @scp @files root@127.0.0.1:/root/ 2>$null | Out-Null
+    if ($halves.lib) {   # the check sources $here/lib/vm-flatpak-rt.sh, where vm-queue.ps1 ships it
+        ssh @o root@127.0.0.1 "mkdir -p /root/lib" 2>$null | Out-Null
+        scp @scp (Join-Path $PSScriptRoot "lib\vm-flatpak-rt.sh") root@127.0.0.1:/root/lib/ 2>$null | Out-Null
+    }
     $before = ssh @o root@127.0.0.1 "bash /root/$($halves.script) shutdown" 2>$null
     $before
     if (($before | Out-String) -match "(?m)^FAIL:") { $shutdownFailed = $true }

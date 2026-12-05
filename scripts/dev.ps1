@@ -1728,11 +1728,11 @@ function Test-Duplicates {
 # RUY-1404: shell\kit (RuyaKit) reaches no shell code and shares no file with it: scripts\lint-kit-boundary.ps1
 # (shared with CI). No build needed, so `docs` runs it too (revert-check -Mode docs).
 function Test-KitBoundary {
-    Step "kit boundary lint (shell\kit reaches no shell code and shares no file with it, RUY-1404)"
+    Step "kit boundary lint (shell\kit reaches no shell code, no QtNetwork or QtDBus, and shares no file with it, RUY-1404)"
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1")
     Record "kit boundary lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1") -SelfTest
-    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a duplicate basename and a source in both modules are caught)" ($LASTEXITCODE -eq 0)
+    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename and a source in both modules are caught)" ($LASTEXITCODE -eq 0)
 }
 
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check
@@ -1844,7 +1844,7 @@ function Test-RuyaKitModule {
     if ($LASTEXITCODE -ne 0) { return }
     $tests = [ordered]@{
         "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
-        "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers)"
+        "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
     }
     foreach ($exe in $tests.Keys) {
         $log = Join-Path $kitBuild "ruya-$exe.txt"

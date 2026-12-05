@@ -139,7 +139,7 @@ qt_add_qml_module(ruyashell
         src/input/Input.h src/input/Input.cpp
         src/probe/PageProbe.h src/probe/PageProbe.cpp src/probe/HubProbe.h src/probe/HubProbe.cpp
         src/wallpaper/Wallpapers.h src/wallpaper/Wallpapers.cpp
-        src/art/ArtPalette.h src/art/ArtPalette.cpp src/art/MockArt.h src/art/Luminance.h
+        src/art/MockArt.h
         src/sound/SoundThemeCheck.h src/sound/SoundThemeCheck.cpp
         src/sound/SoundThemes.h src/sound/SoundThemes.cpp
         src/performance/FrameMeter.h src/performance/FrameMeter.cpp
@@ -217,8 +217,6 @@ qt_add_qml_module(ruyashell
         qml/MediaPage.qml
         qml/StorePage.qml
         qml/AppDetailPage.qml
-        qml/AppArt.qml
-        qml/ArtCard.qml
         qml/ArtGrid.qml
         qml/HeroBlock.qml
         qml/OptionsMenu.qml
@@ -401,7 +399,8 @@ if(RUYA_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS QuickTest)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
-    target_link_libraries(tst_ruyashell PRIVATE Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin)
+    # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
+    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin)
     target_include_directories(tst_ruyashell PRIVATE src/settings src/backend src/kithost kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)

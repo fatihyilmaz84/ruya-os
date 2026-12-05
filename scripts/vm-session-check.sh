@@ -69,6 +69,7 @@ stubborn=org.ruyaos.TestStubborn
 # RUY-888: a game that saves at quit (its SIGTERM trap writes $XDG_DATA_HOME/saved and exits 0).
 saver=org.ruyaos.TestSaver
 wclient=org.ruyaos.TestWaylandClient
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # lib/vm-flatpak-rt.sh is under it (the queue copies it there)
 remote=ruyaos-session-test
 work=/var/lib/ruya-session-test
 uid="$(id -u ruya-shell)"
@@ -632,15 +633,15 @@ gone() {
 }
 
 build_repo() {
-    rm -rf "$work"; mkdir -p "$work/rt/usr/bin" "$work/rt/usr/lib64" "$work/rt/files" "$work/rt/var"
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
     # The runtime's /usr: bash as sh and bash, sleep, and the libraries they load.
-    for b in bash sleep; do cp "/usr/bin/$b" "$work/rt/usr/bin/$b" || return 1; done
-    cp "/usr/bin/bash" "$work/rt/usr/bin/sh"
-    for lib in $(ldd /usr/bin/bash /usr/bin/sleep | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do
-        cp "$lib" "$work/rt/usr/lib64/" || return 1
-    done
-    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$work/rt/metadata"
-    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1 || return 1
+    rt_init "$work" && rt_add_program /usr/bin/bash /usr/bin/sleep || return 1
+    # The Wayland test app (below) runs the image's own Qt: its shell binary, Qt's plugins and QML modules,
+    # copied in with the libraries they load (RUY-1515: a fixture carries its own Qt).
+    if [ -f /root/vm-key-client.qml ]; then
+        rt_add_program /usr/bin/ruya-shell && rt_add_tree /usr/lib64/qt6/plugins /usr/lib64/qt6/qml || return 1
+    fi
+    rt_export || return 1
     # The sleeper burns a little CPU before it sleeps (RUY-23): the run's scope then has CPU to
     # read, which proves CPUUsageNSec works on a user scope (the journal's "scope gone, cpu N ms").
     # The stubborn app (RUY-736) ignores SIGTERM, and so does the child it forks (an ignored signal stays
@@ -658,9 +659,8 @@ build_repo() {
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
     done
     # The Wayland test app (T-164): the key-logging test client (vm-key-client.qml, next to this
-    # script) run by the image's own Qt, reached through --filesystem=host-os (no Qt in the test
-    # runtime). --socket=wayland is what forwards the profile's socket into the sandbox. It prints
-    # what it sees of the display first: the socket must be there, the directory of all sockets not.
+    # script) run by the image's own Qt, copied into the test runtime above. --socket=wayland is what
+    # forwards the profile's socket into the sandbox. It prints what it sees of the display first: the socket must be there, the directory of all sockets not.
     if [ -f /root/vm-key-client.qml ]; then
         id="$wclient"
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
@@ -671,12 +671,12 @@ sock=no; [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && sock=yes
 dir=no; [ -e /run/ruya-wayland ] && dir=yes
 echo "test-wayland-client: uid=$UID WAYLAND_DISPLAY=$WAYLAND_DISPLAY socket=$sock socket-dir-visible=$dir"
 export QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1
-export QT_PLUGIN_PATH=/run/host/usr/lib64/qt6/plugins QML_IMPORT_PATH=/run/host/usr/lib64/qt6/qml
-exec /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64:/run/host/usr/lib64/pulseaudio:/run/host/usr/lib64/libproxy /run/host/usr/bin/ruya-shell --load /app/share/key-client.qml
+export QT_PLUGIN_PATH=/usr/lib64/qt6/plugins QML_IMPORT_PATH=/usr/lib64/qt6/qml
+exec /usr/bin/ruya-shell --load /app/share/key-client.qml
 EOF
         chmod 755 "$work/$id/files/bin/run"
         printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
-        flatpak build-finish --command=run --socket=wayland --filesystem=host-os:ro "$work/$id" >/dev/null 2>&1 || return 1
+        flatpak build-finish --command=run --socket=wayland "$work/$id" >/dev/null 2>&1 || return 1
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
     fi
 }

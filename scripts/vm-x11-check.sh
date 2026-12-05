@@ -7,9 +7,10 @@
 # the other vm-*-check.sh (the lead's queue copies vm-x11-client.py and vm-session-check.sh, whose exact_attach
 # it uses, next to it):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-x11-check.sh scripts/vm-x11-client.py scripts/vm-session-check.sh root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-x11-check.sh [check|clean]
 # It builds a tiny local Flatpak repository (a runtime made of the guest's own bash and sleep; the test apps run
-# the guest's python3 through --filesystem=host-os), installs it system-wide, and drives Session1 as ruya-shell.
+# a copy of the guest's python3 in the test runtime), installs it system-wide, and drives Session1 as ruya-shell.
 # Like `vm-session-check.sh display` it needs a profile with no PIN or PIN 1234 that signs in (vm-goto.ps1 home
 # makes "Player One"), and it creates a second profile ("Check Other") when there is only one (deleted by `clean`).
 #   org.ruyaos.TestX11Client / TestX11Second  x11-only (--socket=x11, no wayland): vm-x11-client.py window, which
@@ -169,27 +170,20 @@ cookie_hex() { python3 -I -c "$client_src" cookie "$1"; }
 
 # --- the test repository
 build_repo() {
-    rm -rf "$work"; mkdir -p "$work/rt/usr/bin" "$work/rt/usr/lib64" "$work/rt/files" "$work/rt/var"
-    for b in bash sleep; do cp "/usr/bin/$b" "$work/rt/usr/bin/$b" || return 1; done
-    cp /usr/bin/bash "$work/rt/usr/bin/sh"
-    for lib in $(ldd /usr/bin/bash /usr/bin/sleep | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do
-        cp "$lib" "$work/rt/usr/lib64/" || return 1
-    done
-    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$work/rt/metadata"
-    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1 || return 1
-    # The two x11-only apps: the guest's python3 (through host-os) runs the client; no wayland socket.
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program /usr/bin/bash /usr/bin/sleep && rt_add_python && rt_export || return 1
+    # The two x11-only apps: the python3 copied into the runtime runs the client; no wayland socket.
     for id in "$xapp" "$xapp2"; do
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
         cp "$client_py" "$work/$id/files/share/vm-x11-client.py" || return 1
         cat > "$work/$id/files/bin/run" <<'EOF'
 #!/bin/sh
-export PYTHONHOME=/run/host/usr
 [ "$#" -gt 0 ] || set -- window
-exec /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64 /run/host/usr/bin/python3 /app/share/vm-x11-client.py "$@"
+exec /usr/bin/python3 /app/share/vm-x11-client.py "$@"
 EOF
         chmod 755 "$work/$id/files/bin/run"
         printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
-        flatpak build-finish --command=run --socket=x11 --filesystem=host-os:ro "$work/$id" >/dev/null 2>&1 || return 1
+        flatpak build-finish --command=run --socket=x11 "$work/$id" >/dev/null 2>&1 || return 1
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
     done
     # The game that offers both: it prints what it was given and sleeps.

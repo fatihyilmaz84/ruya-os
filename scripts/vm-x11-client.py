@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A raw X11 client for scripts/vm-x11-check.sh (RUY-436, ADR-034): the X11-only test app and the
 isolation probe. Python's standard library only: the test Flatpak runs it with the guest's own python3
-(through --filesystem=host-os), and the probe runs it as other users.
+(a copy of it in the test runtime), and the probe runs it as other users.
 
   vm-x11-client.py window
       The test app. Reads DISPLAY and XAUTHORITY, connects to /tmp/.X11-unix/X<n>, maps a window (the

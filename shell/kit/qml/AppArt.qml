@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Art of an app: a gradient whose hue comes from the app id (the ProfileCard idea), the first
 // letter of the name, and the service's picture on top when it has one. Used by the Store cards
@@ -39,12 +39,33 @@ Rectangle {
     readonly property color glowColor: sampled ? sample.color : Theme.glowFallback(hue)
     readonly property real glowStrength: sampled ? sample.strength : Theme.glowFallbackStrength
 
-    function lookup() {
-        sample = glowing && picture.length > 0 ? ArtPalette.colorsOf(picture) : ({})
+    // The current `picture` has loaded (RUY-1480): the one rule for "this art's picture is there" (Shell's top-bar light
+    // reads it). Not the Image's status alone: it describes `picture` only once showPicture() has handed it over.
+    readonly property bool pictureReady: picture.length > 0 && image.shows === picture && image.status === Image.Ready
+
+    // Hands `picture` to the Image. Not a `source` binding: an Image announces a new source before it starts loading it,
+    // so a reader woken by that change would still see the previous picture's Ready. Once the assignment returns the
+    // load has started (or the picture came from Qt's pixmap cache) and `status` describes this picture.
+    function showPicture() {
+        image.source = urlOf(picture)
+        image.shows = picture
     }
-    onPictureChanged: lookup()
+
+    // Asked once the picture itself has loaded (RUY-1480): a remote picture's bytes are then in the host's cache,
+    // so the palette's fetch reads them there instead of downloading them a second time.
+    function lookup() {
+        sample = glowing && pictureReady ? ArtPalette.colorsOf(picture) : ({})
+    }
+    onPictureReadyChanged: lookup()
+    onPictureChanged: {
+        showPicture()
+        lookup()
+    }
     onGlowingChanged: lookup()
-    Component.onCompleted: lookup()
+    Component.onCompleted: {
+        showPicture()
+        lookup()
+    }
     Connections {
         target: ArtPalette
         function onSampled(source) {
@@ -149,7 +170,7 @@ Rectangle {
         objectName: "artImage"
         anchors.fill: parent
         visible: status === Image.Ready
-        source: art.urlOf(art.picture)
+        property string shows    // the picture `source` was last set from (AppArt.showPicture())
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         // Decoded at the size asked (0x0: the file's size); PreserveAspectCrop then yields exactly that (RUY-451).

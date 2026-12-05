@@ -5,10 +5,13 @@
 
 #include <cstdlib>
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QEventLoop>
 #include <QFont>
+#include <QHash>
+#include <QHostAddress>
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
@@ -17,6 +20,8 @@
 #include <QPointer>
 #include <QSet>
 #include <QSettings>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -487,6 +492,79 @@ static QString checkOverlayPersistence()
     return problem.trimmed();
 }
 
+// A local HTTP server for the shell's art fetcher (RUY-1480, tst_art_fetch.qml): on 127.0.0.1, started on
+// the first url(). "/a.png", "/glow.png", "/before.png", "/after.png" and "/plain.png" are a red 160 x 90
+// PNG, "/big.png" a red PNG padded past ShellArtFetcher::MaxDownloadBytes, anything else a 404; a picture
+// may be cached for an hour, as a CDN says ("/plain.png" only has an ETag). One request per connection, then it closes; hits(path) counts the requests for a path.
+class ArtServer : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit ArtServer(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { answer(socket); });
+            }
+        });
+    }
+
+    // The address of `path` on this server ("http://127.0.0.1:<port>/a.png"), or "" if it cannot listen.
+    Q_INVOKABLE QString url(const QString &path)
+    {
+        if (!m_server.isListening() && !m_server.listen(QHostAddress::LocalHost))
+            return QString();
+        return QStringLiteral("http://127.0.0.1:%1%2").arg(m_server.serverPort()).arg(path);
+    }
+
+    Q_INVOKABLE int hits(const QString &path) const { return m_hits.value(path.toUtf8()); }
+
+private:
+    void answer(QTcpSocket *socket)
+    {
+        QByteArray &request = m_requests[socket];
+        request += socket->readAll();
+        if (!request.contains("\r\n\r\n"))
+            return;
+        const QList<QByteArray> line = request.left(request.indexOf("\r\n")).split(' ');
+        const QByteArray path = line.size() > 1 ? line.at(1) : QByteArray();
+        m_requests.remove(socket);
+        ++m_hits[path];
+        QByteArray status = "200 OK";
+        QByteArray headers = "Content-Type: image/png\r\nCache-Control: max-age=3600\r\n";
+        QByteArray body;
+        if (path == "/plain.png")
+            // Only a validator, no freshness: stale at once, so Qt revalidates it under PreferNetwork and
+            // PreferCache (If-None-Match, one more request).
+            headers = "Content-Type: image/png\r\nETag: \"glow-1\"\r\n";
+        if (path == "/a.png" || path == "/glow.png" || path == "/before.png" || path == "/after.png"
+            || path == "/plain.png" || path == "/big.png") {
+            QImage image(160, 90, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            QBuffer buffer(&body);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            if (path == "/big.png")
+                body.append(QByteArray(int(ShellArtFetcher::MaxDownloadBytes) + 64 * 1024 - body.size(), '#'));
+        } else {
+            status = "404 Not Found";
+            headers = "Content-Type: text/plain\r\n";
+            body = "not here";
+        }
+        socket->write("HTTP/1.1 " + status + "\r\n" + headers + "Content-Length: "
+                      + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
+        socket->write(body);
+        socket->disconnectFromHost();   // after the bytes are written
+    }
+
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_requests;
+    QHash<QByteArray, int> m_hits;
+};
+
 class Setup : public QObject
 {
     Q_OBJECT
@@ -544,6 +622,9 @@ public slots:
             RuyaKit::loadFonts();
             ShellKit::install();
         }
+        // Each engine's network access as main.cpp sets it up, its disk cache in a temporary folder.
+        static QTemporaryDir networkCache;
+        ShellKit::setUpEngine(engine, networkCache.path());
         // Set RUYA_SHOTS_DIR to have the screenshot test save PNGs there.
         static const QString persistence = checkThemePersistence();
         engine->rootContext()->setContextProperty(QStringLiteral("themePersistence"), persistence);
@@ -558,6 +639,7 @@ public slots:
         static QTemporaryDir artDir;
         static const QString artPath = writeArtFixtures(artDir);
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);
+        engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("shotsDir"),
                                                   qEnvironmentVariable("RUYA_SHOTS_DIR"));

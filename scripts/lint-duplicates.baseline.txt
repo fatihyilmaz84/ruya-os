@@ -5,7 +5,6 @@ scripts/dell-glass-check.sh | scripts/dell-hub-check.sh | 104  # debt
 scripts/vm-boot-shots.ps1 | scripts/vm-lib.ps1 | 93  # debt
 scripts/vm-devices-check.sh | scripts/vm-storage-check.sh | 114  # debt
 scripts/vm-goto.ps1 | scripts/vm-screenshot.ps1 | 82  # debt
-scripts/vm-session-check.sh | scripts/vm-usage-check.sh | 102  # debt
 services/ruya-devices/src/audio.rs | services/ruya-devices/src/audio.rs | 98  # debt
 services/ruya-devices/src/battery.rs | services/ruya-devices/src/battery.rs | 93  # debt
 services/ruya-devices/src/bluetooth.rs | services/ruya-devices/src/bluetooth.rs | 96  # debt

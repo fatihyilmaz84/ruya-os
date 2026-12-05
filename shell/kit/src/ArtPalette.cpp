@@ -1,5 +1,6 @@
 #include "ArtPalette.h"
 
+#include "HostHooks_p.h"
 #include "Luminance.h"
 
 #include <QBuffer>
@@ -7,16 +8,15 @@
 #include <QElapsedTimer>
 #include <QImageReader>
 #include <QMetaObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPointer>
 #include <QThreadPool>
 #include <QUrl>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -69,17 +69,24 @@ qreal smooth(qreal x, qreal lo, qreal hi)
     return t * t * (3 - 2 * t);
 }
 
-bool isRemote(const QString &source)
+// A source the kit reads itself (never a fetcher's): a path starting with "/" or ":" (a resource), a
+// drive path ("C:/..." or "C:\...", which QUrl would take for the scheme "c"), file: or qrc:.
+bool isLocal(const QString &source)
 {
-    return source.startsWith(QLatin1String("http://")) || source.startsWith(QLatin1String("https://"));
+    const auto isAsciiLetter = [](QChar c) { return (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z'); };
+    const bool drive = source.size() >= 3 && isAsciiLetter(source[0]) && source[1] == u':'
+        && (source[2] == u'/' || source[2] == u'\\');
+    return drive || source.startsWith(u'/') || source.startsWith(u':')
+        || source.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)
+        || source.startsWith(QLatin1String("qrc:"), Qt::CaseInsensitive);
 }
 
 // The file to read for a local source: a path, file:// or qrc:/ (":/..").
 QString localPath(const QString &source)
 {
-    if (source.startsWith(QLatin1String("qrc:")))
+    if (source.startsWith(QLatin1String("qrc:"), Qt::CaseInsensitive))
         return QLatin1Char(':') + QUrl(source).path();
-    if (source.startsWith(QLatin1String("file:")))
+    if (source.startsWith(QLatin1String("file:"), Qt::CaseInsensitive))
         return QUrl(source).toLocalFile();
     return source;
 }
@@ -123,6 +130,20 @@ void post(const QPointer<ArtPalette> &self, const QString &source, const ArtColo
         if (self)
             ArtPalette::deliver(self.data(), source, colors, us);
     }, Qt::QueuedConnection);
+}
+
+// Decodes with `load` and analyses on a worker thread, then hands the result to the GUI thread.
+template <typename Load>
+void analyseInBackground(const QPointer<ArtPalette> &self, const QString &source, Load load)
+{
+    QThreadPool::globalInstance()->start([self, source, load] {
+        const QImage image = load();
+        QElapsedTimer timer;
+        timer.start();
+        const ArtColors colors = ArtPalette::analyse(image);
+        const qint64 us = timer.nsecsElapsed() / 1000;
+        post(self, source, colors, us);
+    });
 }
 
 } // namespace
@@ -282,10 +303,11 @@ const ArtColors *ArtPalette::lookup(const QString &source)
         return &*it;
     if (!m_pending.contains(source)) {
         m_pending.insert(source);
-        if (isRemote(source))
-            startDownload(source);
-        else
+        emit pendingChanged();
+        if (isLocal(source))
             startFile(source);
+        else
+            startFetch(source);
     }
     return nullptr;
 }
@@ -314,7 +336,7 @@ QVariantMap ArtPalette::bandOf(const QString &source, qreal viewAspect, qreal fr
 
 void ArtPalette::finish(const QString &source, const ArtColors &colors, qint64 us)
 {
-    m_pending.remove(source);
+    const bool wasPending = m_pending.remove(source);
     if (m_done.size() >= CacheLimit)
         m_done.clear();
     m_done.insert(source, colors);
@@ -323,53 +345,49 @@ void ArtPalette::finish(const QString &source, const ArtColors &colors, qint64 u
         m_lastUs = us;
         emit sampled(source);
     }
+    if (wasPending)
+        emit pendingChanged();
 }
 
 void ArtPalette::startFile(const QString &source)
 {
-    QPointer<ArtPalette> self(this);
-    QThreadPool::globalInstance()->start([self, source] {
-        const QImage image = decodeFile(localPath(source));
-        QElapsedTimer timer;
-        timer.start();
-        const ArtColors colors = analyse(image);
-        const qint64 us = timer.nsecsElapsed() / 1000;
-        post(self, source, colors, us);
-    });
+    analyseInBackground(QPointer<ArtPalette>(this), source, [path = localPath(source)] { return decodeFile(path); });
 }
 
-void ArtPalette::startDownload(const QString &source)
+void ArtPalette::startFetch(const QString &source)
 {
-    QNetworkAccessManager *nam = m_engine ? m_engine->networkAccessManager() : nullptr;
-    if (!nam) {
-        finish(source, ArtColors(), 0);
+    const QUrl url(source);
+    const RuyaKit::ArtFetcher fetcher = RuyaKit::Hooks::artFetchers().value(url.scheme().toLower());
+    if (!fetcher) {
+        finish(source, ArtColors(), 0);   // no host reads this scheme: empty art, and nothing to warn about
         return;
     }
-    QNetworkRequest request{QUrl(source)};
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    request.setTransferTimeout(DownloadTimeoutMs);   // a stalled server ends as a failure, not a source pending for ever
-    QNetworkReply *reply = nam->get(request);
+    // Lives while the picture is wanted: the fetcher parents its request to it, and this palette's end ends it.
+    auto *context = new QObject(this);
+    QPointer<QObject> contextGuard(context);
     QPointer<ArtPalette> self(this);
-    connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 got, qint64) {
-        if (got > MaxDownloadBytes)
-            reply->abort();
-    });
-    connect(reply, &QNetworkReply::finished, this, [self, source, reply] {
-        reply->deleteLater();
-        if (!self)
+    auto answered = std::make_shared<std::atomic_bool>(false);
+    // `done` may run on any thread, more than once and after this palette is gone: the first answer is taken
+    // to the GUI thread (through the application object, never through `self`), and only there are the
+    // QPointers looked at.
+    auto done = [self, contextGuard, source, answered](QByteArray bytes) {
+        if (answered->exchange(true) || !qApp)
             return;
-        if (reply->error() != QNetworkReply::NoError) {
-            self->finish(source, ArtColors(), 0);
-            return;
-        }
-        const QByteArray bytes = reply->readAll();
-        QThreadPool::globalInstance()->start([self, source, bytes] {
-            const QImage image = decodeBytes(bytes);
-            QElapsedTimer timer;
-            timer.start();
-            const ArtColors colors = analyse(image);
-            const qint64 us = timer.nsecsElapsed() / 1000;
-            post(self, source, colors, us);
-        });
-    });
+        QMetaObject::invokeMethod(qApp, [self, contextGuard, source, bytes] {
+            if (contextGuard)
+                contextGuard->deleteLater();
+            if (self)
+                self->fetched(source, bytes);
+        }, Qt::QueuedConnection);
+    };
+    fetcher(m_engine, url, context, done);
+}
+
+void ArtPalette::fetched(const QString &source, const QByteArray &bytes)
+{
+    if (bytes.isEmpty() || bytes.size() > MaxArtBytes) {
+        finish(source, ArtColors(), 0);   // a failed fetch, or more than any picture needs: unreadable
+        return;
+    }
+    analyseInBackground(QPointer<ArtPalette>(this), source, [bytes] { return decodeBytes(bytes); });
 }
