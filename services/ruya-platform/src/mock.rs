@@ -1176,6 +1176,8 @@ mod tests {
             ]
         );
         assert_eq!(set[1].1, 8);
+        // SHA-1 itself (FIPS 180's "abc" vector), so the record is held to the real digest.
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(set[2].2["sha1"], sha1_hex(b"disc two"));
         assert_eq!(page[0].sha1, sha1_hex(b"disc one"));
         let solo = members(1);
