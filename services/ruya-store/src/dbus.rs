@@ -541,7 +541,7 @@ impl StoreIface {
     async fn get_permissions(
         &self,
         app_id: &str,
-    ) -> (String, Vec<String>, Vec<String>, Vec<String>) {
+    ) -> (String, Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
         let id = app_id.to_owned();
         let (status, p) = self
             .off_executor(move |store, emit| store.get_permissions(&id, emit))
@@ -551,6 +551,7 @@ impl StoreIface {
             p.effective,
             p.withdrawn,
             p.withdrawable,
+            p.console,
         )
     }
 

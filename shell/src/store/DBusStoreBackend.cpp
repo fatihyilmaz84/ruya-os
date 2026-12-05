@@ -300,17 +300,17 @@ void DBusStoreBackend::getPermissions(const QString &id)
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id, request](QDBusPendingCallWatcher *w) {
         w->deleteLater();
-        // (status s, effective as, withdrawn as, withdrawable as)
-        QDBusPendingReply<QString, QStringList, QStringList, QStringList> reply = *w;
+        // (status s, effective as, withdrawn as, withdrawable as, console as)
+        QDBusPendingReply<QString, QStringList, QStringList, QStringList, QStringList> reply = *w;
         if (!reply.isValid()) {
             qWarning("ruya-shell: Store1 GetPermissions %s failed: %s", qPrintable(id),
                      qPrintable(reply.error().message()));
             // A failure is an outcome too: an older reply after it is stale.
-            deliverPermissions(id, request, QStringLiteral("failed"), {}, {}, {});
+            deliverPermissions(id, request, QStringLiteral("failed"), {}, {}, {}, {});
             return;
         }
         deliverPermissions(id, request, reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(),
-                           reply.argumentAt<3>());
+                           reply.argumentAt<3>(), reply.argumentAt<4>());
     });
 }
 

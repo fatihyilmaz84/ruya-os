@@ -181,10 +181,13 @@ pub struct Store<F: Flatpak> {
     overrides_lock: RwLock<()>,
 }
 
-/// An installed app's permissions as the permission calls read them: its metadata, the same with
-/// the override on top, and what that makes of the contract's keys.
+/// An installed app's permissions as the permission calls read them: its metadata, the same under
+/// its sandbox floor, that with the override on top, and what that makes of the contract's keys.
 struct Sandbox {
     app: Context,
+    /// The metadata with the floor on top (`overrides::floor`): what the app keeps at most.
+    base: Context,
+    /// `base` with the override on top: what the app gets now.
     now: Context,
     permissions: Permissions,
     /// The installed metadata as Flatpak printed it (what the sandbox floor is computed from).
@@ -768,21 +771,29 @@ impl<F: Flatpak> Store<F> {
             eprintln!("ruya-store: the override of {id} cannot be read: {err}");
             Status::Failed
         })?;
-        Ok(self.sandbox_of(metadata, over))
+        self.sandbox_of(id, metadata, over)
     }
 
-    /// An app's sandbox from its metadata and its override text: the one rule of what is withdrawn
-    /// (`overrides::permissions`), for `GetPermissions` and `GetWithdrawnCounts` alike.
-    fn sandbox_of(&self, metadata: String, over: String) -> Sandbox {
+    /// An app's sandbox from its metadata and its override text: the one rule of what the floor
+    /// and the override withdraw (`overrides::permissions`), for `GetPermissions` and
+    /// `GetWithdrawnCounts` alike. Metadata whose floor cannot be read is `failed` (logged): the
+    /// console's withdrawals are not guessed.
+    fn sandbox_of(&self, id: &str, metadata: String, over: String) -> Result<Sandbox, Status> {
         let app = Context::parse(&metadata);
+        let floor = overrides::floor(&metadata).map_err(|err| {
+            eprintln!("ruya-store: the sandbox floor of {id} cannot be read: {err}");
+            Status::Failed
+        })?;
         let parsed = Context::parse(&over);
-        Sandbox {
-            permissions: overrides::permissions(&app, &parsed, self.device_input()),
-            now: app.merged(&parsed),
+        let base = app.merged(&floor);
+        Ok(Sandbox {
+            permissions: overrides::permissions(&app, &floor, &parsed, self.device_input()),
+            now: base.merged(&parsed),
+            base,
             app,
             metadata,
             over_text: over,
-        }
+        })
     }
 
     /// `GetPermissions`: open to every caller (a Standard profile sees them read-only). The
@@ -830,10 +841,10 @@ impl<F: Flatpak> Store<F> {
                 eprintln!("ruya-store: the metadata of {id} cannot be read");
                 continue;
             };
-            let withdrawn = self
-                .sandbox_of(metadata, over.clone())
-                .permissions
-                .withdrawn;
+            let Ok(sandbox) = self.sandbox_of(&id, metadata, over.clone()) else {
+                continue;
+            };
+            let withdrawn = sandbox.permissions.withdrawn;
             if !withdrawn.is_empty() {
                 counts.insert(id, withdrawn.len() as u32);
             }
@@ -843,7 +854,8 @@ impl<F: Flatpak> Store<F> {
 
     /// A change of one key the app asks for and the console withdraws (an admin's): `change` runs
     /// on the sandbox read under the override lock, which is held until it returns. Otherwise why
-    /// not: `forbidden` first, then the installed check, the reading, and the key.
+    /// not: `forbidden` first, then the installed check, the reading, and the key (one the app
+    /// does not ask for, one the sandbox floor takes, one the console leaves alone).
     fn change_key(
         &self,
         id: &str,
@@ -864,6 +876,10 @@ impl<F: Flatpak> Store<F> {
         if !sandbox.app.keys().iter().any(|k| k == key) {
             // An unknown key, or one the app does not ask for: an override never grants.
             return Status::Invalid;
+        }
+        if sandbox.permissions.console.iter().any(|k| k == key) {
+            // The floor's: no override of an admin's gives it back or takes it.
+            return Status::ConsoleWithdrawn;
         }
         if let Err(refusal) = overrides::withdraw_args(&sandbox.app, key, self.device_input()) {
             return refused(refusal);
@@ -928,7 +944,7 @@ impl<F: Flatpak> Store<F> {
             .filter(|k| *k != key)
             .cloned()
             .collect();
-        let args = overrides::rewithdraw_args(&sandbox.app, &rest, self.device_input());
+        let args = overrides::rewithdraw_args(&sandbox.base, &rest, self.device_input());
         match self.write_whole(id, &sandbox.metadata, &sandbox.over_text, &args) {
             Ok(()) => Status::Ok,
             Err(err) => {
@@ -986,7 +1002,11 @@ impl<F: Flatpak> Store<F> {
     /// The ready hook of an install, update or rollback of `id` (`Flatpak::run`): before Flatpak
     /// deploys `metadata`, the app's override becomes that metadata's sandbox floor plus the
     /// withdrawals the override holds now (ADR-048 A15 amendment (b)). Under the override lock.
-    /// An error stops the transaction, and its text is the job's failure.
+    /// An error stops the transaction, and its text is the job's failure. Every negation of the
+    /// override is kept, an earlier metadata's floor included: the hook runs before the deploy, and
+    /// a deploy that fails leaves that metadata running under this override. They never show as an
+    /// admin's withdrawals: `GetPermissions` tells the floor's from an admin's by its key rule
+    /// (`overrides::permissions`, RUY-1504), not from this list.
     fn floor_before_deploy(&self, id: &str, metadata: &str) -> Result<(), String> {
         if !valid_app_id(id) {
             return Err(format!("refused app id {id:?}"));
@@ -3567,7 +3587,9 @@ mod tests {
     // ---- Permissions (RUY-744) ----
 
     const STREAM: &str = "org.ruya.Stream";
-    const STREAM_META: &str = "[Application]\nname=org.ruya.Stream\n\n[Context]\nshared=network;\nsockets=wayland;pulseaudio;\ndevices=all;\nfilesystems=home;\n";
+    /// Its home files in part: `home` is the global's (the floor takes it), `xdg-download` stays,
+    /// so the key is the app's and an admin's withdrawal of it negates `xdg-download` alone.
+    const STREAM_META: &str = "[Application]\nname=org.ruya.Stream\n\n[Context]\nshared=network;\nsockets=wayland;pulseaudio;\ndevices=all;\nfilesystems=home;xdg-download;\n";
 
     fn perm_store(f: FakeFlatpak) -> Store<FakeFlatpak> {
         store(
@@ -3880,7 +3902,12 @@ directory=launcher
                     "--device=dri",
                     STREAM
                 ]),
-                strings(&["override", "--system", "--nofilesystem=home", STREAM]),
+                strings(&[
+                    "override",
+                    "--system",
+                    "--nofilesystem=xdg-download",
+                    STREAM
+                ]),
             ]
         );
         let (_, p) = s.get_permissions(STREAM, &mut none);
@@ -3927,7 +3954,7 @@ directory=launcher
     }
 
     #[test]
-    fn audio_session_bus_and_gamepad_are_not_withdrawable() {
+    fn audio_and_gamepad_are_not_withdrawable_and_the_session_bus_is_the_consoles() {
         let id = "org.ruya.Everything";
         let s = store(
             fake()
@@ -3938,14 +3965,28 @@ directory=launcher
                     "[Context]\nsockets=pulseaudio;session-bus;\ndevices=input;\n",
                 ),
         );
-        for key in ["audio", "session-bus", "gamepad"] {
+        for key in ["audio", "gamepad"] {
             assert_eq!(
                 s.withdraw_permission(id, key, true, &mut none),
                 Status::NotWithdrawable,
                 "{key}"
             );
         }
-        assert!(s.get_permissions(id, &mut none).1.withdrawable.is_empty());
+        // The session bus is no fixed refusal any more: the sandbox floor takes it (RUY-1504).
+        assert_eq!(
+            s.withdraw_permission(id, "session-bus", true, &mut none),
+            Status::ConsoleWithdrawn
+        );
+        assert_eq!(
+            s.restore_permission(id, "session-bus", true, &mut none),
+            Status::ConsoleWithdrawn
+        );
+        let (status, p) = s.get_permissions(id, &mut none);
+        assert_eq!(status, Status::Ok);
+        assert!(p.withdrawable.is_empty());
+        assert_eq!(p.console, strings(&["session-bus"]));
+        assert!(p.withdrawn.is_empty());
+        assert_eq!(p.effective, strings(&["audio", "gamepad"]));
         assert_eq!(s.flatpak.override_of(id), "");
     }
 
@@ -4533,6 +4574,107 @@ directory=launcher
             .flatpak
             .override_runs()
             .contains(&ruya_flatpak::reset_command(ESCAPER)));
+    }
+
+    // ---- The console's withdrawals in GetPermissions (RUY-1504) ----
+
+    const WALLED: &str = "org.ruya.Walled";
+    /// Asks for the network, all files through the global's own token (`host`: the global
+    /// override takes it, the app's own override holds nothing for it) and its home files through
+    /// a per-app escape only, which the ready hook negated in its override.
+    const WALLED_META: &str = "[Context]\nshared=network;\nfilesystems=host;xdg-run/x;\n";
+
+    fn walled_store() -> Store<FakeFlatpak> {
+        store(
+            fake()
+                .with_app("ruyaos", WALLED, 1)
+                .with_installed("ruyaos", WALLED, 1)
+                .with_metadata(WALLED, WALLED_META)
+                .with_override(WALLED, "[Context]\nfilesystems=!xdg-run/x;\n"),
+        )
+    }
+
+    #[test]
+    fn the_console_keys_come_from_the_floor_the_globals_tokens_included() {
+        let s = walled_store();
+        let (status, p) = s.get_permissions(WALLED, &mut none);
+        assert_eq!(status, Status::Ok);
+        // `host` is gone though no file the Store reads negates it: the floor knows the global's.
+        assert_eq!(p.console, strings(&["home-files", "host-files"]));
+        assert_eq!(p.effective, strings(&["network"]));
+        assert!(
+            p.withdrawn.is_empty(),
+            "the floor's negation in the app's override is no withdrawal: {:?}",
+            p.withdrawn
+        );
+        assert_eq!(p.withdrawable, strings(&["network"]));
+    }
+
+    #[test]
+    fn a_console_key_is_refused_both_ways_and_nothing_is_written() {
+        let s = walled_store();
+        for key in ["host-files", "home-files"] {
+            assert_eq!(
+                s.withdraw_permission(WALLED, key, true, &mut none),
+                Status::ConsoleWithdrawn,
+                "{key}"
+            );
+            assert_eq!(
+                s.restore_permission(WALLED, key, true, &mut none),
+                Status::ConsoleWithdrawn,
+                "{key}"
+            );
+        }
+        // Still an admin's call first, and still invalid for a key the app does not ask for.
+        assert_eq!(
+            s.restore_permission(WALLED, "host-files", false, &mut none),
+            Status::Forbidden
+        );
+        assert_eq!(
+            s.withdraw_permission(WALLED, "all-devices", true, &mut none),
+            Status::Invalid
+        );
+        assert!(s.flatpak.override_writes().is_empty());
+        assert!(writes(&s).is_empty(), "{:?}", writes(&s));
+        assert_eq!(
+            s.flatpak.override_of(WALLED),
+            "[Context]\nfilesystems=!xdg-run/x;\n"
+        );
+    }
+
+    #[test]
+    fn the_counts_hold_the_admins_withdrawals_only() {
+        let s = walled_store();
+        assert_eq!(s.withdrawn_counts(&mut none).1, BTreeMap::new());
+        assert_eq!(
+            s.withdraw_permission(WALLED, "network", true, &mut none),
+            Status::Ok
+        );
+        let (status, counts) = s.withdrawn_counts(&mut none);
+        assert_eq!(status, Status::Ok);
+        assert_eq!(counts, BTreeMap::from([(WALLED.to_owned(), 1)]));
+        let p = s.get_permissions(WALLED, &mut none).1;
+        assert_eq!(p.withdrawn, strings(&["network"]));
+        assert_eq!(p.console, strings(&["home-files", "host-files"]));
+        // A reset takes the admin's withdrawal back and keeps the floor: the console keys stay.
+        assert_eq!(s.reset_permissions(WALLED, true, &mut none), Status::Ok);
+        let p = s.get_permissions(WALLED, &mut none).1;
+        assert!(p.withdrawn.is_empty());
+        assert_eq!(p.console, strings(&["home-files", "host-files"]));
+        assert_eq!(p.effective, strings(&["network"]));
+    }
+
+    #[test]
+    fn unreadable_metadata_fails_the_read_rather_than_guess_the_floor() {
+        let s = perm_store(fake().with_override(STREAM, "[Context]\nshared=!network;\n"));
+        s.flatpak
+            .set_installed_metadata(STREAM, "this is no keyfile");
+        assert_eq!(s.get_permissions(STREAM, &mut none).0, Status::Failed);
+        assert_eq!(
+            s.withdrawn_counts(&mut none),
+            (Status::Ok, BTreeMap::new()),
+            "left out of the batch"
+        );
     }
 
     #[test]

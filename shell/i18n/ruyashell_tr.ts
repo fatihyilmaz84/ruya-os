@@ -68,7 +68,7 @@
 <context>
     <name>ActivityGamePage</name>
     <message>
-        <location filename="../qml/ActivityGamePage.qml" line="+68"/>
+        <location filename="../qml/ActivityGamePage.qml" line="+67"/>
         <location line="+1"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -127,7 +127,7 @@
 <context>
     <name>ActivityPage</name>
     <message>
-        <location filename="../qml/ActivityPage.qml" line="+22"/>
+        <location filename="../qml/ActivityPage.qml" line="+21"/>
         <source>Activity</source>
         <translation>Etkinlik</translation>
     </message>
@@ -302,7 +302,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+287"/>
+        <location filename="../qml/AppDetailPage.qml" line="+286"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -803,7 +803,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppPermissionsPage</name>
     <message>
-        <location filename="../qml/AppPermissionsPage.qml" line="+60"/>
+        <location filename="../qml/AppPermissionsPage.qml" line="+70"/>
         <source>The app may lose its saves or settings outside its own folder.</source>
         <translation>Uygulama, kendi klasörü dışındaki kayıtlarını veya ayarlarını kaybedebilir.</translation>
     </message>
@@ -823,18 +823,18 @@ Bu geri alınamaz.</translation>
         <translation>Uygulamayı bir sonraki açışınızda geçerli olur.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>High risk · %1</source>
         <translation>Yüksek risk · %1</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+132"/>
+        <location line="+133"/>
         <source>High risk</source>
         <translation>Yüksek risk</translation>
     </message>
     <message>
-        <location line="-128"/>
+        <location line="-129"/>
         <source>Only an admin can change this.</source>
         <translation>Bunu yalnızca bir yönetici değiştirebilir.</translation>
     </message>
@@ -842,6 +842,11 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>This permission can&apos;t be withdrawn.</source>
         <translation>Bu izin geri alınamaz.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console blocks this for every app.</source>
+        <translation>Konsol bunu tüm uygulamalar için engeller.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -880,12 +885,17 @@ Bu geri alınamaz.</translation>
         <translation>Geri alındı</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Allowed</source>
         <translation>İzin verildi</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+0"/>
+        <source>Withdrawn by the console</source>
+        <translation>Konsol engelledi</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>Reset to the app&apos;s defaults</source>
         <translation>Uygulamanın varsayılanlarına sıfırla</translation>
     </message>
@@ -2834,7 +2844,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameAbout</name>
     <message>
-        <location filename="../qml/GameAbout.qml" line="+19"/>
+        <location filename="../qml/GameAbout.qml" line="+18"/>
         <source>About</source>
         <translation>Hakkında</translation>
     </message>
@@ -2857,7 +2867,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameActivity</name>
     <message>
-        <location filename="../qml/GameActivity.qml" line="+34"/>
+        <location filename="../qml/GameActivity.qml" line="+33"/>
         <location line="+21"/>
         <source>Your activity</source>
         <translation>Etkinliğiniz</translation>
@@ -3074,7 +3084,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GamesPage</name>
     <message>
-        <location filename="../qml/GamesPage.qml" line="+14"/>
+        <location filename="../qml/GamesPage.qml" line="+13"/>
         <location line="+96"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
@@ -3228,7 +3238,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+72"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+71"/>
         <source>Developer</source>
         <translation>Geliştirici</translation>
     </message>
@@ -4380,7 +4390,7 @@ Bu geri alınamaz.</translation>
         <translation>Ses ve mikrofon</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Not controllable yet: sound and microphone share one connection</source>
         <translation>Henüz denetlenemiyor: ses ve mikrofon aynı bağlantıyı kullanıyor</translation>
     </message>
@@ -4390,12 +4400,12 @@ Bu geri alınamaz.</translation>
         <translation>Her zaman izinli: bir konsolun kontrolcülerine ihtiyacı var</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Can&apos;t be withdrawn yet: apps break without it</source>
-        <translation>Henüz geri alınamaz: uygulamalar onsuz bozulur</translation>
+        <location line="+10"/>
+        <source>Blocked for every app to keep the console safe</source>
+        <translation>Konsolu korumak için tüm uygulamalarda engelli</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-8"/>
         <source>Can&apos;t be withdrawn on this console</source>
         <translation>Bu konsolda geri alınamaz</translation>
     </message>
@@ -5136,7 +5146,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileCard</name>
     <message>
-        <location filename="../qml/ProfileCard.qml" line="+15"/>
+        <location filename="../qml/ProfileCard.qml" line="+16"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
@@ -6882,7 +6892,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+13"/>
+        <location filename="../qml/StorePage.qml" line="+12"/>
         <source>Store</source>
         <translation>Mağaza</translation>
     </message>
@@ -7860,7 +7870,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+58"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
         <location line="+290"/>
         <source>Cancel</source>
         <translation>İptal</translation>

@@ -3,8 +3,9 @@
 //! `/var/lib/flatpak/overrides/<id>` (`flatpak override --show`). This module reads that form into
 //! a [`Context`], merges an override onto an app the way Flatpak does, names the permission keys
 //! of the contract (`network`, `home-files`, ...; `appstream::permissions` is this module's
-//! reading of a metadata file) and decides what the console may withdraw, as fixed argument lists
-//! for `flatpak override --system`. An override built from these lists only withdraws: it never
+//! reading of a metadata file), tells the console's own withdrawals (the sandbox [`floor`]) from an
+//! admin's (RUY-1504) and decides what the console may withdraw, as fixed argument lists for
+//! `flatpak override --system`. An override built from these lists only withdraws: it never
 //! grants what the app does not ask for. [`render`] is the one writer of a whole override: the
 //! sandbox floor (`ruya_flatpak::escape`, ADR-048 A15 amendment (b)) and the withdrawals, in
 //! one keyfile. Pure; the command and the file write run in `flatpak_cli.rs`.
@@ -183,6 +184,17 @@ fn filesystem_key(path: &str) -> Option<&'static str> {
 /// GPU.
 const KEPT_DEVICES: [&str; 2] = ["input", "dri"];
 
+/// The sandbox floor of the app whose metadata reads as `metadata` (ADR-048 A15, RUY-1504): a
+/// context that negates every entry of it that reaches outside the sandbox, the global override's
+/// own tokens included (`escape::floor`, the one classifier; the global file is never read). The
+/// app keeps at most `app.merged(&floor)`. Built with [`render`], the one mapping of negation
+/// arguments to keyfile entries. A text the keyfile reader cannot read is an error.
+pub fn floor(metadata: &str) -> Result<Context, String> {
+    let negations =
+        escape::floor(metadata).map_err(|e| format!("the metadata cannot be read: {e}"))?;
+    render("", "", &negations).map(|text| Context::parse(&text))
+}
+
 /// Why a key cannot be withdrawn or restored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -192,48 +204,68 @@ pub enum Refusal {
     NotWithdrawable,
 }
 
-/// What an app has and what the console's override took away.
+/// What an app has, what the sandbox floor takes away and what an override took away
+/// (Store1.xml, GetPermissions: the rule per key).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Permissions {
-    /// What the app gets now: its metadata with the override on top, in contract order. An
-    /// override written outside the Store can add keys; they are here as they are.
+    /// What the app gets now: its metadata, the floor and the override on top, in contract order.
+    /// An override written outside the Store can add keys; they are here as they are.
     pub effective: Vec<String>,
-    /// Keys of the app's metadata the override takes away, in contract order.
+    /// Keys the app keeps under the floor that the override takes away, in contract order: an
+    /// admin's withdrawals (or a hand-written override's), never a console key.
     pub withdrawn: Vec<String>,
-    /// Keys of the app's metadata the console can withdraw here (whether withdrawn now or not).
+    /// Keys of the app's metadata the console can withdraw here (whether withdrawn now or not),
+    /// never a console key.
     pub withdrawable: Vec<String>,
+    /// Keys of the app's metadata the floor takes away, in contract order. A key the floor takes
+    /// only in part (`home` negated, `xdg-download` kept) is not one.
+    pub console: Vec<String>,
 }
 
-/// The permissions of an app whose installed metadata reads as `app`, with the override `over`
-/// on top (an empty context without one). `device_input`: this console's Flatpak has
-/// `--device=input` (see [`device_input_supported`]).
-pub fn permissions(app: &Context, over: &Context, device_input: bool) -> Permissions {
+/// The permissions of an app whose installed metadata reads as `app`, with its sandbox `floor`
+/// ([`floor`]) and the override `over` on top (an empty context without one). `device_input`:
+/// this console's Flatpak has `--device=input` (see [`device_input_supported`]).
+pub fn permissions(
+    app: &Context,
+    floor: &Context,
+    over: &Context,
+    device_input: bool,
+) -> Permissions {
     let asked = app.keys();
-    let effective = app.merged(over).keys();
+    let base = app.merged(floor);
+    let kept = base.keys();
+    let effective = base.merged(over).keys();
+    let console: Vec<String> = asked
+        .iter()
+        .filter(|k| !kept.contains(k))
+        .cloned()
+        .collect();
     Permissions {
-        withdrawn: asked
+        withdrawn: kept
             .iter()
             .filter(|k| !effective.contains(k))
             .cloned()
             .collect(),
         withdrawable: asked
             .iter()
-            .filter(|k| withdraw_args(app, k, device_input).is_ok())
+            .filter(|k| !console.contains(k) && withdraw_args(app, k, device_input).is_ok())
             .cloned()
             .collect(),
+        console,
         effective,
     }
 }
 
 /// Whether the console withdraws `key` at all, for an app that asks for it. Audio carries output
-/// and microphone in one socket (no switch that would take both, RUY-80); without the session bus
-/// apps break unpredictably; a console's controllers are never taken away; all devices only where
-/// Flatpak can keep the controllers (`--device=input`).
+/// and microphone in one socket (no switch that would take both, RUY-80); a console's controllers
+/// are never taken away; all devices only where Flatpak can keep the controllers
+/// (`--device=input`). The session bus has no withdrawal of its own: the sandbox floor takes it
+/// from every app that asks (`console`, RUY-1504), so it is no key an admin changes.
 fn withdrawable(key: &str, device_input: bool) -> Result<(), Refusal> {
     match key {
         "network" | "home-files" | "host-files" => Ok(()),
         "all-devices" if device_input => Ok(()),
-        "all-devices" | "audio" | "session-bus" | "gamepad" => Err(Refusal::NotWithdrawable),
+        "all-devices" | "audio" | "gamepad" => Err(Refusal::NotWithdrawable),
         _ => Err(Refusal::Invalid),
     }
 }
@@ -270,11 +302,12 @@ pub fn withdraw_args(
     Ok(args)
 }
 
-/// The arguments that withdraw `keys` again from an app with no override (`metadata` only): what
-/// a restore writes after it reset the override. Keys the console does not withdraw are skipped.
-pub fn rewithdraw_args(metadata: &Context, keys: &[String], device_input: bool) -> Vec<String> {
+/// The arguments that withdraw `keys` again from an app with no override (`base`: its metadata
+/// under its sandbox floor): what a restore writes with the floor ([`render`]). Keys the console
+/// does not withdraw are skipped.
+pub fn rewithdraw_args(base: &Context, keys: &[String], device_input: bool) -> Vec<String> {
     keys.iter()
-        .filter_map(|k| withdraw_args(metadata, k, device_input).ok())
+        .filter_map(|k| withdraw_args(base, k, device_input).ok())
         .flatten()
         .collect()
 }
@@ -378,10 +411,11 @@ mod tests {
         keys(list)
     }
 
-    /// `permissions` of a metadata and an override text.
+    /// `permissions` of a metadata and an override text, under the metadata's sandbox floor.
     fn perms(metadata: &str, over: &str, device_input: bool) -> Permissions {
         permissions(
             &Context::parse(metadata),
+            &floor(metadata).unwrap(),
             &Context::parse(over),
             device_input,
         )
@@ -503,10 +537,10 @@ mod tests {
     }
 
     #[test]
-    fn audio_session_bus_and_gamepad_are_not_withdrawable() {
-        let all = "[Context]\nsockets=pulseaudio;session-bus;\ndevices=input;all;\n";
+    fn audio_and_gamepad_are_not_withdrawable() {
+        let all = "[Context]\nsockets=pulseaudio;\ndevices=input;all;\n";
         let app = Context::parse(all);
-        for key in ["audio", "session-bus", "gamepad"] {
+        for key in ["audio", "gamepad"] {
             assert_eq!(
                 withdraw_args(&app, key, true),
                 Err(Refusal::NotWithdrawable),
@@ -515,6 +549,89 @@ mod tests {
         }
         let p = perms(all, "", true);
         assert_eq!(p.withdrawable, keys(&["all-devices"]));
+        assert!(p.console.is_empty());
+    }
+
+    // ---- The console's withdrawals: the sandbox floor (RUY-1504) ----
+
+    #[test]
+    fn the_session_bus_is_the_floors_never_a_hard_coded_refusal() {
+        for metadata in [
+            "[Context]\nsockets=pulseaudio;session-bus;\n",
+            "[Context]\nsockets=pulseaudio;\n\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n",
+        ] {
+            let p = perms(metadata, "", true);
+            assert_eq!(p.console, keys(&["session-bus"]), "{metadata}");
+            assert_eq!(p.effective, keys(&["audio"]), "{metadata}");
+            assert!(
+                p.withdrawn.is_empty() && p.withdrawable.is_empty(),
+                "{metadata}"
+            );
+            // Without a floor the key is the app's: no rule of its own refuses it as fixed.
+            let app = Context::parse(metadata);
+            let bare = permissions(&app, &Context::default(), &Context::default(), true);
+            assert!(bare.console.is_empty(), "{metadata}");
+            assert_eq!(bare.effective, keys(&["audio", "session-bus"]));
+            assert_ne!(
+                withdraw_args(&app, "session-bus", true),
+                Err(Refusal::NotWithdrawable)
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_the_floor_takes_whole_is_console_and_in_part_stays() {
+        // `home` (the global's token) and `xdg-run/x` (a per-app escape) are all its home files.
+        let whole = perms(
+            "[Context]\nfilesystems=home;xdg-run/x:ro;/opt/x;\n",
+            "",
+            true,
+        );
+        assert_eq!(whole.console, keys(&["home-files"]));
+        assert_eq!(whole.effective, keys(&["host-files"]));
+        assert_eq!(whole.withdrawable, keys(&["host-files"]));
+        // `home` negated, `xdg-download` kept: the key stays, and it is the admin's to withdraw.
+        let partly = "[Context]\nfilesystems=home;xdg-download;\n";
+        let part = perms(partly, "", true);
+        assert!(part.console.is_empty());
+        assert_eq!(part.effective, keys(&["home-files"]));
+        assert_eq!(part.withdrawable, keys(&["home-files"]));
+        // Withdrawn under the floor: only what the floor leaves is negated.
+        let base = Context::parse(partly).merged(&floor(partly).unwrap());
+        assert_eq!(
+            withdraw_args(&base, "home-files", true),
+            Ok(args(&["--nofilesystem=xdg-download"]))
+        );
+        let gone = perms(partly, "[Context]\nfilesystems=!xdg-download;\n", true);
+        assert_eq!(gone.withdrawn, keys(&["home-files"]));
+        assert!(gone.console.is_empty() && gone.effective.is_empty());
+    }
+
+    #[test]
+    fn a_floor_negation_in_the_apps_override_is_no_withdrawal() {
+        // What the ready hook writes for an app whose only home files are a per-app escape.
+        let metadata = "[Context]\nshared=network;\nfilesystems=xdg-run/x;\n";
+        let p = perms(metadata, "[Context]\nfilesystems=!xdg-run/x;\n", true);
+        assert!(p.withdrawn.is_empty(), "{:?}", p.withdrawn);
+        assert_eq!(p.console, keys(&["home-files"]));
+        assert_eq!(p.effective, keys(&["network"]));
+        // With an admin's withdrawal beside it, that one alone is reported.
+        let over = "[Context]\nshared=!network;\nfilesystems=!xdg-run/x;\n";
+        let both = perms(metadata, over, true);
+        assert_eq!(both.withdrawn, keys(&["network"]));
+        assert_eq!(both.console, keys(&["home-files"]));
+    }
+
+    #[test]
+    fn the_floor_is_a_context_of_negations_and_fails_on_unreadable_metadata() {
+        let f =
+            floor("[Context]\nsockets=session-bus;wayland;\nfilesystems=host;/opt/x;\n").unwrap();
+        assert_eq!(
+            f,
+            Context::parse("[Context]\nsockets=!session-bus;\nfilesystems=!host;\n")
+        );
+        assert_eq!(floor("").unwrap(), Context::default());
+        assert!(floor("[Context]\nnot a line\n").is_err());
     }
 
     #[test]
@@ -559,13 +676,15 @@ mod tests {
 
     #[test]
     fn the_session_bus_policy_is_merged_too() {
-        let app = "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n";
-        assert_eq!(perms(app, "", true).effective, keys(&["session-bus"]));
-        let p = perms(
-            app,
-            "[Session Bus Policy]\norg.freedesktop.Flatpak=none\n",
-            true,
+        // Without a floor (which takes this name from every app): the merge alone.
+        let app = Context::parse("[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n");
+        let none = Context::default();
+        assert_eq!(
+            permissions(&app, &none, &none, true).effective,
+            keys(&["session-bus"])
         );
+        let over = Context::parse("[Session Bus Policy]\norg.freedesktop.Flatpak=none\n");
+        let p = permissions(&app, &none, &over, true);
         assert!(p.effective.is_empty());
         assert_eq!(p.withdrawn, keys(&["session-bus"]));
     }

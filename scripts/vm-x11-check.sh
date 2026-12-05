@@ -4,8 +4,9 @@
 # (a profile is signed in because an X server is the signed-in profile's: RUY-473; vm-queue.ps1 reads this line)
 # X11 mode of ruya-session (ADR-034, RUY-435 on an image with RUY-434's xwayland-satellite and Xwayland) and
 # the security point of ADR-034: an app's X server is reachable by that app alone. Runs in the VM as root, like
-# the other vm-*-check.sh (the lead's queue copies vm-x11-client.py next to it):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-x11-check.sh scripts/vm-x11-client.py root@127.0.0.1:/root/
+# the other vm-*-check.sh (the lead's queue copies vm-x11-client.py and vm-session-check.sh, whose exact_attach
+# it uses, next to it):
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-x11-check.sh scripts/vm-x11-client.py scripts/vm-session-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-x11-check.sh [check|clean]
 # It builds a tiny local Flatpak repository (a runtime made of the guest's own bash and sleep; the test apps run
 # the guest's python3 through --filesystem=host-os), installs it system-wide, and drives Session1 as ruya-shell.
@@ -17,7 +18,8 @@
 # Steps, all in `check`:
 #   both       a game declaring x11 and wayland has no X server, an app-run without --x11 and its Wayland socket
 #              (RUY-457, RUY-1481)
-#   launch     the app runs under `ruya-session app-run --x11`; its display socket is 0700 and owned by the profile user;
+#   launch     the app runs under `ruya-session app-run --x11`; the run attaches exactly the scope of the instance its
+#              StatusText names (RUY-1495); its display socket is 0700 and owned by the profile user;
 #              Xwayland's parent is the satellite (RUY-457: readiness assumes it); no abstract and no TCP listener;
 #              Xwayland has -auth and -nolisten local; its SELinux domain is recorded (xserver_t on the Dell)
 #   window     the app's X window reaches the compositor as an app window of the profile user and its pid maps to the
@@ -87,6 +89,10 @@ satellite_faults() {
 
 # Lib mode: scripts/test-vm-checks.sh sources the helpers above and below on canned data.
 if [ "${VM_CHECK_LIB_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
+
+# The attach judge (RUY-1495) is vm-session-check.sh's, one copy: the queue copies every vm-*.sh to /root.
+eval "$(sed -n '/^# --- exact_attach begin/,/^# --- exact_attach end/p' "$here/vm-session-check.sh" 2>/dev/null)"
+command -v exact_attach >/dev/null || { echo "FAIL: no exact_attach in $here/vm-session-check.sh (copy it next to this script)"; exit 1; }
 
 uid="$(id -u ruya-shell)"
 as_shell() { runuser -u ruya-shell -- "$@"; }
@@ -328,6 +334,18 @@ check)
         stop_app "$inst" >/dev/null; kill "$mon" 2>/dev/null; exit 1
     fi
     echo "    pids: satellite=${xsat:-none} Xwayland=${xwl:-none}"
+    # RUY-1495: in X11 mode too the run attaches exactly the scope of the instance app-run named with READY
+    # (StatusText), and the journal says whether that scope was active then (exact_attach, vm-session-check.sh).
+    n=0
+    until journalctl -u ruya-session -b --since "@$t1" --no-pager -o cat 2>/dev/null | grep -a -q -F "$inst: attached " \
+        || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
+    run_id="$(systemctl --user -M "$user@.host" show -p StatusText --value "$inst" </dev/null 2>&1 | cat | sed -n 's/^instance=//p')"
+    att="$(journalctl -u ruya-session -b --since "@$t1" --no-pager -o cat 2>/dev/null \
+        | exact_attach "$inst" "app-flatpak-$xapp-$run_id.scope")"
+    case "$att" in
+        problem:*) bad "the X11 run's attach: ${att#problem: }" ;;
+        *) ok "the X11 run attached app-flatpak-$xapp-$run_id, the scope its StatusText names ($att)" ;;
+    esac
     [ "$(stat -c '%a %U' "$sdir/X$xn")" = "700 $user" ] && ok "$sdir/X$xn: 0700, owned by $user" || bad "$sdir/X$xn: $(stat -c '%a %U' "$sdir/X$xn")"
     [ "$(stat -c '%a %U' "$xdir")" = "700 $user" ] && ok "$xdir: 0700, owned by $user" || bad "$xdir: $(stat -c '%a %U' "$xdir")"
     [ "$(stat -c '%a %U' "$xdir/Xauthority")" = "600 $user" ] && ok "the cookie file: 0600, owned by $user" || bad "Xauthority: $(stat -c '%a %U' "$xdir/Xauthority")"

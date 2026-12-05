@@ -56,14 +56,22 @@ QtObject {
     // Why a key cannot be withdrawn here (the row's second line). The service says which keys can
     // (GetPermissions `withdrawable`); this is only the reason, by key. Any other key (all devices on a Flatpak
     // that cannot keep the controllers, a key an override written outside the console added) has the general one.
+    // The session bus has none: the console's sandbox floor takes it from every app (consoleReason).
     function fixedReason(key) {
         if (language === undefined)
             return ""
         switch (key) {
         case "audio": return qsTr("Not controllable yet: sound and microphone share one connection")
         case "gamepad": return qsTr("Always allowed: a console needs its controllers")
-        case "session-bus": return qsTr("Can't be withdrawn yet: apps break without it")
         }
         return qsTr("Can't be withdrawn on this console")
+    }
+
+    // Why a key the console withdraws from every app (GetPermissions `console`, RUY-1504: the sandbox floor, what
+    // would reach outside the app's own space) is not there, whatever the key.
+    function consoleReason() {
+        if (language === undefined)
+            return ""
+        return qsTr("Blocked for every app to keep the console safe")
     }
 }

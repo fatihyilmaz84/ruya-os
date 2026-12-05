@@ -3340,6 +3340,36 @@ mod tests {
     }
 
     #[test]
+    fn a_run_stopped_because_it_could_not_be_identified_ends_launch_failed_not_killed() {
+        // RUY-1495: the unit was active (Started, the instance `running`) when the watch found no
+        // instance id and stopped it; the stop's SIGTERM ends the unit, which the watch hands on
+        // as a failed launch.
+        use crate::scope::RunScopes;
+        use crate::spawner::ShowUnit;
+        let mut s = session();
+        let unit = running(&mut s);
+        let now = Instant::now();
+        let mut scopes = RunScopes::new();
+        scopes.begin(&unit, "ruya-p1", APP, now);
+        let show = ShowUnit {
+            id: unit.clone(),
+            load_state: "loaded".to_owned(),
+            active_state: "active".to_owned(),
+            status_text: "instance=4242 4243".to_owned(),
+            ..ShowUnit::default()
+        };
+        let q = scopes.plan("ruya-p1", now).expect("a look is due");
+        assert!(scopes.apply(&q.user, Some(&[show]), now).is_empty());
+        assert_eq!(scopes.take_stops().len(), 1, "malformed: stopped");
+        assert_eq!(scopes.stopped(&unit), None);
+        let end = scopes
+            .on_unit_event(exited(&unit, 15, true), now)
+            .expect("passes once stopped");
+        assert_eq!(reason(s.on_event(end)), (-1, "launch-failed"));
+        assert!(s.list().is_empty());
+    }
+
+    #[test]
     fn launch_while_a_stop_has_not_ended_answers_already_running() {
         let mut s = session();
         let unit = running(&mut s);

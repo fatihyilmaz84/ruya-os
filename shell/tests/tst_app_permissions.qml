@@ -28,6 +28,8 @@ Item {
         readonly property string stream: "org.example.Stream"
         readonly property string editor: "org.example.Editor"
         readonly property string puzzle: "org.example.Puzzle"
+        // Dev Tools: all files, the session bus (the console's, RUY-1504) and the network.
+        readonly property string tools: "org.example.Tools"
         // The .play game of the Library mock's "play" scenario (RUY-854): its Flatpak is play.<package id>.
         readonly property string hopper: "play.com.example.starhopper"
 
@@ -194,16 +196,17 @@ Item {
             // A fact (not an admin): the words lead, the reason follows.
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "settings")
-            Store.install("org.example.Tools")
-            tryVerify(() => Store.installed.some(a => a.id === "org.example.Tools"), 5000, "Dev Tools installed")
+            installTools()
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             signIn("p2", "")
             openApp("org.example.Tools")
-            const bus = row("permFact_session-bus")
-            verify(bus.visible)
-            compare(bus.detail, "High risk · Can't be withdrawn yet: apps break without it")
-            verify(Qt.colorEqual(detailColour(bus), Theme.text), String(detailColour(bus)))
+            const files = row("permFact_host-files")
+            verify(files.visible)
+            compare(files.detail, "High risk")
+            verify(Qt.colorEqual(detailColour(files), Theme.text), String(detailColour(files)))
+            // A key the console withdraws from every app carries no risk mark: the app does not get it.
+            compare(row("permFact_session-bus").detail, "Blocked for every app to keep the console safe")
             compare(row("permFact_network").detail, "", "a key that is not high risk has no mark")
             // Back to the list (Dev Tools comes before Game Streamer), then to Game Streamer's page with the keys.
             keyClick(Qt.Key_Escape)
@@ -237,6 +240,73 @@ Item {
             verify(!row("permReset").visible, "nothing withdrawn: no reset")
             verify(row("permServicesNote").visible)
             compare(row("permServicesNote").text, "Apps can't reach the console's own services.")
+        }
+
+        function installTools() {
+            Store.install(tc.tools)
+            tryVerify(() => Store.installed.some(a => a.id === tc.tools), 5000, "Dev Tools installed")
+        }
+
+        // RUY-1504: the mock's sandbox floor takes the session bus from every app that asks (the service computes it
+        // from the metadata, where the global override takes it): a console withdrawal, in its own list.
+        function test_the_mock_reports_the_session_bus_as_the_consoles() {
+            installTools()
+            Store.loadPermissions(tc.tools)
+            tryVerify(() => Store.permissions(tc.tools).status === "ok", 2000)
+            const p = Store.permissions(tc.tools)
+            compare(p.console.join(","), "session-bus")
+            compare(p.effective.join(","), "host-files,network")
+            compare(p.withdrawn.length, 0, "never an admin's withdrawal")
+            verify(p.withdrawable.indexOf("session-bus") < 0, "never a switch")
+            // Its count is the admin's withdrawals only.
+            Store.loadWithdrawnCounts()
+            tryVerify(() => Store.mockPendingWithdrawnCountReplies() === 0, 2000)
+            compare(Store.withdrawnCount(tc.tools), 0)
+            // Both changes of it are refused with the console's status, whoever asks.
+            const spy = createTemporaryObject(spyComponent, tc, { target: Store, signalName: "permissionChanged" })
+            Store.withdrawPermission(tc.tools, "session-bus")
+            tryCompare(spy, "count", 1)
+            compare(spy.signalArguments[0][2], "console-withdrawn")
+            Store.restorePermission(tc.tools, "session-bus")
+            tryCompare(spy, "count", 2)
+            compare(spy.signalArguments[1][2], "console-withdrawn")
+            // A key the app does not ask for stays invalid.
+            installStream()
+            Store.withdrawPermission(tc.stream, "session-bus")
+            tryCompare(spy, "count", 3)
+            compare(spy.signalArguments[2][2], "invalid")
+        }
+
+        function test_a_console_withdrawal_shows_its_words_and_no_reset() {
+            signInAdmin()
+            installTools()
+            const page = openApp(tc.tools)
+            const bus = row("permFact_session-bus")
+            verify(bus.visible, "a fact: the console's, no switch for an admin either")
+            verify(!row("permSwitch_session-bus").visible)
+            compare(bus.label, "Can control other programs on this device")
+            compare(bus.value, "Withdrawn by the console")
+            compare(bus.detail, "Blocked for every app to keep the console safe")
+            verify(!row("permNote_session-bus").visible)
+            compare(page.keys.join(","), "network,host-files,session-bus", "the console's key has its row, in its place")
+            verify(!row("permReset").visible, "nothing an admin withdrew: no Reset")
+            // The focus walks onto it with the keys, and Accept on it changes nothing.
+            for (let i = 0; i < 4 && !bus.activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(bus.activeFocus, "the fact takes the focus so its reason can be read")
+            compare(page.hints.map(h => h.action), ["back"])
+            // An admin's withdrawal beside it brings Reset, which keeps the console's.
+            row("permSwitch_network").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => row("permReset").visible, 2000, "Reset for the network")
+            compare(bus.value, "Withdrawn by the console")
+            row("permReset").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !row("permReset").visible, 2000)
+            compare(Store.permissions(tc.tools).console.join(","), "session-bus")
+            compare(bus.value, "Withdrawn by the console")
+            // A refusal of the console's status says so.
+            compare(page.describe("console-withdrawn"), "The console blocks this for every app.")
         }
 
         // RUY-1234: the page's model holds keys only and every text is a binding, so an open page follows a change of the
@@ -615,6 +685,24 @@ Item {
             settle()
             grabImage(tc.shell).save(shotsDir + "/game-page-play-permissions-en.png")
         }
+
+        // RUY-1504: an admin on Dev Tools, the focus on the session bus the console withdraws (no switch, no Reset).
+        function shotsConsole(dir, lang) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = lang
+            signInAdmin()
+            installTools()
+            openApp(tc.tools)
+            const bus = row("permFact_session-bus")
+            for (let i = 0; i < 4 && !bus.activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(bus.activeFocus)
+            settle()
+            grabImage(tc.shell).save(dir + "app-permissions-console-" + lang + ".png")
+        }
+        function test_zz_screenshots_console() { shotsConsole(shotsDir + "/", "en") }
+        function test_zz_screenshots_console_tr() { shotsConsole(shotsDir + "/", "tr") }
 
         function test_zz_screenshots_read_only() {
             if (!shotsDir)

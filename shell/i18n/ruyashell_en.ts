@@ -68,7 +68,7 @@
 <context>
     <name>ActivityGamePage</name>
     <message>
-        <location filename="../qml/ActivityGamePage.qml" line="+68"/>
+        <location filename="../qml/ActivityGamePage.qml" line="+67"/>
         <location line="+1"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -127,7 +127,7 @@
 <context>
     <name>ActivityPage</name>
     <message>
-        <location filename="../qml/ActivityPage.qml" line="+22"/>
+        <location filename="../qml/ActivityPage.qml" line="+21"/>
         <source>Activity</source>
         <translation>Activity</translation>
     </message>
@@ -304,7 +304,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+287"/>
+        <location filename="../qml/AppDetailPage.qml" line="+286"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -805,7 +805,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppPermissionsPage</name>
     <message>
-        <location filename="../qml/AppPermissionsPage.qml" line="+60"/>
+        <location filename="../qml/AppPermissionsPage.qml" line="+70"/>
         <source>The app may lose its saves or settings outside its own folder.</source>
         <translation>The app may lose its saves or settings outside its own folder.</translation>
     </message>
@@ -825,18 +825,18 @@ This can&apos;t be undone.</translation>
         <translation>Takes effect next time you open it.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>High risk · %1</source>
         <translation>High risk · %1</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+132"/>
+        <location line="+133"/>
         <source>High risk</source>
         <translation>High risk</translation>
     </message>
     <message>
-        <location line="-128"/>
+        <location line="-129"/>
         <source>Only an admin can change this.</source>
         <translation>Only an admin can change this.</translation>
     </message>
@@ -844,6 +844,11 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>This permission can&apos;t be withdrawn.</source>
         <translation>This permission can&apos;t be withdrawn.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console blocks this for every app.</source>
+        <translation>The console blocks this for every app.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -882,12 +887,17 @@ This can&apos;t be undone.</translation>
         <translation>Withdrawn</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Allowed</source>
         <translation>Allowed</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+0"/>
+        <source>Withdrawn by the console</source>
+        <translation>Withdrawn by the console</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>Reset to the app&apos;s defaults</source>
         <translation>Reset to the app&apos;s defaults</translation>
     </message>
@@ -2839,7 +2849,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameAbout</name>
     <message>
-        <location filename="../qml/GameAbout.qml" line="+19"/>
+        <location filename="../qml/GameAbout.qml" line="+18"/>
         <source>About</source>
         <translation>About</translation>
     </message>
@@ -2862,7 +2872,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameActivity</name>
     <message>
-        <location filename="../qml/GameActivity.qml" line="+34"/>
+        <location filename="../qml/GameActivity.qml" line="+33"/>
         <location line="+21"/>
         <source>Your activity</source>
         <translation>Your activity</translation>
@@ -3079,7 +3089,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamesPage</name>
     <message>
-        <location filename="../qml/GamesPage.qml" line="+14"/>
+        <location filename="../qml/GamesPage.qml" line="+13"/>
         <location line="+96"/>
         <source>Games</source>
         <translation>Games</translation>
@@ -3233,7 +3243,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>InstallPackagePage</name>
     <message>
-        <location filename="../qml/InstallPackagePage.qml" line="+72"/>
+        <location filename="../qml/InstallPackagePage.qml" line="+71"/>
         <source>Developer</source>
         <translation>Developer</translation>
     </message>
@@ -4392,7 +4402,7 @@ This can&apos;t be undone.</translation>
         <translation>Sound and microphone</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Not controllable yet: sound and microphone share one connection</source>
         <translation>Not controllable yet: sound and microphone share one connection</translation>
     </message>
@@ -4402,12 +4412,12 @@ This can&apos;t be undone.</translation>
         <translation>Always allowed: a console needs its controllers</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Can&apos;t be withdrawn yet: apps break without it</source>
-        <translation>Can&apos;t be withdrawn yet: apps break without it</translation>
+        <location line="+10"/>
+        <source>Blocked for every app to keep the console safe</source>
+        <translation>Blocked for every app to keep the console safe</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-8"/>
         <source>Can&apos;t be withdrawn on this console</source>
         <translation>Can&apos;t be withdrawn on this console</translation>
     </message>
@@ -5153,7 +5163,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileCard</name>
     <message>
-        <location filename="../qml/ProfileCard.qml" line="+15"/>
+        <location filename="../qml/ProfileCard.qml" line="+16"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
@@ -6903,7 +6913,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+13"/>
+        <location filename="../qml/StorePage.qml" line="+12"/>
         <source>Store</source>
         <translation>Store</translation>
     </message>
@@ -7885,7 +7895,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+58"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
         <location line="+290"/>
         <source>Cancel</source>
         <translation>Cancel</translation>

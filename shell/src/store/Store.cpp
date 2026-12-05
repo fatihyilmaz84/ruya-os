@@ -146,11 +146,12 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
     });
     connect(m_backend.get(), &StoreBackend::permissionsLoaded, this,
             [this](const QString &id, const QString &status, const QStringList &effective, const QStringList &withdrawn,
-                   const QStringList &withdrawable) {
+                   const QStringList &withdrawable, const QStringList &console) {
         m_permissions.insert(id, QVariantMap{{QStringLiteral("status"), status},
                                              {QStringLiteral("effective"), effective},
                                              {QStringLiteral("withdrawn"), withdrawn},
-                                             {QStringLiteral("withdrawable"), withdrawable}});
+                                             {QStringLiteral("withdrawable"), withdrawable},
+                                             {QStringLiteral("console"), console}});
         // The app's own answer is the newest word about it: its row in the Privacy pane follows.
         const int count = status == QLatin1String("ok") ? int(withdrawn.size()) : 0;
         if (m_withdrawnCounts.value(id, 0) != count) {
