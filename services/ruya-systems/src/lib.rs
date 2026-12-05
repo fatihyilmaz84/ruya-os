@@ -25,6 +25,10 @@ use serde::Deserialize;
 
 /// The image's systems file.
 pub const SYSTEMS_FILE: &str = "/usr/share/ruyaos/systems.toml";
+/// The image's systems file as built into a developer harness (feature `image-copy`): a harness
+/// off the console knows the image's systems (ruya-platform's mock, RUY-1307).
+#[cfg(feature = "image-copy")]
+pub const IMAGE_SYSTEMS: &str = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
 /// The largest systems file read, in bytes.
 pub const MAX_SYSTEMS_FILE: usize = 64 * 1024;
 /// The longest display name or libretro database name, in bytes.

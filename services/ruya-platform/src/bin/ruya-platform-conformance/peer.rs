@@ -10,7 +10,12 @@
 //!     cancel <n> <request>      -> reply <n> <status>              (CancelRomAccess)
 //!     list <n> <scope>          -> reply <n> <status> <ids>        (ListRoms, the first page)
 //!     open-rom <n> <id>         -> reply <n> <status> <names>      (OpenRom; every fd must be a
-//!                                  regular file opened read-only, else error <n> not-read-only)
+//!                                  regular file opened read-only, else error <n> not-read-only,
+//!                                  that does not reopen for writing through /proc/self/fd, else
+//!                                  error <n> reopens-for-writing; [`write_reopen_checked`])
+//!     open-rom-keep <n> <id>    -> as open-rom, and the fds are kept, by id (RUY-1307)
+//!     read-kept <n> <id>        -> reply <n> ok <sha1s>  |  error <n> not-kept   (each kept fd
+//!                                  read from its start: the SHA-1 of its bytes)
 //!     art <n> <id>              -> reply <n> <status>  |  error ... (OpenRomArt)
 //!     close <n>                 -> closed <n>
 //!     (any time)                   signal <n> <Member> [<arguments>] unicast|broadcast
@@ -35,7 +40,24 @@ use zbus::zvariant::Value;
 use zbus::{Connection, MatchRule, MessageStream};
 
 /// The peer's commands that call Roms.
-const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "open-rom", "art"];
+const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "art"];
+
+/// The fds an `open-rom-keep` kept, by entry id: (member name, file).
+type Kept = HashMap<String, Vec<(String, std::fs::File)>>;
+
+/// Whether a received fd's reopen for writing is checked: not as root, which passes any file mode
+/// (the mock's files are 0444; on a console the fd carries GameData1's read-only view, which
+/// `vm-platform-check.sh roms` checks, and an app never runs as root).
+#[cfg(target_os = "linux")]
+pub fn write_reopen_checked() -> bool {
+    // SAFETY: geteuid has no arguments and cannot fail.
+    unsafe { libc::geteuid() != 0 }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn write_reopen_checked() -> bool {
+    false
+}
 
 /// How long the runner waits for a reply or a signal it expects.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -181,12 +203,13 @@ fn body<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
         .map_err(|e| format!("not-its-shape:{e}"))
 }
 
-/// OpenRom's members: their names, once every fd was checked to be a regular file opened
-/// read-only (ADR-048 A4). The fds close when this returns.
+/// OpenRom's status and members, once every fd was checked to be a regular file opened read-only
+/// that does not reopen for writing through `/proc/self/fd` (ADR-048 A4, RUY-1307).
 #[cfg(target_os = "linux")]
-fn members_of(msg: &zbus::Message) -> Result<String, String> {
+fn members_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
     use std::os::fd::{AsFd, AsRawFd};
     let (status, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) = body(msg)?;
+    let mut files = Vec::with_capacity(members.len());
     for (name, fd) in &members {
         let owned = fd
             .as_fd()
@@ -200,14 +223,66 @@ fn members_of(msg: &zbus::Message) -> Result<String, String> {
         if !regular || !read_only {
             return Err(format!("not-read-only:{name}"));
         }
+        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        if write_reopen_checked()
+            && std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .is_ok()
+        {
+            return Err(format!("reopens-for-writing:{name}"));
+        }
+        files.push((name.clone(), file));
     }
-    let names: Vec<String> = members.into_iter().map(|(name, _)| name).collect();
-    Ok(format!("{status} {}", joined(&names)))
+    Ok((status, files))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn members_of(_msg: &zbus::Message) -> Result<String, String> {
+fn members_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
     Err("no-fds-off-linux".to_owned())
+}
+
+/// `OpenRom(id)`: `reply <status> <names>` or `error <why>`; with `keep`, the fds go into `kept`.
+async fn open_rom(conn: &Connection, id: &str, keep: Option<&mut Kept>) -> String {
+    let reply = conn
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(ROMS), "OpenRom", &(id,))
+        .await;
+    let msg = match reply {
+        Ok(msg) => msg,
+        Err(zbus::Error::MethodError(name, _, _)) => return format!("error {}", name.as_str()),
+        Err(err) => return format!("error {err}"),
+    };
+    match members_of(&msg) {
+        Ok((status, files)) => {
+            let names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
+            if let Some(kept) = keep {
+                kept.insert(id.to_owned(), files);
+            }
+            format!("reply {status} {}", joined(&names))
+        }
+        Err(err) => format!("error {err}"),
+    }
+}
+
+/// The SHA-1s of the kept fds of `id`, each read from its start: `reply ok <sha1s>`.
+fn read_kept(kept: &mut Kept, id: &str) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Some(files) = kept.get_mut(id) else {
+        return "error not-kept".to_owned();
+    };
+    let mut sha1s = Vec::with_capacity(files.len());
+    for (name, file) in files.iter_mut() {
+        let mut bytes = Vec::new();
+        if let Err(err) = file
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| file.read_to_end(&mut bytes))
+        {
+            return format!("error unreadable:{name}:{err}");
+        }
+        sha1s.push(ruya_platform::mock::sha1_hex(&bytes));
+    }
+    format!("reply ok {}", joined(&sha1s))
 }
 
 /// The Roms commands: the reply line's words after `reply`/`error`.
@@ -245,7 +320,6 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
-        ["open-rom", _, id] => roms_call(conn, "OpenRom", &(*id,), members_of).await,
         ["art", _, id] => {
             roms_call(conn, "OpenRomArt", &(*id,), |m| {
                 body::<(String,)>(m).map(|b| b.0)
@@ -260,6 +334,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
 pub fn serve() -> ExitCode {
     let out: Out = Arc::new(Mutex::new(std::io::stdout()));
     let mut conns: Vec<Option<Connection>> = Vec::new();
+    let mut kept = Kept::new();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -298,6 +373,21 @@ pub fn serve() -> ExitCode {
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
                 say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            [command @ ("open-rom" | "open-rom-keep"), n, id] => {
+                let n = n.parse::<usize>().ok();
+                let keep = (*command == "open-rom-keep").then_some(&mut kept);
+                let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
+                    Some(c) => futures_lite::future::block_on(open_rom(c, id, keep)),
+                    None => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            ["read-kept", n, id] => {
+                let reply = read_kept(&mut kept, id);
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {n} {rest}"));
             }
             ["close", _] => {
                 let n = conn_at(words.get(1)).unwrap_or(usize::MAX);

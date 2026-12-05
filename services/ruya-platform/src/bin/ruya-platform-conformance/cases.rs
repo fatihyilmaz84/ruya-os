@@ -12,10 +12,9 @@ use std::time::{Duration, Instant};
 use ruya_flatpak::scope::instance_scope;
 use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
-use ruya_platform::limits::CALLER_RATE;
+use ruya_platform::limits::{CALLER_RATE, MAX_ROM_SCOPE};
 use ruya_platform::mock::{
-    Scenario, ScenarioApp, MOCK_BUS_NAME, MOCK_ENTRY, MOCK_MEMBERS, MOCK_PATH, MOCK_SHA1,
-    MOCK_SYSTEM,
+    sha1_hex, Scenario, ScenarioApp, ScenarioEntry, ScenarioMember, MOCK_BUS_NAME, MOCK_PATH,
 };
 use ruya_platform::Status;
 use zbus::zvariant::OwnedValue;
@@ -65,6 +64,96 @@ fn app_of(n: usize) -> ScenarioApp {
     }
 }
 
+// ---- the scenario's ROM collection (RUY-1307): its one source, served by the mock ----
+/// A multi-disc set of system [`SET3_SYSTEM`]: a playlist and its two discs, whose record hash is
+/// the first disc's (ADR-048 A10 point 6).
+const SET3: &str = "00112233445566778899aabbccddeeff";
+const SET3_SYSTEM: &str = "psx";
+/// A single file of system `nes`.
+const ONE: &str = "0123456789abcdef0123456789abcdef";
+/// The largest set (128 members, ADR-048 A10 point 3), of system `psx`.
+const BIG: &str = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1";
+/// A single `nes` file the not-found case takes out of the collection (`Platform1Mock.RemoveEntry`).
+const GONE: &str = "60e060e060e060e060e060e060e060e0";
+/// An entry id no entry has.
+const MISSING: &str = "ffffffffffffffffffffffffffffffff";
+
+fn member(name: &str, text: &str) -> ScenarioMember {
+    ScenarioMember {
+        name: name.to_owned(),
+        file: None,
+        text: Some(text.to_owned()),
+    }
+}
+
+fn rom_entry(
+    id: &str,
+    system: &str,
+    primary: usize,
+    members: Vec<ScenarioMember>,
+) -> ScenarioEntry {
+    ScenarioEntry {
+        id: id.to_owned(),
+        system: system.to_owned(),
+        title: None,
+        region: None,
+        primary,
+        members,
+    }
+}
+
+/// The collection: [`SET3`], [`ONE`], [`BIG`] and [`GONE`], every member's bytes inline.
+fn entries() -> Vec<ScenarioEntry> {
+    let set = vec![
+        member(
+            "Mock Disc.m3u",
+            "Mock Disc (Disc 1).bin\nMock Disc (Disc 2).bin\n",
+        ),
+        member("Mock Disc (Disc 1).bin", "disc one"),
+        member("Mock Disc (Disc 2).bin", "disc two"),
+    ];
+    let big = (0..ruya_ids::MAX_ENTRY_MEMBERS)
+        .map(|n| member(&format!("Track {n:03}.bin"), &format!("track {n}")))
+        .collect();
+    vec![
+        rom_entry(SET3, SET3_SYSTEM, 1, set),
+        rom_entry(ONE, "nes", 0, vec![member("Mock Cart.nes", "cart")]),
+        rom_entry(BIG, "psx", 0, big),
+        rom_entry(GONE, "nes", 0, vec![member("Gone.nes", "gone")]),
+    ]
+}
+
+/// The scenario's entry `id`.
+fn rom(id: &str) -> Result<ScenarioEntry, String> {
+    entries()
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("no entry {id} in the scenario"))
+}
+
+/// The member names of the entry `id`, in OpenRom's order, as the peer joins them.
+fn names_of(id: &str) -> Result<String, String> {
+    let names: Vec<String> = rom(id)?.members.into_iter().map(|m| m.name).collect();
+    Ok(crate::peer::joined(&names))
+}
+
+/// The SHA-1s of the entry `id`'s members, as the peer joins them.
+fn sha1s_of(id: &str) -> Result<String, String> {
+    let sha1s: Vec<String> = rom(id)?
+        .members
+        .iter()
+        .map(|m| sha1_hex(m.text.as_deref().unwrap_or_default().as_bytes()))
+        .collect();
+    Ok(crate::peer::joined(&sha1s))
+}
+
+/// The record hash of the entry `id`: its primary member's SHA-1.
+fn primary_sha1(id: &str) -> Result<String, String> {
+    let e = rom(id)?;
+    let m = e.members.get(e.primary).ok_or("no primary")?;
+    Ok(sha1_hex(m.text.as_deref().unwrap_or_default().as_bytes()))
+}
+
 /// The scenario `run` needs the mock to load (`ruya-platform-conformance scenario`).
 pub fn scenario() -> Scenario {
     Scenario {
@@ -75,6 +164,7 @@ pub fn scenario() -> Scenario {
         // No admin: an admin-only key is refused (the mock's Manage counts as the shell).
         admins: BTreeSet::new(),
         apps: (1..=APPS).map(|n| (app_name(n), app_of(n))).collect(),
+        entries: entries(),
     }
 }
 
@@ -501,6 +591,66 @@ impl Ctx {
             }
         })
     }
+
+    /// How many GameData1 calls `f` made the door make.
+    fn calls_of(&self, f: impl FnOnce() -> Result<(), String>) -> Result<u32, String> {
+        let before = self.game_data_calls()?;
+        f()?;
+        Ok(self.game_data_calls()? - before)
+    }
+
+    /// The mock's RemoveEntry: the entry `id` leaves the collection.
+    fn remove_entry(&self, id: &str) -> Result<(), String> {
+        let got = self.call(MOCK_BUS_NAME, MOCK_PATH, MOCK, "RemoveEntry", &(id,))?;
+        if got == Status::Ok.as_str() {
+            Ok(())
+        } else {
+            Err(format!("RemoveEntry {id}: {got}"))
+        }
+    }
+
+    /// The app asks for `scope` with `args` and the player answers `choice` with `ids`: the
+    /// request is granted (`ok` with those ids).
+    fn granted(
+        &self,
+        app: &mut App,
+        scope: &str,
+        args: &str,
+        choice: &str,
+        ids: &[&str],
+    ) -> Result<(), String> {
+        let request = self.request(app, scope, args)?;
+        self.answer(&request, choice, ids, Status::Ok)?;
+        self.response(app, &request, Status::Ok, ids)
+    }
+
+    /// OpenRom of `id` on the app's connection 0 answers `ok` with the entry's members in its
+    /// order, each fd regular and read-only (the peer checks; also that none reopens for writing,
+    /// `peer::write_reopen_checked`), and the bytes behind each fd are the scenario's; the peer
+    /// keeps the fds (`read-kept`).
+    fn opens_whole(&self, app: &mut App, id: &str) -> Result<(), String> {
+        let names = self.roms(app, &format!("open-rom-keep 0 {id}"), OPEN_ROM, Status::Ok)?;
+        let want = names_of(id)?;
+        if names != want {
+            return Err(format!(
+                "OpenRom {id} gave the members {names}, expected {want}"
+            ));
+        }
+        self.reads_kept(app, id)
+    }
+
+    /// The fds the peer kept of `id` still read the scenario's bytes, from the start.
+    fn reads_kept(&self, app: &mut App, id: &str) -> Result<(), String> {
+        let got = app.peer.command(&format!("read-kept 0 {id}"))?;
+        let want = format!("ok {}", sha1s_of(id)?);
+        if got == want {
+            Ok(())
+        } else {
+            Err(format!(
+                "the kept fds of {id} read {got:?}, expected {want:?}"
+            ))
+        }
+    }
 }
 
 async fn call(
@@ -537,7 +687,7 @@ fn oversized_requests() -> Vec<(&'static str, String)> {
     vec![
         (
             "hash",
-            format!(r#"{{"system":"{MOCK_SYSTEM}","sha1s":[{sha1s}]}}"#),
+            format!(r#"{{"system":"{SET3_SYSTEM}","sha1s":[{sha1s}]}}"#),
         ),
         (
             "system",
@@ -871,30 +1021,27 @@ pub const CASES: &[Case] = &[
             app.peer.open()?;
             // Before any grant nothing is listed or opened, whether the entry exists or not.
             ctx.roms(&mut app, "list 0 psx", LIST_ROMS, Status::NotAllowed)?;
-            let open = format!("open-rom 0 {MOCK_ENTRY}");
+            let open = format!("open-rom 0 {SET3}");
             ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
             let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
             if held != "-" {
                 return Err(format!("held before a grant: {held}"));
             }
-            let pick = format!(r#"{{"system":"{MOCK_SYSTEM}"}}"#);
+            let pick = format!(r#"{{"system":"{SET3_SYSTEM}"}}"#);
             let request = ctx.request(&mut app, "pick", &pick)?;
             let card = (request.clone(), app.app_id.clone(), "pick".to_owned());
             if !ctx.waiting()?.contains(&card) {
                 return Err("the request does not wait for the player".into());
             }
-            ctx.answer(&request, "once", &[MOCK_ENTRY], Status::Ok)?;
-            ctx.response(&mut app, &request, Status::Ok, &[MOCK_ENTRY])?;
+            ctx.answer(&request, "once", &[SET3], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[SET3])?;
             let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
-            if held != MOCK_ENTRY {
+            if held != SET3 {
                 return Err(format!("ListRoms held: {held}"));
             }
-            // A set opens whole: every member, in the entry's order, each read-only.
-            let names = ctx.roms(&mut app, &open, OPEN_ROM, Status::Ok)?;
-            if names != MOCK_MEMBERS.join("|") {
-                return Err(format!("OpenRom gave {names}, expected {MOCK_MEMBERS:?}"));
-            }
-            Ok(())
+            // A set opens whole: every member, in the entry's order, each a regular file opened
+            // read-only that does not reopen for writing, with the scenario's bytes.
+            ctx.opens_whole(&mut app, SET3)
         },
     },
     Case {
@@ -930,7 +1077,7 @@ pub const CASES: &[Case] = &[
         run: |ctx| {
             let mut app = ctx.app()?;
             app.peer.open()?;
-            let got = app.peer.command(&format!("art 0 {MOCK_ENTRY}"))?;
+            let got = app.peer.command(&format!("art 0 {SET3}"))?;
             if got == "error org.freedesktop.DBus.Error.UnknownMethod" {
                 Ok(())
             } else {
@@ -949,13 +1096,14 @@ pub const CASES: &[Case] = &[
             for a in [&mut owned, &mut absent, &mut denied] {
                 a.peer.open()?;
             }
-            let no = ctx.set_key(&denied, &format!("rom.{MOCK_SHA1}"), false)?;
+            let sha1 = primary_sha1(SET3)?;
+            let no = ctx.set_key(&denied, &format!("rom.{sha1}"), false)?;
             ctx.expect(SET, &no, Status::Ok)?;
             let before = ctx.game_data_calls()?;
-            let hash = |sha: &str| format!(r#"{{"system":"{MOCK_SYSTEM}","sha1s":["{sha}"]}}"#);
-            let r_owned = ctx.request(&mut owned, "hash", &hash(MOCK_SHA1))?;
+            let hash = |sha: &str| format!(r#"{{"system":"{SET3_SYSTEM}","sha1s":["{sha}"]}}"#);
+            let r_owned = ctx.request(&mut owned, "hash", &hash(&sha1))?;
             let r_absent = ctx.request(&mut absent, "hash", &hash(&"ab".repeat(20)))?;
-            let r_denied = ctx.request(&mut denied, "hash", &hash(MOCK_SHA1))?;
+            let r_denied = ctx.request(&mut denied, "hash", &hash(&sha1))?;
             ctx.response(&mut denied, &r_denied, Status::Cancelled, &[])?;
             let waiting = ctx.waiting()?;
             for (r, a) in [(&r_owned, &owned), (&r_absent, &absent)] {
@@ -1007,6 +1155,145 @@ pub const CASES: &[Case] = &[
             let request = ctx.request(&mut app, "all", "{}")?;
             ctx.roms(&mut app, &format!("cancel 0 {request}"), CANCEL, Status::Ok)?;
             ctx.response(&mut app, &request, Status::Cancelled, &[])
+        },
+    },
+    // ---- the scenario's entries and the abuse cases (RUY-1307) ----
+    Case {
+        name: "the-largest-set-arrives-in-one-reply",
+        covers: &[REQUEST, RESPONSE, OPEN_ROM],
+        run: |ctx| {
+            // 128 members (ADR-048 A10 point 3): one OpenRom reply carries every fd, in order.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let pick = r#"{"system":"psx"}"#;
+            ctx.granted(&mut app, "pick", pick, "once", &[BIG])?;
+            ctx.opens_whole(&mut app, BIG)
+        },
+    },
+    Case {
+        name: "an-ungranted-and-a-missing-id-answer-alike",
+        covers: &[REQUEST, RESPONSE, OPEN_ROM, LIST_ROMS],
+        run: |ctx| {
+            // Without any grant, and with a grant of another system this time: an entry that
+            // exists and one that does not answer the same, after the same GameData1 calls (none
+            // without a grant; with one, the one lookup of the entry's system). So for ListRoms of
+            // a system the collection has and one it lacks.
+            let mut none = ctx.app()?;
+            let mut nes = ctx.app()?;
+            none.peer.open()?;
+            nes.peer.open()?;
+            ctx.granted(&mut nes, "system", r#"{"system":"nes"}"#, "once", &[])?;
+            for app in [&mut none, &mut nes] {
+                let mut calls = Vec::new();
+                for command in [
+                    format!("open-rom 0 {SET3}"),
+                    format!("open-rom 0 {MISSING}"),
+                    "list 0 psx".to_owned(),
+                    "list 0 snes".to_owned(),
+                ] {
+                    let element = if command.starts_with("list") {
+                        LIST_ROMS
+                    } else {
+                        OPEN_ROM
+                    };
+                    calls.push(ctx.calls_of(|| {
+                        ctx.roms(app, &command, element, Status::NotAllowed)
+                            .map(|_| ())
+                    })?);
+                }
+                if calls[0] != calls[1] || calls[2] != calls[3] {
+                    return Err(format!(
+                        "{}: GameData1 calls per answer {calls:?}: an existing and a missing \
+                         id (system) must cost the same",
+                        app.name
+                    ));
+                }
+            }
+            // not-found is only for an id the instance holds whose entry has gone.
+            let mut held = ctx.app()?;
+            held.peer.open()?;
+            ctx.granted(&mut held, "pick", r#"{"system":"nes"}"#, "once", &[GONE])?;
+            ctx.remove_entry(GONE)?;
+            let open = format!("open-rom 0 {GONE}");
+            ctx.roms(&mut held, &open, OPEN_ROM, Status::NotFound)?;
+            ctx.roms(&mut nes, &open, OPEN_ROM, Status::NotAllowed)?;
+            Ok(())
+        },
+    },
+    Case {
+        name: "a-withdrawn-grant-stops-opening-and-a-held-fd-still-reads",
+        covers: &[REQUEST, RESPONSE, OPEN_ROM, LIST_ROMS],
+        run: |ctx| {
+            // ADR-048 A4: a withdrawn grant stops new OpenRom calls; the fds handed out stay.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let key = format!("rom.{}", primary_sha1(ONE)?);
+            let hash = format!(r#"{{"system":"nes","sha1s":["{}"]}}"#, primary_sha1(ONE)?);
+            let open = format!("open-rom 0 {ONE}");
+            // Always (the key stored), then the player clears it in Settings > Privacy.
+            ctx.granted(&mut app, "hash", &hash, "always", &[ONE])?;
+            if !ctx.choices_of(&app)?.contains(&(key.clone(), true)) {
+                return Err(format!("Always did not store {key}"));
+            }
+            ctx.opens_whole(&mut app, ONE)?;
+            ctx.expect(CLEAR, &ctx.clear_key(&app, &key)?, Status::Ok)?;
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            ctx.reads_kept(&mut app, ONE)?;
+            // Always again, then a stored no.
+            ctx.granted(&mut app, "hash", &hash, "always", &[ONE])?;
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::Ok)?;
+            ctx.expect(SET, &ctx.set_key(&app, &key, false)?, Status::Ok)?;
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            ctx.reads_kept(&mut app, ONE)?;
+            // Only this time ends with the instance.
+            let mut once = ctx.app()?;
+            once.peer.open()?;
+            ctx.granted(&mut once, "system", r#"{"system":"nes"}"#, "once", &[])?;
+            let listed = ctx.roms(&mut once, "list 0 nes", LIST_ROMS, Status::Ok)?;
+            if !listed.split('|').any(|id| id == ONE) {
+                return Err(format!("ListRoms nes this time: {listed}"));
+            }
+            ctx.expect(NOTIFY, &ctx.fire(&once, "ended", 0)?, Status::Ok)?;
+            ctx.roms(&mut once, "list 0 nes", LIST_ROMS, Status::NotAllowed)?;
+            ctx.roms(&mut once, &open, OPEN_ROM, Status::NotAllowed)?;
+            Ok(())
+        },
+    },
+    Case {
+        name: "a-control-character-or-oversized-scope-is-invalid",
+        covers: &[REQUEST, LIST_ROMS, CANCEL, RESPONSE],
+        run: |ctx| {
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let long = "x".repeat(MAX_ROM_SCOPE + 1);
+            for scope in ["pi\u{1}ck", "he\u{7}ld", long.as_str()] {
+                let request = format!("request 0 {scope} {{}}");
+                ctx.roms(&mut app, &request, REQUEST, Status::InvalidArgument)?;
+                let list = format!("list 0 {scope}");
+                ctx.roms(&mut app, &list, LIST_ROMS, Status::InvalidArgument)?;
+            }
+            // None opened a request: the next one is `ok`, not busy.
+            let request = ctx.request(&mut app, "all", "{}")?;
+            ctx.roms(&mut app, &format!("cancel 0 {request}"), CANCEL, Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Cancelled, &[])
+        },
+    },
+    Case {
+        name: "an-open-rom-flood-is-rate-limited",
+        covers: &[OPEN_ROM],
+        run: |ctx| {
+            // OpenRom counts in the caller's bucket like every call (ADR-048 A10 point 4); `busy`
+            // and the 512 fds in flight are the core's tests (lead-68 decision 2).
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let open = format!("open-rom 0 {MISSING}");
+            for i in 1..=CALLER_RATE.capacity {
+                ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)
+                    .map_err(|e| format!("call {i}: {e}"))?;
+            }
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::RateLimited)
+                .map_err(|e| format!("call {}: {e}", CALLER_RATE.capacity + 1))
+                .map(|_| ())
         },
     },
 ];
@@ -1079,11 +1366,36 @@ mod tests {
         }
     }
 
-    /// The mock's set is what the ROM cases expect: a multi-disc entry of three members.
+    /// The scenario's collection is what the ROM cases expect: a multi-disc set of three whose
+    /// record hash is its first disc's, a single file, the largest set and the one the not-found
+    /// case removes, of the systems the cases name; no member name holds the peer's separator.
     #[test]
-    fn the_rom_cases_use_a_multi_disc_set() {
-        assert_eq!(MOCK_MEMBERS.len(), 3);
-        assert!(MOCK_MEMBERS.iter().all(|m| !m.contains('|')));
+    fn the_rom_cases_use_the_scenarios_collection() {
+        let s = scenario();
+        let ids: Vec<&str> = s.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, [SET3, ONE, BIG, GONE]);
+        let count = |id: &str| rom(id).expect("there").members.len();
+        assert_eq!(
+            [count(SET3), count(ONE), count(BIG), count(GONE)],
+            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1]
+        );
+        assert_eq!(
+            primary_sha1(SET3).expect("there"),
+            sha1_hex(b"disc one"),
+            "an m3u's record hash is its first disc's"
+        );
+        assert_eq!(rom(BIG).expect("there").system, SET3_SYSTEM);
+        assert!(rom(MISSING).is_err());
+        assert!(s
+            .entries
+            .iter()
+            .flat_map(|e| &e.members)
+            .all(|m| !m.name.contains('|')));
+        let json = serde_json::to_string(&s).expect("serialises");
+        assert_eq!(
+            Scenario::parse(&json).expect("the mock loads it").entries,
+            s.entries
+        );
     }
 
     #[test]

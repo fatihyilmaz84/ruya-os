@@ -11,7 +11,10 @@
 //!   card). A ROM id is that one ROM: it never implies a key, so a pick never becomes a library
 //!   grant. Each instance holds at most [`MAX_PER_INSTANCE`] of each.
 //! - They end with the instance (`NotifyLifecycle` "ended"), with the profile, and a key's with a
-//!   deny or a clear of that key for that app.
+//!   deny or a clear of that key for that app. A ROM id a `hash` request gave is held under the key
+//!   that admitted it (its `rom.<sha1>`, else `roms.<system>` or `roms.all`) and ends with a deny or a
+//!   clear of that key too (ADR-048 A4: a withdrawn grant
+//!   stops new OpenRom calls; RUY-1307); a pick's or a launch's is held under no key and stays.
 //!
 //! Pure; time is passed in.
 
@@ -39,7 +42,9 @@ struct Pending {
 #[derive(Debug, Default)]
 struct Held {
     app_id: String,
-    roms: BTreeSet<String>,
+    /// Each ROM id with the key it is held under: `Some(<the admitting key>)` for a `hash` request's,
+    /// so a withdrawal of that key ends it; `None` for a pick's or a launch's, which no key ends.
+    roms: BTreeMap<String, Option<String>>,
     keys: BTreeSet<String>,
 }
 
@@ -95,7 +100,7 @@ impl Grants {
             return None;
         }
         let pending = self.pending.remove(&key)?;
-        self.hold(id).roms.insert(pending.rom.clone());
+        self.hold(id).roms.insert(pending.rom.clone(), None);
         Some(pending.rom)
     }
 
@@ -106,15 +111,44 @@ impl Grants {
         })
     }
 
-    /// The instance `id` is granted the ROMs `roms` this time (a pick: those ids only). False,
-    /// and nothing granted, when it would hold more than [`MAX_PER_INSTANCE`].
+    /// The instance `id` is granted the ROMs `roms` this time (a pick: those ids only), under no
+    /// key. False, and nothing granted, when it would hold more than [`MAX_PER_INSTANCE`].
     pub fn grant_roms(&mut self, id: &Identity, roms: &[String]) -> bool {
+        self.grant(id, roms.iter().map(|r| (r.as_str(), None)))
+    }
+
+    /// The instance `id` is granted the ROMs a `hash` request matched this time, each `(id, key)`
+    /// held under the key that admitted it: a deny or a clear of that key ends it ([`Grants::withdrawn`]).
+    /// False, and nothing granted, when it would hold more than [`MAX_PER_INSTANCE`].
+    pub fn grant_hash_roms(&mut self, id: &Identity, roms: &[(String, String)]) -> bool {
+        self.grant(id, roms.iter().map(|(r, k)| (r.as_str(), Some(k.as_str()))))
+    }
+
+    /// One grant of ROM ids, each with the key it is held under. An id held under no key stays so
+    /// (a pick outlasts the withdrawal of a key that also gave it).
+    fn grant<'a>(
+        &mut self,
+        id: &Identity,
+        roms: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone,
+    ) -> bool {
         let held = self.hold(id);
-        let new = roms.iter().filter(|r| !held.roms.contains(*r)).count();
-        if held.roms.len() + new > MAX_PER_INSTANCE {
+        let new: BTreeSet<&str> = roms
+            .clone()
+            .map(|(r, _)| r)
+            .filter(|r| !held.roms.contains_key(*r))
+            .collect();
+        if held.roms.len() + new.len() > MAX_PER_INSTANCE {
             return false;
         }
-        held.roms.extend(roms.iter().cloned());
+        for (rom, key) in roms {
+            let under = held
+                .roms
+                .entry(rom.to_owned())
+                .or_insert(key.map(str::to_owned));
+            if key.is_none() {
+                *under = None;
+            }
+        }
         true
     }
 
@@ -132,7 +166,7 @@ impl Grants {
     pub fn holds_rom(&self, id: &Identity, rom: &str) -> bool {
         self.held
             .get(&instance(id))
-            .is_some_and(|h| h.roms.contains(rom))
+            .is_some_and(|h| h.roms.contains_key(rom))
     }
 
     /// Does the instance `id` hold `key` this time?
@@ -146,7 +180,7 @@ impl Grants {
     pub fn held_roms(&self, id: &Identity) -> Vec<String> {
         self.held
             .get(&instance(id))
-            .map(|h| h.roms.iter().cloned().collect())
+            .map(|h| h.roms.keys().cloned().collect())
             .unwrap_or_default()
     }
 
@@ -158,11 +192,13 @@ impl Grants {
             .flat_map(|h| h.keys.iter().map(String::as_str))
     }
 
-    /// `key` was denied or cleared for `app_id` in `profile`: every instance of it loses that key.
+    /// `key` was denied or cleared for `app_id` in `profile`: every instance of it loses that key
+    /// and the ROM ids held under it.
     pub fn withdrawn(&mut self, profile: &str, app_id: &str, key: &str) {
         self.held.retain(|(p, _), h| {
             if p == profile && h.app_id == app_id {
                 h.keys.remove(key);
+                h.roms.retain(|_, under| under.as_deref() != Some(key));
             }
             !h.is_empty()
         });
@@ -361,5 +397,35 @@ mod tests {
         assert!(g.holds_key(&a, "roms.all"), "another key stays");
         assert!(g.holds_rom(&a, ROM_A), "a ROM id is no key");
         assert!(g.holds_key(&c, "roms.snes"), "another app keeps it");
+    }
+
+    /// RUY-1307 (ADR-048 A4): a ROM a hash request gave is held under its `rom.<sha1>` key and ends
+    /// with that key's withdrawal in every instance of the app; a picked or launched one stays, and
+    /// so does an id a pick gave too.
+    #[test]
+    fn a_withdrawn_rom_key_ends_the_ids_held_under_it() {
+        let key_a = "rom.0123456789abcdef0123456789abcdef01234567";
+        let key_b = "rom.fedcba9876543210fedcba9876543210fedcba98";
+        let (a, b, c) = (
+            id("p1", APP, "2"),
+            id("p1", APP, "3"),
+            id("p1", "org.example.Other", "4"),
+        );
+        let hashed = |rom: &str, key: &str| vec![(rom.to_owned(), key.to_owned())];
+        let mut g = Grants::default();
+        for i in [&a, &b, &c] {
+            assert!(g.grant_hash_roms(i, &hashed(ROM_A, key_a)));
+        }
+        assert!(g.grant_hash_roms(&a, &hashed(ROM_B, key_b)));
+        // B also picked ROM_A: the pick holds it under no key, before or after the hash grant.
+        assert!(g.grant_roms(&b, &[ROM_A.to_owned()]));
+        assert!(g.grant_hash_roms(&b, &hashed(ROM_A, key_a)));
+        g.withdrawn("p1", APP, key_a);
+        assert!(!g.holds_rom(&a, ROM_A), "held under the withdrawn key");
+        assert!(g.holds_rom(&a, ROM_B), "another key's ROM stays");
+        assert!(g.holds_rom(&b, ROM_A), "a pick is no key");
+        assert!(g.holds_rom(&c, ROM_A), "another app keeps it");
+        g.withdrawn("p1", APP, key_b);
+        assert!(g.held_roms(&a).is_empty());
     }
 }

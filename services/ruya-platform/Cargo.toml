@@ -29,6 +29,7 @@ async-executor = "1"  # the ROM door's work after a reply was sent (RUY-1357); a
 # and test with `--features dev-mock`.
 ruya-contract-test = { path = "../ruya-contract-test", optional = true }  # the conformance runner reads the contract's comments with the one XML reader
 libc = { version = "0.2", optional = true }  # the mock removes its state on SIGTERM (sigwait); already in the tree through ruya-users
+sha1 = { version = "0.10", optional = true }  # the mock's collection: each member's SHA-1 from the bytes it serves (RUY-1307); RustCrypto, already in the tree (ruya-gamedata)
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The identity helper's SOCK_SEQPACKET socket with the pidfd as SCM_RIGHTS (HelperProcfs), a safe
@@ -37,7 +38,7 @@ rustix = { version = "1", default-features = false, features = ["std", "net"] }
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the request's whole send with the pidfd (send_with_fds); the one copy of the SCM_RIGHTS send
 
 [features]
-dev-mock = ["dep:ruya-contract-test", "dep:libc"]
+dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy"]
 
 [[bin]]
 name = "ruya-platform"

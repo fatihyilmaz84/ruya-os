@@ -48,7 +48,10 @@
 #                          bound and dropped at the end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode:
 #                          no-app with no candidate and with the only one, one grant after the choice, the held ROM,
 #                          the record's and the ledger's item, already-running, the grant dropped, each can FAIL;
-#                          (RUY-1456) the `sandbox` mode: the global override's link and file, the empty no-user
+#                          (RUY-1307) the `roms` mode: a refused key, no answer to the hash request, a wrong member
+#                          sha1, a set of 127, a reopen for writing, a missing id unlike an ungranted one, an fd left
+#                          in the door, a refused clear, an open after the withdrawal and a held fd that no longer
+#                          reads each can FAIL; (RUY-1456) the `sandbox` mode: the global override's link and file, the empty no-user
 #                          folder, FLATPAK_USER_DIR in the user manager, each withdrawal the fixture's probe reports,
 #                          a re-grant by a user override and Steam's start each can FAIL; the fixture asks for
 #                          every deny of security-baseline.json; (RUY-1482) its per-app half: the Store1 install of
@@ -4898,7 +4901,7 @@ exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
 : > "$rt/systems.toml"
-roms() { # <mode>; FAKE_BUG in the environment
+roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     printf 'Name:\truya-gamedata\nUid:\t%s\t%s\t%s\t%s\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' \
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
@@ -4906,7 +4909,7 @@ roms() { # <mode>; FAKE_BUG in the environment
     rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log"; mkdir -p "$rt/gdrun"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
-        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$1" 2>&1
+        PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
 }
 #@@ section roms-service uses roms-fake
 echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
@@ -5022,6 +5025,17 @@ seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("
 out="$(roms clean)"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/work/index-backup" ] \
     && pass "roms clean: the seed is gone and the real index is back" || fail "roms clean: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
+# RUY-1307: seed big adds the set of 128 (m000.bin the primary) for vm-platform-check.sh roms; seedids big names it third.
+ids="$(roms seedids big)"
+[ "$ids" = "c0ffee$(printf '%026x' 22) c0ffee$(printf '%026x' 23) c0ffee$(printf '%026x' 28)" ] && pass "roms seedids big: the set, the file, the set of 128" \
+    || fail "roms seedids big: '$ids'"
+out="$(roms seed big)"
+expect_contains "roms seed big: the three entries are listed" "$out" "PASS: the seeded entries are listed: three, the set once"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%s" % (e["id"][-2:], len(e["members"]), e["members"][0]["name"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+[ "$seeded" = "16:5:set.m3u 17:1:one.nes 1c:128:m000.bin" ] && pass "roms seed big: the index holds the set of 128, m000.bin first" || fail "roms seed big: index '$seeded'"
+[ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
+roms clean >/dev/null
+[ ! -d "$rt/coll/nes" ] && pass "roms clean: the set of 128 is gone too" || fail "roms clean after seed big: $(ls "$rt/coll/nes" 2>&1 | tr '\n' ' ')"
 out="$(FAKE_BUG=seed_lost roms seed)"
 expect_contains "roms seed: entries GameData1 does not list FAIL" "$out" "FAIL: the seeded entries are listed"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a failed seed cleans up itself" \
@@ -5532,6 +5546,106 @@ for case in "only_grants:FAIL: LaunchItem with the only candidate" "no_grant:FAI
     out="$(FAKE_BUG="${case%%:*}" romlaunch)"
     expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform romlaunch: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+
+#@@ section platform-roms
+# RUY-1307: vm-platform-check.sh roms (ADR-048 A4, A10): the ROM door from inside a sandbox. A fake collection
+# with the seeder's three entries (the set of 128 included), a fake busctl (the stored keys, Session1's Launch and
+# Stop), flatpak, systemctl (the door's pid, its fds in a fake /proc) and the app: its probe's three phases run
+# when the check launches it, makes `go` and makes `withdrawn` (a touch shim), reading the plant as the fds would.
+# FAKE_BUG breaks one fact.
+echo "== vm-platform-check.sh roms: the ROM door from a sandbox, 128 fds, a withdrawn key (RUY-1307) =="
+ro="$tmp/platroms"; mkdir -p "$ro/bin" "$ro/home" "$ro/proc/4242/fd"
+ro_set=c0ffee00000000000000000000000016; ro_one=c0ffee00000000000000000000000017; ro_big=c0ffee0000000000000000000000001c
+mkdir -p "$ro/coll/nes/$ro_set" "$ro/coll/nes/$ro_one" "$ro/coll/nes/$ro_big"
+echo "#EXTM3U" > "$ro/coll/nes/$ro_set/set.m3u"
+echo "one cart" > "$ro/coll/nes/$ro_one/one.nes"
+for n in $(seq 0 127); do printf 'track %d\n' "$n" > "$ro/coll/nes/$ro_big/$(printf 'm%03d.bin' "$n")"; done
+for n in 1 2 3 4 5; do : > "$ro/proc/4242/fd/$n"; done
+# What the app's fds read: name=sha1 of each member, in the order the fixture made them.
+(cd "$ro/coll/nes/$ro_one" && sha1sum one.nes) | awk '{printf "%s=%s", $2, $1}' > "$ro/one.plant"
+(cd "$ro/coll/nes/$ro_big" && sha1sum m*.bin) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}' > "$ro/big.plant"
+realtouch="$(command -v touch)"
+cat > "$ro/app.sh" <<'APPEOF'
+#!/bin/bash
+# The probe's roms flow, one phase per call: launch, go, withdrawn.
+d="$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data"; log="$d/platform.log"
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+one="$(cat "$FAKE_DIR/one.plant")"; big="$(cat "$FAKE_DIR/big.plant")"
+case "$1" in
+launch)
+    printf 'register ok\nheld ok \n' >> "$log"
+    # The probe asks only when roms.json names the ids and the record hashes (the members' first sha1s).
+    if ! grep -q "\"open\": \[\"$FAKE_ONE\", \"$FAKE_BIG\"\]" "$d/roms.json" 2>/dev/null \
+        || ! grep -q "\"sha1s\": \[\"${one#*=}\", \"$(echo "${big%%,*}" | cut -d= -f2)\"\]" "$d/roms.json"; then
+        echo listening >> "$log"; exit 0
+    fi
+    echo "request ok" >> "$log"
+    if has response_none; then echo "response none" >> "$log"; else printf 'response ok %s,%s\nready\n' "$FAKE_ONE" "$FAKE_BIG" >> "$log"; fi ;;
+go)
+    has wrong_sha && one="one.nes=0000000000000000000000000000000000000000"
+    n=128; has short_big && { big="${big%,*}"; n=127; }
+    printf 'open %s ok 1 %s\nrdwr %s %s\n' "$FAKE_ONE" "$one" "$FAKE_ONE" "$(has rdwr_ok && echo ok || echo EACCES)" >> "$log"
+    printf 'open %s ok %d %s\nrdwr %s EACCES\n' "$FAKE_BIG" "$n" "$big" "$FAKE_BIG" >> "$log"
+    printf 'ungranted not-allowed\nmissing %s\n' "$(has missing_differs && echo not-found || echo not-allowed)" >> "$log"
+    has fd_leak && : > "$FAKE_PROC/4242/fd/99"
+    echo opened >> "$log" ;;
+withdrawn)
+    # Not allowed any more once the check cleared the single file's key.
+    after=ok; grep -qx "rom.${one#*=}" "$FAKE_DIR/cleared" 2>/dev/null && ! has after_ok && after=not-allowed
+    has heldfd_gone && one=""
+    printf 'after %s\nheldfd %s\ndone\nlistening\n' "$after" "$one" >> "$log" ;;
+esac
+APPEOF
+cat > "$ro/bin/busctl" <<'SHIMEOF'
+#!/bin/bash
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
+inst=ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service
+case "$6" in
+SetPermission) if has key_refused; then echo 's "invalid-argument"'; else echo 's "ok"'; fi ;;
+ClearPermission) if has clear_refused; then echo 's "not-allowed"'; else echo "${10}" >> "$FAKE_DIR/cleared"; echo 's "ok"'; fi ;;
+Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
+ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
+Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
+*) echo 's "ok"' ;;
+esac
+SHIMEOF
+printf '#!/bin/sh\n"%s" "$@"\ncase "$1" in */go) bash "$FAKE_DIR/app.sh" go ;; */withdrawn) bash "$FAKE_DIR/app.sh" withdrawn ;; esac\n' "$realtouch" > "$ro/bin/touch"
+printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$ro/bin/flatpak"
+printf '#!/bin/sh\ncase "$*" in *MainPID*) echo 4242 ;; esac\nexit 0\n' > "$ro/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$ro/bin/ldd"
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$ro/bin/getent"
+# The seeder: the ids (the set's first), and a seed that plants the set of 128 only when asked for it.
+printf '#!/bin/sh\ncase "$1" in seedids) [ "$2" = big ] && echo "%s %s %s" ;; seed) [ "$2" = big ] && echo "ALL CHECKS PASSED" ;; esac\n' \
+    "$ro_set" "$ro_one" "$ro_big" > "$ro/roms-check.sh"
+chmod +x "$ro/bin"/*
+platroms() { # FAKE_BUG in the environment
+    rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/running" "$ro/proc/4242/fd/99"
+    FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" PLAT_WORK="$ro/work" \
+        PLAT_PROC="$ro/proc" PLAT_ROMS_CHECK="$ro/roms-check.sh" PLAT_ROMS_COLL="$ro/coll" \
+        PATH="$ro/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" roms 2>&1
+}
+out="$(platroms)"
+for want in "GameData1 holds the seeded nes entries, one of 128 members" "the plant of $ro_big has 128 members" \
+    "SetPermission rom.$(cut -d= -f2 "$ro/one.plant") for A as root: ok" "RequestRomAccess(\"hash\") from the sandbox: ok" \
+    "the stored keys answer it with both entries, no card" "the door holds 5 fds after the replies, as before them" \
+    "OpenRom $ro_one: its one member, the planted bytes" "OpenRom $ro_big: 128 members in one reply" \
+    "a reopen of $ro_one's first fd for writing is refused (EACCES)" "an ungranted and a missing id answer alike: not-allowed" \
+    "OpenRom $ro_one after the withdrawal: not-allowed" "the fds of the earlier OpenRom still read the planted bytes" "ALL CHECKS PASSED"; do
+    expect_contains "platform roms: $want" "$out" "$want"
+done
+expect_lacks "platform roms: no FAIL when all is well" "$out" "FAIL"
+expect_contains "platform roms: both keys are cleared at the end" "$(cat "$ro/cleared")" "rom.$(cut -d, -f1 "$ro/big.plant" | cut -d= -f2)"
+for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash request's answer: 'response none'" \
+    "wrong_sha:FAIL: OpenRom of $ro_one: 'open $ro_one ok 1 one.nes=0000" "short_big:FAIL: OpenRom of $ro_big: 'open $ro_big ok 127 " \
+    "rdwr_ok:FAIL: a reopen of $ro_one's first fd for writing: 'rdwr $ro_one ok'" \
+    "missing_differs:FAIL: the ungranted and the missing id: 'ungranted not-allowed missing not-found '" \
+    "fd_leak:FAIL: the door's fds: 5 before the opens, 6 after" "clear_refused:FAIL: ClearPermission rom." \
+    "after_ok:FAIL: OpenRom of $ro_one after the withdrawal: 'after ok'" "heldfd_gone:FAIL: the held fds after the withdrawal: 'heldfd '"; do
+    out="$(FAKE_BUG="${case%%:*}" platroms)"
+    expect_contains "platform roms: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform roms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
 #@@ section platform-sandbox

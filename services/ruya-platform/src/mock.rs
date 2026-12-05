@@ -4,9 +4,10 @@
 //! collection from [`MockGameData`] instead of GameData1. [`ScenarioProcfs`] and
 //! [`ScenarioUsers`] implement the recipe's reads (`identity.rs`), so every rule (statuses, the
 //! buckets, the eight connections, SaveDone's states, the permissions) is the service's code, run
-//! unchanged. A process says which scenario app it is with `RUYA_MOCK_APP=<name>` in its
-//! environment (none: the scenario's `default_app`); a name the scenario lacks is an unsandboxed
-//! caller (`not-an-app`). Every caller is the scenario's `profile` (the session bus has one user).
+//! unchanged; the scenario's `entries` are the ROM collection ([`MockGameData`]) and the systems
+//! are the image's `systems.toml` ([`image_systems`]). A process says which scenario app it is
+//! with `RUYA_MOCK_APP=<name>` in its environment (none: the scenario's `default_app`); a name the
+//! scenario lacks is an unsandboxed caller (`not-an-app`). Every caller is the scenario's `profile` (the session bus has one user).
 //! [`MockIface`] is the control interface, `api/dbus/org.ruyaos.Platform1Mock.xml`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,7 +22,10 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
-use ruya_ids::{user_of, valid_profile_id};
+use ruya_ids::{
+    plain_text, user_of, valid_entry_id, valid_profile_id, valid_system_id, MAX_ENTRY_MEMBERS,
+};
+use ruya_systems::Systems;
 use serde::{Deserialize, Serialize};
 use zbus::{interface, Connection};
 
@@ -29,7 +33,6 @@ use std::sync::Mutex;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
-use crate::capabilities::sample_systems;
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, Directory};
 use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
@@ -90,6 +93,110 @@ pub struct Scenario {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub admins: BTreeSet<String>,
     pub apps: BTreeMap<String, ScenarioApp>,
+    /// The ROM collection, GameData1's entries (RUY-1307); absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<ScenarioEntry>,
+}
+
+/// One entry of the scenario's ROM collection, as GameData1's index holds one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioEntry {
+    /// Its entry id: 32 lowercase hex characters.
+    pub id: String,
+    /// A system of the image's systems.toml.
+    pub system: String,
+    /// Its title; absent: the first member's name without its extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its region, as an identification database names it; absent: unknown (the record has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// The member whose SHA-1 is the record's (ADR-048 A10 point 6: for an m3u its first disc).
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub primary: usize,
+    /// 1 to 128 members, in OpenRom's order.
+    pub members: Vec<ScenarioMember>,
+}
+
+fn is_first(n: &usize) -> bool {
+    *n == 0
+}
+
+impl ScenarioEntry {
+    /// The title the record serves.
+    pub fn title(&self) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            let first = self.members.first().map_or("", |m| m.name.as_str());
+            Path::new(first)
+                .file_stem()
+                .map_or(first, |s| s.to_str().unwrap_or(first))
+                .to_owned()
+        })
+    }
+}
+
+/// One member of a scenario entry: its file name and its bytes, from exactly one of `file` and
+/// `text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioMember {
+    /// A plain file name (`ruya_fs::valid_file_name`, the rule GameData1 imports and serves by).
+    pub name: String,
+    /// A file whose bytes it serves, relative to the scenario file's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Or these bytes: the text, UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// The image's systems (`ruya_systems::IMAGE_SYSTEMS`, built in), through the one parser: the
+/// systems the mock knows (`roms.<system>` keys, a scenario entry's system) are the image's.
+pub fn image_systems() -> Result<Systems, String> {
+    Systems::parse(ruya_systems::IMAGE_SYSTEMS)
+}
+
+/// Why the entry `e` cannot be served, given the systems the image knows. Its member names are the
+/// rule GameData1 holds its own to (`ruya_fs::valid_file_name`, ruya-gamedata's layout), never a
+/// copy: a scenario cannot serve a name the console never would.
+fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
+    if !valid_entry_id(&e.id) {
+        return Some("its id is not an entry id (32 lowercase hex)".into());
+    }
+    if !valid_system_id(&e.system) || !systems.contains(&e.system) {
+        return Some(format!("{:?} is not a system of systems.toml", e.system));
+    }
+    for (what, text) in [("title", &e.title), ("region", &e.region)] {
+        if text
+            .as_deref()
+            .is_some_and(|t| t.is_empty() || !plain_text(t))
+        {
+            return Some(format!("its {what} is empty or has a control character"));
+        }
+    }
+    if e.members.is_empty() || e.members.len() > MAX_ENTRY_MEMBERS {
+        return Some(format!(
+            "{} members, not 1 to {MAX_ENTRY_MEMBERS}",
+            e.members.len()
+        ));
+    }
+    if e.primary >= e.members.len() {
+        return Some(format!("its primary {} names no member", e.primary));
+    }
+    let mut names = BTreeSet::new();
+    for m in &e.members {
+        if !ruya_fs::valid_file_name(&m.name) {
+            return Some(format!("{:?} is not a plain file name", m.name));
+        }
+        if !names.insert(m.name.as_str()) {
+            return Some(format!("{:?} is there twice", m.name));
+        }
+        if m.file.is_some() == m.text.is_some() {
+            return Some(format!("{:?} needs exactly one of file and text", m.name));
+        }
+    }
+    None
 }
 
 impl Scenario {
@@ -124,6 +231,18 @@ impl Scenario {
         if let Some(d) = &s.default_app {
             if !s.apps.contains_key(d) {
                 return Err(format!("default_app {d:?} is not in apps"));
+            }
+        }
+        if !s.entries.is_empty() {
+            let systems = image_systems().map_err(|e| format!("the image's systems.toml: {e}"))?;
+            let mut ids = BTreeSet::new();
+            for e in &s.entries {
+                if let Some(problem) = entry_problem(e, &systems) {
+                    return Err(format!("entry {:?}: {problem}", e.id));
+                }
+                if !ids.insert(e.id.as_str()) {
+                    return Err(format!("entry {:?} is there twice", e.id));
+                }
             }
         }
         Ok(s)
@@ -310,8 +429,8 @@ pub const IMAGE_MANAGER_APPS: &str =
     include_str!("../../../image/rootfs/usr/share/ruyaos/platform/manager-apps");
 
 /// The mock's core: the service's [`Platform`] with every served capability, the scenario's
-/// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed) and the
-/// image's manager apps.
+/// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed), the
+/// image's systems and the image's manager apps.
 pub fn core(
     scenario: Arc<Scenario>,
     processes: Box<dyn Processes>,
@@ -331,8 +450,12 @@ pub fn core(
         store,
         Registry::served()?,
     )
-    .with_systems(sample_systems())
     .with_manager_apps(manager_apps);
+    // Unread, every `roms.<system>` key fails closed, as on a console whose file is unreadable.
+    match image_systems() {
+        Ok(systems) => door = door.with_systems(systems),
+        Err(err) => eprintln!("ruya-platform-mock: no systems known: {err}"),
+    }
     door.follow_profiles(scenario.directory(), scenario.active(), Instant::now());
     Ok(Arc::new(Mutex::new(door)))
 }
@@ -369,48 +492,112 @@ door_dbus::lifecycle_interface!(
     MockLifecycle
 );
 
-/// The mock's ROM collection (RUY-1357; entries from the scenario file are RUY-1307's): one
-/// multi-disc set of [`MOCK_MEMBERS`], small files the mock writes into its state folder and
-/// opens read-only for `OpenEntry`. It answers GameData1's two calls the door makes, with the
+/// The mock's ROM collection (RUY-1357; from the scenario's `entries` since RUY-1307): the
+/// members' bytes written into its state folder (`<id>/<name>`, each 0444) and opened read-only for
+/// `OpenEntry`, each record's SHA-1s computed from the bytes served (ADR-048 A10 point 6: the
+/// record's is its primary member's). It answers GameData1's two calls the door makes, with the
 /// Entry record of GameData1.xml, and counts every call (`Platform1Mock.GameDataCalls`), so a
-/// conformance case can show which answers needed the collection.
+/// conformance case can show which answers needed the collection; `Platform1Mock.RemoveEntry`
+/// takes an entry out, as a deletion in the ROM Manager would.
 pub struct MockGameData {
+    /// Read by `open_entry`, which opens files on Linux only.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     dir: PathBuf,
+    entries: Mutex<Vec<MockEntry>>,
     calls: AtomicU32,
 }
 
-/// The one entry of the mock's collection.
-pub const MOCK_ENTRY: &str = "00112233445566778899aabbccddeeff";
-pub const MOCK_SYSTEM: &str = "psx";
-/// The entry's members in OpenEntry's order: a playlist and its two discs.
-pub const MOCK_MEMBERS: [&str; 3] = [
-    "Mock Disc.m3u",
-    "Mock Disc (Disc 1).bin",
-    "Mock Disc (Disc 2).bin",
-];
-/// Each member's SHA-1 (made up: the files are the mock's own bytes); the record hash is the
-/// first disc's, as for an m3u (ADR-048 A10 point 6).
-const MEMBER_SHA1S: [&str; 3] = [
-    "1111111111111111111111111111111111111111",
-    "2222222222222222222222222222222222222222",
-    "3333333333333333333333333333333333333333",
-];
-pub const MOCK_SHA1: &str = MEMBER_SHA1S[1];
+struct MockEntry {
+    id: String,
+    system: String,
+    title: String,
+    region: Option<String>,
+    primary: usize,
+    /// (name, size, SHA-1) in OpenEntry's order.
+    members: Vec<(String, u64, String)>,
+}
+
+impl MockEntry {
+    fn sha1(&self) -> &str {
+        self.members.get(self.primary).map_or("", |m| m.2.as_str())
+    }
+
+    fn record(&self) -> Dict {
+        let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
+        let members: Vec<(String, u64, HashMap<String, String>)> = self
+            .members
+            .iter()
+            .map(|(name, size, sha1)| (name.clone(), *size, hashes(sha1)))
+            .collect();
+        let entries = [
+            ("id", Some(Value::from(self.id.as_str()))),
+            ("title", Some(Value::from(self.title.as_str()))),
+            ("system", Some(Value::from(self.system.as_str()))),
+            ("region", self.region.as_deref().map(Value::from)),
+            ("hashes", Some(Value::from(hashes(self.sha1())))),
+            ("members", Some(Value::from(members))),
+            ("available", Some(Value::from(true))),
+        ];
+        entries
+            .into_iter()
+            .filter_map(|(k, v)| v.map(|v| (k, v)))
+            .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+            .collect()
+    }
+}
+
+/// The SHA-1 of `bytes` in lowercase hex, as GameData1's records spell it.
+pub fn sha1_hex(bytes: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    format!("{:x}", Sha1::digest(bytes))
+}
+
+/// `err` with the path it is about.
+fn at(path: &Path, err: io::Error) -> io::Error {
+    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
+}
 
 impl MockGameData {
-    /// The collection, its files written into `dir` (made if missing).
-    pub fn new(dir: &Path) -> io::Result<MockGameData> {
-        std::fs::create_dir_all(dir)?;
-        let contents: [&[u8]; 3] = [
-            b"Mock Disc (Disc 1).bin\nMock Disc (Disc 2).bin\n",
-            b"disc one",
-            b"disc two",
-        ];
-        for (name, bytes) in MOCK_MEMBERS.iter().zip(contents) {
-            std::fs::write(dir.join(name), bytes)?;
+    /// The collection of `entries` (a parsed scenario's), its files written into `dir`, which is
+    /// the mock's own: whatever it held is removed first. A member's `file` is read relative to
+    /// `base`, the scenario file's folder.
+    pub fn new(dir: &Path, entries: &[ScenarioEntry], base: &Path) -> io::Result<MockGameData> {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(at(dir, err)),
+        }
+        std::fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+        let mut served = Vec::with_capacity(entries.len());
+        for e in entries {
+            let folder = dir.join(&e.id);
+            std::fs::create_dir(&folder).map_err(|err| at(&folder, err))?;
+            let mut members = Vec::with_capacity(e.members.len());
+            for m in &e.members {
+                let bytes = match (&m.file, &m.text) {
+                    (Some(file), _) => {
+                        let from = base.join(file);
+                        std::fs::read(&from).map_err(|err| at(&from, err))?
+                    }
+                    (None, text) => text.clone().unwrap_or_default().into_bytes(),
+                };
+                let path = folder.join(&m.name);
+                std::fs::write(&path, &bytes).map_err(|err| at(&path, err))?;
+                read_only(&path)?;
+                members.push((m.name.clone(), bytes.len() as u64, sha1_hex(&bytes)));
+            }
+            served.push(MockEntry {
+                id: e.id.clone(),
+                system: e.system.clone(),
+                title: e.title(),
+                region: e.region.clone(),
+                primary: e.primary,
+                members,
+            });
         }
         Ok(MockGameData {
             dir: dir.to_owned(),
+            entries: Mutex::new(served),
             calls: AtomicU32::new(0),
         })
     }
@@ -420,30 +607,34 @@ impl MockGameData {
         self.calls.load(Ordering::SeqCst)
     }
 
-    fn record(&self) -> Dict {
-        let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
-        let members: Vec<(String, u64, HashMap<String, String>)> = MOCK_MEMBERS
-            .iter()
-            .zip(MEMBER_SHA1S)
-            .map(|(name, sha1)| {
-                let size = std::fs::metadata(self.dir.join(name)).map_or(0, |m| m.len());
-                ((*name).to_owned(), size, hashes(sha1))
-            })
-            .collect();
-        let entries = [
-            ("id", Value::from(MOCK_ENTRY)),
-            ("title", Value::from("Mock Disc")),
-            ("system", Value::from(MOCK_SYSTEM)),
-            ("region", Value::from("World")),
-            ("hashes", Value::from(hashes(MOCK_SHA1))),
-            ("members", Value::from(members)),
-            ("available", Value::from(true)),
-        ];
-        entries
-            .into_iter()
-            .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
-            .collect()
+    /// Takes the entry `id` out of the collection (its files stay); false when it holds none.
+    pub fn remove(&self, id: &str) -> bool {
+        let Ok(mut entries) = self.entries.lock() else {
+            return false;
+        };
+        let before = entries.len();
+        entries.retain(|e| e.id != id);
+        if entries.len() == before {
+            return false;
+        }
+        eprintln!("ruya-platform-mock: entry {id} removed from the collection");
+        true
     }
+}
+
+/// The mode the mock gives a member's file: 0444, readable and never writable (GameData1 hands out
+/// files of its read-only view, ADR-048 A10 point 1).
+#[cfg(unix)]
+fn read_only(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).map_err(|e| at(path, e))
+}
+
+/// Off Unix the mock serves nothing (it cannot read a caller's pidfd); its tests write the files
+/// only, and the temporary folder must stay removable.
+#[cfg(not(unix))]
+fn read_only(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 impl GameData for MockGameData {
@@ -458,43 +649,49 @@ impl GameData for MockGameData {
         limit: u32,
     ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let takes = filter.system.as_ref().is_none_or(|s| s == MOCK_SYSTEM)
-            && filter
-                .sha1s
-                .as_ref()
-                .is_none_or(|l| l.iter().any(|s| s == MOCK_SHA1))
-            && filter
-                .ids
-                .as_ref()
-                .is_none_or(|l| l.iter().any(|i| i == MOCK_ENTRY));
-        if !takes || offset > 0 || limit == 0 {
-            return Ok(Vec::new());
-        }
-        Ok(vec![Entry {
-            id: MOCK_ENTRY.to_owned(),
-            system: MOCK_SYSTEM.to_owned(),
-            sha1: MOCK_SHA1.to_owned(),
-            record: self.record(),
-        }])
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let takes = |e: &&MockEntry| {
+            filter.system.as_ref().is_none_or(|s| *s == e.system)
+                && filter
+                    .sha1s
+                    .as_ref()
+                    .is_none_or(|l| l.iter().any(|s| s == e.sha1()))
+                && filter.ids.as_ref().is_none_or(|l| l.contains(&e.id))
+        };
+        Ok(entries
+            .iter()
+            .filter(takes)
+            .skip(offset as usize)
+            .take(limit as usize)
+            .map(|e| Entry {
+                id: e.id.clone(),
+                system: e.system.clone(),
+                sha1: e.sha1().to_owned(),
+                record: e.record(),
+            })
+            .collect())
     }
 
     #[cfg(target_os = "linux")]
     async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        if id != MOCK_ENTRY {
-            return Err(GameDataStatus::NotFound);
-        }
-        MOCK_MEMBERS
-            .iter()
+        let names: Vec<String> = {
+            let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+            let entry = entries
+                .iter()
+                .find(|e| e.id == id)
+                .ok_or(GameDataStatus::NotFound)?;
+            entry.members.iter().map(|m| m.0.clone()).collect()
+        };
+        let folder = self.dir.join(id);
+        names
+            .into_iter()
             .map(|name| {
-                let file = std::fs::File::open(self.dir.join(name)).map_err(|err| {
-                    eprintln!("ruya-platform-mock: {name} not opened: {err}");
+                let file = std::fs::File::open(folder.join(&name)).map_err(|err| {
+                    eprintln!("ruya-platform-mock: {id}/{name} not opened: {err}");
                     GameDataStatus::Failed
                 })?;
-                Ok((
-                    (*name).to_owned(),
-                    BusFd::from(std::os::fd::OwnedFd::from(file)),
-                ))
+                Ok((name, BusFd::from(std::os::fd::OwnedFd::from(file))))
             })
             .collect()
     }
@@ -585,6 +782,20 @@ impl MockIface {
         Status::Ok
     }
 
+    /// `RemoveEntry`: the entry `id` leaves the collection, as a deletion would take it.
+    fn remove(&self, id: &str) -> Status {
+        match arg(id, crate::limits::MAX_ROM_ID) {
+            Ok(id) if valid_entry_id(id) => {
+                if self.gd.remove(id) {
+                    Status::Ok
+                } else {
+                    Status::NotFound
+                }
+            }
+            _ => Status::InvalidArgument,
+        }
+    }
+
     fn set_fault(&self, member: &str, status: &str) -> Status {
         let (Ok(member), Ok(status)) = (arg(member, MAX_STATUS), arg_or_empty(status, MAX_STATUS))
         else {
@@ -645,6 +856,10 @@ impl MockIface {
 
     async fn game_data_calls(&self) -> (String, u32) {
         (Status::Ok.as_str().to_owned(), self.gd.calls())
+    }
+
+    async fn remove_entry(&self, id: &str) -> String {
+        self.remove(id).as_str().to_owned()
     }
 }
 
@@ -854,62 +1069,231 @@ mod tests {
         assert_eq!(s.scope_of("nope"), None);
     }
 
+    /// A scenario with entries: a 3-member m3u set whose primary is its first disc, a single file
+    /// read from a file beside the scenario, and a nes cartridge.
+    fn with_entries() -> serde_json::Value {
+        let mut v: serde_json::Value = serde_json::from_str(SCENARIO).expect("json");
+        v["entries"] = serde_json::json!([
+            {"id": SET, "system": "psx", "title": "Mock Disc", "region": "World", "primary": 1, "members": [
+                {"name": "Mock Disc.m3u", "text": "Mock Disc (Disc 1).bin\nMock Disc (Disc 2).bin\n"},
+                {"name": "Mock Disc (Disc 1).bin", "text": "disc one"},
+                {"name": "Mock Disc (Disc 2).bin", "text": "disc two"}
+            ]},
+            {"id": ONE, "system": "psx", "members": [{"name": "Solo.iso", "file": "solo.bin"}]},
+            {"id": CART, "system": "nes", "members": [{"name": "Cart.nes", "text": "cart"}]}
+        ]);
+        v
+    }
+
+    const SET: &str = "00112233445566778899aabbccddeeff";
+    const ONE: &str = "0123456789abcdef0123456789abcdef";
+    const CART: &str = "fedcba9876543210fedcba9876543210";
+
+    /// The collection of [`with_entries`], its `solo.bin` beside the scenario in `dir`.
+    fn collection(dir: &tempfile::TempDir) -> MockGameData {
+        let scenario = Scenario::parse(&with_entries().to_string()).expect("valid");
+        std::fs::write(dir.path().join("solo.bin"), b"solo bytes").expect("written");
+        MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path()).expect("served")
+    }
+
     fn mock(dir: &tempfile::TempDir) -> MockIface {
         let scenario = Arc::new(Scenario::parse(SCENARIO).expect("valid"));
         let store = Store::open(&dir.path().join("platform")).expect("opens");
         let core =
             core(scenario.clone(), Box::new(FakeProcesses::default()), store).expect("registers");
-        let gd = MockGameData::new(&dir.path().join("roms")).expect("written");
-        MockIface::new(core, scenario, Faults::default(), Arc::new(gd))
+        MockIface::new(core, scenario, Faults::default(), Arc::new(collection(dir)))
     }
 
-    /// The mock's collection is one 3-member set in order, found by its system, its record hash
-    /// and its id, and nothing else; every call is counted.
+    fn list(gd: &MockGameData, filter: Filter, offset: u32, limit: u32) -> Vec<String> {
+        futures_lite::future::block_on(gd.list_entries(&filter, offset, limit))
+            .expect("listed")
+            .into_iter()
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// RUY-1307: the scenario's entries are the collection, in its order, found by system, record
+    /// hash and id, paged; every call is counted.
     #[test]
-    fn the_mock_collection_is_one_set_and_counts_its_calls() {
+    fn the_scenarios_entries_are_the_collection_and_its_calls_are_counted() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let gd = MockGameData::new(dir.path()).expect("written");
-        let list = |filter: Filter| {
-            futures_lite::future::block_on(gd.list_entries(&filter, 0, 10))
-                .expect("listed")
-                .len()
-        };
+        let gd = collection(&dir);
         let some = |v: &str| Some(vec![v.to_owned()]);
-        assert_eq!(list(Filter::default()), 1);
+        let by = |filter: Filter| list(&gd, filter, 0, 10);
+        assert_eq!(by(Filter::default()), [SET, ONE, CART]);
+        let psx = Filter {
+            system: Some("psx".into()),
+            ..Filter::default()
+        };
+        assert_eq!(by(psx.clone()), [SET, ONE]);
+        assert_eq!(list(&gd, psx.clone(), 1, 10), [ONE], "paged");
+        assert_eq!(list(&gd, psx, 0, 1), [SET]);
+        let disc_one = sha1_hex(b"disc one");
         assert_eq!(
-            list(Filter {
-                sha1s: some(MOCK_SHA1),
+            by(Filter {
+                sha1s: some(&disc_one),
                 ..Filter::default()
             }),
-            1
+            [SET],
+            "an m3u's record hash is its primary's, the first disc"
         );
+        assert!(by(Filter {
+            sha1s: some(&sha1_hex(b"disc two")),
+            ..Filter::default()
+        })
+        .is_empty());
         assert_eq!(
-            list(Filter {
-                ids: some(MOCK_ENTRY),
-                ..Filter::default()
-            }),
-            1
-        );
-        assert_eq!(
-            list(Filter {
-                sha1s: some(MEMBER_SHA1S[0]),
-                ..Filter::default()
-            }),
-            0
-        );
-        assert_eq!(
-            list(Filter {
+            by(Filter {
+                ids: some(CART),
                 system: Some("nes".into()),
                 ..Filter::default()
             }),
-            0
+            [CART]
         );
-        assert_eq!(gd.calls(), 5);
-        let members: Vec<(String, u64, HashMap<String, String>)> =
-            Vec::try_from(gd.record()["members"].try_clone().expect("no fd")).expect("a(sta{ss})");
-        let names: Vec<&str> = members.iter().map(|m| m.0.as_str()).collect();
-        assert_eq!(names, MOCK_MEMBERS);
-        assert!(members.iter().all(|m| m.1 > 0), "{members:?}");
+        assert_eq!(gd.calls(), 7);
+    }
+
+    /// The record's SHA-1s are those of the bytes served, inline or from a file beside the
+    /// scenario; each file is written 0444 under `<state>/roms/<id>/<name>`.
+    #[test]
+    fn a_record_hashes_the_bytes_it_serves() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let page = futures_lite::future::block_on(gd.list_entries(&Filter::default(), 0, 10))
+            .expect("listed");
+        let members = |n: usize| -> Vec<(String, u64, HashMap<String, String>)> {
+            Vec::try_from(page[n].record["members"].try_clone().expect("no fd"))
+                .expect("a(sta{ss})")
+        };
+        let set = members(0);
+        let names: Vec<&str> = set.iter().map(|m| m.0.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Mock Disc.m3u",
+                "Mock Disc (Disc 1).bin",
+                "Mock Disc (Disc 2).bin"
+            ]
+        );
+        assert_eq!(set[1].1, 8);
+        // SHA-1 itself (FIPS 180's "abc" vector), so the record is held to the real digest.
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(set[2].2["sha1"], sha1_hex(b"disc two"));
+        assert_eq!(page[0].sha1, sha1_hex(b"disc one"));
+        let solo = members(1);
+        assert_eq!(
+            (solo[0].1, solo[0].2["sha1"].as_str()),
+            (10, sha1_hex(b"solo bytes").as_str())
+        );
+        assert_eq!(page[1].sha1, sha1_hex(b"solo bytes"));
+        let title_of = |e: &Entry<Dict>, k: &str| <&str>::try_from(&e.record[k]).map(str::to_owned);
+        let title = |n: usize| title_of(&page[n], "title");
+        assert_eq!(title(0).as_deref(), Ok("Mock Disc"));
+        assert_eq!(title(1).as_deref(), Ok("Solo"), "the first member's stem");
+        assert_eq!(title_of(&page[0], "region").as_deref(), Ok("World"));
+        assert!(!page[1].record.contains_key("region"), "unknown: absent");
+        let file = dir.path().join("roms").join(ONE).join("Solo.iso");
+        assert_eq!(std::fs::read(&file).expect("written"), b"solo bytes");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file)
+                .expect("there")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o444);
+        }
+        // A second start over the same state folder writes the collection afresh.
+        let again = MockGameData::new(&dir.path().join("roms"), &[], dir.path()).expect("served");
+        assert!(list(&again, Filter::default(), 0, 10).is_empty());
+        assert!(!file.exists());
+    }
+
+    /// RUY-1307: an entry the console could not serve is refused with its reason: a member name
+    /// that is not plain (the rule GameData1 imports and serves by, `ruya_fs::valid_file_name`;
+    /// its own tests are ruya-gamedata's layout and index tests), more than 128 members, a system
+    /// the image does not know, a bad id, a primary that names no member, no bytes or two sources.
+    #[test]
+    fn an_entry_the_console_could_not_serve_is_refused() {
+        let base = with_entries();
+        let with = |path: &[&str], value: serde_json::Value| {
+            let mut v = base.clone();
+            let mut at = &mut v["entries"][0];
+            for k in path {
+                at = match k.parse::<usize>() {
+                    Ok(n) => &mut at[n],
+                    Err(_) => &mut at[*k],
+                };
+            }
+            *at = value;
+            Scenario::parse(&v.to_string()).expect_err("refused")
+        };
+        for name in [
+            "../up.bin",
+            "a/b.bin",
+            "/etc/passwd",
+            ".hidden",
+            "",
+            "c:\\x.bin",
+        ] {
+            assert!(
+                with(&["members", "0", "name"], name.into()).contains("not a plain file name"),
+                "{name:?}"
+            );
+        }
+        assert!(with(&["members", "1", "name"], "Mock Disc.m3u".into()).contains("twice"));
+        let many: Vec<serde_json::Value> = (0..=MAX_ENTRY_MEMBERS)
+            .map(|n| serde_json::json!({"name": format!("t{n}.bin"), "text": "x"}))
+            .collect();
+        assert!(with(&["members"], many.into()).contains("129 members, not 1 to 128"));
+        assert!(with(&["members"], serde_json::json!([])).contains("0 members"));
+        assert!(with(&["system"], "zz".into()).contains("not a system of systems.toml"));
+        assert!(with(&["system"], "all".into()).contains("not a system of systems.toml"));
+        assert!(with(&["id"], "SET".into()).contains("not an entry id"));
+        assert!(with(&["primary"], 3.into()).contains("names no member"));
+        assert!(with(&["title"], "a\u{7}".into()).contains("control character"));
+        assert!(with(&["region"], "".into()).contains("region is empty"));
+        assert!(with(&["members", "0", "text"], serde_json::Value::Null)
+            .contains("exactly one of file and text"));
+        assert!(with(&["members", "0", "file"], "x.bin".into())
+            .contains("exactly one of file and text"));
+        let mut twice = base.clone();
+        twice["entries"][1]["id"] = SET.into();
+        assert!(Scenario::parse(&twice.to_string())
+            .expect_err("refused")
+            .contains("twice"));
+        // The largest entry passes.
+        let most: Vec<serde_json::Value> = (0..MAX_ENTRY_MEMBERS)
+            .map(|n| serde_json::json!({"name": format!("t{n}.bin"), "text": "x"}))
+            .collect();
+        let mut v = base.clone();
+        v["entries"][0]["members"] = most.into();
+        v["entries"][0]["primary"] = 0.into();
+        assert!(Scenario::parse(&v.to_string()).is_ok());
+    }
+
+    /// The mock knows the image's systems: one source with the console's `roms.<system>` keys.
+    #[test]
+    fn the_mock_knows_the_images_systems() {
+        let systems = image_systems().expect("the image's file parses");
+        for id in ["nes", "snes", "psx", "ps2"] {
+            assert!(systems.contains(id), "{id}");
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let m = mock(&dir);
+        let door = m.core.lock().expect("core");
+        assert!(door.systems().is_some_and(|s| s.contains("ps2")));
+    }
+
+    #[test]
+    fn remove_entry_takes_one_out() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let m = mock(&dir);
+        assert_eq!(m.remove(CART), Status::Ok);
+        assert_eq!(list(&m.gd, Filter::default(), 0, 10), [SET, ONE]);
+        assert_eq!(m.remove(CART), Status::NotFound);
+        assert_eq!(m.remove("nope"), Status::InvalidArgument);
+        assert_eq!(m.remove(&format!("{CART}\n")), Status::InvalidArgument);
     }
 
     #[test]

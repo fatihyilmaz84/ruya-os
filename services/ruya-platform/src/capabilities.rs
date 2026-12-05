@@ -173,9 +173,9 @@ pub fn known_system(key: &str, systems: Option<&Systems>) -> Result<(), Status> 
     }
 }
 
-/// A few systems for the tests and the developer mock (`nes`, `snes`, `psx`), so neither reads
-/// the image's file.
-#[cfg(any(test, feature = "dev-mock"))]
+/// A few systems for the tests (`nes`, `snes`, `psx`), so none reads the image's file. The
+/// developer mock knows the image's own (`mock::image_systems`, RUY-1307).
+#[cfg(test)]
 pub fn sample_systems() -> Systems {
     let block =
         |id: &str| format!("[[system]]\nid = \"{id}\"\nname = \"{id}\"\nlibretro = \"{id}\"\n");

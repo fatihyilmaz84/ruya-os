@@ -87,7 +87,10 @@
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
-#   seedids  prints the two entries' ids, the set's first (no change on the system)
+#            `seed big` also plants a third nes entry of 128 members, m000.bin to m127.bin, the primary
+#            m000.bin (the largest set, ADR-048 A10 point 3; for vm-platform-check.sh roms, RUY-1307)
+#   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
+#            third's
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
@@ -125,7 +128,7 @@ good="$(id_of 1)"; set3="$(id_of 2)"; wr="$(id_of 3)"; own="$(id_of 4)"; guest="
 link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
 ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
-seed_set="$(id_of 22)"; seed_one="$(id_of 23)"
+seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
 # ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
@@ -242,7 +245,7 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$mg_set" "$mg_one" "$id_unknown" "$id_known"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
     rmdir "$coll/$sys" "$coll/$needs" 2>/dev/null
@@ -461,18 +464,27 @@ check_xdev() {
     rm -rf "$outside"
 }
 
-# seed: a two-disc set and a single file, left in the collection for vm-library-check.sh roms (RUY-144).
+# The 128 member names of the big seed, in its order (the first the primary), comma-separated.
+big_members() { local n; for n in $(seq 0 127); do printf 'm%03d.bin' "$n"; [ "$n" = 127 ] || printf ','; done; }
+# seed [big]: a two-disc set and a single file, left in the collection for vm-library-check.sh roms (RUY-144);
+# with big also the set of 128 (vm-platform-check.sh roms, RUY-1307).
 seed() {
-    local m
-    echo "--- seed: a two-disc set and a single file, left for Library1"
+    local m specs=() want=2 word=two
+    echo "--- seed: a two-disc set and a single file${1:+ and a set of 128}, left for Library1 and the ROM door"
     backup_index
     entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
     for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do file "$coll" "$seed_set" "$m"; done
     file "$coll" "$seed_one" one.nes
-    write_index "$coll" "$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin" "$seed_one:one.nes" || { bad "cannot write $index"; return; }
+    specs=("$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin" "$seed_one:one.nes")
+    if [ "${1:-}" = big ]; then
+        entry "$coll" "$seed_big" || { bad "cannot make the entry of 128"; return; }
+        for m in $(big_members | tr ',' ' '); do file "$coll" "$seed_big" "$m"; done
+        specs+=("$seed_big:$(big_members)"); want=3; word=three
+    fi
+    write_index "$coll" "${specs[@]}" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
-    expect "the seeded entries are listed: two, the set once" "$(call ListEntries 'a{sv}uu' 0 0 10)" '^saa\{sv\} "ok" 2( |$)'
+    expect "the seeded entries are listed: $word, the set once" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" $want( |\$)"
     # Left for the library check: `clean` (or a failed seed, through the exit trap) removes them.
     [ "$fail" = 0 ] && planted=0
 }
@@ -885,8 +897,8 @@ check_access() {
 
 case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
-seedids) echo "$seed_set $seed_one"; exit 0 ;;
-seed) seed; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
+seedids) if [ "${2:-}" = big ]; then echo "$seed_set $seed_one $seed_big"; else echo "$seed_set $seed_one"; fi; exit 0 ;;
+seed) seed "${2:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev|import|access|manage|ident) ;;
 *) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|access|manage|ident|clean|seed|seedids]"; exit 2 ;;
 esac

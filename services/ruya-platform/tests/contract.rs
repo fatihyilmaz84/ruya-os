@@ -513,11 +513,21 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     }
     let dir = tempfile::tempdir().expect("temp dir");
     let scenario = Arc::new(
-        Scenario::parse(r#"{"profile": "p1", "profiles": ["p1"], "apps": {}}"#).expect("valid"),
+        Scenario::parse(
+            r#"{"profile": "p1", "profiles": ["p1"], "apps": {}, "entries": [
+                {"id": "00112233445566778899aabbccddeeff", "system": "psx", "region": "World", "members": [
+                    {"name": "a.cue", "text": "FILE \"a.bin\" BINARY"}, {"name": "a.bin", "text": "a"}
+                ]}
+            ]}"#,
+        )
+        .expect("valid"),
     );
     let store = Store::open(&dir.path().join("platform")).expect("opens");
     let core = mock::core(scenario.clone(), Box::new(NoProcesses), store).expect("registers");
-    let gd = Arc::new(MockGameData::new(&dir.path().join("roms")).expect("written"));
+    let gd = Arc::new(
+        MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+            .expect("written"),
+    );
     let after = Arc::new(async_executor::Executor::new());
     let objects = Objects::new(core, scenario, gd.clone(), after);
     assert_serves(FILE, &objects.lifecycle, &[]);
