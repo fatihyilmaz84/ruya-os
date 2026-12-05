@@ -12,7 +12,7 @@ Item {
     // The item the picture behind the bar fills (the shell): the items' x ranges are measured in it.
     property Item frame: null
     // What lies behind the bar (Shell.trayBackground()): { kind: "art" | "wallpaper" | "unknown" | "backdrop", source,
-    // aspect }.
+    // aspect, and for art `ready`: its picture has loaded }.
     property var behind: ({ kind: "backdrop", source: "", aspect: 0 })
     // The wallpaper's dim layer (the theme's ground at the wallpaper's effective dim).
     property real wallpaperDim: 0
@@ -24,6 +24,10 @@ Item {
     function bandAt(from, to) {
         void measured
         if (behind.kind !== "art" && behind.kind !== "wallpaper")
+            return null
+        // Art is measured once its picture has loaded (RUY-1480: a remote one is then read from the cache, not
+        // downloaded twice); until then it is not measured.
+        if (behind.kind === "art" && behind.ready !== true)
             return null
         const b = ArtPalette.bandOf(behind.source, behind.aspect, from, to)
         if (b.ok !== true)

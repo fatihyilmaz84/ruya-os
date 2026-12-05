@@ -89,9 +89,10 @@ Item {
         }
 
         // The C++ singletons, which the qmldir does not list (its .qml lines are the QML types): the host
-        // adapters, each from the shared build, on its defaults without a host.
+        // adapters and ArtPalette (RUY-1480), each from the shared build, the adapters on their defaults
+        // without a host.
         function test_host_adapters_resolve_on_their_defaults() {
-            for (const name of ["ThemeSource", "Sfx", "InputSource"]) {
+            for (const name of ["ThemeSource", "Sfx", "InputSource", "ArtPalette"]) {
                 verify(resolves(name), "singleton " + name)
                 const from = kitProbe.codeFileOf(root.seenSingleton)
                 verify(from.toLowerCase().indexOf("ruyakit") >= 0, name + " comes from the RuyaKit library: " + from)

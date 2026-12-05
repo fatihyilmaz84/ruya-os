@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Art card (04 §5): 16:9 art edge to edge (AppArt: the picture, else initials on a tint from
 // the id hash), the title on a caption fade at the bottom, a state pill in words and the card

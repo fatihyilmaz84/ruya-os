@@ -961,30 +961,6 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
-    <name>ArtCard</name>
-    <message>
-        <location filename="../qml/ArtCard.qml" line="+34"/>
-        <source>Closing</source>
-        <translation>Kapanıyor</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Running</source>
-        <translation>Çalışıyor</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Installing %1 %</source>
-        <translation>Yükleniyor %1 %</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Unavailable</source>
-        <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
-    </message>
-</context>
-<context>
     <name>AudioPane</name>
     <message>
         <location filename="../qml/AudioPane.qml" line="+181"/>

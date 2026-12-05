@@ -2,14 +2,26 @@
 
 // Private to the RuyaKit library: not installed, not included by a host. The hooks a host fills through
 // RuyaKit::setThemeProvider(), setSoundProvider() and setInputProvider() (RuyaKit.h), one per adapter
-// singleton (ThemeSource, Sfx, InputSource), and the one way each adapter's create() asks them.
+// singleton (ThemeSource, Sfx, InputSource), and the one way each adapter's create() asks them; and the
+// art fetchers of RuyaKit::setArtFetcher(), by scheme, which ArtPalette asks.
 
+#include "RuyaKit.h"
+
+#include <QHash>
 #include <QQmlEngine>
+#include <QString>
 #include <QtGlobal>
 
 #include <functional>
 
 namespace RuyaKit::Hooks {
+
+// The art fetchers by lower-case URL scheme, one registry per process (GUI thread only).
+inline QHash<QString, ArtFetcher> &artFetchers()
+{
+    static QHash<QString, ArtFetcher> fetchers;
+    return fetchers;
+}
 
 // One provider per adapter type and process: the host registers it before its first engine.
 template <typename T>

@@ -2,6 +2,30 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="en_US" sourcelanguage="en_US">
 <context>
+    <name>ArtCard</name>
+    <message>
+        <location filename="../qml/ArtCard.qml" line="+34"/>
+        <source>Closing</source>
+        <translation>Closing</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Running</source>
+        <translation>Running</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Installing %1 %</source>
+        <translation>Installing %1 %</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Unavailable</source>
+        <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
+        <translation>Unavailable</translation>
+    </message>
+</context>
+<context>
     <name>Glyphs</name>
     <message>
         <location filename="../qml/Glyphs.qml" line="+59"/>
