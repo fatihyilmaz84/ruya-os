@@ -68,6 +68,64 @@ foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.ps1") {
     if ($errors -and $errors.Count -gt 0) { $problems.Add("scripts/$($f.Name): does not parse: $($errors[0].Message)") }
 }
 
+# 1b2. No fixture asks for a permission the image's global override denies (RUY-1515, ADR-048 A15 (i) point 5): the
+# override negates it whatever the app's metadata says, so the grant would only break the check on the first image
+# that ships the global. A fixture that needs the permission carries what it needs (scripts/lib/vm-flatpak-rt.sh).
+# The tokens are read from image/security-baseline.json (flatpak_global_denies), so the list grows with the baseline.
+# The one exception is a fixture that tests the deny itself: its function header carries
+# `# lint-vm-checks: global-deny-probe`, which exempts that function (up to its closing `}` in column 0).
+function Get-VmGlobalDenyProblems([string]$Path, [string[]]$Denied) {
+    $found = New-Object System.Collections.Generic.List[string]
+    $exempt = $false
+    $markedAt = 0
+    $n = 0
+    foreach ($l in [IO.File]::ReadAllLines($Path)) {
+        $n++
+        if ($l -match '^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{.*#\s*lint-vm-checks:\s*global-deny-probe') { $exempt = $true; $markedAt = $n; continue }
+        if ($exempt) { if ($l -match '^\}') { $exempt = $false }; continue }
+        if ($l -match '^\s*#') { continue }
+        foreach ($t in $Denied) {
+            if ($l -match ('--filesystem=' + [regex]::Escape($t) + '(:(ro|rw|create))?(?![A-Za-z0-9_/.-])')) { $found.Add("${n}: grants --filesystem=$t, which the image's global override denies (carry what the fixture needs in its runtime: scripts/lib/vm-flatpak-rt.sh)") }
+        }
+    }
+    # fail closed: a marked function that never closes would exempt the rest of the file
+    if ($exempt) { $found.Add("${markedAt}: the global-deny-probe function has no closing } in column 0, so it exempts nothing") }
+    return $found
+}
+$baseline = Get-Content -Raw (Join-Path $Repo "image\security-baseline.json") | ConvertFrom-Json
+$deniedFs = @($baseline.flatpak_global_denies | ForEach-Object { $_.token } | Where-Object { $_ -like "--nofilesystem=*" } | ForEach-Object { $_.Substring("--nofilesystem=".Length) })
+if ($deniedFs.Count -eq 0) { $problems.Add("image/security-baseline.json: flatpak_global_denies lists no --nofilesystem= token (the global-deny rule has nothing to check)") }
+foreach ($f in @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-ChildItem (Join-Path $Scripts "spikes") -Filter "*.sh" -Recurse)) {
+    foreach ($p in @(Get-VmGlobalDenyProblems $f.FullName $deniedFs)) { $problems.Add("$($f.FullName.Substring($Repo.Length + 1) -replace '\\', '/'):$p") }
+}
+# the rule on fixtures: a planted grant (bare, with a mode, in a command that continues a line) fails, a token that only starts
+# like a denied one does not, a comment does not, and the marked function passes while a function after it does not
+$gd = Join-Path ([IO.Path]::GetTempPath()) ("ruya-globaldeny-" + [guid]::NewGuid().ToString("N") + ".sh")
+try {
+    $gdCases = @(
+        @{ name = "bare"; want = 1; lines = @('flatpak build-finish --command=run --filesystem=host-os "$d"') },
+        @{ name = "ro"; want = 1; lines = @('flatpak build-finish --command=run --socket=x11 --filesystem=host-os:ro "$d"') },
+        @{ name = "override"; want = 1; lines = @('flatpak override --system --filesystem=xdg-data:rw "$app"') },
+        @{ name = "continued"; want = 1; lines = @('flatpak build-finish --command=sh \', '    --filesystem=home \', '    "$d"') },
+        @{ name = "host"; want = 1; lines = @('flatpak build-finish --filesystem=host "$d"') },
+        @{ name = "allowed-token"; want = 0; lines = @('flatpak build-finish --command=run --filesystem=/var/tmp/x:ro --filesystem=xdg-data/sub "$d"') },
+        @{ name = "prefix-run-media"; want = 0; lines = @('flatpak build-finish --filesystem=/run/media:ro "$d"') },
+        @{ name = "prefix-xdg-run-sub"; want = 0; lines = @('flatpak build-finish --filesystem=xdg-run/pipewire-0 "$d"') },
+        @{ name = "exact-run"; want = 1; lines = @('flatpak build-finish --filesystem=/run:ro "$d"') },
+        @{ name = "exact-xdg-run"; want = 1; lines = @('flatpak override --filesystem=xdg-run "$d"') },
+        @{ name = "exact-tilde"; want = 1; lines = @('flatpak override --filesystem=~:rw "$d"') },
+        @{ name = "comment"; want = 0; lines = @('# the old fixture used --filesystem=host-os:ro') },
+        @{ name = "marked-function"; want = 0; lines = @('sb_setup() {   # lint-vm-checks: global-deny-probe (tests the deny)', '    flatpak build-finish --filesystem=host --filesystem=host-os "$d"', '}') },
+        @{ name = "marked-never-closed"; want = 1; lines = @('sb_setup() {   # lint-vm-checks: global-deny-probe', '    flatpak build-finish --filesystem=host-os "$d"') },
+        @{ name = "function-after-marked"; want = 1; lines = @('sb_setup() {   # lint-vm-checks: global-deny-probe', '    :', '}', 'other() {', '    flatpak build-finish --filesystem=host-os "$d"', '}') }
+    )
+    foreach ($c in $gdCases) {
+        [IO.File]::WriteAllText($gd, "#!/usr/bin/env bash`n" + ($c.lines -join "`n") + "`n")
+        $got = @(Get-VmGlobalDenyProblems $gd @("host", "host-os", "home", "xdg-data", "/run", "xdg-run", "~")).Count
+        if ($got -ne $c.want) { $problems.Add("global-deny fixture '$($c.name)': $got finding(s), want $($c.want)") }
+    }
+} finally { Remove-Item $gd -ErrorAction SilentlyContinue }
+
 # 1c. The modes line (RUY-860): the queue reads it, so it must say what the script dispatches.
 foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
     foreach ($p in @(Get-VmModesProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }

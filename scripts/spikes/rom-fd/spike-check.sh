@@ -16,7 +16,7 @@
 #   - two transient units running vm-roms-probe.py as those users, the door with ruya-platform.service's
 #     hardening, the stand-in with the same plus no access to anything but the collection;
 #   - a Flatpak test app whose only bus permission is --system-talk-name=org.ruyaos.SpikeDoor (and
-#     host-os:ro for the image's python3), so its calls go through xdg-dbus-proxy.
+#     a copy of the image's python3 in its runtime), so its calls go through xdg-dbus-proxy.
 # Modes:
 #   check  (default) every mode below
 #   facts  fact 1: the fds arrive in the sandbox and read; /proc/self/fd/N reopens read-only, never for
@@ -132,22 +132,18 @@ EOF
     start_gd ro || return 1
     systemd-run --quiet --unit=ruyaspike-door -p Type=dbus -p BusName="$door" -p User=ruyaspike-door "${hard[@]}" \
         /usr/bin/python3 -I "$bin/vm-roms-probe.py" door "$coll" || return 1
-    # The sandboxed client: a runtime with only sh and its libraries, python3 from the host through host-os.
-    mkdir -p "$work/rt/files" "$work/rt/usr/bin" "$work/rt/usr/lib64" "$work/$app/files/bin" "$work/$app/files/share"
-    cp /usr/bin/bash "$work/rt/usr/bin/sh" || return 1
-    for i in $(ldd /usr/bin/bash | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do cp "$i" "$work/rt/usr/lib64/"; done
-    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$work/rt/metadata"
-    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1 || return 1
-    py="$(readlink -f /usr/bin/python3)"
+    # The sandboxed client: a runtime with sh and a copy of the image's python3 (no host-os, RUY-1515).
+    . "$here/../../lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_python && rt_export || return 1
+    mkdir -p "$work/$app/files/bin" "$work/$app/files/share"
     cp "$here/../../vm-roms-probe.py" "$work/$app/files/share/"
     cat > "$work/$app/files/bin/probe" <<EOF
 #!/bin/sh
-export PYTHONHOME=/run/host/usr
-exec /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64 /run/host$py -I /app/share/vm-roms-probe.py "\$@"
+exec /usr/bin/python3 -I /app/share/vm-roms-probe.py "$@"
 EOF
     chmod 755 "$work/$app/files/bin/probe"
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=probe\n' "$app" "$rt" "$rt" > "$work/$app/metadata"
-    flatpak build-finish --command=probe --system-talk-name="$door" --filesystem=host-os:ro "$work/$app" >/dev/null 2>&1 || return 1
+    flatpak build-finish --command=probe --system-talk-name="$door" "$work/$app" >/dev/null 2>&1 || return 1
     flatpak build-export "$work/repo" "$work/$app" stable >/dev/null 2>&1 || return 1
     flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || return 1
     flatpak install --system -y --noninteractive "$remote" "$rt" "$app" >"$work/install.log" 2>&1 || { tail -5 "$work/install.log"; return 1; }
