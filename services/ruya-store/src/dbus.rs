@@ -13,7 +13,7 @@ use zbus::{fdo, interface, Connection};
 
 use crate::app::{App, Screenshot};
 use crate::flatpak::{
-    Appstream, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteApp,
+    Appstream, Cancel, Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready, RemoteApp,
     RemoteInfo,
 };
 use crate::jobs::JobInfo;
@@ -52,8 +52,9 @@ impl Flatpak for DynFlatpak {
         op: &Operation,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
+        ready: &mut Ready<'_>,
     ) -> Result<(), FlatpakError> {
-        (**self).run(op, cancel, progress)
+        (**self).run(op, cancel, progress, ready)
     }
     fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError> {
         (**self).add_remote(name, url)
@@ -677,8 +678,9 @@ mod tests {
             op: &Operation,
             cancel: &Cancel,
             progress: &mut dyn FnMut(Progress),
+            ready: &mut Ready<'_>,
         ) -> Result<(), FlatpakError> {
-            self.0.run(op, cancel, progress)
+            self.0.run(op, cancel, progress, ready)
         }
         fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError> {
             self.0.add_remote(name, url)

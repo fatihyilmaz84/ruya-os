@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use crate::app::valid_remote_name;
 use crate::flatpak::{
     classify_error, parse_ids, parse_installed, parse_remote_ls, parse_remotes, Appstream, Cancel,
-    Flatpak, FlatpakError, InstalledApp, Operation, Progress, RemoteApp, RemoteInfo, NO_KEY,
+    Flatpak, FlatpakError, InstalledApp, Operation, Progress, Ready, RemoteApp, RemoteInfo, NO_KEY,
 };
 use ruya_flatpak::valid_app_id;
 
@@ -170,8 +170,9 @@ impl Flatpak for FlatpakCli {
         op: &Operation,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
+        ready: &mut Ready<'_>,
     ) -> Result<(), FlatpakError> {
-        crate::transaction::run(op, cancel, progress)?;
+        crate::transaction::run(op, cancel, progress, ready)?;
         if let Operation::Uninstall {
             id,
             delete_data: true,

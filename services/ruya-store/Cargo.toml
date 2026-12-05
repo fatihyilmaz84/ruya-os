@@ -26,4 +26,5 @@ libflatpak = "0.7"  # transactions with bytes and a cancel (RUY-28: the CLI prin
 
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
+ruya-keyfile = { path = "../ruya-keyfile" }  # the no-positive-escape test reads every written override (RUY-1482)
 tempfile = "3"

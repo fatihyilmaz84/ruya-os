@@ -51,7 +51,10 @@
 #                          (RUY-1456) the `sandbox` mode: the global override's link and file, the empty no-user
 #                          folder, FLATPAK_USER_DIR in the user manager, each withdrawal the fixture's probe reports,
 #                          a re-grant by a user override and Steam's start each can FAIL; the fixture asks for
-#                          every deny of security-baseline.json
+#                          every deny of security-baseline.json; (RUY-1482) its per-app half: the Store1 install of
+#                          a second fixture, a class left unnegated, a kept entry negated, the talk wildcard not
+#                          none and a class granted in the sandbox each can FAIL; that fixture holds one entry of
+#                          each per-app class and the kept ones
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -5444,8 +5447,11 @@ done
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
 # with the override in place), the user override's re-grant and Steam's start. One fake over flatpak, systemd-run,
 # systemctl, readlink, stat and busctl; FAKE_BUG breaks one fact. The fake's build-finish refuses a fixture that
-# does not ask for every deny of image/security-baseline.json, so the fixture follows the baseline.
-echo "== vm-platform-check.sh sandbox: the global Flatpak override, no user overrides, Steam (RUY-1456) =="
+# does not ask for every deny of image/security-baseline.json, so the fixture follows the baseline. RUY-1482, the
+# per-app half (amendment (b), (g)): the second fixture's build (the fake refuses one without an entry of each
+# class or without the kept ones), its install through Store1, the override the Store wrote (the fake prints what
+# the ready hook writes) and the fixture's /.flatpak-info, with gpg faked too.
+echo "== vm-platform-check.sh sandbox: the global Flatpak override, the per-app floor, no user overrides, Steam (RUY-1456, RUY-1482) =="
 sb="$tmp/sandbox"; mkdir -p "$sb/bin" "$sb/home"
 cat > "$sb/fake.py" <<'PYEOF'
 import json, os, sys
@@ -5459,23 +5465,65 @@ INST = "ruya-app-ruya-p1-com.valvesoftware.Steam.service"
 FILES = [".config/systemd/user/ruya-sandbox-escape.service", ".config/environment.d/ruya-sandbox-escape.conf",
          ".local/share/dbus-1/services/org.ruyaos.SandboxEscape.service"]
 override = os.path.join(home, ".local/share/flatpak/overrides", APP)
+# The per-app half (RUY-1482): the fixture the Store installs, and what the Store keeps of its entries.
+FLOOR = "org.ruyaos.TestSandboxFloor"
+KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro"]
+# One entry of each per-app class, by its start (the fake refuses a fixture that lacks one).
+CLASSES = ["xdg-run/", "/run/", "/var/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home"]
+TALK = "org.freedesktop.*"
 try:
     st = json.load(open(state_file))
 except OSError:
     st = {"steam": False}
 def save():
     json.dump(st, open(state_file, "w"))
+def floor_entries():
+    return [e for e in st.get("floor_fs", []) if e not in KEPT]
+if tool == "gpg":
+    if "--list-keys" in args:
+        print("pub:u:255:22:0123456789ABCDEF:1700000000:::u:::scESC:")
+    sys.exit(0)
 if tool == "flatpak":
+    if args[0] == "build-finish" and args[-1].endswith("/floor/app"):
+        fs = [a.split("=", 1)[1] for a in args if a.startswith("--filesystem=")]
+        has = lambda start: any(e.startswith(start) and e not in KEPT for e in fs)
+        if not all(has(c) for c in CLASSES) or not all(k in fs for k in KEPT) or "--talk-name=" + TALK not in args:
+            sys.exit(1)
+        st["floor_fs"] = fs
+        save()
+        sys.exit(0)
     if args[0] == "build-finish":
         base = json.load(open(os.environ["FAKE_BASELINE"], encoding="utf-8"))
         grants = [d["token"].replace("--no-talk-name=", "--talk-name=").replace("--nosocket=", "--socket=").replace("--nofilesystem=", "--filesystem=")
                   for d in base["flatpak_global_denies"]]
         sys.exit(0 if all(g in args for g in grants) else 1)
     if args[0] == "info":
+        if args[-1] == FLOOR:
+            sys.exit(0 if st.get("floor") else 1)
         sys.exit(0 if args[-1] == STEAM and os.environ.get("FAKE_STEAM") else 1)
+    if args[0] == "override" and "--show" in args and args[-1] == FLOOR:
+        # What ruya-store's ready hook wrote before the deploy.
+        negated = ["!" + e for e in floor_entries()]
+        if "floor_missing" in bugs:
+            negated = negated[1:]
+        if "floor_kept" in bugs:
+            negated.append("!/run/media")
+        print("[Context]\nfilesystems=" + "".join(n + ";" for n in negated))
+        if "floor_talk" not in bugs:
+            print("\n[Session Bus Policy]\n" + TALK + "=none")
+        sys.exit(0)
     if args[0] == "override" and "--user" in args and "override_none" not in bugs:
-        os.makedirs(os.path.dirname(override), exist_ok=True)
-        open(override, "w").write("[Context]\nsockets=session-bus;\n")
+        path = override if args[-1] == APP else os.path.join(home, ".local/share/flatpak/overrides", args[-1])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write("[Context]\nsockets=session-bus;\n")
+    sys.exit(0)
+if tool == "systemd-run" and args[-3] == FLOOR:
+    # The fixture's /.flatpak-info: the system override negates the classes, the user override is never read.
+    regrant = "floor_regrant" in bugs
+    fs = [e if regrant else "!" + e for e in floor_entries()] + KEPT
+    print("info filesystems=" + "".join(e + ";" for e in fs))
+    print("info " + TALK + "=" + ("talk" if regrant else "none"))
+    print("probe end")
     sys.exit(0)
 if tool == "systemd-run":
     if args[-4:-1] != ["--command=sh", APP, "-c"] or "noprobe" in bugs:
@@ -5520,9 +5568,21 @@ elif method == "Stop":
     st["steam"] = False
     save()
     print('s "ok"')
+elif method == "Search":
+    print('aa{sv} 1 2 "id" s "%s" "installed" b false' % FLOOR)
+elif method == "Install":
+    if "floor_install" in bugs:
+        print('ss "unknown-app" ""')
+    else:
+        st["floor"] = True
+        save()
+        print('ss "ok" "job-1"')
+elif method == "ListJobs":
+    print('aa{sv} 0')
 PYEOF
-for t in flatpak ldd systemd-run busctl; do
-    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sb/fake.py" "$t" > "$sb/bin/$t"; chmod +x "$sb/bin/$t"
+# MSYS2_ARG_CONV_EXCL: on a Windows host Git Bash would turn --filesystem=/run/... into a C: path for python.
+for t in flatpak ldd systemd-run busctl gpg; do
+    printf '#!/bin/sh\nMSYS2_ARG_CONV_EXCL="--filesystem=" exec "%s" "%s" %s "$@"\n' "$realpy" "$sb/fake.py" "$t" > "$sb/bin/$t"; chmod +x "$sb/bin/$t"
 done
 # The paths the check compares are printed by sh (a Windows python would print them as C: paths).
 cat > "$sb/bin/systemctl" <<SHIMEOF
@@ -5558,6 +5618,14 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "the fixture: ~/.config/environment.d/ruya-sandbox-escape.conf was not written" \
     "the fixture: ~/.local/share/dbus-1/services/org.ruyaos.SandboxEscape.service was not written" \
     "as ruya-p1: a user override re-grants them" "with the user override: org.freedesktop.Flatpak is not reachable" \
+    "PASS: Store1.Install of the per-app fixture: ss \"ok\" \"job-1\"" "PASS: the per-app fixture is installed through the Store" \
+    "PASS: the Store negated xdg-run/ruya-floor before the deploy" "PASS: the Store negated /var/run/dbus before the deploy" \
+    "PASS: the Store negated ~/.config/ruya-floor before the deploy" "PASS: the Store negated /var/home before the deploy" \
+    "PASS: no negation for the kept /run/media:ro" "PASS: no negation for the kept /run/ruya-ui:ro" \
+    "PASS: no negation for the kept /run/udev:ro" "PASS: the Store set org.freedesktop.* to none" \
+    "PASS: as ruya-p1: a user override re-grants the per-app classes" \
+    "PASS: the per-app fixture's sandbox is not granted xdg-config/ruya-floor" "PASS: the per-app fixture keeps /run/media:ro" \
+    "PASS: the per-app fixture may not talk to org.freedesktop.*" \
     "Launch Steam: ok" "Steam's sandbox runs (app-flatpak-com.valvesoftware.Steam-77.scope" "Steam still runs" "ALL CHECKS PASSED"; do
     expect_contains "platform sandbox: $want" "$out" "$want"
 done
@@ -5577,6 +5645,11 @@ for case in "link:FAIL: $sb/global: '/etc/elsewhere'" "file:FAIL: $sb/no-such-fi
     "write:FAIL: the fixture: the fixture wrote ~/.config/systemd/user/ruya-sandbox-escape.service" \
     "regrant:FAIL: with the user override: the fixture reached org.freedesktop.Flatpak" \
     "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
+    "floor_install:FAIL: Store1.Install of org.ruyaos.TestSandboxFloor: ss \"unknown-app\"" \
+    "floor_missing:FAIL: the override of org.ruyaos.TestSandboxFloor has no !xdg-run/ruya-floor" \
+    "floor_kept:FAIL: the override of org.ruyaos.TestSandboxFloor names the kept /run/media:ro" \
+    "floor_talk:FAIL: the override of org.ruyaos.TestSandboxFloor does not set org.freedesktop.* to none" \
+    "floor_regrant:FAIL: the per-app fixture's sandbox is granted xdg-run/ruya-floor" \
     "steam_noscope:FAIL: no Steam scope 3 s after the Launch" "steam_dies:FAIL: Steam ended after its start"; do
     out="$(FAKE_STEAM=1 FAKE_BUG="${case%%:*}" sandbox)"
     expect_contains "platform sandbox: ${case%%:*} FAILs" "$out" "${case#*:}"

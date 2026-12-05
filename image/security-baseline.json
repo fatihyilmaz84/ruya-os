@@ -441,7 +441,7 @@
       "reason": "the user manager's private socket and notify sockets (by reasoning, RUY-1452)"
     }
   ],
-  "flatpak_run_sockets": [
+  "flatpak_run_keep": [
     {
       "path": "xdg-run/pipewire-0",
       "reason": "PipeWire's socket: Steam asks for it read-only (Flathub metadata on the Dell, 2026-12-05); the console's sound route for apps that use PipeWire directly"
@@ -449,6 +449,12 @@
     {
       "path": "/run/udev",
       "reason": "the udev database, read-only: Steam (and SDL) find controllers and their hotplug through it (Steam's Flathub metadata asks /run/udev:ro); the control sockets in it are root-only"
+    }
+  ],
+  "flatpak_run_data_ro": [
+    {
+      "path": "/run/ruya-ui",
+      "reason": "ADR-015 A2.3's console data for apps (0750 ruya-shell plus a per-profile ACL, files only, no socket or bus): kept read-only with what lies below it, any writable spelling negated (ADR-048 A15 amendment (g))"
     }
   ]
 }

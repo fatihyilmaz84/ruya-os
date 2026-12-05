@@ -5,9 +5,13 @@
 //! of the contract (`network`, `home-files`, ...; `appstream::permissions` is this module's
 //! reading of a metadata file) and decides what the console may withdraw, as fixed argument lists
 //! for `flatpak override --system`. An override built from these lists only withdraws: it never
-//! grants what the app does not ask for. Pure; the command itself runs in `flatpak_cli.rs`.
+//! grants what the app does not ask for. [`render`] is the one writer of a whole override: the
+//! sandbox floor (`ruya_flatpak::escape`, ADR-048 A15 amendment (b)) and the withdrawals, in
+//! one keyfile. Pure; the command and the file write run in `flatpak_cli.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use ruya_flatpak::escape;
 
 /// The permission keys of the contract (Store1.xml, App record `permissions`), in its
 /// plain-language order.
@@ -123,11 +127,42 @@ impl Context {
             .filter(move |(path, granted)| **granted && filesystem_key(path) == Some(key))
             .map(|(path, _)| path.as_str())
     }
+
+    /// What this override withdraws, as the arguments that write it again ([`render`]): each
+    /// negated entry, each bus name set to `none`, and the controllers and GPU kept beside a
+    /// withdrawal of all devices (`withdraw_args`). Every other grant is left out.
+    pub fn withdrawal_args(&self) -> Vec<String> {
+        let negated = |list: &BTreeMap<String, bool>, option: &str| -> Vec<String> {
+            list.iter()
+                .filter(|(_, granted)| !**granted)
+                .map(|(name, _)| format!("{option}={name}"))
+                .collect()
+        };
+        let mut args = negated(&self.shared, "--unshare");
+        args.extend(negated(&self.sockets, "--nosocket"));
+        args.extend(negated(&self.devices, "--nodevice"));
+        if self.devices.get("all") == Some(&false) {
+            args.extend(
+                KEPT_DEVICES
+                    .iter()
+                    .filter(|d| self.devices.get(**d) == Some(&true))
+                    .map(|d| format!("--device={d}")),
+            );
+        }
+        args.extend(negated(&self.filesystems, "--nofilesystem"));
+        args.extend(
+            self.session_bus
+                .iter()
+                .filter(|(_, policy)| policy.as_str() == "none")
+                .map(|(name, _)| format!("--no-talk-name={name}")),
+        );
+        args
+    }
 }
 
-/// `xdg-download:ro` -> `xdg-download`.
+/// `xdg-download:ro` -> `xdg-download` (`escape::split_mode`, the one reading of the mode).
 fn filesystem_path(entry: &str) -> &str {
-    entry.split(':').next().unwrap_or(entry)
+    escape::split_mode(entry).0
 }
 
 /// Which key a filesystem path belongs to: the whole system (`host`, `host-os`, `host-etc`, an
@@ -242,6 +277,73 @@ pub fn rewithdraw_args(metadata: &Context, keys: &[String], device_input: bool) 
         .filter_map(|k| withdraw_args(metadata, k, device_input).ok())
         .flatten()
         .collect()
+}
+
+/// The whole override of an app: `withdrawals` (`withdraw_args`, `rewithdraw_args`,
+/// `Context::withdrawal_args`), then its sandbox floor, the negations `escape::negations` finds in
+/// the `metadata` about to run and in the grants of the override there now (`over`), so an escape
+/// written into it by hand is negated too. A later argument of the same entry replaces an earlier
+/// one. Only negations and the kept devices are taken (anything else is an error), so the result
+/// never grants an escape; "" when there is nothing to write. A text the keyfile reader cannot
+/// read is an error: the caller writes nothing and fails.
+pub fn render(metadata: &str, over: &str, withdrawals: &[String]) -> Result<String, String> {
+    let floor_of = |text: &str, what: &str| {
+        escape::negations(text).map_err(|e| format!("the {what} cannot be read: {e}"))
+    };
+    // Sorted, each once: the same inputs always render the same text.
+    let floor: BTreeSet<String> = floor_of(metadata, "metadata")?
+        .into_iter()
+        .chain(floor_of(over, "override")?)
+        .collect();
+    // `[Context]` lists in Flatpak's order of keys, then the bus names.
+    let mut lists: [(&str, Vec<String>); 4] = [
+        ("shared", Vec::new()),
+        ("sockets", Vec::new()),
+        ("devices", Vec::new()),
+        ("filesystems", Vec::new()),
+    ];
+    let mut bus: Vec<String> = Vec::new();
+    for arg in withdrawals.iter().chain(&floor) {
+        let (option, name) = arg
+            .split_once('=')
+            .filter(|(_, name)| !name.is_empty())
+            .ok_or_else(|| format!("not a withdrawal: {arg}"))?;
+        let (key, entry) = match option {
+            "--unshare" => ("shared", format!("!{name}")),
+            "--nosocket" => ("sockets", format!("!{name}")),
+            "--nodevice" => ("devices", format!("!{name}")),
+            "--device" if KEPT_DEVICES.contains(&name) => ("devices", name.to_owned()),
+            "--nofilesystem" => ("filesystems", format!("!{name}")),
+            "--no-talk-name" => {
+                bus.retain(|n| n != name);
+                bus.push(name.to_owned());
+                continue;
+            }
+            _ => return Err(format!("not a withdrawal: {arg}")),
+        };
+        if let Some((_, list)) = lists.iter_mut().find(|(k, _)| *k == key) {
+            list.retain(|e| e.trim_start_matches('!') != name);
+            list.push(entry);
+        }
+    }
+    let mut out = String::new();
+    if lists.iter().any(|(_, list)| !list.is_empty()) {
+        out.push_str("[Context]\n");
+        for (key, list) in lists.iter().filter(|(_, list)| !list.is_empty()) {
+            let items: String = list.iter().map(|e| format!("{e};")).collect();
+            out.push_str(&format!("{key}={items}\n"));
+        }
+    }
+    if !bus.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("[Session Bus Policy]\n");
+        for name in &bus {
+            out.push_str(&format!("{name}=none\n"));
+        }
+    }
+    Ok(out)
 }
 
 /// Whether the Flatpak that printed `version` (`flatpak --version`: "Flatpak 1.18.4") has
@@ -483,5 +585,94 @@ mod tests {
             ])
         );
         assert!(rewithdraw_args(&app, &[], true).is_empty());
+    }
+
+    // ---- The one renderer (RUY-1482) ----
+
+    #[test]
+    fn render_writes_the_withdrawals_then_the_floor_of_metadata_and_override() {
+        let metadata = "[Context]\nshared=network;\nfilesystems=xdg-run/x;/run/media;home;\n\n\
+                        [Session Bus Policy]\norg.freedesktop.*=talk\n";
+        // A hand-written grant of an escape in the override is negated too.
+        let over = "[Context]\nfilesystems=/run/dbus:ro;\n";
+        let withdrawals = args(&[
+            "--unshare=network",
+            "--nodevice=all",
+            "--device=input",
+            "--device=dri",
+        ]);
+        assert_eq!(
+            render(metadata, over, &withdrawals),
+            Ok("[Context]\nshared=!network;\ndevices=!all;input;dri;\n\
+                filesystems=!/run/dbus;!xdg-run/x;\n\n\
+                [Session Bus Policy]\norg.freedesktop.*=none\n"
+                .to_owned())
+        );
+        assert_eq!(render("", "", &[]), Ok(String::new()));
+        assert_eq!(
+            render("", "", &args(&["--no-talk-name=a.b.*"])),
+            Ok("[Session Bus Policy]\na.b.*=none\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn render_takes_an_entry_once_the_later_one_winning() {
+        assert_eq!(
+            render(
+                "[Context]\nfilesystems=xdg-run/x;\n",
+                "",
+                &args(&[
+                    "--nofilesystem=xdg-run/x",
+                    "--nodevice=input",
+                    "--device=input"
+                ])
+            ),
+            Ok("[Context]\ndevices=input;\nfilesystems=!xdg-run/x;\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn render_never_writes_a_grant() {
+        for grant in [
+            "--filesystem=home",
+            "--share=network",
+            "--socket=session-bus",
+            "--talk-name=org.freedesktop.Flatpak",
+            "--device=all",
+            "--nofilesystem=",
+            "network",
+        ] {
+            assert!(render("", "", &args(&[grant])).is_err(), "{grant}");
+        }
+    }
+
+    #[test]
+    fn render_fails_on_a_text_it_cannot_read() {
+        assert!(render("not a keyfile", "", &[]).is_err());
+        assert!(render("", "[Context]\nnot a line\n", &[]).is_err());
+    }
+
+    #[test]
+    fn an_overrides_withdrawals_are_its_negations_and_the_kept_devices() {
+        let over = Context::parse(
+            "[Context]\nshared=!network;ipc;\nsockets=!x11;wayland;\ndevices=!all;input;dri;kvm;\n\
+             filesystems=!home;/srv;!xdg-run/x:ro;\n\n[Session Bus Policy]\na.b=none\nc.d=talk\n",
+        );
+        assert_eq!(
+            over.withdrawal_args(),
+            args(&[
+                "--unshare=network",
+                "--nosocket=x11",
+                "--nodevice=all",
+                "--device=input",
+                "--device=dri",
+                "--nofilesystem=home",
+                "--nofilesystem=xdg-run/x",
+                "--no-talk-name=a.b",
+            ])
+        );
+        // Without `!all`, a device grant is no withdrawal.
+        let plain = Context::parse("[Context]\ndevices=input;dri;\n");
+        assert!(plain.withdrawal_args().is_empty());
     }
 }

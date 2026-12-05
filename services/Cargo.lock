@@ -1481,6 +1481,8 @@ dependencies = [
 name = "ruya-flatpak"
 version = "0.1.0"
 dependencies = [
+ "ruya-keyfile",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1722,6 +1724,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "ruya-calendar",
+ "ruya-flatpak",
  "ruya-play-format",
  "serde",
  "serde_json",
@@ -1862,6 +1865,7 @@ dependencies = [
  "ruya-flatpak",
  "ruya-fs",
  "ruya-jobs",
+ "ruya-keyfile",
  "serde",
  "serde_json",
  "tempfile",

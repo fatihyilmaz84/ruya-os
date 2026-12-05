@@ -8,9 +8,11 @@
 #      Policy], --nosocket=S is `!S` in [Context] sockets, --nofilesystem=F is `!F` in [Context]
 #      filesystems. Any other group, key or entry (a grant above all) is a finding, and so is a deny
 #      of the list the file lacks;
-#   3. "flatpak_run_sockets" (what Steam and the first-party apps keep under the runtime folder and
+#   3. "flatpak_run_keep" (what Steam and the first-party apps keep under the runtime folder and
 #      /run, amendment (b)) names xdg-run/<x> or /run/<x> paths with a reason, none of them a denied
-#      filesystem or under xdg-run/app (always kept);
+#      filesystem or under xdg-run/app (always kept); "flatpak_run_data_ro" (console data apps may
+#      read under /run, amendment (g)) names /run/<x> paths with a reason. ruya_flatpak::escape
+#      holds the same lists (its test reads this file);
 #   4. a tmpfiles.d file makes `d /var/lib/flatpak/overrides` and links
 #      `L+ /var/lib/flatpak/overrides/global` to the image file (bootc never updates /var);
 #   5. a rootfs/usr/lib/systemd/user.conf.d file sets DefaultEnvironment=FLATPAK_USER_DIR=<no-user> in
@@ -110,13 +112,19 @@ function Find-FlatpakGlobalProblems([string]$root) {
     }
 
     # Rule 3: what stays under xdg-run and /run.
-    foreach ($s in @($baseline.flatpak_run_sockets)) {
+    foreach ($s in @($baseline.flatpak_run_keep)) {
         if ($null -eq $s) { continue }
         $p = [string]$s.path
-        if (-not $s.reason) { $problems.Add("security-baseline.json flatpak_run_sockets: $p has no reason") }
-        if ($p -notmatch '^(xdg-run|/run)/[^\s:;!]+$') { $problems.Add("security-baseline.json flatpak_run_sockets: '$p' is not an xdg-run/<x> or /run/<x> path (no mode)"); continue }
-        if ($p -match '^xdg-run/app(/|$)') { $problems.Add("security-baseline.json flatpak_run_sockets: $p is under xdg-run/app, which every app keeps anyway") }
-        if ($denied.ContainsKey($p)) { $problems.Add("security-baseline.json flatpak_run_sockets: $p is a denied filesystem of flatpak_global_denies") }
+        if (-not $s.reason) { $problems.Add("security-baseline.json flatpak_run_keep: $p has no reason") }
+        if ($p -notmatch '^(xdg-run|/run)/[^\s:;!]+$') { $problems.Add("security-baseline.json flatpak_run_keep: '$p' is not an xdg-run/<x> or /run/<x> path (no mode)"); continue }
+        if ($p -match '^xdg-run/app(/|$)') { $problems.Add("security-baseline.json flatpak_run_keep: $p is under xdg-run/app, which every app keeps anyway") }
+        if ($denied.ContainsKey($p)) { $problems.Add("security-baseline.json flatpak_run_keep: $p is a denied filesystem of flatpak_global_denies") }
+    }
+    foreach ($s in @($baseline.flatpak_run_data_ro)) {
+        if ($null -eq $s) { continue }
+        $p = [string]$s.path
+        if (-not $s.reason) { $problems.Add("security-baseline.json flatpak_run_data_ro: $p has no reason") }
+        if ($p -notmatch '^/run/[^\s:;!/]+(/[^\s:;!/]+)*$' -or $p -match '/\.\.?(/|$)') { $problems.Add("security-baseline.json flatpak_run_data_ro: '$p' is not a clean /run/<x> path (no mode)") }
     }
 
     # Rule 4: tmpfiles makes the folder and the link at every boot.
@@ -162,7 +170,8 @@ if ($SelfTest) {
             @{ token = "--nosocket=session-bus"; reason = "r" },
             @{ token = "--nofilesystem=host"; reason = "r" },
             @{ token = "--nofilesystem=xdg-run/bus"; reason = "r" })
-        flatpak_run_sockets = @(@{ path = "xdg-run/pipewire-0"; reason = "r" }, @{ path = "/run/udev"; reason = "r" })
+        flatpak_run_keep = @(@{ path = "xdg-run/pipewire-0"; reason = "r" }, @{ path = "/run/udev"; reason = "r" })
+        flatpak_run_data_ro = @(@{ path = "/run/ruya-ui"; reason = "r" })
     }
     $goodGlobal = @("# a comment", "[Context]", "sockets=!session-bus;", "filesystems=!host;!xdg-run/bus;", "", "[Session Bus Policy]", "org.freedesktop.Flatpak=none")
     $goodTmp = @("d /var/lib/flatpak/overrides 0755 root root -", "L+ /var/lib/flatpak/overrides/global - - - - /usr/share/ruyaos/flatpak/global-override")
@@ -180,7 +189,8 @@ if ($SelfTest) {
         @{ Name = "a deny written twice"; Want = 1; Do = { $g[3] = "filesystems=!host;!xdg-run/bus;!host;" } },
         @{ Name = "a token of no known form"; Want = 1; Do = { $b.flatpak_global_denies += @{ token = "--filesystem=home"; reason = "r" } } },
         @{ Name = "a token without a reason"; Want = 1; Do = { $b.flatpak_global_denies[0].reason = "" } },
-        @{ Name = "a run socket that is denied, one under xdg-run/app, one with a mode"; Want = 3; Do = { $b.flatpak_run_sockets += @(@{ path = "xdg-run/bus"; reason = "r" }, @{ path = "xdg-run/app/x"; reason = "r" }, @{ path = "/run/udev:ro"; reason = "r" }) } },
+        @{ Name = "a run keep that is denied, one under xdg-run/app, one with a mode"; Want = 3; Do = { $b.flatpak_run_keep += @(@{ path = "xdg-run/bus"; reason = "r" }, @{ path = "xdg-run/app/x"; reason = "r" }, @{ path = "/run/udev:ro"; reason = "r" }) } },
+        @{ Name = "run data outside /run, one with a mode, one not clean, one without a reason"; Want = 4; Do = { $b.flatpak_run_data_ro += @(@{ path = "xdg-run/x"; reason = "r" }, @{ path = "/run/x:ro"; reason = "r" }, @{ path = "/run/x/../y"; reason = "r" }, @{ path = "/run/y"; reason = "" }) } },
         @{ Name = "no tmpfiles link"; Want = 1; Do = { $t = @($t[0]) } },
         @{ Name = "a link to another file"; Want = 1; Do = { $t[1] = "L+ /var/lib/flatpak/overrides/global - - - - /etc/flatpak/global" } },
         @{ Name = "no tmpfiles folder"; Want = 1; Do = { $t = @($t[1]) } },
@@ -191,7 +201,7 @@ if ($SelfTest) {
     )
     foreach ($case in $cases) {
         $b = $goodBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
-        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_sockets = @($b.flatpak_run_sockets)
+        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro)
         $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $script:extra = $false
         . $case.Do
         try {

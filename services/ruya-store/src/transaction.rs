@@ -6,7 +6,10 @@
 //! Each transaction runs on a thread of its own with its own glib `MainContext` (libflatpak runs
 //! the transaction on the thread-default context and emits its signals there). What the signals
 //! report goes back to the caller's thread over a channel, where `progress` is called; the caller
-//! returns when the transaction has ended.
+//! returns when the transaction has ended. The `ready` signal (resolved, nothing fetched or
+//! deployed yet) sends the metadata the app is about to deploy the same way and waits for the
+//! caller's `ready` to answer (`Flatpak::run`: the sandbox floor is written before the deploy,
+//! ADR-048 A15 amendment (b)).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,8 +20,8 @@ use libflatpak::{gio, glib};
 
 use crate::app::{valid_branch, valid_commit, valid_remote_name};
 use crate::flatpak::{
-    classify_error, installed_ref_of, Cancel, FlatpakError, InstalledRef, Operation, Phase,
-    Progress, Tally,
+    classify_error, installed_ref_of, metadata_to_check, Cancel, FlatpakError, InstalledRef,
+    Operation, Phase, Progress, Ready, ResolvedOp, Tally,
 };
 use ruya_flatpak::valid_app_id;
 
@@ -26,12 +29,21 @@ use ruya_flatpak::valid_app_id;
 /// second.
 const UPDATE_MS: u32 = 500;
 
+/// What the transaction's thread sends to the caller's.
+enum Report {
+    Progress(Progress),
+    /// The `ready` signal's metadata texts (`metadata_to_check`) and where the caller's answer
+    /// goes; the signal handler waits for it.
+    Ready(Vec<String>, Sender<Result<(), String>>),
+}
+
 /// Runs `op` to its end. `cancel` stops it (`FlatpakError::Cancelled`): libflatpak leaves the
 /// objects fetched so far in the repository's staging directory for this boot.
 pub fn run(
     op: &Operation,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
+    ready: &mut Ready<'_>,
 ) -> Result<(), FlatpakError> {
     check(op)?;
     let cancellable = gio::Cancellable::new();
@@ -39,7 +51,7 @@ pub fn run(
         let cancellable = cancellable.clone();
         cancel.on_cancel(Box::new(move || cancellable.cancel()));
     }
-    let (tx, rx) = mpsc::channel::<Progress>();
+    let (tx, rx) = mpsc::channel::<Report>();
     let worker = {
         let op = op.clone();
         let cancellable = cancellable.clone();
@@ -50,7 +62,12 @@ pub fn run(
     };
     // The channel ends when the thread has dropped its sender: the transaction is over.
     for report in rx {
-        progress(report);
+        match report {
+            Report::Progress(report) => progress(report),
+            Report::Ready(metadata, answer) => {
+                let _ = answer.send(metadata.iter().try_for_each(|m| ready(m)));
+            }
+        }
     }
     let result = worker.join().unwrap_or_else(|_| {
         Err(FlatpakError::Other(
@@ -82,7 +99,7 @@ fn check(op: &Operation) -> Result<(), FlatpakError> {
 fn in_own_context(
     op: &Operation,
     cancellable: &gio::Cancellable,
-    tx: Sender<Progress>,
+    tx: Sender<Report>,
 ) -> Result<(), FlatpakError> {
     let context = glib::MainContext::new();
     context
@@ -98,10 +115,25 @@ fn phase_of(kind: libflatpak::TransactionOperationType) -> Phase {
     }
 }
 
+/// The `ready` hook's view of libflatpak's resolved operation.
+fn resolved(operation: &libflatpak::TransactionOperation) -> ResolvedOp {
+    use libflatpak::TransactionOperationType as Type;
+    ResolvedOp {
+        reference: operation
+            .get_ref()
+            .map(|r| r.to_string())
+            .unwrap_or_default(),
+        // Anything but an uninstall (an unknown type too) may deploy.
+        deploys: !matches!(operation.operation_type(), Type::Uninstall),
+        skipped: operation.is_skipped(),
+        metadata: operation.metadata().map(|k| k.to_data().to_string()),
+    }
+}
+
 fn transact(
     op: &Operation,
     cancellable: &gio::Cancellable,
-    tx: Sender<Progress>,
+    tx: Sender<Report>,
 ) -> Result<(), FlatpakError> {
     let installation =
         libflatpak::Installation::new_system(gio::Cancellable::NONE).map_err(|e| mapped(&e))?;
@@ -132,14 +164,32 @@ fn transact(
     let tally = Rc::new(RefCell::new(Tally::default()));
     // The first fatal error an operation reported (run() then only says it was aborted).
     let first_error: Rc<RefCell<Option<glib::Error>>> = Rc::default();
+    // Why the ready hook stopped the transaction (run() then only says it was aborted).
+    let ready_error: Rc<RefCell<Option<String>>> = Rc::default();
     {
         let tally = tally.clone();
         let tx = tx.clone();
+        let app = op.app().to_owned();
+        let ready_error = ready_error.clone();
         transaction.connect_ready(move |t| {
-            let sizes: Vec<u64> = t.operations().iter().map(|o| o.download_size()).collect();
+            let operations = t.operations();
+            let ops: Vec<ResolvedOp> = operations.iter().map(resolved).collect();
+            let answer = metadata_to_check(&app, &ops).and_then(|metadata| {
+                let (answer_tx, answer_rx) = mpsc::channel();
+                tx.send(Report::Ready(metadata, answer_tx))
+                    .map_err(|_| "the transaction's caller is gone".to_owned())?;
+                answer_rx
+                    .recv()
+                    .map_err(|_| "the transaction's caller did not answer".to_owned())?
+            });
+            if let Err(reason) = answer {
+                *ready_error.borrow_mut() = Some(reason);
+                return false;
+            }
+            let sizes: Vec<u64> = operations.iter().map(|o| o.download_size()).collect();
             let mut tally = tally.borrow_mut();
             tally.ready(&sizes);
-            let _ = tx.send(tally.report(0));
+            let _ = tx.send(Report::Progress(tally.report(0)));
             true
         });
     }
@@ -157,7 +207,7 @@ fn transact(
             progress.connect_changed(move |p| {
                 let mut tally = tally.borrow_mut();
                 tally.transferred(p.bytes_transferred());
-                let _ = tx.send(tally.report(p.progress()));
+                let _ = tx.send(Report::Progress(tally.report(p.progress())));
             });
         });
     }
@@ -192,12 +242,16 @@ fn transact(
     let last = tally.borrow().report(100);
     match result {
         Ok(()) => {
-            let _ = tx.send(last);
+            let _ = tx.send(Report::Progress(last));
             Ok(())
         }
         Err(err) if err.matches(gio::IOErrorEnum::Cancelled) || cancellable.is_cancelled() => {
             Err(FlatpakError::Cancelled)
         }
+        // The hook's own reason, not libflatpak's "Aborted by user".
+        Err(_) if ready_error.borrow().is_some() => Err(FlatpakError::Other(
+            ready_error.borrow_mut().take().unwrap_or_default(),
+        )),
         Err(err) => {
             let first = first_error.borrow_mut().take();
             Err(mapped(first.as_ref().unwrap_or(&err)))
