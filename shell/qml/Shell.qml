@@ -1623,7 +1623,8 @@ FocusScope {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
             if (front.picture.length > 0)
-                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height) }
+                return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height),
+                         ready: front.imageStatus === Image.Ready }
             if (!wallpaperLayer.has)
                 return { kind: "unknown", source: "", aspect: 0 }
         }

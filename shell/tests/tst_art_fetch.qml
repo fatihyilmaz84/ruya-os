@@ -17,6 +17,11 @@ Item {
         signalName: "sampled"
     }
 
+    Component {
+        id: artComponent
+        AppArt { width: 320; height: 180; appId: "glow"; appName: "Glow"; glowing: true }
+    }
+
     TestCase {
         name: "ArtFetch"
         when: windowShown
@@ -35,6 +40,22 @@ Item {
             const c = ArtPalette.colorsOf(source).color
             verify(c !== undefined && c.r > c.g + 0.2 && c.r > c.b + 0.2, "the served picture's red: " + c)
             verify(ArtPalette.bandOf(source, 16 / 9).ok, "and its band (the top bar's light)")
+        }
+
+        // A glowing remote picture is downloaded once (RUY-1480 round 2): AppArt's Image loads it through the
+        // engine's cached network access (ShellNetworkFactory), AppArt asks the palette only once the Image is
+        // Ready, and the shell's fetcher prefers the cache, so the server sees one request and the glow still
+        // takes the picture's colour.
+        function test_a_glowing_remote_picture_is_downloaded_once() {
+            const source = artServer.url("/glow.png")
+            verify(source.length > 0, "the local server listens")
+            const art = createTemporaryObject(artComponent, host, { picture: source })
+            verify(art !== null)
+            tryCompare(art, "imageStatus", Image.Ready, 10000)
+            tryVerify(() => art.sampled, 10000, "the palette has the picture's colour")
+            tryCompare(ArtPalette, "pending", 0)
+            verify(art.glowColor.r > art.glowColor.g + 0.2 && art.glowColor.r > art.glowColor.b + 0.2, "red: " + art.glowColor)
+            compare(artServer.hits("/glow.png"), 1, "the Image's download, and the palette read the cache")
         }
 
         // A body over the cap and a 404 end as empty art, silently, and leave nothing loading. (Over a

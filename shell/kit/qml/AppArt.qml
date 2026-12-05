@@ -39,11 +39,14 @@ Rectangle {
     readonly property color glowColor: sampled ? sample.color : Theme.glowFallback(hue)
     readonly property real glowStrength: sampled ? sample.strength : Theme.glowFallbackStrength
 
+    // Asked once the picture itself has loaded (RUY-1480): a remote picture's bytes are then in the host's cache,
+    // so the palette's fetch reads them there instead of downloading them a second time.
     function lookup() {
-        sample = glowing && picture.length > 0 ? ArtPalette.colorsOf(picture) : ({})
+        sample = glowing && picture.length > 0 && image.status === Image.Ready ? ArtPalette.colorsOf(picture) : ({})
     }
     onPictureChanged: lookup()
     onGlowingChanged: lookup()
+    onImageStatusChanged: lookup()
     Component.onCompleted: lookup()
     Connections {
         target: ArtPalette

@@ -126,6 +126,8 @@ int main(int argc, char *argv[])
         qputenv("RUYA_FORCE_EFFECTS", parser.value(effects).toUtf8());
 
     QQmlApplicationEngine engine;
+    // Its network access: remote art is cached on disk and downloaded once (RUY-1480).
+    ShellKit::setUpEngine(&engine, ShellNetworkFactory::defaultCacheDir());
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
         [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

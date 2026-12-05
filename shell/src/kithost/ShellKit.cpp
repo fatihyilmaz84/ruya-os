@@ -6,8 +6,13 @@
 #include "RuyaKit.h"
 
 #include <QNetworkAccessManager>
+#include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QStandardPaths>
+
+#include <map>
+#include <memory>
 
 ShellThemeSource::ShellThemeSource(DeviceSettings *settings, DisplayControl *display, QObject *parent)
     : ThemeSource(parent)
@@ -64,6 +69,26 @@ ShellInputSource::ShellInputSource(Input *input, QObject *parent)
     connect(input, &Input::confirmButtonChanged, this, confirm);
 }
 
+ShellNetworkFactory::ShellNetworkFactory(const QString &cacheDir)
+    : m_dir(cacheDir)
+{
+}
+
+QNetworkAccessManager *ShellNetworkFactory::create(QObject *parent)
+{
+    auto *nam = new QNetworkAccessManager(parent);
+    auto *cache = new QNetworkDiskCache(nam);
+    cache->setCacheDirectory(m_dir);
+    cache->setMaximumCacheSize(MaxCacheBytes);
+    nam->setCache(cache);   // the manager owns it
+    return nam;
+}
+
+QString ShellNetworkFactory::defaultCacheDir()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/art");
+}
+
 namespace ShellArtFetcher {
 
 void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<void(QByteArray)> done)
@@ -75,6 +100,8 @@ void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<
     }
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    // The picture's Image has usually loaded it already: read it from the disk cache (ShellNetworkFactory).
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
     request.setTransferTimeout(DownloadTimeoutMs);   // a stalled server ends as a failure, not a source pending for ever
     QNetworkReply *reply = nam->get(request);
     reply->setParent(context);   // the kit's context ends the request when the picture is no longer wanted
@@ -104,6 +131,17 @@ void install()
     });
     RuyaKit::setArtFetcher(QStringLiteral("http"), ShellArtFetcher::fetch);
     RuyaKit::setArtFetcher(QStringLiteral("https"), ShellArtFetcher::fetch);
+}
+
+void setUpEngine(QQmlEngine *engine, const QString &cacheDir)
+{
+    // One factory per directory for the process: an engine does not own its factory, and it must outlive the
+    // engine. GUI thread only (engines are made there).
+    static std::map<QString, std::unique_ptr<ShellNetworkFactory>> factories;
+    std::unique_ptr<ShellNetworkFactory> &factory = factories[cacheDir];
+    if (!factory)
+        factory = std::make_unique<ShellNetworkFactory>(cacheDir);
+    engine->setNetworkAccessManagerFactory(factory.get());
 }
 
 }

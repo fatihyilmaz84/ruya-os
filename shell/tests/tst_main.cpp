@@ -493,8 +493,9 @@ static QString checkOverlayPersistence()
 }
 
 // A local HTTP server for the shell's art fetcher (RUY-1480, tst_art_fetch.qml): on 127.0.0.1, started on
-// the first url(). "/a.png" is a red 160 x 90 PNG, "/big.png" a red PNG padded past
-// ShellArtFetcher::MaxDownloadBytes, anything else a 404. One request per connection, then it closes.
+// the first url(). "/a.png" and "/glow.png" are a red 160 x 90 PNG, "/big.png" a red PNG padded past
+// ShellArtFetcher::MaxDownloadBytes, anything else a 404; a picture may be cached for an hour, as a CDN
+// says. One request per connection, then it closes; hits(path) counts the requests for a path.
 class ArtServer : public QObject
 {
     Q_OBJECT
@@ -519,6 +520,8 @@ public:
         return QStringLiteral("http://127.0.0.1:%1%2").arg(m_server.serverPort()).arg(path);
     }
 
+    Q_INVOKABLE int hits(const QString &path) const { return m_hits.value(path.toUtf8()); }
+
 private:
     void answer(QTcpSocket *socket)
     {
@@ -529,9 +532,11 @@ private:
         const QList<QByteArray> line = request.left(request.indexOf("\r\n")).split(' ');
         const QByteArray path = line.size() > 1 ? line.at(1) : QByteArray();
         m_requests.remove(socket);
+        ++m_hits[path];
         QByteArray status = "200 OK";
+        QByteArray headers = "Content-Type: image/png\r\nCache-Control: max-age=3600\r\n";
         QByteArray body;
-        if (path == "/a.png" || path == "/big.png") {
+        if (path == "/a.png" || path == "/glow.png" || path == "/big.png") {
             QImage image(160, 90, QImage::Format_RGB32);
             image.fill(Qt::red);
             QBuffer buffer(&body);
@@ -541,9 +546,10 @@ private:
                 body.append(QByteArray(int(ShellArtFetcher::MaxDownloadBytes) + 64 * 1024 - body.size(), '#'));
         } else {
             status = "404 Not Found";
+            headers = "Content-Type: text/plain\r\n";
             body = "not here";
         }
-        socket->write("HTTP/1.1 " + status + "\r\nContent-Type: image/png\r\nContent-Length: "
+        socket->write("HTTP/1.1 " + status + "\r\n" + headers + "Content-Length: "
                       + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
         socket->write(body);
         socket->disconnectFromHost();   // after the bytes are written
@@ -551,6 +557,7 @@ private:
 
     QTcpServer m_server;
     QHash<QTcpSocket *, QByteArray> m_requests;
+    QHash<QByteArray, int> m_hits;
 };
 
 class Setup : public QObject
@@ -610,6 +617,9 @@ public slots:
             RuyaKit::loadFonts();
             ShellKit::install();
         }
+        // Each engine's network access as main.cpp sets it up, its disk cache in a temporary folder.
+        static QTemporaryDir networkCache;
+        ShellKit::setUpEngine(engine, networkCache.path());
         // Set RUYA_SHOTS_DIR to have the screenshot test save PNGs there.
         static const QString persistence = checkThemePersistence();
         engine->rootContext()->setContextProperty(QStringLiteral("themePersistence"), persistence);
