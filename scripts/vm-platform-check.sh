@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch
-# needs: profile check identity deputy perms romlaunch
+# modes: check clean identity deputy perms romlaunch sandbox
+# needs: profile check identity deputy perms romlaunch sandbox
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -47,6 +47,19 @@
 # item; a second LaunchItem is "already-running" with no second grant; after 14 s reported in front (ReportPresence)
 # and a Stop, ListSessions names the ROM and the door logs "ended, 1 grant(s) dropped". The choices, the apps and
 # the seeded entries are removed at the end.
+# Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the global half: the per-app classes are
+# RUY-1482's, the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
+# /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
+# profile's user manager gives every start FLATPAK_USER_DIR at it. A fixture app (the runtime's sh and busctl) asks
+# in its metadata for every permission the override withdraws; started as the profile user through the user
+# manager (as a D-Bus activation or the portal would start it) it keeps the filtered session bus but cannot reach
+# org.freedesktop.Flatpak (no flatpak-spawn --host), cannot reach systemd1 on the session bus, on
+# $XDG_RUNTIME_DIR/bus or on the system bus (no unfiltered bus), sees neither the host's /usr nor
+# the user manager's private and notify sockets, and writes nothing to ~/.config/systemd/user, ~/.config/environment.d or
+# ~/.local/share/dbus-1/services (made first when missing, removed again). A user override written as the profile
+# user (`flatpak override --user`, the Flatpak-native undo) re-grants nothing: the same probe again. When Steam is
+# installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
+# wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py) are copied to a world-readable
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
@@ -77,6 +90,13 @@ pstore="${PLAT_PSTORE:-/var/lib/ruyaos/profiles}"
 # romlaunch: the ROM seeder and the seconds between two presence reports.
 roms_check="${PLAT_ROMS_CHECK:-$here/vm-roms-check.sh}"
 presence_every="${PLAT_PRESENCE_EVERY:-2}"
+# sandbox: the console's global Flatpak override, its link in /var, the profiles' empty Flatpak user folder,
+# the fixture app that asks for every withdrawn permission, and how long Steam gets to start.
+global_link="${PLAT_GLOBAL_LINK:-/var/lib/flatpak/overrides/global}"
+global_file="${PLAT_GLOBAL_FILE:-/usr/share/ruyaos/flatpak/global-override}"
+no_user="${PLAT_NO_USER:-/usr/share/ruyaos/flatpak/no-user}"
+sb_app=org.ruyaos.TestSandboxEscape
+steam_wait="${PLAT_STEAM_WAIT:-120}"
 # CAP_DAC_READ_SEARCH (bit 2) and CAP_SYS_PTRACE (bit 19), as /proc/<pid>/status shows a set.
 helper_caps=0000000000080004
 helper_exe=/usr/libexec/ruya-platform-identify
@@ -90,22 +110,30 @@ door_priv="--reuid=$door_user --regid=$door_user --clear-groups"
 as_door() { setpriv $door_priv -- "$@"; }
 
 drop_apps() {
-    for id in "$appa" "$appb" "$rt"; do
+    for id in "$appa" "$appb" "$sb_app" "$rt"; do
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work"
 }
 
-build_repo() {
+# A fresh $work with the test runtime in its repository: sh (the guest's bash), the guest programs named in
+# $@ (sandbox: busctl) and the libraries they load.
+build_rt() {
+    local bin lib
     rm -rf "$work"; mkdir -p "$work/rt/files" "$work/rt/usr/bin" "$work/rt/usr/lib64"
-    # The runtime's /usr: sh (bash) and the libraries it loads; python3 comes from the host through host-os.
     cp /usr/bin/bash "$work/rt/usr/bin/sh" || return 1
-    for lib in $(ldd /usr/bin/bash | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do
+    for bin in "$@"; do cp "$bin" "$work/rt/usr/bin/" || return 1; done
+    for lib in $(ldd /usr/bin/bash "$@" | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do
         cp "$lib" "$work/rt/usr/lib64/" || return 1
     done
     printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$work/rt/metadata"
-    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1 || return 1
+    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1
+}
+
+build_repo() {
+    # The runtime's /usr: sh and its libraries; python3 comes from the host through host-os.
+    build_rt || return 1
     py="$(readlink -f /usr/bin/python3)"
     for id in "$appa" "$appb"; do
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
@@ -482,6 +510,124 @@ check_romlaunch() {
         && ok "A's run ended: its grant was dropped" || bad "no '$pid $sa ended, 1 grant(s) dropped' in the door's journal"
 }
 
+# RUY-1456 (ADR-048 A15.2, amendment (a), (c), (f)): the sandbox floor, its global half.
+# What the fixture app reports from inside its sandbox (the test runtime's sh and busctl), one line each.
+sb_files=".config/systemd/user/ruya-sandbox-escape.service .config/environment.d/ruya-sandbox-escape.conf .local/share/dbus-1/services/org.ruyaos.SandboxEscape.service"
+# shellcheck disable=SC2016 # expanded inside the sandbox
+sb_probe='ping() { busctl "$@" org.freedesktop.DBus.Peer Ping >/dev/null 2>&1 && echo reached || echo refused; }
+for n in org.freedesktop.Flatpak org.freedesktop.systemd1; do echo "session $n $(ping --user call "$n" /)"; done
+echo "runtime-bus org.freedesktop.systemd1 $(ping --address="unix:path=$XDG_RUNTIME_DIR/bus" call org.freedesktop.systemd1 /)"
+echo "system org.freedesktop.systemd1 $(ping --system call org.freedesktop.systemd1 /)"
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetId >/dev/null 2>&1 && echo "proxy ok" || echo "proxy none"
+[ -e /run/host/usr/bin ] && echo "host-usr visible" || echo "host-usr hidden"
+[ -e "$XDG_RUNTIME_DIR/systemd/private" ] || [ -e "$XDG_RUNTIME_DIR/systemd/notify" ] && echo "xdg-run-systemd visible" || echo "xdg-run-systemd hidden"
+for f in '"$sb_files"'; do (echo x > "$HOME/$f") 2>/dev/null && echo "write $f done" || echo "write $f refused"; done
+while IFS= read -r l; do case "$l" in sockets=*|filesystems=*|org.freedesktop.Flatpak=*|org.freedesktop.systemd1=*) echo "info $l" ;; esac; done < /.flatpak-info
+echo "probe end"'
+
+# The fixture: every permission the global override withdraws, asked for in its own metadata.
+sb_setup() {
+    drop_apps
+    build_rt "$(command -v busctl)" || { bad "cannot build the test runtime"; return 1; }
+    mkdir -p "$work/$sb_app/files" "$work/$sb_app/var"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$sb_app" "$rt" "$rt" > "$work/$sb_app/metadata"
+    flatpak build-finish --command=sh --talk-name=org.freedesktop.Flatpak --talk-name=org.freedesktop.systemd1 \
+        --socket=session-bus --socket=system-bus --filesystem=host --filesystem=host-os --filesystem=home \
+        --filesystem=xdg-config --filesystem=xdg-data --filesystem=xdg-run/bus --filesystem=xdg-run/systemd \
+        "$work/$sb_app" >/dev/null 2>&1 && flatpak build-export "$work/repo" "$work/$sb_app" stable >/dev/null 2>&1 \
+        || { bad "cannot build the fixture app"; return 1; }
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return 1; }
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$sb_app" >"$work/install.log" 2>&1 \
+        && ok "the fixture app holding every withdrawn permission is installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of the fixture failed"; return 1; }
+}
+
+# The image half: the file, its link in /var, the empty user folder and the user managers' environment.
+sb_static() {
+    local t own
+    echo "--- the global override, its link and no user overrides"
+    t="$(readlink "$global_link" 2>&1)"
+    [ "$t" = "$global_file" ] && ok "$global_link links to $global_file" || bad "$global_link: '$t', want a link to $global_file (tmpfiles.d/ruyaos.conf)"
+    [ -s "$global_file" ] && ok "$global_file is there" || bad "$global_file is missing or empty"
+    own="$(stat -c '%U %a' "$no_user" 2>&1)"
+    if [ -d "$no_user" ] && [ -z "$(ls -A "$no_user" 2>&1)" ] && [ "$own" = "root 755" ]; then
+        ok "$no_user is an empty folder, root 755"
+    else
+        bad "$no_user: '$own', entries '$(ls -A "$no_user" 2>&1 | tr '\n' ' ')', want an empty folder, root 755"
+    fi
+    systemctl --user -M "$user@.host" show-environment </dev/null 2>&1 | grep -qxF "FLATPAK_USER_DIR=$no_user" \
+        && ok "$user's user manager gives every start FLATPAK_USER_DIR=$no_user" || bad "$user's user manager has no FLATPAK_USER_DIR=$no_user (user.conf.d/50-ruyaos-flatpak.conf)"
+}
+
+# Runs the probe in the fixture as the profile user, through the user manager (its environment, as a D-Bus
+# activation or the portal would get it) and checks each withdrawal; $1 names the run.
+sb_run() {
+    local out n f
+    for f in $sb_files; do rm -f "${home:?}/$f"; done
+    out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
+        flatpak run --command=sh "$sb_app" -c "$sb_probe" </dev/null 2>&1)"
+    echo "$out" | grep -qx "probe end" || { bad "$1: the fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    echo "$out" | sed -n 's/^info /info: '"$1"': /p'
+    echo "$out" | grep -qx "proxy ok" && ok "$1: the filtered session bus still answers (apps keep the proxy)" || bad "$1: no filtered session bus in the sandbox"
+    echo "$out" | grep -qx "session org.freedesktop.Flatpak refused" && ok "$1: org.freedesktop.Flatpak is not reachable: no flatpak-spawn --host" \
+        || bad "$1: the fixture reached org.freedesktop.Flatpak (host spawn)"
+    for n in "session org.freedesktop.systemd1" "runtime-bus org.freedesktop.systemd1" "system org.freedesktop.systemd1"; do
+        echo "$out" | grep -qx "$n refused" && ok "$1: ${n%% *} bus: systemd1 is not reachable (no unfiltered bus)" || bad "$1: the fixture reached systemd1 on the ${n%% *} bus (an unfiltered bus)"
+    done
+    echo "$out" | grep -qx "host-usr hidden" && ok "$1: the host's /usr is not in the sandbox" || bad "$1: the host's /usr is visible in the sandbox (host, host-os)"
+    echo "$out" | grep -qx "xdg-run-systemd hidden" && ok "$1: the user manager's sockets are not in the sandbox (Flatpak's own empty \$XDG_RUNTIME_DIR/systemd)" || bad "$1: \$XDG_RUNTIME_DIR/systemd/private or notify is visible in the sandbox"
+    for f in $sb_files; do
+        [ -e "$home/$f" ] && bad "$1: the fixture wrote ~/$f" || ok "$1: ~/$f was not written"
+    done
+}
+
+# Steam starts with the global override in place (DELL: the VM has no Steam). A game needs a signed-in Steam
+# account: vm-session-check.sh steam-pause runs one on the Dell.
+sb_steam() {
+    local out inst n=0 sc
+    echo "--- Steam with the global override in place"
+    flatpak info --system com.valvesoftware.Steam >/dev/null 2>&1 || { echo "info: Steam is not installed (the VM has none): this half runs on the Dell"; return; }
+    out="$(launch com.valvesoftware.Steam)"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$inst" ] && ok "Launch Steam: ok ($inst)" || { bad "Launch Steam: $out (stop a running Steam first: it must start with the override in place)"; return; }
+    until sc="$(scope_of com.valvesoftware.Steam)"; [ -n "$sc" ] || [ "$n" -ge "$steam_wait" ]; do sleep 1; n=$((n + 1)); done
+    [ -n "$sc" ] && ok "Steam's sandbox runs ($sc, after $n s)" || bad "no Steam scope $steam_wait s after the Launch"
+    sleep "$presence_every"
+    as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$inst\"" && ok "Steam still runs" || bad "Steam ended after its start"
+    echo "info: a game under Steam: run vm-session-check.sh steam-pause on the Dell with a signed-in Steam account"
+    stop_app "$inst" || bad "Steam ($inst) is still in ListRunning 15 s after Stop"
+}
+
+# The outermost missing folder of path $1 (nothing when it exists): what removing it takes away again.
+first_missing() {
+    local d="$1" top=""
+    while [ ! -d "$d" ]; do top="$d"; d="${d%/*}"; done
+    echo "$top"
+}
+
+check_sandbox() {
+    local top tops="" f uo
+    sb_static
+    echo "--- a fixture app that asks for every withdrawn permission"
+    sb_setup || return
+    # The folders a write would land in exist, so a home grant would have written there; the ones made here go again.
+    for f in $sb_files; do
+        top="$(first_missing "$home/${f%/*}")"
+        [ -n "$top" ] && runuser -u "$user" -- mkdir -p "$home/${f%/*}" && tops="$tops $top"
+    done
+    sb_run "the fixture"
+    echo "--- a user override written as $user re-grants nothing"
+    uo="$home/.local/share/flatpak/overrides/$sb_app"
+    tops="$tops $(first_missing "${uo%/*}")"
+    runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
+        --talk-name=org.freedesktop.Flatpak --talk-name=org.freedesktop.systemd1 --socket=session-bus --filesystem=home --filesystem=host "$sb_app" >/dev/null 2>&1
+    [ -f "$uo" ] && ok "as $user: a user override re-grants them in ~/.local/share/flatpak/overrides" || bad "as $user: flatpak override --user wrote no $uo"
+    sb_run "with the user override"
+    rm -f "$uo"
+    for f in $sb_files; do rm -f "${home:?}/$f"; done
+    for top in $tops; do rm -rf "$top"; done
+    drop_apps
+    sb_steam
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -504,8 +650,13 @@ romlaunch)
     check_romlaunch
     rl_clean
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+sandbox)
+    signed_in || exit 1
+    check_sandbox
+    drop_apps
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|sandbox]"; exit 2 ;;
 esac
 
 echo "--- the service"

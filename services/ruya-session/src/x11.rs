@@ -14,8 +14,10 @@
 //!      given in the instance directory, the kernel-checked sender being the satellite itself, and
 //!      the display's socket exists) the socket is made 0700; a display taken meanwhile by another launch is retried with the next
 //!      number, a few times at most;
-//!   4. it runs `flatpak run --device=input <app id>` with `DISPLAY`, `XAUTHORITY`, `SDL_VIDEODRIVER=x11` and
-//!      `XDG_SESSION_TYPE=x11`, and without `WAYLAND_DISPLAY` (`app_env_x11`);
+//!   4. it runs `flatpak run --system --device=input <app id>` (`app_run`) with `DISPLAY`,
+//!      `XAUTHORITY`, `SDL_VIDEODRIVER=x11` and `XDG_SESSION_TYPE=x11`, and without
+//!      `WAYLAND_DISPLAY` (`app_env_x11`), plus what every `flatpak run` gets
+//!      (`FLATPAK_USER_DIR`, no `NOTIFY_SOCKET`; `ruya_flatpak::run_command`);
 //!   5. when the app ends it first checks that the satellite and Xwayland still live: if one ended
 //!      under the app it logs `the X11 bridge stopped: <which>` and turns an exit 0 into 1 (the app
 //!      ends "crashed"); then it stops the satellite, waits for Xwayland and removes the directory and
@@ -36,7 +38,7 @@ use std::time::Duration;
 
 use crate::apps::Display;
 use crate::spawner::valid_app_arg;
-use ruya_flatpak::valid_session_app_id;
+use ruya_flatpak::{valid_session_app_id, RunCommand};
 use ruya_keyfile::Keyfile;
 
 /// The X server bridge (ADR-034 point 4; RUY-434 ships it patched for Qt's compositor).
@@ -248,17 +250,21 @@ pub fn subcommand(args: &[String]) -> Subcommand {
     }
 }
 
-/// The app's argument list: `flatpak run --device=input <id>` (as in Wayland mode, RUY-837) and
-/// the image's launch arguments for it.
-pub fn app_argv(app_id: &str, app_args: &[String]) -> Vec<String> {
-    let mut argv = vec![
-        "flatpak".to_owned(),
-        "run".to_owned(),
-        crate::spawner::DEVICE_INPUT.to_owned(),
-        app_id.to_owned(),
-    ];
-    argv.extend(app_args.iter().cloned());
-    argv
+/// The app's run on display `:display`: `flatpak run --system --device=input <id>` (as in
+/// Wayland mode, RUY-837; `spawner::flatpak_run`) with the image's launch arguments for it, and
+/// `app_env_x11` plus what every `flatpak run` gets (`FLATPAK_USER_DIR`, no `NOTIFY_SOCKET`).
+pub fn app_run(
+    app_id: &str,
+    app_args: &[String],
+    display: u32,
+    auth: &Path,
+) -> Result<RunCommand, String> {
+    crate::spawner::flatpak_run(
+        app_id,
+        &[crate::spawner::DEVICE_INPUT],
+        app_args,
+        &app_env_x11(display, auth),
+    )
 }
 
 /// How a process ended.
@@ -524,7 +530,9 @@ pub fn run_helper(
         return fail;
     }
     os.log(&format!("{app_id} runs on display :{n}"));
-    let end = match os.run(&app_argv(app_id, app_args), &app_env_x11(n, &auth)) {
+    let end = match app_run(app_id, app_args, n, &auth)
+        .and_then(|run| os.run(&run.argv, &run.env).map_err(|err| err.to_string()))
+    {
         Ok(end) => end,
         Err(err) => {
             os.log(&format!("cannot run flatpak: {err}"));
@@ -967,10 +975,19 @@ mod tests {
                 ("WAYLAND_DISPLAY".to_owned(), None),
             ]
         );
+        let run = app_run(APP, &[], 3, &auth).expect("valid");
         assert_eq!(
-            app_argv(APP, &[]),
-            ["flatpak", "run", "--device=input", APP]
+            run.argv,
+            ["flatpak", "run", "--system", "--device=input", APP]
         );
+        // The display's environment, then what every `flatpak run` gets (ADR-048 A15 amendment c).
+        let mut env = app_env_x11(3, &auth);
+        env.push((
+            "FLATPAK_USER_DIR".to_owned(),
+            s("/usr/share/ruyaos/flatpak/no-user"),
+        ));
+        env.push(("NOTIFY_SOCKET".to_owned(), None));
+        assert_eq!(run.env, env);
         let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
             subcommand(&argv(&["rs", "x11-run", APP, "-gamepadui"])),
@@ -997,8 +1014,17 @@ mod tests {
         assert_eq!(subcommand(&argv(&["rs"])), Subcommand::Service);
         assert_eq!(subcommand(&argv(&["rs", "--session"])), Subcommand::Service);
         assert_eq!(
-            app_argv(APP, &["-gamepadui".to_owned()]),
-            ["flatpak", "run", "--device=input", APP, "-gamepadui"]
+            app_run(APP, &["-gamepadui".to_owned()], 3, &auth)
+                .expect("valid")
+                .argv,
+            [
+                "flatpak",
+                "run",
+                "--system",
+                "--device=input",
+                APP,
+                "-gamepadui"
+            ]
         );
         assert_eq!(socket_path(3), Path::new("/tmp/.X11-unix/X3"));
         assert_eq!(lock_path(3), Path::new("/tmp/.X3-lock"));
@@ -1278,10 +1304,22 @@ mod tests {
         );
         assert_eq!(
             os.events("run"),
-            [format!("run flatpak run --device=input {APP}")]
+            [format!("run flatpak run --system --device=input {APP}")]
         );
         assert!(os.log.contains(&format!("log {APP} runs on display :1")));
-        assert_eq!(os.app_env, app_env_x11(1, &file_in(&dir(), "Xauthority")));
+        // The display's environment, with the user directory set and no notify socket.
+        let auth = file_in(&dir(), "Xauthority");
+        assert_eq!(os.app_env[..5], app_env_x11(1, &auth)[..]);
+        assert_eq!(
+            os.app_env[5..],
+            [
+                (
+                    "FLATPAK_USER_DIR".to_owned(),
+                    Some(ruya_flatpak::NO_USER_DIR.to_owned())
+                ),
+                ("NOTIFY_SOCKET".to_owned(), None),
+            ]
+        );
         // The socket was made 0700 before the app started.
         assert_eq!(os.app_saw_socket_mode, Some(0o700));
         // Cleanup: the directory (cookie, xwls sockets), our socket and lock; not :0's.

@@ -1,0 +1,22 @@
+# The console's global Flatpak override (ADR-048 A15.2 and its amendment (a); owner decision
+# RUY-1451, measured by RUY-1452). It withdraws from every app, of every installation, the
+# permissions that reach code running outside the sandbox as the profile user. There is no re-grant:
+# no RuyaOS code writes a positive escape into any override, and no user override is read
+# (FLATPAK_USER_DIR, /usr/lib/systemd/user.conf.d/50-ruyaos-flatpak.conf).
+# tmpfiles links /var/lib/flatpak/overrides/global here at every boot (tmpfiles.d/ruyaos.conf), so
+# an OS update or a rollback brings its own copy. This is Flatpak's keyfile format, the file
+# `flatpak override --system` writes for:
+#   --no-talk-name=org.freedesktop.Flatpak --no-talk-name=org.freedesktop.systemd1
+#   --nosocket=session-bus --nosocket=system-bus
+#   --nofilesystem=host --nofilesystem=host-os --nofilesystem=home --nofilesystem=xdg-config
+#   --nofilesystem=xdg-data --nofilesystem=xdg-run/bus --nofilesystem=xdg-run/systemd
+# Exactly image/security-baseline.json "flatpak_global_denies", checked by
+# scripts/lint-flatpak-global.ps1. A negation removes only the identical token: the other spellings
+# are negated per app (amendment (b)).
+[Context]
+sockets=!session-bus;!system-bus;
+filesystems=!host;!host-os;!home;!xdg-config;!xdg-data;!xdg-run/bus;!xdg-run/systemd;
+
+[Session Bus Policy]
+org.freedesktop.Flatpak=none
+org.freedesktop.systemd1=none

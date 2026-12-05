@@ -16,7 +16,7 @@ Specs: `docs/specs/02-shell.md` (behaviour) and `docs/specs/04-design-system.md`
   - `Xxx`: a `QML_ELEMENT QML_SINGLETON` facade. `create()` picks the backend from `RUYA_SERVICES` (`mock`/`dbus`; the default is D-Bus on Linux, the mock elsewhere). Expose `bool mock`.
   - Follow `src/profiles/` exactly as the reference implementation.
 - `tests/`: Qt Quick Test. `tst_main.cpp` forces `RUYA_SERVICES=mock`; each `tst_*.qml` gets a fresh engine (and so fresh singletons).
-- Everything except `main.cpp` and `kit/` is the static QML module `RuyaShell`. **Add every new `.qml`, `.h` and `.cpp` to `CMakeLists.txt`** (a kit file to `kit/CMakeLists.txt` only). Singletons need `QT_QML_SINGLETON_TYPE` set in CMake **and** `pragma Singleton` in the file. A build step (`cmake/InvalidateStaleQmlTypes.cmake`, T-116) keeps `QML_ELEMENT` registration fresh; on "X is not defined" see the root `CLAUDE.md` pitfall.
+- Everything except `main.cpp` and `kit/` is the static QML module `RuyaShell`. **Add every new `.qml`, `.h` and `.cpp` to `CMakeLists.txt`** (a kit file to `kit/CMakeLists.txt` only). Singletons need `QT_QML_SINGLETON_TYPE` set in CMake **and** `pragma Singleton` in the file. A build step (`cmake/InvalidateStaleQmlTypes.cmake`, T-116) keeps `QML_ELEMENT` registration fresh (on "X is not defined": `docs/dev-setup.md`, "Adding C++ QML types").
 
 ## QML rules
 
@@ -30,18 +30,7 @@ Specs: `docs/specs/02-shell.md` (behaviour) and `docs/specs/04-design-system.md`
 
 ## Focus and input rules (the most common source of bugs)
 
-- **Controller → key mapping** (from `ruya-inputd`):
-
-  | Controller | Key |
-  |---|---|
-  | D-pad / left stick | Arrow keys |
-  | A | `Key_Return` |
-  | B | `Key_Escape` |
-  | Start | `Key_Menu` |
-  | Guide | `Key_HomePage` |
-  | LB / RB | `Key_PageUp` / `Key_PageDown` |
-
-  Keyboards also send `Key_Enter` (keypad), digits, `Key_Backspace`. Every flow must work with the controller keys alone.
+- **Controller → key** (`ruya-inputd`): D-pad/left stick → arrows, A → `Key_Return`, B → `Key_Escape`, Start → `Key_Menu`, Guide → `Key_HomePage`, LB/RB → `Key_PageUp`/`Key_PageDown`. Keyboards also send `Key_Enter` (keypad), digits, `Key_Backspace`. Every flow must work with the controller keys alone.
 - Each screen or modal is a `FocusScope`. Exactly one item has active focus, and the focused item always shows a visible focus ring or scale.
 - `ListView`/`GridView` with `interactive: false` **also turns off key navigation**, so set `keyNavigationEnabled: true` explicitly.
 - **Modals** (PIN pad, overlay, dialogs) accept *every* key in `Keys.onPressed` (`event.accepted = true`), so nothing leaks underneath; a modal list then handles Up/Down itself (`incrementCurrentIndex()`), as the Guide overlay does.
@@ -60,11 +49,10 @@ Pages, settings controls, modals from pages, text input (`TextEntry`, never a ra
 - Drive the UI with `keyClick()` using only the keys listed above, unless a test is specifically about keyboard input.
 - **Test member lint** (in `test`) fails on a member QML cannot see: expose it, never silence it (`PATTERNS.md`).
 - Iterate with `dev.ps1 qml tst_x` (PARTIAL: that file only, no lints); `test` still gates.
-- Give an `objectName` to every element a test needs to find, and find it with `findChild(shell, "name")`.
-- Wait on asynchronous results with `tryCompare` or `tryVerify(() => …)`, **never** `tryCompare` on a `QVariantList`'s `length` (it polls a frozen copy). `tryCompare(x, "opacity", 1)` is fuzzy (0.99999 passes): a property derived from the exact end gets its own `tryVerify` (T-421).
-- Assert focus explicitly (`find("x").activeFocus`) after every navigation step that matters.
+- Find elements by `objectName` (`findChild(shell, "name")`); assert focus (`activeFocus`) after every navigation step that matters.
+- Wait with `tryCompare`/`tryVerify(() => …)`, **never** `tryCompare` on a `QVariantList`'s `length` (it polls a frozen copy). `tryCompare(x, "opacity", 1)` is fuzzy: a property derived from the exact end gets its own `tryVerify` (T-421).
 - State that would leak between tests (lockouts, created profiles) gets its own `tst_*.qml` file.
-- UI tasks: extend `test_zz_screenshots` (or add a similar test) so `dev.ps1 shots` captures the new screens, then review the PNGs. `shots` runs only functions that save to `shotsDir`, so a screenshot must not rely on an earlier test function.
+- UI tasks: extend `test_zz_screenshots` (or a similar test) so `shots` captures the new screens; `shots` runs only functions that save to `shotsDir`, so a screenshot never relies on an earlier test function.
 - Product code that waits for a presented frame needs a path for no frame at all (`PATTERNS.md`).
 
 ## C++ rules

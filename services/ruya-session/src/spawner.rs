@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::steam_tool::{exec_start_pre, STEAM_APP_ID};
 use async_channel::Sender;
 use ruya_flatpak::scope::{is_app_scope, unit_escape};
-use ruya_flatpak::valid_session_app_id;
+use ruya_flatpak::{installation_for, run_command, valid_session_app_id, EnvChange, RunCommand};
 use ruya_ids::profile_of_user;
 
 /// What the OS tells us about a unit. The adapter drains these from a channel into the core.
@@ -487,7 +487,8 @@ pub fn console_env() -> Vec<(String, String)> {
     ]
 }
 
-/// Is the application in the system Flatpak installation under `root` (`/var/lib/flatpak`)?
+/// Is the application in the Flatpak installation under `root` (the one it runs from,
+/// `ruya_flatpak::installation_for(app_id).root()`)?
 /// Flatpak keeps `app/<id>/current` (a link to `<arch>/<branch>`) for an installed app and
 /// removes the directory on uninstall. A file check, so no process is started per launch.
 pub fn flatpak_app_installed(root: &Path, app_id: &str) -> bool {
@@ -978,7 +979,8 @@ pub fn app_env(
     env
 }
 
-/// The argument list that starts `flatpak run --device=input <app_id>` as `user` in that user's
+/// The argument list that starts `flatpak run --system --device=input <app_id>` (`flatpak_run`,
+/// with its `FLATPAK_USER_DIR` and without `NOTIFY_SOCKET`) as `user` in that user's
 /// systemd manager and waits for it (`--wait`: the process lives as long as the app does, and
 /// prints the start and the end on stderr, see `parse_run_line`). `Type=exec` makes the start line mean
 /// "the program was executed". Pure: nothing is executed. Every value is validated again here
@@ -1028,6 +1030,7 @@ pub fn steam_probe_command(user: &str, scope: &str) -> Result<Vec<String>, Strin
         Output::Piped,
         3,
         &[],
+        &[],
         &[SESSION_PROGRAM, crate::steam_probe::SUBCOMMAND, scope],
     )
 }
@@ -1044,13 +1047,15 @@ enum Output {
 /// The shape of every short helper that runs as a profile user (`steam-probe` and `profile-scan`,
 /// which answer on stdout, and the Steam URL forwarder): `systemd-run` in `user`'s manager,
 /// waited for, collected, bounded by `RuntimeMaxSec=<runtime_max_sec>`, with the unit
-/// `properties` after it, then `command`. Its unit gets the manager's own name (`run-p<pid>-i<n>`),
-/// never an app unit's (`ruya-app-*`, which adoption takes). Pure; the user is validated again.
+/// `properties` and the environment `env` (`unit_env_args`) after it, then `command`. Its unit
+/// gets the manager's own name (`run-p<pid>-i<n>`), never an app unit's (`ruya-app-*`, which
+/// adoption takes). Pure; the user is validated again.
 fn helper_command(
     user: &str,
     output: Output,
     runtime_max_sec: u32,
     properties: &[&str],
+    env: &[EnvChange],
     command: &[&str],
 ) -> Result<Vec<String>, String> {
     checked_user(user)?;
@@ -1070,6 +1075,7 @@ fn helper_command(
     }
     args.push(format!("--property=RuntimeMaxSec={runtime_max_sec}"));
     args.extend(properties.iter().map(|p| format!("--property={p}")));
+    args.extend(unit_env_args(env)?);
     args.push("--".to_owned());
     args.extend(command.iter().map(|&c| c.to_owned()));
     Ok(args)
@@ -1118,6 +1124,7 @@ pub fn profile_scan_command(user: &str) -> Result<Vec<String>, String> {
         Output::Piped,
         PROFILE_SCAN_RUNTIME_SECS,
         &PROFILE_SCAN_PROPERTIES,
+        &[],
         &[LIBRARY_PROGRAM, PROFILE_SCAN],
     )
 }
@@ -1127,21 +1134,73 @@ pub fn profile_scan_command(user: &str) -> Result<Vec<String>, String> {
 pub const STEAM_URL_RUNTIME_SECS: u32 = 30;
 
 /// The forwarder of a Steam game's URL to the profile's running Steam (ADR-041 point 3,
-/// RUY-1067): `flatpak run com.valvesoftware.Steam steam://rungameid/<appid>` as `user`, in that
-/// user's manager, waited for and bounded by `RuntimeMaxSec`. Steam's own command line passes the
-/// URL to the client that runs and ends; root never writes into the profile's home (ADR-045) and
-/// never touches Steam's pipe. None of the app table's arguments: it is not Steam's run. Pure;
-/// root, any non-profile user and an `appid` that is not digits are refused.
+/// RUY-1067): `flatpak run com.valvesoftware.Steam steam://rungameid/<appid>` (built by
+/// `ruya_flatpak::run_command`, with its environment) as `user`, in that user's manager, waited
+/// for and bounded by `RuntimeMaxSec`. Steam's own command line passes the URL to the client that
+/// runs and ends; root never writes into the profile's home (ADR-045) and never touches Steam's
+/// pipe. None of the app table's arguments: it is not Steam's run. Pure; root, any non-profile
+/// user and an `appid` that is not digits are refused.
 pub fn steam_url_command(user: &str, appid: &str) -> Result<Vec<String>, String> {
     let url = crate::steam_tool::steam_run_url(appid)
         .ok_or_else(|| format!("not a Steam app id: {appid:?}"))?;
+    let run = flatpak_run(STEAM_APP_ID, &[], &[url], &[])?;
+    let argv: Vec<&str> = run.argv.iter().map(String::as_str).collect();
     helper_command(
         user,
         Output::Journal,
         STEAM_URL_RUNTIME_SECS,
         &[],
-        &["flatpak", "run", STEAM_APP_ID, &url],
+        &run.env,
+        &argv,
     )
+}
+
+/// `ruya_flatpak::run_command` for `app_id` from its installation (`installation_for`), the one
+/// way this service builds a `flatpak run` (ADR-048 A15 amendment c).
+pub fn flatpak_run(
+    app_id: &str,
+    options: &[&str],
+    args: &[String],
+    env: &[EnvChange],
+) -> Result<RunCommand, String> {
+    run_command(app_id, installation_for(app_id), options, args, env)
+        .map_err(|fault| format!("not an application id: {app_id:?} ({fault:?})"))
+}
+
+/// The `systemd-run` arguments that give a unit the environment changes `env`:
+/// `--setenv=<key>=<value>` for a value, `--property=UnsetEnvironment=<key>` for a removal (it
+/// also removes what the manager itself would set, such as `NOTIFY_SOCKET`). Each key and value
+/// is one plain argument: a key of upper-case letters, digits and `_`, a value of letters, digits
+/// and `_-./:`; anything else is refused.
+fn unit_env_args(env: &[EnvChange]) -> Result<Vec<String>, String> {
+    let mut args = Vec::with_capacity(env.len());
+    for (key, value) in env {
+        let key_ok = !key.is_empty()
+            && !key.starts_with(|c: char| c.is_ascii_digit())
+            && key
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !key_ok {
+            return Err(format!("bad environment entry: {key:?}"));
+        }
+        match value {
+            Some(value) => {
+                let value_ok = !value.is_empty()
+                    && value
+                        .chars()
+                        // `:` for `PULSE_SERVER=unix:/...` (T-365); still one plain argv entry.
+                        .all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':')
+                        });
+                if !value_ok {
+                    return Err(format!("bad environment entry: {key:?}"));
+                }
+                args.push(format!("--setenv={key}={value}"));
+            }
+            None => args.push(format!("--property=UnsetEnvironment={key}")),
+        }
+    }
+    Ok(args)
 }
 
 /// Every app gets the input devices in its sandbox (RUY-837, 06 §1 and §3), whatever its manifest
@@ -1184,39 +1243,39 @@ pub fn launch_command_in(
     .collect();
     args.push(format!("--machine={user}@.host"));
     args.push(format!("--unit={}", unit_name(user, app_id)));
-    for (key, value) in env {
-        let key_ok = !key.is_empty()
-            && !key.starts_with(|c: char| c.is_ascii_digit())
-            && key
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
-        let value_ok = !value.is_empty()
-            && value
-                .chars()
-                // `:` for `PULSE_SERVER=unix:/...` (T-365); still one plain argv entry.
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':'));
-        if !key_ok || !value_ok {
-            return Err(format!("bad environment entry: {key:?}"));
+    let env: Vec<EnvChange> = env
+        .iter()
+        .map(|(key, value)| (key.clone(), Some(value.clone())))
+        .collect();
+    // Wayland: the unit runs `flatpak run` itself, with its environment. X11: the unit runs the
+    // helper with the caller's environment, and the helper builds the `flatpak run` (`x11::app_run`).
+    let (env, command) = match mode {
+        DisplayMode::Wayland => {
+            let run = flatpak_run(app_id, &[DEVICE_INPUT], app_args, &env)?;
+            (run.env, run.argv)
         }
-        args.push(format!("--setenv={key}={value}"));
-    }
+        DisplayMode::X11 => {
+            let mut command = vec![
+                SESSION_PROGRAM.to_owned(),
+                "x11-run".to_owned(),
+                app_id.to_owned(),
+            ];
+            command.extend(app_args.iter().cloned());
+            (env, command)
+        }
+    };
+    args.extend(unit_env_args(&env)?);
     if app_id == STEAM_APP_ID {
         // Steam's default compatibility tool, once per profile (RUY-35); never blocks the start.
         args.push(exec_start_pre(SESSION_PROGRAM));
     }
-    match mode {
-        DisplayMode::Wayland => {
-            args.extend(["--", "flatpak", "run", DEVICE_INPUT].map(str::to_owned))
-        }
-        DisplayMode::X11 => {
-            args.push(format!(
-                "--property=ExecStopPost={SESSION_PROGRAM} x11-cleanup {app_id}"
-            ));
-            args.extend(["--", SESSION_PROGRAM, "x11-run"].map(str::to_owned));
-        }
+    if mode == DisplayMode::X11 {
+        args.push(format!(
+            "--property=ExecStopPost={SESSION_PROGRAM} x11-cleanup {app_id}"
+        ));
     }
-    args.push(app_id.to_owned());
-    args.extend(app_args.iter().cloned());
+    args.push("--".to_owned());
+    args.extend(command);
     Ok(args)
 }
 
@@ -2085,13 +2144,74 @@ mod tests {
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-org.ruyaos.Racer.service",
                 "--setenv=WAYLAND_DISPLAY=wayland-0",
+                "--setenv=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user",
+                "--property=UnsetEnvironment=NOTIFY_SOCKET",
                 "--",
                 "flatpak",
                 "run",
+                "--system",
                 "--device=input",
                 "org.ruyaos.Racer",
             ]
         );
+    }
+
+    #[test]
+    fn every_flatpak_run_gets_the_empty_user_dir_and_no_notify_socket() {
+        // ADR-048 A15 amendment c: every `flatpak run` this service starts, whatever the caller's
+        // environment says. A caller's NOTIFY_SOCKET or FLATPAK_USER_DIR never reaches the unit.
+        let user_dir = "--setenv=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user".to_owned();
+        let no_notify = "--property=UnsetEnvironment=NOTIFY_SOCKET".to_owned();
+        let mut hostile = env();
+        hostile.push(("NOTIFY_SOCKET".to_owned(), "/run/x/notify".to_owned()));
+        hostile.push(("FLATPAK_USER_DIR".to_owned(), "/home/x".to_owned()));
+        let mut runs = Vec::new();
+        for app in [
+            "org.ruyaos.Racer",
+            "com.valvesoftware.Steam",
+            "play.com.example.hop",
+        ] {
+            for base in [env(), hostile.clone()] {
+                runs.push(launch_command("ruya-p1", app, &base).expect("valid"));
+            }
+        }
+        runs.push(steam_url_command("ruya-p1", "7670").expect("forwarder"));
+        for args in &runs {
+            assert!(args.iter().any(|a| a == "flatpak"), "{args:?}");
+            assert_eq!(
+                args.iter().filter(|a| **a == user_dir).count(),
+                1,
+                "{args:?}"
+            );
+            assert!(args.contains(&no_notify), "{args:?}");
+            assert!(
+                !args.iter().any(|a| a.starts_with("--setenv=NOTIFY_SOCKET")
+                    || a.starts_with("--setenv=FLATPAK_USER_DIR=/home")),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_names_the_installation_its_app_comes_from() {
+        // ADR-048 A15.6: `--installation=ruyaos` exactly for the ids `installation_for` gives the
+        // image installation (none until RUY-1368 creates it: ruya_flatpak pins that answer).
+        for app in [
+            "org.ruyaos.Racer",
+            "org.ruyaos.RomManager",
+            "com.valvesoftware.Steam",
+            "play.com.example.hop",
+        ] {
+            let args = launch_command("ruya-p1", app, &env()).expect("valid");
+            let run = args.iter().position(|a| a == "run").expect("flatpak run");
+            assert_eq!(args[run + 1], installation_for(app).option(), "{app}");
+            // Today: every id from the system installation, no other installation named.
+            assert_eq!(args[run + 1], "--system", "{app}");
+            assert!(
+                !args.iter().any(|a| a.starts_with("--installation")),
+                "{app}"
+            );
+        }
     }
 
     #[test]
@@ -2159,11 +2279,12 @@ mod tests {
         let wayland = launch_command_in("ruya-p1", steam, &env(), DisplayMode::Wayland, &gamepadui)
             .expect("valid");
         assert_eq!(
-            wayland[wayland.len() - 6..],
+            wayland[wayland.len() - 7..],
             [
                 "--",
                 "flatpak",
                 "run",
+                "--system",
                 "--device=input",
                 steam,
                 "-gamepadui"
@@ -3269,9 +3390,12 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
                 "--collect",
                 "--no-ask-password",
                 "--property=RuntimeMaxSec=30",
+                "--setenv=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user",
+                "--property=UnsetEnvironment=NOTIFY_SOCKET",
                 "--",
                 "flatpak",
                 "run",
+                "--system",
                 "com.valvesoftware.Steam",
                 "steam://rungameid/7670",
             ]
