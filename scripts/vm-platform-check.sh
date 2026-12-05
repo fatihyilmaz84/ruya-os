@@ -593,10 +593,10 @@ sb_run() {
 # RUY-1482 (ADR-048 A15 amendment (b), (g)): the sandbox floor, its per-app half. A second fixture, in a signed
 # repository and installed through Store1, so ruya-store's ready hook writes its override before the deploy. It
 # asks for one entry of each per-app class (an xdg-run subpath, a /run path, a /var/run path, a writable home
-# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, a writable absolute home path and a talk-name
-# wildcard covering org.freedesktop.Flatpak) and for the kept ones (the removable drives and /run/ruya-ui read-only,
-# the baseline's flatpak_run_keep).
-sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home"
+# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, a writable absolute home path, host-root (a
+# relative token the allow-list does not keep) and a talk-name wildcard covering org.freedesktop.Flatpak) and for the
+# kept ones (the removable drives and /run/ruya-ui read-only, the baseline's flatpak_run_keep).
+sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home host-root"
 sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
 sf_talk='org.freedesktop.*'
 sf_store=org.ruyaos.Store1

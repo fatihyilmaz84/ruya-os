@@ -66,7 +66,7 @@ impl Context {
                 }
                 _ => continue,
             };
-            for item in value.split(';').map(str::trim).filter(|i| !i.is_empty()) {
+            for item in escape::list_items(value).into_iter().map(str::trim) {
                 let (granted, name) = match item.strip_prefix('!') {
                     Some(name) => (false, name),
                     None => (true, item),
@@ -674,5 +674,22 @@ mod tests {
         // Without `!all`, a device grant is no withdrawal.
         let plain = Context::parse("[Context]\ndevices=input;dri;\n");
         assert!(plain.withdrawal_args().is_empty());
+    }
+
+    #[test]
+    fn entries_are_read_as_flatpak_splits_them() {
+        // The path ends at the first unescaped `:`; an escaped `;` is inside the entry.
+        let over = Context::parse(
+            "[Context]\nfilesystems=!xdg-config/x:y:ro;!a:;!/run/a\\;b:ro;!/c\\:d:rw;\n",
+        );
+        assert_eq!(
+            over.withdrawal_args(),
+            args(&[
+                "--nofilesystem=/c\\:d",
+                "--nofilesystem=/run/a\\;b",
+                "--nofilesystem=a",
+                "--nofilesystem=xdg-config/x",
+            ])
+        );
     }
 }

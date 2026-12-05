@@ -5469,7 +5469,7 @@ override = os.path.join(home, ".local/share/flatpak/overrides", APP)
 FLOOR = "org.ruyaos.TestSandboxFloor"
 KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro"]
 # One entry of each per-app class, by its start (the fake refuses a fixture that lacks one).
-CLASSES = ["xdg-run/", "/run/", "/var/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home"]
+CLASSES = ["xdg-run/", "/run/", "/var/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home", "host-root"]
 TALK = "org.freedesktop.*"
 try:
     st = json.load(open(state_file))

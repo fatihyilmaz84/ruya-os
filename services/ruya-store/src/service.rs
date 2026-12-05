@@ -4624,10 +4624,9 @@ directory=launcher
         let writes = s.flatpak.override_writes();
         assert!(writes.len() >= 3, "{writes:?}");
         let granted = |value: Option<&str>| -> Vec<String> {
-            value
-                .unwrap_or("")
-                .split(';')
-                .filter(|e| !e.is_empty() && !e.starts_with('!'))
+            ruya_flatpak::escape::list_items(value.unwrap_or(""))
+                .into_iter()
+                .filter(|e| !e.starts_with('!'))
                 .map(str::to_owned)
                 .collect()
         };

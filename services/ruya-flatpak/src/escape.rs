@@ -19,6 +19,10 @@
 //!   `xdg-data/`, `xdg-cache` or `xdg-state`, or under an absolute home path (`/home`,
 //!   `/var/home`, or a path containing them);
 //! - any entry with a `..` component, in any mode (it can lead anywhere);
+//! - any entry with a `\` (Flatpak and GKeyFile unescape it: not classified, fail closed);
+//! - every relative token the allow-list does not name (`host-root`, a token Flatpak learns
+//!   later): kept are only `host-etc`, the XDG user folders (`xdg-download`, ...), home subpaths,
+//!   and the read-only or `xdg-run/app` entries above;
 //! - the session bus `sockets` the global denies;
 //! - every `[Session Bus Policy]` name that talks to or owns a denied name, a wildcard
 //!   (`org.freedesktop.*`) covering one included.
@@ -69,17 +73,55 @@ pub enum Mode {
     Create,
 }
 
-/// A `filesystems` entry as Flatpak reads it: the path, and the mode its last `:` suffix names
-/// (`ro`, `rw`, `create`). Without one, or with another suffix, the whole entry is the path and
-/// it counts as read-write. The one splitter of the services (`ruya-store`'s `overrides.rs` cuts
-/// the mode off with it).
+/// A `filesystems` entry as Flatpak reads it (`parse_filesystem_flags`): the path ends at the
+/// first `:` that no `\` escapes, and the suffix after it is the mode when it is exactly `ro`,
+/// `rw` or `create`; any other suffix, an empty one included, and no suffix read as read-write
+/// (`xdg-config/x:y:ro` is `xdg-config/x`, read-write). The path keeps its `\` escapes, as the
+/// keyfile spells it, so a negation written from it names the same entry. The one splitter of
+/// the services (`ruya-store`'s `overrides.rs` cuts the mode off with it).
 pub fn split_mode(entry: &str) -> (&str, Mode) {
-    match entry.rsplit_once(':') {
-        Some((path, "ro")) => (path, Mode::ReadOnly),
-        Some((path, "rw")) => (path, Mode::ReadWrite),
-        Some((path, "create")) => (path, Mode::Create),
-        _ => (entry, Mode::ReadWrite),
+    let mut chars = entry.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            ':' => {
+                let mode = match &entry[i + 1..] {
+                    "ro" => Mode::ReadOnly,
+                    "create" => Mode::Create,
+                    _ => Mode::ReadWrite,
+                };
+                return (&entry[..i], mode);
+            }
+            _ => {}
+        }
     }
+    (entry, Mode::ReadWrite)
+}
+
+/// The items of a keyfile list value (`a;!b;c;`) as GKeyFile splits it: at each `;` that no `\`
+/// escapes, each item as the file spells it (escapes kept), empty ones left out. The one list
+/// splitter of the services (`ruya-store`'s `overrides.rs` reads its lists with it).
+pub fn list_items(value: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut chars = value.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            ';' => {
+                items.push(&value[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&value[start..]);
+    items.retain(|i| !i.trim().is_empty());
+    items
 }
 
 /// Whether the global override negates `name` with `option` (`--nofilesystem`, ...) itself.
@@ -104,7 +146,9 @@ fn denied_names() -> impl Iterator<Item = &'static str> {
 pub fn filesystem_escapes(entry: &str) -> bool {
     let (path, mode) = split_mode(entry);
     let writable = mode != Mode::ReadOnly;
-    if global("--nofilesystem", path) {
+    // Flatpak unescapes `\` in the path (`/r\un/dbus` is `/run/dbus`) and GKeyFile unescapes
+    // again before it: no spelling with a `\` is classified, every one is negated (fail closed).
+    if path.contains('\\') || global("--nofilesystem", path) {
         return true;
     }
     let raw: Vec<&str> = path.split('/').collect();
@@ -164,10 +208,26 @@ fn below(rest: &[&str], root: &str) -> bool {
     rest.starts_with(&root)
 }
 
-/// `parts`: the path's components without the empty and `.` ones.
+/// The XDG user folders (`xdg-download`, ...), kept in any mode with any subpath (amendment (b)
+/// negates none of them): Flatpak's `get_xdg_user_dir_from_string` names minus the base
+/// directories (`xdg-config`, `xdg-data`, `xdg-cache`, `xdg-state`, `xdg-run`), which have arms
+/// of their own.
+const USER_DIRS: [&str; 8] = [
+    "xdg-desktop",
+    "xdg-documents",
+    "xdg-download",
+    "xdg-music",
+    "xdg-pictures",
+    "xdg-public-share",
+    "xdg-templates",
+    "xdg-videos",
+];
+
+/// `parts`: the path's components without the empty and `.` ones. An allow-list: a relative token
+/// stays only when amendment (b) keeps it; `host`, `host-os`, `host-root` and every token not
+/// named here (one Flatpak may learn later included) are escapes.
 fn relative_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
     match parts {
-        ["host" | "host-os", ..] => true,
         // A spelling of `home`, which the global negates in every mode.
         ["home" | "~"] => true,
         ["home" | "~", first, ..] => writable && first.starts_with('.'),
@@ -175,7 +235,10 @@ fn relative_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
         ["xdg-run", ..] => true,
         ["xdg-config" | "xdg-data"] => true,
         ["xdg-config" | "xdg-data" | "xdg-cache" | "xdg-state", ..] => writable,
-        _ => false,
+        [dir, ..] if USER_DIRS.contains(dir) => false,
+        // The host's /etc (at /run/host/etc), kept as the absolute `/etc` is.
+        ["host-etc"] => false,
+        _ => true,
     }
 }
 
@@ -209,11 +272,10 @@ pub fn socket_escapes(name: &str) -> bool {
 
 /// The granted entries of a keyfile list value (`a;!b;c;`): `!` ones and empty ones left out.
 fn granted(value: Option<&str>) -> impl Iterator<Item = &str> {
-    value
-        .unwrap_or("")
-        .split(';')
+    list_items(value.unwrap_or(""))
+        .into_iter()
         .map(str::trim)
-        .filter(|e| !e.is_empty() && !e.starts_with('!'))
+        .filter(|e| !e.starts_with('!'))
 }
 
 /// The per-app floor of a metadata or override keyfile: one `flatpak override` negation for every
@@ -271,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mode_is_the_last_known_suffix() {
+    fn the_path_ends_at_the_first_unescaped_colon() {
         assert_eq!(
             split_mode("xdg-download:ro"),
             ("xdg-download", Mode::ReadOnly)
@@ -279,12 +341,73 @@ mod tests {
         assert_eq!(split_mode("/run/media:rw"), ("/run/media", Mode::ReadWrite));
         assert_eq!(split_mode("~/x:create"), ("~/x", Mode::Create));
         assert_eq!(split_mode("home"), ("home", Mode::ReadWrite));
-        assert_eq!(split_mode("/a:b:ro"), ("/a:b", Mode::ReadOnly));
-        // An unknown suffix is no mode: the whole entry, read-write.
+        // Flatpak's reading: the first `:` ends the path; a suffix that is not exactly a mode,
+        // an empty one included, is read-write.
+        assert_eq!(split_mode("a:x:ro"), ("a", Mode::ReadWrite));
+        assert_eq!(split_mode("a:"), ("a", Mode::ReadWrite));
+        assert_eq!(split_mode("a:rw:ro"), ("a", Mode::ReadWrite));
+        assert_eq!(split_mode("/run/x:bogus"), ("/run/x", Mode::ReadWrite));
+        // An escaped `:` is part of the path.
+        assert_eq!(split_mode("/a\\:b:ro"), ("/a\\:b", Mode::ReadOnly));
+        // So a mode hidden behind a second suffix is no mode: these are writable escapes.
+        negated("xdg-config/systemd:x:ro");
+        negated("~/.config:x:ro");
+        negated("/run/ruya-ui:rw:ro");
+    }
+
+    #[test]
+    fn an_entry_with_a_backslash_is_an_escape() {
+        for entry in [
+            "/r\\un/dbus",
+            "/r\\un/dbus:ro",
+            "xdg-\\run/bus",
+            "xdg-download/x\\:y",
+            "/opt/a\\\\b:ro",
+            "/run/dbus\\s",
+        ] {
+            negated(entry);
+        }
+    }
+
+    #[test]
+    fn a_list_splits_where_gkeyfile_splits_it() {
+        assert_eq!(list_items("a;!b;;c;"), vec!["a", "!b", "c"]);
+        // An escaped `;` is inside the item; an escaped `\` before a `;` is not.
+        assert_eq!(list_items("/run/a\\;b;c"), vec!["/run/a\\;b", "c"]);
+        assert_eq!(list_items("a\\\\;b"), vec!["a\\\\", "b"]);
         assert_eq!(
-            split_mode("/run/x:bogus"),
-            ("/run/x:bogus", Mode::ReadWrite)
+            floor("/run/a\\;xdg-download"),
+            vec!["--nofilesystem=/run/a\\;xdg-download"]
         );
+        assert!(list_items("").is_empty());
+    }
+
+    #[test]
+    fn an_unknown_relative_token_is_an_escape() {
+        for entry in [
+            "host-root",
+            "host-root:ro",
+            "host-etc/x",
+            "xdg-foo",
+            "xdg-downloads",
+            "~x",
+            "games",
+            "host-reset",
+        ] {
+            negated(entry);
+        }
+        for entry in [
+            "host-etc",
+            "host-etc:ro",
+            "xdg-desktop",
+            "xdg-pictures/Shots:ro",
+            "xdg-public-share",
+            "xdg-templates:create",
+            "xdg-videos/x",
+            "~/Games:rw",
+        ] {
+            kept(entry);
+        }
     }
 
     #[test]
