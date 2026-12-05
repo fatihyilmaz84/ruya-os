@@ -9,9 +9,13 @@ How your game is started, what the screen looks like to it, how it is stopped, a
 The shell asks the session service (`org.ruyaos.Session1`, `Launch(app_id, profile)`). `ruya-session` runs, as the root-owned service it is, one command that starts your app **as the profile's own Unix user** in that user's systemd manager:
 
 ```sh
-systemd-run --user --wait --collect --property=Type=exec --property=KillMode=control-group \
-    --machine=ruya-p3@.host --unit=ruya-app-ruya-p3-org.example.Game.service -- flatpak run org.example.Game
+systemd-run --user --wait --collect --property=Type=notify --property=NotifyAccess=main \
+    --property=TimeoutStartSec=90 --property=KillMode=control-group \
+    --machine=ruya-p3@.host --unit=ruya-app-ruya-p3-org.example.Game.service \
+    -- /usr/bin/ruya-session app-run org.example.Game
 ```
+
+`ruya-session app-run`, a small console process in that unit, runs `flatpak run --system --device=input --instance-id-fd=3 org.example.Game` and waits for it. Your game counts as started once Flatpak has made its sandbox's instance (the console learns the instance id from Flatpak, not from your game); if Flatpak has not got that far within 90 seconds, the launch fails. Your game sees nothing of this: no extra argument, no `NOTIFY_SOCKET`, the same sandbox *(RUY-1481; the VM check is pending)*.
 
 So:
 

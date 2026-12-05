@@ -2,8 +2,9 @@
 //!
 //! Wayland stays the only display path: an app runs in X11 mode only when its Flatpak metadata
 //! asks for X11 and not for Wayland (`needs_x11`), or when the image's app table says
-//! `display=x11` for it (`apps.rs`; the image lists Steam). Then the main process of the app's
-//! unit is not `flatpak run` but this binary's `x11-run` helper, running as the profile user:
+//! `display=x11` for it (`apps.rs`; the image lists Steam). Then the app unit's main process,
+//! `ruya-session app-run --x11` (`app_run`, the main process of every launch unit), running as
+//! the profile user, starts a private X server before the run (`start_server`):
 //!   1. it makes `$XDG_RUNTIME_DIR/ruya-x11/<app id>/` (0700) and writes a random
 //!      MIT-MAGIC-COOKIE-1 into an Xauthority file there (0600, `xauth_record`);
 //!   2. it picks the lowest free display (no `/tmp/.X11-unix/X<n>`, no `/tmp/.X<n>-lock`) and
@@ -14,31 +15,28 @@
 //!      given in the instance directory, the kernel-checked sender being the satellite itself, and
 //!      the display's socket exists) the socket is made 0700; a display taken meanwhile by another launch is retried with the next
 //!      number, a few times at most;
-//!   4. it runs `flatpak run --system --device=input <app id>` (`app_run`) with `DISPLAY`,
-//!      `XAUTHORITY`, `SDL_VIDEODRIVER=x11` and `XDG_SESSION_TYPE=x11`, and without
-//!      `WAYLAND_DISPLAY` (`app_env_x11`), plus what every `flatpak run` gets
-//!      (`FLATPAK_USER_DIR`, no `NOTIFY_SOCKET`; `ruya_flatpak::run_command`);
-//!   5. when the app ends it first checks that the satellite and Xwayland still live: if one ended
-//!      under the app it logs `the X11 bridge stopped: <which>` and turns an exit 0 into 1 (the app
-//!      ends "crashed"); then it stops the satellite, waits for Xwayland and removes the directory and
-//!      a stale X socket and lock (`cleanup`). The unit's `ExecStopPost` (`x11-cleanup`) does the
-//!      same, because a Stop kills the whole unit, the helper included.
+//!   4. app-run then runs the app with `DISPLAY`, `XAUTHORITY`, `SDL_VIDEODRIVER=x11` and
+//!      `XDG_SESSION_TYPE=x11`, and without `WAYLAND_DISPLAY` (`app_env_x11`);
+//!   5. when the app ends (`end_server`) it first checks that the satellite and Xwayland still
+//!      live: if one ended under the app it logs `the X11 bridge stopped: <which>` and turns an exit
+//!      0 into 1 (the app ends "crashed"); then it stops the satellite, waits for Xwayland and
+//!      removes the directory and a stale X socket and lock (`cleanup`). The unit's `ExecStopPost`
+//!      (`x11-cleanup`) does the same, because a Stop kills the whole unit, app-run included.
 //!
 //! The satellite and Xwayland live in the app unit's cgroup, so Freeze, Thaw, Close, Stop and the
 //! window ↔ instance match by pid need nothing new. Isolation (ADR-034 point 5): no abstract
 //! socket and no TCP (`-nolisten local`), a 0700 socket, a cookie that only the app gets (Flatpak
 //! filters it into `/run/flatpak/Xauthority`).
 //!
-//! The steps go through `X11Os`, so the order, the retry and the cleanup are tested on every
-//! host; `LinuxOs` is the real one.
+//! The steps go through `X11Os`, the OS as app-run sees it in both display modes, so the order,
+//! the retry and the cleanup are tested on every host; `LinuxOs` is the real one.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::apps::Display;
-use crate::spawner::valid_app_arg;
-use ruya_flatpak::{valid_session_app_id, RunCommand};
+use ruya_flatpak::valid_session_app_id;
 use ruya_keyfile::Keyfile;
 
 /// The X server bridge (ADR-034 point 4; RUY-434 ships it patched for Qt's compositor).
@@ -152,7 +150,7 @@ pub fn xauth_record(display: u32, cookie: &[u8; COOKIE_LEN]) -> Vec<u8> {
 }
 
 /// `dir/name`, with `/` on every host (these paths are Linux paths; the tests run on Windows too).
-fn file_in(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn file_in(dir: &Path, name: &str) -> PathBuf {
     PathBuf::from(format!("{}/{name}", dir.display()))
 }
 
@@ -183,7 +181,7 @@ pub fn satellite_argv(display: u32, auth: &Path) -> Vec<String> {
     ]
 }
 
-/// What changes in the helper's environment for the satellite: its runtime directory is the
+/// What changes in app-run's environment for the satellite: its runtime directory is the
 /// instance directory (its `xwls-<n>` sockets land there), its `NOTIFY_SOCKET` is our private
 /// datagram socket there. `WAYLAND_DISPLAY` stays the profile's.
 pub fn satellite_env(dir: &Path) -> Vec<(String, Option<String>)> {
@@ -199,7 +197,7 @@ pub fn satellite_env(dir: &Path) -> Vec<(String, Option<String>)> {
     ]
 }
 
-/// What changes in the helper's environment for the app: the X display and its cookie, SDL and
+/// What changes in app-run's environment for the app: the X display and its cookie, SDL and
 /// the session type say X11 (`console_env` says Wayland), and there is no Wayland socket, so a
 /// toolkit that would try Wayland first does not.
 pub fn app_env_x11(display: u32, auth: &Path) -> Vec<(String, Option<String>)> {
@@ -215,58 +213,6 @@ pub fn app_env_x11(display: u32, auth: &Path) -> Vec<(String, Option<String>)> {
     ]
 }
 
-/// What this binary was asked to do, from its argv (`main.rs`): an X11 helper of an app unit,
-/// or the service itself. A malformed helper call is refused, never run as the service.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Subcommand {
-    /// `x11-run <app id> [launch args]`
-    Run {
-        app_id: String,
-        app_args: Vec<String>,
-    },
-    /// `x11-cleanup <app id>`
-    Cleanup { app_id: String },
-    /// `x11-run` or `x11-cleanup` with the wrong arguments: exit with this message.
-    Bad(String),
-    /// Anything else: the service (`--session` and the env overrides are `run()`'s).
-    Service,
-}
-
-/// Reads the argv (`args[0]` is the program).
-pub fn subcommand(args: &[String]) -> Subcommand {
-    match args {
-        [_, verb, app_id, app_args @ ..] if verb == "x11-run" => Subcommand::Run {
-            app_id: app_id.clone(),
-            app_args: app_args.to_vec(),
-        },
-        [_, verb, app_id] if verb == "x11-cleanup" => Subcommand::Cleanup {
-            app_id: app_id.clone(),
-        },
-        [_, verb, ..] if verb == "x11-run" || verb == "x11-cleanup" => Subcommand::Bad(format!(
-            "usage: ruya-session x11-run <app id> [launch args] | x11-cleanup <app id> (got {} arguments)",
-            args.len() - 1
-        )),
-        _ => Subcommand::Service,
-    }
-}
-
-/// The app's run on display `:display`: `flatpak run --system --device=input <id>` (as in
-/// Wayland mode, RUY-837; `spawner::flatpak_run`) with the image's launch arguments for it, and
-/// `app_env_x11` plus what every `flatpak run` gets (`FLATPAK_USER_DIR`, no `NOTIFY_SOCKET`).
-pub fn app_run(
-    app_id: &str,
-    app_args: &[String],
-    display: u32,
-    auth: &Path,
-) -> Result<RunCommand, String> {
-    crate::spawner::flatpak_run(
-        app_id,
-        &[crate::spawner::DEVICE_INPUT],
-        app_args,
-        &app_env_x11(display, auth),
-    )
-}
-
 /// How a process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
@@ -274,7 +220,8 @@ pub enum End {
     Signal(i32),
 }
 
-/// The OS as the helper sees it.
+/// The OS as `app-run` sees it (`app_run::run`), in both display modes: the X server's steps and
+/// the app's run.
 pub trait X11Os {
     fn exists(&self, path: &Path) -> bool;
     fn read(&self, path: &Path) -> Option<String>;
@@ -286,14 +233,25 @@ pub trait X11Os {
     fn remove_file(&mut self, path: &Path);
     fn remove_dir_all(&mut self, path: &Path);
     fn random(&mut self, buf: &mut [u8]) -> io::Result<()>;
-    /// Starts a child with these changes to the helper's environment (`None` removes); its pid.
+    /// Starts a child with these changes to app-run's environment (`None` removes); its pid.
     fn spawn(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<u32>;
     /// How the child ended (it is reaped then), `None` while it runs.
     fn child_end(&mut self, pid: u32) -> Option<End>;
     /// SIGTERM to the child, SIGKILL after `grace`, and reaps it.
     fn stop_child(&mut self, pid: u32, grace: Duration);
-    /// Runs a child and waits for it.
-    fn run(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<End>;
+    /// Starts the app's run with these changes to the environment and the write end of a fresh
+    /// pipe as its descriptor 3 (`app_run::INSTANCE_ID_FD`, named by `--instance-id-fd=3`); our
+    /// own write end is closed once it runs. Its pid.
+    fn spawn_app(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<u32>;
+    /// One read of that pipe, at most `max` bytes: it waits until the run writes or every write
+    /// end is closed, and never reads on to the end (Flatpak may hand the descriptor on into the
+    /// sandbox). Empty when the run closed it, or ended, without writing.
+    fn read_instance_id(&mut self, max: usize) -> io::Result<Vec<u8>>;
+    /// Waits for the child to end (it is reaped then).
+    fn wait_child(&mut self, pid: u32) -> io::Result<End>;
+    /// Sends `message` as one datagram to the service manager's notify socket (`NOTIFY_SOCKET`: a
+    /// path, or an abstract name after `@`).
+    fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()>;
     fn alive(&self, pid: u32) -> bool;
     /// Binds the private datagram socket the satellite notifies (replacing an older one).
     fn notify_bind(&mut self, path: &Path) -> io::Result<()>;
@@ -416,36 +374,44 @@ fn bridge_stopped(os: &mut dyn X11Os, sat: u32, xwayland: &[u32]) -> Option<Stri
         .then(|| "Xwayland ended".to_owned())
 }
 
-/// The `x11-run` helper: starts a private X server, runs the app on it (with the launch
-/// arguments `spawner::launch_command_in` put after the app id), cleans up. Returns how
-/// the app ended, or `End::Code(EXIT_LAUNCH_FAILED)` when no X server came up.
-pub fn run_helper(
+/// A private X server that `start_server` brought up for one app: its display, the cookie file
+/// the app gets, the satellite and its Xwayland, and the instance directory.
+#[derive(Debug)]
+pub struct XServer {
+    pub display: u32,
+    pub auth: PathBuf,
+    sat: u32,
+    xwayland: Vec<u32>,
+    dir: PathBuf,
+}
+
+impl XServer {
+    /// What changes in app-run's environment for the app on this server (`app_env_x11`).
+    pub fn app_env(&self) -> Vec<(String, Option<String>)> {
+        app_env_x11(self.display, &self.auth)
+    }
+}
+
+/// Starts the private X server of `app_id` (a valid id, checked by the caller): steps 1 to 3 of
+/// the module comment. `None`, with the reason logged and everything it made removed, when no
+/// server came up.
+pub fn start_server(
     os: &mut dyn X11Os,
     app_id: &str,
     runtime_dir: Option<&str>,
     wayland: Option<&str>,
-    app_args: &[String],
-) -> End {
-    let fail = End::Code(EXIT_LAUNCH_FAILED);
-    if !valid_session_app_id(app_id) {
-        os.log(&format!("not an application id: {app_id:?}"));
-        return fail;
-    }
-    if let Some(bad) = app_args.iter().find(|a| !valid_app_arg(a)) {
-        os.log(&format!("bad launch argument: {bad:?}"));
-        return fail;
-    }
+) -> Option<XServer> {
     let Some(runtime) = runtime_dir.filter(|d| d.starts_with('/')) else {
         os.log("XDG_RUNTIME_DIR is not set");
-        return fail;
+        return None;
     };
     if wayland.is_none_or(|w| w.is_empty()) {
         os.log("WAYLAND_DISPLAY is not set");
-        return fail;
+        return None;
     }
     if !os.exists(Path::new(X11_SOCKET_DIR)) {
         os.log(&format!("{X11_SOCKET_DIR} does not exist"));
-        return fail;
+        return None;
     }
     let dir = instance_dir(Path::new(runtime), app_id);
     // A directory left by a run whose cleanup never ran (power cut) goes first.
@@ -454,13 +420,13 @@ pub fn run_helper(
     }
     if let Err(err) = os.make_private_dir(&dir) {
         os.log(&format!("cannot make {}: {err}", dir.display()));
-        return fail;
+        return None;
     }
     let mut cookie = [0u8; COOKIE_LEN];
     if let Err(err) = os.random(&mut cookie) {
         os.log(&format!("no random cookie: {err}"));
         os.remove_dir_all(&dir);
-        return fail;
+        return None;
     }
     let auth = file_in(&dir, AUTH_FILE);
     let mut from = 0;
@@ -518,35 +484,41 @@ pub fn run_helper(
     let Some((n, sat, xwayland)) = started else {
         os.log(&format!("{app_id}: launch failed, no X server"));
         cleanup(os, &dir);
-        return fail;
+        return None;
+    };
+    let server = XServer {
+        display: n,
+        auth,
+        sat,
+        xwayland,
+        dir,
     };
     if let Err(err) = os.set_private(&socket_path(n)) {
         os.log(&format!("cannot make the X socket private: {err}"));
-        os.stop_child(sat, STOP_GRACE);
-        for pid in xwayland {
-            end_process(os, pid);
-        }
-        cleanup(os, &dir);
-        return fail;
+        stop_server(os, server);
+        return None;
     }
     os.log(&format!("{app_id} runs on display :{n}"));
-    let end = match app_run(app_id, app_args, n, &auth)
-        .and_then(|run| os.run(&run.argv, &run.env).map_err(|err| err.to_string()))
-    {
-        Ok(end) => end,
-        Err(err) => {
-            os.log(&format!("cannot run flatpak: {err}"));
-            fail
-        }
-    };
-    // Looked at before the stop below, so only a bridge that ended by itself counts. An app that
-    // lost its X server ends by itself, nonzero or not; the end is "crashed" either way.
-    let stopped = bridge_stopped(os, sat, &xwayland);
-    os.stop_child(sat, STOP_GRACE);
-    for pid in xwayland {
+    Some(server)
+}
+
+/// Stops the satellite, waits for its Xwayland and removes what the server left.
+fn stop_server(os: &mut dyn X11Os, server: XServer) {
+    os.stop_child(server.sat, STOP_GRACE);
+    for pid in server.xwayland {
         end_process(os, pid);
     }
-    cleanup(os, &dir);
+    cleanup(os, &server.dir);
+}
+
+/// Step 5 of the module comment, after the app ended as `end`: the bridge check, the stop and the
+/// cleanup. Returns how app-run ends: `end`, or 1 for an exit 0 when the bridge stopped under the
+/// app.
+pub fn end_server(os: &mut dyn X11Os, server: XServer, end: End) -> End {
+    // Looked at before the stop below, so only a bridge that ended by itself counts. An app that
+    // lost its X server ends by itself, nonzero or not; the end is "crashed" either way.
+    let stopped = bridge_stopped(os, server.sat, &server.xwayland);
+    stop_server(os, server);
     match stopped {
         Some(which) => {
             os.log(&format!("the X11 bridge stopped: {which}"));
@@ -579,12 +551,14 @@ pub use linux::LinuxOs;
 mod linux {
     use super::{End, X11Os};
     use std::collections::HashMap;
-    use std::fs::{DirBuilder, OpenOptions, Permissions};
+    use std::fs::{DirBuilder, File, OpenOptions, Permissions};
     use std::io::{self, Read, Write};
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::linux::net::SocketAddrExt;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
-    use std::os::unix::net::UnixDatagram;
-    use std::os::unix::process::ExitStatusExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
     use std::process::{Child, Command, ExitStatus, Stdio};
     use std::time::{Duration, Instant};
@@ -593,6 +567,19 @@ mod linux {
     pub struct LinuxOs {
         children: HashMap<u32, Child>,
         notify: Option<UnixDatagram>,
+        /// The read end of the app's instance-id pipe, until it is read once.
+        id_pipe: Option<File>,
+    }
+
+    /// A pipe whose two ends close on exec (`pipe2(O_CLOEXEC)`): (read end, write end).
+    fn cloexec_pipe() -> io::Result<(File, OwnedFd)> {
+        let mut fds: [libc::c_int; 2] = [-1; 2];
+        // SAFETY: pipe2(2) writes two new descriptors into the array when it succeeds.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: both descriptors were just opened by pipe2 and nothing else owns them.
+        Ok(unsafe { (File::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
     }
 
     fn command(argv: &[String], env: &[(String, Option<String>)]) -> Command {
@@ -697,8 +684,76 @@ mod linux {
             let _ = child.kill();
             let _ = child.wait();
         }
-        fn run(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<End> {
-            Ok(end_of(command(argv, env).status()?))
+        fn spawn_app(
+            &mut self,
+            argv: &[String],
+            env: &[(String, Option<String>)],
+        ) -> io::Result<u32> {
+            let (read, write) = cloexec_pipe()?;
+            let wfd = write.as_raw_fd();
+            let target = crate::app_run::INSTANCE_ID_FD;
+            let mut cmd = command(argv, env);
+            // SAFETY: the closure runs in the child between fork and exec and calls only dup2(2)
+            // and fcntl(2), which are async-signal-safe.
+            unsafe {
+                cmd.pre_exec(move || {
+                    // The copy dup2 makes does not close on exec; a write end that already has the
+                    // number keeps its flag, which is cleared instead.
+                    let rc = if wfd == target {
+                        libc::fcntl(wfd, libc::F_SETFD, 0)
+                    } else {
+                        libc::dup2(wfd, target)
+                    };
+                    if rc < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let child = cmd.spawn()?;
+            // Only the run holds a write end now, so its end without an id reads as end of file.
+            drop(write);
+            let pid = child.id();
+            self.children.insert(pid, child);
+            self.id_pipe = Some(read);
+            Ok(pid)
+        }
+        fn read_instance_id(&mut self, max: usize) -> io::Result<Vec<u8>> {
+            // Read once and closed after: Flatpak writes the id with one write of a few bytes,
+            // which a pipe delivers whole (POSIX: a write of at most PIPE_BUF bytes is atomic).
+            let Some(mut pipe) = self.id_pipe.take() else {
+                return Ok(Vec::new());
+            };
+            let mut buf = vec![0u8; max];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(n) => {
+                        buf.truncate(n);
+                        return Ok(buf);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        fn wait_child(&mut self, pid: u32) -> io::Result<End> {
+            let Some(mut child) = self.children.remove(&pid) else {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            };
+            Ok(end_of(child.wait()?))
+        }
+        fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()> {
+            let sock = UnixDatagram::unbound()?;
+            match socket.strip_prefix('@') {
+                Some(name) => {
+                    let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
+                    sock.send_to_addr(message.as_bytes(), &addr)?;
+                }
+                None => {
+                    sock.send_to(message.as_bytes(), socket)?;
+                }
+            }
+            Ok(())
         }
         fn alive(&self, pid: u32) -> bool {
             // Only a process that is not a zombie counts.
@@ -808,7 +863,7 @@ mod linux {
             std::thread::sleep(d);
         }
         fn log(&mut self, line: &str) {
-            eprintln!("ruya-session x11: {line}");
+            eprintln!("ruya-session app-run: {line}");
         }
     }
 
@@ -826,6 +881,67 @@ mod linux {
             }
         }
     }
+
+    /// The real pipe, descriptor and socket of `app-run` (Linux hosts only: CI's tests).
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn sh(script: &str) -> Vec<String> {
+            ["sh", "-c", script].map(str::to_owned).to_vec()
+        }
+
+        #[test]
+        fn the_run_writes_its_id_on_descriptor_3_and_one_read_takes_it() {
+            let mut os = LinuxOs::default();
+            let pid = os
+                .spawn_app(&sh("printf 2468 >&3; exec 3>&-; exit 7"), &[])
+                .expect("spawn");
+            assert_eq!(os.read_instance_id(22).expect("read"), b"2468");
+            assert_eq!(os.wait_child(pid).expect("wait"), End::Code(7));
+            // The id stays the one read while the run keeps the descriptor open (bwrap might).
+            let pid = os
+                .spawn_app(&sh("printf 13 >&3; exec sleep 30"), &[])
+                .expect("spawn");
+            let t0 = Instant::now();
+            assert_eq!(os.read_instance_id(22).expect("read"), b"13");
+            assert!(
+                t0.elapsed() < Duration::from_secs(10),
+                "one read, not to EOF"
+            );
+            os.stop_child(pid, Duration::from_secs(1));
+            // A run that ends without writing: an empty read, at its end.
+            let pid = os.spawn_app(&sh("exit 0"), &[]).expect("spawn");
+            assert!(os.read_instance_id(22).expect("read").is_empty());
+            assert_eq!(os.wait_child(pid).expect("wait"), End::Code(0));
+            // The run's environment changes reach it.
+            let pid = os
+                .spawn_app(
+                    &sh("printf %s \"$RUYA_X\" >&3"),
+                    &[("RUYA_X".to_owned(), Some("42".to_owned()))],
+                )
+                .expect("spawn");
+            assert_eq!(os.read_instance_id(22).expect("read"), b"42");
+            os.wait_child(pid).expect("wait");
+        }
+
+        #[test]
+        fn ready_reaches_the_managers_socket_as_one_datagram() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("notify");
+            let sock = UnixDatagram::bind(&path).expect("bind");
+            let mut os = LinuxOs::default();
+            let message = crate::app_run::ready_message("2468");
+            os.notify_manager(path.to_str().expect("utf-8"), &message)
+                .expect("send");
+            let mut buf = [0u8; 128];
+            let n = sock.recv(&mut buf).expect("recv");
+            assert_eq!(&buf[..n], message.as_bytes());
+            assert!(os
+                .notify_manager(&format!("{}/none", dir.path().display()), &message)
+                .is_err());
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -834,16 +950,10 @@ pub use linux::exit_like;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_run::{self, Env};
     use crate::apps::AppTable;
-    use std::collections::{BTreeMap, BTreeSet};
-
-    const APP: &str = "io.github.divVerent.aaaaxy";
-    const RUNTIME: &str = "/run/user/1001";
-    const WAYLAND: &str = "/run/ruya-wayland/ruya-p1";
-
-    fn dir() -> PathBuf {
-        instance_dir(Path::new(RUNTIME), APP)
-    }
+    use crate::fake_os::{dir, Fake, APP, RUNTIME, SOCKET, WAYLAND};
+    use crate::spawner::DisplayMode;
 
     #[test]
     fn x11_mode_follows_the_metadata_sockets_and_the_override_list() {
@@ -975,12 +1085,27 @@ mod tests {
                 ("WAYLAND_DISPLAY".to_owned(), None),
             ]
         );
-        let run = app_run(APP, &[], 3, &auth).expect("valid");
+        // The app's run on display :3: the display's environment, then what every `flatpak run`
+        // gets (ADR-048 A15 amendment c), as app-run builds it.
+        let server = XServer {
+            display: 3,
+            auth: auth.clone(),
+            sat: 0,
+            xwayland: Vec::new(),
+            dir: dir(),
+        };
+        let run = crate::app_run::flatpak_command(APP, &[], &server.app_env()).expect("valid");
         assert_eq!(
             run.argv,
-            ["flatpak", "run", "--system", "--device=input", APP]
+            [
+                "flatpak",
+                "run",
+                "--system",
+                "--device=input",
+                "--instance-id-fd=3",
+                APP
+            ]
         );
-        // The display's environment, then what every `flatpak run` gets (ADR-048 A15 amendment c).
         let mut env = app_env_x11(3, &auth);
         env.push((
             "FLATPAK_USER_DIR".to_owned(),
@@ -988,300 +1113,24 @@ mod tests {
         ));
         env.push(("NOTIFY_SOCKET".to_owned(), None));
         assert_eq!(run.env, env);
-        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            subcommand(&argv(&["rs", "x11-run", APP, "-gamepadui"])),
-            Subcommand::Run {
-                app_id: APP.to_owned(),
-                app_args: vec!["-gamepadui".to_owned()]
-            }
-        );
-        assert_eq!(
-            subcommand(&argv(&["rs", "x11-cleanup", APP])),
-            Subcommand::Cleanup {
-                app_id: APP.to_owned()
-            }
-        );
-        // A malformed helper call is refused, never the service (RUY-801 review).
-        assert!(matches!(
-            subcommand(&argv(&["rs", "x11-cleanup", APP, "x"])),
-            Subcommand::Bad(_)
-        ));
-        assert!(matches!(
-            subcommand(&argv(&["rs", "x11-run"])),
-            Subcommand::Bad(_)
-        ));
-        assert_eq!(subcommand(&argv(&["rs"])), Subcommand::Service);
-        assert_eq!(subcommand(&argv(&["rs", "--session"])), Subcommand::Service);
-        assert_eq!(
-            app_run(APP, &["-gamepadui".to_owned()], 3, &auth)
-                .expect("valid")
-                .argv,
-            [
-                "flatpak",
-                "run",
-                "--system",
-                "--device=input",
-                APP,
-                "-gamepadui"
-            ]
-        );
         assert_eq!(socket_path(3), Path::new("/tmp/.X11-unix/X3"));
         assert_eq!(lock_path(3), Path::new("/tmp/.X3-lock"));
     }
 
-    /// A fake OS: files with their modes, an X server per satellite that comes up (or does not).
-    #[derive(Default)]
-    struct Fake {
-        files: BTreeMap<PathBuf, (Vec<u8>, u32)>,
-        dirs: BTreeMap<PathBuf, u32>,
-        procs: BTreeMap<u32, u32>, // live pid -> parent
-        next_pid: u32,
-        /// Displays a racing launch takes between our choice and our satellite's start.
-        stolen: BTreeSet<u32>,
-        /// Satellites that die without serving.
-        broken: bool,
-        /// A satellite that ends after so many more polls.
-        dying: Option<(u32, u32)>,
-        /// Satellites that never come up.
-        hang: bool,
-        /// Satellites that serve the socket but never say READY=1.
-        mute: bool,
-        /// Satellites whose READY=1 comes from another pid.
-        spoof: bool,
-        /// Satellites that say READY=1 but never make the socket.
-        no_socket: bool,
-        /// READY=1 messages waiting on the notify socket (sender pids).
-        notes: Vec<u32>,
-        /// Paths of the notify socket binds.
-        bound: Vec<PathBuf>,
-        /// Files owned by another user.
-        foreign: BTreeSet<PathBuf>,
-        /// How the app ends.
-        app_end: Option<End>,
-        /// While the app runs the satellite ends this way (its Xwayland with it).
-        sat_dies_in_run: Option<End>,
-        /// While the app runs the satellite's Xwayland ends, the satellite lives.
-        xwl_dies_in_run: bool,
-        /// How the satellite ended, once it has.
-        sat_end: Option<End>,
-        /// What happened, in order.
-        log: Vec<String>,
-        app_env: Vec<(String, Option<String>)>,
-        app_saw_socket_mode: Option<u32>,
-        auth_at_run: Option<(Vec<u8>, u32)>,
-        dir_mode_at_run: Option<u32>,
-        sat_at_run: Option<Vec<u8>>,
-    }
-
-    impl Fake {
-        fn new() -> Self {
-            let mut f = Fake {
-                next_pid: 100,
-                app_end: Some(End::Code(0)),
-                ..Fake::default()
-            };
-            f.dirs.insert(PathBuf::from(X11_SOCKET_DIR), 0o1777);
-            f
-        }
-        /// Another server already holds `n`.
-        fn occupy(&mut self, n: u32) {
-            self.next_pid += 1;
-            let pid = self.next_pid;
-            self.procs.insert(pid, 1);
-            self.files
-                .insert(lock_path(n), (format!("{pid:>10}\n").into_bytes(), 0o444));
-            self.files.insert(socket_path(n), (Vec::new(), 0o777));
-        }
-        fn events(&self, prefix: &str) -> Vec<String> {
-            self.log
-                .iter()
-                .filter(|l| l.starts_with(prefix))
-                .cloned()
-                .collect()
-        }
-    }
-
-    impl X11Os for Fake {
-        fn exists(&self, path: &Path) -> bool {
-            self.files.contains_key(path) || self.dirs.contains_key(path)
-        }
-        fn read(&self, path: &Path) -> Option<String> {
-            self.files
-                .get(path)
-                .map(|(b, _)| String::from_utf8_lossy(b).into_owned())
-        }
-        fn make_private_dir(&mut self, path: &Path) -> io::Result<()> {
-            self.dirs.insert(path.to_path_buf(), 0o700);
-            if let Some(p) = path.parent() {
-                self.dirs.insert(p.to_path_buf(), 0o700);
-            }
-            Ok(())
-        }
-        fn write_private(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-            self.files
-                .insert(path.to_path_buf(), (bytes.to_vec(), 0o600));
-            Ok(())
-        }
-        fn set_private(&mut self, path: &Path) -> io::Result<()> {
-            let file = self
-                .files
-                .get_mut(path)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-            file.1 = 0o700;
-            Ok(())
-        }
-        fn remove_file(&mut self, path: &Path) {
-            if self.files.remove(path).is_some() {
-                self.log.push(format!("rm {}", path.display()));
-            }
-        }
-        fn remove_dir_all(&mut self, path: &Path) {
-            self.files.retain(|p, _| !p.starts_with(path));
-            self.dirs.retain(|p, _| !p.starts_with(path));
-            self.log.push(format!("rmdir {}", path.display()));
-        }
-        fn random(&mut self, buf: &mut [u8]) -> io::Result<()> {
-            buf.fill(0xab);
-            Ok(())
-        }
-        fn spawn(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<u32> {
-            self.log.push(format!("spawn {}", argv.join(" ")));
-            assert_eq!(env, satellite_env(&dir()));
-            self.next_pid += 1;
-            let sat = self.next_pid;
-            let n: u32 = argv[1][1..].parse().expect("display");
-            if self.stolen.remove(&n) {
-                // The racing launch wins: its server holds n, ours fails on the lock, and our
-                // satellite lives on a few polls before it ends (its Xwayland exited early).
-                self.occupy(n);
-                self.procs.insert(sat, 1);
-                self.dying = Some((sat, 3));
-                return Ok(sat);
-            }
-            self.procs.insert(sat, 1);
-            if self.broken || self.hang {
-                return Ok(sat);
-            }
-            self.next_pid += 1;
-            let xwl = self.next_pid;
-            self.procs.insert(xwl, sat);
-            // The satellite writes no lock file; it makes the socket itself and says READY=1.
-            if !self.no_socket {
-                self.files.insert(socket_path(n), (Vec::new(), 0o777));
-            }
-            if self.spoof {
-                self.notes.push(9999);
-            } else if !self.mute {
-                self.notes.push(sat);
-            }
-            // The xwls sockets of the satellite land in its runtime directory.
-            self.files
-                .insert(file_in(&dir(), &format!("xwls-{n}")), (Vec::new(), 0o755));
-            Ok(sat)
-        }
-        fn child_end(&mut self, pid: u32) -> Option<End> {
-            if let Some((sat, polls)) = self.dying {
-                if sat == pid {
-                    if polls == 0 {
-                        self.procs.remove(&pid);
-                        self.dying = None;
-                    } else {
-                        self.dying = Some((sat, polls - 1));
-                    }
-                }
-            }
-            if self.broken {
-                self.procs.remove(&pid);
-            }
-            if self.procs.contains_key(&pid) {
-                None
-            } else {
-                Some(self.sat_end.unwrap_or(End::Code(0)))
-            }
-        }
-        fn stop_child(&mut self, pid: u32, _grace: Duration) {
-            if self.procs.remove(&pid).is_some() {
-                self.log.push(format!("stop {pid}"));
-            }
-            // Xwayland ends with its satellite (EOF on its Wayland connection), without removing
-            // its socket and lock when it is killed.
-            let orphans: Vec<u32> = self
-                .procs
-                .iter()
-                .filter(|(_, &p)| p == pid)
-                .map(|(&c, _)| c)
-                .collect();
-            for c in orphans {
-                self.procs.remove(&c);
-            }
-        }
-        fn run(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<End> {
-            self.log.push(format!("run {}", argv.join(" ")));
-            self.app_env = env.to_vec();
-            let display = env
-                .iter()
-                .find(|(k, _)| k == "DISPLAY")
-                .and_then(|(_, v)| v.as_ref())
-                .and_then(|v| v[1..].parse::<u32>().ok())
-                .expect("DISPLAY");
-            self.app_saw_socket_mode = self.files.get(&socket_path(display)).map(|f| f.1);
-            self.auth_at_run = self.files.get(&file_in(&dir(), "Xauthority")).cloned();
-            self.dir_mode_at_run = self.dirs.get(&dir()).copied();
-            self.sat_at_run = self
-                .files
-                .get(&file_in(&dir(), "satellite"))
-                .map(|f| f.0.clone());
-            if let Some(end) = self.sat_dies_in_run {
-                let sat = *self
-                    .procs
-                    .iter()
-                    .find(|(_, &p)| p == 1)
-                    .expect("satellite")
-                    .0;
-                self.procs.retain(|&c, &mut p| c != sat && p != sat);
-                self.sat_end = Some(end);
-            }
-            if self.xwl_dies_in_run {
-                self.procs.retain(|_, &mut p| p == 1);
-            }
-            self.app_end
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
-        }
-        fn alive(&self, pid: u32) -> bool {
-            self.procs.contains_key(&pid)
-        }
-        fn notify_bind(&mut self, path: &Path) -> io::Result<()> {
-            self.bound.push(path.to_path_buf());
-            self.notes.clear();
-            Ok(())
-        }
-        fn notify_ready(&mut self, sender: u32) -> bool {
-            let got = self.notes.contains(&sender);
-            self.notes.clear();
-            got
-        }
-        fn children_of(&self, pid: u32) -> Vec<u32> {
-            self.procs
-                .iter()
-                .filter(|(_, &p)| p == pid)
-                .map(|(&c, _)| c)
-                .collect()
-        }
-        fn is_own(&self, path: &Path) -> bool {
-            !self.foreign.contains(path)
-        }
-        fn parent_of(&self, pid: u32) -> Option<u32> {
-            self.procs.get(&pid).copied()
-        }
-        fn signal(&mut self, pid: u32, hard: bool) {
-            self.log.push(format!("signal {pid} {hard}"));
-            self.procs.remove(&pid);
-        }
-        fn sleep(&mut self, _d: Duration) {}
-        fn log(&mut self, line: &str) {
-            self.log.push(format!("log {line}"));
-        }
+    /// app-run in X11 mode with this runtime directory and Wayland socket.
+    fn run_helper(
+        os: &mut Fake,
+        app_id: &str,
+        runtime_dir: Option<&str>,
+        wayland_display: Option<&str>,
+        app_args: &[String],
+    ) -> End {
+        let env = Env {
+            notify_socket: Some(SOCKET),
+            runtime_dir,
+            wayland_display,
+        };
+        app_run::run(os, DisplayMode::X11, app_id, app_args, &env)
     }
 
     fn helper(os: &mut Fake) -> End {
@@ -1304,7 +1153,9 @@ mod tests {
         );
         assert_eq!(
             os.events("run"),
-            [format!("run flatpak run --system --device=input {APP}")]
+            [format!(
+                "run flatpak run --system --device=input --instance-id-fd=3 {APP}"
+            )]
         );
         assert!(os.log.contains(&format!("log {APP} runs on display :1")));
         // The display's environment, with the user directory set and no notify socket.

@@ -171,6 +171,13 @@ pub struct RunCommand {
 const USER_DIR_VAR: &str = "FLATPAK_USER_DIR";
 const NOTIFY_VAR: &str = "NOTIFY_SOCKET";
 
+/// Does `run_command` decide this variable for every run (`FLATPAK_USER_DIR`, `NOTIFY_SOCKET`)?
+/// A caller's own value for it is never used: `run_command` drops it, and a unit that wraps the
+/// run (ruya-session's `app-run`, whose `NOTIFY_SOCKET` is its service manager's) leaves it out.
+pub fn run_owns(key: &str) -> bool {
+    key == USER_DIR_VAR || key == NOTIFY_VAR
+}
+
 /// The one builder of `flatpak run` (ADR-048 A15 amendment c): `flatpak run <the installation's
 /// option> <options> <app_id> <args>`, with `env`, then `FLATPAK_USER_DIR=NO_USER_DIR` and
 /// `NOTIFY_SOCKET` removed (an entry of `env` for either is dropped, so no caller changes them).
@@ -195,7 +202,7 @@ pub fn run_command(
     argv.extend(args.iter().cloned());
     let mut env: Vec<EnvChange> = env
         .iter()
-        .filter(|(key, _)| key != USER_DIR_VAR && key != NOTIFY_VAR)
+        .filter(|(key, _)| !run_owns(key))
         .cloned()
         .collect();
     env.push((USER_DIR_VAR.to_owned(), Some(NO_USER_DIR.to_owned())));
@@ -381,6 +388,8 @@ mod tests {
                 ("NOTIFY_SOCKET".to_owned(), None),
             ]
         );
+        assert!(run_owns("FLATPAK_USER_DIR") && run_owns("NOTIFY_SOCKET"));
+        assert!(!run_owns("WAYLAND_DISPLAY") && !run_owns("notify_socket"));
     }
 
     #[test]

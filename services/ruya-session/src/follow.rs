@@ -35,7 +35,7 @@ use futures_lite::{future, Stream, StreamExt};
 use zbus::message::{Message, Type};
 
 use crate::scope::{ProbeRequest, RunScopes, Sweep};
-use crate::spawner::{ShowUnit, UnitChange, UnitEvent, UnitWatch};
+use crate::spawner::{ShowUnit, UnitChange, UnitEvent, UnitWatch, STARTED_TIMESTAMP};
 use ruya_ids::profile_of_user;
 
 /// How often a unit is looked at while the connection is down.
@@ -132,7 +132,7 @@ pub trait ManagerLink {
     /// has not passed yet; true when it is connected now.
     fn reconnect(&mut self) -> bool;
     /// The units matching `names` (names and globs), any state, over the connection, with
-    /// `ActiveEnterTimestamp`, `FreezerState` and `CPUUsageNSec`, and the serial of the reply
+    /// `STARTED_TIMESTAMP`, `FreezerState` and `CPUUsageNSec`, and the serial of the reply
     /// their states came from; `None` when the connection broke (it is dropped then). Starts no
     /// process.
     fn list(&mut self, names: &[String]) -> Option<Read>;
@@ -704,7 +704,7 @@ pub fn parse_signal(message: &Message) -> Option<ManagerEvent> {
                 exec_main_code: int("ExecMainCode"),
                 // Microseconds in the signal, whole seconds like `systemctl show --timestamp=unix`.
                 entered: changed
-                    .get("ActiveEnterTimestamp")
+                    .get(STARTED_TIMESTAMP)
                     .and_then(|v| u64::try_from(v.clone()).ok())
                     .map(usec_to_secs),
                 freezer_state: text("FreezerState"),
@@ -1353,9 +1353,14 @@ mod tests {
             "org.freedesktop.systemd1.Unit",
             HashMap::from([
                 ("ActiveState", Value::from("active")),
+                // The start, not the activation (RUY-1481: a notify unit is active at READY).
+                (
+                    "InactiveExitTimestamp",
+                    Value::from(1_700_000_001_250_000_u64),
+                ),
                 (
                     "ActiveEnterTimestamp",
-                    Value::from(1_700_000_001_250_000_u64),
+                    Value::from(1_700_000_009_000_000_u64),
                 ),
                 ("FreezerState", Value::from("frozen")),
             ]),

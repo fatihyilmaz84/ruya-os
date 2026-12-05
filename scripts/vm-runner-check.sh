@@ -19,12 +19,12 @@
 #      32-bit cmd.exe through its runner.json `entry.wine` (WINEPREFIX in a scratch folder, Mono
 #      and Gecko off: the image ships neither) each print a marker, under `unshare -n`.
 #      Proton needs an X display (it gives every program a console window, which hangs without one), so
-#      its program runs on the display a launch gets: through `ruya-session x11-run` as the profile user
-#      (run_on_display), and cmd.exe writes the marker to a file the check reads, because that console
+#      its program runs on the display a launch gets: through `ruya-session app-run --x11` as the profile user
+#      (run_on_display; app-run's READY with the instance id is judged too, RUY-1481), and cmd.exe writes the marker to a file the check reads, because that console
 #      window, not stdout, gets what cmd.exe echoes (RUY-980). It runs as the signed-in profile
 #      (Profiles1 ActiveProfile). With nobody signed in the step is a SKIP with its reason (the check
-#      signs in none; vm-queue.ps1 does it with vm-goto.ps1 home); x11-run starting no X server for the
-#      signed-in profile, a helper missing from the image, or a helper that did not run `flatpak` from the
+#      signs in none; vm-queue.ps1 does it with vm-goto.ps1 home); app-run starting no X server for the
+#      signed-in profile, app-run missing from the image, or an app-run that did not run `flatpak` from the
 #      PATH is a FAIL.
 # Mode `steam` (RUY-35, after the Steam Flatpak is installed and was started once as a profile):
 #   5. every Proton runner is linked into Steam's extension point
@@ -73,7 +73,7 @@ marker=RUYA_RUNNER_OK
 fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
-# The id of the profile that is signed in ("p1": Profiles1's ActiveProfile), or nothing. x11-run's X server
+# The id of the profile that is signed in ("p1": Profiles1's ActiveProfile), or nothing. app-run's X server
 # connects to the signed-in profile's Wayland socket, so a program that needs a display runs as that one.
 active_profile() {
     busctl --system get-property org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ActiveProfile 2>/dev/null | cut -d'"' -f2
@@ -110,17 +110,41 @@ win_path() {
     printf 'Z:%s' "$1" | tr / '\\'
 }
 
+# The instance id the check's `flatpak` gives app-run on descriptor 3 (flatpak run --instance-id-fd=3).
+check_instance=4242
+# notify_wrap_py <socket> <out> <command> [args...]: what a launch unit's manager is for app-run (Type=notify,
+# RUY-1481): it binds a datagram socket at <socket> (0666, so the profile user's app-run can send to it), runs
+# the command and, once it has ended, writes what arrived there to <out>; it exits as the command did.
+notify_wrap_py='import os, socket, subprocess, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+s.bind(sys.argv[1])
+os.chmod(sys.argv[1], 0o666)
+rc = subprocess.call(sys.argv[3:])
+s.setblocking(False)
+got = []
+while True:
+    try:
+        got.append(s.recv(4096))
+    except BlockingIOError:
+        break
+with open(sys.argv[2], "wb") as f:
+    f.write(b"|".join(got))
+sys.exit(rc if rc >= 0 else 128 - rc)'
+
 # run_on_display <user> <data> [VAR=value ...] -- <command> [args...]: runs the command as <user>, under
-# `unshare -n`, on an X display made the way a launch makes it (RUY-980): through `ruya-session x11-run`, the
-# helper that starts xwayland-satellite for the signed-in profile and runs `flatpak run <app id>` on it
-# (DISPLAY, XAUTHORITY, no WAYLAND_DISPLAY; 05 §6.3). The helper runs nothing but `flatpak`, so a `flatpak`
-# in front of PATH is the command: it notes the display in <data>/display and execs the command. The one
-# assumption of this seam: x11-run starts `flatpak` by name through the PATH it was given (x11::app_run),
-# not as /usr/bin/flatpak; if that changes, x11_failed says so. Proton
+# `unshare -n`, on an X display made the way a launch makes it (RUY-980): through `ruya-session app-run --x11`,
+# the main process of a launch unit, which starts xwayland-satellite for the signed-in profile and runs
+# `flatpak run ... --instance-id-fd=3 <app id>` on it (DISPLAY, XAUTHORITY, no WAYLAND_DISPLAY; 05 §6.3).
+# app-run runs nothing but `flatpak`, so a `flatpak` in front of PATH is the command: it writes the instance
+# id $check_instance on descriptor 3 (as Flatpak does before bwrap), notes the display in <data>/display and
+# execs the command. app-run needs a notify socket (it says READY there): notify_wrap_py is it, and keeps what
+# app-run said in <data>/ready (judge_ready). The one assumption of this seam: app-run starts `flatpak` by name
+# through the PATH it was given (app_run::flatpak_command), not as /usr/bin/flatpak; if that changes,
+# x11_failed says so. Proton
 # opens a console window for every program (CREATE_NEW_CONSOLE) and without a display waits for ever, so a
-# program that needs none (cmd.exe's echo) still needs this. The helper's XDG_RUNTIME_DIR is <data>/run
+# program that needs none (cmd.exe's echo) still needs this. app-run's XDG_RUNTIME_DIR is <data>/run
 # (Wine wants one it may use; the profile's own may not be there). The VAR=value are the program's
-# environment. Output: the helper's log and the command's; status: the command's. No <data>/display
+# environment. Output: app-run's log and the command's; status: the command's. No <data>/display
 # afterwards means the command never ran: the caller reports it with x11_failed (a FAIL, never a SKIP: the
 # user is the signed-in profile).
 run_on_display() {
@@ -132,28 +156,44 @@ run_on_display() {
     chmod 700 "$data/run"
     {
         echo '#!/bin/bash'
+        echo "printf $check_instance >&3 || exit 97"
+        echo 'exec 3>&-'
         echo 'printf %s "$DISPLAY" > "$RUYA_DISPLAY_FILE"'
         printf 'exec'; printf ' %q' "$@"; echo
     } > "$data/bin/flatpak"
     chmod +x "$data/bin/flatpak"
     chown -R "$user" "$data"
-    (cd "$data" && unshare -n runuser -u "$user" -- env -i HOME="$data" PATH="$data/bin:$PATH" \
+    (cd "$data" && python3 -I -c "$notify_wrap_py" "$data/notify" "$data/ready" \
+        unshare -n runuser -u "$user" -- env -i HOME="$data" PATH="$data/bin:$PATH" \
         XDG_RUNTIME_DIR="$data/run" WAYLAND_DISPLAY="$wayland_dir/$user" RUYA_DISPLAY_FILE="$data/display" \
-        "${vars[@]}" "$session" x11-run org.ruyaos.RunnerCheck 2>&1)
+        NOTIFY_SOCKET="$data/notify" "${vars[@]}" "$session" app-run --x11 org.ruyaos.RunnerCheck 2>&1)
+}
+
+# judge_ready <data>: app-run said READY with the instance id the check's flatpak gave (RUY-1481: what makes a
+# launch unit started, and the StatusText Session1 reads).
+judge_ready() {
+    local said want
+    said="$(cat "$1/ready" 2>/dev/null)"
+    want="$(printf 'READY=1\nSTATUS=instance=%s' "$check_instance")"
+    if [ "$said" = "$want" ]; then
+        ok "app-run said READY=1 and STATUS=instance=$check_instance (the id flatpak gave on descriptor 3)"
+    else
+        bad "app-run did not say READY=1 and STATUS=instance=$check_instance to its notify socket: '$(printf '%s' "$said" | tr '\n' ' ')'"
+    fi
 }
 
 # x11_failed <user> <what> <output>: the FAIL for a program that run_on_display did not run (no <data>/display):
-# the helper is not on the image, or it started the X server but did not run `flatpak` from the PATH, or the
+# app-run is not on the image, or it started the X server but did not run `flatpak` from the PATH, or the
 # signed-in profile got no X server.
 x11_failed() {
     local tail_
     tail_="$(printf '%s' "$3" | tail -n 3 | tr '\n' ' ')"
     if [ ! -x "$session" ]; then
-        bad "$session is missing: the image has no ruya-session x11-run helper, so $2 was not run"
+        bad "$session is missing: the image has no ruya-session app-run, so $2 was not run"
     elif printf '%s' "$3" | grep -q 'runs on display'; then
-        bad "x11-run started an X server for $1 but did not run flatpak from PATH, so $2 was not run (the seam of run_on_display no longer holds); the helper said: $tail_"
+        bad "app-run --x11 started an X server for $1 but did not run flatpak from PATH, so $2 was not run (the seam of run_on_display no longer holds); app-run said: $tail_"
     else
-        bad "the signed-in profile $1 got no X server from ruya-session x11-run, so $2 was not run (Proton cannot run a program without a display); the helper said: $tail_"
+        bad "the signed-in profile $1 got no X server from ruya-session app-run --x11, so $2 was not run (Proton cannot run a program without a display); app-run said: $tail_"
     fi
 }
 
@@ -190,6 +230,7 @@ if [ "$mode" = sample ]; then
             if [ ! -s "$data/display" ]; then
                 x11_failed "$user" "the sample" "$out"
             else
+                judge_ready "$data"
                 if [ -n "$used" ] && [ -f "$play/runners/$used/runner.json" ]; then ok "the script took the runner $used from $play/runners"; else bad "the script named no runner of the image: '$used'"; fi
                 if [ "$rc" = 0 ] && printf '%s\n' "$out" | tr -d '\r' | grep -qx RUYA_HELLO_RUNNER_OK; then
                     ok "${used:-the runner}: cmd.exe printed RUYA_HELLO_RUNNER_OK as $user without network, on display $(cat "$data/display")"
@@ -340,6 +381,7 @@ else
             STEAM_COMPAT_DATA_PATH="$data/proton" STEAM_COMPAT_CLIENT_INSTALL_PATH="$data/proton/client" \
             SteamAppId=0 SteamGameId=0 PWD="$data" WINEDEBUG=-all -- \
             timeout 300 python3 "$tree/proton" waitforexitandrun "$exe" /c "echo $marker>$(win_path "$data/marker.txt")")"; rc=$?
+        [ -s "$data/display" ] && judge_ready "$data"
         if [ ! -s "$data/display" ]; then
             x11_failed "$user" "$name's cmd.exe" "$out"
         elif [ "$rc" = 0 ] && tr -d '\r' < "$data/marker.txt" 2>/dev/null | grep -qx "$marker"; then

@@ -7,11 +7,14 @@
 //! sits behind `Spawner` (`spawner.rs`) and `ProfileDirectory` (`directory.rs`); `dbus.rs` is the
 //! thin adapter.
 
+pub mod app_run;
 pub mod apps;
 #[cfg(any(target_os = "linux", test))]
 pub mod bounded;
 pub mod dbus;
 pub mod directory;
+#[cfg(test)]
+mod fake_os;
 pub mod follow;
 #[cfg(target_os = "linux")]
 pub mod library_feed;

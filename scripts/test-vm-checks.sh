@@ -849,20 +849,41 @@ expect_contains "a record without item and parent is missing" "$out" "missing"
 out="$(printf '%s' "$listed" | bash -c ". '$itemsrc'; running_item u9" 2>&1)"
 expect_contains "an instance not listed is missing" "$out" "missing"
 
-# --- vm-session-check.sh: run_env_problem, the environment of every flatpak run (RUY-1453) ----------
-envsrc="$tmp/run-env.sh"
-sed -n '/^# --- run_env begin/,/^# --- run_env end/p' "$here/vm-session-check.sh" > "$envsrc"
-[ -s "$envsrc" ] && pass "vm-session-check.sh has the run_env block" || fail "no run_env block in vm-session-check.sh"
-good='Environment=SDL_VIDEODRIVER=wayland WAYLAND_DISPLAY=/run/ruya-wayland/ruya-p1 FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user
-UnsetEnvironment=NOTIFY_SOCKET'
-out="$(printf '%s\n' "$good" | bash -c ". '$envsrc'; run_env_problem" 2>&1)"
-[ -z "$out" ] && pass "the run's environment as run_command makes it: no problem" || fail "a good run environment was judged: $out"
-out="$(printf '%s\n' 'Environment=WAYLAND_DISPLAY=/run/ruya-wayland/ruya-p1' 'UnsetEnvironment=' | bash -c ". '$envsrc'; run_env_problem" 2>&1)"
-expect_contains "no user dir is a problem" "$out" "no FLATPAK_USER_DIR"
-expect_contains "NOTIFY_SOCKET not unset is a problem" "$out" "NOTIFY_SOCKET is not in UnsetEnvironment"
-out="$(printf '%s\n' 'Environment=FLATPAK_USER_DIR=/home/x NOTIFY_SOCKET=/run/x' 'UnsetEnvironment=NOTIFY_SOCKET' | bash -c ". '$envsrc'; run_env_problem" 2>&1)"
-expect_contains "another user dir is a problem" "$out" "no FLATPAK_USER_DIR"
+# --- vm-session-check.sh: app_unit_problem, the launch unit of app-run (RUY-1481) --------------------
+unitsrc="$tmp/app-unit.sh"
+sed -n '/^# --- app_unit begin/,/^# --- app_unit end/p' "$here/vm-session-check.sh" > "$unitsrc"
+[ -s "$unitsrc" ] && pass "vm-session-check.sh has the app_unit block" || fail "no app_unit block in vm-session-check.sh"
+# `systemctl show` of a Wayland launch unit as spawner::launch_command_in makes it, once app-run said READY.
+unit_good='Type=notify
+NotifyAccess=main
+TimeoutStartUSec=1min 30s
+Environment=SDL_VIDEODRIVER=wayland WAYLAND_DISPLAY=/run/ruya-wayland/ruya-p1
+UnsetEnvironment=
+StatusText=instance=2468
+ExecStart={ path=/usr/bin/ruya-session ; argv[]=/usr/bin/ruya-session app-run org.ruyaos.Test-Sleeper ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }'
+aup() { printf '%s\n' "$1" | bash -c ". '$unitsrc'; app_unit_problem" 2>&1; }
+out="$(aup "$unit_good")"
+[ -z "$out" ] && pass "a launch unit of app-run, started with its instance: no problem" || fail "a good launch unit was judged: $out"
+# Each line of the good unit changed the way the unit of before (Type=exec, flatpak run, RUY-1453's env) had it.
+out="$(aup "$(printf '%s\n' "$unit_good" | sed 's/^Type=notify/Type=exec/')")"
+expect_contains "a Type=exec unit is a problem" "$out" "Type is 'exec', not notify"
+out="$(aup "$(printf '%s\n' "$unit_good" | sed 's/^NotifyAccess=main/NotifyAccess=none/')")"
+expect_contains "NotifyAccess other than main is a problem" "$out" "NotifyAccess is 'none', not main"
+out="$(aup "$(printf '%s\n' "$unit_good" | sed 's/^TimeoutStartUSec=.*/TimeoutStartUSec=infinity/')")"
+expect_contains "an unbounded start is a problem" "$out" "TimeoutStartUSec is 'infinity', not 1min 30s"
+out="$(aup "$(printf '%s\n' "$unit_good" | sed 's#ruya-session app-run org#flatpak run --system org#; s#path=/usr/bin/ruya-session#path=/usr/bin/flatpak#')")"
+expect_contains "a unit that runs flatpak itself is a problem" "$out" "the main process is not ruya-session app-run"
+out="$(aup "$(printf '%s\n' "$unit_good" | sed 's#^Environment=.*#Environment=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user NOTIFY_SOCKET=/run/x#; s#^UnsetEnvironment=#UnsetEnvironment=NOTIFY_SOCKET#')")"
 expect_contains "a set NOTIFY_SOCKET is a problem" "$out" "NOTIFY_SOCKET is set"
+expect_contains "an unset NOTIFY_SOCKET is a problem (app-run could not say READY)" "$out" "NOTIFY_SOCKET is in UnsetEnvironment"
+expect_contains "a user dir on the unit is a problem (it is the run's)" "$out" "the unit sets FLATPAK_USER_DIR"
+for st in "" "instance=" "instance=24x" "instance=2468 more" "ready"; do
+    out="$(aup "$(printf '%s\n' "$unit_good" | sed "s/^StatusText=.*/StatusText=$st/")")"
+    expect_contains "StatusText '$st' is a problem" "$out" "not instance=<id>"
+done
+grep -q 'app_scope_names "$user" | grep -qxF "app-flatpak-$sleeper_unit-$run_id.scope"' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh checks that the reported instance names the app's active scope" \
+    || fail "vm-session-check.sh does not match the reported instance id with the app's scope"
 
 # --- vm-session-check.sh steam-pause: steam_pair finds Steam and its game (RUY-1054) -----------------
 pairsrc="$tmp/steam-pair.sh"
@@ -3609,23 +3630,32 @@ printf '%s\r\n' "$*"
 SHIMEOF
 printf '#!/bin/sh\nexit 0\n' > "$rw/bin/wineserver"
 chmod +x "$rw/bin/wine" "$rw/bin/wineserver"
-# ruya-session x11-run <app id> (RUY-980): what the helper does for the check, without an X server: it needs a
-# runtime directory it may use and the profile's Wayland socket name, and with the file "no-display" next to it
-# it fails as the real one does when the satellite does not start (log line, exit 203). Otherwise it runs
-# `flatpak run --device=input <app id>` (the check's own `flatpak` in front of PATH) with DISPLAY and XAUTHORITY
-# and without WAYLAND_DISPLAY. With the file "abs-flatpak" it starts the X server (logs "runs on display") but
-# runs something else than the PATH's flatpak, as a helper that called /usr/bin/flatpak would.
+# ruya-session app-run --x11 <app id> (RUY-980, RUY-1481): what app-run does for the check, without an X server:
+# it refuses without NOTIFY_SOCKET, needs a runtime directory it may use and the profile's Wayland socket name,
+# and with the file "no-display" next to it it fails as the real one does when the satellite does not start (log
+# line, exit 203). Otherwise it runs `flatpak run --device=input --instance-id-fd=3 <app id>` (the check's own
+# `flatpak` in front of PATH) with DISPLAY and XAUTHORITY and without WAYLAND_DISPLAY, takes the id the run wrote
+# on descriptor 3 (none or not digits: the start fails, exit 203) and says READY with it: here into the file
+# $NOTIFY_SOCKET, which the python3 shim below hands on as notify_wrap_py would (this host's python has no
+# AF_UNIX). With the file "abs-flatpak" it starts the X server (logs "runs on display") but runs something else
+# than the PATH's flatpak, as an app-run that called /usr/bin/flatpak would.
 mkdir -p "$rr/usr/bin"
 cat > "$rr/usr/bin/ruya-session" <<'SHIMEOF'
 #!/bin/sh
-[ "$1" = x11-run ] && [ "$2" = org.ruyaos.RunnerCheck ] && [ "$#" = 2 ] || { echo "ruya-session: usage: x11-run <app id>" >&2; exit 2; }
-[ -d "${XDG_RUNTIME_DIR:-/nonexistent}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] || { echo "ruya-session x11: $2: launch failed, no runtime dir or Wayland display" >&2; exit 203; }
-[ -e "$(dirname "$0")/no-display" ] && { echo "ruya-session x11: $2: launch failed, no X server" >&2; exit 203; }
+[ "$1" = app-run ] && [ "$2" = --x11 ] && [ "$3" = org.ruyaos.RunnerCheck ] && [ "$#" = 3 ] || { echo "ruya-session: usage: app-run [--x11] <app id>" >&2; exit 2; }
+[ -n "${NOTIFY_SOCKET:-}" ] || { echo "ruya-session app-run: NOTIFY_SOCKET is not set: app-run runs only as the main process of a Type=notify launch unit" >&2; exit 2; }
+[ -d "${XDG_RUNTIME_DIR:-/nonexistent}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] || { echo "ruya-session app-run: $3: launch failed, no runtime dir or Wayland display" >&2; exit 203; }
+[ -e "$(dirname "$0")/no-display" ] && { echo "ruya-session app-run: $3: launch failed, no X server" >&2; exit 203; }
 unset WAYLAND_DISPLAY
 DISPLAY=:77; XAUTHORITY="$XDG_RUNTIME_DIR/Xauthority"; export DISPLAY XAUTHORITY
-echo "ruya-session x11: $2 runs on display $DISPLAY" >&2
+echo "ruya-session app-run: $3 runs on display $DISPLAY" >&2
 [ -e "$(dirname "$0")/abs-flatpak" ] && exec true
-exec flatpak run --device=input "$2"
+flatpak run --device=input --instance-id-fd=3 "$3" 3>"$XDG_RUNTIME_DIR/instance-id"; rc=$?
+id="$(cat "$XDG_RUNTIME_DIR/instance-id")"
+case "$id" in '' | *[!0-9]*) echo "ruya-session app-run: $3: flatpak gave no instance id; the start fails" >&2; exit 203 ;; esac
+# With the file "no-ready" next to it, it says nothing (as an app-run that never told its manager).
+[ -e "$(dirname "$0")/no-ready" ] || printf 'READY=1\nSTATUS=instance=%s' "$id" > "$NOTIFY_SOCKET"
+exit "$rc"
 SHIMEOF
 chmod +x "$rr/usr/bin/ruya-session"
 # busctl get-property ... ActiveProfile: the signed-in profile $FAKE_ACTIVE (default p1; empty = nobody), as
@@ -3684,6 +3714,19 @@ if [ -f "$2/runner.json" ]; then
 fi
 echo "{\"hash\": \"$FAKE_PACK_HASH\", \"runner\": {\"version\": \"$version\", \"kind\": \"$kind\"}, \"ok\": true}"
 SHIMEOF
+# python3: the check's notify_wrap_py (`-I -c <script> <socket> <out> <command...>`) runs the command and hands on
+# what the fake app-run wrote to its "socket" (a plain file: AF_UNIX datagrams are not on every host); anything
+# else is the real python.
+cat > "$rsh/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *SOCK_DGRAM*)
+    shift 3; sock="\$1"; out="\$2"; shift 2
+    "\$@"; rc=\$?
+    if [ -f "\$sock" ]; then cp "\$sock" "\$out"; else : > "\$out"; fi
+    exit "\$rc" ;;
+esac
+exec "$realpy" "\$@"
+SHIMEOF
 printf '#!/bin/sh\n[ "$1" = -n ] && shift\nexec "$@"\n' > "$rsh/unshare"
 printf '#!/bin/sh\nexit 0\n' > "$rsh/chown"
 # ls -Z <file>: the SELinux label the image's policy gives the runners (RUY-999); $FAKE_LABEL changes it.
@@ -3708,7 +3751,8 @@ rc_() { # <links file> [VAR=value ...]: the check against the fake image
 out="$(rc_ "$tmp/links.good")"; rc=$?
 [ "$rc" = 0 ] && expect_contains "runner: a good image passes" "$out" "vm-runner-check: all passed" || fail "runner: a good image: exit $rc, $out"
 expect_contains "runner: the Windows program ran as the profile user" "$out" "ProtonGE11: cmd.exe printed RUYA_RUNNER_OK as ruya-p1 without network"
-expect_contains "runner: it ran on the display ruya-session x11-run made" "$out" "on display :77"
+expect_contains "runner: it ran on the display ruya-session app-run --x11 made" "$out" "on display :77"
+expect_contains "runner: app-run said READY with the id the check's flatpak gave on descriptor 3" "$out" "ok   app-run said READY=1 and STATUS=instance=4242"
 expect_contains "runner: the hash is compared" "$out" "hash $hash_ok as recorded"
 expect_contains "runner: the Wine runner's 64-bit program ran" "$out" "Wine11: x86_64 cmd.exe printed RUYA_RUNNER_OK as ruya-p1 without network"
 expect_contains "runner: the Wine runner's 32-bit program ran" "$out" "Wine11: i386 cmd.exe printed RUYA_RUNNER_OK as ruya-p1 without network"
@@ -3758,7 +3802,7 @@ rm -f "$rt/stdout"
 # The signed-in profile gets no X server: a FAIL with the helper's words (never a SKIP, never the wait for Proton).
 : > "$rr/usr/bin/no-display"
 out="$(rc_ "$tmp/links.good")"; rc=$?
-[ "$rc" = 1 ] && expect_contains "runner: no X server for the signed-in profile FAILs" "$out" "FAIL the signed-in profile ruya-p1 got no X server from ruya-session x11-run, so ProtonGE11's cmd.exe was not run" || fail "runner: no display: exit $rc, $out"
+[ "$rc" = 1 ] && expect_contains "runner: no X server for the signed-in profile FAILs" "$out" "FAIL the signed-in profile ruya-p1 got no X server from ruya-session app-run --x11, so ProtonGE11's cmd.exe was not run" || fail "runner: no display: exit $rc, $out"
 expect_contains "runner: the FAIL quotes the helper" "$out" "launch failed, no X server"
 expect_lacks "runner: no display is not a SKIP" "$out" "SKIP"
 expect_contains "runner: the Wine runner's check still ran without a display" "$out" "Wine11: x86_64 cmd.exe printed RUYA_RUNNER_OK as ruya-p1 without network"
@@ -3766,12 +3810,20 @@ rm -f "$rr/usr/bin/no-display"
 # The helper started the X server but did not run flatpak from the PATH: not "no X server".
 : > "$rr/usr/bin/abs-flatpak"
 out="$(rc_ "$tmp/links.good")"; rc=$?
-[ "$rc" = 1 ] && expect_contains "runner: a helper that does not run flatpak from PATH FAILs" "$out" "FAIL x11-run started an X server for ruya-p1 but did not run flatpak from PATH, so ProtonGE11's cmd.exe was not run" || fail "runner: abs flatpak: exit $rc, $out"
+[ "$rc" = 1 ] && expect_contains "runner: a helper that does not run flatpak from PATH FAILs" "$out" "FAIL app-run --x11 started an X server for ruya-p1 but did not run flatpak from PATH, so ProtonGE11's cmd.exe was not run" || fail "runner: abs flatpak: exit $rc, $out"
 rm -f "$rr/usr/bin/abs-flatpak"
+# app-run ran the program but never said READY with the instance id (RUY-1481): a FAIL, though the program ran.
+: > "$rr/usr/bin/no-ready"
+out="$(rc_ "$tmp/links.good")"; rc=$?
+[ "$rc" = 1 ] && expect_contains "runner: an app-run that says no READY FAILs" "$out" "FAIL app-run did not say READY=1 and STATUS=instance=4242 to its notify socket" || fail "runner: no READY: exit $rc, $out"
+expect_contains "runner: the program still ran without the READY" "$out" "ProtonGE11: cmd.exe printed RUYA_RUNNER_OK as ruya-p1 without network"
+rm -f "$rr/usr/bin/no-ready"
+grep -q 'NOTIFY_SOCKET="$data/notify"' "$here/vm-runner-check.sh" && grep -q 'python3 -I -c "$notify_wrap_py" "$data/notify" "$data/ready"' "$here/vm-runner-check.sh" \
+    && pass "vm-runner-check.sh gives app-run a notify socket and keeps what it said" || fail "vm-runner-check.sh: app-run gets no notify socket from run_on_display"
 # A missing helper is a broken image.
 mv "$rr/usr/bin/ruya-session" "$rr/usr/bin/ruya-session.keep"
 out="$(rc_ "$tmp/links.good")"; rc=$?
-[ "$rc" = 1 ] && expect_contains "runner: a missing helper FAILs" "$out" "FAIL $rr/usr/bin/ruya-session is missing: the image has no ruya-session x11-run helper" || fail "runner: no helper: exit $rc, $out"
+[ "$rc" = 1 ] && expect_contains "runner: a missing helper FAILs" "$out" "FAIL $rr/usr/bin/ruya-session is missing: the image has no ruya-session app-run" || fail "runner: no helper: exit $rc, $out"
 mv "$rr/usr/bin/ruya-session.keep" "$rr/usr/bin/ruya-session"
 # The program runs as the signed-in profile, not the first one listed.
 out="$(rc_ "$tmp/links.good" FAKE_ACTIVE=p2)"; rc=$?
@@ -3786,7 +3838,7 @@ out="$(rc_ "$tmp/links.good")"; rc=$?
 mv "$tmp/cmd32.keep" "$rw/lib/wine/i386-windows/cmd.exe"
 out="$(rc_ "$tmp/links.good" FAKE_ACTIVE=)"; rc=$?
 [ "$rc" = 0 ] && expect_contains "runner: with nobody signed in the program step is a SKIP" "$out" "SKIP: no profile is signed in" || fail "runner: no profile: exit $rc, $out"
-[ "$(grep -c 'run_on_display "\$user"' "$here/vm-runner-check.sh")" = 2 ] && grep -q 'x11-run org.ruyaos.RunnerCheck' "$here/vm-runner-check.sh" && pass "vm-runner-check.sh runs the Proton program and the sample through run_on_display (ruya-session x11-run), one copy" || fail "vm-runner-check.sh: the Proton program and the sample do not both go through run_on_display"
+[ "$(grep -c 'run_on_display "\$user"' "$here/vm-runner-check.sh")" = 2 ] && grep -q 'app-run --x11 org.ruyaos.RunnerCheck' "$here/vm-runner-check.sh" && pass "vm-runner-check.sh runs the Proton program and the sample through run_on_display (ruya-session app-run --x11), one copy" || fail "vm-runner-check.sh: the Proton program and the sample do not both go through run_on_display"
 grep -q 'unshare -n runuser -u "$user"' "$here/vm-runner-check.sh" && pass "vm-runner-check.sh runs the program offline as the profile user" || fail "vm-runner-check.sh: the program does not run under unshare -n as the profile user"
 
 echo "== vm-runner-check.sh steam: GE-Proton in Steam (RUY-35) =="
@@ -3860,7 +3912,7 @@ try:
 except OSError:
     pass
 assert sys.argv[1] == "--runners" and sys.argv[3] == "--self-test", sys.argv
-# Run on the display ruya-session x11-run made (RUY-980): the real script refuses to start without one.
+# Run on the display ruya-session app-run --x11 made (RUY-980): the real script refuses to start without one.
 assert os.environ.get("DISPLAY") and "WAYLAND_DISPLAY" not in os.environ, os.environ
 # The check starts the copy from the scratch folder it copied it to (RUY-969): the script sets PWD from
 # its working folder, and that must be one the profile user can use.
@@ -3882,6 +3934,7 @@ out="$(sm_ "$sample_py")"; rc=$?
 expect_contains "runner sample: the runner is one of the image's" "$out" "the script took the runner ProtonGE11 from"
 expect_contains "runner sample: the marker came from the runner as the profile user" "$out" "ProtonGE11: cmd.exe printed RUYA_HELLO_RUNNER_OK as ruya-p1 without network"
 expect_contains "runner sample: the prefix is in the data folder" "$out" "the Proton prefix is in the app's data folder"
+expect_contains "runner sample: app-run said READY with the instance id" "$out" "ok   app-run said READY=1 and STATUS=instance=4242"
 for m in silent noprefix norunner fail; do
     echo "$m" > "$rp/sample-mode"
     out="$(sm_ "$sample_py")"; rc=$?
@@ -3898,7 +3951,7 @@ out="$(sm_ "$tmp/no-such-script.py")"; rc=$?
 [ "$rc" = 1 ] && expect_contains "runner sample: a missing script FAILs" "$out" "is not on the guest" || fail "runner sample: no script: exit $rc"
 : > "$rr/usr/bin/no-display"
 out="$(sm_ "$sample_py")"; rc=$?
-[ "$rc" = 1 ] && expect_contains "runner sample: no X server for the signed-in profile FAILs" "$out" "FAIL the signed-in profile ruya-p1 got no X server from ruya-session x11-run, so the sample was not run" || fail "runner sample: no display: exit $rc, $out"
+[ "$rc" = 1 ] && expect_contains "runner sample: no X server for the signed-in profile FAILs" "$out" "FAIL the signed-in profile ruya-p1 got no X server from ruya-session app-run --x11, so the sample was not run" || fail "runner sample: no display: exit $rc, $out"
 expect_lacks "runner sample: no display is not a SKIP" "$out" "SKIP"
 rm -f "$rr/usr/bin/no-display"
 out="$(sm_ "$sample_py" FAKE_ACTIVE=)"; rc=$?
