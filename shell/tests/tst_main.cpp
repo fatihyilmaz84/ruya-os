@@ -493,9 +493,9 @@ static QString checkOverlayPersistence()
 }
 
 // A local HTTP server for the shell's art fetcher (RUY-1480, tst_art_fetch.qml): on 127.0.0.1, started on
-// the first url(). "/a.png" and "/glow.png" are a red 160 x 90 PNG, "/big.png" a red PNG padded past
-// ShellArtFetcher::MaxDownloadBytes, anything else a 404; a picture may be cached for an hour, as a CDN
-// says. One request per connection, then it closes; hits(path) counts the requests for a path.
+// the first url(). "/a.png", "/glow.png", "/before.png", "/after.png" and "/plain.png" are a red 160 x 90
+// PNG, "/big.png" a red PNG padded past ShellArtFetcher::MaxDownloadBytes, anything else a 404; a picture
+// may be cached for an hour, as a CDN says ("/plain.png" only has an ETag). One request per connection, then it closes; hits(path) counts the requests for a path.
 class ArtServer : public QObject
 {
     Q_OBJECT
@@ -540,7 +540,8 @@ private:
             // Only a validator, no freshness: stale at once, so Qt revalidates it under PreferNetwork and
             // PreferCache (If-None-Match, one more request).
             headers = "Content-Type: image/png\r\nETag: \"glow-1\"\r\n";
-        if (path == "/a.png" || path == "/glow.png" || path == "/plain.png" || path == "/big.png") {
+        if (path == "/a.png" || path == "/glow.png" || path == "/before.png" || path == "/after.png"
+            || path == "/plain.png" || path == "/big.png") {
             QImage image(160, 90, QImage::Format_RGB32);
             image.fill(Qt::red);
             QBuffer buffer(&body);

@@ -63,6 +63,25 @@ Item {
             compare(hits, 1, "the Image's download, and the palette read the cache: " + hits + " requests")
         }
 
+        // A picture change too (RUY-1480 round 3): right after `picture` changes the Image still reads Ready for the
+        // previous picture, so AppArt waits for `pictureReady` (the new picture loaded) before it asks the palette.
+        function test_a_switched_remote_picture_is_downloaded_once() {
+            const first = artServer.url("/before.png")
+            verify(first.length > 0, "the local server listens")
+            const art = createTemporaryObject(artComponent, host, { picture: first })
+            verify(art !== null)
+            tryCompare(art, "pictureReady", true, 10000)
+            tryVerify(() => art.sampled, 10000, "the first picture's colour")
+            tryCompare(ArtPalette, "pending", 0)
+            art.picture = artServer.url("/after.png")
+            verify(!art.pictureReady, "not the previous picture's Ready")
+            tryCompare(art, "pictureReady", true, 10000)
+            tryVerify(() => art.sampled, 10000, "the new picture's colour")
+            tryCompare(ArtPalette, "pending", 0)
+            const hits = artServer.hits("/after.png")
+            compare(hits, 1, "the Image's download, and the palette read the cache: " + hits + " requests")
+        }
+
         // A body over the cap and a 404 end as empty art, silently, and leave nothing loading. (Over a
         // slow link the shell aborts the download above ShellArtFetcher.MaxDownloadBytes; on loopback the
         // body is all there at once, and the kit refuses bytes over ArtPalette.MaxArtBytes.)
