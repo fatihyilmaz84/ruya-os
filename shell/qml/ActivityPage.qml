@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQml.Models
 import RuyaShell
-import "controls"
 
 // Settings -> Profiles -> Activity (T-247): what the active profile played. Private to the
 // profile: it reads the active profile's ledger only, and no profile ever sees another's.

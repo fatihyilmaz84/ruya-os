@@ -1,6 +1,8 @@
 #pragma once
 
 #include "RuyaKitGlobal.h"
+#include "InputSource.h"
+#include "Sfx.h"
 #include "ThemeSource.h"
 
 #include <QString>
@@ -21,8 +23,15 @@ RUYAKIT_EXPORT bool loadFonts();
 // Returns false when the kit has no catalogue for that language.
 RUYAKIT_EXPORT bool loadTranslation(QTranslator *translator, const QString &language);
 
-// Where ThemeSource takes its values from, per engine (see ThemeSource.h). Call it before the first
-// QML engine reads ThemeSource or Theme; without it every engine gets the defaults.
+// The host hooks (ADR-015 A2.3): each is the one door to its adapter singleton. Call them before the
+// first QML engine reads the adapter; without one every engine gets the kit's default.
+//
+// Where ThemeSource takes its values from, per engine (see ThemeSource.h): the defaults otherwise.
 RUYAKIT_EXPORT void setThemeProvider(ThemeSource::Provider provider);
+// Where the components' sound cues go, per engine (see Sfx.h): silence otherwise.
+RUYAKIT_EXPORT void setSoundProvider(Sfx::Provider provider);
+// Which controller family and Confirm button the glyphs follow, per engine (see InputSource.h): the
+// generic glyphs otherwise.
+RUYAKIT_EXPORT void setInputProvider(InputSource::Provider provider);
 
 }

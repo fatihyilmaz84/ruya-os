@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // The Theme row of Display & motion (T-209): a ChoiceRow whose value is preceded by three
 // small chips drawn in the colours of the option shown: its ground, its glass over that

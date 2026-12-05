@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // What the buttons do right now (04 §5): one glyph and verb per action the screen on top accepts,
 // bottom-left in the safe area. `hints` is a list of { action, text }, at most four, naming actions
@@ -50,8 +50,8 @@ Item {
                     delegate: ButtonGlyph {
                         required property var modelData
                         action: modelData.action
-                        family: modelData.family !== "" ? modelData.family : Input.activeFamily
-                        confirmMode: modelData.confirmMode !== "" ? modelData.confirmMode : Input.confirmButton
+                        family: modelData.family !== "" ? modelData.family : InputSource.activeFamily
+                        confirmMode: modelData.confirmMode !== "" ? modelData.confirmMode : InputSource.confirmButton
                         u: bar.u
                     }
                 }

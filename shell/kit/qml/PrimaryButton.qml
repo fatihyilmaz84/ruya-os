@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Primary button (04 §5): the one main verb of a screen (Play, Open Store). A pill filled with
 // `primaryFill`; focus is the white ring one `focusRingOffset` outside, so a dark gap separates

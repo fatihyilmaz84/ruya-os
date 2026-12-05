@@ -151,13 +151,18 @@ function Do-Check {
     Record "prerequisites" $ok
 }
 
+# Configures a CMake project into its build folder once: the shell's, or RuyaKit's alone (one generator,
+# one Qt, one configure line for both, RUY-1469).
+function Initialize-CMakeBuild([string]$Label, [string]$Source, [string]$Build) {
+    if (Test-Path (Join-Path $Build "CMakeCache.txt")) { return }
+    Invoke-Native $Label { & $script:CMake -S $Source -B $Build -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" }
+}
+
 # -Target: one CMake target and what it needs (the `qml` fast mode builds only tst_ruyashell).
 function Do-Build([string]$Target) {
     Use-Qt
     Step "Build shell (Release$(if ($Target) { ", target $Target" }))"
-    if (-not (Test-Path (Join-Path $ShellBuild "CMakeCache.txt"))) {
-        Invoke-Native "cmake configure" { & $script:CMake -S (Join-Path $Repo "shell") -B $ShellBuild -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" }
-    }
+    Initialize-CMakeBuild "cmake configure" (Join-Path $Repo "shell") $ShellBuild
     $targetArgs = @()
     if ($Target) { $targetArgs = @("--target", $Target) }
     Invoke-Native "cmake build$(if ($Target) { " ($Target)" })" { & $script:CMake --build $ShellBuild --config Release @targetArgs -- -m '-v:minimal' -nologo }   # quoted: PS 5.1 splits -v:x
@@ -1816,26 +1821,31 @@ function Do-Shell {
 # RUY-1404 (ADR-015 A2): RuyaKit as the runtime extension carries it, a SHARED module configured from
 # shell\kit alone into its own build folder; tst_ruyakit links neither the kit nor its plugin, loads the
 # module from that folder offscreen, instantiates every type of the generated qmldir and checks that
-# ThemeSource drives the tokens.
+# ThemeSource and the kit's other singletons resolve. RUY-1469: tst_ruyakit_hooks links the shared
+# library and registers test providers (ThemeSource, Sfx, InputSource): the host hooks' own tests.
 function Test-RuyaKitModule {
-    Step "RuyaKit dynamic module (shell\kit alone, SHARED; tst_ruyakit offscreen)"
+    Step "RuyaKit dynamic module (shell\kit alone, SHARED; tst_ruyakit and tst_ruyakit_hooks offscreen)"
     $kitBuild = Join-Path $Repo "shell\build-kit-win"
-    if (-not (Test-Path (Join-Path $kitBuild "CMakeCache.txt"))) {
-        Invoke-Native "cmake configure (RuyaKit alone)" { & $script:CMake -S (Join-Path $Repo "shell\kit") -B $kitBuild -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" }
-    }
+    Initialize-CMakeBuild "cmake configure (RuyaKit alone)" (Join-Path $Repo "shell\kit") $kitBuild
     Invoke-Native "cmake build (RuyaKit alone)" { & $script:CMake --build $kitBuild --config Release -- -m '-v:minimal' -nologo }
     if ($LASTEXITCODE -ne 0) { return }
-    $log = Join-Path $kitBuild "ruya-kittest.txt"
-    $saved = @{ QPA = $env:QT_QPA_PLATFORM; Services = $env:RUYA_SERVICES }
-    $env:QT_QPA_PLATFORM = "offscreen"; $env:RUYA_SERVICES = "mock"
-    try {
-        & (Join-Path $kitBuild "Release\tst_ruyakit.exe") -o "$log,txt" | Out-Null
-        $code = $LASTEXITCODE
-    } finally {
-        $env:QT_QPA_PLATFORM = $saved.QPA; $env:RUYA_SERVICES = $saved.Services
+    $tests = [ordered]@{
+        "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
+        "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers)"
     }
-    Get-Content $log | Where-Object { $_ -match '^(FAIL|XPASS|SKIP|Totals)|failure location|QWARN|QCRITICAL' } | ForEach-Object { Write-Host "    $_" }
-    Record "RuyaKit dynamic module test (tst_ruyakit)" ($code -eq 0)
+    foreach ($exe in $tests.Keys) {
+        $log = Join-Path $kitBuild "ruya-$exe.txt"
+        $saved = @{ QPA = $env:QT_QPA_PLATFORM; Services = $env:RUYA_SERVICES }
+        $env:QT_QPA_PLATFORM = "offscreen"; $env:RUYA_SERVICES = "mock"
+        try {
+            & (Join-Path $kitBuild "Release\$exe.exe") -o "$log,txt" | Out-Null
+            $code = $LASTEXITCODE
+        } finally {
+            $env:QT_QPA_PLATFORM = $saved.QPA; $env:RUYA_SERVICES = $saved.Services
+        }
+        Get-Content $log | Where-Object { $_ -match '^(FAIL|XPASS|SKIP|Totals)|failure location|QWARN|QCRITICAL' } | ForEach-Object { Write-Host "    $_" }
+        Record $tests[$exe] ($code -eq 0)
+    }
 }
 
 # Every check that reads docs\ (text lint: all tracked files;

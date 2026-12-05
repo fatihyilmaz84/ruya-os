@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // A tall settings row holding a BarChart (T-247), with an optional headline and caption on its
 // left ("5 h 20 min", "That is 40 min more than the week before."). It takes focus like any row

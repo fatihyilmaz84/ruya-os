@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Body of one Settings category: a vertical stack of settings rows. Up/Down move between the
 // rows (clamped; so do Tab / Shift+Tab), Left/Back hand focus back to the category list

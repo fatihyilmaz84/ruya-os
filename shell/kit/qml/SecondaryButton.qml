@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Secondary button (04 §5): a glass pill next to a primary one (Details). Row focus: fill
 // `focusFill`, border 1 -> 4 px `focusRing`, no scale.

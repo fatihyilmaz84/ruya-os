@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Label plus a switch. Only Accept toggles it; Left/Right are left to the pane.
 // `checked` is changed by the control itself; toggled() reports a change made by the user.

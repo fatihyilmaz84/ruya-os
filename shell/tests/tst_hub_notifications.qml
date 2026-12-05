@@ -356,10 +356,10 @@ Item {
             keyClick(Qt.Key_Down)
             compare(focusedKey(), "notifications:n:" + NotificationCentre.items[0].id)
             compare(hintText(), "back Back", "no A hint")
-            const selects = Sfx.selectCount
+            const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
             wait(100)
-            compare(Sfx.selectCount, selects, "no select cue")
+            compare(SoundPlayer.selectCount, selects, "no select cue")
             compare(NotificationCentre.count, 1)
             verify(menu().open)
         }
@@ -560,16 +560,16 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "sounds", false)
             // With the sound off a toast makes no notification cue.
-            const cues = Sfx.notificationCount
+            const cues = SoundPlayer.notificationCount
             Notifications.show("Quiet cue", "info")
             tryCompare(Notifications.model, "count", 1)
-            compare(Sfx.notificationCount, cues, "no cue with Notification sounds off")
+            compare(SoundPlayer.notificationCount, cues, "no cue with Notification sounds off")
             clearToasts()
             keyClick(Qt.Key_Return)
             tryCompare(NotificationCentre, "sounds", true)
             Notifications.show("Cue", "info")
             tryCompare(Notifications.model, "count", 1)
-            compare(Sfx.notificationCount, cues + 1, "and a cue with it on")
+            compare(SoundPlayer.notificationCount, cues + 1, "and a cue with it on")
         }
 
         // Named to run first: the file never assigns `durationMs`, so the product's own binding is what is read.

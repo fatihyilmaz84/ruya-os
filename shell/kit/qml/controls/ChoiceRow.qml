@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Label plus the value between two round arrows (RUY-512, 04 §5). Left/Right cycle through `options`
 // (wrapping) and are always consumed, so they can never move focus out of the pane; Accept steps to the

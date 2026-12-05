@@ -5940,49 +5940,6 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
-    <name>SettingControl</name>
-    <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+91"/>
-        <source>Back</source>
-        <translation>Back</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Options</source>
-        <translation>Options</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Open</source>
-        <translation>Open</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Toggle</source>
-        <translation>Toggle</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Change</source>
-        <translation>Change</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Next</source>
-        <translation>Next</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Adjust</source>
-        <translation>Adjust</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-</context>
-<context>
     <name>SettingsPage</name>
     <message>
         <location filename="../qml/SettingsPage.qml" line="+13"/>
@@ -6074,20 +6031,6 @@ This can&apos;t be undone.</translation>
         <location line="+332"/>
         <source>Coming soon</source>
         <translation>Coming soon</translation>
-    </message>
-</context>
-<context>
-    <name>SettingsPane</name>
-    <message>
-        <location filename="../qml/SettingsPane.qml" line="+20"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+1"/>
-        <source>Back</source>
-        <translation>Back</translation>
     </message>
 </context>
 <context>
@@ -7776,73 +7719,6 @@ This can&apos;t be undone.</translation>
         <location line="+24"/>
         <source>Roll back to the previous version</source>
         <translation>Roll back to the previous version</translation>
-    </message>
-</context>
-<context>
-    <name>TextEntry</name>
-    <message>
-        <location filename="../qml/TextEntry.qml" line="+59"/>
-        <location line="+3"/>
-        <source>Delete</source>
-        <translation>Delete</translation>
-    </message>
-    <message>
-        <location line="-3"/>
-        <location line="+3"/>
-        <source>Cancel</source>
-        <translation>Cancel</translation>
-    </message>
-    <message>
-        <location line="-1"/>
-        <source>Type</source>
-        <translation>Type</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Press Back to delete, Back on an empty field to cancel</source>
-        <translation>Press Back to delete, Back on an empty field to cancel</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Press Back to cancel</source>
-        <translation>Press Back to cancel</translation>
-    </message>
-    <message>
-        <location line="+83"/>
-        <source>Space</source>
-        <translation>Space</translation>
-    </message>
-    <message>
-        <location line="-88"/>
-        <location line="+3"/>
-        <location line="+86"/>
-        <source>Done</source>
-        <translation>Done</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+31"/>
-        <source>Del</source>
-        <translation>Del</translation>
-    </message>
-    <message>
-        <location line="-16"/>
-        <location line="+2"/>
-        <location line="+2"/>
-        <source>ABC</source>
-        <translation>ABC</translation>
-    </message>
-    <message>
-        <location line="-4"/>
-        <location line="+2"/>
-        <location line="+2"/>
-        <source>#+=</source>
-        <translation>#+=</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Shift</source>
-        <translation>Shift</translation>
     </message>
 </context>
 <context>

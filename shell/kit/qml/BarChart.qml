@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // A row of rounded bars for a few values (T-247, 04 §5): the week chart and the 30-day strip of
 // the Activity pages. Tokens only; a bar grows over `Theme.pageMs` (0 under reduced motion, so

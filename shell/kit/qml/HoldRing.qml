@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Shapes
-import RuyaShell
+import RuyaKit
 
 // The Hold ring (04 §5, 02 §1.7): the long-press feedback on an item that has an Options menu. A round
 // disc `buttonHeight` across in `glassOpaque` with the `more_horiz` glyph in its centre, a

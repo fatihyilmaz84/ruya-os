@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // Games (spec 02 §1): the installed games as hero-size art cards (04 §5: 400 design px wide,
 // as many columns as fit, 4 at 1080p; the grid is `ArtGrid`, which the Apps page uses too), with a source filter.

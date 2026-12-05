@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Accept on release, and a long press (02 §1.7, 04 §3.4), for an item that has an Options menu (Home's
 // Recent row and hero buttons, the Games grid). The owner forwards the key events of the item to

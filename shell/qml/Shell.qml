@@ -3237,8 +3237,8 @@ FocusScope {
     Connections {
         id: startupCue
         target: root.Window.window
-        enabled: Sfx.startupCount === 0
-        function onFrameSwapped() { Sfx.startup() }
+        enabled: SoundPlayer.startupCount === 0
+        function onFrameSwapped() { SoundPlayer.startup() }
     }
 
     VolumeOsd {

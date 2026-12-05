@@ -21,7 +21,7 @@
 //             by importTheme from a USB drive, so it keeps working when the stick is gone.
 //   drive     a folder RuyaOS/sounds/<folder>/ on a mounted removable volume; listed after refresh().
 //
-// The chosen id is DeviceSettings.soundTheme, handed in through `selectedId` (Sfx.qml binds it). A
+// The chosen id is DeviceSettings.soundTheme, handed in through `selectedId` (SoundPlayer.qml binds it). A
 // chosen theme that fails the checker is ignored with a log line and the bundled one plays
 // (`selectedBroken`). Nothing on a drive is executed or loaded in place: it is checked as data, in a
 // worker thread, and copied before use.

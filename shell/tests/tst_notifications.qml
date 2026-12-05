@@ -564,13 +564,13 @@ Item {
             compare(find("navIcon_notifications").name, "notifications_paused", "the bell shows quiet mode")
             verify(find("navIcon_notifications").filled)
             verify(bell.Accessible.name.indexOf("quiet mode on") >= 0, bell.Accessible.name)
-            const cues = Sfx.notificationCount + Sfx.warningCount
+            const cues = SoundPlayer.notificationCount + SoundPlayer.warningCount
             const quieted = Notifications.quietedCount
             Notifications.show("Controller connected", "success")
             Notifications.show("Low battery", "warning")
             compare(Notifications.model.count, 0, "no toast")
             compare(Notifications.pendingCount, 0, "and none waits for later")
-            compare(Sfx.notificationCount + Sfx.warningCount, cues, "no cue")
+            compare(SoundPlayer.notificationCount + SoundPlayer.warningCount, cues, "no cue")
             compare(Notifications.quietedCount, quieted + 2)
             tryCompare(NotificationCentre, "unreadCount", 2, 2000, "the items are kept and counted")
             verify(find("bellBadge").visible)
@@ -615,12 +615,12 @@ Item {
 
         function test_dont_interrupt_games() {
             Notifications.appInFront = true
-            const cues = Sfx.notificationCount + Sfx.warningCount
+            const cues = SoundPlayer.notificationCount + SoundPlayer.warningCount
             Notifications.show("Sound moved to TV", "info")
             Notifications.show("Could not switch the audio output.", "warning")
             compare(Notifications.model.count, 0, "with an app in front nothing but critical items shows")
             compare(Notifications.pendingCount, 2, "they wait")
-            compare(Sfx.notificationCount + Sfx.warningCount, cues, "and make no sound")
+            compare(SoundPlayer.notificationCount + SoundPlayer.warningCount, cues, "and make no sound")
             Notifications.show("Controller battery low", "warning", "", "", "Pad · 5%", { source: "devices", urgency: "critical" })
             compare(Notifications.model.count, 1, "a critical item breaks through")
             compare(Notifications.model.get(0).text, "Controller battery low")

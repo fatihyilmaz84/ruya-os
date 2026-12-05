@@ -355,11 +355,11 @@ Item {
             const r = row({})
             const v = openTrailer(r)
             const box = v.trailerPlayer
-            const sounds = Sfx.selectCount
+            const sounds = SoundPlayer.selectCount
             const ev = fakeKey(Qt.Key_Return, true)
             v.handleKey(ev)
             compare(box.wantsPlay, true, "a repeat does not pause")
-            compare(Sfx.selectCount, sounds)
+            compare(SoundPlayer.selectCount, sounds)
             verify(ev.accepted, "still a modal: the key is taken")
             v.handleKey(fakeKey(Qt.Key_Return, false))
             compare(box.wantsPlay, false, "the first press does")

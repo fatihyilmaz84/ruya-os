@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // A one-line note under a setting row with button glyphs in its sentence (RUY-500, 04 §5): a Row of
 // caption Texts and ButtonGlyphs. `text` is one qsTr sentence with %1 and %2 (so a language can put

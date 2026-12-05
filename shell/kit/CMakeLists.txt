@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 # RuyaKit (ADR-015 A1/A2): the console's components and design tokens as a QML module, built from these
 # sources once. The shell includes this folder (add_subdirectory) and links the STATIC module, which its
 # own module re-exports (IMPORTS RuyaKit); built on its own (cmake -S shell/kit) it is the SHARED module of
-# the runtime extension, with the dynamic-module test (tst_ruyakit). Nothing here may use the shell:
+# the runtime extension, with its tests (tst_ruyakit, tst_ruyakit_hooks). Nothing here may use the shell:
 # scripts/lint-kit-boundary.ps1 holds the rules. No DBus, no Network, no private Qt API (A2.1): the kit
 # builds against the shell's Qt and the runtime's (KDE6Sdk, Kit-3), so it stays within the lower one's API.
 project(ruyakit VERSION 0.1.0 LANGUAGES C CXX)
@@ -13,7 +13,7 @@ else()
     set(_ruyakit_shared_default OFF)
 endif()
 option(RUYAKIT_SHARED "Build RuyaKit as a shared QML module (the runtime extension) instead of a static one" ${_ruyakit_shared_default})
-option(RUYAKIT_BUILD_TESTS "Build the dynamic-module test (tst_ruyakit) with the shared module" ${PROJECT_IS_TOP_LEVEL})
+option(RUYAKIT_BUILD_TESTS "Build the kit tests (tst_ruyakit, tst_ruyakit_hooks) with the shared module" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Quick LinguistTools)
 # ShaderTools builds the liquid pill's shader (T-205); optional, as in the shell (the pill falls back to the plain one).
@@ -40,7 +40,10 @@ qt_add_qml_module(ruyakit
     SOURCES
         src/RuyaKitGlobal.h
         src/RuyaKit.h src/RuyaKit.cpp
+        src/HostHooks_p.h
         src/ThemeSource.h src/ThemeSource.cpp
+        src/Sfx.h src/Sfx.cpp
+        src/InputSource.h src/InputSource.cpp
     QML_FILES
         qml/Theme.qml
         qml/themes/ThemeSet.qml
@@ -65,8 +68,26 @@ qt_add_qml_module(ruyakit
         qml/CardFocusLayers.qml
         qml/Badge.qml
         qml/ProgressBar.qml
+        qml/PrimaryButton.qml
+        qml/SecondaryButton.qml
+        qml/HoldRing.qml
+        qml/AcceptHold.qml
+        qml/ButtonGlyph.qml
+        qml/HintBar.qml
+        qml/TailText.qml
+        qml/TextEntry.qml
+        qml/BarChart.qml
+        qml/SettingsPane.qml
         qml/controls/GroupLabel.qml
         qml/controls/SettingNote.qml
+        qml/controls/GlyphNote.qml
+        qml/controls/SettingRow.qml
+        qml/controls/SettingControl.qml
+        qml/controls/ToggleRow.qml
+        qml/controls/ChoiceRow.qml
+        qml/controls/SliderRow.qml
+        qml/controls/ThemeRow.qml
+        qml/controls/ChartRow.qml
     RESOURCES
         assets/glass-grain.png
         fonts/MaterialSymbolsRounded.ttf
@@ -128,7 +149,10 @@ install(FILES fonts/LICENSE-MaterialSymbols.txt fonts/OFL-Inter.txt DESTINATION 
 
 # The dynamic-module test: tst_ruyakit links neither the kit nor its plugin; it finds RuyaKit on the import
 # path, as an app in the runtime extension does (dev.ps1 test, CI). It instantiates every type of the
-# generated qmldir and checks that ThemeSource drives the tokens.
+# generated qmldir and resolves the host adapters on their defaults (no host registered anything).
+# The host hooks test (RUY-1469): tst_ruyakit_hooks links the shared library, as a host does, registers
+# test providers for ThemeSource, Sfx and InputSource and checks the tokens, cues and glyphs follow them.
+# Each runs its own .qml file (QUICK_TEST_SOURCE_DIR names the file: a folder would run both).
 if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     # The plugin beside its qmldir in every generator: a multi-config one (Visual Studio) would put it in
     # RuyaKit/<config>/, where the engine does not look. A generator expression stops the config folder.
@@ -140,9 +164,17 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     qt_add_executable(tst_ruyakit tests/tst_ruyakit.cpp)
     target_link_libraries(tst_ruyakit PRIVATE Qt6::Quick Qt6::QuickTest)
     target_compile_definitions(tst_ruyakit PRIVATE
-        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_ruyakit.qml"
         RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
     # Built after the module, so a test run never meets an older plugin.
     add_dependencies(tst_ruyakit ruyakitplugin)
     add_test(NAME ruyakit COMMAND tst_ruyakit)
+
+    qt_add_executable(tst_ruyakit_hooks tests/tst_ruyakit_hooks.cpp)
+    target_link_libraries(tst_ruyakit_hooks PRIVATE Qt6::Quick Qt6::QuickTest ruyakit)
+    target_compile_definitions(tst_ruyakit_hooks PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_ruyakit_hooks.qml"
+        RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    add_dependencies(tst_ruyakit_hooks ruyakitplugin)
+    add_test(NAME ruyakit_hooks COMMAND tst_ruyakit_hooks)
 endif()

@@ -1,7 +1,7 @@
 #include "DeviceSettings.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
-#include "ShellThemeSource.h"
+#include "ShellKit.h"
 
 #include <cstdlib>
 
@@ -535,14 +535,14 @@ public slots:
 
     void qmlEngineAvailable(QQmlEngine *engine)
     {
-        // The fonts and the theme provider, as main.cpp sets them up. Setup is constructed before
+        // The fonts and the kit's providers, as main.cpp sets them up. Setup is constructed before
         // the QGuiApplication exists, so this is the first place fonts can be registered; the
         // provider is set before the first test file's engine reads Theme.
         static bool kitReady = false;
         if (!kitReady) {
             kitReady = true;
             RuyaKit::loadFonts();
-            ShellThemeSource::install();
+            ShellKit::install();
         }
         // Set RUYA_SHOTS_DIR to have the screenshot test save PNGs there.
         static const QString persistence = checkThemePersistence();

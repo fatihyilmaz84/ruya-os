@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Modal on-screen keyboard, fully controller-driven. Use it for every text input; never a
 // raw TextInput without it.
@@ -37,7 +37,7 @@ FocusScope {
     property int focusCol: 0
     property bool keyboardMode: false     // last input came from a physical keyboard
 
-    readonly property var rows: layoutFor(symbols, layout, DeviceSettings.language)
+    readonly property var rows: layoutFor(symbols, layout, ThemeSource.language)
     readonly property var focusedKey: rows[focusRow].keys[focusCol]
     readonly property string displayText: mask ? "•".repeat(text.length) : text
     readonly property bool canFinish: text.length > 0

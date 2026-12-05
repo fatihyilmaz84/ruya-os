@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // One .play package on a drive (05 §7.3 steps 2 and 3, 04 §5.4, RUY-98): opened as
 // Shell.openPage("installPackage", { path }) from the sources list. It shows what Inspect found (art, trust,

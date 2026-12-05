@@ -141,10 +141,10 @@ Item {
             for (const n of ["aboutVersion", "aboutQt", "aboutServices", "aboutLicence", "aboutWindowsRunner"])
                 compare(find(n).kind, "info", n)
             compare(find("aboutSystemInfo").kind, "page")
-            const selects = Sfx.selectCount
+            const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
             wait(100)
-            compare(Sfx.selectCount, selects, "Accept on Image version changes no Sfx count")
+            compare(SoundPlayer.selectCount, selects, "Accept on Image version changes no SoundPlayer count")
             verify(find("aboutVersion").activeFocus, "and focus stays")
             // The Windows compatibility fact (RUY-34) offers no A either.
             for (let i = 0; i < 4; ++i)
