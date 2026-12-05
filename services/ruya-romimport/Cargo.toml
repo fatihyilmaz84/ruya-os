@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ruya-fs = { path = "../ruya-fs" }  # the one bounded walk (DirSource over the drive's fd), the file-name rule, the staging folder's creates (RUY-1305)
 ruya-ids = { path = "../ruya-ids" }  # plain_text and the 128-member cap of an entry (ADR-048 A10 point 3)
+ruya-romimport-wire = { path = "../ruya-romimport-wire" }  # the wire, the problem names, Hashes and the caps the wire checks (RUY-1475; shared with ruya-gamedata, no archive crates)
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection and the wire error, shared with ruya-platform-identify
 ruya-play-format = { path = "../ruya-play-format" }  # ZipSource, the tree's one hardened zip reader, under the helper's own ZipRules
 # 7z: pure Rust, Apache-2.0, LZMA/LZMA2 and the BCJ filters only (no default features: no AES,

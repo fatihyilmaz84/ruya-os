@@ -61,16 +61,15 @@ pub use linux::HelperProcfs;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::io::{self, IoSlice};
-    use std::mem::MaybeUninit;
-    use std::os::fd::BorrowedFd;
+    use std::io;
+    use std::os::fd::{AsFd, BorrowedFd};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
     use rustix::net::sockopt::{set_socket_timeout, Timeout};
     use rustix::net::{
-        connect, recv, sendmsg, socket_with, AddressFamily, RecvFlags, SendAncillaryBuffer,
-        SendAncillaryMessage, SendFlags, SocketAddrUnix, SocketFlags, SocketType,
+        connect, recv, socket_with, AddressFamily, RecvFlags, SocketAddrUnix, SocketFlags,
+        SocketType,
     };
 
     use ruya_platform_identify::fdinfo::own_pidfd_pid;
@@ -132,19 +131,8 @@ mod linux {
         // SAFETY: `pidfd` is the credentials' ProcessFD, which the caller of `identify` keeps open
         // until it returns (`Caller::pidfd`); it is only borrowed for this one sendmsg.
         let pidfd = unsafe { BorrowedFd::borrow_raw(pidfd) };
-        let passed = [pidfd];
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        if !control.push(SendAncillaryMessage::ScmRights(&passed)) {
-            return Err(io::Error::other("no room for the pidfd"));
-        }
         set_socket_timeout(&sock, Timeout::Send, Some(deadline.left(Instant::now())?))?;
-        sendmsg(
-            &sock,
-            &[IoSlice::new(&request)],
-            &mut control,
-            SendFlags::NOSIGNAL,
-        )?;
+        ruya_seqpacket::send_with_fds(sock.as_fd(), &request, &[pidfd])?;
         // One byte more than the largest reply, so a longer one is seen.
         let mut reply = vec![0u8; MAX_REPLY + 1];
         set_socket_timeout(&sock, Timeout::Recv, Some(deadline.left(Instant::now())?))?;

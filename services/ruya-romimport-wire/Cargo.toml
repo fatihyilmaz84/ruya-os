@@ -1,0 +1,12 @@
+[package]
+name = "ruya-romimport-wire"
+description = "RuyaOS ROM import helper's wire (ADR-048 A5, RUY-1475): the request, the entries and problems of a job, the named refusals and the three hashes, shared by ruya-gamedata and the helper, without the helper's archive crates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-fs = { path = "../ruya-fs" }  # the file-name rule's cap (MAX_FILE_NAME) and plain-name check
+ruya-ids = { path = "../ruya-ids" }  # the 128-member cap of an entry (ADR-048 A10 point 3)
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the decoder's Cursor and WireError, the helpers' one reader
