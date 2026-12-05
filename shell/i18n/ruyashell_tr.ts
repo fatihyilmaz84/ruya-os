@@ -892,7 +892,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Withdrawn by the console</source>
-        <translation>Konsol tarafından geri alındı</translation>
+        <translation>Konsol engelledi</translation>
     </message>
     <message>
         <location line="+24"/>
