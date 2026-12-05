@@ -25,10 +25,11 @@ pub mod header7z;
 pub mod import;
 pub mod limits;
 pub mod names;
-pub mod problem;
 pub mod serve;
 pub mod sets;
 pub mod stage;
-pub mod wire;
 
+// The wire and the problem names live in `ruya-romimport-wire` (RUY-1475), which `ruya-gamedata`
+// links without the archive crates; the helper re-exports them under their old paths.
 pub use problem::{Failure, Problem, Refusal};
+pub use ruya_romimport_wire::{problem, wire};

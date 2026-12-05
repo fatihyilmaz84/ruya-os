@@ -34,6 +34,7 @@ libc = { version = "0.2", optional = true }  # the mock removes its state on SIG
 # The identity helper's SOCK_SEQPACKET socket with the pidfd as SCM_RIGHTS (HelperProcfs), a safe
 # API (linux_raw); already in the tree (ruya-fs, async-io), the net feature adds no crate.
 rustix = { version = "1", default-features = false, features = ["std", "net"] }
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the request's whole send with the pidfd (send_with_fds); the one copy of the SCM_RIGHTS send
 
 [features]
 dev-mock = ["dep:ruya-contract-test", "dep:libc"]

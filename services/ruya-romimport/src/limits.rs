@@ -6,6 +6,9 @@
 
 use std::time::Duration;
 
+// The caps the wire shares (RUY-1475): `ruya-romimport-wire` holds the one copy.
+pub use ruya_romimport_wire::limits::{MAX_MEMBERS, MAX_NAME, MAX_PATH};
+
 /// The counts and sizes of one job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -39,10 +42,6 @@ impl Limits {
 pub const MAX_WALKED: usize = 100_000;
 /// Folder levels below the drive's root (and below an archive's root) that are read.
 pub const MAX_DEPTH: usize = 16;
-/// The longest name component, in bytes (the one file-name rule's cap).
-pub const MAX_NAME: usize = ruya_fs::MAX_FILE_NAME;
-/// The longest path, in bytes: on the drive from its root, in an archive from the archive's root.
-pub const MAX_PATH: usize = 1024;
 /// Entries (files and folders) in one archive.
 pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
 /// Bytes staged for one file, loose on the drive or a member of an archive, counted as they are
@@ -54,8 +53,6 @@ pub const MAX_ARCHIVE_BYTES: u64 = 32 << 30;
 pub const MAX_RATIO: u64 = 1000;
 /// The largest LZMA or LZMA2 dictionary of a 7z archive.
 pub const MAX_DICTIONARY: u64 = 64 << 20;
-/// Members of one entry (ADR-048 A10 point 3: a 99-track disc and its cue fit).
-pub const MAX_MEMBERS: usize = ruya_ids::MAX_ENTRY_MEMBERS;
 /// What the staging file system keeps free (ADR-048 A11 point 5: 2 GiB on /var; the one value,
 /// shared with ruya-gamedata's mover).
 pub const RESERVE_BYTES: u64 = ruya_ids::ROM_RESERVE_BYTES;

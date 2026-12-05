@@ -8,7 +8,7 @@
 //!
 //! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 1` then
 //! `kind u8`:
-//! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as [`crate::names::shown`]
+//! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as `ruya_romimport::names::shown`
 //!   makes it), `inner` (in an archive, empty otherwise). Any number, as they happen.
 //! - `2` archive: `path`. Sent before an archive is opened: when the connection then ends
 //!   without `done` or `failed`, that archive ended the helper (its parser ran out of
@@ -28,7 +28,7 @@
 //! member name that is not a plain file name, a primary out of range, a staged number twice in
 //! one entry and bytes after the end.
 
-use crate::digest::Hashes;
+use crate::hashes::Hashes;
 use crate::limits::{MAX_MEMBERS, MAX_NAME, MAX_PATH};
 use crate::problem::{Failure, Problem, Refusal};
 
@@ -162,8 +162,8 @@ pub fn decode_request(bytes: &[u8]) -> Result<(), WireError> {
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str, cap: usize) {
-    // The encoder's callers keep to the caps ([`crate::names::shown`], the name rule); a longer
-    // string is cut at a character boundary so the message stays decodable.
+    // The encoder's callers keep to the caps (`ruya_romimport::names::shown`, the name
+    // rule); a longer string is cut at a character boundary so the message stays decodable.
     let mut end = s.len().min(cap);
     while !s.is_char_boundary(end) {
         end -= 1;
@@ -307,14 +307,17 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::digest;
 
     fn member(staged: u32, name: &str) -> Member {
         Member {
             staged,
             name: name.to_owned(),
             size: 3,
-            hashes: digest::of(name.as_bytes()),
+            hashes: Hashes {
+                sha1: [name.len() as u8; 20],
+                crc32: name.len() as u32,
+                md5: [name.len() as u8; 16],
+            },
         }
     }
 

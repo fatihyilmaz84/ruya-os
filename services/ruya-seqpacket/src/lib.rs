@@ -2,14 +2,15 @@
 //! with `Accept=yes` and `ListenSequentialPacket=`, the helper's `StandardInput=socket`): one
 //! copy of what every such helper does on it (RUY-1309). [`peer_uid`] is the `SO_PEERCRED` uid
 //! the helper checks before it reads anything, [`receive`] reads one message and the descriptors
-//! that came with it (`SCM_RIGHTS`, close-on-exec), [`send`] sends one message whole. The client
-//! side starts with [`connect`]: a new connection to a helper's socket path, with its socket
+//! that came with it (`SCM_RIGHTS`, close-on-exec), [`send`] sends one message whole, [`send_with_fds`] with descriptors. The
+//! client side starts with [`connect`]: a new connection to a helper's socket path, with its socket
 //! timeouts set (RUY-1418), on which the client then sends and receives the same way. The wire
 //! of each helper stays its own; its decoder reads with the one [`Cursor`] and its error is the
 //! one [`WireError`].
 //!
-//! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-romimport` (the drive's and the
-//! staging folder's descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
+//! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-platform` (`procfs`: the client of that
+//! helper, [`send_with_fds`]), `ruya-romimport` (the drive's and the staging folder's
+//! descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
 //! table's decoder: [`Cursor`] and [`WireError`]), `ruya-gamedata` (the client of
 //! `ruya-romfetch`: [`connect`], [`send`], [`receive`]).
 
@@ -88,11 +89,11 @@ impl<'a> Cursor<'a> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{connect, peer_uid, receive, send, Received};
+pub use linux::{connect, peer_uid, receive, send, send_with_fds, Received};
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::io::{self, IoSliceMut};
+    use std::io::{self, IoSlice, IoSliceMut};
     use std::mem::MaybeUninit;
     use std::os::fd::{BorrowedFd, OwnedFd};
     use std::path::Path;
@@ -100,8 +101,9 @@ mod linux {
 
     use rustix::net::sockopt::{set_socket_timeout, socket_peercred, Timeout};
     use rustix::net::{
-        recvmsg, socket_with, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags,
-        ReturnFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType,
+        recvmsg, sendmsg, socket_with, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage,
+        RecvFlags, ReturnFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
+        SocketAddrUnix, SocketFlags, SocketType,
     };
 
     /// A new `SOCK_SEQPACKET` connection (close-on-exec) to the helper's socket at `path`, where
@@ -175,6 +177,34 @@ mod linux {
         }
         Ok(())
     }
+
+    /// Send `message` as one message, whole, with `fds` as one `SCM_RIGHTS` (the receiver's
+    /// [`receive`] gets them), without `SIGPIPE`. The send's timeout is the socket's own
+    /// (`SO_SNDTIMEO`, [`connect`]'s or the caller's).
+    pub fn send_with_fds(
+        fd: BorrowedFd<'_>,
+        message: &[u8],
+        fds: &[BorrowedFd<'_>],
+    ) -> io::Result<()> {
+        let mut space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        if !control.push(SendAncillaryMessage::ScmRights(fds)) {
+            return Err(io::Error::other("no room for the descriptors"));
+        }
+        let sent = sendmsg(
+            fd,
+            &[IoSlice::new(message)],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        )?;
+        if sent != message.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "the message was cut",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -226,12 +256,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_message_and_its_descriptors_arrive_and_a_longer_one_is_seen() {
-        use rustix::net::{
-            sendmsg, socketpair, AddressFamily, SendAncillaryBuffer, SendAncillaryMessage,
-            SendFlags, SocketFlags, SocketType,
-        };
-        use std::io::IoSlice;
-        use std::mem::MaybeUninit;
+        use rustix::net::{socketpair, AddressFamily, SocketFlags, SocketType};
         use std::os::fd::AsFd;
         let (a, b) = socketpair(
             AddressFamily::UNIX,
@@ -242,16 +267,7 @@ mod tests {
         .expect("pair");
         let file = std::fs::File::open("/").expect("a folder");
         let fds = [file.as_fd(), file.as_fd()];
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
-        sendmsg(
-            &a,
-            &[IoSlice::new(&[1, 1])],
-            &mut control,
-            SendFlags::empty(),
-        )
-        .expect("send");
+        send_with_fds(a.as_fd(), &[1, 1], &fds).expect("send");
         let got = receive(b.as_fd(), 2, 4).expect("receive");
         assert_eq!(
             (got.data.as_slice(), got.fds.len(), got.truncated),
