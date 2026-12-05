@@ -903,6 +903,7 @@ mod tests {
             [
                 "GameData1.xml Candidate",
                 "GameData1.xml Entry",
+                "GameData1.xml Job",
                 "GameData1.xml Location",
                 "GameData1.xml ManageEntry",
                 "GameData1.xml Settings",
