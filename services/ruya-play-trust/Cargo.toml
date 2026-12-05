@@ -4,7 +4,7 @@ description = "RuyaOS .play packages: signatures, trust tiers, key continuity, p
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version = "1.85"  # ed25519-dalek 3 (RUSTSEC-2026-0620); clippy gates lints on it, so the other crates keep 1.80
+rust-version.workspace = true
 
 [dependencies]
 ruya-play-format = { path = "../ruya-play-format" }  # the one parser: strict JSON, Problem, Source, validate
