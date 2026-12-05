@@ -31,7 +31,10 @@ pub enum UnitEvent {
         code: i32,
         signaled: bool,
     },
-    /// The program of the unit could not be executed (exit status 203/EXEC): the app never ran.
+    /// The launch failed: the program of the unit could not be executed (exit status 203/EXEC),
+    /// or the run was stopped because it could not be identified (no or a malformed instance id,
+    /// or its instance scope never active: `scope::RunScopes`, RUY-1495). The core ends it
+    /// `launch-failed` (a quit while it was being stopped anyway).
     ExecFailed { unit: String },
     /// A Steam game's first scope appeared in the run of `parent` (ADR-041, RUY-1052): its child
     /// instance `child` (`child_name`) for Steam app `appid` starts. The child's end is an
@@ -418,6 +421,9 @@ fn named_command(
     Ok(args)
 }
 
+/// The verb of a `Stop`, and of the stop of a run that could not be identified (RUY-1495).
+pub const STOP_VERB: &[&str] = &["stop", "--no-block"];
+
 /// The verb of the kill (the backstop of a `Stop`, and `Kill`, RUY-736).
 pub const KILL_VERB: &[&str] = &["kill", "--signal=SIGKILL", "--kill-whom=all"];
 
@@ -467,10 +473,7 @@ pub fn sweep_commands(
         args.extend(scopes.iter().cloned());
         args
     };
-    Ok(vec![
-        command(&["stop", "--no-block"]),
-        command(&["reset-failed"]),
-    ])
+    Ok(vec![command(STOP_VERB), command(&["reset-failed"])])
 }
 
 /// The environment every app on the console gets (`app_env` then adds its Wayland socket and
@@ -1464,6 +1467,9 @@ pub struct ShowUnit {
     pub cpu_nsec: Option<u64>,
     /// `FreezerState`: "running", "freezing", "frozen", "thawing" ("" when not asked), T-457.
     pub freezer_state: String,
+    /// `StatusText` of a service: a launch unit's is `instance=<id>` once app-run said READY
+    /// (`app_run::parse_status`, RUY-1495); "" when not set, not asked, or not a service.
+    pub status_text: String,
 }
 
 impl ShowUnit {
@@ -1476,13 +1482,13 @@ impl ShowUnit {
 
 /// The unit property that says when a unit's start began: `InactiveExitTimestamp`, not
 /// `ActiveEnterTimestamp`. A launch unit is `Type=notify` (RUY-1481): it is active only once
-/// app-run said READY, after Flatpak made the run's scope, so a scope's attach (`scope.rs`, "made
-/// after the unit started") compares with the start. A scope is active as it starts, so for a
-/// scope both are the same.
+/// app-run said READY, so the scopes a run counts (`scope.rs`, "made after the unit started")
+/// are compared with the start. A scope is active as it starts, so for a scope both are the
+/// same. The attach itself is by the instance id (`StatusText`, RUY-1495).
 pub const STARTED_TIMESTAMP: &str = "InactiveExitTimestamp";
 
 /// The `-p` arguments of the `systemctl show` call that `parse_show` reads.
-pub const SHOW_PROPERTIES: [&str; 8] = [
+pub const SHOW_PROPERTIES: [&str; 9] = [
     "Id",
     "LoadState",
     "ActiveState",
@@ -1491,6 +1497,7 @@ pub const SHOW_PROPERTIES: [&str; 8] = [
     "ExecMainCode",
     "CPUUsageNSec",
     "FreezerState",
+    "StatusText",
 ];
 
 /// The units of a `systemctl show` output: `Key=Value` lines, a blank line between units.
@@ -1530,6 +1537,8 @@ pub fn parse_show(output: &str) -> Vec<ShowUnit> {
                 cur.cpu_nsec = value.trim().parse().ok().filter(|n| *n != u64::MAX);
             }
             "FreezerState" => cur.freezer_state = value.trim().to_owned(),
+            // Split at the first `=` only: `StatusText=instance=4242` is `instance=4242`.
+            "StatusText" => cur.status_text = value.to_owned(),
             _ => {}
         }
     }
@@ -1547,6 +1556,9 @@ pub struct UnitChange {
     pub entered: Option<i64>,
     /// `FreezerState`, for the frozen flag of a child a probe starts (RUY-1250).
     pub freezer_state: Option<String>,
+    /// `StatusText` (the Service interface's change): app-run's `instance=<id>` comes in the
+    /// change of its READY, after the unit was read at its `UnitNew` (RUY-1495).
+    pub status_text: Option<String>,
 }
 
 /// Follows a unit this service did not start (it has no `systemd-run --wait` to tell its end):
@@ -3016,6 +3028,7 @@ InactiveExitTimestamp=@1731000000
 ExecMainStatus=0
 ExecMainCode=0
 FreezerState=frozen
+StatusText=instance=4242
 
 Id=ruya-app-ruya-p1-org.ruyaos.Puzzle.service
 LoadState=loaded
@@ -3033,6 +3046,10 @@ ExecMainCode=2
         assert_eq!(units[0].entered, 1_731_000_000);
         assert_eq!(units[0].freezer_state, "frozen");
         assert_eq!(units[1].freezer_state, "");
+        // RUY-1495: the value after the first `=`, the whole of app-run's STATUS.
+        assert_eq!(units[0].status_text, "instance=4242");
+        assert_eq!(units[1].status_text, "");
+        assert!(SHOW_PROPERTIES.contains(&"StatusText"));
         assert!(units[0].alive());
         assert_eq!(
             (
@@ -3076,6 +3093,7 @@ ActiveState=failed
             exec_main_code: code,
             cpu_nsec: None,
             freezer_state: String::new(),
+            status_text: String::new(),
         }
     }
 
