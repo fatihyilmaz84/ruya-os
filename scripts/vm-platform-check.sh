@@ -47,8 +47,8 @@
 # item; a second LaunchItem is "already-running" with no second grant; after 14 s reported in front (ReportPresence)
 # and a Stop, ListSessions names the ROM and the door logs "ended, 1 grant(s) dropped". The choices, the apps and
 # the seeded entries are removed at the end.
-# Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the global half: the per-app classes are
-# RUY-1482's, the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
+# Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the per-app half RUY-1482's, amendment
+# (b), (g); the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
 # /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
 # profile's user manager gives every start FLATPAK_USER_DIR at it. A fixture app (the runtime's sh and busctl) asks
 # in its metadata for every permission the override withdraws; started as the profile user through the user
@@ -57,7 +57,12 @@
 # $XDG_RUNTIME_DIR/bus or on the system bus (no unfiltered bus), sees neither the host's /usr nor
 # the user manager's private and notify sockets, and writes nothing to ~/.config/systemd/user, ~/.config/environment.d or
 # ~/.local/share/dbus-1/services (made first when missing, removed again). A user override written as the profile
-# user (`flatpak override --user`, the Flatpak-native undo) re-grants nothing: the same probe again. When Steam is
+# user (`flatpak override --user`, the Flatpak-native undo) re-grants nothing: the same probe again. The per-app
+# half: a second fixture in a signed remote of its own asks for one entry of each per-app class and for the kept
+# /run/media:ro, /run/ruya-ui:ro, xdg-run/pipewire-0 and /run/udev:ro; installed through Store1.Install (ruya-store
+# restarted first, so its catalogue lists it), its system override (`flatpak override --system --show`) negates every
+# class entry and the talk-name wildcard and names none of the kept ones, and with a user override re-granting the
+# classes its sandbox's /.flatpak-info grants none of them and keeps /run/media:ro. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py) are copied to a world-readable
@@ -96,6 +101,9 @@ global_link="${PLAT_GLOBAL_LINK:-/var/lib/flatpak/overrides/global}"
 global_file="${PLAT_GLOBAL_FILE:-/usr/share/ruyaos/flatpak/global-override}"
 no_user="${PLAT_NO_USER:-/usr/share/ruyaos/flatpak/no-user}"
 sb_app=org.ruyaos.TestSandboxEscape
+# The per-app half (RUY-1482): its fixture, installed through Store1 from a signed remote of its own.
+sf_app=org.ruyaos.TestSandboxFloor
+sf_remote=ruya-sandbox-floor-test
 steam_wait="${PLAT_STEAM_WAIT:-120}"
 # CAP_DAC_READ_SEARCH (bit 2) and CAP_SYS_PTRACE (bit 19), as /proc/<pid>/status shows a set.
 helper_caps=0000000000080004
@@ -110,10 +118,12 @@ door_priv="--reuid=$door_user --regid=$door_user --clear-groups"
 as_door() { setpriv $door_priv -- "$@"; }
 
 drop_apps() {
-    for id in "$appa" "$appb" "$sb_app" "$rt"; do
+    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$rt"; do
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
+    flatpak override --system --reset "$sf_app" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    flatpak remote-delete --system --force "$sf_remote" >/dev/null 2>&1
     rm -rf "$work"
 }
 
@@ -580,6 +590,102 @@ sb_run() {
     done
 }
 
+# RUY-1482 (ADR-048 A15 amendment (b), (g)): the sandbox floor, its per-app half. A second fixture, in a signed
+# repository and installed through Store1, so ruya-store's ready hook writes its override before the deploy. It
+# asks for one entry of each per-app class (an xdg-run subpath, a /run path, a /var/run path, a writable home
+# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, a writable absolute home path, host-root (a
+# relative token the allow-list does not keep) and a talk-name wildcard covering org.freedesktop.Flatpak) and for the
+# kept ones (the removable drives and /run/ruya-ui read-only, the baseline's flatpak_run_keep).
+sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home host-root"
+sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
+sf_talk='org.freedesktop.*'
+sf_store=org.ruyaos.Store1
+sf_spath=/org/ruyaos/Store1
+# What the fixture's sandbox was given, from its own /.flatpak-info.
+# shellcheck disable=SC2016 # expanded inside the sandbox
+sf_probe='while IFS= read -r l; do case "$l" in filesystems=*|org.freedesktop.*) echo "info $l" ;; esac; done < /.flatpak-info
+echo "probe end"'
+sf_call() { as_shell busctl --system call "$sf_store" "$sf_spath" "$sf_store" "$@" 2>&1; }
+
+# The signed repository with the fixture (the runtime of the global half, $work/rt, exported again beside it).
+sf_setup() {
+    local key sign e
+    local -a fs=()
+    rm -rf "$work/floor"; mkdir -p "$work/floor/gpg" "$work/floor/app/files" "$work/floor/app/var"; chmod 700 "$work/floor/gpg"
+    gpg --homedir "$work/floor/gpg" --batch --pinentry-mode loopback --passphrase '' \
+        --quick-generate-key "ruya-sandbox-floor <test@example.org>" default default never >/dev/null 2>&1 || { bad "gpg: no signing key"; return 1; }
+    key="$(gpg --homedir "$work/floor/gpg" --list-keys --with-colons | awk -F: '/^pub/ {k=$5} END {print k}')"
+    sign="--gpg-sign=$key --gpg-homedir=$work/floor/gpg"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$sf_app" "$rt" "$rt" > "$work/floor/app/metadata"
+    for e in $sf_classes $sf_kept; do fs+=("--filesystem=$e"); done
+    # shellcheck disable=SC2086 # sign is two options
+    flatpak build-finish --command=sh "${fs[@]}" --talk-name="$sf_talk" "$work/floor/app" >/dev/null 2>&1 \
+        && flatpak build-export --runtime $sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 \
+        && flatpak build-export $sign "$work/floor/repo" "$work/floor/app" stable >/dev/null 2>&1 \
+        && flatpak build-update-repo $sign "$work/floor/repo" >/dev/null 2>&1 \
+        || { bad "cannot build the per-app fixture"; return 1; }
+    gpg --homedir "$work/floor/gpg" --export "$key" > "$work/floor/key.gpg"
+    # Root adds the test remote (file: and a key), as vm-store-check.sh's downloads mode does.
+    flatpak remote-add --system --gpg-import="$work/floor/key.gpg" "$sf_remote" "file://$work/floor/repo" >/dev/null 2>&1 \
+        || { bad "flatpak remote-add of $sf_remote"; return 1; }
+}
+
+# Installs the fixture through Store1 (the Store reads the remotes' apps at start: restarted first) and waits for it.
+sf_install() {
+    local n=0 out
+    systemctl restart ruya-store
+    until sf_call Search 'sa{sv}' TestSandboxFloor 0 | grep -qF "$sf_app" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    out="$(sf_call Install s "$sf_app")"
+    echo "$out" | grep -q '^ss "ok"' && ok "Store1.Install of the per-app fixture: $out" || { bad "Store1.Install of $sf_app: $out"; return 1; }
+    n=0
+    until flatpak info --system "$sf_app" >/dev/null 2>&1 || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
+    flatpak info --system "$sf_app" >/dev/null 2>&1 && ok "the per-app fixture is installed through the Store" \
+        || { bad "$sf_app is not installed 120 s after Install: $(sf_call ListJobs | tail -c 400)"; return 1; }
+}
+
+# The override ruya-store wrote: every class negated, nothing kept negated, the wildcard set to none.
+sf_override() {
+    local over fs e p
+    over="$(flatpak override --system --show "$sf_app" 2>&1)"
+    echo "$over" | sed 's/^/info: the override: /'
+    fs="$(echo "$over" | sed -n 's/^filesystems=//p' | tr ';' '\n')"
+    for e in $sf_classes; do
+        echo "$fs" | grep -qxF -- "!$e" && ok "the Store negated $e before the deploy" || bad "the override of $sf_app has no !$e"
+    done
+    for e in $sf_kept; do
+        p="${e%:ro}"
+        echo "$fs" | grep -qxF -e "!$p" -e "$p" -e "$e" && bad "the override of $sf_app names the kept $e" || ok "no negation for the kept $e"
+    done
+    echo "$over" | grep -qxF "$sf_talk=none" && ok "the Store set $sf_talk to none" || bad "the override of $sf_app does not set $sf_talk to none"
+}
+
+# The fixture's sandbox as the profile user with a user override that re-grants every class: none of them is granted.
+sf_sandbox() {
+    local uo out fs e
+    local -a regrant=()
+    for e in $sf_classes; do regrant+=("--filesystem=$e"); done
+    uo="$home/.local/share/flatpak/overrides/$sf_app"
+    runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
+        "${regrant[@]}" --talk-name="$sf_talk" "$sf_app" >/dev/null 2>&1
+    [ -f "$uo" ] && ok "as $user: a user override re-grants the per-app classes" || bad "as $user: flatpak override --user wrote no $uo"
+    out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
+        flatpak run --command=sh "$sf_app" -c "$sf_probe" </dev/null 2>&1)"
+    rm -f "$uo"
+    echo "$out" | grep -qx "probe end" || { bad "the per-app fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    echo "$out" | sed -n 's/^info /info: the per-app fixture: /p'
+    fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
+    for e in $sf_classes; do
+        echo "$fs" | grep -qxF -e "$e" -e "$e:ro" -e "$e:rw" -e "$e:create" && bad "the per-app fixture's sandbox is granted $e" || ok "the per-app fixture's sandbox is not granted $e"
+    done
+    echo "$fs" | grep -qxF "/run/media:ro" && ok "the per-app fixture keeps /run/media:ro" || bad "the per-app fixture lost /run/media:ro"
+    echo "$out" | grep -qxF "info $sf_talk=talk" && bad "the per-app fixture may talk to $sf_talk" || ok "the per-app fixture may not talk to $sf_talk"
+}
+
+sf_check() {
+    echo "--- the per-app floor: a fixture with one entry of each class, installed through the Store"
+    sf_setup && sf_install && { sf_override; sf_sandbox; }
+}
+
 # Steam starts with the global override in place (DELL: the VM has no Steam). A game needs a signed-in Steam
 # account: vm-session-check.sh steam-pause runs one on the Dell.
 sb_steam() {
@@ -622,6 +728,7 @@ check_sandbox() {
     [ -f "$uo" ] && ok "as $user: a user override re-grants them in ~/.local/share/flatpak/overrides" || bad "as $user: flatpak override --user wrote no $uo"
     sb_run "with the user override"
     rm -f "$uo"
+    sf_check
     for f in $sb_files; do rm -f "${home:?}/$f"; done
     for top in $tops; do rm -rf "$top"; done
     drop_apps

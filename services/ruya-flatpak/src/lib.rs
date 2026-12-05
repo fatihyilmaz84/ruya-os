@@ -6,6 +6,7 @@
 //! `Runner`). A rule two services need about Flatpak's own formats lives here, not in both.
 //! No I/O, with one exception: `installation`, which only reads directory names (RUY-1377).
 
+pub mod escape;
 pub mod installation;
 pub mod oars;
 pub mod scope;

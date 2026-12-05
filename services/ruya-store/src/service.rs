@@ -174,10 +174,10 @@ pub struct Store<F: Flatpak> {
     /// This boot's id: a job paused in another boot has lost what it fetched (`restarted`).
     boot: String,
     /// Written (held exclusively) across every read-modify-write of an override (withdraw,
-    /// restore, reset, the drop after an uninstall), from the installed check to the last write:
-    /// the calls run on separate threads, and a restore resets the override before it writes the
-    /// rest back. Read (shared) by the calls that only read overrides, so they never wait for each
-    /// other and see an override before a change or after it, never between a restore's two steps.
+    /// restore, reset, the floor before a deploy, the drop after an uninstall), from the installed
+    /// check to the write: the calls run on separate threads. Read (shared) by the calls that only
+    /// read overrides, so they never wait for each other and see an override before a change or
+    /// after it.
     overrides_lock: RwLock<()>,
 }
 
@@ -187,6 +187,8 @@ struct Sandbox {
     app: Context,
     now: Context,
     permissions: Permissions,
+    /// The installed metadata as Flatpak printed it (what the sandbox floor is computed from).
+    metadata: String,
     /// The override as `flatpak override --show` printed it ("" without one).
     over_text: String,
 }
@@ -766,26 +768,26 @@ impl<F: Flatpak> Store<F> {
             eprintln!("ruya-store: the override of {id} cannot be read: {err}");
             Status::Failed
         })?;
-        Ok(self.sandbox_of(&metadata, over))
+        Ok(self.sandbox_of(metadata, over))
     }
 
     /// An app's sandbox from its metadata and its override text: the one rule of what is withdrawn
     /// (`overrides::permissions`), for `GetPermissions` and `GetWithdrawnCounts` alike.
-    fn sandbox_of(&self, metadata: &str, over: String) -> Sandbox {
-        let app = Context::parse(metadata);
+    fn sandbox_of(&self, metadata: String, over: String) -> Sandbox {
+        let app = Context::parse(&metadata);
         let parsed = Context::parse(&over);
         Sandbox {
             permissions: overrides::permissions(&app, &parsed, self.device_input()),
             now: app.merged(&parsed),
             app,
+            metadata,
             over_text: over,
         }
     }
 
     /// `GetPermissions`: open to every caller (a Standard profile sees them read-only). The
     /// override is read under the shared lock: reads do not wait for each other, only for a change
-    /// under way. A restore is two writes (the reset, then what stays withdrawn), so a read
-    /// between them would see every key given back.
+    /// under way, which they see whole (before or after it).
     pub fn get_permissions(&self, id: &str, emit: &mut dyn FnMut(Event)) -> (Status, Permissions) {
         let result = self.installed_app(id, emit).and_then(|()| {
             let _reading = self.overrides_read();
@@ -829,7 +831,7 @@ impl<F: Flatpak> Store<F> {
                 continue;
             };
             let withdrawn = self
-                .sandbox_of(&metadata, over.clone())
+                .sandbox_of(metadata, over.clone())
                 .permissions
                 .withdrawn;
             if !withdrawn.is_empty() {
@@ -898,10 +900,10 @@ impl<F: Flatpak> Store<F> {
     }
 
     /// `RestorePermission` (admin): gives the key back. `flatpak override` cannot take back one
-    /// option, so the override is reset and the keys that stay withdrawn are withdrawn again; what
-    /// else an override written outside the Store held goes with it. A key that is not withdrawn
-    /// is `ok` with nothing run. It never fails open: when the second step fails, the override
-    /// read at the start is written back and the answer is `failed`.
+    /// option, so the whole override is written again in one write (`write_whole`): the sandbox
+    /// floor and the keys that stay withdrawn; what else an override written outside the Store
+    /// held goes with it. A key that is not withdrawn is `ok` with nothing run. A failed write
+    /// leaves the override as it was (`failed`).
     pub fn restore_permission(
         &self,
         id: &str,
@@ -927,32 +929,19 @@ impl<F: Flatpak> Store<F> {
             .cloned()
             .collect();
         let args = overrides::rewithdraw_args(&sandbox.app, &rest, self.device_input());
-        if let Err(err) = self.flatpak.reset_override(id) {
-            eprintln!("ruya-store: restoring {key} of {id} failed: {err}");
-            return Status::Failed;
-        }
-        if args.is_empty() {
-            return Status::Ok;
-        }
-        match self.flatpak.add_override(id, &args) {
+        match self.write_whole(id, &sandbox.metadata, &sandbox.over_text, &args) {
             Ok(()) => Status::Ok,
             Err(err) => {
-                eprintln!("ruya-store: restoring {key} of {id} failed after the reset: {err}");
-                // The reset gave every key back: the override read at the start goes back, so
-                // nothing is widened.
-                if let Err(err) = self.flatpak.write_override(id, &sandbox.over_text) {
-                    eprintln!(
-                        "ruya-store: writing the override of {id} back failed, its withdrawals \
-                         are gone: {err}"
-                    );
-                }
+                eprintln!("ruya-store: restoring {key} of {id} failed: {err}");
                 Status::Failed
             }
         }
     }
 
-    /// `ResetPermissions` (admin): removes the app's override, ours or one written by hand. Under
-    /// the override lock, like the other changes.
+    /// `ResetPermissions` (admin): takes every withdrawal back, ours or one written by hand, and
+    /// keeps the sandbox floor: the override is written again as the floor alone (`write_whole`).
+    /// Under the override lock, like the other changes. Installed metadata that cannot be read
+    /// fails the call (`failed`) with the override left as it was.
     pub fn reset_permissions(
         &self,
         id: &str,
@@ -963,16 +952,53 @@ impl<F: Flatpak> Store<F> {
             return Status::Forbidden;
         }
         let _held = self.overrides_held();
-        if let Err(status) = self.installed_app(id, emit) {
-            return status;
-        }
-        match self.flatpak.reset_override(id) {
+        let sandbox = match self.installed_app(id, emit).and_then(|()| self.sandbox(id)) {
+            Ok(sandbox) => sandbox,
+            Err(status) => return status,
+        };
+        match self.write_whole(id, &sandbox.metadata, &sandbox.over_text, &[]) {
             Ok(()) => Status::Ok,
             Err(err) => {
                 eprintln!("ruya-store: resetting the permissions of {id} failed: {err}");
                 Status::Failed
             }
         }
+    }
+
+    /// Writes the app's whole override in one write (`overrides::render`): the sandbox floor of
+    /// `metadata` and of the grants in `over` (the override there now), and `withdrawals`.
+    /// Nothing is written when that is the override there already. The caller holds the override
+    /// lock. The one writer of restore, reset and the floor before a deploy.
+    fn write_whole(
+        &self,
+        id: &str,
+        metadata: &str,
+        over: &str,
+        withdrawals: &[String],
+    ) -> Result<(), String> {
+        let keyfile = overrides::render(metadata, over, withdrawals)?;
+        if keyfile == over {
+            return Ok(());
+        }
+        self.flatpak.write_override(id, &keyfile)
+    }
+
+    /// The ready hook of an install, update or rollback of `id` (`Flatpak::run`): before Flatpak
+    /// deploys `metadata`, the app's override becomes that metadata's sandbox floor plus the
+    /// withdrawals the override holds now (ADR-048 A15 amendment (b)). Under the override lock.
+    /// An error stops the transaction, and its text is the job's failure.
+    fn floor_before_deploy(&self, id: &str, metadata: &str) -> Result<(), String> {
+        if !valid_app_id(id) {
+            return Err(format!("refused app id {id:?}"));
+        }
+        let _held = self.overrides_held();
+        let over = self
+            .flatpak
+            .show_override(id)
+            .map_err(|e| format!("the override of {id} cannot be read: {e}"))?;
+        let kept = Context::parse(&over).withdrawal_args();
+        self.write_whole(id, metadata, &over, &kept)
+            .map_err(|e| format!("the sandbox floor of {id} cannot be written: {e}"))
     }
 
     /// Drops the override of an app that was uninstalled. Every uninstall of the Store ends here
@@ -1319,9 +1345,13 @@ impl<F: Flatpak> Store<F> {
             JobKind::Update | JobKind::Rollback => self.deployed_commit(job.op.app()),
             JobKind::Install | JobKind::Remove => None,
         };
-        let result = self
-            .flatpak
-            .run(&job.op, &cancel, &mut |p| self.note_progress(&job.id, p));
+        // No lock is held while Flatpak runs: the ready hook takes the override lock itself.
+        let result = self.flatpak.run(
+            &job.op,
+            &cancel,
+            &mut |p| self.note_progress(&job.id, p),
+            &mut |metadata| self.floor_before_deploy(job.op.app(), metadata),
+        );
         // `None`: the transaction stopped before Flatpak did the job; whether that is a pause or a
         // cancel is decided under the final lock, since a CancelJob may still come in meanwhile.
         let done = match &result {
@@ -1778,6 +1808,7 @@ mod tests {
                 },
                 &Cancel::default(),
                 &mut |_| {},
+                &mut |_| Ok(()),
             )
             .unwrap();
         // A query in that window corrects the catalogue and tells the clients ...
@@ -4035,9 +4066,8 @@ directory=launcher
 
     /// A restore of the network of `STREAM`, whose override withdraws the network and the home
     /// files, with `call` run on a thread of its own at the moment `at` hooks into the fake
-    /// (`after_next_show_override`: the restore has read the override; `after_next_reset_override`:
-    /// it has reset it and not written the rest back yet). The restore finishes; returns the
-    /// store and what `call` answered.
+    /// (`after_next_show_override`: the restore has read the override and not written it yet).
+    /// The restore finishes; returns the store and what `call` answered.
     fn restore_with_a_call_meanwhile<T: Send + 'static>(
         at: impl FnOnce(&FakeFlatpak, Box<dyn FnOnce() + Send>),
         call: impl FnOnce(std::sync::Arc<Store<FakeFlatpak>>) -> T + Send + 'static,
@@ -4096,18 +4126,14 @@ directory=launcher
         );
     }
 
-    /// Runs `read` after a restore of the network has reset the override of `STREAM` and has not
-    /// written home-files' withdrawal back yet, and returns its answer once the restore is done.
-    /// Before the restore the override withdraws the network and the home files; after it only the
-    /// home files; in between it is gone.
+    /// Runs `read` after a restore of the network has read the override of `STREAM` and has not
+    /// written it yet, and returns its answer once the restore is done. Before the restore the
+    /// override withdraws the network and the home files; after it only the home files.
     fn read_between_a_restores_steps<T: Send + 'static>(
         read: impl FnOnce(std::sync::Arc<Store<FakeFlatpak>>) -> T + Send + 'static,
     ) -> T {
-        restore_with_a_call_meanwhile(
-            |flatpak, hook| flatpak.after_next_reset_override(hook),
-            read,
-        )
-        .1
+        restore_with_a_call_meanwhile(|flatpak, hook| flatpak.after_next_show_override(hook), read)
+            .1
     }
 
     #[test]
@@ -4117,7 +4143,7 @@ directory=launcher
         assert_eq!(
             p.withdrawn,
             strings(&["home-files"]),
-            "the override after the restore, not the one between its steps (nothing withdrawn)"
+            "the override after the restore, not the one before it (the network withdrawn too)"
         );
     }
 
@@ -4265,20 +4291,22 @@ directory=launcher
     }
 
     #[test]
-    fn a_restore_whose_second_step_fails_puts_the_override_back() {
-        // With an entry written by hand, so "back" means the very text.
+    fn a_restore_whose_write_fails_leaves_the_override_as_it_was() {
+        // With an entry written by hand, so "as it was" means the very text.
         let before =
             "[Context]\nshared=!network;\ndevices=!all;input;dri;\n[Environment]\nFOO=bar\n";
         let s = perm_store(fake().with_override(STREAM, before));
-        s.flatpak.fail_next_add_override();
+        s.flatpak.fail_next_write_override();
         assert_eq!(
             s.restore_permission(STREAM, "network", true, &mut none),
             Status::Failed
         );
-        assert!(s
-            .flatpak
-            .override_runs()
-            .contains(&ruya_flatpak::reset_command(STREAM)));
+        // One write was tried, nothing was reset or added first: no moment without the override.
+        assert_eq!(s.flatpak.override_writes().len(), 1);
+        assert_eq!(
+            s.flatpak.override_runs(),
+            vec![ruya_flatpak::show_command(STREAM)]
+        );
         assert_eq!(s.flatpak.override_of(STREAM), before, "nothing is widened");
         assert_eq!(
             s.get_permissions(STREAM, &mut none).1.withdrawn,
@@ -4291,24 +4319,342 @@ directory=launcher
         let s = perm_store(fake());
         s.withdraw_permission(STREAM, "network", true, &mut none);
         s.withdraw_permission(STREAM, "home-files", true, &mut none);
+        let runs = s.flatpak.override_runs().len();
         assert_eq!(s.reset_permissions(STREAM, true, &mut none), Status::Ok);
         assert_eq!(s.flatpak.override_of(STREAM), "");
+        // One read of the override and one write of the whole file (empty: STREAM has no floor).
+        assert_eq!(
+            s.flatpak.override_runs()[runs..],
+            [ruya_flatpak::show_command(STREAM)]
+        );
+        assert_eq!(
+            s.flatpak.override_writes(),
+            vec![(STREAM.to_owned(), String::new())]
+        );
         let (_, p) = s.get_permissions(STREAM, &mut none);
         assert!(p.withdrawn.is_empty());
         assert_eq!(
             p.effective,
             strings(&["network", "home-files", "all-devices", "audio"])
         );
+        // Without an override: ok all the same, and nothing to write.
+        assert_eq!(s.reset_permissions(STREAM, true, &mut none), Status::Ok);
+        assert_eq!(s.flatpak.override_writes().len(), 1);
+    }
+
+    // ---- The sandbox floor, per app (RUY-1482, ADR-048 A15 amendment (b), (g)) ----
+
+    const ESCAPER: &str = "org.ruya.Escaper";
+    /// Asks for one entry of each per-app class, the kept ones and the global's own tokens.
+    const ESCAPER_META: &str = "[Application]\nname=org.ruya.Escaper\n\n[Context]\n\
+        shared=network;\nsockets=wayland;session-bus;\ndevices=all;\n\
+        filesystems=xdg-run/dbus-1;/run/user/1000:ro;/var/run/dbus;~/.config/autostart;\
+        xdg-config/systemd;xdg-data/:ro;/var/home;home;/run/media:ro;/run/ruya-ui:ro;\
+        xdg-run/pipewire-0;/run/udev:ro;xdg-download;\n\n\
+        [Session Bus Policy]\norg.freedesktop.*=talk\norg.freedesktop.Flatpak=talk\n";
+    /// What `ESCAPER`'s floor negates.
+    const ESCAPER_FLOOR: &str = "[Context]\nfilesystems=!/run/user/1000;!/var/home;!/var/run/dbus;\
+        !xdg-config/systemd;!xdg-data/;!xdg-run/dbus-1;!~/.config/autostart;\n\n\
+        [Session Bus Policy]\norg.freedesktop.*=none\n";
+
+    fn floor_store(f: FakeFlatpak) -> Store<FakeFlatpak> {
+        store(
+            f.with_app("ruyaos", ESCAPER, 1)
+                .with_metadata(ESCAPER, ESCAPER_META),
+        )
+    }
+
+    /// The job `queued` named finished with `status`, and the job record's failure text.
+    fn job_end(s: &Store<FakeFlatpak>, queued: (Status, String)) -> (Option<JobStatus>, String) {
+        assert_eq!(queued.0, Status::Ok);
+        drain(s);
+        let job = s
+            .list_jobs()
+            .into_iter()
+            .find(|j| j.id == queued.1)
+            .expect("the job is listed");
+        (job.status, job.detail)
+    }
+
+    #[test]
+    fn an_install_writes_the_floor_before_it_deploys() {
+        let s = std::sync::Arc::new(floor_store(fake().with_progress(&[50, 100])));
+        // The override as the deploy finds it: read at the first progress report, after `ready`.
+        let (seen, saw) = std::sync::mpsc::channel();
+        let flatpak = s.clone();
+        s.flatpak.at_step(0, move || {
+            let installed = flatpak.flatpak.installed().unwrap();
+            let _ = seen.send((
+                flatpak.flatpak.override_of(ESCAPER),
+                installed.iter().any(|a| a.id == ESCAPER),
+            ));
+        });
+        let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job), (Some(JobStatus::Ok), String::new()));
         assert_eq!(
-            s.flatpak.override_runs().last(),
-            Some(&strings(&["override", "--system", "--show", STREAM]))
+            saw.recv().unwrap(),
+            (ESCAPER_FLOOR.to_owned(), false),
+            "the floor is there before the app is"
         );
-        assert!(s
+        assert_eq!(s.flatpak.override_of(ESCAPER), ESCAPER_FLOOR);
+        assert_eq!(
+            s.flatpak.override_writes(),
+            vec![(ESCAPER.to_owned(), ESCAPER_FLOOR.to_owned())]
+        );
+    }
+
+    #[test]
+    fn an_update_and_a_rollback_write_the_floor_of_what_they_deploy_and_keep_the_withdrawals() {
+        let s = floor_store(
+            fake()
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_installed_metadata(ESCAPER, "[Context]\nshared=network;\n"),
+        );
+        assert_eq!(
+            s.withdraw_permission(ESCAPER, "network", true, &mut none),
+            Status::Ok
+        );
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        let with_network = format!(
+            "[Context]\nshared=!network;\n{}",
+            ESCAPER_FLOOR.trim_start_matches("[Context]\n")
+        );
+        assert_eq!(s.flatpak.override_of(ESCAPER), with_network);
+        // A rollback is an update to a commit: the same hook, from the metadata it deploys.
+        s.flatpak.set_metadata(
+            ESCAPER,
+            "[Context]\nshared=network;\nfilesystems=xdg-run/gvfs;\n",
+        );
+        let job = s.rollback(ESCAPER, "abcdef123456", &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        let over = s.flatpak.override_of(ESCAPER);
+        assert!(over.contains("shared=!network;"), "{over}");
+        assert!(over.contains("!xdg-run/gvfs;"), "{over}");
+        // The earlier floor's negations stay: an override never loses a negation to a deploy.
+        assert!(over.contains("!xdg-run/dbus-1;"), "{over}");
+    }
+
+    #[test]
+    fn unreadable_metadata_fails_the_transaction_with_its_reason() {
+        let s = floor_store(fake());
+        s.flatpak.resolve_without_metadata(ESCAPER);
+        let job = s.install(ESCAPER, &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(
+            detail.contains("metadata") && detail.contains(ESCAPER),
+            "the reason, not Flatpak's 'Aborted': {detail}"
+        );
+        assert!(!s.get_app(ESCAPER).1.installed, "nothing was deployed");
+        assert_eq!(s.flatpak.override_of(ESCAPER), "");
+    }
+
+    #[test]
+    fn a_floor_that_cannot_be_written_fails_the_transaction() {
+        let s = floor_store(fake());
+        s.flatpak.fail_next_write_override();
+        let job = s.install(ESCAPER, &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(detail.contains("sandbox floor"), "{detail}");
+        assert!(!s.get_app(ESCAPER).1.installed);
+    }
+
+    #[test]
+    fn a_skipped_operation_passes_with_nothing_written() {
+        let s = floor_store(fake());
+        s.flatpak.resolve_skipped(ESCAPER);
+        let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert!(s.flatpak.override_writes().is_empty());
+    }
+
+    #[test]
+    fn an_app_without_escapes_gets_no_override_written() {
+        let s = store(
+            fake()
+                .with_app("ruyaos", STREAM, 1)
+                .with_metadata(STREAM, STREAM_META),
+        );
+        let job = s.install(STREAM, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        assert!(s.flatpak.override_writes().is_empty());
+        assert_eq!(s.flatpak.override_of(STREAM), "");
+    }
+
+    #[test]
+    fn a_positive_escape_in_the_override_is_negated_and_its_grants_go() {
+        // Written by hand: a grant of an escape the metadata does not ask for, a plain grant and
+        // a withdrawal of the Store's.
+        let by_hand = "[Context]\nshared=!network;\nfilesystems=xdg-run/x;/srv;\n\n\
+                       [Session Bus Policy]\norg.freedesktop.systemd1=talk\n";
+        let s = floor_store(fake().with_override(ESCAPER, by_hand));
+        let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        let over = s.flatpak.override_of(ESCAPER);
+        assert!(
+            over.contains("shared=!network;"),
+            "the withdrawal stays: {over}"
+        );
+        assert!(over.contains("!xdg-run/x;"), "negated: {over}");
+        assert!(!over.contains("/srv"), "a hand-written grant goes: {over}");
+        assert!(
+            !over.contains("systemd1=talk"),
+            "the global's own name is never granted per app: {over}"
+        );
+    }
+
+    #[test]
+    fn restore_and_reset_keep_the_floor_in_one_write() {
+        let s = floor_store(fake().with_installed("ruyaos", ESCAPER, 1));
+        assert_eq!(
+            s.withdraw_permission(ESCAPER, "network", true, &mut none),
+            Status::Ok
+        );
+        assert_eq!(
+            s.withdraw_permission(ESCAPER, "all-devices", true, &mut none),
+            Status::Ok
+        );
+        assert_eq!(
+            s.restore_permission(ESCAPER, "network", true, &mut none),
+            Status::Ok
+        );
+        let rest = "[Context]\ndevices=!all;input;dri;\nfilesystems=!/run/user/1000;!/var/home;\
+            !/var/run/dbus;!xdg-config/systemd;!xdg-data/;!xdg-run/dbus-1;!~/.config/autostart;\n\n\
+            [Session Bus Policy]\norg.freedesktop.*=none\n";
+        assert_eq!(s.flatpak.override_of(ESCAPER), rest);
+        assert_eq!(s.reset_permissions(ESCAPER, true, &mut none), Status::Ok);
+        assert_eq!(s.flatpak.override_of(ESCAPER), ESCAPER_FLOOR);
+        // Each change was one write of the whole file; no reset and no add came between.
+        assert_eq!(s.flatpak.override_writes().len(), 2);
+        assert!(!s
             .flatpak
             .override_runs()
-            .contains(&ruya_flatpak::reset_command(STREAM)));
-        // Without an override: ok all the same.
-        assert_eq!(s.reset_permissions(STREAM, true, &mut none), Status::Ok);
+            .contains(&ruya_flatpak::reset_command(ESCAPER)));
+    }
+
+    #[test]
+    fn reset_with_unreadable_metadata_fails_and_keeps_the_override() {
+        // No metadata at all.
+        let broken = "org.ruya.Broken";
+        let s = store(
+            fake()
+                .with_installed("ruyaos", broken, 1)
+                .with_override(broken, "[Context]\nshared=!network;\n"),
+        );
+        assert_eq!(s.reset_permissions(broken, true, &mut none), Status::Failed);
+        assert_eq!(
+            s.flatpak.override_of(broken),
+            "[Context]\nshared=!network;\n"
+        );
+        // Metadata the keyfile reader cannot read.
+        let s = perm_store(fake().with_override(STREAM, "[Context]\nshared=!network;\n"));
+        s.flatpak
+            .set_installed_metadata(STREAM, "this is no keyfile");
+        assert_eq!(s.reset_permissions(STREAM, true, &mut none), Status::Failed);
+        assert_eq!(
+            s.flatpak.override_of(STREAM),
+            "[Context]\nshared=!network;\n"
+        );
+        assert!(s.flatpak.override_writes().is_empty());
+    }
+
+    #[test]
+    fn the_global_and_an_empty_id_are_refused() {
+        let s = perm_store(fake());
+        for id in ["global", ""] {
+            assert_eq!(
+                s.reset_permissions(id, true, &mut none),
+                Status::Invalid,
+                "{id:?}"
+            );
+            assert_eq!(
+                s.withdraw_permission(id, "network", true, &mut none),
+                Status::Invalid
+            );
+            assert_eq!(
+                s.restore_permission(id, "network", true, &mut none),
+                Status::Invalid
+            );
+            assert!(s.floor_before_deploy(id, ESCAPER_META).is_err());
+        }
+        assert!(s.flatpak.override_writes().is_empty());
+        assert!(s.flatpak.override_runs().is_empty());
+    }
+
+    /// Every override the Store writes or adds to, across install, update, withdraw, restore and
+    /// reset of an app that asks for every escape: an escape the classifier names, or a token of
+    /// the global deny list, is only ever negated.
+    #[test]
+    fn no_positive_escape_is_ever_written() {
+        let s = floor_store(fake().with_update(ESCAPER).with_override(
+            ESCAPER,
+            "[Context]\nfilesystems=xdg-run/x;host;\nsockets=session-bus;\n",
+        ));
+        let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+        for key in ["network", "home-files", "host-files", "all-devices"] {
+            s.withdraw_permission(ESCAPER, key, true, &mut none);
+        }
+        for key in ["home-files", "network"] {
+            s.restore_permission(ESCAPER, key, true, &mut none);
+        }
+        s.reset_permissions(ESCAPER, true, &mut none);
+        let job = s.update(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+
+        let global = |option: &str, name: &str| {
+            ruya_flatpak::escape::GLOBAL_DENIES.contains(&format!("{option}={name}").as_str())
+        };
+        // `flatpak override` arguments: only negations, and the kept devices.
+        for run in s.flatpak.override_runs() {
+            for arg in run.iter().filter(|a| a.starts_with("--")) {
+                assert!(
+                    arg.starts_with("--no")
+                        || arg.starts_with("--unshare=")
+                        || matches!(arg.as_str(), "--system" | "--show" | "--reset")
+                        || matches!(arg.as_str(), "--device=input" | "--device=dri"),
+                    "{run:?}"
+                );
+            }
+        }
+        // Whole keyfiles: no granted escape, no granted global token.
+        let writes = s.flatpak.override_writes();
+        assert!(writes.len() >= 3, "{writes:?}");
+        let granted = |value: Option<&str>| -> Vec<String> {
+            ruya_flatpak::escape::list_items(value.unwrap_or(""))
+                .into_iter()
+                .filter(|e| !e.starts_with('!'))
+                .map(str::to_owned)
+                .collect()
+        };
+        for (_, keyfile) in writes {
+            let file = ruya_keyfile::Keyfile::parse_lenient(&keyfile).unwrap();
+            if let Some(context) = file.group("Context") {
+                for entry in granted(context.get("filesystems")) {
+                    let path = ruya_flatpak::escape::split_mode(&entry).0;
+                    assert!(
+                        !ruya_flatpak::escape::filesystem_escapes(&entry)
+                            && !global("--nofilesystem", path),
+                        "granted: {entry} in {keyfile}"
+                    );
+                }
+                for entry in granted(context.get("sockets")) {
+                    assert!(!global("--nosocket", &entry), "{keyfile}");
+                }
+                for entry in granted(context.get("devices")) {
+                    assert!(["input", "dri"].contains(&entry.as_str()), "{keyfile}");
+                }
+                assert!(granted(context.get("shared")).is_empty(), "{keyfile}");
+            }
+            if let Some(bus) = file.group("Session Bus Policy") {
+                for name in bus.keys() {
+                    assert_eq!(bus.get(name), Some("none"), "{keyfile}");
+                }
+            }
+        }
     }
 
     #[test]

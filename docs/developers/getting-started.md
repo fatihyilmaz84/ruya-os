@@ -119,7 +119,7 @@ It answers `ss "ok" "ruya-app-ruya-p1-org.ruyaos.HelloGame.service"` and the gam
 - [ ] `flatpak-builder` ends without error and `appstreamcli validate --no-net` passes.
 - [ ] The app id follows the rule above and matches the names of your desktop entry, metainfo and icon files.
 - [ ] The desktop entry has `Categories=Game;`.
-- [ ] Only the `finish-args` you need.
+- [ ] Only the `finish-args` you need, and no `xdg-run/...` or `/run/...` entry and no write to `xdg-config` or `xdg-data` (except `xdg-run/app/<your id>`, `xdg-run/pipewire-0`, `/run/media` and `/run/ruya-ui:ro`): the console withdraws them ([Permissions and sandbox](permissions-and-sandbox.md), "Withdrawn from every app, always").
 - [ ] Installed system-wide on a dev machine, the game appears in the Games row.
 - [ ] You followed this chapter from a clean machine at least once.
 

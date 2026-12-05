@@ -359,6 +359,63 @@ pub fn installed_ref_of(
     }
 }
 
+/// One operation of a resolved transaction as the ready hook sees it (libflatpak's `ready` signal,
+/// before anything is downloaded or deployed; `transaction.rs` reads them, the fake makes them).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedOp {
+    /// The full ref (`app/<id>/<arch>/<branch>`, `runtime/...`).
+    pub reference: String,
+    /// Anything but an uninstall: an install or an update (a rollback is an update to a given
+    /// commit; an operation type libflatpak adds later counts as deploying too).
+    pub deploys: bool,
+    /// Flatpak skips it (already at that commit): nothing of it is deployed.
+    pub skipped: bool,
+    /// The metadata it is about to deploy, as keyfile text; `None` when libflatpak has none.
+    pub metadata: Option<String>,
+}
+
+/// The metadata the sandbox floor of `app` is written from before a transaction for it deploys
+/// (ADR-048 A15 amendment (b)), one text per app operation that deploys: the job's own app only.
+/// A runtime, an extension and an uninstall deploy no app. A skipped operation deploys nothing and
+/// is passed over. An app operation without metadata, or one for another app, is an error: the
+/// transaction must not deploy an app whose floor nobody wrote.
+pub fn metadata_to_check(app: &str, ops: &[ResolvedOp]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for op in ops.iter().filter(|o| o.deploys) {
+        let Some(id) = op
+            .reference
+            .strip_prefix("app/")
+            .and_then(|r| r.split('/').next())
+        else {
+            continue;
+        };
+        if id != app {
+            return Err(format!(
+                "the transaction for {app} would also deploy {}",
+                op.reference
+            ));
+        }
+        if op.skipped {
+            continue;
+        }
+        match &op.metadata {
+            Some(text) => out.push(text.clone()),
+            None => {
+                return Err(format!(
+                    "the metadata of {} cannot be read before it is deployed",
+                    op.reference
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What a transaction calls with each metadata text of [`metadata_to_check`] before anything is
+/// deployed; an error stops the transaction, and its text is the job's failure (`ruya-store`:
+/// the app's override with its sandbox floor, `Store::floor_before_deploy`).
+pub type Ready<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
+
 /// Everything the store does to Flatpak. Blocking; the caller keeps it off the async executor.
 pub trait Flatpak: Send + Sync {
     /// The apps the enabled remotes offer.
@@ -373,12 +430,16 @@ pub trait Flatpak: Send + Sync {
     /// The `metadata` file of the installed version of an app.
     fn installed_metadata(&self, id: &str) -> Option<String>;
     /// Runs a transaction to its end, reporting its progress. `cancel` stops it early
-    /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed.
+    /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed. Once the transaction
+    /// is resolved and before it downloads or deploys anything, `ready` is called on the caller's
+    /// thread with each metadata of [`metadata_to_check`]; its error (or `metadata_to_check`'s)
+    /// ends the run as `FlatpakError::Other` with that text.
     fn run(
         &self,
         op: &Operation,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
+        ready: &mut Ready<'_>,
     ) -> Result<(), FlatpakError>;
     /// Adds a system-wide remote. Never without signature verification.
     fn add_remote(&self, name: &str, url: &str) -> Result<(), FlatpakError>;
@@ -397,8 +458,8 @@ pub trait Flatpak: Send + Sync {
     fn add_override(&self, id: &str, args: &[String]) -> Result<(), String>;
     /// Removes the app's override, whoever wrote it (`flatpak override --reset`).
     fn reset_override(&self, id: &str) -> Result<(), String>;
-    /// Puts back an override `show_override` printed (a restore whose second step failed, so it
-    /// never ends wider than it began); "" removes it. `flatpak override` cannot write a whole
+    /// Replaces the app's override with `keyfile` (`overrides::render`: the sandbox floor and the
+    /// withdrawals), whole and at once; "" removes it. `flatpak override` cannot write a whole
     /// keyfile, so this writes Flatpak's file itself.
     fn write_override(&self, id: &str, keyfile: &str) -> Result<(), String>;
 }
@@ -593,17 +654,20 @@ struct FakeState {
     /// Every `flatpak override` command line, in order (`ruya_flatpak::override_command`, ...).
     override_runs: Vec<Vec<String>>,
     override_fails: bool,
-    /// The next `add_override` fails (once), the commands before it work.
-    add_override_fails_once: bool,
+    /// The next `write_override` fails (once), the reads before it work.
+    write_override_fails_once: bool,
     /// Runs once, right after the next `show_override` read, with the state unlocked.
     after_show_override: Option<Box<dyn FnOnce() + Send>>,
-    /// Runs once, right after the next `reset_override`, with the state unlocked: the moment a
-    /// restore has reset the override and not written the rest yet.
-    after_reset_override: Option<Box<dyn FnOnce() + Send>>,
     /// Every `show_override` waits here for the other readers.
     show_meeting: Option<Arc<Meeting>>,
     /// The apps `installed_metadata` was asked for, in order.
     installed_metadata_reads: Vec<String>,
+    /// Every `write_override`, in order: the app and the keyfile.
+    override_writes: Vec<(String, String)>,
+    /// Apps whose resolved operation has no metadata (`ResolvedOp::metadata` `None`).
+    resolved_without_metadata: Vec<String>,
+    /// Apps whose resolved operation Flatpak skips (already at that commit).
+    resolved_skipped: Vec<String>,
 }
 
 /// A rendezvous for reads that must be inside the fake at the same time: `arrive` returns once
@@ -903,10 +967,10 @@ impl FakeFlatpak {
         self.state().override_fails = fails;
     }
 
-    /// The next `add_override` fails, once (a restore whose reset worked and whose second step
-    /// did not).
-    pub fn fail_next_add_override(&self) {
-        self.state().add_override_fails_once = true;
+    /// The next `write_override` fails, once (a restore or a reset that read the override and
+    /// cannot write it).
+    pub fn fail_next_write_override(&self) {
+        self.state().write_override_fails_once = true;
     }
 
     /// Runs `hook` once after the next `show_override` returned: lets a test play out a call that
@@ -948,12 +1012,6 @@ impl FakeFlatpak {
         }
     }
 
-    /// Runs `hook` once after the next `reset_override`: a restore has reset the override and has
-    /// not written the rest back yet.
-    pub fn after_next_reset_override(&self, hook: impl FnOnce() + Send + 'static) {
-        self.state().after_reset_override = Some(Box::new(hook));
-    }
-
     /// Makes every `show_override` wait until `readers` of them are inside, for up to `patience`.
     /// The returned meeting says whether they all were (a read that queues behind another never
     /// meets it).
@@ -977,6 +1035,21 @@ impl FakeFlatpak {
     /// The apps `installed_metadata` was asked for, in order (one `flatpak info` each).
     pub fn installed_metadata_reads(&self) -> Vec<String> {
         self.state().installed_metadata_reads.clone()
+    }
+
+    /// Every `write_override` so far: the app and the keyfile, in order.
+    pub fn override_writes(&self) -> Vec<(String, String)> {
+        self.state().override_writes.clone()
+    }
+
+    /// The next transactions of `id` resolve its operation without metadata.
+    pub fn resolve_without_metadata(&self, id: &str) {
+        self.state().resolved_without_metadata.push(id.to_owned());
+    }
+
+    /// The next transactions of `id` resolve its operation as skipped (and without metadata).
+    pub fn resolve_skipped(&self, id: &str) {
+        self.state().resolved_skipped.push(id.to_owned());
     }
 }
 
@@ -1120,8 +1193,9 @@ impl Flatpak for FakeFlatpak {
         op: &Operation,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
+        ready: &mut Ready<'_>,
     ) -> Result<(), FlatpakError> {
-        let (steps, total, failure, hook) = {
+        let (steps, total, failure, hook, resolved) = {
             let mut state = self.state();
             state.ran.push(op.clone());
             // As libflatpak: an install needs the ref in the remote; an update, a rollback and a
@@ -1144,10 +1218,38 @@ impl Flatpak for FakeFlatpak {
                     installed_ref_of(&refs, id, FAKE_ARCH).err()
                 }
             };
+            // As libflatpak's `ready`: the resolved operation of the app, with the metadata it is
+            // about to deploy (the remote's; an app the test gave none has a bare one).
+            let resolved = match op {
+                Operation::Uninstall { .. } => Vec::new(),
+                _ if missing.is_some() => Vec::new(),
+                Operation::Install { id, .. }
+                | Operation::Update { id }
+                | Operation::Rollback { id, .. } => {
+                    let skipped = state.resolved_skipped.contains(id);
+                    let metadata = (!skipped && !state.resolved_without_metadata.contains(id))
+                        .then(|| {
+                            state
+                                .metadata
+                                .get(id)
+                                .cloned()
+                                .unwrap_or_else(|| format!("[Application]\nname={id}\n"))
+                        });
+                    vec![ResolvedOp {
+                        reference: format!("app/{id}/{FAKE_ARCH}/stable"),
+                        deploys: true,
+                        skipped,
+                        metadata,
+                    }]
+                }
+            };
             let failure = state.fail_next.take().or(missing);
             let hook = state.cancel_hook.take();
-            (state.steps.clone(), state.total, failure, hook)
+            (state.steps.clone(), state.total, failure, hook, resolved)
         };
+        for metadata in metadata_to_check(op.app(), &resolved).map_err(FlatpakError::Other)? {
+            ready(&metadata).map_err(FlatpakError::Other)?;
+        }
         if let Some(hook) = hook {
             cancel.on_cancel(hook);
         }
@@ -1228,7 +1330,7 @@ impl Flatpak for FakeFlatpak {
         state
             .override_runs
             .push(ruya_flatpak::override_command(id, args));
-        if state.override_fails || std::mem::take(&mut state.add_override_fails_once) {
+        if state.override_fails {
             return Err("flatpak override failed".to_owned());
         }
         let now = fake_override(state.overrides.get(id).map_or("", String::as_str), args);
@@ -1237,24 +1339,21 @@ impl Flatpak for FakeFlatpak {
     }
 
     fn reset_override(&self, id: &str) -> Result<(), String> {
-        let hook = {
-            let mut state = self.state();
-            state.override_runs.push(ruya_flatpak::reset_command(id));
-            if state.override_fails {
-                return Err("flatpak override failed".to_owned());
-            }
-            state.overrides.remove(id);
-            state.after_reset_override.take()
-        };
-        if let Some(hook) = hook {
-            hook();
+        let mut state = self.state();
+        state.override_runs.push(ruya_flatpak::reset_command(id));
+        if state.override_fails {
+            return Err("flatpak override failed".to_owned());
         }
+        state.overrides.remove(id);
         Ok(())
     }
 
     fn write_override(&self, id: &str, keyfile: &str) -> Result<(), String> {
         let mut state = self.state();
-        if state.override_fails {
+        state
+            .override_writes
+            .push((id.to_owned(), keyfile.to_owned()));
+        if state.override_fails || std::mem::take(&mut state.write_override_fails_once) {
             return Err("writing the override failed".to_owned());
         }
         if keyfile.is_empty() {
@@ -1284,6 +1383,62 @@ impl Flatpak for FakeFlatpak {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn op(reference: &str, deploys: bool, skipped: bool, metadata: Option<&str>) -> ResolvedOp {
+        ResolvedOp {
+            reference: reference.to_owned(),
+            deploys,
+            skipped,
+            metadata: metadata.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_floor_is_read_from_the_jobs_app_operations_only() {
+        let app = "org.example.Game";
+        let ops = [
+            op("runtime/org.example.Platform/x86_64/1", true, false, None),
+            op(
+                "runtime/org.example.Game.Locale/x86_64/stable",
+                true,
+                false,
+                None,
+            ),
+            op(
+                "app/org.example.Game/x86_64/stable",
+                true,
+                false,
+                Some("[Context]\n"),
+            ),
+        ];
+        assert_eq!(
+            metadata_to_check(app, &ops),
+            Ok(vec!["[Context]\n".to_owned()])
+        );
+        // An uninstall deploys nothing, metadata or not.
+        let gone = [op("app/org.example.Game/x86_64/stable", false, false, None)];
+        assert_eq!(metadata_to_check(app, &gone), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_skipped_operation_passes_and_a_missing_metadata_fails() {
+        let app = "org.example.Game";
+        let skipped = [op("app/org.example.Game/x86_64/stable", true, true, None)];
+        assert_eq!(metadata_to_check(app, &skipped), Ok(vec![]));
+        let missing = [op("app/org.example.Game/x86_64/stable", true, false, None)];
+        let err = metadata_to_check(app, &missing).unwrap_err();
+        assert!(err.contains("metadata") && err.contains(app), "{err}");
+    }
+
+    #[test]
+    fn another_app_in_the_transaction_fails_it() {
+        let ops = [
+            op("app/org.example.Game/x86_64/stable", true, false, Some("")),
+            op("app/org.example.Gamex/x86_64/stable", true, false, Some("")),
+        ];
+        let err = metadata_to_check("org.example.Game", &ops).unwrap_err();
+        assert!(err.contains("org.example.Gamex"), "{err}");
+    }
 
     #[test]
     fn a_cancel_reaches_a_hook_registered_before_or_after_it() {
