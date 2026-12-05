@@ -24,26 +24,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::limits::MAX_MEMBERS;
-use crate::names::extension;
 use crate::problem::Problem;
 
-/// The three descriptors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetKind {
-    Cue,
-    Gdi,
-    M3u,
-}
-
-/// The descriptor kind a name has, by its extension.
-pub fn set_kind(name: &str) -> Option<SetKind> {
-    match extension(name)?.as_str() {
-        "cue" => Some(SetKind::Cue),
-        "gdi" => Some(SetKind::Gdi),
-        "m3u" => Some(SetKind::M3u),
-        _ => None,
-    }
-}
+/// The three descriptors and the one rule naming them, shared with Platform1's mock (ruya-ids).
+pub use ruya_ids::{set_kind, SetKind};
 
 /// What a name in the folder is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

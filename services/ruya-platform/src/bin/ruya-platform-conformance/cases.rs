@@ -71,7 +71,8 @@ const SET3: &str = "00112233445566778899aabbccddeeff";
 const SET3_SYSTEM: &str = "psx";
 /// A single file of system `nes`.
 const ONE: &str = "0123456789abcdef0123456789abcdef";
-/// The largest set (128 members, ADR-048 A10 point 3), of system `psx`.
+/// The largest set (128 members, ADR-048 A10 point 3: a cue and 127 tracks, its primary the
+/// first track), of system `psx`.
 const BIG: &str = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1";
 /// A single `nes` file the not-found case takes out of the collection (`Platform1Mock.RemoveEntry`).
 const GONE: &str = "60e060e060e060e060e060e060e060e0";
@@ -112,13 +113,17 @@ fn entries() -> Vec<ScenarioEntry> {
         member("Mock Disc (Disc 1).bin", "disc one"),
         member("Mock Disc (Disc 2).bin", "disc two"),
     ];
-    let big = (0..ruya_ids::MAX_ENTRY_MEMBERS)
-        .map(|n| member(&format!("Track {n:03}.bin"), &format!("track {n}")))
+    // A cue and 127 tracks (ADR-048 A11 point 7: the descriptor first, the primary a track).
+    let big = std::iter::once(member("Big.cue", r#"FILE "Track 001.bin" BINARY"#))
+        .chain(
+            (1..ruya_ids::MAX_ENTRY_MEMBERS)
+                .map(|n| member(&format!("Track {n:03}.bin"), &format!("track {n}"))),
+        )
         .collect();
     vec![
         rom_entry(SET3, SET3_SYSTEM, 1, set),
         rom_entry(ONE, "nes", 0, vec![member("Mock Cart.nes", "cart")]),
-        rom_entry(BIG, "psx", 0, big),
+        rom_entry(BIG, "psx", 1, big),
         rom_entry(GONE, "nes", 0, vec![member("Gone.nes", "gone")]),
     ]
 }

@@ -1503,12 +1503,15 @@ Checked 2026-11-06.
     [IO.File]::WriteAllText((Join-Path $fx "samples\s\Makefile"), "test:`n`tfalse`n")
     $skipOut = & $lint -Dir $fx -Repo $fx -Samples -SkipSample s *>&1 | Out-String
     $skipCode = $LASTEXITCODE
+    # RUY-1308: CI's `pwsh -File ... -SkipSample a,b` hands the list over as one string.
+    $listOut = & $lint -Dir $fx -Repo $fx -Samples -SkipSample "other,s" *>&1 | Out-String
+    $listCode = $LASTEXITCODE
     $runOut = & $lint -Dir $fx -Repo $fx -Samples *>&1 | Out-String
     $runCode = $LASTEXITCODE
     Remove-Item -Recurse -Force $fx
-    $ok = ($skipCode -eq 0) -and $skipOut.Contains("samples/s: make test not run here (-SkipSample)") -and ($runCode -eq 1) -and $runOut.Contains("samples/s")
-    if (-not $ok) { Write-Host $skipOut; Write-Host $runOut }
-    Record "developer guide lint self-check (-SkipSample leaves a sample out and says so; without it the sample is run)" $ok
+    $ok = ($skipCode -eq 0) -and $skipOut.Contains("samples/s: make test not run here (-SkipSample)") -and ($listCode -eq 0) -and $listOut.Contains("samples/s: make test not run here (-SkipSample)") -and ($runCode -eq 1) -and $runOut.Contains("samples/s")
+    if (-not $ok) { Write-Host $skipOut; Write-Host $listOut; Write-Host $runOut }
+    Record "developer guide lint self-check (-SkipSample leaves a sample out and says so, one or a comma list; without it the sample is run)" $ok
 }
 
 # RUY-625: scripts\api-changelog.ps1 diffs the public elements of two sets of api/dbus files.

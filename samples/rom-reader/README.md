@@ -1,0 +1,40 @@
+# ROM Reader
+
+The smallest app that reads a ROM through the console's ROM door, `org.ruyaos.Platform1.Roms` (experimental, [ROMs](../../docs/developers/roms.md)), and a test that runs it off the console against the developer mock ([Testing and debugging](../../docs/developers/testing-and-debugging.md#testing-the-platform-api-off-the-console)). It has no window: it prints what it does. It ships no ROM; its test collection is a few words of text.
+
+```sh
+rom-reader --pick psx    # ask the player to pick one ROM of a system, then read it
+rom-reader --held        # read what this instance holds already (the ROM it was started with)
+```
+
+For each entry it prints the record, then each member's name, size and SHA-1 read from its fd and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path. Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
+
+| What the guide asks | Where it is here |
+|---|---|
+| Set up the `RomAccessResponse` match before `RequestRomAccess`; `cancelled` is every no | `request_pick` |
+| One `ListRoms("held")` for every record | `list_held`, `read_record` |
+| Duplicate each fd (close-on-exec) before the reply goes | `open_rom` |
+| Read members from their fds, compare with the record | `read_entry`, `sha1_fd` |
+| Open a set by path: the first member, never canonicalised | `ruya_rom_materialise_set` in `src/ruya-rom-set.c`, used in `read_entry` |
+| Run on with no service, no bus or no permission | `call_failed`, `main` |
+
+## The folder helper: copy it
+
+`src/ruya-rom-set.c` and `src/ruya-rom-set.h` are meant to be copied into your app as they are: `ruya_rom_materialise_set()` turns `OpenRom`'s (name, fd) list into `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/`, one link per member to `/proc/self/fd/<fd>`, and gives you the first member's path (a set's descriptor, or the single file). The header says the rules; [ROMs](../../docs/developers/roms.md#opening-a-set-by-path) explains them. `tests/test-rom-set.c` is its test: members in different folders, and deleted after they were opened, for a cue, an m3u and a gdi set.
+
+## Licence
+
+CC0 1.0 (public domain, SPDX `CC0-1.0`): copy any file, change it, ship it, no attribution needed. See `LICENSE`.
+
+## Build and test
+
+On Linux, with a C compiler, `pkg-config`, sd-bus (`systemd-devel` on Fedora, `libsystemd-dev` on Debian and Ubuntu) and `dbus-run-session` (`dbus-daemon`). The test needs the mock from this repository, built once:
+
+```sh
+(cd ../../services && cargo build -p ruya-platform --features dev-mock --bin ruya-platform-mock)
+make test
+```
+
+`make test` runs the folder helper's test (no bus), then the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says; the same instance reading what it holds with `--held`; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
+
+As a Flatpak: `flatpak-builder` with `org.ruyaos.samples.RomReader.json` (its one permission is `--system-talk-name=org.ruyaos.Platform1`; the build runs the helper's test).

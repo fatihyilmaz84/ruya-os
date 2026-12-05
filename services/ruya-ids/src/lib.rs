@@ -133,6 +133,33 @@ pub fn valid_entry_id(id: &str) -> bool {
     lower_hex(id, 2 * ENTRY_ID_BYTES)
 }
 
+/// The last `.`-separated part of a file name, lower-cased (`Game.CUE` is `cue`); none without a
+/// dot, with nothing before it (`.cue`) or nothing after it.
+pub fn extension(name: &str) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_ascii_lowercase())
+}
+
+/// The three descriptors of a ROM set (ADR-048 point 4, A11 point 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetKind {
+    Cue,
+    Gdi,
+    M3u,
+}
+
+/// The descriptor kind a member name has, by its extension: the one rule the import helper
+/// recognises sets by and Platform1's mock holds a scenario set to (A11 point 7: a set's first
+/// member is its descriptor).
+pub fn set_kind(name: &str) -> Option<SetKind> {
+    match extension(name)?.as_str() {
+        "cue" => Some(SetKind::Cue),
+        "gdi" => Some(SetKind::Gdi),
+        "m3u" => Some(SetKind::M3u),
+        _ => None,
+    }
+}
+
 /// The digits of a SHA-1 in hex.
 pub const SHA1_HEX: usize = 40;
 
@@ -183,6 +210,16 @@ mod tests {
     fn a_manage_page_is_500_as_the_contracts_state() {
         // GameData1.xml and Platform1.xml say "500" for ListEntries, Delete and EntriesChanged.
         assert_eq!(MAX_PAGE, 500);
+    }
+
+    #[test]
+    fn set_descriptors_by_extension() {
+        assert_eq!(set_kind("Game.CUE"), Some(SetKind::Cue));
+        assert_eq!(set_kind("Game.gdi"), Some(SetKind::Gdi));
+        assert_eq!(set_kind("Game (Disc 1).m3u"), Some(SetKind::M3u));
+        for no in ["Game.bin", "cue", ".cue", "Game.cue.bin", "Game."] {
+            assert_eq!(set_kind(no), None, "{no:?}");
+        }
     }
 
     #[test]

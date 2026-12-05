@@ -1,0 +1,20 @@
+{
+  "profile": "p1",
+  "profiles": ["p1"],
+  "default_app": "reader",
+  "apps": {
+    "reader": { "app_id": "org.ruyaos.samples.RomReader", "instance": "1" },
+    "other": { "app_id": "org.example.Other", "instance": "2" }
+  },
+  "entries": [
+    { "id": "0123456789abcdef0123456789abcdef", "system": "psx", "title": "Mock Disc", "primary": 1,
+      "members": [
+        { "name": "Mock Disc.cue", "text": "FILE \"Mock Disc (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE \"Mock Disc (Track 2).bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n" },
+        { "name": "Mock Disc (Track 1).bin", "text": "data track" },
+        { "name": "Mock Disc (Track 2).bin", "text": "audio track" }
+      ] },
+    { "id": "fedcba9876543210fedcba9876543210", "system": "nes", "members": [
+        { "name": "Mock Cart.nes", "text": "cart" }
+      ] }
+  ]
+}

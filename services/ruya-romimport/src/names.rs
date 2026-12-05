@@ -85,11 +85,9 @@ pub fn shown(path: &str) -> String {
     out
 }
 
-/// The last `.`-separated part of a name, lower-cased (`Game.CUE` is `cue`); none without a dot.
-pub fn extension(name: &str) -> Option<String> {
-    let (stem, ext) = name.rsplit_once('.')?;
-    (!stem.is_empty() && !ext.is_empty()).then(|| ext.to_ascii_lowercase())
-}
+/// The last `.`-separated part of a name, lower-cased (`Game.CUE` is `cue`): the one rule, in
+/// ruya-ids beside the set descriptors it names.
+pub use ruya_ids::extension;
 
 /// Whether the name is an archive the helper unpacks (`zip`, `7z`, by its extension).
 pub fn archive_kind(name: &str) -> Option<ArchiveKind> {

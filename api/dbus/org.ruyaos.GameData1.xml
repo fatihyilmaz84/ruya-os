@@ -144,7 +144,12 @@
                                 itself; for cue/gdi the first data track; for m3u the first disc's
                                 primary)
            members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
-                                in bytes, its hashes as above)
+                                in bytes, its hashes as above); the order is a set's descriptor
+                                (m3u, cue or gdi) first, then the files it names, in its order
+                                (an m3u: each disc followed by its tracks); a single file is its
+                                only member. The first member is the one to open; the primary,
+                                whose hashes are the record's, is never first in a set (ADR-048
+                                A11 point 7)
            available  b         the entry can be opened now; always true for the internal
                                 collection (a drive's entries are later, RUY-1420)
          Statuses: "ok", "invalid-argument", "failed". -->
@@ -194,7 +199,8 @@
     <!-- Read-only fds of every member of the entry, one per member in the record's order, each
          with its file name: the shape of Platform1's OpenRom (ADR-048 A4, A10 point 9). A set is
          never split; an entry has at most 128 members (A10 point 3; the index refuses a larger
-         one). Every fd is opened through the service's read-only view of the collection
+         one). The order is the record's `members` order, so the first fd is the one to open.
+         Every fd is opened through the service's read-only view of the collection
          (/run/ruya-gamedata/ro, a BindReadOnlyPaths of /var/lib/ruyaos/roms in its namespace) by
          ruya-fs's one confined walk, never openat2 (ADR-048 A10 point 1: a member's path is plain
          names; every folder is opened from the one above with O_NOFOLLOW | O_DIRECTORY, the member

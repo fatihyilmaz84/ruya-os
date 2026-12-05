@@ -515,7 +515,7 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     let scenario = Arc::new(
         Scenario::parse(
             r#"{"profile": "p1", "profiles": ["p1"], "apps": {}, "entries": [
-                {"id": "00112233445566778899aabbccddeeff", "system": "psx", "region": "World", "members": [
+                {"id": "00112233445566778899aabbccddeeff", "system": "psx", "region": "World", "primary": 1, "members": [
                     {"name": "a.cue", "text": "FILE \"a.bin\" BINARY"}, {"name": "a.bin", "text": "a"}
                 ]}
             ]}"#,

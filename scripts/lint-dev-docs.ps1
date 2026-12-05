@@ -50,6 +50,8 @@ param(
     [string[]]$SkipSample = @()
 )
 $ErrorActionPreference = "Stop"
+# `pwsh -File` passes "a,b" as one string (the CI step): split it, as the usage line promises.
+$SkipSample = @($SkipSample | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if (-not $Repo) { $Repo = Split-Path -Parent $PSScriptRoot }
 if (-not $Dir) { $Dir = Join-Path (Join-Path $Repo "docs") "developers" }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)

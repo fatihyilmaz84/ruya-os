@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: CC0-1.0 */
+/*
+ * ruya-rom-set: turn the read-only fds that org.ruyaos.Platform1.Roms.OpenRom hands an app into a
+ * folder an emulator core can open by path (ADR-048 A11 point 7). Copy these two files into your
+ * app; they need only libc. Later the console's runtime extension carries the same function in a
+ * versioned C library, with the same behaviour.
+ *
+ * What it does, and nothing more: it makes $XDG_RUNTIME_DIR/ruya-roms/<entry-id>/ (0700) holding
+ * one symbolic link per member, named exactly as the member, to /proc/self/fd/<fd>, and gives you
+ * the path of the FIRST member's link. OpenRom lists a set's descriptor (m3u, cue or gdi) first,
+ * then the files it names; a single file is its only member: the first member is always the one to
+ * open. It never reads or parses a descriptor, so it works the same for every format.
+ *
+ * Rules your app keeps:
+ *   - Open the path it gives you as it is. Never canonicalise it (realpath, readlink -f): the
+ *     members are not side by side anywhere else, so a cue's FILE lines resolve only in this folder.
+ *   - /proc/self is the opener's. A child process that opens the set (a core in its own process)
+ *     must inherit the fds: clear FD_CLOEXEC on each, and give it the same numbers.
+ *   - Keep the fds open while the set is in use. They stay valid until you close them, also when
+ *     the player takes the permission back; after that the links point nowhere.
+ *   - A member is a plain name. A descriptor that names a file in a sub-folder ("sub/x.bin") or an
+ *     absolute path cannot resolve here.
+ *   - Opening a link opens the member's file again (a new open, not your fd): it works because the
+ *     console's collection keeps its files readable (mode 0644).
+ */
+#ifndef RUYA_ROM_SET_H
+#define RUYA_ROM_SET_H
+
+#include <stddef.h>
+
+/* The most members an entry has (ADR-048 A10 point 3): a 99-track disc and its cue fit. */
+#define RUYA_ROM_MAX_MEMBERS 128
+
+/* One member as OpenRom gives it: its file name and its read-only fd (yours: keep it open). */
+struct ruya_rom_member {
+    const char *name;
+    int fd;
+};
+
+/*
+ * Makes the folder for the entry `entry_id` (32 lowercase hex, as ListRoms and OpenRom give it)
+ * from `n` members in OpenRom's order, and writes the path of the first member's link into
+ * `path` (`path_size` bytes). Each call builds the folder afresh: a new folder is filled, then
+ * put in place of the old one, so no link of an earlier call survives.
+ *
+ * Returns 0, or a negative errno: -EINVAL for an entry id that is not 32 lowercase hex, no member
+ * or more than RUYA_ROM_MAX_MEMBERS, or a member name that is empty, ".", "..", has a '/' or is
+ * there twice; -EBADF for a member fd that is not open; -ENOENT when XDG_RUNTIME_DIR is not set;
+ * -ENAMETOOLONG when the path does not fit `path`; any other error of mkdir, symlink or rename.
+ * On an error `path` is the empty string and the folder of an earlier call is left as it was.
+ */
+int ruya_rom_materialise_set(const char *entry_id, const struct ruya_rom_member *members, size_t n,
+                             char *path, size_t path_size);
+
+#endif
