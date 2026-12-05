@@ -115,7 +115,7 @@ win_path() {
 # helper that starts xwayland-satellite for the signed-in profile and runs `flatpak run <app id>` on it
 # (DISPLAY, XAUTHORITY, no WAYLAND_DISPLAY; 05 §6.3). The helper runs nothing but `flatpak`, so a `flatpak`
 # in front of PATH is the command: it notes the display in <data>/display and execs the command. The one
-# assumption of this seam: x11-run starts `flatpak` by name through the PATH it was given (x11::app_argv),
+# assumption of this seam: x11-run starts `flatpak` by name through the PATH it was given (x11::app_run),
 # not as /usr/bin/flatpak; if that changes, x11_failed says so. Proton
 # opens a console window for every program (CREATE_NEW_CONSOLE) and without a display waits for ever, so a
 # program that needs none (cmd.exe's echo) still needs this. The helper's XDG_RUNTIME_DIR is <data>/run

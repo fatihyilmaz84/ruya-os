@@ -842,6 +842,21 @@ expect_contains "a record without item and parent is missing" "$out" "missing"
 out="$(printf '%s' "$listed" | bash -c ". '$itemsrc'; running_item u9" 2>&1)"
 expect_contains "an instance not listed is missing" "$out" "missing"
 
+# --- vm-session-check.sh: run_env_problem, the environment of every flatpak run (RUY-1453) ----------
+envsrc="$tmp/run-env.sh"
+sed -n '/^# --- run_env begin/,/^# --- run_env end/p' "$here/vm-session-check.sh" > "$envsrc"
+[ -s "$envsrc" ] && pass "vm-session-check.sh has the run_env block" || fail "no run_env block in vm-session-check.sh"
+good='Environment=SDL_VIDEODRIVER=wayland WAYLAND_DISPLAY=/run/ruya-wayland/ruya-p1 FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user
+UnsetEnvironment=NOTIFY_SOCKET'
+out="$(printf '%s\n' "$good" | bash -c ". '$envsrc'; run_env_problem" 2>&1)"
+[ -z "$out" ] && pass "the run's environment as run_command makes it: no problem" || fail "a good run environment was judged: $out"
+out="$(printf '%s\n' 'Environment=WAYLAND_DISPLAY=/run/ruya-wayland/ruya-p1' 'UnsetEnvironment=' | bash -c ". '$envsrc'; run_env_problem" 2>&1)"
+expect_contains "no user dir is a problem" "$out" "no FLATPAK_USER_DIR"
+expect_contains "NOTIFY_SOCKET not unset is a problem" "$out" "NOTIFY_SOCKET is not in UnsetEnvironment"
+out="$(printf '%s\n' 'Environment=FLATPAK_USER_DIR=/home/x NOTIFY_SOCKET=/run/x' 'UnsetEnvironment=NOTIFY_SOCKET' | bash -c ". '$envsrc'; run_env_problem" 2>&1)"
+expect_contains "another user dir is a problem" "$out" "no FLATPAK_USER_DIR"
+expect_contains "a set NOTIFY_SOCKET is a problem" "$out" "NOTIFY_SOCKET is set"
+
 # --- vm-session-check.sh steam-pause: steam_pair finds Steam and its game (RUY-1054) -----------------
 pairsrc="$tmp/steam-pair.sh"
 sed -n '/^# --- steam_pair begin/,/^# --- steam_pair end/p' "$here/vm-session-check.sh" > "$pairsrc"

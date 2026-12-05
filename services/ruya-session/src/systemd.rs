@@ -83,11 +83,11 @@ use crate::spawner::{
 };
 use crate::steam_probe::{parse_answer, Verdict, MAX_ANSWER};
 use crate::x11::display_mode_x11;
+use ruya_flatpak::installation_for;
 use std::ffi::OsString;
 use zbus::address::transport::{Transport, Unixexec};
 use zbus::Address;
 
-const FLATPAK_ROOT: &str = "/var/lib/flatpak";
 /// `RuntimeDirectory=ruya-session` of the unit: where each app's `systemd-run` writes its status.
 const LOG_DIR: &str = "/run/ruya-session";
 /// How often the status file of a running `systemd-run` is read.
@@ -491,7 +491,6 @@ fn reclaim_app(
 }
 
 pub struct SystemdSpawner {
-    flatpak_root: PathBuf,
     log_dir: PathBuf,
     gate: Gate,
     /// The sound requests, to `park_audio_worker` (T-466).
@@ -537,7 +536,6 @@ impl SystemdSpawner {
             eprintln!("ruya-session: cannot watch the swap: no memory is reclaimed: {err}");
         }
         SystemdSpawner {
-            flatpak_root: PathBuf::from(FLATPAK_ROOT),
             log_dir: PathBuf::from(LOG_DIR),
             gate,
             audio: Mutex::new(audio),
@@ -673,7 +671,7 @@ fn own_active_scopes(user: &str, app_id: &str, children: &[String]) -> Result<Ve
 
 impl Spawner for SystemdSpawner {
     fn is_installed(&self, app_id: &str) -> bool {
-        flatpak_app_installed(&self.flatpak_root, app_id)
+        flatpak_app_installed(installation_for(app_id).root(), app_id)
     }
 
     /// `systemctl --machine=ruya-shell@.host --user start ruya-pulse@<user>.service`, the same
@@ -724,7 +722,11 @@ impl Spawner for SystemdSpawner {
             eprintln!("ruya-session: {app_id} asks for display=gamescope, which is not built yet");
             return Err(format!("{app_id}: display gamescope is not available yet"));
         }
-        let mode = if display_mode_x11(&self.flatpak_root, app_id, table.display(app_id)) {
+        let mode = if display_mode_x11(
+            installation_for(app_id).root(),
+            app_id,
+            table.display(app_id),
+        ) {
             eprintln!("ruya-session: {app_id} of {user} runs in X11 mode");
             DisplayMode::X11
         } else {
