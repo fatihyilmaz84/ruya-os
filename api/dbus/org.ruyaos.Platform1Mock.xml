@@ -64,7 +64,9 @@
 
     <!-- Takes the entry `id` out of the mock's collection, as a deletion in the ROM Manager takes
          it out of GameData1's (its files stay in the state folder): an id an instance still holds
-         then answers OpenRom "not-found" (RUY-1307). "ok", "invalid-argument", "not-found". -->
+         then answers OpenRom "not-found" (RUY-1307). Experimental, like the scenario's entries
+         (docs/developers/testing-and-debugging.md): it may still change. "ok", "invalid-argument",
+         "not-found". -->
     <method name="RemoveEntry">
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>

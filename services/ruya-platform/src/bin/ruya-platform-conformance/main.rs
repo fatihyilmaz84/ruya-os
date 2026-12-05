@@ -133,7 +133,8 @@ fn run(args: &[String]) -> ExitCode {
         // Said, never passed silently: as root a 0444 file reopens for writing whatever the mock
         // does, so this run cannot check it (vm-platform-check.sh roms does, on a console).
         println!(
-            "NOTE: running as root: a received fd's reopen for writing is not checked (root passes              any file mode; vm-platform-check.sh roms checks it against the console's service)"
+            "NOTE: running as root: a received fd's reopen for writing is not checked (root passes \
+             any file mode; vm-platform-check.sh roms checks it against the console's service)"
         );
     }
     let mut passed = 0;

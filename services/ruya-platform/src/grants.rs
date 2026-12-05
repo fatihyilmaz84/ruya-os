@@ -11,8 +11,9 @@
 //!   card). A ROM id is that one ROM: it never implies a key, so a pick never becomes a library
 //!   grant. Each instance holds at most [`MAX_PER_INSTANCE`] of each.
 //! - They end with the instance (`NotifyLifecycle` "ended"), with the profile, and a key's with a
-//!   deny or a clear of that key for that app. A ROM id a `hash` request gave is held under its
-//!   `rom.<sha1>` key and ends with a deny or a clear of that key too (ADR-048 A4: a withdrawn grant
+//!   deny or a clear of that key for that app. A ROM id a `hash` request gave is held under the key
+//!   that admitted it (its `rom.<sha1>`, else `roms.<system>` or `roms.all`) and ends with a deny or a
+//!   clear of that key too (ADR-048 A4: a withdrawn grant
 //!   stops new OpenRom calls; RUY-1307); a pick's or a launch's is held under no key and stays.
 //!
 //! Pure; time is passed in.
@@ -41,8 +42,8 @@ struct Pending {
 #[derive(Debug, Default)]
 struct Held {
     app_id: String,
-    /// Each ROM id with the key it is held under: `Some("rom.<sha1>")` for a `hash` request's, so a
-    /// withdrawal of that key ends it; `None` for a pick's or a launch's, which no key ends.
+    /// Each ROM id with the key it is held under: `Some(<the admitting key>)` for a `hash` request's,
+    /// so a withdrawal of that key ends it; `None` for a pick's or a launch's, which no key ends.
     roms: BTreeMap<String, Option<String>>,
     keys: BTreeSet<String>,
 }
@@ -117,7 +118,7 @@ impl Grants {
     }
 
     /// The instance `id` is granted the ROMs a `hash` request matched this time, each `(id, key)`
-    /// held under its `rom.<sha1>` key: a deny or a clear of that key ends it ([`Grants::withdrawn`]).
+    /// held under the key that admitted it: a deny or a clear of that key ends it ([`Grants::withdrawn`]).
     /// False, and nothing granted, when it would hold more than [`MAX_PER_INSTANCE`].
     pub fn grant_hash_roms(&mut self, id: &Identity, roms: &[(String, String)]) -> bool {
         self.grant(id, roms.iter().map(|(r, k)| (r.as_str(), Some(k.as_str()))))
