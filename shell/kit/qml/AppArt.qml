@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Art of an app: a gradient whose hue comes from the app id (the ProfileCard idea), the first
 // letter of the name, and the service's picture on top when it has one. Used by the Store cards

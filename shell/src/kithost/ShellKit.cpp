@@ -5,6 +5,10 @@
 #include "Input.h"
 #include "RuyaKit.h"
 
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+
 ShellThemeSource::ShellThemeSource(DeviceSettings *settings, DisplayControl *display, QObject *parent)
     : ThemeSource(parent)
 {
@@ -60,6 +64,32 @@ ShellInputSource::ShellInputSource(Input *input, QObject *parent)
     connect(input, &Input::confirmButtonChanged, this, confirm);
 }
 
+namespace ShellArtFetcher {
+
+void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<void(QByteArray)> done)
+{
+    QNetworkAccessManager *nam = engine ? engine->networkAccessManager() : nullptr;
+    if (!nam) {
+        done(QByteArray());
+        return;
+    }
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(DownloadTimeoutMs);   // a stalled server ends as a failure, not a source pending for ever
+    QNetworkReply *reply = nam->get(request);
+    reply->setParent(context);   // the kit's context ends the request when the picture is no longer wanted
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 got, qint64) {
+        if (got > MaxDownloadBytes)
+            reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, done] {
+        reply->deleteLater();
+        done(reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray());
+    });
+}
+
+}
+
 namespace ShellKit {
 
 void install()
@@ -72,6 +102,8 @@ void install()
     RuyaKit::setInputProvider([](QQmlEngine *engine) -> InputSource * {
         return new ShellInputSource(engine->singletonInstance<Input *>("RuyaShell", "Input"));
     });
+    RuyaKit::setArtFetcher(QStringLiteral("http"), ShellArtFetcher::fetch);
+    RuyaKit::setArtFetcher(QStringLiteral("https"), ShellArtFetcher::fetch);
 }
 
 }

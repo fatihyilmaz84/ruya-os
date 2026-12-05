@@ -5,10 +5,13 @@
 
 #include <cstdlib>
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QEventLoop>
 #include <QFont>
+#include <QHash>
+#include <QHostAddress>
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
@@ -17,6 +20,8 @@
 #include <QPointer>
 #include <QSet>
 #include <QSettings>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -487,6 +492,67 @@ static QString checkOverlayPersistence()
     return problem.trimmed();
 }
 
+// A local HTTP server for the shell's art fetcher (RUY-1480, tst_art_fetch.qml): on 127.0.0.1, started on
+// the first url(). "/a.png" is a red 160 x 90 PNG, "/big.png" a red PNG padded past
+// ShellArtFetcher::MaxDownloadBytes, anything else a 404. One request per connection, then it closes.
+class ArtServer : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit ArtServer(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { answer(socket); });
+            }
+        });
+    }
+
+    // The address of `path` on this server ("http://127.0.0.1:<port>/a.png"), or "" if it cannot listen.
+    Q_INVOKABLE QString url(const QString &path)
+    {
+        if (!m_server.isListening() && !m_server.listen(QHostAddress::LocalHost))
+            return QString();
+        return QStringLiteral("http://127.0.0.1:%1%2").arg(m_server.serverPort()).arg(path);
+    }
+
+private:
+    void answer(QTcpSocket *socket)
+    {
+        QByteArray &request = m_requests[socket];
+        request += socket->readAll();
+        if (!request.contains("\r\n\r\n"))
+            return;
+        const QList<QByteArray> line = request.left(request.indexOf("\r\n")).split(' ');
+        const QByteArray path = line.size() > 1 ? line.at(1) : QByteArray();
+        m_requests.remove(socket);
+        QByteArray status = "200 OK";
+        QByteArray body;
+        if (path == "/a.png" || path == "/big.png") {
+            QImage image(160, 90, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            QBuffer buffer(&body);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            if (path == "/big.png")
+                body.append(QByteArray(int(ShellArtFetcher::MaxDownloadBytes) + 64 * 1024 - body.size(), '#'));
+        } else {
+            status = "404 Not Found";
+            body = "not here";
+        }
+        socket->write("HTTP/1.1 " + status + "\r\nContent-Type: image/png\r\nContent-Length: "
+                      + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
+        socket->write(body);
+        socket->disconnectFromHost();   // after the bytes are written
+    }
+
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_requests;
+};
+
 class Setup : public QObject
 {
     Q_OBJECT
@@ -558,6 +624,7 @@ public slots:
         static QTemporaryDir artDir;
         static const QString artPath = writeArtFixtures(artDir);
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);
+        engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("shotsDir"),
                                                   qEnvironmentVariable("RUYA_SHOTS_DIR"));

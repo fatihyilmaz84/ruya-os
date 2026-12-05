@@ -5,6 +5,8 @@ cmake_minimum_required(VERSION 3.21)
 # the runtime extension, with its tests (tst_ruyakit, tst_ruyakit_hooks). Nothing here may use the shell:
 # scripts/lint-kit-boundary.ps1 holds the rules. No DBus, no Network, no private Qt API (A2.1): the kit
 # builds against the shell's Qt and the runtime's (KDE6Sdk, Kit-3), so it stays within the lower one's API.
+# Qt6::Qml carries Qt::Network publicly, so a QtNetwork include would still compile: the lint's rule (d)
+# refuses it. Bytes from a network come through the host's art fetchers (RuyaKit::setArtFetcher, A3.4).
 project(ruyakit VERSION 0.1.0 LANGUAGES C CXX)
 
 if(PROJECT_IS_TOP_LEVEL)
@@ -44,6 +46,7 @@ qt_add_qml_module(ruyakit
         src/ThemeSource.h src/ThemeSource.cpp
         src/Sfx.h src/Sfx.cpp
         src/InputSource.h src/InputSource.cpp
+        src/ArtPalette.h src/ArtPalette.cpp src/Luminance.h
     QML_FILES
         qml/Theme.qml
         qml/themes/ThemeSet.qml
@@ -77,6 +80,8 @@ qt_add_qml_module(ruyakit
         qml/TailText.qml
         qml/TextEntry.qml
         qml/BarChart.qml
+        qml/AppArt.qml
+        qml/ArtCard.qml
         qml/SettingsPane.qml
         qml/controls/GroupLabel.qml
         qml/controls/SettingNote.qml

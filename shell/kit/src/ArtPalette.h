@@ -61,6 +61,9 @@ class ArtPalette : public QObject
     // use them to show the sampler runs once per picture and costs next to nothing.
     Q_PROPERTY(int analysed READ analysed NOTIFY sampled)
     Q_PROPERTY(qint64 lastAnalyseUs READ lastAnalyseUs NOTIFY sampled)
+    // How many pictures are being read, fetched or analysed now (RUY-1480): 0 once every picture asked for
+    // is known or known to be unreadable, which a test waits for before it looks at an empty answer.
+    Q_PROPERTY(int pending READ pending NOTIFY pendingChanged)
 
 public:
     static constexpr qreal MinLightness = 0.40;
@@ -78,12 +81,17 @@ public:
     // 19 px at 1080p) is under it too: an item over a patch's edge is busy as a whole (RUY-1159).
     static constexpr qreal GlyphShare = 0.01;
     static constexpr int CacheLimit = 256;          // pictures remembered; the cache starts over beyond this
-    static constexpr qint64 MaxDownloadBytes = 8LL * 1024 * 1024;
-    static constexpr int DownloadTimeoutMs = 15000;   // a download that stalls this long is a failure
+    // The most bytes a host's art fetcher may deliver for one picture (RuyaKit::setArtFetcher); more is
+    // refused, as unreadable. The decode itself refuses a picture over 100 megapixels.
+    static constexpr qint64 MaxArtBytes = 8LL * 1024 * 1024;
 
-    explicit ArtPalette(QQmlEngine *engine = nullptr, QObject *parent = nullptr);
+    // No default for `engine` on purpose: QML builds a default-constructible singleton with that
+    // constructor and never calls create(), and the palette then had no engine to hand its fetchers
+    // (RUY-1480: the http path had read nothing since T-281).
+    explicit ArtPalette(QQmlEngine *engine, QObject *parent = nullptr);
     ~ArtPalette() override;
 
+    // The engine's instance, with the engine (the fetchers' first argument).
     static ArtPalette *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
     // The pure part, used by the worker and the tests: the colours of an image.
@@ -97,11 +105,14 @@ public:
 
     int analysed() const { return m_analysed; }
     qint64 lastAnalyseUs() const { return m_lastUs; }
+    int pending() const { return int(m_pending.size()); }
 
-    // The colours of the picture at `source` (a path, file:, qrc: or http(s) URL, as AppArt's
-    // `picture`): { color, secondary, strength, neutral } once known, else an empty map, and the
-    // picture is loaded and analysed in the background; `sampled(source)` follows. A picture that
-    // cannot be read stays empty for good (the card keeps its placeholder colour) and emits nothing.
+    // The colours of the picture at `source` (as AppArt's `picture`): { color, secondary, strength,
+    // neutral } once known, else an empty map, and the picture is loaded and analysed in the background;
+    // `sampled(source)` follows. A local source (a path starting with "/" or ":", a drive path "C:/...",
+    // file: or qrc:) is read here; any other comes from the host's fetcher for its scheme
+    // (RuyaKit::setArtFetcher: the shell's for http and https). A picture that cannot be read, or whose
+    // scheme has no fetcher, stays empty for good (the card keeps its placeholder colour) and emits nothing.
     Q_INVOKABLE QVariantMap colorsOf(const QString &source);
 
     // The light of the top band of the picture as drawn into a view of `viewAspect` (RUY-1117, see `band`), under the
@@ -119,13 +130,16 @@ public:
 signals:
     // The colours of `source` are known (a later colorsOf returns them).
     void sampled(const QString &source);
+    void pendingChanged();
 
 private:
     // The known result for `source`, or nullptr while it is unknown (and then its analysis is started).
     const ArtColors *lookup(const QString &source);
     void finish(const QString &source, const ArtColors &colors, qint64 us);
     void startFile(const QString &source);
-    void startDownload(const QString &source);
+    void startFetch(const QString &source);
+    // A fetcher's answer, on the GUI thread.
+    void fetched(const QString &source, const QByteArray &bytes);
 
     QQmlEngine *m_engine = nullptr;
     QHash<QString, ArtColors> m_done;     // ok == false: unreadable

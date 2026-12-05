@@ -1,15 +1,28 @@
 // RuyaKit's host hooks (ADR-015 A2.3, RUY-1469): this executable links the shared kit library and, as a
 // host does, registers a provider for each adapter singleton (ThemeSource, Sfx, InputSource) before the
 // first engine. The providers are test subclasses whose values the QML test sets through `hooks`;
-// QML itself cannot write the adapters (read-only for app code).
+// QML itself cannot write the adapters (read-only for app code). RUY-1480: the art fetchers (ADR-015
+// A3.4): `hooks` registers a fetcher for the test scheme `ruyatest` that answers from a worker thread, and
+// writes the local pictures; no fetcher is registered for http here.
 
+#include "ArtPalette.h"
 #include "RuyaKit.h"
 
+#include <QBuffer>
+#include <QColor>
+#include <QCoreApplication>
+#include <QDir>
+#include <QGuiApplication>
+#include <QImage>
 #include <QMetaEnum>
 #include <QObject>
+#include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QThreadPool>
 #include <QtQuickTest>
 
 // A provider's subclasses: the setters a host's provider calls, public here for the test.
@@ -62,6 +75,8 @@ public:
         , m_engine(engine)
     {
     }
+    // The fetcher captures this object: it ends with it.
+    ~Hooks() override { RuyaKit::setArtFetcher(QStringLiteral("ruyatest"), {}); }
 
     // Whether each adapter the engine resolves is this test's provider's (not the kit's default).
     Q_INVOKABLE bool providersRan() const { return theme() && sfx() && input(); }
@@ -79,7 +94,97 @@ public:
     Q_INVOKABLE void setActiveFamily(const QString &v) { input()->setActiveFamily(v); }
     Q_INVOKABLE void setConfirmButton(const QString &v) { input()->setConfirmButton(v); }
 
+    // The `ruyatest` fetcher (RUY-1480): `answer` says what it delivers, from a worker thread: "red" or
+    // "blue" (a PNG of that colour), "empty", "oversize" (a red PNG padded past ArtPalette::MaxArtBytes),
+    // "twice" (red, then blue). "" removes the scheme. useArtFetcher removes the earlier one first (no
+    // warning); replaceArtFetcher registers over it, as a second host would.
+    Q_INVOKABLE void useArtFetcher(const QString &answer)
+    {
+        RuyaKit::setArtFetcher(QStringLiteral("ruyatest"), {});
+        replaceArtFetcher(answer);
+    }
+    Q_INVOKABLE void replaceArtFetcher(const QString &answer)
+    {
+        if (answer.isEmpty()) {
+            RuyaKit::setArtFetcher(QStringLiteral("ruyatest"), {});
+            return;
+        }
+        RuyaKit::setArtFetcher(QStringLiteral("ruyatest"),
+                               [this, answer](QQmlEngine *engine, const QUrl &url, QObject *context,
+                                              std::function<void(QByteArray)> done) {
+            ++m_fetches;
+            m_lastFetch = url.toString();
+            m_fetchContract = engine == m_engine && context && QThread::currentThread() == qApp->thread();
+            QPointer<Hooks> self(this);
+            QThreadPool::globalInstance()->start([answer, done, self] {
+                if (answer == QLatin1String("twice")) {
+                    done(pngOf(Qt::red));
+                    done(pngOf(Qt::blue));
+                } else if (answer == QLatin1String("empty")) {
+                    done(QByteArray());
+                } else if (answer == QLatin1String("oversize")) {
+                    QByteArray bytes = pngOf(Qt::red);
+                    bytes.append(QByteArray(int(ArtPalette::MaxArtBytes) + 1 - bytes.size(), '#'));
+                    done(bytes);
+                } else {
+                    done(pngOf(QColor(answer)));
+                }
+                QMetaObject::invokeMethod(qApp, [self] {
+                    if (self)
+                        ++self->m_answersDelivered;
+                }, Qt::QueuedConnection);
+            });
+        });
+    }
+    // Registers a fetcher that answers nothing for `scheme` (the kit refuses a local one).
+    Q_INVOKABLE void setArtFetcherFor(const QString &scheme)
+    {
+        RuyaKit::setArtFetcher(scheme, [](QQmlEngine *, const QUrl &, QObject *, std::function<void(QByteArray)> done) {
+            done(QByteArray());
+        });
+    }
+
+    // Delivers the result of every analysis the kit has started: waits for the worker threads, then
+    // hands what they posted to the GUI thread (after answersDelivered() moved, an answer the kit took has
+    // started its analysis, and this lands it).
+    Q_INVOKABLE void drainWorkers()
+    {
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
+    }
+    // How many of the fetcher's answers have reached the GUI thread: the worker posts a mark after its
+    // last `done`, so the kit's own hand-over of each answer is in the queue before it, and done when it
+    // moves.
+    Q_INVOKABLE int answersDelivered() const { return m_answersDelivered; }
+
+    // How often the fetcher ran, the URL it was last given, and whether that call kept the contract (this
+    // engine, a context, the GUI thread).
+    Q_INVOKABLE int fetches() const { return m_fetches; }
+    Q_INVOKABLE QString lastFetch() const { return m_lastFetch; }
+    Q_INVOKABLE bool fetchContractKept() const { return m_fetchContract; }
+
+    // A red PNG on disk: its path as given (a drive path "C:/..." on Windows, "/..." elsewhere).
+    Q_INVOKABLE QString localPicture(const QString &name)
+    {
+        const QString path = m_dir.filePath(name + QStringLiteral(".png"));
+        QImage image(64, 36, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        image.save(path);
+        return QDir::fromNativeSeparators(path);
+    }
+
 private:
+    static QByteArray pngOf(const QColor &colour)
+    {
+        QImage image(64, 36, QImage::Format_RGB32);
+        image.fill(colour);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return bytes;
+    }
+
     TestThemeSource *theme() const
     {
         return qobject_cast<TestThemeSource *>(m_engine->singletonInstance<ThemeSource *>("RuyaKit", "ThemeSource"));
@@ -91,6 +196,11 @@ private:
     TestSfx *sfx() const { return qobject_cast<TestSfx *>(m_engine->singletonInstance<Sfx *>("RuyaKit", "Sfx")); }
 
     QQmlEngine *m_engine;
+    QTemporaryDir m_dir;
+    int m_fetches = 0;
+    int m_answersDelivered = 0;
+    QString m_lastFetch;
+    bool m_fetchContract = false;
 };
 
 class Setup : public QObject

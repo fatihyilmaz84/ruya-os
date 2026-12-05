@@ -6,7 +6,11 @@
 #   (b) a kit .h/.cpp that includes a shell header (a quoted include that is not a file under shell/kit, or
 #       any include named like a header under shell/src or shell/compositor); Qt and system headers are fine;
 #   (c) a file name (.qml, .js, .h, .cpp) under both shell/{qml,src} and shell/kit (two copies, and for a
-#       singleton two instances: Theme out of step), or a source listed in both CMake modules.
+#       singleton two instances: Theme out of step), or a source listed in both CMake modules;
+#   (d) a kit .h/.cpp outside shell/kit/platform that includes a QtNetwork or QtDBus header (`<QNetwork...>`,
+#       `<QtNetwork/...>`, `<QDBus...>`, `<QtDBus>`; RUY-1480, ADR-015 A3.1/A3.4): Qt6::Qml carries Qt::Network
+#       publicly, so such an include would compile; the kit gets bytes from the network through the host's art
+#       fetchers, and only the platform module (shell/kit/platform, Kit-4) may speak D-Bus.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -24,6 +28,8 @@ $ShellOnly = 'DeviceSettings|Input|Audio|Session|Store|Shell|KeyRouter|Display|S
 $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
+# (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
+$NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
 function Get-Rel([string]$path, [string]$base) { return $path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/' }
 
@@ -77,9 +83,14 @@ function Invoke-Lint([string]$repo) {
     foreach ($f in ($kitFiles | Where-Object { $_.Extension -eq ".h" -or $_.Extension -eq ".cpp" })) {
         $code = [IO.File]::ReadAllText($f.FullName)
         $rel = Get-Rel $f.FullName $repo
+        $inPlatform = $rel -like "shell/kit/platform/*"
         foreach ($m in $IncludeRe.Matches($code)) {
             $name = Split-Path -Leaf $m.Groups[2].Value
             $quoted = ($m.Groups[1].Value -eq '"')
+            if (-not $inPlatform -and ($NetDBusRe.IsMatch($m.Groups[2].Value) -or $NetDBusRe.IsMatch($name))) {
+                $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes $($m.Groups[2].Value), a QtNetwork or QtDBus header; the kit gets network bytes through the host's art fetchers (RuyaKit::setArtFetcher), D-Bus only in shell/kit/platform")
+                continue
+            }
             if ($shellHeaders.ContainsKey($name) -and -not $kitNames.ContainsKey($name)) {
                 $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes the shell header $($m.Groups[2].Value)")
             } elseif ($quoted -and -not $kitNames.ContainsKey($name) -and $name -notmatch '\.moc$|^moc_') {
@@ -129,6 +140,8 @@ if ($SelfTest) {
         Write-Fx "shell/kit/qml/Tok.qml" "import QtQuick`n// follows DeviceSettings.theme through ThemeSource (Shell.qml reads it)`nQtObject {`n    readonly property string t: ThemeSource.theme`n    readonly property string s: `"see Shell.u`"`n}`n"
         Write-Fx "shell/kit/src/Kit.h" "#pragma once`n#include `"KitGlobal.h`"`n#include <QObject>`n#include <functional>`n"
         Write-Fx "shell/kit/src/KitGlobal.h" "#pragma once`n"
+        # (d) The platform module may speak D-Bus.
+        Write-Fx "shell/kit/platform/Roms.cpp" "#include <QDBusConnection>`n#include <QtDBus/QDBusReply>`n"
         Write-Fx "shell/kit/CMakeLists.txt" "qt_add_qml_module(k URI RuyaKit SOURCES src/Kit.h QML_FILES qml/Tok.qml)`n"
         Write-Fx "shell/qml/Page.qml" "import QtQuick`nimport RuyaShell`nItem { opacity: DeviceSettings.reducedMotion ? 1 : 0 }`n"
         Write-Fx "shell/src/settings/DeviceSettings.h" "#pragma once`n"
@@ -140,6 +153,8 @@ if ($SelfTest) {
         "an import of RuyaShell" =@({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nimport RuyaShell`nQtObject {}`n" }, 'imports RuyaShell')
         "a shell #include" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"DeviceSettings.h`"`n" }, 'includes the shell header DeviceSettings\.h')
         "a duplicate basename" = @({ Write-Fx "shell/qml/Tok.qml" "import QtQuick`nQtObject {}`n" }, 'Tok\.qml is also shell/qml/Tok\.qml')
+        "a QtNetwork include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <QNetworkReply>`n" }, 'includes QNetworkReply, a QtNetwork or QtDBus header')
+        "a QtDBus include in the kit" = @({ Write-Fx "shell/kit/src/Bad.h" "#include <QtDBus/qdbusconnection.h>`n" }, 'includes QtDBus/qdbusconnection\.h, a QtNetwork or QtDBus header')
         "a source in both CMake modules" = @({ Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell QML_FILES qml/Page.qml kit/qml/Tok.qml)`n" }, 'lists shell/kit/qml/Tok\.qml, a source of the RuyaKit module')
     }
     try {

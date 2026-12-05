@@ -4,19 +4,36 @@
 #include "Sfx.h"
 #include "ThemeSource.h"
 
+#include <QByteArray>
 #include <QPointer>
+#include <QUrl>
+
+#include <functional>
 
 class DeviceSettings;
 class DisplayControl;
 class Input;
 
-// The shell as RuyaKit's host (ADR-015 A2): the providers behind the kit's three adapter singletons.
-// None is a QML type: the kit's ThemeSource, Sfx and InputSource are.
+// The shell as RuyaKit's host (ADR-015 A2): the providers behind the kit's three adapter singletons, and
+// the fetcher of its art from the network (A3.4). None is a QML type: the kit's ThemeSource, Sfx and
+// InputSource are.
 namespace ShellKit {
 
-// Registers the three providers below with RuyaKit. The one place the shell does it: main.cpp and the
-// test host call it once, before their first engine.
+// Registers the three providers below with RuyaKit, and ShellArtFetcher for http and https. The one
+// place the shell does it: main.cpp and the test host call it once, before their first engine.
 void install();
+
+}
+
+// RuyaKit's art fetcher for http and https (RuyaKit::setArtFetcher): a GET through the engine's network
+// access manager, redirects only to an equally safe scheme, ended after DownloadTimeoutMs without
+// progress or above MaxDownloadBytes, the reply parented to the kit's context. Empty bytes on any failure.
+namespace ShellArtFetcher {
+
+constexpr qint64 MaxDownloadBytes = 8LL * 1024 * 1024;
+constexpr int DownloadTimeoutMs = 15000;   // a download that stalls this long is a failure
+
+void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<void(QByteArray)> done);
 
 }
 
