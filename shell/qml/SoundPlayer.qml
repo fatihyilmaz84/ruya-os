@@ -95,8 +95,6 @@ QtObject {
     function startup() { startupCount++; fire(startupEffect, "startup") }
     function toggleOn() { toggleOnCount++; fire(toggleOnEffect, "toggle-on") }
     function toggleOff() { toggleOffCount++; fire(toggleOffEffect, "toggle-off") }
-    // A switch changed: the cue says which way.
-    function toggled(checked) { if (checked) toggleOn(); else toggleOff() }
 
     // Plays one cue unless the console is dark or the channel is at 0 (nothing to hear, nothing to duck).
     // The bed stays lowered for the cue's own length (the checker measured it), at least SoundThemes.duckMs.
