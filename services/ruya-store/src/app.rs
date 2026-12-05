@@ -17,6 +17,8 @@ pub enum Status {
     Invalid,
     /// A permission the console does not withdraw (WithdrawPermission, RestorePermission).
     NotWithdrawable,
+    /// WithdrawPermission or RestorePermission of a key the sandbox floor withdraws (RUY-1504).
+    ConsoleWithdrawn,
     /// Install, Update, Uninstall or Rollback of an installed `.play` app: `Play1` owns those (RUY-1244).
     PlayManaged,
     /// The job actions (PauseJob, ResumeJob, CancelJob, MoveJob): no job with that id.
@@ -41,6 +43,7 @@ impl Status {
             Status::Forbidden => "forbidden",
             Status::Invalid => "invalid",
             Status::NotWithdrawable => "not-withdrawable",
+            Status::ConsoleWithdrawn => "console-withdrawn",
             Status::PlayManaged => "play-managed",
             Status::UnknownJob => "unknown-job",
             Status::WrongState => "wrong-state",

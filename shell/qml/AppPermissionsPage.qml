@@ -5,11 +5,12 @@ import RuyaShell
 
 // Settings -> Privacy -> App permissions -> an app, and the game page's Permissions row (RUY-744, 02 §1.2,
 // 03 §4.4): what an installed Flatpak app may do on this console, and what an admin has withdrawn from it.
-// Opened with params { appId }. One row per permission the app has (GetPermissions: effective and withdrawn,
-// in the contract's order): a switch for a key the service can withdraw here (`withdrawable`) while an admin
-// is signed in, else a fact (Allowed / Withdrawn) with the reason it stays under it. A change is written at
-// once and the page reads the permissions again; a row whose state differs from the one the page opened
-// with says when it applies (the app's next start: a running app keeps what it started with). Then Reset to
+// Opened with params { appId }. One row per permission the app asks for or has (GetPermissions: effective,
+// withdrawn and console, in the contract's order): a switch for a key the service can withdraw here
+// (`withdrawable`) while an admin is signed in, else a fact (Allowed / Withdrawn / Withdrawn by the console,
+// the last for what the console's sandbox floor takes from every app, RUY-1504) with the reason under it. A
+// change is written at once and the page reads the permissions again; a row whose state differs from the one
+// the page opened with says when it applies (the app's next start: a running app keeps what it started with). Then Reset to
 // the app's defaults (an admin, while something is withdrawn) and the one line about the console's own
 // services. Permissions are per console, not per profile. Back (or Left) closes the page.
 Page {
@@ -35,7 +36,11 @@ Page {
     readonly property var effective: ok ? perms.effective : []
     readonly property var withdrawn: ok ? perms.withdrawn : []
     readonly property var withdrawable: ok ? perms.withdrawable : []
-    readonly property var keys: PermissionText.sorted(effective.concat(withdrawn.filter(k => effective.indexOf(k) < 0)))
+    // What the sandbox floor takes away: never in withdrawn or withdrawable (Store1.xml), so no switch and no
+    // Reset for it.
+    readonly property var consoleKeys: ok ? perms.console : []
+    readonly property var keys: PermissionText.sorted(effective.concat(
+        withdrawn.concat(consoleKeys).filter((k, i, all) => effective.indexOf(k) < 0 && all.indexOf(k) === i)))
     // The withdrawn keys of the first answer: a row whose state differs waits for the app's next start.
     property var openedWithdrawn: null
     // Bumped after every answer: the switches take their state from it (a switch flips itself first, and a
@@ -48,6 +53,11 @@ Page {
 
     function canSwitch(key) {
         return isAdmin && withdrawable.indexOf(key) >= 0
+    }
+    // A key the console withdraws from every app; an override written by hand that grants it again makes it
+    // effective, and then it reads as what it is.
+    function byConsole(key) {
+        return consoleKeys.indexOf(key) >= 0 && effective.indexOf(key) < 0
     }
     function pending(key) {
         return openedWithdrawn !== null && (openedWithdrawn.indexOf(key) >= 0) !== (withdrawn.indexOf(key) >= 0)
@@ -68,6 +78,9 @@ Page {
     // The second line of a fact row: the risk ("High risk" first, in the detail's own colour, 04 §5), and why it
     // stays.
     function factDetail(key) {
+        // The app does not get it whatever its risk: only why.
+        if (byConsole(key))
+            return PermissionText.consoleReason()
         const reason = withdrawable.indexOf(key) >= 0 ? "" : PermissionText.fixedReason(key)
         if (!PermissionText.isHighRisk(key))
             return reason
@@ -77,6 +90,7 @@ Page {
         switch (status) {
         case "forbidden": return qsTr("Only an admin can change this.")
         case "not-withdrawable": return qsTr("This permission can't be withdrawn.")
+        case "console-withdrawn": return qsTr("The console blocks this for every app.")
         case "unknown-app": return qsTr("This app is not installed any more.")
         }
         return qsTr("The permission could not be changed. Try again.")
@@ -221,7 +235,8 @@ Page {
                         u: page.u
                         visible: !page.canSwitch(key)
                         label: PermissionText.rowLabel(key)
-                        value: page.withdrawn.indexOf(key) >= 0 ? qsTr("Withdrawn") : qsTr("Allowed")
+                        value: page.withdrawn.indexOf(key) >= 0 ? qsTr("Withdrawn")
+                             : page.byConsole(key) ? qsTr("Withdrawn by the console") : qsTr("Allowed")
                         detail: page.factDetail(key)
                     }
                 }
@@ -238,6 +253,8 @@ Page {
             }
         }
 
+        // `withdrawn` never holds a console key (Store1.xml), so the console's withdrawals alone show no Reset:
+        // a reset keeps the sandbox floor.
         SettingRow {
             objectName: "permReset"
             kind: "action"

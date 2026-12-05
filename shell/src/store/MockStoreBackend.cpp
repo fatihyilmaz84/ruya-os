@@ -299,6 +299,14 @@ bool withdrawable(const QString &key)
                                      QStringLiteral("host-files"), QStringLiteral("all-devices")};
     return keys.contains(key);
 }
+
+// The mock's sandbox floor (RUY-1504): the service computes it from an app's metadata, where the global
+// override always takes the session bus; the mock's apps ask for keys only, so this is what the floor takes
+// from any of them that asks.
+bool consoleWithdrawn(const QString &key)
+{
+    return key == QLatin1String("session-bus");
+}
 } // namespace
 
 void MockStoreBackend::getPermissions(const QString &id)
@@ -312,12 +320,15 @@ void MockStoreBackend::getPermissions(const QString &id)
     QStringList effective;
     QStringList withdrawn;
     QStringList withdrawable;
+    QStringList console;
     if (i < 0 || !m_apps.at(i).installed) {
         status = QStringLiteral("unknown-app");
     } else {
         withdrawn = withdrawnKeys(m_apps.at(i));
         for (const QString &key : m_apps.at(i).permissions) {
-            if (!withdrawn.contains(key))
+            if (consoleWithdrawn(key))
+                console.append(key);
+            else if (!withdrawn.contains(key))
                 effective.append(key);
             if (::withdrawable(key))
                 withdrawable.append(key);
@@ -331,7 +342,7 @@ void MockStoreBackend::getPermissions(const QString &id)
     ++m_pendingPermissions;
     QTimer::singleShot(delay, this, [=] {
         --m_pendingPermissions;
-        deliverPermissions(id, request, status, effective, withdrawn, withdrawable);
+        deliverPermissions(id, request, status, effective, withdrawn, withdrawable, console);
     });
 }
 
@@ -387,6 +398,8 @@ void MockStoreBackend::changePermission(const QString &id, const QString &key, b
             status = QStringLiteral("unknown-app");
         else if (!m_apps.at(i).permissions.contains(key))
             status = QStringLiteral("invalid"); // an override never grants
+        else if (consoleWithdrawn(key))
+            status = QStringLiteral("console-withdrawn");
         else if (!::withdrawable(key))
             status = QStringLiteral("not-withdrawable");
         else if (!withdraw)

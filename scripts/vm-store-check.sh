@@ -315,7 +315,8 @@ premote=ruyaos-perms-test
 pwork=/var/lib/ruya-store-perms-test
 
 # A signed repository with a runtime that has bash (and the libraries it loads) and one app that asks for
-# the network, all devices and sound. Its command prints what the sandbox has, one fact per line.
+# the network, all devices, sound and the session bus (the console's sandbox floor takes the last, RUY-1504).
+# Its command prints what the sandbox has, one fact per line.
 perms_repo() {
     rm -rf "$pwork"; mkdir -p "$pwork/gpg" "$pwork/rt/usr/bin" "$pwork/rt/usr/lib64" "$pwork/rt/files" "$pwork/rt/var" \
         "$pwork/app/files/bin" "$pwork/app/var"
@@ -347,7 +348,7 @@ EOF
     psign="--gpg-sign=$pkey --gpg-homedir=$pwork/gpg"
     # shellcheck disable=SC2086
     flatpak build-export --runtime $psign "$pwork/repo" "$pwork/rt" stable >/dev/null 2>&1 || return 1
-    flatpak build-finish --command=probe --share=network --device=all --socket=pulseaudio "$pwork/app" >/dev/null 2>&1 || return 1
+    flatpak build-finish --command=probe --share=network --device=all --socket=pulseaudio --socket=session-bus "$pwork/app" >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2086
     flatpak build-export $psign "$pwork/repo" "$pwork/app" stable >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2086
@@ -628,7 +629,7 @@ perms)
 
     got="$(perms_call GetPermissions s "$papp")"
     echo "GetPermissions: $got"
-    case "$got" in 'sasasas "ok" 3 "network" "all-devices" "audio" 0 2 "network" "all-devices"') ok "GetPermissions: effective network, all-devices, audio; nothing withdrawn; network and all-devices withdrawable";;
+    case "$got" in 'sasasasas "ok" 3 "network" "all-devices" "audio" 0 2 "network" "all-devices" 1 "session-bus"') ok "GetPermissions: effective network, all-devices, audio; nothing withdrawn; network and all-devices withdrawable; the session bus the console's";;
         *) bad "GetPermissions before any change: $got";; esac
     [ -e /dev/dri ] && host_dri=yes || host_dri=no
     [ -e /dev/input ] && host_input=yes || host_input=no
@@ -641,7 +642,7 @@ perms)
     echo "--- (a) network"
     case "$(perms_call WithdrawPermission ss "$papp" network)" in 's "ok"') ok "WithdrawPermission network by root";; *) bad "WithdrawPermission network";; esac
     flatpak override --system --show "$papp" | grep -q '^shared=!network;' && ok "the override says shared=!network" || bad "override: $(flatpak override --system --show "$papp" | tr '\n' ' ')"
-    perms_call GetPermissions s "$papp" | grep -q '^sasasas "ok" 2 "all-devices" "audio" 1 "network" ' && ok "GetPermissions reports network withdrawn" || bad "GetPermissions after the withdrawal: $(perms_call GetPermissions s "$papp")"
+    perms_call GetPermissions s "$papp" | grep -q '^sasasasas "ok" 2 "all-devices" "audio" 1 "network" ' && ok "GetPermissions reports network withdrawn" || bad "GetPermissions after the withdrawal: $(perms_call GetPermissions s "$papp")"
     now="$(perms_probe)"; echo "sandbox: $now"
     case "$now" in *"net=0 "*) ok "(a) no network inside the sandbox";; *) bad "(a) the sandbox still has a network: '$now'";; esac
 
@@ -690,6 +691,8 @@ perms)
 
     echo "--- refused keys"
     case "$(perms_call WithdrawPermission ss "$papp" audio)" in 's "not-withdrawable"') ok "audio is not-withdrawable";; *) bad "WithdrawPermission audio";; esac
+    case "$(perms_call WithdrawPermission ss "$papp" session-bus)" in 's "console-withdrawn"') ok "WithdrawPermission of the session bus: console-withdrawn";; *) bad "WithdrawPermission session-bus";; esac
+    case "$(perms_call RestorePermission ss "$papp" session-bus)" in 's "console-withdrawn"') ok "RestorePermission of the session bus: console-withdrawn (the floor stays)";; *) bad "RestorePermission session-bus";; esac
     case "$(perms_call WithdrawPermission ss "$papp" host-files)" in 's "invalid"') ok "a key the app does not ask for is invalid (an override never grants)";; *) bad "WithdrawPermission host-files";; esac
     case "$(perms_call WithdrawPermission ss "$papp" camera)" in 's "invalid"') ok "an unknown key is invalid";; *) bad "WithdrawPermission camera";; esac
 
@@ -724,7 +727,7 @@ perms)
     else
         case "$out" in 's "forbidden"') ok "(d) a caller that is not an admin is refused";; *) bad "(d) a caller that is not an admin: $out";; esac
     fi
-    as_shell busctl --system call "$svc" "$path" "$ifc" GetPermissions s "$papp" | grep -q '^sasasas "ok"' && ok "GetPermissions is open to the shell" || bad "GetPermissions as ruya-shell"
+    as_shell busctl --system call "$svc" "$path" "$ifc" GetPermissions s "$papp" | grep -q '^sasasasas "ok"' && ok "GetPermissions is open to the shell" || bad "GetPermissions as ruya-shell"
     [ -z "$(flatpak override --system --show "$papp")" ] && ok "the refused call wrote nothing" || bad "an override appeared: $(flatpak override --system --show "$papp" | tr '\n' ' ')"
 
     echo "--- an uninstall drops the override"
