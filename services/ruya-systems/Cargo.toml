@@ -12,5 +12,10 @@ ruya-fs = { path = "../ruya-fs" }  # the capped read of the file, never through 
 serde = { version = "1", features = ["derive"] }  # the file's blocks, unknown fields refused (already in the tree)
 toml = "0.8"  # systems.toml (already in the tree through ruya-profiles and ruya-devices)
 
+[features]
+# The image's systems file built in (`IMAGE_SYSTEMS`), for a developer harness off the console
+# (ruya-platform's mock, RUY-1307); off in every image binary, which reads SYSTEMS_FILE.
+image-copy = []
+
 [dev-dependencies]
 tempfile = "3"

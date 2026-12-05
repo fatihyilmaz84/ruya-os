@@ -142,12 +142,16 @@ busctl --user call org.ruyaos.Platform1 /org/ruyaos/Platform1 org.ruyaos.Platfor
 **ROMs** (RUY-1357, RUY-1307): the mock also serves `org.ruyaos.Platform1.Roms` over the collection your scenario names in `entries` (experimental: the format may still change):
 
 ```json
-"entries": [
-  { "id": "00112233445566778899aabbccddeeff", "system": "psx", "title": "My Disc", "primary": 1,
-    "members": [ { "name": "My Disc.m3u", "text": "My Disc (Disc 1).cue\n" },
-                 { "name": "My Disc (Disc 1).cue", "file": "roms/disc1.cue" } ] }
-]
+{
+  "entries": [
+    { "id": "00112233445566778899aabbccddeeff", "system": "psx", "title": "My Disc", "primary": 1,
+      "members": [ { "name": "My Disc.m3u", "text": "My Disc (Disc 1).cue\n" },
+                   { "name": "My Disc (Disc 1).cue", "file": "roms/disc1.cue" } ] }
+  ]
+}
 ```
+
+(the key goes into the scenario file beside `apps`)
 
 Each entry has an `id` (32 lowercase hex), a `system` of the console's system list (`/usr/share/ruyaos/systems.toml`; the mock has the image's list built in), optionally a `title` (default: the first member's name without its extension) and a `region`, and 1 to 128 `members`, each a plain file name (no `/`, no control character, unique in the entry) with either `file` (a path, relative to the scenario file's folder) or `text` (the bytes themselves). `primary` (default 0) is the member whose SHA-1 is the record's hash, the one a console identifies the entry by. The mock copies the members into its state folder, read-only, and computes their sizes and SHA-1s from those bytes, so what `OpenRom` hands your app is exactly what `ListRoms` describes; a scenario with an entry it cannot serve is refused at start with the reason. Without `entries` the collection is empty. A console's bus passes up to 253 descriptors in one message, a plain `dbus-run-session` bus 16: for an entry of more than 16 members, start the private bus with a configuration that includes your distribution's `session.conf` and sets `<limit name="max_message_unix_fds">253</limit>`, as `scripts/conformance.sh` does.
 

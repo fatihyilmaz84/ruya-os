@@ -38,7 +38,7 @@ rustix = { version = "1", default-features = false, features = ["std", "net"] }
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the request's whole send with the pidfd (send_with_fds); the one copy of the SCM_RIGHTS send
 
 [features]
-dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1"]
+dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy"]
 
 [[bin]]
 name = "ruya-platform"

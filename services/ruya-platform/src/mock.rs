@@ -151,13 +151,10 @@ pub struct ScenarioMember {
     pub text: Option<String>,
 }
 
-/// The image's systems file, the one source of the systems the mock knows (`roms.<system>` keys, a
-/// scenario entry's system): the mock knows what the image knows.
-pub const IMAGE_SYSTEMS: &str = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
-
-/// The systems of [`IMAGE_SYSTEMS`], through the one parser (`ruya-systems`).
+/// The image's systems (`ruya_systems::IMAGE_SYSTEMS`, built in), through the one parser: the
+/// systems the mock knows (`roms.<system>` keys, a scenario entry's system) are the image's.
 pub fn image_systems() -> Result<Systems, String> {
-    Systems::parse(IMAGE_SYSTEMS)
+    Systems::parse(ruya_systems::IMAGE_SYSTEMS)
 }
 
 /// Why the entry `e` cannot be served, given the systems the image knows. Its member names are the
