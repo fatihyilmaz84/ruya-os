@@ -1,39 +1,36 @@
 # Lead notes (handoff between lead sessions)
 
-The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand off at 50-60 % context; no no-op turns; autonomous after an hour without the owner (`scripts\lead-clock.ps1`); builders run nothing in WSL; check D: before dispatching (4b.2); clean up every merged worktree with `scripts\worktree-done.ps1`; complex and hard tickets get an Opus pre-build and code review**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`). **Goals are formations** (`formation` lists them).
+The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand off at 50-60 % context; no no-op turns; autonomous after an hour without the owner (`scripts\lead-clock.ps1`); builders run nothing in WSL; check D: before dispatching (4b.2); clean up every merged worktree with `scripts\worktree-done.ps1`; complex and hard tickets get an Opus pre-build and code review**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`). **Goals are formations** (`formation` lists them). **The context window is 400k** (50 % = 200k); a fresh lead starts at about 25 % (tool definitions 43k), RUY-1507.
 
-## State after lead-66 (Opus, 2026-12-05 09:39-13:20; owner away, "keep working"; handed off at 59 % context)
+## State after lead-67 (Opus, 2026-12-05 13:58-; owner away from 14:15, "take the lead and continue"; handed off at about 55 % context)
 
-- **Review range:** b2d67b55..HEAD (this docs commit). **Paper Plane `changes` cursor:** read it at the start (13812 at lead-66's start). Plan: 5-hour window 10 %, weekly 14 %.
-- **Merged (3 tickets, all Opus-built, Opus-reviewed):** RUY-1456 (image half of the sandbox floor: global Flatpak override keyfile, tmpfiles `L+`, user.conf.d FLATPAK_USER_DIR, no-user dir, baseline keys + `lint-flatpak-global.ps1`, vm-platform-check sandbox; API review notes fixed by the lead in 447406cd), RUY-1453 (`ruya_flatpak::run_command` + `installation_for`, System for every id until RUY-1368; `lint-ids.ps1` became `lint-shared-homes.ps1`), RUY-1384 (GameData1 Import wiring; round 2: one pacer `ruya_jobs::pace::Pacer`, lead decision). Gates: 1456 docs-only reuse, 1453 full test 2639 QML 0 failed (317 s), 1384 reuse. All three worktrees removed.
-- **In flight: RUY-1469 Kit-1b1** (Opus builder, worktree `D:\dev\RuyaOS-worktrees\RUY-1469`, branch `t/RUY-1469-kit-1b1`, from 42b925df). Its HANDOFF arrives in lead-66's session, not yours: look at the worktree's last commit and the ticket (In Review?); if the round's work is committed, dispatch `ruya-reviewer` (Opus) + `ruya-design-reviewer` + `ruya-api-reviewer` (surface:public-API) with "verify everything yourself". If the builder is still running there, don't start a second one.
-- **Splits (Opus pre-build reviews, checked):** 1469 -> 1469 (Kit-1b1) + **RUY-1480** (Kit-1b2, ArtCard/ArtPalette fetcher hook); 1453 -> 1453 + **RUY-1481** (app-run, Type=notify, exact scope); 1456 -> 1456 + **RUY-1482** (classifier, store negation, Store1 display). Each has a "Lead review before the build" comment.
-- **Architect (focused, not the general audit):** /run/media is not an escape class; committed verbatim to A15 (b)/(f) (fe51d7bc); 05 §8 honesty line; RUY-1483 (make removable_media real on the image).
-- **Image 0.0.114** (77f633fa): CHAIN OK; VM queue OK (roms check/access/ident/import, romfetch unit, platform romlaunch); Dell on 0.0.114 (degraded only by the known bootloader-update, RUY-24).
+- **Review range:** ac0415f2..HEAD. **Paper Plane `changes` cursor:** 13931. Plan: 5-hour 18 %, weekly 15 %.
+- **Merged: RUY-1469 Kit-1b1** (de5273eb; Opus code review round 2 APPROVE after the lead's fix 1b323d4f: dead SoundPlayer.toggled, 3 spec lines; API and design reviews no blockers). Gate: full test 2639 QML, 0 failed (345 s). Worktree removed. Pushed at handoff.
+- **In flight (Opus builders, background, from lead-67's session):** **RUY-1481** app-run wrapper (`D:\dev\RuyaOS-worktrees\RUY-1481`, `t/RUY-1481-app-run`, from ac0415f2) and **RUY-1482** store floor part A (`D:\dev\RuyaOS-worktrees\RUY-1482`, `t/RUY-1482-store-floor`, from 4f95e0f4). Their HANDOFFs arrive in lead-67's session: look at each worktree's last commit and the ticket; if the round is committed, dispatch `ruya-reviewer` (Opus) with "verify everything yourself" (1482 also `ruya-api-reviewer`? no: surface internal). Don't start second builders.
+- **Splits (Opus pre-build reviews, checked in code):** 1481 -> 1481 (app-run) + **RUY-1495** (watch reads StatusText, exact attach); 1482 -> 1482 (part A) + **RUY-1504** (Store1 display + shell, after 1469); RUY-1484 absorbed into 1482.
+- **Architect general audit (b72586e0..ac0415f2), committed verbatim 4f95e0f4:** ADR-015 A3 (RuyaKit vs RuyaPlatform modules, kit app host, scheme-keyed fetch hooks, 1368 owns the ruyaos installation), ADR-048 A15 (g) (/run/ruya-ui kept read-only; it collided with A2.3) and (h) (extra-args may equal RUN_EXTRA_ARGS; image apps on the ruyaos runtime). Blockers added: 1482 and 1368 block 1390; 1368 blocks 1457. Filed 1496 (owner-decision), 1497-1503. Comments on 1480 (scheme hook), 1390, 1492, 1457.
+- **Dell:** 0.0.114; Steam signed in (owner), Half-Life ran 14:03. 0.0.114 has no global override (pre-1456), so A15 (f) "Steam with the global" is still open (RUY-1486).
 
 ## Do first
-1. RUY-1469 review/merge (above), then push (`push-main.ps1`; Kit-1b1 changes shell/: the Fedora CI shell job runs, about 10 min). lead-66 pushed its own merges at handoff.
-2. Image 0.0.115 from main after the push: VM queue `vm-platform-check.sh sandbox` + `caller`, `vm-session-check.sh check`, `vm-x11-check.sh`, `vm-roms-check.sh import` (needs a blank USB stick in QEMU). RUY-390 lists them.
-3. Ready next: **RUY-1481** and **RUY-1482** (Backlog; both need a lead read and `state=Ready`; 1482 also RUY-1484's key rename first or with it), **RUY-1480** after 1469. Then DS-1 RUY-1403 before RM-0..4; RUY-1368 (flips `installation_for`, fixture renames).
-4. **General architect audit is overdue** (last general one before lead-65). Run it early, under 50 % context.
-5. Inbox filed this session: 1483-1488, 1490-1492 (1489 duplicate of 1228).
+1. Reviews for RUY-1481 and RUY-1482 as their HANDOFFs land; then RUY-1495 after 1481, RUY-1504 after 1482+1469, RUY-1480 after 1469 (rewrite its scope 2 per A3.4 first).
+2. Image 0.0.115 after the pushes: VM queue (RUY-390) plus `vm-platform-check.sh sandbox`, and on the Dell `vm-session-check.sh steam-pause` + a Half-Life launch under the global override (RUY-1486).
+3. Owner answer on **RUY-1496** (does the ROM Manager gate 5a? recommended: no). Meanwhile 1492, 1367, 1308, 1315 need a lead read and Ready (5a path).
 
 ## Concerns (ranked)
-1. Per-app escapes (xdg-config subpaths, xdg-run sockets, wildcards) stay open until RUY-1482; the global floor is host- and Dell-verified only (vm pending).
-2. Steam running a game under the global override is unverified: the Dell has no signed-in Steam account (RUY-1486, owner action).
-3. Linux-only parts of 1384 (O_PATH/statx/fstatfs, helper fds, Devices1 policy) unverified until the VM run with a USB stick.
-4. RUY-1477 (logind `closing` sessions of `-M user@` bridges) still open; RUY-1481 must not add one (read StatusText over ManagerLink).
-5. Instruction budgets: root CLAUDE.md 10.7 KB, shell/CLAUDE.md 8.0 KB after lead-66's pruning; still slightly over.
+1. The floor: global half on the Dell only after 0.0.115; per-app half in flight (1482); spec gaps taken at the strict reading (1482 Scope 2).
+2. RUY-1390's chain is long (1481 -> 1495 -> 1455; 1482, 1454; 1368 -> 1457 -> VM); 5a's own tickets idle (RUY-1496).
+3. Linux-only parts of 1384 unverified until the VM run with a USB stick.
+4. RUY-1477 (logind `closing` sessions of `-M user@` bridges) open; 1481/1495 add none.
 
-## Process in lead-66
-- **Worked:** Opus pre-build reviews of three complex tickets each found a split and real traps (`--installation=ruyaos` before the installation exists would break every org.ruyaos.* fixture; tst_ruyakit must stay unlinked; a second JobChanged pacer). Telling the code reviewer a lead decision up front (one pacer) gave a clean round 2.
-- **Cost:** three complex tickets were each about twice one Opus round. Lesson for planning: a complex ticket that both moves many files and adds a new C++ design, or spans three call sites plus a new wrapper, is two tickets at writing time.
-- Process: none changed in LEAD.md.
+## Process in lead-67
+- `dev.ps1 shell` runs the full QML suite (300 s) and prints every lint: a lead check of a one-line fix should use `dev.ps1 qml <files>` and `docs`. Cost about 10k context here.
+- Opus pre-build reviews again found a launch-breaking trap (1481: UnsetEnvironment=NOTIFY_SOCKET under Type=notify) and a misplaced read (Job has no ManagerLink): keep them for every complex ticket.
+- Process: RUY-1507 filed (slim LEAD.md, recalibrate budgets to 400k); Claude Docs connector off (owner).
 
 ## Quality signals (one row per lead session)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-05 (lead-66) | b2d67b55..HEAD | 3 merged (1456, 1453, 1384); 1469 in flight; 3 splits | 1 round 2 (1384 pacer); API doc notes fixed (447406cd); architect A15 ruling; 12 filed (1480-1492) | 3 gates, 2639 QML, 0 failed | 0.0.114 queue OK (6 checks); Dell 0.0.114 |
+| 2026-12-05 (lead-67) | ac0415f2..HEAD | 1 merged (1469, round 2 by lead); 1481, 1482 dispatched; 2 splits | 1 blocking + 3 spec lines fixed (1b323d4f); architect: 3 ADR texts, 8 tickets; 6 more filed (1495, 1504-1507) | 1 gate, 2639 QML, 0 failed | none; Dell Steam signed in |
+| 2026-12-05 (lead-66) | b2d67b55..ac0415f2 | 3 merged (1456, 1453, 1384); 1469 in flight; 3 splits | 1 round 2 (1384 pacer); API doc notes fixed (447406cd); architect A15 ruling; 12 filed (1480-1492) | 3 gates, 2639 QML, 0 failed | 0.0.114 queue OK (6 checks); Dell 0.0.114 |
 | 2026-12-05 (lead-65) | 2c2ddede..b2d67b55 | 6 merged (1462, 1463, 1464, 1475, 1404); spike 1452 (hw); 1432, 1473 cancelled | 2 round 2s; A15 amendment; 1384 split; 5 filed (1475-1479) | 2 gates, 2639 QML, 0 failed | Dell spike; image 0.0.114 building |
-| 2026-12-04 (lead-64) | bf3d5ebd..3bc0528d | 4 merged (1448, 1447, 1446, 1441); 1459 cancelled | 2 round 2s from lead review; Kit-1 split (1469); 3 inbox filed (1470-1472) | 2 gates, 2639 QML, 0 failed | none (owner) |
