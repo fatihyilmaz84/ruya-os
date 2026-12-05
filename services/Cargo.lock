@@ -1578,6 +1578,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-lock-walk"
+version = "0.1.0"
+
+[[package]]
 name = "ruya-notifications"
 version = "0.1.0"
 dependencies = [
@@ -1774,6 +1778,7 @@ name = "ruya-romfetch-wire"
 version = "0.1.0"
 dependencies = [
  "ruya-ids",
+ "ruya-lock-walk",
  "ruya-seqpacket",
  "ruya-systems",
 ]
@@ -1805,6 +1810,7 @@ version = "0.1.0"
 dependencies = [
  "ruya-fs",
  "ruya-ids",
+ "ruya-lock-walk",
  "ruya-seqpacket",
 ]
 

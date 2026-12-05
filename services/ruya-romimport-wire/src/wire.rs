@@ -162,8 +162,8 @@ pub fn decode_request(bytes: &[u8]) -> Result<(), WireError> {
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str, cap: usize) {
-    // The encoder's callers keep to the caps (`ruya_romimport::names::shown`, the name rule); a longer
-    // string is cut at a character boundary so the message stays decodable.
+    // The encoder's callers keep to the caps (`ruya_romimport::names::shown`, the name
+    // rule); a longer string is cut at a character boundary so the message stays decodable.
     let mut end = s.len().min(cap);
     while !s.is_char_boundary(end) {
         end -= 1;

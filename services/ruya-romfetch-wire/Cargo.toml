@@ -10,3 +10,6 @@ rust-version.workspace = true
 ruya-ids = { path = "../ruya-ids" }  # plain_text and the sha1 spelling of the collection (valid_sha1)
 ruya-systems = { path = "../ruya-systems" }  # the system id to its libretro name and dat set, display_text
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the table decoder's Cursor and WireError, the helpers' one reader
+
+[dev-dependencies]
+ruya-lock-walk = { path = "../ruya-lock-walk" }  # the one Cargo.lock walker (RUY-1475): tests/ keep a heavy crate out of the tree

@@ -2,14 +2,15 @@
 //! with `Accept=yes` and `ListenSequentialPacket=`, the helper's `StandardInput=socket`): one
 //! copy of what every such helper does on it (RUY-1309). [`peer_uid`] is the `SO_PEERCRED` uid
 //! the helper checks before it reads anything, [`receive`] reads one message and the descriptors
-//! that came with it (`SCM_RIGHTS`, close-on-exec), [`send`] sends one message whole, [`send_with_fds`] with descriptors. The client
-//! side starts with [`connect`]: a new connection to a helper's socket path, with its socket
+//! that came with it (`SCM_RIGHTS`, close-on-exec), [`send`] sends one message whole, [`send_with_fds`] with descriptors. The
+//! client side starts with [`connect`]: a new connection to a helper's socket path, with its socket
 //! timeouts set (RUY-1418), on which the client then sends and receives the same way. The wire
 //! of each helper stays its own; its decoder reads with the one [`Cursor`] and its error is the
 //! one [`WireError`].
 //!
-//! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-platform` (`procfs`: the client of that helper, [`send_with_fds`]), `ruya-romimport` (the drive's and the
-//! staging folder's descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
+//! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-platform` (`procfs`: the client of that
+//! helper, [`send_with_fds`]), `ruya-romimport` (the drive's and the staging folder's
+//! descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
 //! table's decoder: [`Cursor`] and [`WireError`]), `ruya-gamedata` (the client of
 //! `ruya-romfetch`: [`connect`], [`send`], [`receive`]).
 

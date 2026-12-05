@@ -10,3 +10,6 @@ rust-version.workspace = true
 ruya-fs = { path = "../ruya-fs" }  # the file-name rule's cap (MAX_FILE_NAME) and plain-name check
 ruya-ids = { path = "../ruya-ids" }  # the 128-member cap of an entry (ADR-048 A10 point 3)
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the decoder's Cursor and WireError, the helpers' one reader
+
+[dev-dependencies]
+ruya-lock-walk = { path = "../ruya-lock-walk" }  # the one Cargo.lock walker (RUY-1475): tests/ keep a heavy crate out of the tree
