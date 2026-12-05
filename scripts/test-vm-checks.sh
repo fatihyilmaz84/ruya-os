@@ -888,6 +888,40 @@ grep -q 'app_scope_names "$user" | grep -qxF "app-flatpak-$sleeper_unit-$run_id.
     && pass "vm-session-check.sh checks that the reported instance names the app's active scope" \
     || fail "vm-session-check.sh does not match the reported instance id with the app's scope"
 
+# --- vm-session-check.sh / vm-x11-check.sh: exact_attach, the run attaches its StatusText's scope (RUY-1495) ---
+attsrc="$tmp/exact-attach.sh"
+sed -n '/^# --- exact_attach begin/,/^# --- exact_attach end/p' "$here/vm-session-check.sh" > "$attsrc"
+[ -s "$attsrc" ] && pass "vm-session-check.sh has the exact_attach block" || fail "no exact_attach block in vm-session-check.sh"
+att_unit='ruya-app-ruya-p1-org.ruyaos.Test-Sleeper.service'
+att_scope='app-flatpak-org.ruyaos.Test\x2dSleeper-2468.scope'
+# ruya-session's journal (-o cat) as scope.rs writes it: an earlier run's attach, other units, then this run's.
+att_journal="ruya-session: $att_unit: attached app-flatpak-org.ruyaos.Test\\x2dSleeper-17.scope (active at READY)
+ruya-session: ruya-app-ruya-p1-org.ruyaos.Other.service: attached app-flatpak-org.ruyaos.Other-2468.scope (active at READY)
+ruya-session: $att_unit: attached $att_scope (not yet active at READY)"
+ea() { printf '%s\n' "$1" | bash -c ". '$attsrc'; exact_attach \"\$1\" \"\$2\"" _ "$2" "$3" 2>&1; }
+out="$(ea "$att_journal" "$att_unit" "$att_scope")"
+[ "$out" = "not yet active at READY" ] && pass "exact_attach: the last attach of the unit names the scope, not yet active at READY" \
+    || fail "exact_attach on the run's own attach: $out"
+out="$(ea "$(printf '%s\n' "$att_journal" | sed 's/(not yet active at READY)$/(active at READY)/')" "$att_unit" "$att_scope")"
+[ "$out" = "active at READY" ] && pass "exact_attach: active at READY" || fail "exact_attach, active at READY: $out"
+# The run attached another scope of its app (the fuzzy attach of before RUY-1495, or an Electron zygote).
+out="$(ea "$att_journal" "$att_unit" 'app-flatpak-org.ruyaos.Test\x2dSleeper-17.scope')"
+expect_contains "exact_attach: a scope other than the StatusText's is a problem" "$out" "problem: attached $att_scope, not"
+# No id read (run_id empty): the expected name has no instance.
+out="$(ea "$att_journal" "$att_unit" 'app-flatpak-org.ruyaos.Test\x2dSleeper-.scope')"
+expect_contains "exact_attach: an empty instance id is a problem" "$out" "problem:"
+out="$(ea "$(printf '%s\n' "$att_journal" | head -2)" "ruya-app-ruya-p1-org.ruyaos.Missing.service" "$att_scope")"
+expect_contains "exact_attach: no attach line is a problem" "$out" "problem: no 'ruya-app-ruya-p1-org.ruyaos.Missing.service: attached' line"
+# The line of before RUY-1495 says nothing of READY.
+out="$(ea "ruya-session: $att_unit: attached $att_scope" "$att_unit" "$att_scope")"
+expect_contains "exact_attach: an attach line without its READY state is a problem" "$out" "does not say whether the scope was active at READY"
+grep -q 'exact_attach "$inst" "app-flatpak-$sleeper_unit-$run_id.scope"' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh judges the run's attach with exact_attach" || fail "vm-session-check.sh does not use exact_attach"
+grep -q 'the adopted run attached' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh restart judges the adopted run's attach" || fail "vm-session-check.sh restart does not judge the adopted run's attach"
+grep -q 'exact_attach "$inst" "app-flatpak-$xapp-$run_id.scope"' "$here/vm-x11-check.sh" \
+    && pass "vm-x11-check.sh judges the X11 run's attach with exact_attach" || fail "vm-x11-check.sh does not use exact_attach"
+
 # --- vm-session-check.sh steam-pause: steam_pair finds Steam and its game (RUY-1054) -----------------
 pairsrc="$tmp/steam-pair.sh"
 sed -n '/^# --- steam_pair begin/,/^# --- steam_pair end/p' "$here/vm-session-check.sh" > "$pairsrc"

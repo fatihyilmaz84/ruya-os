@@ -10,7 +10,7 @@
 //!     before its reply (`follow::Serial`, `Picture::superseded`, RUY-1317): the picture never
 //!     goes back to an older state, so a scope is gone only at its `UnitRemoved` or at an
 //!     `inactive`/`failed` sent after it was seen alive. What has no signal is timed
-//!     (`next_deadline`, `tick`): the attach window,
+//!     (`next_deadline`, `tick`): the identify window,
 //!     a child's grace, the next probe of an undecided scope, and the CPU (`CPUUsageNSec` sends no
 //!     change), read over the bus every `CPU_EVERY` and at once when an end is held (`cpu_due`,
 //!     `on_cpu`). No process is started for it;
@@ -24,9 +24,16 @@
 //! scope (where the game really is).
 //!
 //! `RunScopes` knows every run the spawner started or adopted. It
-//!   - finds the run's scope: the live `app-flatpak-<app>-<n>.scope` of the run's app that
-//!     entered `active` no earlier than the unit (`attach`), for a minute after the start (looked
-//!     for every second without the connection; an adopted unit is looked at once, at once);
+//!   - identifies the run exactly (RUY-1495, ADR-048 A15.3 and A15.6): app-run says `READY=1`
+//!     with `STATUS=instance=<id>`, so the unit's `StatusText` (read with its other properties,
+//!     and from the Service interface's change signal) names the instance, and the run attaches
+//!     that instance's scope, `instance_scope(app, id)`, and no other (`Run::identify`). Nothing
+//!     is judged before the unit is `active` (READY; the unit's `TimeoutStartSec` bounds that);
+//!     the first look that sees it active starts `IDENTIFY_WINDOW`. A malformed id stops the run
+//!     at once, no id or an instance scope that is not active by the end of the window stops it
+//!     then (`take_stops`, `stopped`): its end, held until the stop has run, is an `ExecFailed`
+//!     (`launch-failed`). Launched and adopted units go the same way; without the connection
+//!     such a run is looked at every second;
 //!   - reads the CPU of the unit and of every scope of the app that started after it (`cpu_nsec`;
 //!     the sum is the run's usage, kept after a scope has gone);
 //!   - holds the unit's end (`on_unit_event`) while the scope lives, and hands it on when the
@@ -38,11 +45,12 @@
 //!   - asks for the app's leftover scopes to be cleared when the run's end is handed on
 //!     (`take_sweeps`, T-435). A run can have more than one scope: an Electron app's sandboxed
 //!     zygote is started through the Flatpak portal (zypak, `flatpak-spawn --sandbox`), which
-//!     makes a second `app-flatpak-<app>-<n>.scope` in the same second, and the run attaches
-//!     either of the two. `Stop` and the kill therefore name every scope of the app, listed
-//!     first and kept by exact name (`spawner::app_scopes`, `control_command`), and the end of
-//!     a run stops what is left and clears the `failed` state of a scope systemd had to kill,
-//!     so nothing stays listed.
+//!     makes a second `app-flatpak-<app>-<n>.scope` in the same second. The run attaches only its
+//!     own instance's scope; the zygote's is counted (`cpu_nsec`) and named in `take_ended`, but
+//!     never attached. `Stop` and the kill name every scope of the app, listed first and kept by
+//!     exact name (`spawner::app_scopes`, `control_command`), and the end of a run stops what is
+//!     left and clears the `failed` state of a scope systemd had to kill, so nothing stays
+//!     listed.
 //!
 //!
 //! A run whose app has `children = steam` in the image's app table (`follow_children`, ADR-041,
@@ -73,17 +81,21 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
+use crate::app_run::parse_status;
 use crate::follow::{ManagerEvent, Read, Serial, Signal};
 use crate::spawner::{child_name, scope_pattern, ShowUnit, UnitEvent};
 use crate::steam_probe::Verdict;
-use ruya_flatpak::scope::is_app_scope;
+use ruya_flatpak::scope::{instance_scope, is_app_scope};
 
 /// How often a run without a scope is looked at (without the connection), and how long after its
 /// last probe an undecided scope is probed again.
 pub const ATTACH_EVERY: Duration = Duration::from_secs(1);
-/// How long after its start a run is looked at for its scope; then it is taken to have none (a
-/// launcher that is not a Flatpak sandbox).
-pub const ATTACH_WINDOW: Duration = Duration::from_secs(60);
+/// How long after its READY (the first look that saw its unit `active`) a run has to name its
+/// instance in the unit's `StatusText` and for that instance's scope to be active; then it is
+/// stopped (RUY-1495). `ActiveState` and `StatusText` come in two changes of the same moment, and
+/// the scope's own signals and read may come a moment after them. Before READY nothing is judged:
+/// the unit's `TimeoutStartSec` (`app_run::START_TIMEOUT_SECS`) bounds that phase.
+pub const IDENTIFY_WINDOW: Duration = Duration::from_secs(5);
 /// How often an attached scope is looked at without the connection.
 pub const WATCH_EVERY: Duration = Duration::from_secs(5);
 /// How often the CPU of a user's runs is read over the connection (`cpu_due`): `CPUUsageNSec`
@@ -136,12 +148,30 @@ pub struct Query {
     pub apps: Vec<String>,
 }
 
+/// A run that could not be identified (RUY-1495): its stop is to run (`Due`, `take_stops`) or has
+/// run (`Done`, `stopped`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stopping {
+    Due,
+    Done,
+}
+
 #[derive(Debug)]
 struct Run {
     user: String,
     app_id: String,
-    /// The attached scope.
+    /// The attached scope: the instance scope, once it is active.
     scope: Option<String>,
+    /// The scope of the instance the unit's `StatusText` names (`app_run::parse_status`,
+    /// `instance_scope`), once read: the one scope the run attaches.
+    instance: Option<String>,
+    /// When the identify window ends (`IDENTIFY_WINDOW` after the first look that saw the unit
+    /// active); `None` before READY.
+    identify_by: Option<Instant>,
+    /// A look knew `instance` while that scope was not active yet: the attach was not at READY.
+    waited: bool,
+    /// The run could not be identified and is stopped; its end is `ExecFailed`.
+    unidentified: Option<Stopping>,
     /// The scope has gone (or never was): nothing is held for it any more.
     done: bool,
     unit_cpu: Option<u64>,
@@ -155,7 +185,6 @@ struct Run {
     /// The unit's end, kept until the scope is gone.
     held: Option<UnitEvent>,
     next_at: Instant,
-    give_up_at: Instant,
     misses: u32,
     /// Is a look in flight (between `plan` and `apply`)?
     queried: bool,
@@ -178,6 +207,55 @@ impl Run {
     /// Does a live scope keep the run alive?
     fn attached(&self) -> bool {
         self.scope.is_some() && !self.done
+    }
+
+    /// The attach of a run with no scope yet (RUY-1495), on what its manager said (`shows`): the
+    /// unit's `StatusText` names the instance (`app_run::parse_status`), and the run attaches
+    /// that instance's scope (`instance_scope`) and no other. Nothing is judged before the unit
+    /// is `active` (a notify unit is active at app-run's READY); the first look that sees it
+    /// active starts `IDENTIFY_WINDOW`. Returns why the run is to be stopped: a malformed id at
+    /// once, no id or a scope that is not active only at the end of the window.
+    fn identify(&mut self, unit: &str, shows: &[ShowUnit], now: Instant) -> Option<&'static str> {
+        self.next_at = now + ATTACH_EVERY;
+        let Some(show) = shows
+            .iter()
+            .find(|s| s.id == unit && s.active_state == "active")
+        else {
+            // Before READY, or on its way out after it (its end comes next, as it is): nothing is
+            // judged, and a window that ran out is not timed again (`next_deadline`).
+            self.identify_by = self.identify_by.filter(|by| now < *by);
+            return None;
+        };
+        let by = *self.identify_by.get_or_insert(now + IDENTIFY_WINDOW);
+        let name = match &self.instance {
+            Some(name) => name.clone(),
+            // `ActiveState` and `StatusText` come in two changes: none yet is normal for a moment.
+            None if show.status_text.is_empty() => {
+                return (now >= by).then_some("no instance id");
+            }
+            None => {
+                let named =
+                    parse_status(&show.status_text).and_then(|id| instance_scope(&self.app_id, id));
+                let Some(name) = named else {
+                    return Some("malformed instance id");
+                };
+                self.instance = Some(name.clone());
+                name
+            }
+        };
+        if shows.iter().any(|s| s.id == name && s.alive()) {
+            let when = if self.waited {
+                "not yet active"
+            } else {
+                "active"
+            };
+            eprintln!("ruya-session: {unit}: attached {name} ({when} at READY)");
+            self.scope = Some(name);
+            self.next_at = now + WATCH_EVERY;
+            return None;
+        }
+        self.waited = true;
+        (now >= by).then_some("instance scope not active")
     }
 
     /// Ends every child (the run's attached scope is gone, or its manager is): their `Exited`s, in
@@ -211,6 +289,17 @@ impl Run {
 /// in that manager all belong to the run that ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sweep {
+    pub user: String,
+    pub app_id: String,
+}
+
+/// A run that could not be identified (RUY-1495): its unit and every scope of its app are to be
+/// stopped (`spawner::control_command` with the stop verb, every scope listed first), by the
+/// watch's own thread, before the run's end is handed on (`RunScopes::stopped`): unit names are
+/// fixed per user and app, so a later stop would reach a relaunch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stop {
+    pub unit: String,
     pub user: String,
     pub app_id: String,
 }
@@ -281,6 +370,7 @@ pub struct RunScopes {
     /// (`take_ended`); one entry per unit name, so a run of the same app replaces it.
     ended: HashMap<String, Vec<String>>,
     sweeps: Vec<Sweep>,
+    stops: Vec<Stop>,
     probes: Vec<ProbeRequest>,
     /// The users whose manager is followed by its signals, and what it said.
     pictures: HashMap<String, Picture>,
@@ -301,13 +391,16 @@ impl RunScopes {
                 user: user.to_owned(),
                 app_id: app_id.to_owned(),
                 scope: None,
+                instance: None,
+                identify_by: None,
+                waited: false,
+                unidentified: None,
                 done: false,
                 unit_cpu: None,
                 scope_cpu: BTreeMap::new(),
                 seen: BTreeSet::new(),
                 held: None,
                 next_at: now,
-                give_up_at: now + ATTACH_WINDOW,
                 misses: 0,
                 queried: false,
                 children: false,
@@ -424,6 +517,25 @@ impl RunScopes {
         std::mem::take(&mut self.sweeps)
     }
 
+    /// The runs judged unidentified since the last call (`look`), in that order. The caller stops
+    /// each (`Stop`) and then calls `stopped`.
+    pub fn take_stops(&mut self) -> Vec<Stop> {
+        std::mem::take(&mut self.stops)
+    }
+
+    /// The stop of the unidentified run `unit` has run (`take_stops`): its end, when the unit has
+    /// ended meanwhile, is handed on now (`ExecFailed`, with a sweep); a later end passes at once.
+    pub fn stopped(&mut self, unit: &str) -> Option<UnitEvent> {
+        let run = self.runs.get_mut(unit)?;
+        if run.unidentified != Some(Stopping::Due) {
+            return None;
+        }
+        run.unidentified = Some(Stopping::Done);
+        let event = run.held.take()?;
+        self.end_run(unit);
+        Some(event)
+    }
+
     /// The scopes the run `unit` had, once its end was handed on (`Spawner::ended_scopes`):
     /// taken, so a second call answers none.
     pub fn take_ended(&mut self, unit: &str) -> Vec<String> {
@@ -508,6 +620,17 @@ impl RunScopes {
         let Some(run) = self.runs.get_mut(&unit) else {
             return Some(event);
         };
+        if let Some(stopping) = run.unidentified {
+            // The launch failed (RUY-1495): `launch-failed` for the core, whatever the stop made
+            // the unit end with. Held until the stop has run, so it never reaches a relaunch.
+            let failed = UnitEvent::ExecFailed { unit: unit.clone() };
+            if stopping == Stopping::Due {
+                run.held.get_or_insert(failed);
+                return None;
+            }
+            self.end_run(&unit);
+            return Some(failed);
+        }
         if run.attached() {
             run.held.get_or_insert(event);
             // The scope is looked at every second from now on, not every `WATCH_EVERY`: a `Stop`
@@ -542,10 +665,10 @@ impl RunScopes {
         self.runs.values().any(|r| r.user == user)
     }
 
-    /// The names to ask `user`'s manager about the runs `units`: each run's unit (for the CPU),
-    /// its attached scope by name (asked for even when the glob misses it) and the pattern of its
-    /// app's scopes for the others (a Steam client, a game's own). A run whose app id makes no
-    /// pattern is given up.
+    /// The names to ask `user`'s manager about the runs `units`: each run's unit (for the CPU and
+    /// its `StatusText`), its instance scope by name once the id is known (asked for even when the
+    /// glob misses it) and the pattern of its app's scopes for the others (a Steam client, a
+    /// game's own). A run whose app id makes no pattern is given up.
     fn query(&mut self, user: &str, units: &[String], mark: bool) -> Option<Query> {
         let mut names: Vec<String> = Vec::new();
         let mut apps: Vec<String> = Vec::new();
@@ -559,7 +682,7 @@ impl RunScopes {
             };
             run.queried |= mark;
             let mut asked = vec![unit.clone()];
-            asked.extend(run.scope.clone());
+            asked.extend(run.instance.clone());
             asked.push(pattern);
             for name in asked {
                 if !names.contains(&name) {
@@ -620,16 +743,15 @@ impl RunScopes {
     }
 
     /// A look at the run `unit` failed (its manager did not answer): 5 in a row count as the
-    /// scope gone.
+    /// attached scope gone. A run not identified yet is looked at again: it is judged when its
+    /// manager answers.
     fn missed(&mut self, unit: &str, now: Instant, released: &mut Vec<UnitEvent>) {
         let Some(run) = self.runs.get_mut(unit) else {
             return;
         };
         run.misses += 1;
         run.next_at = now + WATCH_EVERY.min(ATTACH_EVERY * 2);
-        if (run.attached() && run.misses >= MAX_MISSES)
-            || (run.scope.is_none() && now >= run.give_up_at)
-        {
+        if run.attached() && run.misses >= MAX_MISSES {
             run.done = true;
         }
         if run.done {
@@ -789,6 +911,9 @@ impl RunScopes {
                 if let Some(state) = &change.freezer_state {
                     show.freezer_state.clone_from(state);
                 }
+                if let Some(text) = &change.status_text {
+                    show.status_text.clone_from(text);
+                }
             }
         }
         self.judge(user, now)
@@ -837,7 +962,7 @@ impl RunScopes {
         }
     }
 
-    /// The runs of `user` judged on the picture at `now`, for what has no signal: the attach
+    /// The runs of `user` judged on the picture at `now`, for what has no signal: the identify
     /// window, a child's grace, the next probe of an undecided scope. Nothing without the
     /// connection (`plan` and `apply` time those).
     pub fn tick(&mut self, user: &str, now: Instant) -> Vec<UnitEvent> {
@@ -845,7 +970,7 @@ impl RunScopes {
     }
 
     /// When the watch of `user` has something to do next: without the connection, the next look
-    /// (`plan`); with it, the end of a run's attach window, of a child's grace, the next probe of
+    /// (`plan`); with it, the end of a run's identify window, of a child's grace, the next probe of
     /// an undecided scope and the next CPU reading. `None`: only a signal or a poke can change
     /// anything.
     pub fn next_deadline(&self, user: &str) -> Option<Instant> {
@@ -859,7 +984,7 @@ impl RunScopes {
             };
             times.push(picture.cpu_at);
             if run.scope.is_none() {
-                times.push(run.give_up_at);
+                times.extend(run.identify_by);
             }
             // A scope whose probe is out is not waited for: its verdict pokes the watch.
             times.extend(
@@ -937,17 +1062,17 @@ impl RunScopes {
         }
         match run.scope.clone() {
             None => {
-                let found = own
-                    .iter()
-                    .min_by(|a, b| (a.entered, &a.id).cmp(&(b.entered, &b.id)));
-                match found {
-                    Some(scope) => {
-                        eprintln!("ruya-session: {unit}: attached {}", scope.id);
-                        run.scope = Some(scope.id.clone());
-                        run.next_at = now + WATCH_EVERY;
-                    }
-                    None if now >= run.give_up_at => run.done = true,
-                    None => run.next_at = now + ATTACH_EVERY,
+                if let Some(why) = run.identify(unit, shows, now) {
+                    // Nothing was attached, so no end is held and no child runs.
+                    eprintln!("ruya-session: {unit}: {why}, stopped");
+                    run.done = true;
+                    run.unidentified = Some(Stopping::Due);
+                    self.stops.push(Stop {
+                        unit: unit.to_owned(),
+                        user: run.user.clone(),
+                        app_id: run.app_id.clone(),
+                    });
+                    return;
                 }
             }
             Some(name) => {
@@ -1041,6 +1166,8 @@ pub(crate) mod tests {
     pub(crate) const APP: &str = "net.supertuxkart.SuperTuxKart";
     pub(crate) const UNIT: &str = "ruya-app-ruya-p1-net.supertuxkart.SuperTuxKart.service";
     pub(crate) const SCOPE: &str = "app-flatpak-net.supertuxkart.SuperTuxKart-4242.scope";
+    /// The instance id app-run reported for the run of `UNIT`: `SCOPE`'s.
+    pub(crate) const ID: &str = "4242";
 
     pub(crate) fn exited(code: i32) -> UnitEvent {
         UnitEvent::Exited {
@@ -1050,14 +1177,45 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn unit_show(entered: i64, cpu: Option<u64>) -> ShowUnit {
+    pub(crate) fn launch_failed(unit: &str) -> UnitEvent {
+        UnitEvent::ExecFailed {
+            unit: unit.to_owned(),
+        }
+    }
+
+    /// The launch unit `unit` after app-run's READY: active, its `StatusText` naming instance
+    /// `id` (RUY-1495).
+    pub(crate) fn ready_unit(unit: &str, id: &str, entered: i64, cpu: Option<u64>) -> ShowUnit {
         ShowUnit {
-            id: UNIT.to_owned(),
+            id: unit.to_owned(),
             load_state: "loaded".to_owned(),
             active_state: "active".to_owned(),
             entered,
             cpu_nsec: cpu,
+            status_text: format!("instance={id}"),
             ..ShowUnit::default()
+        }
+    }
+
+    /// `UNIT` after READY, naming `SCOPE`.
+    pub(crate) fn unit_show(entered: i64, cpu: Option<u64>) -> ShowUnit {
+        ready_unit(UNIT, ID, entered, cpu)
+    }
+
+    /// `UNIT` before READY: `activating`, no `StatusText` yet.
+    pub(crate) fn starting_unit() -> ShowUnit {
+        ShowUnit {
+            active_state: "activating".to_owned(),
+            status_text: String::new(),
+            ..unit_show(1000, None)
+        }
+    }
+
+    fn stop_of(unit: &str, app_id: &str) -> Stop {
+        Stop {
+            unit: unit.to_owned(),
+            user: USER.to_owned(),
+            app_id: app_id.to_owned(),
         }
     }
 
@@ -1219,13 +1377,15 @@ pub(crate) mod tests {
                 apps: vec![APP.to_owned()],
             }
         );
-        // `flatpak run` makes the scope a second after the unit started.
+        // The instance scope the unit's StatusText names comes a second after READY (RUY-1495:
+        // the live scopes of the app above are never this run's, whenever they entered).
         mgr.set(scope_show(SCOPE, 1001, Some(5)));
         let now = now + ATTACH_EVERY;
         assert!(round(&mut scopes, &mut mgr, now).is_empty());
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
-        // From now on the exact scope is asked too, and the pattern still (the app's other
-        // scopes count for the CPU).
+        assert!(scopes.take_stops().is_empty());
+        // The exact scope is asked by name since the id was read, and the pattern still (the
+        // app's other scopes count for the CPU).
         let now = now + WATCH_EVERY;
         round(&mut scopes, &mut mgr, now);
         assert_eq!(
@@ -1238,20 +1398,187 @@ pub(crate) mod tests {
         );
     }
 
+    /// RUY-1495: a run whose named instance scope is never active in the identify window is
+    /// stopped, and never attaches another live scope of its app (before, the earliest one that
+    /// entered after the unit was taken).
     #[test]
-    fn a_run_without_a_scope_is_given_up_after_the_window_and_never_held() {
+    fn a_run_whose_instance_scope_never_comes_is_stopped_at_the_end_of_the_window() {
+        const OTHER: &str = "app-flatpak-net.supertuxkart.SuperTuxKart-17.scope";
         let now = t0();
         let mut scopes = RunScopes::new();
         scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None)]);
-        round(&mut scopes, &mut mgr, now);
-        let late = now + ATTACH_WINDOW + ATTACH_EVERY;
-        round(&mut scopes, &mut mgr, late);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(OTHER, 1001, None)]);
+        let mut at = now;
+        while at < now + IDENTIFY_WINDOW {
+            assert!(round(&mut scopes, &mut mgr, at).is_empty());
+            assert!(scopes.take_stops().is_empty(), "not before the window ends");
+            assert_eq!(
+                scopes.scope_of(UNIT),
+                None,
+                "never another scope of the app"
+            );
+            at += ATTACH_EVERY;
+        }
+        assert!(round(&mut scopes, &mut mgr, at).is_empty());
+        assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)]);
+        assert!(scopes.take_stops().is_empty(), "taken once");
         let asked = mgr.asked.len();
-        round(&mut scopes, &mut mgr, late + WATCH_EVERY);
+        round(&mut scopes, &mut mgr, at + WATCH_EVERY);
         assert_eq!(mgr.asked.len(), asked, "no more looks");
-        // Its end passes at once.
-        assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
+        // The stop ends the unit: its end waits for the stop to have run, then goes on as a
+        // failed launch, with the sweep of the app's scopes.
+        assert_eq!(scopes.on_unit_event(exited(143), at), None, "held");
+        assert!(scopes.take_sweeps().is_empty());
+        assert_eq!(scopes.stopped(UNIT), Some(launch_failed(UNIT)));
+        assert_eq!(scopes.take_sweeps(), [sweep()]);
+        assert_eq!(scopes.stopped(UNIT), None, "once");
+        assert!(!scopes.has_runs(USER));
+    }
+
+    #[test]
+    fn a_unit_with_no_instance_id_is_stopped_at_the_end_of_the_window_and_one_that_names_it_late_attaches(
+    ) {
+        let now = t0();
+        let no_id = ShowUnit {
+            status_text: String::new(),
+            ..unit_show(1000, None)
+        };
+        // Active with no StatusText (the two come in separate changes): not stopped yet.
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![no_id.clone(), scope_show(SCOPE, 1001, None)]);
+        round(&mut scopes, &mut mgr, now);
+        round(&mut scopes, &mut mgr, now + ATTACH_EVERY);
+        assert!(scopes.take_stops().is_empty());
+        assert_eq!(scopes.scope_of(UNIT), None, "no id, no attach");
+        // The StatusText comes inside the window: the scope it names is attached.
+        mgr.set(unit_show(1000, None));
+        round(&mut scopes, &mut mgr, now + ATTACH_EVERY * 2);
+        assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert!(scopes.take_stops().is_empty());
+        // One that never names it is stopped when the window ends, not before.
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![no_id, scope_show(SCOPE, 1001, None)]);
+        round(&mut scopes, &mut mgr, now);
+        round(&mut scopes, &mut mgr, now + IDENTIFY_WINDOW - ATTACH_EVERY);
+        assert!(scopes.take_stops().is_empty());
+        round(&mut scopes, &mut mgr, now + IDENTIFY_WINDOW);
+        assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)]);
+        assert_eq!(scopes.scope_of(UNIT), None);
+    }
+
+    #[test]
+    fn a_malformed_instance_id_is_stopped_at_once() {
+        let now = t0();
+        for text in [
+            "instance=",
+            "instance=42x",
+            "instance=4242 ",
+            "instance=-1",
+            "instance=123456789012345678901",
+            "Instance=4242",
+            "ready",
+        ] {
+            let mut scopes = RunScopes::new();
+            scopes.begin(UNIT, USER, APP, now);
+            let unit = ShowUnit {
+                status_text: text.to_owned(),
+                ..unit_show(1000, None)
+            };
+            let mut mgr = FakeManager::new(vec![unit, scope_show(SCOPE, 1001, None)]);
+            round(&mut scopes, &mut mgr, now);
+            assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)], "{text:?}");
+            assert_eq!(scopes.scope_of(UNIT), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_judged_before_ready() {
+        // The unit is `activating` until app-run's READY: no window runs, however long (the
+        // unit's TimeoutStartSec bounds it), and an end then passes as it came.
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![starting_unit(), scope_show(SCOPE, 1001, None)]);
+        let mut at = now;
+        while at < now + Duration::from_secs(u64::from(crate::app_run::START_TIMEOUT_SECS)) {
+            round(&mut scopes, &mut mgr, at);
+            at += ATTACH_EVERY;
+        }
+        assert!(scopes.take_stops().is_empty());
+        assert_eq!(scopes.scope_of(UNIT), None);
+        assert_eq!(scopes.on_unit_event(exited(1), at), Some(exited(1)));
+        // READY starts the window: a run that becomes active late is judged from then on.
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![starting_unit()]);
+        round(&mut scopes, &mut mgr, now);
+        let ready = now + Duration::from_secs(30);
+        mgr.set(unit_show(1000, None));
+        round(&mut scopes, &mut mgr, ready);
+        round(
+            &mut scopes,
+            &mut mgr,
+            ready + IDENTIFY_WINDOW - ATTACH_EVERY,
+        );
+        assert!(scopes.take_stops().is_empty());
+        round(&mut scopes, &mut mgr, ready + IDENTIFY_WINDOW);
+        assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)]);
+    }
+
+    #[test]
+    fn the_end_of_an_unidentified_run_after_its_stop_passes_at_once_as_a_failed_launch() {
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let unit = ShowUnit {
+            status_text: "instance=x".to_owned(),
+            ..unit_show(1000, None)
+        };
+        let mut mgr = FakeManager::new(vec![unit]);
+        round(&mut scopes, &mut mgr, now);
+        assert_eq!(scopes.take_stops().len(), 1);
+        // The stop ran before the unit ended: nothing was held, the end passes when it comes.
+        assert_eq!(scopes.stopped(UNIT), None);
+        assert!(scopes.has_runs(USER), "followed until its end");
+        assert_eq!(
+            scopes.on_unit_event(exited(0), now),
+            Some(launch_failed(UNIT))
+        );
+        assert_eq!(scopes.take_sweeps(), [sweep()]);
+        assert!(!scopes.has_runs(USER));
+    }
+
+    /// AC2: a unit adopted after a restart is judged the same way: the scope its StatusText names
+    /// is attached at the first look, not the earliest live scope of the app.
+    #[test]
+    fn an_adopted_unit_attaches_the_scope_its_status_text_names() {
+        const EARLIER: &str = "app-flatpak-net.supertuxkart.SuperTuxKart-17.scope";
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![
+            unit_show(1000, None),
+            scope_show(EARLIER, 1000, None),
+            scope_show(SCOPE, 1003, None),
+        ]);
+        round(&mut scopes, &mut mgr, now);
+        assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert!(scopes.take_stops().is_empty());
+        // One with no StatusText (a unit of an older build) or a malformed one is stopped: no
+        // compatibility case.
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let old = ShowUnit {
+            status_text: String::new(),
+            ..unit_show(1000, None)
+        };
+        let mut mgr = FakeManager::new(vec![old, scope_show(SCOPE, 1003, None)]);
+        round(&mut scopes, &mut mgr, now);
+        round(&mut scopes, &mut mgr, now + IDENTIFY_WINDOW);
+        assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)]);
+        assert_eq!(scopes.scope_of(UNIT), None);
     }
 
     #[test]
@@ -1428,7 +1755,7 @@ pub(crate) mod tests {
         sweeps.clear();
         let fresh = "app-flatpak-net.supertuxkart.SuperTuxKart-4343.scope";
         scopes.begin(UNIT, USER, APP, at);
-        mgr.set(unit_show(2000, None));
+        mgr.set(ready_unit(UNIT, "4343", 2000, None));
         mgr.set(scope_show(fresh, 2001, None));
         round(&mut scopes, &mut mgr, at);
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(fresh));
@@ -1439,7 +1766,7 @@ pub(crate) mod tests {
         let now = t0();
         let mut scopes = RunScopes::new();
         scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![scope_show(SCOPE, 1001, None)]);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
         round(&mut scopes, &mut mgr, now);
         assert_eq!(scopes.on_unit_event(exited(3), now), None);
         mgr.down = true;
@@ -1457,7 +1784,7 @@ pub(crate) mod tests {
         let now = t0();
         let mut scopes = RunScopes::new();
         scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![scope_show(SCOPE, 1001, None)]);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
         round(&mut scopes, &mut mgr, now);
         mgr.set(gone_scope(SCOPE));
         round(&mut scopes, &mut mgr, now + WATCH_EVERY);
@@ -1479,18 +1806,21 @@ pub(crate) mod tests {
     #[test]
     fn the_end_of_a_run_sweeps_the_other_scopes_of_its_app() {
         // T-435, ACBR on the Dell: an Electron app's sandboxed zygote runs in a second scope the
-        // Flatpak portal made. The run follows the first; when it ends the second must go too.
+        // Flatpak portal made, in the same second. RUY-1495: the run attaches the instance scope
+        // its StatusText names, never the zygote's (even one that sorts first), counts the
+        // zygote's CPU, and when the run ends the zygote's scope must go too.
         const ZYGOTE: &str = "app-flatpak-net.supertuxkart.SuperTuxKart-17.scope";
         let now = t0();
         let mut scopes = RunScopes::new();
         scopes.begin(UNIT, USER, APP, now);
         let mut mgr = FakeManager::new(vec![
             unit_show(1000, None),
-            scope_show(SCOPE, 1000, None),
-            scope_show(ZYGOTE, 1001, None),
+            scope_show(ZYGOTE, 1000, Some(7)),
+            scope_show(SCOPE, 1000, Some(5)),
         ]);
         round(&mut scopes, &mut mgr, now);
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert_eq!(scopes.cpu_nsec(UNIT), Some(12), "the zygote is counted");
         assert_eq!(scopes.on_unit_event(exited(139), now), None);
         assert!(
             scopes.take_sweeps().is_empty(),
@@ -1520,7 +1850,7 @@ pub(crate) mod tests {
         // The scope went first; the unit's end then passes and sweeps.
         let mut scopes = RunScopes::new();
         scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![scope_show(SCOPE, 1001, None)]);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
         round(&mut scopes, &mut mgr, now);
         mgr.set(gone_scope(SCOPE));
         round(&mut scopes, &mut mgr, now + WATCH_EVERY);
@@ -1530,7 +1860,7 @@ pub(crate) mod tests {
         // The manager stops answering: the held end is given up with a sweep.
         let mut scopes = RunScopes::new();
         scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![scope_show(SCOPE, 1001, None)]);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
         round(&mut scopes, &mut mgr, now);
         assert_eq!(scopes.on_unit_event(exited(0), now), None);
         mgr.down = true;
@@ -1678,6 +2008,11 @@ pub(crate) mod tests {
     const GAME_NEXT: &str = "app-flatpak-com.valvesoftware.Steam-1700000000.scope";
     const DRM: &str = "app-flatpak-com.valvesoftware.Steam-1500000000.scope";
 
+    /// Steam's launch unit after READY, naming `ATTACHED`.
+    pub(crate) fn steam_unit() -> ShowUnit {
+        ready_unit(STEAM_UNIT, "2192235278", 1000, None)
+    }
+
     pub(crate) fn child() -> String {
         child_name(STEAM_UNIT, "70")
     }
@@ -1698,7 +2033,7 @@ pub(crate) mod tests {
         scopes.begin(STEAM_UNIT, USER, STEAM, now);
         scopes.follow_children(STEAM_UNIT);
         let mut mgr = FakeManager::new(vec![
-            scope_show(STEAM_UNIT, 1000, None),
+            steam_unit(),
             scope_show(ATTACHED, 1001, None),
             scope_show(CLIENT, 1005, None),
         ]);
@@ -1742,14 +2077,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn steam_attaches_the_scope_its_status_text_names_and_probes_an_earlier_one() {
+        // RUY-1495: a scope of Steam that entered before Steam's own sandbox (the earliest, which
+        // the attach took before) is not attached: it is probed like every scope but the attached
+        // one.
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(STEAM_UNIT, USER, STEAM, now);
+        scopes.follow_children(STEAM_UNIT);
+        let mut mgr = FakeManager::new(vec![steam_unit(), scope_show(ATTACHED, 1003, None)]);
+        mgr.game(scope_show(GAME, 1000, None), "70");
+        assert_eq!(
+            round(&mut scopes, &mut mgr, now),
+            [child_started(1000, false)]
+        );
+        assert_eq!(scopes.scope_of(STEAM_UNIT).as_deref(), Some(ATTACHED));
+        assert_eq!(mgr.probed, [GAME], "never the attached scope");
+        assert_eq!(scopes.child_of_scope(USER, GAME), Some(child()));
+    }
+
+    #[test]
     fn a_run_without_children_probes_nothing() {
         let now = t0();
         let mut scopes = RunScopes::new();
         scopes.begin(STEAM_UNIT, USER, STEAM, now);
-        let mut mgr = FakeManager::new(vec![
-            scope_show(STEAM_UNIT, 1000, None),
-            scope_show(ATTACHED, 1001, None),
-        ]);
+        let mut mgr = FakeManager::new(vec![steam_unit(), scope_show(ATTACHED, 1001, None)]);
         mgr.game(scope_show(GAME, 1100, None), "70");
         round(&mut scopes, &mut mgr, now);
         round(&mut scopes, &mut mgr, now + WATCH_EVERY);
@@ -1849,10 +2201,7 @@ pub(crate) mod tests {
         scopes.follow_children(STEAM_UNIT);
         let mut game = scope_show(GAME, 1500, None);
         game.freezer_state = "frozen".to_owned();
-        let mut mgr = FakeManager::new(vec![
-            scope_show(STEAM_UNIT, 1000, None),
-            scope_show(ATTACHED, 1001, None),
-        ]);
+        let mut mgr = FakeManager::new(vec![steam_unit(), scope_show(ATTACHED, 1001, None)]);
         mgr.game(game, "70");
         // The first look after the restart attaches Steam's sandbox and probes the game's.
         assert_eq!(

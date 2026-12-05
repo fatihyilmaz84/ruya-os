@@ -27,15 +27,18 @@
 //! this unit's hardening: zbus starts `systemd-run ... systemd-stdio-bridge --user`
 //! (`follow::bridge_args`, a `unixexec:` address) and talks over its pipes; that is the one
 //! process chain (and PAM session) of the connection's life. The listing after `Subscribe`
-//! (`ListUnitsByPatterns`) and every later reading (`Properties.Get` of `InactiveExitTimestamp`,
-//! `FreezerState`, `CPUUsageNSec`) are bus calls on it. Only while the bridge is dead are the
+//! (`ListUnitsByPatterns`) and every later reading (`Properties.GetAll` of a unit's Unit
+//! interface, `InactiveExitTimestamp` and `FreezerState`, and of its Scope or Service interface,
+//! `CPUUsageNSec` and a service's `StatusText`; `Properties.Get` of `CPUUsageNSec` for the CPU
+//! ticks) are bus calls on it. Only while the bridge is dead are the
 //! units and scopes looked at with `systemctl show` (`follow::UserWatch`); the bridge is restarted
 //! with a growing pause. Other threads poke the watch (`Gate::poke`) when a unit's end is held, a
 //! probe's verdict came or a run began.
 //!
 //! `flatpak run` puts the game in its own `app-flatpak-<id>-<n>.scope`, outside the unit (T-363).
-//! Every event goes through `Gate`: `scope::RunScopes` attaches the scope to its run, reads its
-//! CPU, and holds the unit's end until the scope is gone (from the watch's signals; without the
+//! Every event goes through `Gate`: `scope::RunScopes` attaches the scope the unit's `StatusText`
+//! names to its run (a run it cannot identify is stopped by the watch, `Sink::stop`, RUY-1495),
+//! reads its CPU, and holds the unit's end until the scope is gone (from the watch's signals; without the
 //! connection one `systemctl show` per manager and second at most); `Stop` and the kill name
 //! every scope of the app.
 //! When a run's end is handed on, the app's leftover scopes are stopped and their `failed` state
@@ -67,7 +70,7 @@ use crate::follow::{
     bounded, bridge_args, deliver, drain, existence, sender_of, signal_of, unit_path, usec_to_secs,
     Backoff, ManagerLink, Probe, Read, Signal, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
 };
-use crate::scope::{ChildScopes, ProbeRequest, RunScopes, Sweep};
+use crate::scope::{ChildScopes, ProbeRequest, RunScopes, Stop, Sweep};
 use crate::spawner::{
     active_app_scopes, any_swap, app_scopes, cancel_reclaim_command, child_command,
     control_command, control_groups_command, flatpak_app_installed, kill_command,
@@ -75,7 +78,7 @@ use crate::spawner::{
     parse_profile_users, parse_show, pulse_start_command, reclaim_amount, reclaim_command,
     steam_probe_command, steam_url_command, sweep_commands, unit_app_id, unit_name, LineTail,
     RunFollower, RunningUnit, ShowUnit, KILL_VERB, SHOW_PROPERTIES, STARTED_TIMESTAMP,
-    STEAM_URL_RUNTIME_SECS, SWAP_COMMAND,
+    STEAM_URL_RUNTIME_SECS, STOP_VERB, SWAP_COMMAND,
 };
 use crate::spawner::{
     AdoptLister, AudioJob, AudioQueue, DisplayMode, Listing, ReclaimLedger, ScopeLister, Spawner,
@@ -128,6 +131,12 @@ impl Sink for Gate {
 
     fn sweep(&self, sweeps: Vec<Sweep>) {
         sweep(sweeps);
+    }
+
+    /// On the watch's thread and waited for (bounded): `RunScopes` hands the run's end on only
+    /// after this (RUY-1495).
+    fn stop(&self, stop: &Stop) {
+        control_app(&stop.user, &stop.unit, &stop.app_id, STOP_VERB, || false);
     }
 
     fn send(&self, event: UnitEvent) {
@@ -316,6 +325,25 @@ fn app_scopes_of(user: &str, app_id: &str) -> Option<Vec<String>> {
         .map_err(|err| eprintln!("ruya-session: {err}"))
         .ok()?;
     run_bounded(&args, SYSTEMCTL_LIMIT).map(|out| app_scopes(app_id, &out))
+}
+
+/// `verb` on the run `unit` of `app_id` in `user`'s manager: the unit and every scope of the app,
+/// listed now and named exactly (`app_scopes_of`, `control_command`, T-435); the kill
+/// (`KILL_VERB`) leaves out a unit that has ended already while a scope holds the run (`ended`,
+/// `kill_command`, RUY-736). Bounded (`SYSTEMCTL_LIMIT`); a failure is logged.
+fn control_app(user: &str, unit: &str, app_id: &str, verb: &[&str], ended: impl FnOnce() -> bool) {
+    let scopes = app_scopes_of(user, app_id).unwrap_or_default();
+    let command = if verb == KILL_VERB {
+        kill_command(user, unit, app_id, &scopes, ended())
+    } else {
+        control_command(user, verb, unit, app_id, &scopes)
+    };
+    match command {
+        Ok(args) => {
+            run_bounded(&args, SYSTEMCTL_LIMIT);
+        }
+        Err(err) => eprintln!("ruya-session: systemctl {} {unit}: {err}", verb.join(" ")),
+    }
 }
 
 /// Clears what is left of the runs that ended (`spawner::sweep_commands`, on the app's own
@@ -596,29 +624,17 @@ impl SystemdSpawner {
         let (user, app_id) = self.owner_of(unit)?;
         // Checked here, so a bad name is the caller's error, not only a log line.
         control_command(&user, verb, unit, &app_id, &[])?;
-        let what = format!("systemctl {} {unit}", verb.join(" "));
         let failed = format!("cannot start a thread for {unit}");
         let unit = unit.to_owned();
         let runs = Arc::clone(&self.gate.scopes);
         let spawned = std::thread::Builder::new()
             .name("systemctl".to_owned())
             .spawn(move || {
-                let scopes = app_scopes_of(&user, &app_id).unwrap_or_default();
-                let command = if verb == KILL_VERB {
-                    let ended = runs
-                        .lock()
+                control_app(&user, &unit, &app_id, verb, || {
+                    runs.lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .unit_ended(&unit);
-                    kill_command(&user, &unit, &app_id, &scopes, ended)
-                } else {
-                    control_command(&user, verb, &unit, &app_id, &scopes)
-                };
-                match command {
-                    Ok(args) => {
-                        run_bounded(&args, SYSTEMCTL_LIMIT);
-                    }
-                    Err(err) => eprintln!("ruya-session: {what}: {err}"),
-                }
+                        .unit_ended(&unit)
+                });
             });
         spawned
             .map(|_| ())
@@ -777,7 +793,7 @@ impl Spawner for SystemdSpawner {
     }
 
     fn stop(&self, unit: &str) -> Result<(), String> {
-        self.systemctl(unit, &["stop", "--no-block"])
+        self.systemctl(unit, STOP_VERB)
     }
 
     fn kill(&self, unit: &str) -> Result<(), String> {
@@ -1077,8 +1093,14 @@ type ListedUnit = (
     OwnedObjectPath,
 );
 
-/// The interface that holds a unit's `CPUUsageNSec`, by its type (only scopes and services are
-/// asked).
+/// A `CPUUsageNSec` value as a reading: `None` for systemd's "unknown" (`u64::MAX`, accounting
+/// off) and a value of another type.
+fn cpu_reading(value: OwnedValue) -> Option<u64> {
+    u64::try_from(value).ok().filter(|n| *n != u64::MAX)
+}
+
+/// The interface that holds a unit's `CPUUsageNSec` (and a service's `StatusText`), by its type
+/// (only scopes and services are asked).
 fn cgroup_iface(unit: &str) -> Option<&'static str> {
     if unit.ends_with(".scope") {
         Some("org.freedesktop.systemd1.Scope")
@@ -1191,12 +1213,13 @@ impl UserLink {
             Err(zbus::Error::MethodError(..)) => return Ok(None),
             Err(err) => return Err(err),
         };
-        Ok(u64::try_from(value).ok().filter(|n| *n != u64::MAX))
+        Ok(cpu_reading(value))
     }
 
     /// `ListUnitsByPatterns` and, per unit, its Unit properties (`GetAll`: timestamp, freezer
-    /// state) and its CPU: two calls per unit. The read stands where the listing's reply does
-    /// (`follow::Serial`): the states are its.
+    /// state) and those of its type's interface (`GetAll` of `cgroup_iface`: the CPU, and a
+    /// service's `StatusText`, RUY-1495): two calls per unit. The read stands where the listing's
+    /// reply does (`follow::Serial`): the states are its.
     fn list_bus(&mut self, names: &[String]) -> Result<Read, zbus::Error> {
         let states: Vec<String> = Vec::new();
         let reply = self.call(
@@ -1220,7 +1243,15 @@ impl UserLink {
                 .get("FreezerState")
                 .and_then(|v| String::try_from(v.clone()).ok())
                 .unwrap_or_default();
-            let cpu_nsec = self.cpu_of(&id, path)?;
+            let typed = match cgroup_iface(&id) {
+                Some(iface) => self.get_all(path, iface)?.unwrap_or_default(),
+                None => HashMap::new(),
+            };
+            let cpu_nsec = typed.get("CPUUsageNSec").cloned().and_then(cpu_reading);
+            let status_text = typed
+                .get("StatusText")
+                .and_then(|v| String::try_from(v.clone()).ok())
+                .unwrap_or_default();
             shows.push(ShowUnit {
                 id,
                 load_state,
@@ -1228,6 +1259,7 @@ impl UserLink {
                 entered,
                 cpu_nsec,
                 freezer_state,
+                status_text,
                 ..ShowUnit::default()
             });
         }
@@ -1329,6 +1361,10 @@ impl UserLink {
                 .and_then(|v| i32::try_from(v.clone()).ok())
                 .unwrap_or(0)
         };
+        let status_text = service_props
+            .get("StatusText")
+            .and_then(|v| String::try_from(v.clone()).ok())
+            .unwrap_or_default();
         let entered = unit_props
             .get(STARTED_TIMESTAMP)
             .and_then(|v| u64::try_from(v.clone()).ok())
@@ -1342,6 +1378,7 @@ impl UserLink {
             exec_main_code: int("ExecMainCode"),
             cpu_nsec: None,
             freezer_state: text("FreezerState"),
+            status_text,
         };
         Ok(if show.alive() {
             Probe::Alive(show)
