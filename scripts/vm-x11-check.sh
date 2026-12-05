@@ -15,8 +15,9 @@
 #                                             maps a window and stays until Stop
 #   org.ruyaos.TestX11Both                    --socket=x11 and --socket=wayland, sleeps: must stay on Wayland
 # Steps, all in `check`:
-#   both       a game declaring x11 and wayland has no X server, no x11-run helper and its Wayland socket (RUY-457)
-#   launch     the app runs under the x11-run helper; its display socket is 0700 and owned by the profile user;
+#   both       a game declaring x11 and wayland has no X server, an app-run without --x11 and its Wayland socket
+#              (RUY-457, RUY-1481)
+#   launch     the app runs under `ruya-session app-run --x11`; its display socket is 0700 and owned by the profile user;
 #              Xwayland's parent is the satellite (RUY-457: readiness assumes it); no abstract and no TCP listener;
 #              Xwayland has -auth and -nolisten local; its SELinux domain is recorded (xserver_t on the Dell)
 #   window     the app's X window reaches the compositor as an app window of the profile user and its pid maps to the
@@ -245,7 +246,7 @@ check)
     for f in /usr/bin/xwayland-satellite /usr/bin/Xwayland; do
         [ -x "$f" ] && ok "$f is installed" || { bad "$f is missing: this image has no RUY-434 (patched satellite and Xwayland)"; exit 1; }
     done
-    grep -a -q 'x11-run' /usr/bin/ruya-session && ok "ruya-session has the x11-run helper" || { bad "ruya-session has no x11-run helper: this image has no RUY-435"; exit 1; }
+    grep -a -q 'app-run' /usr/bin/ruya-session && ok "ruya-session has app-run (RUY-1481)" || { bad "ruya-session has no app-run: this image has no RUY-1481"; exit 1; }
     [ "$(stat -c %a "$sdir" 2>/dev/null)" = 1777 ] && ok "$sdir exists, mode 1777" || bad "$sdir: $(stat -c %a "$sdir" 2>&1) (the helper fails the launch without it)"
     command -v python3 >/dev/null && ok "python3 is there (the probes and the test apps)" || { bad "no python3"; exit 1; }
 
@@ -299,7 +300,8 @@ check)
         echo "$env_" | tr ' ' '\n' | grep -q '^WAYLAND_DISPLAY=/run/ruya-wayland/' && ok "the unit has the profile's WAYLAND_DISPLAY" || bad "unit environment: $env_"
         echo "$env_" | tr ' ' '\n' | grep -q '^DISPLAY=' && bad "the unit has a DISPLAY" || ok "the unit has no DISPLAY"
         execs="$(systemctl --user -M "$user@.host" show -p ExecStart "$ibo" </dev/null 2>&1 | cat)"
-        echo "$execs" | grep -q 'x11-run' && bad "the unit runs the x11-run helper: $execs" || ok "the unit does not run the x11-run helper"
+        echo "$execs" | grep -q 'app-run --x11' && bad "the unit runs app-run in X11 mode: $execs" || ok "the unit runs app-run without --x11"
+        echo "$execs" | grep -q 'ruya-session app-run ' || bad "the unit's main process is not ruya-session app-run: $execs"
         [ -e "/run/user/$muid/ruya-x11/$both" ] && bad "an X instance directory exists for $both" || ok "no X instance directory for $both"
         [ "$(ls "$sdir" 2>/dev/null | grep -c '^X')" = "$x_before" ] && ok "no X socket was made" || bad "an X socket appeared: $(ls "$sdir")"
         pgrep -u "$user" -x Xwayland >/dev/null 2>&1 && bad "an Xwayland runs for the Wayland game" || ok "no Xwayland runs"
@@ -318,7 +320,7 @@ check)
         case "$execs" in *path=*) break ;; esac
         sleep 0.5
     done
-    echo "$execs" | grep -q 'x11-run' && ok "the unit's main process is the x11-run helper" || bad "the unit does not run x11-run: $execs"
+    echo "$execs" | grep -q 'ruya-session app-run --x11 ' && ok "the unit's main process is ruya-session app-run --x11" || bad "the unit does not run app-run --x11: $execs"
     if x11_facts "$user" "$xapp" "$inst"; then
         ok "the X server of $xapp is display :$xn (socket $sdir/X$xn, 0700, cookie in $xdir)"
     else

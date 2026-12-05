@@ -7,6 +7,7 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
+use ruya_session::app_run::Subcommand;
 use ruya_session::dbus::{
     adopt_late, adopt_running, forward, watch_active_profile, DynSpawner, SessionIface, Shared,
     SharedUsage, BUS_NAME, OBJECT_PATH,
@@ -15,14 +16,17 @@ use ruya_session::directory::ProfileSnapshot;
 use ruya_session::lifecycle::{platform_notify, Link, NOTIFY_SLACK};
 use ruya_session::profile_scan::Trigger;
 use ruya_session::session::{LifecycleNotice, Session, SAVE_WAIT};
-use ruya_session::spawner::{console_env, FakeSpawner, UnitEvent, PULSE_DIR, WAYLAND_DIR};
+use ruya_session::spawner::{
+    console_env, DisplayMode, FakeSpawner, UnitEvent, PULSE_DIR, WAYLAND_DIR,
+};
 use ruya_session::usage::SystemZone;
 use ruya_session::usage_store::FileStore;
 use ruya_session::usage_tracker::Tracker;
 
 fn main() {
-    // `x11-run <app id> [launch args]` / `x11-cleanup <app id>`: the main process and the
-    // ExecStopPost of an X11-mode app unit, as the profile user (ADR-034, `ruya_session::x11`).
+    // `app-run [--x11] <app id> [launch args]` / `x11-cleanup <app id>`: the main process of every
+    // app launch unit (RUY-1481) and the ExecStopPost of an X11-mode one (ADR-034), as the
+    // profile user (`ruya_session::app_run`).
     let args: Vec<String> = std::env::args().collect();
     // `steam-default-tool`: the ExecStartPre of the Steam unit, as the profile user (RUY-35).
     if args.get(1).map(String::as_str) == Some(ruya_session::steam_tool::SUBCOMMAND) {
@@ -34,19 +38,19 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(ruya_session::steam_probe::SUBCOMMAND) {
         std::process::exit(ruya_session::steam_probe::main_step(&args[2..]));
     }
-    match ruya_session::x11::subcommand(&args) {
-        ruya_session::x11::Subcommand::Run { app_id, app_args } => {
-            x11_subcommand("x11-run", &app_id, &app_args)
-        }
-        ruya_session::x11::Subcommand::Cleanup { app_id } => {
-            x11_subcommand("x11-cleanup", &app_id, &[])
-        }
-        ruya_session::x11::Subcommand::Bad(msg) => {
+    match ruya_session::app_run::subcommand(&args) {
+        Subcommand::AppRun {
+            mode,
+            app_id,
+            app_args,
+        } => app_run(mode, &app_id, &app_args),
+        Subcommand::Cleanup { app_id } => x11_cleanup(&app_id),
+        Subcommand::Bad(msg) => {
             // A malformed helper call never falls through to the service (RUY-801 review).
             eprintln!("ruya-session: {msg}");
-            std::process::exit(2);
+            std::process::exit(ruya_session::app_run::EXIT_REFUSED);
         }
-        ruya_session::x11::Subcommand::Service => {}
+        Subcommand::Service => {}
     }
     if let Err(err) = run() {
         eprintln!("ruya-session: fatal: {err}");
@@ -55,27 +59,45 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
-fn x11_subcommand(verb: &str, app_id: &str, app_args: &[String]) -> ! {
-    use ruya_session::x11::{exit_like, run_cleanup, run_helper, End, LinuxOs};
-    let mut os = LinuxOs::default();
-    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-    if verb == "x11-cleanup" {
-        run_cleanup(&mut os, app_id, runtime.as_deref());
-        exit_like(End::Code(0));
-    }
-    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
-    exit_like(run_helper(
-        &mut os,
+fn app_run(mode: DisplayMode, app_id: &str, app_args: &[String]) -> ! {
+    use ruya_session::x11::{exit_like, LinuxOs};
+    let var = |key: &str| std::env::var(key).ok();
+    let (notify, runtime, wayland) = (
+        var("NOTIFY_SOCKET"),
+        var("XDG_RUNTIME_DIR"),
+        var("WAYLAND_DISPLAY"),
+    );
+    let env = ruya_session::app_run::Env {
+        notify_socket: notify.as_deref(),
+        runtime_dir: runtime.as_deref(),
+        wayland_display: wayland.as_deref(),
+    };
+    exit_like(ruya_session::app_run::run(
+        &mut LinuxOs::default(),
+        mode,
         app_id,
-        runtime.as_deref(),
-        wayland.as_deref(),
         app_args,
+        &env,
     ))
 }
 
+#[cfg(target_os = "linux")]
+fn x11_cleanup(app_id: &str) -> ! {
+    use ruya_session::x11::{exit_like, run_cleanup, End, LinuxOs};
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+    run_cleanup(&mut LinuxOs::default(), app_id, runtime.as_deref());
+    exit_like(End::Code(0))
+}
+
 #[cfg(not(target_os = "linux"))]
-fn x11_subcommand(verb: &str, _app_id: &str, _app_args: &[String]) -> ! {
-    eprintln!("ruya-session: {verb} needs Linux");
+fn app_run(_mode: DisplayMode, _app_id: &str, _app_args: &[String]) -> ! {
+    eprintln!("ruya-session: app-run needs Linux");
+    std::process::exit(ruya_session::x11::EXIT_LAUNCH_FAILED)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn x11_cleanup(_app_id: &str) -> ! {
+    eprintln!("ruya-session: x11-cleanup needs Linux");
     std::process::exit(ruya_session::x11::EXIT_LAUNCH_FAILED)
 }
 

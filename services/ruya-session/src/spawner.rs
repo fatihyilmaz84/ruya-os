@@ -14,7 +14,9 @@ use std::time::Duration;
 use crate::steam_tool::{exec_start_pre, STEAM_APP_ID};
 use async_channel::Sender;
 use ruya_flatpak::scope::{is_app_scope, unit_escape};
-use ruya_flatpak::{installation_for, run_command, valid_session_app_id, EnvChange, RunCommand};
+use ruya_flatpak::{
+    installation_for, run_command, run_owns, valid_session_app_id, EnvChange, RunCommand,
+};
 use ruya_ids::profile_of_user;
 
 /// What the OS tells us about a unit. The adapter drains these from a channel into the core.
@@ -979,11 +981,12 @@ pub fn app_env(
     env
 }
 
-/// The argument list that starts `flatpak run --system --device=input <app_id>` (`flatpak_run`,
-/// with its `FLATPAK_USER_DIR` and without `NOTIFY_SOCKET`) as `user` in that user's
+/// The argument list that starts `ruya-session app-run <app_id>` (which runs `flatpak run
+/// --system --device=input --instance-id-fd=3 <app_id>`, `app_run`) as `user` in that user's
 /// systemd manager and waits for it (`--wait`: the process lives as long as the app does, and
-/// prints the start and the end on stderr, see `parse_run_line`). `Type=exec` makes the start line mean
-/// "the program was executed". Pure: nothing is executed. Every value is validated again here
+/// prints the start and the end on stderr, see `parse_run_line`). `Type=notify` makes the start
+/// line mean "app-run said READY with the instance id": the X server (X11 mode) is up and Flatpak
+/// has made the sandbox's instance. Pure: nothing is executed. Every value is validated again here
 /// (the core has checked them already), so the list holds only plain identifiers, and the
 /// application id comes after `--` so it can never be read as an option.
 pub fn launch_command(
@@ -1005,15 +1008,15 @@ pub fn valid_app_arg(arg: &str) -> bool {
 }
 
 /// How an app reaches the screen (ADR-034): on the profile's Wayland socket, or through a private
-/// X server that the unit's helper starts first (`x11::needs_x11`).
+/// X server that the unit's app-run starts first (`x11::needs_x11`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayMode {
     Wayland,
     X11,
 }
 
-/// This binary in the image; in X11 mode it is the unit's main process (`x11-run`) and its
-/// `ExecStopPost` (`x11-cleanup`).
+/// This binary in the image: the main process of every launch unit (`app-run`) and, in X11 mode,
+/// its `ExecStopPost` (`x11-cleanup`).
 pub const SESSION_PROGRAM: &str = "/usr/bin/ruya-session";
 
 /// The `steam-probe` helper of a new scope of Steam's run (ADR-041 point 2, RUY-1052): this binary
@@ -1210,10 +1213,16 @@ fn unit_env_args(env: &[EnvChange]) -> Result<Vec<String>, String> {
 /// Flatpak 1.15.6 or newer (the image has 1.18).
 pub const DEVICE_INPUT: &str = "--device=input";
 
-/// `launch_command` for either display mode. In X11 mode the unit runs
-/// `ruya-session x11-run <app_id>` (which starts the X server and then `flatpak run`) and cleans
-/// up with `ruya-session x11-cleanup <app_id>` after any end, a Stop included. `app_args`
-/// (from the app table, `apps::AppTable::args`) follow the app id in both modes; `x11-run` hands them to `flatpak run`.
+/// `launch_command` for either display mode. The unit's main process is `ruya-session app-run
+/// [--x11] <app_id> [app_args]` (`app_run`, ADR-048 A15.3): a `Type=notify` unit with
+/// `NotifyAccess=main` and `TimeoutStartSec=90`, started when app-run says `READY=1` with the
+/// run's instance id. app-run builds the `flatpak run` (`app_run::flatpak_command`) and gives it
+/// the run's environment (`FLATPAK_USER_DIR`, no `NOTIFY_SOCKET`), so the unit carries only the
+/// caller's `env`, without the variables the run decides (`ruya_flatpak::run_owns`): the unit's
+/// `NOTIFY_SOCKET` is its manager's, which app-run needs. In X11 mode app-run starts the X server
+/// first, and the unit cleans up with `ruya-session x11-cleanup <app_id>` after any end, a Stop
+/// included. `app_args` (from the app table, `apps::AppTable::args`) follow the app id in both
+/// modes; app-run hands them to `flatpak run`.
 pub fn launch_command_in(
     user: &str,
     app_id: &str,
@@ -1235,35 +1244,24 @@ pub fn launch_command_in(
         "--user",
         "--wait",
         "--collect",
-        "--property=Type=exec",
-        "--property=KillMode=control-group",
+        "--property=Type=notify",
+        "--property=NotifyAccess=main",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
+    args.push(format!(
+        "--property=TimeoutStartSec={}",
+        crate::app_run::START_TIMEOUT_SECS
+    ));
+    args.push("--property=KillMode=control-group".to_owned());
     args.push(format!("--machine={user}@.host"));
     args.push(format!("--unit={}", unit_name(user, app_id)));
     let env: Vec<EnvChange> = env
         .iter()
+        .filter(|(key, _)| !run_owns(key))
         .map(|(key, value)| (key.clone(), Some(value.clone())))
         .collect();
-    // Wayland: the unit runs `flatpak run` itself, with its environment. X11: the unit runs the
-    // helper with the caller's environment, and the helper builds the `flatpak run` (`x11::app_run`).
-    let (env, command) = match mode {
-        DisplayMode::Wayland => {
-            let run = flatpak_run(app_id, &[DEVICE_INPUT], app_args, &env)?;
-            (run.env, run.argv)
-        }
-        DisplayMode::X11 => {
-            let mut command = vec![
-                SESSION_PROGRAM.to_owned(),
-                "x11-run".to_owned(),
-                app_id.to_owned(),
-            ];
-            command.extend(app_args.iter().cloned());
-            (env, command)
-        }
-    };
     args.extend(unit_env_args(&env)?);
     if app_id == STEAM_APP_ID {
         // Steam's default compatibility tool, once per profile (RUY-35); never blocks the start.
@@ -1271,11 +1269,12 @@ pub fn launch_command_in(
     }
     if mode == DisplayMode::X11 {
         args.push(format!(
-            "--property=ExecStopPost={SESSION_PROGRAM} x11-cleanup {app_id}"
+            "--property=ExecStopPost={SESSION_PROGRAM} {} {app_id}",
+            crate::app_run::X11_CLEANUP
         ));
     }
     args.push("--".to_owned());
-    args.extend(command);
+    args.extend(crate::app_run::unit_command(mode, app_id, app_args));
     Ok(args)
 }
 
@@ -1453,7 +1452,8 @@ pub struct ShowUnit {
     pub id: String,
     pub load_state: String,
     pub active_state: String,
-    /// `ActiveEnterTimestamp` in unix seconds (`--timestamp=unix` prints `@<seconds>`), 0 if none.
+    /// When the unit's start began (`STARTED_TIMESTAMP`), in unix seconds (`--timestamp=unix`
+    /// prints `@<seconds>`), 0 if none.
     pub entered: i64,
     /// `ExecMainStatus`: the exit status, or the signal number when `exec_main_code` is 2 or 3.
     pub exec_main_status: i32,
@@ -1474,12 +1474,19 @@ impl ShowUnit {
     }
 }
 
+/// The unit property that says when a unit's start began: `InactiveExitTimestamp`, not
+/// `ActiveEnterTimestamp`. A launch unit is `Type=notify` (RUY-1481): it is active only once
+/// app-run said READY, after Flatpak made the run's scope, so a scope's attach (`scope.rs`, "made
+/// after the unit started") compares with the start. A scope is active as it starts, so for a
+/// scope both are the same.
+pub const STARTED_TIMESTAMP: &str = "InactiveExitTimestamp";
+
 /// The `-p` arguments of the `systemctl show` call that `parse_show` reads.
 pub const SHOW_PROPERTIES: [&str; 8] = [
     "Id",
     "LoadState",
     "ActiveState",
-    "ActiveEnterTimestamp",
+    STARTED_TIMESTAMP,
     "ExecMainStatus",
     "ExecMainCode",
     "CPUUsageNSec",
@@ -1509,7 +1516,7 @@ pub fn parse_show(output: &str) -> Vec<ShowUnit> {
             "Id" => cur.id = value.to_owned(),
             "LoadState" => cur.load_state = value.to_owned(),
             "ActiveState" => cur.active_state = value.to_owned(),
-            "ActiveEnterTimestamp" => {
+            STARTED_TIMESTAMP => {
                 cur.entered = value
                     .strip_prefix('@')
                     .and_then(|n| n.trim().parse().ok())
@@ -1536,7 +1543,7 @@ pub struct UnitChange {
     pub active_state: Option<String>,
     pub exec_main_status: Option<i32>,
     pub exec_main_code: Option<i32>,
-    /// `ActiveEnterTimestamp` in unix seconds (0: never entered), for a scope's attach (RUY-1250).
+    /// `STARTED_TIMESTAMP` in unix seconds (0: never started), for a scope's attach (RUY-1250).
     pub entered: Option<i64>,
     /// `FreezerState`, for the frozen flag of a child a probe starts (RUY-1250).
     pub freezer_state: Option<String>,
@@ -2139,18 +2146,16 @@ mod tests {
                 "--user",
                 "--wait",
                 "--collect",
-                "--property=Type=exec",
+                "--property=Type=notify",
+                "--property=NotifyAccess=main",
+                "--property=TimeoutStartSec=90",
                 "--property=KillMode=control-group",
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-org.ruyaos.Racer.service",
                 "--setenv=WAYLAND_DISPLAY=wayland-0",
-                "--setenv=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user",
-                "--property=UnsetEnvironment=NOTIFY_SOCKET",
                 "--",
-                "flatpak",
-                "run",
-                "--system",
-                "--device=input",
+                "/usr/bin/ruya-session",
+                "app-run",
                 "org.ruyaos.Racer",
             ]
         );
@@ -2159,37 +2164,69 @@ mod tests {
     #[test]
     fn every_flatpak_run_gets_the_empty_user_dir_and_no_notify_socket() {
         // ADR-048 A15 amendment c: every `flatpak run` this service starts, whatever the caller's
-        // environment says. A caller's NOTIFY_SOCKET or FLATPAK_USER_DIR never reaches the unit.
-        let user_dir = "--setenv=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user".to_owned();
-        let no_notify = "--property=UnsetEnvironment=NOTIFY_SOCKET".to_owned();
+        // environment says. A launch's run is app-run's child (RUY-1481): its environment has the
+        // user dir and no NOTIFY_SOCKET, and a caller's NOTIFY_SOCKET or FLATPAK_USER_DIR never
+        // reaches the unit, whose NOTIFY_SOCKET is its manager's (no UnsetEnvironment of it: app-run
+        // would have nothing to say READY to).
+        let user_dir = (
+            "FLATPAK_USER_DIR".to_owned(),
+            Some("/usr/share/ruyaos/flatpak/no-user".to_owned()),
+        );
+        let no_notify = ("NOTIFY_SOCKET".to_owned(), None);
         let mut hostile = env();
         hostile.push(("NOTIFY_SOCKET".to_owned(), "/run/x/notify".to_owned()));
         hostile.push(("FLATPAK_USER_DIR".to_owned(), "/home/x".to_owned()));
-        let mut runs = Vec::new();
+        let hostile_changes: Vec<EnvChange> = hostile
+            .iter()
+            .map(|(k, v)| (k.clone(), Some(v.clone())))
+            .collect();
         for app in [
             "org.ruyaos.Racer",
             "com.valvesoftware.Steam",
             "play.com.example.hop",
         ] {
-            for base in [env(), hostile.clone()] {
-                runs.push(launch_command("ruya-p1", app, &base).expect("valid"));
+            for mode in [DisplayMode::Wayland, DisplayMode::X11] {
+                for base in [env(), hostile.clone()] {
+                    let unit = launch_command_in("ruya-p1", app, &base, mode, &[]).expect("valid");
+                    assert!(
+                        !unit
+                            .iter()
+                            .any(|a| a.contains("NOTIFY_SOCKET") || a.contains("FLATPAK_USER_DIR")),
+                        "{unit:?}"
+                    );
+                    assert!(!unit.iter().any(|a| a == "flatpak"), "{unit:?}");
+                }
+            }
+            // The run app-run starts, with no display changes (Wayland) or hostile ones.
+            for display_env in [Vec::new(), hostile_changes.clone()] {
+                let run = crate::app_run::flatpak_command(app, &[], &display_env).expect("valid");
+                assert_eq!(run.argv[0], "flatpak", "{run:?}");
+                assert_eq!(
+                    run.env.iter().filter(|e| e.0 == "FLATPAK_USER_DIR").count(),
+                    1,
+                    "{run:?}"
+                );
+                assert!(run.env.contains(&user_dir), "{run:?}");
+                assert!(run.env.contains(&no_notify), "{run:?}");
+                assert!(
+                    !run.env
+                        .iter()
+                        .any(|(k, v)| k == "NOTIFY_SOCKET" && v.is_some()),
+                    "{run:?}"
+                );
             }
         }
-        runs.push(steam_url_command("ruya-p1", "7670").expect("forwarder"));
-        for args in &runs {
-            assert!(args.iter().any(|a| a == "flatpak"), "{args:?}");
-            assert_eq!(
-                args.iter().filter(|a| **a == user_dir).count(),
-                1,
-                "{args:?}"
-            );
-            assert!(args.contains(&no_notify), "{args:?}");
-            assert!(
-                !args.iter().any(|a| a.starts_with("--setenv=NOTIFY_SOCKET")
-                    || a.starts_with("--setenv=FLATPAK_USER_DIR=/home")),
-                "{args:?}"
-            );
-        }
+        // The Steam URL forwarder is no launch: its unit runs `flatpak run` itself, with the env.
+        let forwarder = steam_url_command("ruya-p1", "7670").expect("forwarder");
+        assert!(forwarder.iter().any(|a| a == "flatpak"), "{forwarder:?}");
+        assert_eq!(
+            forwarder
+                .iter()
+                .filter(|a| *a == "--setenv=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user")
+                .count(),
+            1
+        );
+        assert!(forwarder.contains(&"--property=UnsetEnvironment=NOTIFY_SOCKET".to_owned()));
     }
 
     #[test]
@@ -2202,7 +2239,9 @@ mod tests {
             "com.valvesoftware.Steam",
             "play.com.example.hop",
         ] {
-            let args = launch_command("ruya-p1", app, &env()).expect("valid");
+            let args = crate::app_run::flatpak_command(app, &[], &[])
+                .expect("valid")
+                .argv;
             let run = args.iter().position(|a| a == "run").expect("flatpak run");
             assert_eq!(args[run + 1], installation_for(app).option(), "{app}");
             // Today: every id from the system installation, no other installation named.
@@ -2241,7 +2280,9 @@ mod tests {
                 "--user",
                 "--wait",
                 "--collect",
-                "--property=Type=exec",
+                "--property=Type=notify",
+                "--property=NotifyAccess=main",
+                "--property=TimeoutStartSec=90",
                 "--property=KillMode=control-group",
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-io.github.divVerent.aaaaxy.service",
@@ -2249,7 +2290,8 @@ mod tests {
                 "--property=ExecStopPost=/usr/bin/ruya-session x11-cleanup io.github.divVerent.aaaaxy",
                 "--",
                 "/usr/bin/ruya-session",
-                "x11-run",
+                "app-run",
+                "--x11",
                 "io.github.divVerent.aaaaxy",
             ]
         );
@@ -2259,6 +2301,11 @@ mod tests {
             launch_command_in("ruya-p1", app, &env(), DisplayMode::Wayland, &[]),
             launch_command("ruya-p1", app, &env())
         );
+        // Only X11 mode cleans up after the unit.
+        assert!(!launch_command("ruya-p1", app, &env())
+            .expect("valid")
+            .iter()
+            .any(|a| a.contains("ExecStopPost")));
         assert!(launch_command_in("ruya-p1", "../x", &env(), DisplayMode::X11, &[]).is_err());
     }
 
@@ -2269,8 +2316,14 @@ mod tests {
         let x11 = launch_command_in("ruya-p1", steam, &env(), DisplayMode::X11, &gamepadui)
             .expect("valid");
         assert_eq!(
-            x11[x11.len() - 4..],
-            ["/usr/bin/ruya-session", "x11-run", steam, "-gamepadui"]
+            x11[x11.len() - 5..],
+            [
+                "/usr/bin/ruya-session",
+                "app-run",
+                "--x11",
+                steam,
+                "-gamepadui"
+            ]
         );
         // The cleanup needs no arguments.
         assert!(x11.contains(&format!(
@@ -2279,16 +2332,21 @@ mod tests {
         let wayland = launch_command_in("ruya-p1", steam, &env(), DisplayMode::Wayland, &gamepadui)
             .expect("valid");
         assert_eq!(
-            wayland[wayland.len() - 7..],
+            wayland[wayland.len() - 5..],
             [
                 "--",
-                "flatpak",
-                "run",
-                "--system",
-                "--device=input",
+                "/usr/bin/ruya-session",
+                "app-run",
                 steam,
                 "-gamepadui"
             ]
+        );
+        // app-run hands them on to `flatpak run`, after the app id.
+        assert_eq!(
+            crate::app_run::flatpak_command(steam, &gamepadui, &[])
+                .expect("valid")
+                .argv[5..],
+            [steam, "-gamepadui"]
         );
         for bad in ["", "-a b", "--x;rm", "$(x)", "a\nb", &"x".repeat(65)] {
             assert!(
@@ -2953,7 +3011,8 @@ mod tests {
     const SHOW_TWO: &str = "Id=ruya-app-ruya-p1-org.ruyaos.Racer.service
 LoadState=loaded
 ActiveState=active
-ActiveEnterTimestamp=@1731000000
+ActiveEnterTimestamp=@1731000009
+InactiveExitTimestamp=@1731000000
 ExecMainStatus=0
 ExecMainCode=0
 FreezerState=frozen
@@ -2961,7 +3020,7 @@ FreezerState=frozen
 Id=ruya-app-ruya-p1-org.ruyaos.Puzzle.service
 LoadState=loaded
 ActiveState=deactivating
-ActiveEnterTimestamp=
+InactiveExitTimestamp=
 ExecMainStatus=15
 ExecMainCode=2
 ";

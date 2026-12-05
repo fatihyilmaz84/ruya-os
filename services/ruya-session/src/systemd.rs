@@ -27,7 +27,7 @@
 //! this unit's hardening: zbus starts `systemd-run ... systemd-stdio-bridge --user`
 //! (`follow::bridge_args`, a `unixexec:` address) and talks over its pipes; that is the one
 //! process chain (and PAM session) of the connection's life. The listing after `Subscribe`
-//! (`ListUnitsByPatterns`) and every later reading (`Properties.Get` of `ActiveEnterTimestamp`,
+//! (`ListUnitsByPatterns`) and every later reading (`Properties.Get` of `InactiveExitTimestamp`,
 //! `FreezerState`, `CPUUsageNSec`) are bus calls on it. Only while the bridge is dead are the
 //! units and scopes looked at with `systemctl show` (`follow::UserWatch`); the bridge is restarted
 //! with a growing pause. Other threads poke the watch (`Gate::poke`) when a unit's end is held, a
@@ -74,8 +74,8 @@ use crate::spawner::{
     launch_command_in, list_scopes_command, park_audio_command, parse_control_groups,
     parse_profile_users, parse_show, pulse_start_command, reclaim_amount, reclaim_command,
     steam_probe_command, steam_url_command, sweep_commands, unit_app_id, unit_name, LineTail,
-    RunFollower, RunningUnit, ShowUnit, KILL_VERB, SHOW_PROPERTIES, STEAM_URL_RUNTIME_SECS,
-    SWAP_COMMAND,
+    RunFollower, RunningUnit, ShowUnit, KILL_VERB, SHOW_PROPERTIES, STARTED_TIMESTAMP,
+    STEAM_URL_RUNTIME_SECS, SWAP_COMMAND,
 };
 use crate::spawner::{
     AdoptLister, AudioJob, AudioQueue, DisplayMode, Listing, ReclaimLedger, ScopeLister, Spawner,
@@ -1213,7 +1213,7 @@ impl UserLink {
             let path = path.as_str();
             let props = self.get_all(path, UNIT_IFACE)?.unwrap_or_default();
             let entered = props
-                .get("ActiveEnterTimestamp")
+                .get(STARTED_TIMESTAMP)
                 .and_then(|v| u64::try_from(v.clone()).ok())
                 .map_or(0, usec_to_secs);
             let freezer_state = props
@@ -1330,7 +1330,7 @@ impl UserLink {
                 .unwrap_or(0)
         };
         let entered = unit_props
-            .get("ActiveEnterTimestamp")
+            .get(STARTED_TIMESTAMP)
             .and_then(|v| u64::try_from(v.clone()).ok())
             .map_or(0, usec_to_secs);
         let show = ShowUnit {

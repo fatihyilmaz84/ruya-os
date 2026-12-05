@@ -4,7 +4,7 @@
 //! beside the scope the run attached (Steam's sandbox) and the scopes of Steam's own helpers. The
 //! service asks this helper once per new scope of a `children = steam` run (`apps.rs`), never for
 //! the attached scope: `ruya-session steam-probe <scope>`, run as the profile user in the profile's
-//! manager (`spawner::steam_probe_command`), the `x11-run` / `steam-default-tool` pattern. Root
+//! manager (`spawner::steam_probe_command`), the `app-run` / `steam-default-tool` pattern. Root
 //! reads no environ of a profile's processes; the profile user can read its own.
 //!
 //! The rule (`game_of`) looks at one process only, the sandbox's **top process**: the oldest

@@ -144,23 +144,32 @@ print("missing")
 ' "$1"
 }
 # --- running_item end
-# --- run_env begin
-# run_env_problem: reads `systemctl show -p Environment -p UnsetEnvironment <unit>` on stdin and prints, one per
-# line, what an app unit that runs `flatpak run` lacks of the environment ruya_flatpak::run_command gives every
-# run (RUY-1453, ADR-048 A15 amendment c): FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user, NOTIFY_SOCKET
-# not set and in UnsetEnvironment. Prints nothing when the unit has all of it.
-run_env_problem() {
+# --- app_unit begin
+# app_unit_problem: reads `systemctl show -p Type -p NotifyAccess -p TimeoutStartUSec -p Environment
+# -p UnsetEnvironment -p StatusText -p ExecStart <unit>` of a running app unit on stdin and prints, one per line,
+# what it lacks of a launch unit (RUY-1481, ADR-048 A15.3): Type=notify, NotifyAccess=main, TimeoutStartSec 90 s,
+# `ruya-session app-run` as its main process, the manager's own NOTIFY_SOCKET (neither set by the unit nor in
+# UnsetEnvironment: app-run says READY there), no FLATPAK_USER_DIR of the unit's own (app-run gives the run its
+# environment, ruya_flatpak::run_command: host-tested) and StatusText=instance=<digits>, what app-run said with
+# READY. Prints nothing when the unit has all of it.
+app_unit_problem() {
     local show env_ unset_
     show="$(cat)"
-    env_="$(printf '%s\n' "$show" | sed -n 's/^Environment=//p' | tr ' ' '\n')"
-    unset_="$(printf '%s\n' "$show" | sed -n 's/^UnsetEnvironment=//p' | tr ' ' '\n')"
-    printf '%s\n' "$env_" | grep -qx 'FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user' \
-        || echo "no FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user"
+    unit_field() { printf '%s\n' "$show" | sed -n "s/^$1=//p"; }
+    [ "$(unit_field Type)" = notify ] || echo "Type is '$(unit_field Type)', not notify"
+    [ "$(unit_field NotifyAccess)" = main ] || echo "NotifyAccess is '$(unit_field NotifyAccess)', not main"
+    [ "$(unit_field TimeoutStartUSec)" = "1min 30s" ] || echo "TimeoutStartUSec is '$(unit_field TimeoutStartUSec)', not 1min 30s"
+    unit_field ExecStart | grep -qF 'argv[]=/usr/bin/ruya-session app-run ' \
+        || echo "the main process is not ruya-session app-run: $(unit_field ExecStart)"
+    env_="$(unit_field Environment | tr ' ' '\n')"
+    unset_="$(unit_field UnsetEnvironment | tr ' ' '\n')"
     if printf '%s\n' "$env_" | grep -q '^NOTIFY_SOCKET='; then echo "NOTIFY_SOCKET is set"; fi
-    printf '%s\n' "$unset_" | grep -qx 'NOTIFY_SOCKET' || echo "NOTIFY_SOCKET is not in UnsetEnvironment"
+    if printf '%s\n' "$unset_" | grep -qx 'NOTIFY_SOCKET'; then echo "NOTIFY_SOCKET is in UnsetEnvironment"; fi
+    if printf '%s\n' "$env_" | grep -q '^FLATPAK_USER_DIR='; then echo "the unit sets FLATPAK_USER_DIR"; fi
+    unit_field StatusText | grep -Eqx 'instance=[0-9]{1,20}' || echo "StatusText is '$(unit_field StatusText)', not instance=<id>"
     return 0
 }
-# --- run_env end
+# --- app_unit end
 # --- steam_pair begin
 # steam_pair: reads a ListRunning answer (busctl --json=short) on stdin and prints
 # "<steam instance>|<game instance>|<game appid>" of the first Steam instance with a game child
@@ -1258,10 +1267,20 @@ check)
     # T-435: no X server on the console, so Electron/Chromium must be told it is a Wayland session.
     systemctl --user -M "$user@.host" show -p Environment "$inst" </dev/null 2>&1 | cat | tr ' ' '\n' | grep -q "^XDG_SESSION_TYPE=wayland$" \
         && ok "the app got XDG_SESSION_TYPE=wayland (Electron picks Wayland)" || bad "the app has no XDG_SESSION_TYPE=wayland"
-    # RUY-1453 (ADR-048 A15 amendment c): the unit's flatpak run reads no user installation or override.
-    problem="$(systemctl --user -M "$user@.host" show -p Environment -p UnsetEnvironment "$inst" </dev/null 2>&1 | cat | run_env_problem)"
-    [ -z "$problem" ] && ok "the app's flatpak run has FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user and NOTIFY_SOCKET unset" \
-        || bad "the app's run environment: $(printf '%s' "$problem" | tr '\n' ';')"
+    # RUY-1481 (ADR-048 A15.3): a Type=notify unit of ruya-session app-run, started at app-run's READY with the
+    # run's instance id, which names the run's own scope. The run's FLATPAK_USER_DIR and no NOTIFY_SOCKET
+    # (RUY-1453) are app-run's to give its child (host-tested: app_run, spawner).
+    unit_show="$(systemctl --user -M "$user@.host" show -p Type -p NotifyAccess -p TimeoutStartUSec -p Environment \
+        -p UnsetEnvironment -p StatusText -p ExecStart "$inst" </dev/null 2>&1 | cat)"
+    problem="$(printf '%s\n' "$unit_show" | app_unit_problem)"
+    run_id="$(printf '%s\n' "$unit_show" | sed -n 's/^StatusText=instance=//p')"
+    [ -z "$problem" ] && ok "the app's unit is Type=notify with ruya-session app-run, started with StatusText=instance=$run_id" \
+        || bad "the app's unit: $(printf '%s' "$problem" | tr '\n' ';')"
+    if [ -n "$run_id" ] && app_scope_names "$user" | grep -qxF "app-flatpak-$sleeper_unit-$run_id.scope"; then
+        ok "the instance id app-run reported names the app's active scope app-flatpak-$sleeper-$run_id"
+    else
+        bad "no active scope app-flatpak-$sleeper-${run_id:-?} for the id app-run reported (scopes: $(app_scope_names "$user" | tr '\n' ' '))"
+    fi
     # T-435: a second scope of the same app (as the Flatpak portal makes for an Electron zygote),
     # entered after the run attached its own; Stop must reach it too.
     extra_scope "$user" "app-flatpak-$sleeper_unit-4242.scope" 3001
