@@ -425,16 +425,16 @@ Item {
         }
 
         function test_liquid_shader_is_built_into_the_module() {
-            // qsb through the shell's CMake: the compiled shader is a resource of the module.
+            // qsb through RuyaKit's CMake (RUY-1404): the compiled shader is a resource of the kit module.
             const xhr = new XMLHttpRequest()
-            xhr.open("GET", Qt.resolvedUrl("qrc:/qt/qml/RuyaShell/qml/shaders/liquid.frag.qsb"), false)
+            xhr.open("GET", Qt.resolvedUrl("qrc:/qt/qml/RuyaKit/qml/shaders/liquid.frag.qsb"), false)
             let ok = true
             try {
                 xhr.send()
             } catch (e) {
                 ok = false
             }
-            verify(ok, "liquid.frag.qsb is a resource of the RuyaShell module")
+            verify(ok, "liquid.frag.qsb is a resource of the RuyaKit module")
             verify(xhr.responseText.length > 100, "and is not empty: " + xhr.responseText.length)
         }
 

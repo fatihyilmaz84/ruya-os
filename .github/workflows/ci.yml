@@ -42,6 +42,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-ci-lines.ps1
           pwsh -NoProfile -File scripts/lint-ci-lines.ps1 -SelfTest
+      - name: Kit boundary lint (RuyaKit reaches no shell code, RUY-1404)
+        run: |
+          pwsh -NoProfile -File scripts/lint-kit-boundary.ps1
+          pwsh -NoProfile -File scripts/lint-kit-boundary.ps1 -SelfTest
       - name: Icon lint
         run: pwsh -NoProfile -File scripts/lint-icons.ps1
       - name: Spec lint (components named in 04)
@@ -120,11 +124,19 @@ jobs:
         run: cmake -S shell -B shell/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYA_COMPOSITOR=ON -DRUYA_SOUNDS_RESOURCE=ON && cmake --build shell/build
       - name: qmllint
         # Direct call: the all_qmllint target does not fail on warnings; --max-warnings 0 does.
-        run: /usr/lib64/qt6/bin/qmllint --max-warnings 0 @shell/build/.rcc/qmllint/ruyashell.rsp
+        run: |
+          /usr/lib64/qt6/bin/qmllint --max-warnings 0 @shell/build/.rcc/qmllint/ruyashell.rsp
+          /usr/lib64/qt6/bin/qmllint --max-warnings 0 @shell/build/kit/.rcc/qmllint/ruyakit.rsp
       - name: Test member lint
         # A test that reads a member QML cannot see is `undefined` at run time (T-189); the same
-        # two checks as `dev.ps1` runs (scripts/lint-test-members.ps1).
-        run: bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint
+        # two checks as `dev.ps1` runs (scripts/lint-test-members.ps1), for the shell's and RuyaKit's tests.
+        run: |
+          bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint
+          bash scripts/lint-test-members.sh shell/build/kit/.rcc/qmllint/ruyakit.rsp /usr/lib64/qt6/bin/qmllint shell/kit/tests Theme
+      - name: RuyaKit dynamic module test (shell/kit alone, SHARED, RUY-1404)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit
       - name: Qt Quick tests
         # offscreen uses the software renderer: effects are skipped, focus/flow logic is tested.
         env:

@@ -1,4 +1,4 @@
-# Icon lint: the table in shell/qml/Icon.qml and shell/fonts/icons.txt list the same names with the
+# Icon lint: the table in shell/kit/qml/Icon.qml and shell/kit/fonts/icons.txt (RuyaKit) list the same names with the
 # same code points (T-157). icons.txt feeds scripts/subset-icons.sh; the table is what the shell
 # draws, so a name missing from the font would draw an empty box.
 #
@@ -11,8 +11,8 @@
 #
 #   .\scripts\lint-icons.ps1 [-IconQml <file>] [-IconList <file>] [-PadsDir <dir>] [-DeviceIcons <file>]
 param(
-    [string]$IconQml = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/qml/Icon.qml"),
-    [string]$IconList = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/fonts/icons.txt"),
+    [string]$IconQml = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/kit/qml/Icon.qml"),
+    [string]$IconList = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/kit/fonts/icons.txt"),
     [string]$PadsDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/art/pads"),
     [string]$DeviceIcons = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/qml/DeviceIcons.qml")
 )
@@ -84,7 +84,7 @@ if ($fromList.Count -eq 0 -or $fromQml.Count -eq 0) {
     Write-Host "    found no icons in $IconList or $IconQml (format changed?)"; $findings++
 }
 if ($findings -gt 0) {
-    Write-Host "    Keep shell/fonts/icons.txt and the table in Icon.qml in step, then run scripts/subset-icons.sh in WSL."
+    Write-Host "    Keep shell/kit/fonts/icons.txt and the table in Icon.qml in step, then run scripts/subset-icons.sh in WSL."
     exit 1
 }
 exit 0

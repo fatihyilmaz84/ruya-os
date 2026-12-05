@@ -6,7 +6,7 @@ the sticks, the D-pad and the face buttons as cut-outs. They replaced the jagged
 (`scripts/subset-icons.sh`), `DeviceIcons.iconFor(kind, family, model)` draws it, and the
 services report the `model` from the table in `services/ruya-pads`. `scripts/lint-icons.ps1`
 and the table's own test list this folder, so a drawing needs a glyph line in
-`shell/fonts/icons.txt`, an entry in `shell/qml/Icon.qml` and `DeviceIcons.padModels`, and an
+`shell/kit/fonts/icons.txt`, an entry in `shell/kit/qml/Icon.qml` and `DeviceIcons.padModels`, and an
 entry in `services/ruya-pads/src/lib.rs`.
 
 Design canvas (Claude Design, on the RuyaOS Dreamglass system): "RuyaOS Controller

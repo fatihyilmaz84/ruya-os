@@ -17,7 +17,7 @@ $names = 'state|states|data|children|resources|parent|enabled|visible|focus|clip
 $re = [regex]('^\s*(?:readonly\s+|required\s+|default\s+)*property\s+(?:alias\s+)?(?:[A-Za-z0-9_.<>]+\s+)?(' + $names + ')\b')
 $offsetRe = [regex]'(?:vertical|horizontal)CenterOffset\s*:\s*\([^()]*\?[^()]*:[^()]*\)\s*[*/]'
 $problems = New-Object System.Collections.Generic.List[string]
-foreach ($sub in 'qml', 'tests') {
+foreach ($sub in 'qml', 'tests', 'kit/qml', 'kit/tests') {   # kit: RuyaKit (RUY-1404)
     $dir = Join-Path $QmlDir $sub
     if (-not (Test-Path $dir)) { continue }
     foreach ($f in Get-ChildItem $dir -Recurse -Filter *.qml) {

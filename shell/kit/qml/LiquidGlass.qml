@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // The liquid look of a top-bar pill (04 §3.8, T-205): draws `blurSource` (the pill's already
 // blurred and masked crop) through shaders/liquid.frag, which bends it at the edge and adds a slow

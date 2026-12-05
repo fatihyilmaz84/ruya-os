@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // A soft drop shadow under a surface (04 §3.5, §3.8), on the High and Balanced tiers only.
 // Place it before the surface it belongs to, with the surface's size (`anchors.fill: parent`) and

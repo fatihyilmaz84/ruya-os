@@ -7,6 +7,7 @@ Specs: `docs/specs/02-shell.md` (behaviour) and `docs/specs/04-design-system.md`
 - `qml/Main.qml`: the window only (fullscreen, or `--windowed`). It hosts `Shell`.
 - `qml/Shell.qml`: the whole UI as one `FocusScope`, so tests can host it in their own window. It owns top-level flow: picker → home → overlay, and later pages. App items: `addApp`/`removeApp`, `src/input/KeyRouter`; on Linux `compositor/Compositor.qml` (`RUYA_COMPOSITOR`, image only) feeds them Wayland windows (`PATTERNS.md`).
 - `qml/*.qml`: components. `Theme` (design tokens) and `Sfx` (UI sounds) are singletons.
+- `kit/`: **RuyaKit** (ADR-015, RUY-1404), the QML module the shell and apps share: `Theme`, the glass family, `Icon`, `FocusGlide`, ... (04 §5 "Where a component lives"). Its own `CMakeLists.txt`: STATIC inside the shell (re-exported by `RuyaShell`, so a shell file that imports RuyaShell needs no `import RuyaKit`; one without that import adds it), SHARED when built alone (`tst_ruyakit`). A kit file never reaches the shell; it reads the host through `ThemeSource` (`scripts/lint-kit-boundary.ps1`). A new shared component goes there (`PATTERNS.md`, "Shared homes").
 - `src/<area>/`: C++ for QML-exposed services. For each system service:
   - `XxxBackend.h`: an abstract `QObject` with virtual methods and result **signals**.
   - `MockXxxBackend`: in-memory, deterministic, asynchronous (`QTimer::singleShot(0, …)`), as over D-Bus.
@@ -15,7 +16,7 @@ Specs: `docs/specs/02-shell.md` (behaviour) and `docs/specs/04-design-system.md`
   - `Xxx`: a `QML_ELEMENT QML_SINGLETON` facade. `create()` picks the backend from `RUYA_SERVICES` (`mock`/`dbus`; the default is D-Bus on Linux, the mock elsewhere). Expose `bool mock`.
   - Follow `src/profiles/` exactly as the reference implementation.
 - `tests/`: Qt Quick Test. `tst_main.cpp` forces `RUYA_SERVICES=mock`; each `tst_*.qml` gets a fresh engine (and so fresh singletons).
-- Everything except `main.cpp` is the static QML module `RuyaShell`. **Add every new `.qml`, `.h` and `.cpp` to `CMakeLists.txt`.** Singletons need `QT_QML_SINGLETON_TYPE` set in CMake **and** `pragma Singleton` in the file. A build step (`cmake/InvalidateStaleQmlTypes.cmake`, T-116) keeps `QML_ELEMENT` registration fresh; on "X is not defined" see the root `CLAUDE.md` pitfall.
+- Everything except `main.cpp` and `kit/` is the static QML module `RuyaShell`. **Add every new `.qml`, `.h` and `.cpp` to `CMakeLists.txt`** (a kit file to `kit/CMakeLists.txt` only). Singletons need `QT_QML_SINGLETON_TYPE` set in CMake **and** `pragma Singleton` in the file. A build step (`cmake/InvalidateStaleQmlTypes.cmake`, T-116) keeps `QML_ELEMENT` registration fresh; on "X is not defined" see the root `CLAUDE.md` pitfall.
 
 ## QML rules
 

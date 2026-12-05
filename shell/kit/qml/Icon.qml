@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // A Material Symbols Rounded glyph by name (04 §3.7). The table below is kept in step with
 // fonts/icons.txt (scripts/lint-icons.ps1); an unknown name draws nothing and warns once.

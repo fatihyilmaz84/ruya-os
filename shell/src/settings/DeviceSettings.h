@@ -37,7 +37,7 @@ class DeviceSettings : public QObject
     // Safe-area margin as a fraction of the screen, 0.0 - 0.10.
     Q_PROPERTY(qreal overscan READ overscan WRITE setOverscan NOTIFY overscanChanged)
     // Colour theme (04 §3.1, T-209): one of availableThemes, default "dreamglass". Stored per device.
-    // qml/themes/Themes.qml defines the sets; tst_theme.qml checks that the two lists agree.
+    // kit/qml/themes/Themes.qml (RuyaKit) defines the sets; tst_theme.qml checks that the two lists agree.
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
     Q_PROPERTY(QStringList availableThemes READ availableThemes CONSTANT)
     // UI language: "en" | "tr". Chosen in first-boot setup or Settings -> System.
@@ -163,6 +163,7 @@ private:
     std::unique_ptr<QSettings> m_store; // null when ephemeral
     QPointer<QQmlEngine> m_engine;
     QTranslator m_translator;
+    QTranslator m_kitTranslator;   // RuyaKit's catalogue (RuyaKit::loadTranslation)
     bool m_reducedMotion = false;
     QString m_quality = QStringLiteral("high");
     qreal m_overscan = 0.05;

@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // A heading that names the rows below it in a pane (RUY-512, 04 §5 "Setting row kinds"): `typeHeadline`
 // DemiBold in `text`, flush with the pills' left edge, one line elided. Never focusable, so Up/Down skip

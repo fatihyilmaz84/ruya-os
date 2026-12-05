@@ -2,7 +2,8 @@
 # Test member lint for CI (T-189): the same two checks as scripts/lint-test-members.ps1, which
 # dev.ps1 runs (read its header for the why). Linux CI has no pwsh in the Fedora container.
 #
-#   scripts/lint-test-members.sh <ruyashell.rsp> [qmllint] [test dir]
+#   scripts/lint-test-members.sh <ruyashell.rsp> [qmllint] [test dir] [canary singleton]
+#   RuyaKit (RUY-1404): <kit build>/.rcc/qmllint/ruyakit.rsp qmllint shell/kit/tests Theme
 #
 # 1. qmllint over the tests in the shell's module context: any warning fails (a read of a member
 #    QML cannot see is `undefined` and the assertion proves nothing).
@@ -14,6 +15,7 @@ set -u
 rsp=${1:?usage: lint-test-members.sh <ruyashell.rsp> [qmllint] [test dir]}
 qmllint=${2:-qmllint}
 tests=${3:-shell/tests}
+canary_type=${4:-Storage}   # a singleton of the module the response file describes
 canary=ruyaCanaryNoSuchMember
 work=$(mktemp -d "./.lint-test-members.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -33,7 +35,7 @@ fi
 # 2. The canary, after the first `name:` line (the TestCase's) of every test.
 mkdir "$work/canary"
 for f in "$tests"/*.qml; do
-    awk -v c="$canary" '{ print } !d && /^[ ]+name:[ ]*"/ { print "        function ruya_canary() { return Storage." c " }"; d = 1 }' "$f" > "$work/canary/$(basename "$f")"
+    awk -v c="$canary" -v t="$canary_type" '{ print } !d && /^[ ]+name:[ ]*"/ { print "        function ruya_canary() { return " t "." c " }"; d = 1 }' "$f" > "$work/canary/$(basename "$f")"
 done
 { cat "$work/opts.rsp"; ls "$work"/canary/*.qml; } > "$work/canary.rsp"
 out=$("$qmllint" --max-warnings 0 --unqualified disable "@$work/canary.rsp" 2>&1)

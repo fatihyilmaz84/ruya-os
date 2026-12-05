@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Shapes
-import RuyaShell
+import RuyaKit
 
 // The 1 px rim of a glass surface (04 §3.8): white 15 %, 30 % on the top-left half, as one ring
 // whose fill is a diagonal gradient (a light from 135 degrees). A flat `border` cannot do that.

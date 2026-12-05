@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // The layer stack on top of a glass surface (04 §3.8): optional `glassTint` (sheets and modals
 // over bright art), the top sheen, the grain tile and the lit rim. Put it over the fill, with the
@@ -49,7 +49,7 @@ Item {
         width: Math.max(0, layers.width - 2 * inset)
         height: Math.max(0, layers.height - 2 * inset)
         visible: layers.grainVisible
-        source: "qrc:/qt/qml/RuyaShell/assets/glass-grain.png"
+        source: "qrc:/qt/qml/RuyaKit/assets/glass-grain.png"
         fillMode: Image.Tile
         smooth: false
         opacity: Theme.glassGrainOpacity

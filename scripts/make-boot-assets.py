@@ -5,7 +5,7 @@ image/rootfs/usr/share/plymouth/themes/ruyaos/.
     python -I scripts/make-boot-assets.py          (needs Pillow; run from the repository root)
 
 The PNGs are committed, so the image build needs neither Pillow nor a font: the wordmark is
-the name "RuyaOS" set in Inter SemiBold (shell/fonts), "Ruya" in the text colour and "OS" in
+the name "RuyaOS" set in Inter SemiBold (shell/kit/fonts), "Ruya" in the text colour and "OS" in
 the lightened Ruya indigo (Theme.defaultTint #3a5bd9). There is no logo yet (owner decision,
 Inbox: design: needs logo); when there is one, replace wordmark.png and nothing else changes.
 The output is deterministic, so a re-run leaves no diff.
@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "image", "rootfs", "usr", "share", "plymouth", "themes", "ruyaos")
-FONT = os.path.join(ROOT, "shell", "fonts", "Inter-SemiBold.ttf")
+FONT = os.path.join(ROOT, "shell", "kit", "fonts", "Inter-SemiBold.ttf")
 
 # Dreamglass (04 section 3.1): ground #05070d, text #f2f4f8, indigo tint #3a5bd9, settings violet #7a5bd9.
 GROUND = (5, 7, 13)

@@ -9,8 +9,8 @@
 #   - `position: "<x>"` that is not one of Input1's button positions.
 # A line that needs a word that looks like these ends in `// glyph-ok: <reason>`.
 #
-#   .\scripts\lint-glyph-actions.ps1 [-QmlDir <dir>]     (default: shell\qml)
-param([string]$QmlDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell\qml"))
+#   .\scripts\lint-glyph-actions.ps1 [-QmlDir <dir>[,<dir>]]     (default: shell\qml and shell\kit\qml)
+param([string[]]$QmlDir = @((Join-Path (Split-Path -Parent $PSScriptRoot) "shell\qml"), (Join-Path (Split-Path -Parent $PSScriptRoot) "shell\kit\qml")))
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $actions = @('up', 'down', 'left', 'right', 'accept', 'back', 'options', 'view', 'guide', 'tabPrev', 'tabNext',
              'pagePrev', 'pageNext', 'done', 'dpad')
@@ -21,10 +21,11 @@ $hintRe = [regex]'\baction\s*:\s*"([^"]*)"'
 $listRe = [regex]'\bactions\s*:\s*\[\s*("[^\]]*)\]'
 $positionRe = [regex]'\bposition\s*:\s*"([^"]+)"'
 $problems = New-Object System.Collections.Generic.List[string]
-if (-not (Test-Path $QmlDir)) { Write-Host "    no such folder: $QmlDir" -ForegroundColor Yellow; exit 1 }
-foreach ($f in Get-ChildItem $QmlDir -Recurse -Filter *.qml) {
+foreach ($d in $QmlDir) { if (-not (Test-Path $d)) { Write-Host "    no such folder: $d" -ForegroundColor Yellow; exit 1 } }
+$Roots = @($QmlDir | ForEach-Object { (Resolve-Path $_).Path })
+foreach ($f in @($Roots | ForEach-Object { $root = $_; Get-ChildItem $root -Recurse -Filter *.qml | ForEach-Object { [pscustomobject]@{ FullName = $_.FullName; Root = $root } } })) {
     $n = 0
-    $rel = $f.FullName.Substring($QmlDir.Length).TrimStart('\', '/')
+    $rel = $f.FullName.Substring($f.Root.Length).TrimStart('\', '/')
     foreach ($line in [IO.File]::ReadAllLines($f.FullName, $Utf8)) {
         $n++
         if ($line -match 'glyph-ok') { continue }

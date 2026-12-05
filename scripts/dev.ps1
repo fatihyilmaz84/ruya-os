@@ -1116,11 +1116,13 @@ function Test-Tokens {
 # worktree), empty (a full disk left 0 bytes) or older than shell\CMakeLists.txt (a merge added a
 # source file). The configure that
 # refreshes the Release.cmake happens first, explicitly, in the same case.
-function Update-LUpdateProject {
-    $dir = Join-Path $ShellBuild ".lupdate"
-    $json = Join-Path $dir "ruya-shell_lupdate_project.json"
-    $in = Join-Path $dir "ruya-shell_lupdate_project.Release.cmake"
-    $cml = Join-Path $Repo "shell\CMakeLists.txt"
+# RuyaKit's catalogue (RUY-1404) has its own project in the shell build's kit folder:
+# -SubDir kit -Name ruyakit -CMakeLists shell\kit\CMakeLists.txt.
+function Update-LUpdateProject([string]$SubDir = "", [string]$Name = "ruya-shell", [string]$CMakeLists = "shell\CMakeLists.txt") {
+    $dir = Join-Path (Join-Path $ShellBuild $SubDir) ".lupdate"
+    $json = Join-Path $dir "${Name}_lupdate_project.json"
+    $in = Join-Path $dir "${Name}_lupdate_project.Release.cmake"
+    $cml = Join-Path $Repo $CMakeLists
     # RUY-994: a build that ran out of disk leaves a 0-byte json or .Release.cmake with a fresh time: empty is stale.
     $stale = (-not (Test-Path $json)) -or (-not (Test-Path $in)) -or ((Get-Item $json).Length -eq 0) -or ((Get-Item $in).Length -eq 0) -or ((Get-Item $cml).LastWriteTime -gt (Get-Item $json).LastWriteTime)
     if (-not $stale) { return $json }
@@ -1180,9 +1182,9 @@ function Test-LUpdateProjectSelfCheck {
 
 # The rules live in scripts\lint-translations.ps1 (shared with CI).
 function Test-Translations {
-    Step "translation lint (shell\i18n is current with the sources and complete)"
-    $project = Update-LUpdateProject
-    & (Join-Path $PSScriptRoot "lint-translations.ps1") -LUpdateProject $project
+    Step "translation lint (shell\i18n and RuyaKit's shell\kit\i18n are current with the sources and complete)"
+    $projects = @((Update-LUpdateProject), (Update-LUpdateProject -SubDir "kit" -Name "ruyakit" -CMakeLists "shell\kit\CMakeLists.txt"))
+    & (Join-Path $PSScriptRoot "lint-translations.ps1") -LUpdateProject $projects
     Record "translation lint" ($LASTEXITCODE -eq 0)
 }
 
@@ -1601,6 +1603,9 @@ function Test-TestMembers {
     $lint = Join-Path $PSScriptRoot "lint-test-members.ps1"
     & $lint -RspFile $rspFile
     Record "test member lint" ($LASTEXITCODE -eq 0)
+    # RuyaKit's own tests in the kit's module context (RUY-1404).
+    & $lint -RspFile (Join-Path $ShellBuild "kit\.rcc\qmllint\ruyakit.rsp") -TestDir (Join-Path $Repo "shell\kit\tests") -CanaryType Theme
+    Record "test member lint (RuyaKit's tests)" ($LASTEXITCODE -eq 0)
 
     # Self-check: the lint must reject a test that waits on a member Storage does not expose (the
     # T-184 round-1 mistake: `wait(Storage.groupWindowMs + 200)` waited nothing because QML could
@@ -1643,7 +1648,7 @@ function Test-SoundThemes {
 
 # The rules live in scripts\lint-icons.ps1 (shared with CI).
 function Test-Icons {
-    Step "icon lint (shell\fonts\icons.txt and the Icon.qml table agree)"
+    Step "icon lint (shell\kit\fonts\icons.txt and the Icon.qml table agree)"
     & (Join-Path $PSScriptRoot "lint-icons.ps1")
     Record "icon lint" ($LASTEXITCODE -eq 0)
 }
@@ -1703,6 +1708,16 @@ function Test-Duplicates {
     Record "duplicate lint self-check (rejects a planted copy, passes a near-copy, shrinks the baseline)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-1404: shell\kit (RuyaKit) reaches no shell code and shares no file with it: scripts\lint-kit-boundary.ps1
+# (shared with CI). No build needed, so `docs` runs it too (revert-check -Mode docs).
+function Test-KitBoundary {
+    Step "kit boundary lint (shell\kit reaches no shell code and shares no file with it, RUY-1404)"
+    & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1")
+    Record "kit boundary lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1") -SelfTest
+    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a duplicate basename and a source in both modules are caught)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check
 # -Mode docs relies on it). Once per process: `test` (via Do-Shell) and `docs` each run them once.
 function Test-ScriptSelfChecks {
@@ -1726,6 +1741,7 @@ function Test-ScriptSelfChecks {
     Test-ShotsFilterAndRetry
     Test-QmlNameParsing
     Test-Duplicates
+    Test-KitBoundary
     Test-Ids
     Test-RegexAnchors
     Test-AppTable
@@ -1782,7 +1798,12 @@ function Do-Shell {
     # The report goes through Write-Host (the information stream), so a run redirected to a file keeps it.
     if ($lint.Text) { Write-Host $lint.Text }
     Record "qmllint" ($lint.ExitCode -eq 0)
+    Step "qmllint (RuyaKit module context, RUY-1404)"
+    $kitLint = Invoke-QmlLint "@$ShellBuild\kit\.rcc\qmllint\ruyakit.rsp"
+    if ($kitLint.Text) { Write-Host $kitLint.Text }
+    Record "qmllint (RuyaKit)" ($kitLint.ExitCode -eq 0)
     Test-QmlLintCapture
+    Test-RuyaKitModule
     # T-462: the probe path of `shots` (a window that presents no frames stops it), without a display:
     # the window is never shown, so the probe must report "no frames" even though offscreen draws.
     Step "Display probe self-check (no frames -> asleep)"
@@ -1790,6 +1811,31 @@ function Do-Shell {
     Test-ScriptSelfChecks
     Step "Qt Quick tests (offscreen)"
     Run-QmlTests $null
+}
+
+# RUY-1404 (ADR-015 A2): RuyaKit as the runtime extension carries it, a SHARED module configured from
+# shell\kit alone into its own build folder; tst_ruyakit links neither the kit nor its plugin, loads the
+# module from that folder offscreen, instantiates every type of the generated qmldir and checks that
+# ThemeSource drives the tokens.
+function Test-RuyaKitModule {
+    Step "RuyaKit dynamic module (shell\kit alone, SHARED; tst_ruyakit offscreen)"
+    $kitBuild = Join-Path $Repo "shell\build-kit-win"
+    if (-not (Test-Path (Join-Path $kitBuild "CMakeCache.txt"))) {
+        Invoke-Native "cmake configure (RuyaKit alone)" { & $script:CMake -S (Join-Path $Repo "shell\kit") -B $kitBuild -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" }
+    }
+    Invoke-Native "cmake build (RuyaKit alone)" { & $script:CMake --build $kitBuild --config Release -- -m '-v:minimal' -nologo }
+    if ($LASTEXITCODE -ne 0) { return }
+    $log = Join-Path $kitBuild "ruya-kittest.txt"
+    $saved = @{ QPA = $env:QT_QPA_PLATFORM; Services = $env:RUYA_SERVICES }
+    $env:QT_QPA_PLATFORM = "offscreen"; $env:RUYA_SERVICES = "mock"
+    try {
+        & (Join-Path $kitBuild "Release\tst_ruyakit.exe") -o "$log,txt" | Out-Null
+        $code = $LASTEXITCODE
+    } finally {
+        $env:QT_QPA_PLATFORM = $saved.QPA; $env:RUYA_SERVICES = $saved.Services
+    }
+    Get-Content $log | Where-Object { $_ -match '^(FAIL|XPASS|SKIP|Totals)|failure location|QWARN|QCRITICAL' } | ForEach-Object { Write-Host "    $_" }
+    Record "RuyaKit dynamic module test (tst_ruyakit)" ($code -eq 0)
 }
 
 # Every check that reads docs\ (text lint: all tracked files;

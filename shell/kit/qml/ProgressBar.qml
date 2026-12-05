@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // The inline progress bar (04 §5, extracted by RUY-465): a pill track in `glass` (or `trackColor`)
 // with a `glassBorder` hairline, `spaceS` high, and a fill in `text` (or `fillColor`) from the

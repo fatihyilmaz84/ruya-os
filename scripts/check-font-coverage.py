@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Fails when a character used in the shell's text is missing from a bundled Inter cut (T-145).
 
-Reads every character in shell/qml, shell/src and shell/i18n/*.ts (entities decoded) and checks
-it against the cmap of each shell/fonts/Inter-*.ttf, so a new string cannot silently fall back
+Reads every character in shell/qml, shell/src, shell/i18n/*.ts and RuyaKit's shell/kit (qml, src, i18n;
+entities decoded) and checks it against the cmap of each shell/kit/fonts/Inter-*.ttf, so a new string cannot silently fall back
 to another typeface. Pure standard library (reads cmap formats 4 and 12 itself), so it runs on
 the Windows host, in WSL and in CI:   python -I scripts/check-font-coverage.py [repo root]
 
-It also checks the two icon cuts (shell/fonts/MaterialSymbolsRounded*.ttf, T-206): no glyph may hold
+It also checks the two icon cuts (shell/kit/fonts/MaterialSymbolsRounded*.ttf, T-206): no glyph may hold
 two contours with the same points. The variable font draws the filled gear as two coincident
 contours of opposite direction, which renders speckled on Windows; scripts/subset-icons.sh merges
-overlaps and this fails if a cut is made without it. Every code point in shell/fonts/icons.txt must
+overlaps and this fails if a cut is made without it. Every code point in shell/kit/fonts/icons.txt must
 also have a glyph in both cuts (T-223): a name in the Icon.qml table without a glyph draws an empty box.
 No glyph may hold two contours of the same winding that overlap either (T-297): there the non-zero
 fill and the even-odd fill differ (a hole or speckles on a rasteriser that uses even-odd). The
@@ -303,7 +303,9 @@ def main():
         return 0
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     used = {}
-    for pat in ("shell/qml/**/*.qml", "shell/qml/**/*.js", "shell/i18n/*.ts", "shell/src/**/*.cpp", "shell/src/**/*.h"):
+    for pat in ("shell/qml/**/*.qml", "shell/qml/**/*.js", "shell/i18n/*.ts", "shell/src/**/*.cpp", "shell/src/**/*.h",
+                "shell/kit/qml/**/*.qml", "shell/kit/qml/**/*.js", "shell/kit/i18n/*.ts", "shell/kit/src/**/*.cpp",
+                "shell/kit/src/**/*.h"):
         for f in sorted(glob.glob(os.path.join(root, pat), recursive=True)):
             text = open(f, encoding="utf-8").read()
             if f.endswith(".ts"):
@@ -311,9 +313,9 @@ def main():
             for c in text:
                 if ord(c) >= 0x20 and c not in used:
                     used[c] = os.path.relpath(f, root).replace("\\", "/")
-    fonts = sorted(glob.glob(os.path.join(root, "shell/fonts/Inter-*.ttf")))
+    fonts = sorted(glob.glob(os.path.join(root, "shell/kit/fonts/Inter-*.ttf")))
     if not fonts:
-        raise SystemExit("check-font-coverage: no shell/fonts/Inter-*.ttf")
+        raise SystemExit("check-font-coverage: no shell/kit/fonts/Inter-*.ttf")
     bad = 0
     for font in fonts:
         cmap = cmap_of(font)
@@ -321,11 +323,11 @@ def main():
             if ord(c) not in cmap:
                 bad += 1
                 print("%s lacks U+%04X %r (first used in %s)" % (os.path.basename(font), ord(c), c, used[c]))
-    icon_fonts = sorted(glob.glob(os.path.join(root, "shell/fonts/MaterialSymbolsRounded*.ttf")))
+    icon_fonts = sorted(glob.glob(os.path.join(root, "shell/kit/fonts/MaterialSymbolsRounded*.ttf")))
     if not icon_fonts:
-        raise SystemExit("check-font-coverage: no shell/fonts/MaterialSymbolsRounded*.ttf")
+        raise SystemExit("check-font-coverage: no shell/kit/fonts/MaterialSymbolsRounded*.ttf")
     wanted = []
-    with open(os.path.join(root, "shell/fonts/icons.txt"), encoding="utf-8") as listing:
+    with open(os.path.join(root, "shell/kit/fonts/icons.txt"), encoding="utf-8") as listing:
         for line in listing:
             parts = line.split()
             if len(parts) >= 2 and not parts[0].startswith("#"):

@@ -38,11 +38,16 @@ set -u
 mkdir -p /work && cd /work && tar -xf /src.tar
 cmake -S shell -B shell/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYA_COMPOSITOR=ON -DRUYA_SOUNDS_RESOURCE=ON >/logs/build.log 2>&1 && cmake --build shell/build >>/logs/build.log 2>&1 || { tail -30 /logs/build.log; echo "STEP build: FAIL"; exit 10; }
 echo "STEP build: ok"
-if /usr/lib64/qt6/bin/qmllint --max-warnings 0 @shell/build/.rcc/qmllint/ruyashell.rsp >/logs/qmllint.log 2>&1; then echo "STEP qmllint: ok"
+if /usr/lib64/qt6/bin/qmllint --max-warnings 0 @shell/build/.rcc/qmllint/ruyashell.rsp >/logs/qmllint.log 2>&1 \
+   && /usr/lib64/qt6/bin/qmllint --max-warnings 0 @shell/build/kit/.rcc/qmllint/ruyakit.rsp >>/logs/qmllint.log 2>&1; then echo "STEP qmllint: ok"
 else tail -30 /logs/qmllint.log; echo "STEP qmllint: FAIL"; exit 10; fi
-if bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint >/logs/members.log 2>&1; then echo "STEP test member lint: ok"
+if bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint >/logs/members.log 2>&1 \
+   && bash scripts/lint-test-members.sh shell/build/kit/.rcc/qmllint/ruyakit.rsp /usr/lib64/qt6/bin/qmllint shell/kit/tests Theme >>/logs/members.log 2>&1; then echo "STEP test member lint: ok"
 else tail -30 /logs/members.log; echo "STEP test member lint: FAIL"; exit 10; fi
 export QT_QPA_PLATFORM=offscreen
+# RuyaKit alone, SHARED (RUY-1404): the dynamic-module test, as ci.yml runs it.
+if { cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit; } >/logs/kit.log 2>&1; then echo "STEP ruyakit module test: ok"
+else tail -30 /logs/kit.log; echo "STEP ruyakit module test: FAIL"; exit 10; fi
 if bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest >/logs/tests.log 2>&1; then echo "STEP qml tests: ok"; tail -3 /logs/tests.log
 else tail -40 /logs/tests.log; echo "STEP qml tests: FAIL"; exit 10; fi
 EOS

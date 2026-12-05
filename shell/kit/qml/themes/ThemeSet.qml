@@ -6,7 +6,7 @@ import QtQuick
 // the list and this file agree). Not themeable and so not here: sizes, type, motion, the focus
 // ring width, and the white art effects (card sheen, glare, shimmer).
 QtObject {
-    required property string key         // stored in DeviceSettings.theme
+    required property string key         // ThemeSource.theme (the shell stores it in DeviceSettings.theme)
     required property string label       // shown in Settings (translated by the caller)
 
     // 0 for a dark theme, 1 for a light one: switches Backdrop's gradient and a few art values.

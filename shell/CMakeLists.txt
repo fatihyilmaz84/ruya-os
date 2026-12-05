@@ -22,20 +22,26 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Network Quick Multimedia DBus Lingu
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.9)
     find_package(Qt6 6.9 REQUIRED COMPONENTS GuiPrivate)
 endif()
-# ShaderTools builds the liquid pill's shader (T-205). It is optional: without it the .qsb is not
-# in the module, the ShaderEffect reports an error and GlassPill shows the plain pill.
-find_package(Qt6 6.8 OPTIONAL_COMPONENTS ShaderTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
-# Everything except main() is a static QML module, so the app and the tests share it.
+# RuyaKit (ADR-015, RUY-1404): the tokens, the glass family and the components the shell shares with
+# apps, a QML module of its own built from shell/kit once (STATIC here). RuyaShell re-exports it
+# (IMPORTS below), so a shell file needs no `import RuyaKit`. A file is listed in one of the two
+# modules only (scripts/lint-kit-boundary.ps1).
+add_subdirectory(kit)
+# The kit's strings are in its own catalogue (kit/i18n), so the shell's lupdate leaves its targets out.
+set_property(DIRECTORY kit PROPERTY QT_EXCLUDE_FROM_TRANSLATION ON)
+
+# Everything except main() and the kit is a static QML module, so the app and the tests share it.
 qt_add_library(ruyashell STATIC)
 
-set_source_files_properties(qml/Theme.qml qml/Sfx.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/Glyphs.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/CapsText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/BackKey.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/RunnerText.qml qml/InstallationText.qml qml/PermissionText.qml qml/AppName.qml qml/GlareGate.qml qml/LiquidGate.qml qml/IdleClock.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/ItemOffset.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Sfx.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/RunnerText.qml qml/InstallationText.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyashell
     URI RuyaShell
     VERSION 1.0
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RuyaShell   # lets qmllint resolve the module
+    IMPORTS RuyaKit   # every `import RuyaShell` sees RuyaKit's types too
     SOURCES
         src/backend/RequestSequence.h
         src/backend/ServicesChoice.h
@@ -44,6 +50,7 @@ qt_add_qml_module(ruyashell
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
         src/profiles/Profiles.h src/profiles/Profiles.cpp
         src/settings/DeviceSettings.h src/settings/DeviceSettings.cpp
+        src/settings/ShellThemeSource.h src/settings/ShellThemeSource.cpp
         src/system/SystemInfo.h src/system/SystemInfo.cpp
         src/system/SystemDetailsBackend.h
         src/system/MockSystemDetailsBackend.h src/system/MockSystemDetailsBackend.cpp
@@ -149,14 +156,8 @@ qt_add_qml_module(ruyashell
     QML_FILES
         qml/Main.qml
         qml/Shell.qml
-        qml/Theme.qml
-        qml/themes/ThemeSet.qml
-        qml/themes/Themes.qml
-        qml/themes/ThemeMath.qml
         qml/Sfx.qml
         qml/AmbientLoop.qml
-        qml/BackKey.qml
-        qml/ItemOffset.qml
         qml/ThermalText.qml
         qml/DriveHealth.qml
         qml/Notifications.qml
@@ -166,7 +167,6 @@ qt_add_qml_module(ruyashell
         qml/BluetoothText.qml
         qml/ProfileStatus.qml
         qml/SoundThemeText.qml
-        qml/CapsText.qml
         qml/DisplayText.qml
         qml/ModeConfirm.qml
         qml/ModePicker.qml
@@ -174,7 +174,6 @@ qt_add_qml_module(ruyashell
         qml/PerformanceReadout.qml
         qml/ToastLayer.qml
         qml/VolumeOsd.qml
-        qml/Badge.qml
         qml/PlayTrust.qml
         qml/PlayCopy.qml
         qml/RunnerText.qml
@@ -191,7 +190,6 @@ qt_add_qml_module(ruyashell
         qml/TrailerPlayer.qml
         qml/PlayerChip.qml
         qml/ButtonGlyph.qml
-        qml/Glyphs.qml
         qml/HintBar.qml
         qml/Backdrop.qml
         qml/WallpaperLayer.qml
@@ -212,7 +210,6 @@ qt_add_qml_module(ruyashell
         qml/RemapCapture.qml
         qml/StickPage.qml
         qml/StickPlot.qml
-        qml/ProgressBar.qml
         qml/ProfileCard.qml
         qml/PinPad.qml
         qml/TextEntry.qml
@@ -234,27 +231,14 @@ qt_add_qml_module(ruyashell
         qml/PrimaryButton.qml
         qml/SecondaryButton.qml
         qml/SectionNav.qml
-        qml/FocusGlide.qml
-        qml/LiquidGlass.qml
-        qml/LiquidGate.qml
         qml/IdleClock.qml
         qml/ScreenSaver.qml
         qml/PowerSavingPane.qml
-        qml/GlassPill.qml
         qml/GlyphHalo.qml
         qml/TopBarInk.qml
         qml/TopBarLight.qml
-        qml/GlassLayers.qml
-        qml/GlassRim.qml
-        qml/GlassShadow.qml
-        qml/GlassSheet.qml
         qml/TextSheet.qml
         qml/GameAbout.qml
-        qml/ModalLayer.qml
-        qml/CardFocusLayers.qml
-        qml/SmoothMask.qml
-        qml/GlareGate.qml
-        qml/Icon.qml
         qml/BatteryChip.qml
         qml/BatteryMore.qml
         qml/BatteryListModal.qml
@@ -318,11 +302,8 @@ qt_add_qml_module(ruyashell
         qml/controls/ChoiceRow.qml
         qml/controls/SliderRow.qml
         qml/controls/GlyphNote.qml
-        qml/controls/GroupLabel.qml
-        qml/controls/SettingNote.qml
         qml/controls/ThemeRow.qml
     RESOURCES
-        assets/glass-grain.png
         src/gamesettings/mock-game-settings.json
         assets/wallpapers/catalog.json
         assets/wallpapers/dusk.jpg
@@ -331,12 +312,6 @@ qt_add_qml_module(ruyashell
         assets/wallpapers/lagoon.jpg
         assets/wallpapers/orchid.jpg
         assets/wallpapers/daybreak.jpg
-        fonts/MaterialSymbolsRounded.ttf
-        fonts/MaterialSymbolsRoundedFilled.ttf
-        fonts/Inter-Regular.ttf
-        fonts/Inter-Light.ttf
-        fonts/Inter-SemiBold.ttf
-        fonts/Inter-Bold.ttf
 )
 
 if(RUYA_SOUNDS_RESOURCE)
@@ -362,26 +337,18 @@ if(RUYA_SOUNDS_RESOURCE)
     )
 endif()
 
-# Precompiled shaders (04 §3.8 liquid pill, T-205): GLSL 440 -> .qsb for every backend, embedded at
-# qrc:/qt/qml/RuyaShell/qml/shaders/, next to the QML files. Never inline GLSL in QML.
-if(TARGET Qt6::ShaderTools)
-    qt_add_shaders(ruyashell "ruyashell_shaders"
-        PREFIX "/qt/qml/RuyaShell/qml"
-        FILES shaders/liquid.frag
-    )
-else()
-    message(WARNING "Qt6 ShaderTools not found: the liquid pill falls back to the plain pill")
-endif()
-
 # qmltyperegistrar includes the QML_ELEMENT headers by file name.
 target_include_directories(ruyashell PUBLIC src/backend src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform)
 # Qt6::GuiPrivate: ScreenPower calls QPlatformScreen::setPowerState (DPMS under eglfs_kms, T-202).
 target_include_directories(ruyashell PUBLIC src/performance)   # T-451
 target_link_libraries(ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::DBus Qt6::GuiPrivate)
+# ShellThemeSource (src/settings) is the shell's provider of RuyaKit's ThemeSource.
+target_link_libraries(ruyashell PUBLIC ruyakit)
 
 # Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
 # English is the source language, but its .ts carries the plural forms ("1 attempt left").
-# To add a language: add i18n/ruyashell_<code>.ts here, add the code to DeviceSettings::isValidLanguage
+# RuyaKit's strings have their own catalogue (kit/i18n/ruyakit_<lang>.ts, kit/CMakeLists.txt).
+# To add a language: add i18n/ruyashell_<code>.ts here and kit/i18n/ruyakit_<code>.ts there, add the code to DeviceSettings::isValidLanguage
 # and to the language rows (SystemPane.qml, Setup.qml). Refresh the .ts files with:
 #   cmake --build build-win --config Release --target update_translations
 qt_add_translations(ruyashell
@@ -413,9 +380,10 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
 endif()
 
 qt_add_executable(ruya-shell src/main.cpp)
-target_link_libraries(ruya-shell PRIVATE Qt6::Gui Qt6::Quick ruyashellplugin)
+target_link_libraries(ruya-shell PRIVATE Qt6::Gui Qt6::Quick ruyashellplugin ruyakitplugin)
 target_include_directories(ruya-shell PRIVATE src/sound)   # --check-sound-theme (T-227) uses the checker without the UI
 target_include_directories(ruya-shell PRIVATE src/system)  # the systemd watchdog (RUY-483), started from main.cpp
+target_include_directories(ruya-shell PRIVATE src/settings kit/src)   # ShellThemeSource and RuyaKit.h (fonts, RUY-1404)
 
 # A module of its own, outside RuyaShell, so qmllint, lupdate and the tests (Windows) never see it.
 if(RUYA_COMPOSITOR)
@@ -442,7 +410,7 @@ endif()
 include(GNUInstallDirs)
 install(TARGETS ruya-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # Licences of the bundled fonts (T-157, T-145) and wallpapers (T-208).
-install(FILES fonts/LICENSE-MaterialSymbols.txt fonts/OFL-Inter.txt assets/wallpapers/LICENSE-Wallpapers.txt DESTINATION share/licenses/ruyaos)
+install(FILES assets/wallpapers/LICENSE-Wallpapers.txt DESTINATION share/licenses/ruyaos)   # the fonts' licences: kit/CMakeLists.txt
 # The bundled sound theme (T-227): the shell looks in /usr/share/ruyaos/sounds first (a Qt resource is the fallback).
 install(DIRECTORY sounds/dreamglass DESTINATION share/ruyaos/sounds)
 install(FILES sounds/dreamglass/LICENSE-Sounds.txt DESTINATION share/licenses/ruyaos)
@@ -451,8 +419,8 @@ if(RUYA_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS QuickTest)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
-    target_link_libraries(tst_ruyashell PRIVATE Qt6::Quick Qt6::QuickTest ruyashellplugin)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/backend)   # the theme-persistence check in tst_main.cpp
+    target_link_libraries(tst_ruyashell PRIVATE Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin)
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/backend kit/src)   # the theme-persistence check; ShellThemeSource, RuyaKit.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

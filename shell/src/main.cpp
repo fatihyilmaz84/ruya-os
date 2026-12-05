@@ -1,10 +1,11 @@
+#include "RuyaKit.h"
+#include "ShellThemeSource.h"
 #include "SoundThemeCheck.h"
 #include "SystemdWatchdog.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QFile>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -15,6 +16,7 @@
 #include <cstdio>
 
 Q_IMPORT_QML_PLUGIN(RuyaShellPlugin)
+Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
 #ifdef RUYA_COMPOSITOR
 Q_IMPORT_QML_PLUGIN(RuyaCompositorPlugin)
 #endif
@@ -85,19 +87,10 @@ int main(int argc, char *argv[])
     app.setApplicationName(QStringLiteral("ruya-shell"));
     app.setOrganizationDomain(QStringLiteral("ruyaos.org"));
 
-    // The icon font cuts (04 §3.7, T-157) must be registered before the engine draws any text.
-    for (const char *file : {"MaterialSymbolsRounded.ttf", "MaterialSymbolsRoundedFilled.ttf"}) {
-        const QString path = QStringLiteral(":/qt/qml/RuyaShell/fonts/") + QLatin1String(file);
-        if (QFontDatabase::addApplicationFont(path) < 0)
-            qWarning("ruya-shell: cannot load font %s", file);
-    }
-    // Inter (04 §3.2, T-145) is the default font, so every Text and control inherits it.
-    for (const char *file : {"Inter-Regular.ttf", "Inter-Light.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf"}) {
-        const QString path = QStringLiteral(":/qt/qml/RuyaShell/fonts/") + QLatin1String(file);
-        if (QFontDatabase::addApplicationFont(path) < 0)
-            qWarning("ruya-shell: cannot load font %s", file);
-    }
-    QGuiApplication::setFont(QFont(QStringLiteral("Inter")));
+    // The icon cuts (04 §3.7) and Inter (04 §3.2, the default font) must be registered before the
+    // engine draws any text; RuyaKit's tokens follow DeviceSettings and Display (ADR-015, RUY-1404).
+    RuyaKit::loadFonts();
+    ShellThemeSource::install();
 
     QCommandLineParser parser;
     parser.addHelpOption();

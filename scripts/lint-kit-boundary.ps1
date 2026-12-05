@@ -1,0 +1,172 @@
+# RuyaKit boundary lint (ADR-015 A1/A2, RUY-1404): shell/kit is the console's QML module for the shell AND
+# for apps, so nothing in it may reach into the shell. Findings:
+#   (a) a kit .qml/.js file that imports RuyaShell, or reads a member of a shell-only singleton
+#       (`DeviceSettings.theme`, `Shell.u`, ...): a member access in code; the bare word in a comment or a
+#       string stays legal, so prose may name them; or names a type of shell/qml in code (`p as ModalLayer`);
+#   (b) a kit .h/.cpp that includes a shell header (a quoted include that is not a file under shell/kit, or
+#       any include named like a header under shell/src or shell/compositor); Qt and system headers are fine;
+#   (c) a file name (.qml, .js, .h, .cpp) under both shell/{qml,src} and shell/kit (two copies, and for a
+#       singleton two instances: Theme out of step), or a source listed in both CMake modules.
+# The kit reads the host only through ThemeSource (and, Kit-1b, its Sfx and Input adapters).
+#
+# Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
+# Exit code 0 = clean, 1 = findings. -SelfTest plants each kind of finding in a temporary tree.
+#
+#   .\scripts\lint-kit-boundary.ps1 [-Root <repo>] [-SelfTest]
+param(
+    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [switch]$SelfTest
+)
+. (Join-Path $PSScriptRoot "lib-qml-text.ps1")
+
+# The shell's singletons the kit must never read (lead-58/64): its settings, services and routing.
+$ShellOnly = 'DeviceSettings|Input|Audio|Session|Store|Shell|KeyRouter|Display|SoundThemes|Library'
+$MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
+$ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
+$IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
+
+function Get-Rel([string]$path, [string]$base) { return $path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/' }
+
+# The 1-based line of a character offset.
+function Get-LineOf([string]$text, [int]$index) { return ($text.Substring(0, $index) -split "`n").Count }
+
+# The files a CMakeLists.txt names (relative paths ending in a source or resource extension), resolved.
+function Get-CMakeSources([string]$cmakeFile) {
+    $dir = Split-Path -Parent $cmakeFile
+    $text = [IO.File]::ReadAllText($cmakeFile) -replace '(?m)#.*$', ''   # CMake comments
+    foreach ($m in [regex]::Matches($text, '(?<![\w/.$}])([\w./-]+\.(?:qml|js|h|cpp|png|jpg|ttf|frag|json|ts|wav|flac))\b')) {
+        $p = $m.Groups[1].Value
+        if ($p -match '^\.\./') { continue }   # a helper outside the module folder (../cmake/...)
+        [IO.Path]::GetFullPath((Join-Path $dir $p))
+    }
+}
+
+function Invoke-Lint([string]$repo) {
+    $shell = Join-Path $repo "shell"
+    $kit = Join-Path $shell "kit"
+    $findings = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path $kit)) { $findings.Add("shell/kit: no such folder"); return $findings }
+    $kitFiles = @(Get-ChildItem $kit -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' })
+
+    # (a) QML: no RuyaShell import, no member access on a shell-only singleton, no shell QML type
+    # (`p as ModalLayer`: RuyaShell's types do not exist where an app loads the kit).
+    $shellTypes = @()
+    $shellQml = Join-Path $shell "qml"
+    if (Test-Path $shellQml) { $shellTypes = @(Get-ChildItem $shellQml -Recurse -File -Filter *.qml | ForEach-Object { $_.BaseName } | Sort-Object -Unique) }
+    $typeRe = $null
+    if ($shellTypes.Count -gt 0) { $typeRe = [regex]('(?<![\w.])(' + (($shellTypes | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![\w])(?!\s*\.)') }
+    foreach ($f in ($kitFiles | Where-Object { $_.Extension -eq ".qml" -or $_.Extension -eq ".js" })) {
+        $code = ConvertTo-CodeOnly ([IO.File]::ReadAllText($f.FullName))
+        # Strings out too: "Shell.qml" in a message is prose.
+        $code = [regex]::Replace($code, '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
+        $rel = Get-Rel $f.FullName $repo
+        foreach ($m in $ImportRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): imports RuyaShell; the kit sees the host only through ThemeSource") }
+        foreach ($m in $MemberRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): reads $($m.Groups[1].Value).*, a shell-only singleton; take it from ThemeSource (or the kit's adapters)") }
+        if ($typeRe) {
+            foreach ($m in $typeRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): uses $($m.Groups[1].Value), a type of shell/qml; move the type into the kit or leave it out") }
+        }
+    }
+
+    # (b) C++: includes only kit files, Qt and the system.
+    $kitNames = @{}
+    foreach ($f in $kitFiles) { $kitNames[$f.Name] = $true }
+    $shellHeaders = @{}
+    foreach ($d in @((Join-Path $shell "src"), (Join-Path $shell "compositor"))) {
+        if (Test-Path $d) { foreach ($h in Get-ChildItem $d -Recurse -File -Filter *.h) { $shellHeaders[$h.Name] = $true } }
+    }
+    foreach ($f in ($kitFiles | Where-Object { $_.Extension -eq ".h" -or $_.Extension -eq ".cpp" })) {
+        $code = [IO.File]::ReadAllText($f.FullName)
+        $rel = Get-Rel $f.FullName $repo
+        foreach ($m in $IncludeRe.Matches($code)) {
+            $name = Split-Path -Leaf $m.Groups[2].Value
+            $quoted = ($m.Groups[1].Value -eq '"')
+            if ($shellHeaders.ContainsKey($name) -and -not $kitNames.ContainsKey($name)) {
+                $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes the shell header $($m.Groups[2].Value)")
+            } elseif ($quoted -and -not $kitNames.ContainsKey($name) -and $name -notmatch '\.moc$|^moc_') {
+                $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes `"$($m.Groups[2].Value)`", which is not a file of shell/kit")
+            }
+        }
+    }
+
+    # (c) one copy: no file name in both trees, no source in both CMake modules.
+    $shellNames = @{}
+    foreach ($d in @((Join-Path $shell "qml"), (Join-Path $shell "src"))) {
+        if (Test-Path $d) {
+            foreach ($f in Get-ChildItem $d -Recurse -File | Where-Object { $_.Extension -in @(".qml", ".js", ".h", ".cpp") }) {
+                $shellNames[$f.Name] = Get-Rel $f.FullName $repo
+            }
+        }
+    }
+    foreach ($f in ($kitFiles | Where-Object { $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) {
+        if ($shellNames.ContainsKey($f.Name)) {
+            $findings.Add("$(Get-Rel $f.FullName $repo): $($f.Name) is also $($shellNames[$f.Name]); one copy, in the kit")
+        }
+    }
+    $shellCMake = Join-Path $shell "CMakeLists.txt"
+    $kitCMake = Join-Path $kit "CMakeLists.txt"
+    if ((Test-Path $shellCMake) -and (Test-Path $kitCMake)) {
+        $inKit = @{}
+        foreach ($p in (Get-CMakeSources $kitCMake)) { $inKit[$p.ToLowerInvariant()] = $true }
+        foreach ($p in (Get-CMakeSources $shellCMake)) {
+            if ($inKit.ContainsKey($p.ToLowerInvariant())) { $findings.Add("shell/CMakeLists.txt lists $(Get-Rel $p $repo), a source of the RuyaKit module (shell/kit/CMakeLists.txt)") }
+        }
+    }
+    return $findings
+}
+
+if ($SelfTest) {
+    $failed = @()
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-kit-boundary-" + [guid]::NewGuid().ToString("N"))
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    function Write-Fx([string]$rel, [string]$text) {
+        $p = Join-Path $fx $rel
+        New-Item -ItemType Directory -Force (Split-Path -Parent $p) | Out-Null
+        [IO.File]::WriteAllText($p, $text, $utf8)
+    }
+    function Reset-Fx {
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+        # A clean tree: prose naming the shell is legal, Qt and kit includes are legal.
+        Write-Fx "shell/kit/qml/Tok.qml" "import QtQuick`n// follows DeviceSettings.theme through ThemeSource (Shell.qml reads it)`nQtObject {`n    readonly property string t: ThemeSource.theme`n    readonly property string s: `"see Shell.u`"`n}`n"
+        Write-Fx "shell/kit/src/Kit.h" "#pragma once`n#include `"KitGlobal.h`"`n#include <QObject>`n#include <functional>`n"
+        Write-Fx "shell/kit/src/KitGlobal.h" "#pragma once`n"
+        Write-Fx "shell/kit/CMakeLists.txt" "qt_add_qml_module(k URI RuyaKit SOURCES src/Kit.h QML_FILES qml/Tok.qml)`n"
+        Write-Fx "shell/qml/Page.qml" "import QtQuick`nimport RuyaShell`nItem { opacity: DeviceSettings.reducedMotion ? 1 : 0 }`n"
+        Write-Fx "shell/src/settings/DeviceSettings.h" "#pragma once`n"
+        Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell SOURCES src/settings/DeviceSettings.h QML_FILES qml/Page.qml)`nadd_subdirectory(kit)`n"
+    }
+    $cases = [ordered]@{
+        "a member access on a shell singleton" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nQtObject { readonly property real s: Display.uiScaleFactor }`n" }, 'reads Display\.\*')
+        "a shell QML type" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nItem { function layer(p) { return p as Page } }`n" }, 'uses Page, a type of shell/qml')
+        "an import of RuyaShell" =@({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nimport RuyaShell`nQtObject {}`n" }, 'imports RuyaShell')
+        "a shell #include" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"DeviceSettings.h`"`n" }, 'includes the shell header DeviceSettings\.h')
+        "a duplicate basename" = @({ Write-Fx "shell/qml/Tok.qml" "import QtQuick`nQtObject {}`n" }, 'Tok\.qml is also shell/qml/Tok\.qml')
+        "a source in both CMake modules" = @({ Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell QML_FILES qml/Page.qml kit/qml/Tok.qml)`n" }, 'lists shell/kit/qml/Tok\.qml, a source of the RuyaKit module')
+    }
+    try {
+        Reset-Fx
+        $clean = @(Invoke-Lint $fx)
+        if ($clean.Count -ne 0) { $failed += "the clean tree has findings: $($clean -join '; ')" }
+        foreach ($name in $cases.Keys) {
+            Reset-Fx
+            & $cases[$name][0]
+            $out = @(Invoke-Lint $fx)
+            if (-not ($out | Where-Object { $_ -match $cases[$name][1] })) { $failed += "$name was not caught ($($out -join '; '))" }
+            elseif ($out.Count -ne 1) { $failed += "$name gave $($out.Count) findings, expected 1 ($($out -join '; '))" }
+        }
+    } finally {
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    }
+    foreach ($f in $failed) { Write-Host "    self-test: $f" -ForegroundColor Red }
+    if ($failed.Count -gt 0) { exit 1 }
+    Write-Host "    kit boundary self-test: ok (clean tree, $($cases.Count) planted findings caught)"
+    exit 0
+}
+
+$found = @(Invoke-Lint ([IO.Path]::GetFullPath($Root)))
+foreach ($f in $found) { Write-Host "    $f" -ForegroundColor Yellow }
+if ($found.Count -gt 0) {
+    Write-Host "    shell/kit is RuyaKit, shared with apps: it reads the host through ThemeSource only (scripts/lint-kit-boundary.ps1)."
+    exit 1
+}
+Write-Host "    ok: shell/kit reaches no shell code and shares no file with it"
+exit 0
