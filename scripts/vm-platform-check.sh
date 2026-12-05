@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch roms sandbox
-# needs: profile check identity deputy perms romlaunch roms sandbox
+# modes: check clean identity deputy perms romlaunch roms rom-reader sandbox
+# needs: profile check identity deputy perms romlaunch roms rom-reader sandbox
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -56,6 +56,15 @@
 # a missing id both answer not-allowed, and the door holds as many fds after the replies as before them; after root's
 # ClearPermission of the single file's key the next OpenRom of it is not-allowed while the fds A kept still read the
 # planted bytes. The keys, the apps and the seeded entries are removed at the end.
+# Mode `rom-reader` (RUY-1308, ADR-048 A11 point 7): the sample samples/rom-reader, built on a Linux host (the image has
+# no compiler: `make -C samples/rom-reader rom-reader` in FedoraLinux-44) and copied next to this script as rom-reader
+# (without it the mode exits 2, SKIPPED, and says so). vm-roms-check.sh seed plants its nes entries as for `roms`; the
+# sample runs as a Flatpak whose only permission is --system-talk-name=org.ruyaos.Platform1 and whose test runtime is
+# the binary and its libraries (lib/vm-flatpak-rt.sh, no host-os); started through Session1, it asks for a pick of nes,
+# the shell's answer (ListAccessRequests, then AnswerAccess once with the seeded two-disc set, as ruya-shell) grants
+# it, and it prints each of the five members' name, size and sha1 read from its fd, as the record says and equal to
+# the planted bytes; the path it would open is the m3u's link in /run/user/<uid>/ruya-roms/<id>/, and every member
+# opens by its name next to it. The app and the seeded entries are removed at the end.
 # Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the per-app half RUY-1482's, amendment
 # (b), (g); the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
 # /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
@@ -78,6 +87,7 @@
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh root@127.0.0.1:/root/
+#   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
@@ -115,6 +125,11 @@ sb_app=org.ruyaos.TestSandboxEscape
 # The per-app half (RUY-1482): its fixture, installed through Store1 from a signed remote of its own.
 sf_app=org.ruyaos.TestSandboxFloor
 sf_remote=ruya-sandbox-floor-test
+# rom-reader (RUY-1308): the sample samples/rom-reader, built on a Linux host and copied next to this script.
+rr_app=org.ruyaos.TestRomReader
+rr_bin="${PLAT_ROM_READER:-$here/rom-reader}"
+# How long rom-reader gets to ask and to finish (the host tests shorten it).
+rr_wait="${PLAT_RR_WAIT:-60}"
 steam_wait="${PLAT_STEAM_WAIT:-120}"
 # CAP_DAC_READ_SEARCH (bit 2) and CAP_SYS_PTRACE (bit 19), as /proc/<pid>/status shows a set.
 helper_caps=0000000000080004
@@ -129,7 +144,7 @@ door_priv="--reuid=$door_user --regid=$door_user --clear-groups"
 as_door() { setpriv $door_priv -- "$@"; }
 
 drop_apps() {
-    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$rt"; do
+    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$rr_app" "$rt"; do
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
     flatpak override --system --reset "$sf_app" >/dev/null 2>&1
@@ -819,6 +834,80 @@ check_roms() {
     [ "$line" = "heldfd $p_one" ] && ok "the fds of the earlier OpenRom still read the planted bytes" || bad "the held fds after the withdrawal: '$line', want 'heldfd $p_one'"
 }
 
+# RUY-1308 (ADR-048 A11 point 7): the sample samples/rom-reader as a Flatpak, its only permission
+# --system-talk-name=org.ruyaos.Platform1, its runtime the sample's binary and the libraries it loads (the
+# runtime lib; no host-os). It asks for a pick of nes; the shell's answer (AnswerAccess once, as ruya-shell)
+# gives it the seeded two-disc set (vm-roms-check.sh seed, as roms plants it), and it prints each member's
+# name, size and sha1 read from its fd, as the record says, and the path an emulator opens: the m3u's link
+# in its own runtime folder, every member reading through that folder as through its fd.
+rr_build() {
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program "$rr_bin" && rt_export || return 1
+    mkdir -p "$work/$rr_app/files/bin" "$work/$rr_app/var"
+    cat > "$work/$rr_app/files/bin/run" <<'EOF'
+#!/bin/sh
+exec /usr/bin/rom-reader --pick nes > "$XDG_DATA_HOME/platform.log" 2>&1
+EOF
+    chmod 755 "$work/$rr_app/files/bin/run"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$rr_app" "$rt" "$rt" > "$work/$rr_app/metadata"
+    flatpak build-finish --command=run --system-talk-name="$dest" "$work/$rr_app" >/dev/null 2>&1 || return 1
+    flatpak build-export "$work/repo" "$work/$rr_app" stable >/dev/null 2>&1
+}
+rr_inst=""
+rr_clean() {
+    [ -n "$rr_inst" ] && stop_app "$rr_inst"
+    stop_all; drop_apps
+    [ -n "${home:-}" ] && rm -f "$(log_of "$rr_app")"
+    bash "$roms_check" clean >/dev/null 2>&1
+}
+check_rom_reader() {
+    local ids set out log req line m sha n want
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    ids="$(bash "$roms_check" seedids)"; set="${ids%% *}"
+    out="$(bash "$roms_check" seed 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries" \
+        || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    rr_build && ok "the rom-reader fixture is built (its runtime: the sample and its libraries)" || { bad "cannot build the rom-reader fixture"; return; }
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return; }
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$rr_app" >"$work/install.log" 2>&1 \
+        && ok "rom-reader installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of rom-reader failed"; return; }
+    log="$(log_of "$rr_app")"; rm -f "$log"
+    out="$(launch "$rr_app")"; rr_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$rr_inst" ] && ok "Launch rom-reader: ok ($rr_inst)" || { bad "Launch rom-reader: $out"; return; }
+    wait_line "$rr_app" '^RequestRomAccess: ' "$rr_wait" || { bad "rom-reader did not ask: $(tr '\n' ' ' < "$log" 2>&1)"; return; }
+    line="$(grep '^RequestRomAccess: ' "$log")"
+    [ "$line" = "RequestRomAccess: ok" ] && ok "RequestRomAccess(\"pick\") from the sandbox: ok" || { bad "RequestRomAccess from the sandbox: '$line'"; return; }
+
+    echo "--- the player picks the seeded set, only this time (AnswerAccess as the shell)"
+    req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
+    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request" || { bad "ListAccessRequests as the shell names no request"; return; }
+    out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$set")"
+    [ "$out" = 's "ok"' ] && ok "AnswerAccess once $set: ok" || { bad "AnswerAccess once $set: $out"; return; }
+    wait_line "$rr_app" '^(done|no ROM|.*NOT as the record says|cannot make the folder)' "$rr_wait" \
+        || { bad "rom-reader did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return; }
+    line="$(grep '^RomAccessResponse: ' "$log")"
+    [ "$line" = "RomAccessResponse: ok" ] && ok "RomAccessResponse: ok" || bad "RomAccessResponse: '$line'"
+
+    echo "--- each member read from its fd: the planted bytes, as the record says"
+    n=0
+    for m in $(planted_of "$set" | tr ',' ' '); do
+        # sha1sum marks a name it read in binary mode with '*' (Git Bash does, the host tests run there).
+        sha="${m#*=}"; m="${m%%=*}"; m="${m#\*}"; n=$((n + 1))
+        want="member $m: $(stat -c %s "$roms_coll/nes/$set/$m") bytes, sha1 $sha, as the record says"
+        grep -qxF "$want" "$log" && ok "$want" || bad "rom-reader on $m: '$(grep "^member $m: " "$log")', want '$want'"
+        grep -qxF "through the folder: $m reads as its fd" "$log" && ok "$m opens by its name next to the path" \
+            || bad "through the folder, $m: '$(grep "^through the folder: $m " "$log")'"
+    done
+    [ "$n" = 5 ] && ok "the seeded set has its five members" || bad "the seeded set has $n members, want 5"
+    line="$(grep '^open this: ' "$log")"
+    case "$line" in
+    "open this: /run/user/"*"/ruya-roms/$set/set.m3u") ok "the path to open is the m3u's link in the app's runtime folder ($line)" ;;
+    *) bad "the path to open: '$line', want 'open this: /run/user/<uid>/ruya-roms/$set/set.m3u'" ;;
+    esac
+    grep -q 'NOT as the record says' "$log" && bad "a member is not as its record says: $(grep 'NOT as' "$log" | head -1)"
+    grep -qx done "$log" && ok "rom-reader is done" || bad "rom-reader did not end with done: $(tail -n 2 "$log" | tr '\n' ' ')"
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -847,13 +936,21 @@ roms)
     check_roms
     ro_clean
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+rom-reader)
+    # Built on a Linux host, never here (the image has no compiler): without it the check cannot run.
+    [ -x "$rr_bin" ] || { echo "SKIPPED: no rom-reader at $rr_bin: build it in FedoraLinux-44 with 'make -C samples/rom-reader rom-reader' and copy it next to this script"; exit 2; }
+    signed_in || exit 1
+    stop_all; drop_apps
+    check_rom_reader
+    rr_clean
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 sandbox)
     signed_in || exit 1
     check_sandbox
     drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|sandbox]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|sandbox]"; exit 2 ;;
 esac
 
 echo "--- the service"
