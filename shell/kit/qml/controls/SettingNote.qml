@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // The note under a setting row (RUY-590, 04 §5 "Note under a row"): one explanatory sentence in `text`,
 // `typeCaption`, wrapped at the pane column's width, never focusable. `text` colour, not `textDim`: the

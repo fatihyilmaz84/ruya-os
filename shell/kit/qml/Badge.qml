@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Small status pill (04 §5): one or two words in caps. kind: neutral | success | info | warning | error (RUY-802).
 Rectangle {

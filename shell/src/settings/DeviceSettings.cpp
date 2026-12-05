@@ -1,5 +1,7 @@
 #include "DeviceSettings.h"
 
+#include "RuyaKit.h"
+
 #include <QCoreApplication>
 #include <QLocale>
 #include <QMetaObject>
@@ -92,6 +94,7 @@ void DeviceSettings::init()
 DeviceSettings::~DeviceSettings()
 {
     QCoreApplication::removeTranslator(&m_translator);
+    QCoreApplication::removeTranslator(&m_kitTranslator);
 }
 
 DeviceSettings *DeviceSettings::create(QQmlEngine *qmlEngine, QJSEngine *)
@@ -106,6 +109,7 @@ DeviceSettings *DeviceSettings::create(QQmlEngine *qmlEngine, QJSEngine *)
 }
 
 // English is the source language; its .qm only adds the plural forms, so it is installed too.
+// Two catalogues: the shell's and RuyaKit's (the kit's own strings: theme and pad button names).
 void DeviceSettings::applyLanguage(bool retranslate)
 {
     // Numbers and sizes (Storage::formatBytes) follow the shell language, not the system's.
@@ -115,6 +119,11 @@ void DeviceSettings::applyLanguage(bool retranslate)
         qWarning("ruya-shell: no translation for '%s'", qPrintable(m_language));
     else
         QCoreApplication::installTranslator(&m_translator);
+    QCoreApplication::removeTranslator(&m_kitTranslator);
+    if (!RuyaKit::loadTranslation(&m_kitTranslator, m_language))
+        qWarning("ruya-shell: no RuyaKit translation for '%s'", qPrintable(m_language));
+    else
+        QCoreApplication::installTranslator(&m_kitTranslator);
     if (retranslate && m_engine)
         m_engine->retranslate();
 }

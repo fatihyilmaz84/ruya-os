@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
+import RuyaKit
 
 // Stand-in for hero artwork: slow-drifting soft colour fields tinted by the focused tile.
 // Cheap to render (a few rectangles). On a page (`blurred`) the fields are shown through one

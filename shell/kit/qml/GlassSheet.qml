@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // The glass sheet of a picker modal (04 §3.6, §3.7, T-272): `glassStrong` over a blurred crop of
 // the shared L0 layer, rounded by a mask, with the tint of a modal (`GlassLayers.tint`: text stays

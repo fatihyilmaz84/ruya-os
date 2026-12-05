@@ -1,10 +1,11 @@
 pragma Singleton
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Design tokens. Components take sizes in 1080p "design pixels" multiplied by the
 // window's unit (height / 1080), so the layout scales to 720p, 1080p and 4K alike.
-// Motion and effect tokens follow the per-device settings (reduced motion, quality tier).
+// Motion and effect tokens follow the host's settings (reduced motion, quality tier) through ThemeSource
+// (RuyaKit, ADR-015): in the shell DeviceSettings and Display, in an app its provider (Kit-3).
 QtObject {
     id: root
 
@@ -65,16 +66,16 @@ QtObject {
     }
 
     property Connections follow: Connections {
-        target: DeviceSettings
-        function onThemeChanged() { root.switchTo(DeviceSettings.theme) }
+        target: ThemeSource
+        function onThemeChanged() { root.switchTo(ThemeSource.theme) }
     }
     Component.onCompleted: {
-        shownSet = Themes.byKey(DeviceSettings.theme)
+        shownSet = Themes.byKey(ThemeSource.theme)
     }
 
     // --- Colour (04 §3.1, T-209) ---
     // Every colour below comes from the current ThemeSet (qml/themes/Themes.qml) and cross-fades
-    // over tintMs when DeviceSettings.theme changes (at once under reduced motion). The names are
+    // over tintMs when ThemeSource.theme changes (at once under reduced motion). The names are
     // the ones components always used, so no screen changes with the theme.
     readonly property string themeKey: shownSet.key
     readonly property bool lightTheme: lightness >= 0.5
@@ -211,14 +212,14 @@ QtObject {
     readonly property real badgeFillAlpha: 0.18   // badge fill = the kind's colour at this alpha
     function badgeFill(c) { return Qt.rgba(c.r, c.g, c.b, badgeFillAlpha) }
 
-    readonly property real safeArea: DeviceSettings.overscan   // fraction of width/height
+    readonly property real safeArea: ThemeSource.safeArea   // fraction of width/height
     // UI size (T-198, 04 §2): a factor on the 1080p unit (height / 1080). The owner's choice
     // (100, 125, 150, 200 %) or, on Auto, what the screen's physical size asks for: 1 on a TV read
     // from the sofa, less on a smaller, nearer monitor. Shell.u multiplies it in.
-    readonly property real uiScale: Display.uiScaleFactor
+    readonly property real uiScale: ThemeSource.uiScale
     readonly property real focusScale: 1.08
 
-    readonly property bool reducedMotion: DeviceSettings.reducedMotion
+    readonly property bool reducedMotion: ThemeSource.reducedMotion
     // One global motion scale (04 §3.8): every duration token below is its base value times this.
     // `motionFactor` is the speed (1.0 as designed; the reference study ran at 0.83); reduced motion forces 0.
     property real motionFactor: 1.0
@@ -280,14 +281,14 @@ QtObject {
     readonly property real pageSlide: 60 * motionScale   // design px the shelf/page slide during a page transition
 
     // Effects tier: high 64, balanced 32, performance 0 (no blur at all).
-    readonly property real blurMax: DeviceSettings.effectsQuality === "high" ? 64
-                                  : DeviceSettings.effectsQuality === "balanced" ? 32 : 0
+    readonly property real blurMax: ThemeSource.tier === "high" ? 64
+                                  : ThemeSource.tier === "balanced" ? 32 : 0
     // Ambient movement (backdrop drift) runs only with full motion on a non-performance tier.
-    readonly property bool ambientMotion: !reducedMotion && DeviceSettings.effectsQuality !== "performance"
+    readonly property bool ambientMotion: !reducedMotion && ThemeSource.tier !== "performance"
 
-    // Glass layers, shadows and card focus (04 §3.8). The tier switches follow `effectsQuality`.
-    readonly property bool shadowsOn: DeviceSettings.effectsQuality !== "performance"   // shadows and grain: High and Balanced
-    readonly property bool grainOn: DeviceSettings.effectsQuality !== "performance"
+    // Glass layers, shadows and card focus (04 §3.8). The tier switches follow `ThemeSource.tier` (the shell's `DeviceSettings.effectsQuality`).
+    readonly property bool shadowsOn: ThemeSource.tier !== "performance"   // shadows and grain: High and Balanced
+    readonly property bool grainOn: ThemeSource.tier !== "performance"
     readonly property bool glareOn: ambientMotion                                         // card glare and shimmer: motion on, not Performance
     readonly property bool shimmerOn: ambientMotion
 
@@ -296,7 +297,7 @@ QtObject {
     // pill also needs the High tier and a shader that compiled (GlassPill falls back to the plain
     // pill otherwise).
     property bool liquidPill: true
-    readonly property bool liquidOn: liquidPill && DeviceSettings.effectsQuality === "high"
+    readonly property bool liquidOn: liquidPill && ThemeSource.tier === "high"
     readonly property real liquidBendFactor: 0.5   // refraction depth at the edge, as a fraction of the pill height ...
     readonly property real liquidBendMax: 30       // ... at most this many design px
     readonly property int liquidIdleMs: 30000       // no input for this long: the specular clock pauses (LiquidGate)
@@ -335,7 +336,7 @@ QtObject {
     readonly property real glowDarken: 0.2
     readonly property real glowChroma: 0.35
     readonly property real glowBoost: 1 + 1.5 * lightness
-    readonly property bool haloOn: DeviceSettings.effectsQuality === "high"
+    readonly property bool haloOn: ThemeSource.tier === "high"
     readonly property var glowHalo: ({ blur: 120, alpha: 0.8 })
     readonly property real glowPad: glowHalo.blur / 2
     readonly property real glowFallbackStrength: 0.7   // a card without a picture (yet): its placeholder hue at this volume

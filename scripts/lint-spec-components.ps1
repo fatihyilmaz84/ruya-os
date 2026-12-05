@@ -1,4 +1,4 @@
-# Spec lint (lead, 2026-11-07): every QML file under shell/qml is named in docs/specs/04-design-system.md
+# Spec lint (lead, 2026-11-07): every QML file under shell/qml and shell/kit/qml (RuyaKit) is named in docs/specs/04-design-system.md
 # ("A new component gets a row here before it is built", 04 section 5 and section 8), or is on the baseline
 # scripts/lint-spec-components.baseline.txt (the files that already lacked a mention when this lint was
 # added). The design reviewer blocked three branches for a missing row (ModePicker, ModeConfirm, ScreenSaver):
@@ -10,14 +10,14 @@
 #   .\scripts\lint-spec-components.ps1 [-WriteBaseline]
 # Exit code 0 = clean, 1 = findings. Works on Windows PowerShell 5.1 and pwsh (Linux); used by dev.ps1 (test) and CI.
 param(
-    [string]$QmlDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/qml"),
+    [string[]]$QmlDir = @((Join-Path (Split-Path -Parent $PSScriptRoot) "shell/qml"), (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/kit/qml")),
     [string]$Spec = (Join-Path (Split-Path -Parent $PSScriptRoot) "docs/specs/04-design-system.md"),
     [string]$Baseline = (Join-Path $PSScriptRoot "lint-spec-components.baseline.txt"),
     [switch]$WriteBaseline
 )
 
 $specText = [IO.File]::ReadAllText($Spec, [Text.Encoding]::UTF8)
-$files = Get-ChildItem -LiteralPath $QmlDir -Recurse -Filter *.qml | Where-Object { $_.FullName -notmatch '[\\/]themes[\\/]' }
+$files = $QmlDir | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Filter *.qml } | Where-Object { $_.FullName -notmatch '[\\/]themes[\\/]' }
 
 $unlisted = @()
 foreach ($f in $files) {

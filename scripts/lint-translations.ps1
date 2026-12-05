@@ -1,4 +1,4 @@
-# Translation lint: every .ts file in shell/i18n is complete (no type="unfinished" entries), so a
+# Translation lint: every .ts file in shell/i18n and shell/kit/i18n (RuyaKit's own catalogue) is complete (no type="unfinished" entries), so a
 # shipped language never falls back to English for a string it should have (shell/CLAUDE.md,
 # "Translations"). Refresh the files with the update_translations target, translate the new
 # entries, then re-run this.
@@ -18,10 +18,10 @@
 #
 # -SelfCheck plants a translated name in a temporary file and expects the lint to reject it.
 #
-#   .\scripts\lint-translations.ps1 [-I18nDir <dir>] [-LUpdateProject <lupdate_project.json>] [-SelfCheck]
+#   .\scripts\lint-translations.ps1 [-I18nDir <dir>[,<dir>]] [-LUpdateProject <lupdate_project.json>[,<json>]] [-SelfCheck]
 param(
-    [string]$I18nDir,
-    [string]$LUpdateProject,
+    [string[]]$I18nDir,
+    [string[]]$LUpdateProject,
     [switch]$SelfCheck
 )
 
@@ -62,44 +62,54 @@ if ($SelfCheck) {
 }
 
 $Repo = Split-Path -Parent $PSScriptRoot
-if (-not $I18nDir) { $I18nDir = Join-Path (Join-Path $Repo "shell") "i18n" }
-$I18nDir = (Resolve-Path $I18nDir).Path
-$CheckDir = $I18nDir
-$Pattern = 'type="unfinished"'
-
-if ($LUpdateProject) {
-    if (-not (Test-Path $LUpdateProject)) {
-        Write-Host "    lupdate project not found: $LUpdateProject (build the shell first)" -ForegroundColor Red
-        exit 1
-    }
-    $CheckDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ruya-i18n-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $CheckDir | Out-Null
-    Copy-Item (Join-Path $I18nDir "*.ts") $CheckDir
-    $copies = @(Get-ChildItem $CheckDir -Filter *.ts | ForEach-Object { $_.FullName })
-    # lupdate prints progress (and harmless parser noise) on stderr; only its exit code matters.
-    $out = & lupdate -project $LUpdateProject -ts $copies -locations none 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $out | ForEach-Object { Write-Host "    $_" }
-        Write-Host "    lupdate failed" -ForegroundColor Red
-        Remove-Item -Recurse -Force $CheckDir
-        exit 1
-    }
-    $Pattern = 'type="(unfinished|vanished|obsolete)"'
+# The shell's catalogues and RuyaKit's (RUY-1404): each its own folder and, with -LUpdateProject, its own
+# lupdate project (same order).
+if (-not $I18nDir) { $I18nDir = @((Join-Path (Join-Path $Repo "shell") "i18n"), (Join-Path (Join-Path (Join-Path $Repo "shell") "kit") "i18n")) }
+if ($LUpdateProject -and $LUpdateProject.Count -ne $I18nDir.Count) {
+    Write-Host "    -LUpdateProject needs one project per catalogue folder ($($I18nDir.Count))" -ForegroundColor Red
+    exit 1
 }
-
-$hits = @(Get-ChildItem $CheckDir -Filter *.ts | Select-String -Pattern $Pattern)
-foreach ($h in $hits) {
-    $what = if ($h.Line -match 'unfinished') { "unfinished translation" } else { "vanished/obsolete entry (delete it)" }
-    $source = ""
-    if ($h.LineNumber -ge 2) {
-        $prev = (Get-Content $h.Path)[$h.LineNumber - 2]
-        if ($prev -match '<source>(.*)</source>') { $source = " `"$($Matches[1])`"" }
+$Pattern = if ($LUpdateProject) { 'type="(unfinished|vanished|obsolete)"' } else { 'type="unfinished"' }
+$hits = @()
+$padFindings = @()
+for ($k = 0; $k -lt $I18nDir.Count; $k++) {
+    $dir = (Resolve-Path $I18nDir[$k]).Path
+    $CheckDir = $dir
+    if ($LUpdateProject) {
+        $project = $LUpdateProject[$k]
+        if (-not (Test-Path $project)) {
+            Write-Host "    lupdate project not found: $project (build the shell first)" -ForegroundColor Red
+            exit 1
+        }
+        $CheckDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ruya-i18n-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $CheckDir | Out-Null
+        Copy-Item (Join-Path $dir "*.ts") $CheckDir
+        $copies = @(Get-ChildItem $CheckDir -Filter *.ts | ForEach-Object { $_.FullName })
+        # lupdate prints progress (and harmless parser noise) on stderr; only its exit code matters.
+        $out = & lupdate -project $project -ts $copies -locations none 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $out | ForEach-Object { Write-Host "    $_" }
+            Write-Host "    lupdate failed" -ForegroundColor Red
+            Remove-Item -Recurse -Force $CheckDir
+            exit 1
+        }
     }
-    Write-Host "    $($h.Filename)$source : $what" -ForegroundColor Yellow
+    $dirHits = @(Get-ChildItem $CheckDir -Filter *.ts | Select-String -Pattern $Pattern)
+    foreach ($h in $dirHits) {
+        $what = if ($h.Line -match 'unfinished') { "unfinished translation" } else { "vanished/obsolete entry (delete it)" }
+        $source = ""
+        if ($h.LineNumber -ge 2) {
+            $prev = (Get-Content $h.Path)[$h.LineNumber - 2]
+            if ($prev -match '<source>(.*)</source>') { $source = " `"$($Matches[1])`"" }
+        }
+        Write-Host "    $($h.Filename)$source : $what" -ForegroundColor Yellow
+    }
+    $hits += $dirHits
+    $dirPad = @(Get-PadNameFindings $CheckDir)
+    foreach ($p in $dirPad) { Write-Host "    $p" -ForegroundColor Yellow }
+    $padFindings += $dirPad
+    if ($CheckDir -ne $dir) { Remove-Item -Recurse -Force $CheckDir }
 }
-$padFindings = @(Get-PadNameFindings $CheckDir)
-foreach ($p in $padFindings) { Write-Host "    $p" -ForegroundColor Yellow }
-if ($CheckDir -ne $I18nDir) { Remove-Item -Recurse -Force $CheckDir }
 if ($padFindings.Count -gt 0) {
     Write-Host "    Set the translation of a printed pad button name equal to its source (04 section 6)."
     exit 1

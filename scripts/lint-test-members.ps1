@@ -22,11 +22,14 @@
 #
 # Used by dev.ps1 (shell, test); CI runs the same two qmllint calls (ci.yml). Exit code 0 = clean, 1 = findings.
 #
-#   .\scripts\lint-test-members.ps1 -RspFile <ruyashell.rsp> [-TestDir <dir>] [-Qmllint <exe>]
+#   .\scripts\lint-test-members.ps1 -RspFile <ruyashell.rsp> [-TestDir <dir>] [-Qmllint <exe>] [-CanaryType <singleton>]
+# RuyaKit's tests (RUY-1404): -RspFile <kit build>/.rcc/qmllint/ruyakit.rsp -TestDir shell/kit/tests -CanaryType Theme
+# (the canary reads a singleton of the module the response file describes).
 param(
     [Parameter(Mandatory = $true)][string]$RspFile,
     [string]$TestDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/tests"),
-    [string]$Qmllint = "qmllint"
+    [string]$Qmllint = "qmllint",
+    [string]$CanaryType = "Storage"
 )
 
 $canary = "ruyaCanaryNoSuchMember"
@@ -70,7 +73,7 @@ try {
             foreach ($line in (Get-Content -LiteralPath $t.FullName -Encoding UTF8)) {
                 $lines.Add($line)
                 if (-not $planted -and $line -match '^\s+name:\s*"') {
-                    $lines.Add("        function ruya_canary() { return Storage.$canary }")
+                    $lines.Add("        function ruya_canary() { return $CanaryType.$canary }")
                     $planted = $true
                 }
             }

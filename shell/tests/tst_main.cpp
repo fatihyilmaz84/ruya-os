@@ -1,12 +1,14 @@
 #include "DeviceSettings.h"
+#include "RuyaKit.h"
 #include "ServicesChoice.h"
+#include "ShellThemeSource.h"
 
 #include <cstdlib>
 
 #include <QCoreApplication>
 #include <QEvent>
 #include <QEventLoop>
-#include <QFontDatabase>
+#include <QFont>
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
@@ -25,6 +27,7 @@
 #include <QtQuickTest>
 
 Q_IMPORT_QML_PLUGIN(RuyaShellPlugin)
+Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
 
 // Called from every test's init(): `shots` runs on real windows, and when the desktop takes
 // activation away, activeFocus goes false and every later focus assertion fails for a reason
@@ -171,7 +174,7 @@ private:
         auto *engine = qobject_cast<QQmlEngine *>(parent());
         if (!engine)
             return;
-        if (QObject *theme = engine->singletonInstance<QObject *>("RuyaShell", "Theme"))
+        if (QObject *theme = engine->singletonInstance<QObject *>("RuyaKit", "Theme"))
             theme->setProperty("motionFactor", testMotion());
     }
 
@@ -532,22 +535,14 @@ public slots:
 
     void qmlEngineAvailable(QQmlEngine *engine)
     {
-        // The icon fonts, as main.cpp loads them. Setup is constructed before the
-        // QGuiApplication exists, so this is the first place fonts can be registered.
-        static bool fontsLoaded = false;
-        if (!fontsLoaded) {
-            fontsLoaded = true;
-            for (const char *file : {"MaterialSymbolsRounded.ttf", "MaterialSymbolsRoundedFilled.ttf"}) {
-                const QString path = QStringLiteral(":/qt/qml/RuyaShell/fonts/") + QLatin1String(file);
-                if (QFontDatabase::addApplicationFont(path) < 0)
-                    qWarning("ruya-shell test: cannot load font %s", file);
-            }
-            for (const char *file : {"Inter-Regular.ttf", "Inter-Light.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf"}) {
-                const QString path = QStringLiteral(":/qt/qml/RuyaShell/fonts/") + QLatin1String(file);
-                if (QFontDatabase::addApplicationFont(path) < 0)
-                    qWarning("ruya-shell test: cannot load font %s", file);
-            }
-            QGuiApplication::setFont(QFont(QStringLiteral("Inter")));
+        // The fonts and the theme provider, as main.cpp sets them up. Setup is constructed before
+        // the QGuiApplication exists, so this is the first place fonts can be registered; the
+        // provider is set before the first test file's engine reads Theme.
+        static bool kitReady = false;
+        if (!kitReady) {
+            kitReady = true;
+            RuyaKit::loadFonts();
+            ShellThemeSource::install();
         }
         // Set RUYA_SHOTS_DIR to have the screenshot test save PNGs there.
         static const QString persistence = checkThemePersistence();

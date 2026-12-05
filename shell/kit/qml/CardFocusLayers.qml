@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // What a focused card shows on top of the ring and the 1.08 scale (04 §3.8): a white sheen over
 // its top third (every tier) and a one-time glare, a soft diagonal band that crosses the card

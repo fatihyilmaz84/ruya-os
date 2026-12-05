@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Glass pill (04 §3.6): `glassStrong` over a blurred crop of `source` (the shared L0 layer),
 // rounded by a mask. `sourceX/Y` is where this item sits in the source's coordinates. With no

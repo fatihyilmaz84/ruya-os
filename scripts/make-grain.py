@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate shell/assets/glass-grain.png: the 128x128 noise tile of the glass grain (04 section 3.8, T-204).
+"""Generate shell/kit/assets/glass-grain.png: the 128x128 noise tile of the glass grain (04 section 3.8, T-204).
 
 Each pixel is white with an alpha of 2 %, black with an alpha of 2.4 %, or clear (a fixed
 pseudo-random sequence, so the file is reproducible). Laid over a blurred surface it breaks the
@@ -17,7 +17,7 @@ from pathlib import Path
 SIZE = 128
 WHITE_ALPHA = round(0.020 * 255)   # 5
 BLACK_ALPHA = round(0.024 * 255)   # 6
-OUT = Path(__file__).resolve().parent.parent / "shell" / "assets" / "glass-grain.png"
+OUT = Path(__file__).resolve().parent.parent / "shell" / "kit" / "assets" / "glass-grain.png"
 
 
 def pixels():

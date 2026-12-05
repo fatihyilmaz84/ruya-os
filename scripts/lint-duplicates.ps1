@@ -1,5 +1,5 @@
 # Duplicate-code lint (RUY-889, owner 2026-11-19: "no hacks, no duplicate code"). A block of MinTokens or more
-# tokens that appears twice (in two files or twice in one file) under shell/qml, shell/src, services/*/src
+# tokens that appears twice (in two files or twice in one file) under shell/qml, shell/src, shell/kit, services/*/src
 # or scripts/*.sh|*.ps1 fails, unless the pair of files is on the baseline scripts/lint-duplicates.baseline.txt.
 #
 # How it works: every file is cut into tokens (comments and whitespace dropped; strings are one token;
@@ -32,7 +32,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$areas = @("shell/qml", "shell/src", "services/*/src", "scripts")
+$areas = @("shell/qml", "shell/src", "shell/kit", "services/*/src", "scripts")
 $extensions = @(".qml", ".js", ".cpp", ".h", ".hpp", ".rs", ".sh", ".ps1")
 
 if (-not ("DupScan" -as [type])) {

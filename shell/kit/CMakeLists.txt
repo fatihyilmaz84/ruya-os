@@ -1,0 +1,148 @@
+cmake_minimum_required(VERSION 3.21)
+# RuyaKit (ADR-015 A1/A2): the console's components and design tokens as a QML module, built from these
+# sources once. The shell includes this folder (add_subdirectory) and links the STATIC module, which its
+# own module re-exports (IMPORTS RuyaKit); built on its own (cmake -S shell/kit) it is the SHARED module of
+# the runtime extension, with the dynamic-module test (tst_ruyakit). Nothing here may use the shell:
+# scripts/lint-kit-boundary.ps1 holds the rules. No DBus, no Network, no private Qt API (A2.1): the kit
+# builds against the shell's Qt and the runtime's (KDE6Sdk, Kit-3), so it stays within the lower one's API.
+project(ruyakit VERSION 0.1.0 LANGUAGES C CXX)
+
+if(PROJECT_IS_TOP_LEVEL)
+    set(_ruyakit_shared_default ON)
+else()
+    set(_ruyakit_shared_default OFF)
+endif()
+option(RUYAKIT_SHARED "Build RuyaKit as a shared QML module (the runtime extension) instead of a static one" ${_ruyakit_shared_default})
+option(RUYAKIT_BUILD_TESTS "Build the dynamic-module test (tst_ruyakit) with the shared module" ${PROJECT_IS_TOP_LEVEL})
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Quick LinguistTools)
+# ShaderTools builds the liquid pill's shader (T-205); optional, as in the shell (the pill falls back to the plain one).
+find_package(Qt6 6.8 OPTIONAL_COMPONENTS ShaderTools)
+if(PROJECT_IS_TOP_LEVEL)
+    qt_standard_project_setup(REQUIRES 6.8)
+endif()
+
+if(RUYAKIT_SHARED)
+    qt_add_library(ruyakit SHARED)
+    target_compile_definitions(ruyakit PRIVATE RUYAKIT_BUILDING_SHARED INTERFACE RUYAKIT_SHARED)
+else()
+    qt_add_library(ruyakit STATIC)
+endif()
+
+set_source_files_properties(qml/Theme.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/Glyphs.qml qml/CapsText.qml qml/BackKey.qml qml/GlareGate.qml qml/LiquidGate.qml qml/ItemOffset.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_qml_module(ruyakit
+    URI RuyaKit
+    VERSION 0.1
+    # The top build folder: next to RuyaShell when the shell includes the kit, so qmllint and the tests
+    # resolve both modules with one import path.
+    OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/RuyaKit
+    SOURCES
+        src/RuyaKitGlobal.h
+        src/RuyaKit.h src/RuyaKit.cpp
+        src/ThemeSource.h src/ThemeSource.cpp
+    QML_FILES
+        qml/Theme.qml
+        qml/themes/ThemeSet.qml
+        qml/themes/Themes.qml
+        qml/themes/ThemeMath.qml
+        qml/Icon.qml
+        qml/Glyphs.qml
+        qml/CapsText.qml
+        qml/BackKey.qml
+        qml/ItemOffset.qml
+        qml/SmoothMask.qml
+        qml/GlassLayers.qml
+        qml/GlassRim.qml
+        qml/GlassShadow.qml
+        qml/GlassPill.qml
+        qml/GlassSheet.qml
+        qml/ModalLayer.qml
+        qml/LiquidGlass.qml
+        qml/LiquidGate.qml
+        qml/GlareGate.qml
+        qml/FocusGlide.qml
+        qml/CardFocusLayers.qml
+        qml/Badge.qml
+        qml/ProgressBar.qml
+        qml/controls/GroupLabel.qml
+        qml/controls/SettingNote.qml
+    RESOURCES
+        assets/glass-grain.png
+        fonts/MaterialSymbolsRounded.ttf
+        fonts/MaterialSymbolsRoundedFilled.ttf
+        fonts/Inter-Regular.ttf
+        fonts/Inter-Light.ttf
+        fonts/Inter-SemiBold.ttf
+        fonts/Inter-Bold.ttf
+)
+
+# Precompiled shaders (04 §3.8 liquid pill, T-205): GLSL 440 -> .qsb for every backend, embedded at
+# qrc:/qt/qml/RuyaKit/qml/shaders/, next to the QML files. Never inline GLSL in QML.
+if(TARGET Qt6::ShaderTools)
+    qt_add_shaders(ruyakit "ruyakit_shaders"
+        PREFIX "/qt/qml/RuyaKit/qml"
+        FILES shaders/liquid.frag
+    )
+else()
+    message(WARNING "Qt6 ShaderTools not found: the liquid pill falls back to the plain pill")
+endif()
+
+# qmltyperegistrar includes the QML_ELEMENT headers by file name; a host includes RuyaKit.h.
+target_include_directories(ruyakit PUBLIC src)
+target_link_libraries(ruyakit PRIVATE Qt6::Gui Qt6::Quick)
+
+# The kit's own strings (theme names, pad button names), compiled to :/i18n/ruyakit_<lang>.qm.
+# RuyaKit::loadTranslation() loads one; the shell does it where it loads its own (DeviceSettings).
+# Refresh the .ts files with the update_translations target, as the shell's.
+qt_add_translations(ruyakit
+    SOURCE_TARGETS ruyakit   # the module's files only (the shell's catalogue leaves this folder out)
+    TS_FILES i18n/ruyakit_en.ts i18n/ruyakit_tr.ts
+    RESOURCE_PREFIX /i18n
+    LUPDATE_OPTIONS -locations relative
+)
+
+# Visual Studio skips qmltyperegistrar on the first build after a header changed (T-116): the same
+# guard as the shell's, for this target (../cmake/InvalidateStaleQmlTypes.cmake).
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    get_target_property(ruyakit_module_sources ruyakit SOURCES)
+    set(ruyakit_registrar_inputs "${CMAKE_CURRENT_LIST_FILE}")
+    foreach(source IN LISTS ruyakit_module_sources)
+        if(source MATCHES "\\.h$" AND NOT IS_ABSOLUTE "${source}")
+            list(APPEND ruyakit_registrar_inputs "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+        endif()
+    endforeach()
+    list(JOIN ruyakit_registrar_inputs "|" ruyakit_registrar_inputs)
+    set(ruyakit_registrar_outputs
+        "${CMAKE_CURRENT_BINARY_DIR}/ruyakit_qmltyperegistrations.cpp|${CMAKE_BINARY_DIR}/RuyaKit/ruyakit.qmltypes")
+    add_custom_target(ruyakit_invalidate_stale_qmltypes
+        COMMAND ${CMAKE_COMMAND} "-DINPUTS=${ruyakit_registrar_inputs}" "-DOUTPUTS=${ruyakit_registrar_outputs}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/InvalidateStaleQmlTypes.cmake"
+        VERBATIM)
+    add_dependencies(ruyakit ruyakit_invalidate_stale_qmltypes)
+endif()
+
+# Licences of the bundled fonts (T-157, T-145), installed with the shell (/usr/share/licenses/ruyaos).
+include(GNUInstallDirs)
+install(FILES fonts/LICENSE-MaterialSymbols.txt fonts/OFL-Inter.txt DESTINATION share/licenses/ruyaos)
+
+# The dynamic-module test: tst_ruyakit links neither the kit nor its plugin; it finds RuyaKit on the import
+# path, as an app in the runtime extension does (dev.ps1 test, CI). It instantiates every type of the
+# generated qmldir and checks that ThemeSource drives the tokens.
+if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
+    # The plugin beside its qmldir in every generator: a multi-config one (Visual Studio) would put it in
+    # RuyaKit/<config>/, where the engine does not look. A generator expression stops the config folder.
+    set_target_properties(ruyakitplugin PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/RuyaKit>"
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/RuyaKit>")
+    find_package(Qt6 REQUIRED COMPONENTS QuickTest)
+    enable_testing()
+    qt_add_executable(tst_ruyakit tests/tst_ruyakit.cpp)
+    target_link_libraries(tst_ruyakit PRIVATE Qt6::Quick Qt6::QuickTest)
+    target_compile_definitions(tst_ruyakit PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    # Built after the module, so a test run never meets an older plugin.
+    add_dependencies(tst_ruyakit ruyakitplugin)
+    add_test(NAME ruyakit COMMAND tst_ruyakit)
+endif()

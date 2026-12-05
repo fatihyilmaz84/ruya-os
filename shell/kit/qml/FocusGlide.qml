@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Gliding highlight (04 §3.8, T-205) for a list or row of siblings where one item is focused: ONE
 // fill that glides to the focused item instead of every item switching its own fill, and that

@@ -7,8 +7,8 @@
 #   scripts/subset-icons.sh
 #
 # Downloads the variable font (pinned commit, SHA-256 checked) into a fresh temporary directory,
-# keeps the code points listed in shell/fonts/icons.txt, and writes two static instances
-# (wght 400, GRAD 0, opsz 40) to shell/fonts/: outlined (FILL 0) and filled (FILL 1), with their
+# keeps the code points listed in shell/kit/fonts/icons.txt, and writes two static instances
+# (wght 400, GRAD 0, opsz 40) to shell/kit/fonts/: outlined (FILL 0) and filled (FILL 1), with their
 # overlapping contours merged (T-206): the variable font draws the filled gear as two coincident
 # contours of opposite direction that cancel in the nonzero fill rule, and the Windows rasteriser
 # leaves speckled holes where their edges meet (the gear in the active Settings pill).
@@ -25,7 +25,7 @@ SHA_FONT=7e74e36533ccee12c2b81e75bfcf3ccf123d3bb7e7e46d65d94445f23db0c97c
 SHA_CODEPOINTS=a7404d9e5a1b63f496cf05ace45d386075886b5a7f123fba9f29527cb6006fde
 SHA_LICENSE=58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-out="$repo/shell/fonts"
+out="$repo/shell/kit/fonts"
 list="$out/icons.txt"
 
 work="$(mktemp -d)"

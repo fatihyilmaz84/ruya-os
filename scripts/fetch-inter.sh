@@ -7,7 +7,7 @@
 # Downloads the official release zip from github.com/rsms/inter (pinned URL, SHA-256 checked)
 # into a fresh temporary directory. The archive is untrusted data: only a fixed list of members
 # is extracted, nothing from it is ever run. Regular, Light, SemiBold and Bold are subset to Latin +
-# Latin Extended-A (plus common punctuation) and written to shell/fonts/ together with the OFL
+# Latin Extended-A (plus common punctuation) and written to shell/kit/fonts/ together with the OFL
 # text. The outputs are committed; the download is not.
 set -euo pipefail
 
@@ -15,7 +15,7 @@ URL="https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"
 SHA_ZIP=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-out="$repo/shell/fonts"
+out="$repo/shell/kit/fonts"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

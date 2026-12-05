@@ -1,6 +1,6 @@
 pragma Singleton
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Text in capitals, in the UI language (RUY-804): Turkish has a dotted and a dotless I, so
 // "risk" is "RİSK" and "ışık" is "IŞIK"; a font's AllUppercase (and JS toUpperCase) ignores that.
@@ -10,7 +10,7 @@ import RuyaShell
 //
 // `upper` reads `language`, so a binding that calls it is evaluated again when the UI language changes.
 QtObject {
-    readonly property string language: DeviceSettings.language
+    readonly property string language: ThemeSource.language
 
     function upper(text) {
         return text.toLocaleUpperCase(language)
