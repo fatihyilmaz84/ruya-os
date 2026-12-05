@@ -1279,6 +1279,14 @@ function Test-PrivateState {
     Record "private state lint (with its self-test)" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-flatpak-global.ps1 (shared with CI): the console's global Flatpak override holds
+# exactly the baseline's denies, tmpfiles links it into /var, no user override is read (ADR-048 A15, RUY-1456).
+function Test-FlatpakGlobal {
+    Step "Flatpak global override lint (the shipped file equals flatpak_global_denies; the tmpfiles link; FLATPAK_USER_DIR in user.conf.d)"
+    & (Join-Path $PSScriptRoot "lint-flatpak-global.ps1") -SelfTest
+    Record "Flatpak global override lint (with its self-test)" ($LASTEXITCODE -eq 0)
+}
+
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
 function Test-VmChecks {
     Step "VM check lint (vm-*.sh syntax and exec bit, host tests on canned data, ISO check refusals)"
@@ -1746,6 +1754,7 @@ function Test-ScriptSelfChecks {
     Test-RegexAnchors
     Test-AppTable
     Test-PrivateState
+    Test-FlatpakGlobal
     Test-TranslationSelfCheck
     Test-LUpdateProjectSelfCheck
     Test-BusPolicies

@@ -1,0 +1,223 @@
+# Flatpak global override lint (RUY-1456, ADR-048 A15.2 and its amendment (a), (c) and (f)): the
+# permissions that reach code outside the sandbox are withdrawn from every app by one image file, and
+# this lint holds that file to the security baseline. Under image/:
+#   1. security-baseline.json "flatpak_global_denies" lists the denies as Flatpak options, each with a
+#      reason: --no-talk-name=<name>, --nosocket=<socket> or --nofilesystem=<filesystem>, no duplicate;
+#   2. rootfs/usr/share/ruyaos/flatpak/global-override (Flatpak's keyfile, the file `flatpak override
+#      --system` writes) holds exactly those denies: --no-talk-name=X is `X=none` in [Session Bus
+#      Policy], --nosocket=S is `!S` in [Context] sockets, --nofilesystem=F is `!F` in [Context]
+#      filesystems. Any other group, key or entry (a grant above all) is a finding, and so is a deny
+#      of the list the file lacks;
+#   3. "flatpak_run_sockets" (what Steam and the first-party apps keep under the runtime folder and
+#      /run, amendment (b)) names xdg-run/<x> or /run/<x> paths with a reason, none of them a denied
+#      filesystem or under xdg-run/app (always kept);
+#   4. a tmpfiles.d file makes `d /var/lib/flatpak/overrides` and links
+#      `L+ /var/lib/flatpak/overrides/global` to the image file (bootc never updates /var);
+#   5. a rootfs/usr/lib/systemd/user.conf.d file sets DefaultEnvironment=FLATPAK_USER_DIR=<no-user> in
+#      [Manager] (no user override can undo a deny, amendment (c)), the Containerfile makes that
+#      folder with mkdir, and rootfs ships nothing in it (it stays empty).
+# -SelfTest proves each rule on a temporary tree, then lints the repository.
+#
+#   .\scripts\lint-flatpak-global.ps1 [-SelfTest]
+# Exit code 0 = fine, 1 = findings.
+param([switch]$SelfTest, [string]$Root = "")
+$Repo = Split-Path -Parent $PSScriptRoot
+if (-not $Root) { $Root = $Repo }
+
+$GlobalFile = "/usr/share/ruyaos/flatpak/global-override"
+$GlobalLink = "/var/lib/flatpak/overrides/global"
+$OverridesDir = "/var/lib/flatpak/overrides"
+$NoUserDir = "/usr/share/ruyaos/flatpak/no-user"
+
+# A keyfile as a list of @{ Group; Key; Value; Line }; comments and blank lines skipped.
+function Read-KeyFile([string]$path) {
+    $entries = New-Object System.Collections.Generic.List[object]
+    $group = ""; $n = 0
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        $n++
+        $t = $line.Trim()
+        if ($t -eq "" -or $t.StartsWith("#")) { continue }
+        if ($t -match '^\[(.+)\]$') { $group = $Matches[1]; continue }
+        $i = $t.IndexOf("=")
+        if ($i -lt 1) { $entries.Add(@{ Group = $group; Key = $t; Value = $null; Line = $n }); continue }
+        $entries.Add(@{ Group = $group; Key = $t.Substring(0, $i).Trim(); Value = $t.Substring($i + 1).Trim(); Line = $n })
+    }
+    return $entries
+}
+
+# The keyfile entry ("<group>|<key>|<item>") a deny token is written as, or $null for a token of no known form.
+function Get-DenyEntry([string]$token) {
+    if ($token -match '^--no-talk-name=([A-Za-z0-9_.*-]+)$') { return "Session Bus Policy|" + $Matches[1] + "|none" }
+    if ($token -match '^--nosocket=([a-z0-9-]+)$') { return "Context|sockets|!" + $Matches[1] }
+    if ($token -match '^--nofilesystem=([^\s;!]+)$') { return "Context|filesystems|!" + $Matches[1] }
+    return $null
+}
+
+function Find-FlatpakGlobalProblems([string]$root) {
+    $problems = New-Object System.Collections.Generic.List[string]
+    $image = Join-Path $root "image"
+    $baselinePath = Join-Path $image "security-baseline.json"
+    try { $baseline = Get-Content -Raw -Encoding UTF8 $baselinePath | ConvertFrom-Json }
+    catch { $problems.Add("security-baseline.json: cannot read it ($($_.Exception.Message))"); return $problems }
+
+    # Rule 1: the deny list.
+    $want = @{}
+    $denied = @{}
+    if ($null -eq $baseline.flatpak_global_denies -or @($baseline.flatpak_global_denies).Count -eq 0) {
+        $problems.Add("security-baseline.json: no flatpak_global_denies")
+    }
+    foreach ($d in @($baseline.flatpak_global_denies)) {
+        if ($null -eq $d) { continue }
+        $token = [string]$d.token
+        if (-not $d.reason) { $problems.Add("security-baseline.json flatpak_global_denies: $token has no reason") }
+        $entry = Get-DenyEntry $token
+        if (-not $entry) { $problems.Add("security-baseline.json flatpak_global_denies: '$token' is not --no-talk-name=, --nosocket= or --nofilesystem="); continue }
+        if ($want.ContainsKey($entry)) { $problems.Add("security-baseline.json flatpak_global_denies: $token is listed twice"); continue }
+        $want[$entry] = $token
+        if ($token -like "--nofilesystem=*") { $denied[$token.Substring("--nofilesystem=".Length)] = $true }
+    }
+
+    # Rule 2: the shipped keyfile holds exactly those denies.
+    $file = Join-Path $image ("rootfs" + $GlobalFile)
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $problems.Add("image/rootfs${GlobalFile}: missing")
+    } else {
+        $have = @{}
+        foreach ($e in Read-KeyFile $file) {
+            $where = "global-override:$($e.Line)"
+            if ($null -eq $e.Value) { $problems.Add("${where}: '$($e.Key)' is not key=value"); continue }
+            $items = @()
+            if ($e.Group -eq "Context" -and ($e.Key -eq "sockets" -or $e.Key -eq "filesystems")) {
+                $items = @($e.Value -split ';' | Where-Object { $_ -ne "" })
+            } elseif ($e.Group -eq "Session Bus Policy") {
+                $items = @($e.Value)
+            } else {
+                $problems.Add("${where}: [$($e.Group)] $($e.Key) is no deny of flatpak_global_denies (only [Context] sockets and filesystems, and [Session Bus Policy])")
+                continue
+            }
+            foreach ($item in $items) {
+                $key = "$($e.Group)|$($e.Key)|$item"
+                if ($have.ContainsKey($key)) { $problems.Add("${where}: $($e.Key) $item is written twice"); continue }
+                $have[$key] = $true
+                if (-not $want.ContainsKey($key)) {
+                    $problems.Add("${where}: [$($e.Group)] $($e.Key)=$item is not in flatpak_global_denies (a grant, or a deny the baseline does not list)")
+                }
+            }
+        }
+        foreach ($k in $want.Keys) {
+            if (-not $have.ContainsKey($k)) { $problems.Add("image/rootfs${GlobalFile}: lacks $($want[$k]) ($($k -replace '\|', ' '))") }
+        }
+    }
+
+    # Rule 3: what stays under xdg-run and /run.
+    foreach ($s in @($baseline.flatpak_run_sockets)) {
+        if ($null -eq $s) { continue }
+        $p = [string]$s.path
+        if (-not $s.reason) { $problems.Add("security-baseline.json flatpak_run_sockets: $p has no reason") }
+        if ($p -notmatch '^(xdg-run|/run)/[^\s:;!]+$') { $problems.Add("security-baseline.json flatpak_run_sockets: '$p' is not an xdg-run/<x> or /run/<x> path (no mode)"); continue }
+        if ($p -match '^xdg-run/app(/|$)') { $problems.Add("security-baseline.json flatpak_run_sockets: $p is under xdg-run/app, which every app keeps anyway") }
+        if ($denied.ContainsKey($p)) { $problems.Add("security-baseline.json flatpak_run_sockets: $p is a denied filesystem of flatpak_global_denies") }
+    }
+
+    # Rule 4: tmpfiles makes the folder and the link at every boot.
+    $hasDir = $false; $hasLink = $false
+    $tmpfiles = Join-Path $image "rootfs/usr/lib/tmpfiles.d"
+    foreach ($f in @(Get-ChildItem -LiteralPath $tmpfiles -Filter *.conf -File -ErrorAction SilentlyContinue)) {
+        foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
+            $w = @($line.Trim() -split '\s+')
+            if ($w.Count -ge 2 -and $w[0] -eq "d" -and $w[1] -eq $OverridesDir) { $hasDir = $true }
+            if ($w.Count -ge 7 -and $w[0] -eq "L+" -and $w[1] -eq $GlobalLink -and $w[6] -eq $GlobalFile) { $hasLink = $true }
+        }
+    }
+    if (-not $hasDir) { $problems.Add("tmpfiles.d: no 'd $OverridesDir' line") }
+    if (-not $hasLink) { $problems.Add("tmpfiles.d: no 'L+ $GlobalLink - - - - $GlobalFile' line") }
+
+    # Rule 5: no user override is read: the user managers' environment, the empty folder.
+    $hasEnv = $false
+    $userConf = Join-Path $image "rootfs/usr/lib/systemd/user.conf.d"
+    foreach ($f in @(Get-ChildItem -LiteralPath $userConf -Filter *.conf -File -ErrorAction SilentlyContinue)) {
+        foreach ($e in Read-KeyFile $f.FullName) {
+            if ($e.Group -eq "Manager" -and $e.Key -eq "DefaultEnvironment" -and $null -ne $e.Value) {
+                if (@($e.Value -split '\s+') -contains "FLATPAK_USER_DIR=$NoUserDir") { $hasEnv = $true }
+            }
+        }
+    }
+    if (-not $hasEnv) { $problems.Add("user.conf.d: no [Manager] DefaultEnvironment=FLATPAK_USER_DIR=$NoUserDir") }
+    $containerfile = Join-Path $image "Containerfile"
+    $made = (Test-Path -LiteralPath $containerfile) -and (@([IO.File]::ReadAllLines($containerfile) | Where-Object { $_ -match ('\bmkdir\s+-p\s[^&|;]*(?<=\s)' + [regex]::Escape($NoUserDir) + '(\s|$)') }).Count -gt 0)
+    if (-not $made) { $problems.Add("image/Containerfile: no 'mkdir -p ... $NoUserDir' (git keeps no empty folder)") }
+    $shipped = Join-Path $image ("rootfs" + $NoUserDir)
+    if ((Test-Path -LiteralPath $shipped) -and @(Get-ChildItem -LiteralPath $shipped -Recurse -Force).Count -gt 0) {
+        $problems.Add("image/rootfs${NoUserDir}: holds files; the profiles' Flatpak user folder stays empty")
+    }
+    return $problems
+}
+
+if ($SelfTest) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-flatpak-" + [guid]::NewGuid().ToString("N"))
+    $failed = $false
+    $goodBaseline = @{
+        flatpak_global_denies = @(
+            @{ token = "--no-talk-name=org.freedesktop.Flatpak"; reason = "r" },
+            @{ token = "--nosocket=session-bus"; reason = "r" },
+            @{ token = "--nofilesystem=host"; reason = "r" },
+            @{ token = "--nofilesystem=xdg-run/bus"; reason = "r" })
+        flatpak_run_sockets = @(@{ path = "xdg-run/pipewire-0"; reason = "r" }, @{ path = "/run/udev"; reason = "r" })
+    }
+    $goodGlobal = @("# a comment", "[Context]", "sockets=!session-bus;", "filesystems=!host;!xdg-run/bus;", "", "[Session Bus Policy]", "org.freedesktop.Flatpak=none")
+    $goodTmp = @("d /var/lib/flatpak/overrides 0755 root root -", "L+ /var/lib/flatpak/overrides/global - - - - /usr/share/ruyaos/flatpak/global-override")
+    $goodUser = @("[Manager]", "DefaultEnvironment=A=b FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user")
+    $goodCf = @("RUN cp -r /ctx/rootfs/. / \", "    && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \", "    && true")
+    # Each case: a name, a change to the good tree, and how many findings it must give (each rule, both ways).
+    $cases = @(
+        @{ Name = "the good tree"; Want = 0; Do = {} },
+        @{ Name = "a deny the file lacks"; Want = 1; Do = { $g[3] = "filesystems=!host;" } },
+        @{ Name = "a deny the baseline lacks"; Want = 1; Do = { $g[3] = "filesystems=!host;!xdg-run/bus;!home;" } },
+        @{ Name = "a grant in [Context]"; Want = 1; Do = { $g[2] = "sockets=!session-bus;system-bus;" } },
+        @{ Name = "a talk instead of none"; Want = 2; Do = { $g[6] = "org.freedesktop.Flatpak=talk" } },
+        @{ Name = "another group"; Want = 1; Do = { $g += @("[System Bus Policy]", "org.freedesktop.systemd1=none") } },
+        @{ Name = "another [Context] key"; Want = 1; Do = { $g += @("[Context]", "shared=!network;") } },
+        @{ Name = "a deny written twice"; Want = 1; Do = { $g[3] = "filesystems=!host;!xdg-run/bus;!host;" } },
+        @{ Name = "a token of no known form"; Want = 1; Do = { $b.flatpak_global_denies += @{ token = "--filesystem=home"; reason = "r" } } },
+        @{ Name = "a token without a reason"; Want = 1; Do = { $b.flatpak_global_denies[0].reason = "" } },
+        @{ Name = "a run socket that is denied, one under xdg-run/app, one with a mode"; Want = 3; Do = { $b.flatpak_run_sockets += @(@{ path = "xdg-run/bus"; reason = "r" }, @{ path = "xdg-run/app/x"; reason = "r" }, @{ path = "/run/udev:ro"; reason = "r" }) } },
+        @{ Name = "no tmpfiles link"; Want = 1; Do = { $t = @($t[0]) } },
+        @{ Name = "a link to another file"; Want = 1; Do = { $t[1] = "L+ /var/lib/flatpak/overrides/global - - - - /etc/flatpak/global" } },
+        @{ Name = "no tmpfiles folder"; Want = 1; Do = { $t = @($t[1]) } },
+        @{ Name = "no user.conf.d value"; Want = 1; Do = { $u[1] = "DefaultEnvironment=FLATPAK_USER_DIR=/var/empty" } },
+        @{ Name = "the value outside [Manager]"; Want = 1; Do = { $u[0] = "[Unit]" } },
+        @{ Name = "no mkdir of the folder"; Want = 1; Do = { $c[1] = "    && mkdir -p /usr/lib/ruyaos \" } },
+        @{ Name = "a file in the empty folder"; Want = 1; Do = { $script:extra = $true } }
+    )
+    foreach ($case in $cases) {
+        $b = $goodBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_sockets = @($b.flatpak_run_sockets)
+        $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $script:extra = $false
+        . $case.Do
+        try {
+            foreach ($d in "image/rootfs/usr/share/ruyaos/flatpak", "image/rootfs/usr/lib/tmpfiles.d", "image/rootfs/usr/lib/systemd/user.conf.d") { New-Item -ItemType Directory -Force (Join-Path $tmp $d) | Out-Null }
+            [IO.File]::WriteAllText((Join-Path $tmp "image/security-baseline.json"), ($b | ConvertTo-Json -Depth 5))
+            [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/global-override"), [string[]]$g)
+            [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/lib/tmpfiles.d/x.conf"), [string[]]$t)
+            [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/lib/systemd/user.conf.d/50-x.conf"), [string[]]$u)
+            [IO.File]::WriteAllLines((Join-Path $tmp "image/Containerfile"), [string[]]$c)
+            if ($script:extra) {
+                New-Item -ItemType Directory -Force (Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/no-user") | Out-Null
+                [IO.File]::WriteAllText((Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/no-user/.keep"), "")
+            }
+            $hits = @(Find-FlatpakGlobalProblems $tmp)
+        } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
+        $ok = ($hits.Count -eq $case.Want)
+        Write-Host ("    self-test {0}: {1}" -f $case.Name, $(if ($ok) { "ok" } else { "WRONG: $($hits.Count) findings, want $($case.Want): " + ($hits -join ' | ') }))
+        if (-not $ok) { $failed = $true }
+    }
+    if ($failed) { exit 1 }
+}
+
+$problems = @(Find-FlatpakGlobalProblems $Root)
+if ($problems.Count -gt 0) {
+    foreach ($p in $problems) { Write-Host "    $p" -ForegroundColor Yellow }
+    exit 1
+}
+Write-Host "    flatpak global override lint: ok"
+exit 0
