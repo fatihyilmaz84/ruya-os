@@ -1332,10 +1332,11 @@ mod tests {
         single["entries"][1]["members"][0]["name"] = "Solo.cue".into();
         assert!(parse(&single).is_ok());
         single["entries"][1]["primary"] = 1.into();
-        assert!(parse(&single).expect_err("refused").contains("names no member"));
+        assert!(parse(&single)
+            .expect_err("refused")
+            .contains("names no member"));
         let mut two_files = base;
-        two_files["entries"][2]["members"] =
-            serde_json::json!([{"name": "Cart.nes", "text": "a"}, {"name": "Cart.sav", "text": "b"}]);
+        two_files["entries"][2]["members"] = serde_json::json!([{"name": "Cart.nes", "text": "a"}, {"name": "Cart.sav", "text": "b"}]);
         two_files["entries"][2]["primary"] = 1.into();
         assert!(parse(&two_files)
             .expect_err("refused")
