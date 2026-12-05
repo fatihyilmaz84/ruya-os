@@ -5,7 +5,7 @@
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
 # repository with two test apps whose only bus permission is --system-talk-name=org.ruyaos.Platform1 (and
-# host-os:ro, to run the image's python3 with vm-platform-probe.py and vm_dbus.py), launches them through
+# a copy of the image's python3 in the test runtime, to run vm-platform-probe.py and vm_dbus.py), launches them through
 # Session1 as ruya-shell, and checks:
 #   - the unit is active and its exposure is printed (vm-security-check.sh holds it to the baseline);
 #   - the identity helper (ADR-022 decision 4, RUY-1129; also mode `identity`): the door's CapBnd, CapEff,
@@ -137,32 +137,18 @@ drop_apps() {
     rm -rf "$work"
 }
 
-# A fresh $work with the test runtime in its repository: sh (the guest's bash), the guest programs named in
-# $@ (sandbox: busctl) and the libraries they load.
-build_rt() {
-    local bin lib
-    rm -rf "$work"; mkdir -p "$work/rt/files" "$work/rt/usr/bin" "$work/rt/usr/lib64"
-    cp /usr/bin/bash "$work/rt/usr/bin/sh" || return 1
-    for bin in "$@"; do cp "$bin" "$work/rt/usr/bin/" || return 1; done
-    for lib in $(ldd /usr/bin/bash "$@" | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u); do
-        cp "$lib" "$work/rt/usr/lib64/" || return 1
-    done
-    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$work/rt/metadata"
-    flatpak build-export --runtime "$work/repo" "$work/rt" stable >/dev/null 2>&1
-}
-
 build_repo() {
-    # The runtime's /usr: sh and its libraries; python3 comes from the host through host-os.
-    build_rt || return 1
+    # The runtime's /usr: sh, and the image's python3 with its standard library, copied in (RUY-1515: the
+    # image's global override denies host-os, so a fixture carries its own interpreter).
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_python && rt_export || return 1
     py="$(readlink -f /usr/bin/python3)"
     for id in "$appa" "$appb"; do
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
         cp "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$here/vm-roms-probe.py" "$work/$id/files/share/" || return 1
-        # The image's python3, loaded by the host's loader from /run/host (the runtime has no python).
-        cat > "$work/$id/files/bin/run" <<EOF
+        cat > "$work/$id/files/bin/run" <<'EOF'
 #!/bin/sh
-export PYTHONHOME=/run/host/usr
-exec /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64 /run/host$py -I /app/share/vm-platform-probe.py app "\$XDG_DATA_HOME/platform.log"
+exec /usr/bin/python3 -I /app/share/vm-platform-probe.py app "$XDG_DATA_HOME/platform.log"
 EOF
         chmod 755 "$work/$id/files/bin/run"
         # romlaunch (RUY-1414): A is an emulator of $emu_systems, so Library1 lists it as a Play with candidate.
@@ -174,7 +160,7 @@ EOF
                 "$id" "$emu_systems" > "$work/$id/files/share/metainfo/$id.metainfo.xml"
         fi
         printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
-        flatpak build-finish --command=run --system-talk-name="$dest" --filesystem=host-os:ro "$work/$id" >/dev/null 2>&1 || return 1
+        flatpak build-finish --command=run --system-talk-name="$dest" "$work/$id" >/dev/null 2>&1 || return 1
         flatpak build-export "$work/repo" "$work/$id" stable >/dev/null 2>&1 || return 1
     done
 }
@@ -546,9 +532,10 @@ while IFS= read -r l; do case "$l" in sockets=*|filesystems=*|org.freedesktop.Fl
 echo "probe end"'
 
 # The fixture: every permission the global override withdraws, asked for in its own metadata.
-sb_setup() {
+sb_setup() {   # lint-vm-checks: global-deny-probe (this fixture asks for every denied permission to test the deny)
     drop_apps
-    build_rt "$(command -v busctl)" || { bad "cannot build the test runtime"; return 1; }
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    { rt_init "$work" && rt_add_program "$(command -v busctl)" && rt_export; } || { bad "cannot build the test runtime"; return 1; }
     mkdir -p "$work/$sb_app/files" "$work/$sb_app/var"
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$sb_app" "$rt" "$rt" > "$work/$sb_app/metadata"
     flatpak build-finish --command=sh --talk-name=org.freedesktop.Flatpak --talk-name=org.freedesktop.systemd1 \
@@ -719,7 +706,7 @@ first_missing() {
     echo "$top"
 }
 
-check_sandbox() {
+check_sandbox() {   # lint-vm-checks: global-deny-probe (the user-override half of the sandbox fixture, which tests the deny)
     local top tops="" f uo
     sb_static
     echo "--- a fixture app that asks for every withdrawn permission"

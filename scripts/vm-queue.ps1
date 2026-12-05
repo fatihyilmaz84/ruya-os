@@ -84,7 +84,10 @@ $lines.Add("PASS boot ($secs s): $bootRes")
 # ---- copy the helper files once (the checks expect them in /root)
 $scp = @($o + @("-P", "2222"))
 # vm_*.py: modules the vm-*.py helpers import (vm_uinput_trust.py, RUY-1063).
-$files = Get-ChildItem $PSScriptRoot -Include "vm-*.sh", "vm-*.qml", "vm-*.py", "vm_*.py" -Recurse | ForEach-Object { $_.FullName }
+# scripts\lib\vm-flatpak-rt.sh (the test runtime of the Flatpak fixtures, RUY-1515) goes to /root/lib/, where each check
+# sources it as $here/lib/vm-flatpak-rt.sh: the same place as in the repository.
+$rtLib = Join-Path $PSScriptRoot "lib\vm-flatpak-rt.sh"
+$files = Get-ChildItem $PSScriptRoot -Include "vm-*.sh", "vm-*.qml", "vm-*.py", "vm_*.py" -Recurse | Where-Object { $_.FullName -ne $rtLib } | ForEach-Object { $_.FullName }
 $files += (Join-Path $Repo "image\security-baseline.json")   # vm-security-check.sh reads it next to itself
 $files += (Join-Path $Repo "samples\hello-runner\run-windows.py")   # vm-runner-check.sh sample runs it (RUY-36)
 # The .play checks find the sample package and ruya-pack in /root (scripts/play-vm-files.sh builds them);
@@ -93,6 +96,9 @@ $play = Get-PlayVmFiles $Repo
 if ($play.ready) { $files += $play.files }
 & scp @scp @files "root@127.0.0.1:/root/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy helper files to the guest (scp exit $LASTEXITCODE)"); $failed++ }
+& ssh @o -p 2222 root@127.0.0.1 "mkdir -p /root/lib" 2>&1 | Out-Null
+& scp @scp $rtLib "root@127.0.0.1:/root/lib/" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy lib/vm-flatpak-rt.sh to the guest (scp exit $LASTEXITCODE)"); $failed++ }
 
 # ---- a signed-in profile for the checks that need one (RUY-473): on a fresh disk nothing has made one.
 # A check says so itself, in its script's `# needs: profile <mode> ...` line (vm-queue-lib.ps1, RUY-1163).
