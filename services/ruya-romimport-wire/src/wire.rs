@@ -36,6 +36,9 @@ use crate::problem::{Failure, Problem, Refusal};
 pub const SOCKET: &str = "/run/ruya-romimport.sock";
 /// The one peer the helper answers: the collection's own user (ADR-048 A11 point 4).
 pub const PEER_USER: &str = "ruya-gamedata";
+/// The helper's own user (its unit's `User=`): every file it stages is this user's, which
+/// ruya-gamedata's mover checks on each staged file (RUY-1310, RUY-1384).
+pub const HELPER_USER: &str = "ruya-romimport";
 pub const VERSION: u8 = 1;
 /// The one operation.
 pub const OP_IMPORT: u8 = 1;

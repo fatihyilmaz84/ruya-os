@@ -8,21 +8,28 @@
 //! does not start. It runs no program. At start it sweeps what an import left (`mover::sweep`,
 //! `mover::sweep_staging`). Its identification thread (`ident::Identifier`) asks the ROM fetch
 //! helper's socket `RUYA_GAMEDATA_ROMFETCH` (else /run/ruya-romfetch.sock) for the tables it needs,
-//! starting with every system that has an unidentified entry.
+//! starting with every system that has an unidentified entry. An import (RUY-1384) reads a drive
+//! mounted in `RUYA_GAMEDATA_MEDIA` (else /run/media/ruya-shell) through the import helper's socket
+//! `RUYA_GAMEDATA_ROMIMPORT` (else /run/ruya-romimport.sock); its jobs' table is `jobs` in the state
+//! folder. Two more threads: the announcer of `JobChanged` (`jobs::announcer`) and the follow of
+//! Devices1 (`devices::follow`), which sends `ImportAvailableChanged`.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use ruya_gamedata::collection::Collection;
-use ruya_gamedata::dbus::{Folders, GameDataIface, BUS_NAME, OBJECT_PATH};
+use ruya_gamedata::dbus::{Folders, GameDataIface, ImportPlaces, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::fetch::HelperDat;
 use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
+use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
 use ruya_gamedata::mover::{self, CollectionDir, StateDir};
 use ruya_gamedata::open::{self, ViewOpener};
 use ruya_gamedata::settings::{SettingsFile, SettingsStore};
+use ruya_gamedata::{devices, volume};
 use ruya_systems::{Systems, SYSTEMS_FILE};
+use zbus::object_server::SignalEmitter;
 
 fn main() {
     if let Err(err) = run() {
@@ -88,6 +95,53 @@ fn sweep(state: &Path, collection: &Path, stage: &Path, index: Option<&Index>) {
     }
 }
 
+/// The announcer of `JobChanged` on its own thread (`jobs::announcer` paces the changes).
+fn announce_jobs(
+    connection: &zbus::Connection,
+    jobs: &ruya_gamedata::jobs::Jobs,
+) -> Result<(), Box<dyn Error>> {
+    let (tx, rx) = std::sync::mpsc::channel::<Change>();
+    jobs.on_change(Box::new(move |change| {
+        // The announcer ends only with the process: a send cannot fail but at exit.
+        let _ = tx.send(change);
+    }));
+    let emitter = SignalEmitter::new(connection, OBJECT_PATH)?.into_owned();
+    std::thread::Builder::new()
+        .name("job-changes".into())
+        .spawn(move || {
+            jobs::announcer(rx, &|change| {
+                futures_lite::future::block_on(GameDataIface::announce_job(&emitter, &change));
+            })
+        })?;
+    Ok(())
+}
+
+/// The follow of Devices1 on its own thread: whether a volume is importable, at the start and on
+/// every change; `ImportAvailableChanged` when that changed.
+fn follow_devices(
+    connection: &zbus::Connection,
+    importable: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    media: PathBuf,
+) -> Result<(), Box<dyn Error>> {
+    let emitter = SignalEmitter::new(connection, OBJECT_PATH)?.into_owned();
+    let connection = connection.clone();
+    std::thread::Builder::new()
+        .name("devices".into())
+        .spawn(move || {
+            futures_lite::future::block_on(devices::follow(&connection, &media, |available| {
+                let changed =
+                    importable.swap(available, std::sync::atomic::Ordering::SeqCst) != available;
+                let emitter = emitter.clone();
+                async move {
+                    if changed {
+                        GameDataIface::announce_import_available(&emitter, available).await;
+                    }
+                }
+            }))
+        })?;
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     close_to_peers()?;
     let session = std::env::args().any(|a| a == "--session");
@@ -125,13 +179,19 @@ fn run() -> Result<(), Box<dyn Error>> {
         state: state.clone(),
     };
     let free_bytes = Box::new(move || mover::free_bytes(&collection));
+    let places = ImportPlaces {
+        media: path_from("RUYA_GAMEDATA_MEDIA", volume::MEDIA_DIR),
+        stage: path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),
+        socket: path_from("RUYA_GAMEDATA_ROMIMPORT", ruya_romimport_wire::wire::SOCKET),
+    };
     let iface = GameDataIface::new(
         Collection::new(systems, index),
         opener,
         settings,
         free_bytes,
         folders,
-    );
+    )
+    .with_places(places);
     let identifier = Identifier::new(
         iface.shared(),
         iface.tables(),
@@ -142,8 +202,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         )),
     );
     let shared = iface.shared();
+    let (jobs, importable, media) = (
+        iface.jobs(),
+        iface.importable(),
+        iface.places().media.clone(),
+    );
 
     let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
+    announce_jobs(&connection, &jobs)?;
+    follow_devices(&connection, importable, media)?;
     let (wake, wakes) = std::sync::mpsc::channel::<Vec<String>>();
     shared.on_unidentified(Box::new(move |systems| {
         // The thread ends only with the process: a send cannot fail but at exit.

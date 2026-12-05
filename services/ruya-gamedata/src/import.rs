@@ -1,0 +1,784 @@
+//! One import job (ADR-048 A11 points 4-5, A12.2; RUY-1384): what `Import` started, on its own
+//! thread. [`run`] is the order of its steps over an injected [`ImportIo`], so every step and every
+//! way it ends is tested on any host; [`HelperRun`] is the Linux one.
+//!
+//! 1. **Room:** /var must hold more than the 2 GiB reserve (`ruya_ids::ROM_RESERVE_BYTES`, the
+//!    mover's `statvfs`), else the job ends `failed`, `no-space`, before the drive is read.
+//! 2. **The helper** (phase `scan`): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
+//!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
+//!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
+//!    `ruya-romimport`'s socket is made and the request `[1, 1]` sent with two descriptors, the
+//!    drive's folder and the job's (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its
+//!    messages until `done` or `failed`: each `problem` counted on the job, `progress` its
+//!    `bytes_done`, each `entry` a set for the mover. A connection that ends after an `archive`
+//!    message without `done` or `failed` is `bad-archive`; one that ends otherwise, breaks the
+//!    wire, refuses or stops answering for [`WAIT`] is `helper-failed`.
+//! 3. **The mover** (phase `copy`): `mover::import` copies the sets in under the changes' lock and
+//!    writes the index once; each refused set's problem is counted on the job, the added ids go
+//!    out in `EntriesChanged`.
+//! 4. The job's staging folder is removed, whatever happened; the job ends `ok` (also when some
+//!    sets were refused: their problems are on it) or as above.
+//!
+//! **Cancel** (`CancelJob`): checked before the helper is asked and before the mover; while the job
+//! waits for the helper, the connection is shut down at once (`ruya_seqpacket::shutdown`), so the
+//! helper's walk stops too. Once the mover runs the job is not cancelled: it ends as it would.
+//!
+//! Cost of one job: one `statvfs`, one `mkdirat` and one `fchmod`, one connection and one `sendmsg`;
+//! per message of the helper one `recvmsg` (problems and progress update the job in memory; a
+//! `JobChanged` at most twice a second); then the mover's (`mover.rs`), one table write per phase
+//! and one at the end, and one removal of the job's folder. No spawn, no bus call.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
+use ruya_romimport_wire::wire::{self, Message, MAX_MESSAGE};
+use ruya_romimport_wire::{Failure, Refusal};
+
+use crate::collection::Shared;
+use crate::helper::Exchange;
+use crate::jobs::{
+    Control, Jobs, PHASE_COPY, REASON_BAD_ARCHIVE, REASON_COLLECTION, REASON_HELPER,
+    REASON_NO_SPACE,
+};
+use crate::mover::{Moved, StagedEntry, StagedMember};
+use crate::status::Status;
+
+/// How long one receive from the helper may wait: its walk sends nothing for up to its
+/// `WALK_TIME` (600 s); after that it sends progress at least while it writes. The helper's unit
+/// ends it after `RuntimeMaxSec=1h`, which closes the connection.
+pub const WAIT: Duration = Duration::from_secs(660);
+
+/// How the helper's side of a job ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ending {
+    /// `done`: every entry was sent.
+    Done,
+    /// `failed`: the job ended early (the helper's word).
+    Failed(Failure),
+    /// `refused`: the request was not taken.
+    Refused(Refusal),
+    /// The connection ended after an `archive` message without `done` or `failed`.
+    BadArchive,
+    /// The connection ended, broke the wire or failed (why, for the journal).
+    Broken(String),
+}
+
+/// What the helper said in one job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub entries: Vec<StagedEntry>,
+    /// Its problems, counted by code.
+    pub problems: BTreeMap<String, u32>,
+    pub ending: Ending,
+}
+
+/// A set as the mover takes it, from the helper's entry.
+pub fn staged(entry: wire::Entry) -> StagedEntry {
+    StagedEntry {
+        primary: usize::from(entry.primary),
+        members: entry
+            .members
+            .into_iter()
+            .map(|m| StagedMember {
+                staged: m.staged,
+                name: m.name,
+                size: m.size,
+                sha1: m.hashes.sha1_hex(),
+            })
+            .collect(),
+    }
+}
+
+/// Read the helper's messages until the job ends (module docs, step 2); `progress` is told the
+/// bytes it has staged so far.
+pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
+    let mut heard = Heard {
+        entries: Vec::new(),
+        problems: BTreeMap::new(),
+        ending: Ending::Done,
+    };
+    let mut archive = false;
+    heard.ending = loop {
+        let bytes = match conn.receive(MAX_MESSAGE) {
+            Ok(bytes) => bytes,
+            Err(e) => break Ending::Broken(e.to_string()),
+        };
+        if bytes.is_empty() {
+            break if archive {
+                Ending::BadArchive
+            } else {
+                Ending::Broken("the connection ended without done or failed".to_owned())
+            };
+        }
+        match wire::decode(&bytes) {
+            Ok(Message::Problem { problem, .. }) => {
+                *heard
+                    .problems
+                    .entry(problem.as_str().to_owned())
+                    .or_insert(0) += 1;
+            }
+            Ok(Message::Archive { .. }) => archive = true,
+            Ok(Message::Progress { bytes, .. }) => progress(bytes),
+            Ok(Message::Entry(entry)) => heard.entries.push(staged(entry)),
+            Ok(Message::Done(_)) => break Ending::Done,
+            Ok(Message::Failed(failure)) => break Ending::Failed(failure),
+            Ok(Message::Refused(refusal)) => break Ending::Refused(refusal),
+            Err(e) => break Ending::Broken(format!("the reply broke the wire: {}", e.0)),
+        }
+    };
+    heard
+}
+
+/// What one job does outside its own logic (module docs): [`HelperRun`] on Linux, a fake in tests.
+pub trait ImportIo {
+    type Conn: Exchange;
+    /// The bytes free on /var for the service (`mover::free_bytes` of the collection).
+    fn free_bytes(&self) -> io::Result<u64>;
+    /// Make the job's staging folder, connect to the helper and send the request with the drive's
+    /// and the folder's descriptors; `control` gets what ends the wait for the helper.
+    fn open(&mut self, control: &Control) -> io::Result<Self::Conn>;
+    /// `mover::import` of `entries`, every added entry's `added` being `added`.
+    fn copy_in(
+        &mut self,
+        shared: &Shared,
+        entries: &[StagedEntry],
+        added: u64,
+    ) -> Result<Moved, Status>;
+    /// `EntriesChanged` for the ids an import added.
+    fn announce_added(&self, added: &[String]);
+    /// Remove the job's staging folder (nothing there is not an error).
+    fn clean_up(&mut self);
+}
+
+/// Run the job `id` (module docs); `clock` is the time in Unix seconds.
+pub fn run<I: ImportIo>(
+    io: &mut I,
+    shared: &Shared,
+    jobs: &Jobs,
+    id: &str,
+    control: &Control,
+    clock: &dyn Fn() -> i64,
+) {
+    let (status, reason) = steps(io, shared, jobs, id, control, clock);
+    io.clean_up();
+    control.on_cancel(None);
+    jobs.finish(id, status, reason, clock());
+}
+
+fn steps<I: ImportIo>(
+    io: &mut I,
+    shared: &Shared,
+    jobs: &Jobs,
+    id: &str,
+    control: &Control,
+    clock: &dyn Fn() -> i64,
+) -> (&'static str, &'static str) {
+    match io.free_bytes() {
+        Ok(free) if free > ruya_ids::ROM_RESERVE_BYTES => {}
+        Ok(_) => return (STATUS_FAILED, REASON_NO_SPACE),
+        Err(e) => {
+            eprintln!("ruya-gamedata: import {id}: the collection's free space is not read: {e}");
+            return (STATUS_FAILED, REASON_COLLECTION);
+        }
+    }
+    if control.cancelled() {
+        return (STATUS_CANCELLED, "");
+    }
+    let mut conn = match io.open(control) {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("ruya-gamedata: import {id}: the import helper is not reached: {e}");
+            return (STATUS_FAILED, REASON_HELPER);
+        }
+    };
+    let heard = hear(&mut conn, &mut |bytes| {
+        jobs.update(id, false, |job| job.bytes_done = bytes);
+    });
+    drop(conn);
+    control.on_cancel(None);
+    // A cancel shuts the connection down: its end then names no archive.
+    let cancelled = control.cancelled();
+    jobs.update(id, false, |job| {
+        for (code, n) in &heard.problems {
+            for _ in 0..*n {
+                job.count_problem(code);
+            }
+        }
+        if heard.ending == Ending::BadArchive && !cancelled {
+            job.count_problem(REASON_BAD_ARCHIVE);
+        }
+    });
+    if cancelled {
+        return (STATUS_CANCELLED, "");
+    }
+    match &heard.ending {
+        Ending::Done => {}
+        Ending::Failed(failure) => return (STATUS_FAILED, failure.as_str()),
+        Ending::BadArchive => return (STATUS_FAILED, REASON_BAD_ARCHIVE),
+        Ending::Refused(refusal) => {
+            eprintln!("ruya-gamedata: import {id}: the import helper refused: {refusal}");
+            return (STATUS_FAILED, REASON_HELPER);
+        }
+        Ending::Broken(why) => {
+            eprintln!("ruya-gamedata: import {id}: the import helper: {why}");
+            return (STATUS_FAILED, REASON_HELPER);
+        }
+    }
+    let total = heard
+        .entries
+        .iter()
+        .flat_map(|e| &e.members)
+        .fold(0u64, |sum, m| sum.saturating_add(m.size));
+    jobs.update(id, true, |job| {
+        job.phase = PHASE_COPY;
+        job.bytes_total = total;
+    });
+    let added = u64::try_from(clock()).unwrap_or(0);
+    let moved = match io.copy_in(shared, &heard.entries, added) {
+        Ok(moved) => moved,
+        Err(_) => return (STATUS_FAILED, REASON_COLLECTION),
+    };
+    io.announce_added(&moved.added);
+    jobs.update(id, false, |job| {
+        job.added = u32::try_from(moved.added.len()).unwrap_or(u32::MAX);
+        for problem in moved.outcomes.iter().filter_map(|o| o.as_ref().err()) {
+            job.count_problem(problem.code());
+        }
+    });
+    (STATUS_OK, "")
+}
+
+/// The Linux job (module docs): the drive's opened folder, the staging folder, the helper's
+/// socket, the collection's folders and how `EntriesChanged` goes out.
+pub struct HelperRun {
+    pub drive: ruya_fs::Dir,
+    /// The staging folder (`/var/lib/ruyaos/romstage`).
+    pub stage: PathBuf,
+    /// The job's id, its folder's name there.
+    pub job: String,
+    /// The helper's socket (`/run/ruya-romimport.sock`).
+    pub socket: PathBuf,
+    pub folders: crate::dbus::Folders,
+    /// The helper's uid: every staged file must be its.
+    pub helper_uid: u32,
+    pub added: Added,
+}
+
+/// What `announce_added` calls with the ids the mover added (`EntriesChanged`, in `dbus.rs`).
+pub type Added = Box<dyn Fn(&[String]) + Send>;
+
+impl ImportIo for HelperRun {
+    #[cfg(target_os = "linux")]
+    type Conn = crate::helper::Connection;
+    #[cfg(not(target_os = "linux"))]
+    type Conn = NoConnection;
+
+    fn free_bytes(&self) -> io::Result<u64> {
+        crate::mover::free_bytes(&self.folders.collection)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open(&mut self, control: &Control) -> io::Result<Self::Conn> {
+        use std::os::fd::AsFd as _;
+        use std::path::Path;
+        let stage = ruya_fs::Dir::open(&self.stage)?;
+        let rel = Path::new(&self.job);
+        let folder = stage.make_dirs(rel)?;
+        // The group came from the staging folder's setgid bit; 0770 lets the helper's group write.
+        stage.set_mode(rel, 0o770)?;
+        let sock = ruya_seqpacket::connect(&self.socket, WAIT)?;
+        let stop = sock.try_clone()?;
+        control.on_cancel(Some(Box::new(move || {
+            // A receive blocked on the connection returns at once; an error means it ended already.
+            let _ = ruya_seqpacket::shutdown(stop.as_fd());
+        })));
+        ruya_seqpacket::send_with_fds(
+            sock.as_fd(),
+            &wire::encode_request(),
+            &[self.drive.as_fd(), folder.as_fd()],
+        )?;
+        Ok(crate::helper::Connection(sock))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open(&mut self, _control: &Control) -> io::Result<Self::Conn> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{}: no import helper off Linux", self.socket.display()),
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn copy_in(
+        &mut self,
+        shared: &Shared,
+        entries: &[StagedEntry],
+        added: u64,
+    ) -> Result<Moved, Status> {
+        use crate::mover::{self, CollectionDir, Job, StageJob, StateDir};
+        let opened = CollectionDir::open(&self.folders.collection).and_then(|fs| {
+            let store = StateDir::open(&self.folders.state)?;
+            let staging = StageJob::open(&self.stage, &self.job)?;
+            Ok((fs, store, staging))
+        });
+        let (mut fs, mut store, mut staging) = opened.map_err(|e| {
+            eprintln!("ruya-gamedata: import {}: the collection, its state or the staging folder does not open: {e}", self.job);
+            Status::Failed
+        })?;
+        let collection = self.folders.collection.clone();
+        let mut job = Job {
+            fs: &mut fs,
+            staging: &mut staging,
+            store: &mut store,
+            helper_uid: self.helper_uid,
+            free_bytes: &move || mover::free_bytes(&collection),
+            random: &mut mover::random_id_bytes,
+            index_cap: crate::index::MAX_INDEX,
+            added,
+        };
+        mover::import(shared, &mut job, entries)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn copy_in(&mut self, _: &Shared, _: &[StagedEntry], _: u64) -> Result<Moved, Status> {
+        Err(Status::Failed)
+    }
+
+    fn announce_added(&self, added: &[String]) {
+        (self.added)(added);
+    }
+
+    fn clean_up(&mut self) {
+        let removed = ruya_fs::Dir::open(&self.stage)
+            .and_then(|stage| stage.remove(std::path::Path::new(&self.job), 1));
+        if let Err(e) = removed {
+            if e.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "ruya-gamedata: import {}: its staging folder is not removed (the next start does): {e}",
+                    self.job
+                );
+            }
+        }
+    }
+}
+
+/// Off Linux there is no connection to the helper.
+#[cfg(not(target_os = "linux"))]
+pub struct NoConnection;
+
+#[cfg(not(target_os = "linux"))]
+impl Exchange for NoConnection {
+    fn send(&mut self, _: &[u8]) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn receive(&mut self, _: usize) -> io::Result<Vec<u8>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collection::Collection;
+    use crate::index::Index;
+    use crate::jobs::{Change, PHASE_SCAN};
+    use crate::mover::Problem;
+    use ruya_romimport_wire::wire::{Done, Entry, EntryKind, Member};
+    use ruya_romimport_wire::{Hashes, Problem as HelperProblem};
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use zbus::zvariant::Value;
+
+    use crate::jobs::tests::NOW;
+
+    /// The helper's side of one connection: the messages it sends (an empty one: it closed).
+    #[derive(Default)]
+    struct FakeConn(VecDeque<io::Result<Vec<u8>>>);
+
+    impl Exchange for FakeConn {
+        fn send(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn receive(&mut self, _: usize) -> io::Result<Vec<u8>> {
+            self.0.pop_front().unwrap_or(Ok(Vec::new()))
+        }
+    }
+
+    fn msg(m: &Message) -> io::Result<Vec<u8>> {
+        Ok(wire::encode(m))
+    }
+
+    fn entry(kind: EntryKind, names: &[&str], primary: u16) -> Entry {
+        Entry {
+            kind,
+            path: "roms/x".into(),
+            inner: String::new(),
+            primary,
+            members: names
+                .iter()
+                .enumerate()
+                .map(|(n, name)| Member {
+                    staged: n as u32 + 1,
+                    name: (*name).to_owned(),
+                    size: 10,
+                    hashes: Hashes {
+                        sha1: [n as u8 + 1; 20],
+                        crc32: 0,
+                        md5: [0; 16],
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    fn done(entries: u32) -> io::Result<Vec<u8>> {
+        msg(&Message::Done(Done {
+            walked: 9,
+            entries,
+            problems: 1,
+            bytes: 99,
+        }))
+    }
+
+    /// The helper's messages: a problem counted, progress told, each entry a set (the three
+    /// fixtures of vm-roms-check import: a zip's cue, an m3u of two discs, a cue of three
+    /// tracks), then done.
+    #[test]
+    fn the_helper_is_heard_until_done() {
+        let mut conn = FakeConn(VecDeque::from([
+            msg(&Message::Problem {
+                problem: HelperProblem::LinkOrDevice,
+                path: "l".into(),
+                inner: String::new(),
+            }),
+            msg(&Message::Archive {
+                path: "z.zip".into(),
+            }),
+            msg(&Message::Progress {
+                files: 2,
+                bytes: 40,
+            }),
+            msg(&Message::Entry(entry(
+                EntryKind::Cue,
+                &["Set.cue", "Set.bin"],
+                1,
+            ))),
+            msg(&Message::Entry(entry(
+                EntryKind::M3u,
+                &[
+                    "G.m3u",
+                    "G (Disc 1).cue",
+                    "G (Disc 1).bin",
+                    "G (Disc 2).cue",
+                    "G (Disc 2).bin",
+                ],
+                2,
+            ))),
+            msg(&Message::Entry(entry(
+                EntryKind::Cue,
+                &[
+                    "G.cue",
+                    "G (Track 1).bin",
+                    "G (Track 2).bin",
+                    "G (Track 3).bin",
+                ],
+                1,
+            ))),
+            done(3),
+        ]));
+        let mut told = Vec::new();
+        let heard = hear(&mut conn, &mut |b| told.push(b));
+        assert_eq!(heard.ending, Ending::Done);
+        assert_eq!(told, [40]);
+        assert_eq!(
+            heard.problems,
+            BTreeMap::from([("link-or-device".to_owned(), 1)])
+        );
+        assert_eq!(heard.entries.len(), 3);
+        assert_eq!(heard.entries[1].members.len(), 5);
+        assert_eq!(heard.entries[1].primary, 2);
+        assert_eq!(heard.entries[1].members[2].sha1, "03".repeat(20));
+    }
+
+    /// The end after an `archive` without done or failed is `bad-archive`; the end otherwise, a
+    /// message off the wire and a receive error (a timeout) are broken; failed and refused are the
+    /// helper's words.
+    #[test]
+    fn every_way_the_helper_ends_is_named() {
+        let archive = || {
+            msg(&Message::Archive {
+                path: "a.7z".into(),
+            })
+        };
+        let cases: Vec<(Vec<io::Result<Vec<u8>>>, Ending)> = vec![
+            (vec![archive(), Ok(Vec::new())], Ending::BadArchive),
+            (
+                vec![Ok(Vec::new())],
+                Ending::Broken("the connection ended without done or failed".into()),
+            ),
+            (
+                vec![msg(&Message::Failed(Failure::NoSpace))],
+                Ending::Failed(Failure::NoSpace),
+            ),
+            (
+                vec![msg(&Message::Refused(Refusal::NotThePeer))],
+                Ending::Refused(Refusal::NotThePeer),
+            ),
+            (
+                vec![Ok(vec![1, 99])],
+                Ending::Broken("the reply broke the wire: unknown kind".into()),
+            ),
+            (
+                vec![Err(io::Error::new(io::ErrorKind::WouldBlock, "timed out"))],
+                Ending::Broken("timed out".into()),
+            ),
+        ];
+        for (messages, want) in cases {
+            let mut conn = FakeConn(messages.into());
+            let heard = hear(&mut conn, &mut |_| {});
+            assert_eq!(heard.ending, want);
+        }
+    }
+
+    /// A job's world: what the helper says, the free bytes, what the mover answers.
+    struct Fake {
+        messages: Vec<io::Result<Vec<u8>>>,
+        free: io::Result<u64>,
+        open_fails: bool,
+        moved: Result<Moved, Status>,
+        /// Cancel the job while it waits for the helper (as `CancelJob` from the bus).
+        cancel_in_helper: bool,
+        opened: bool,
+        copied: Option<usize>,
+        announced: Mutex<Vec<String>>,
+        cleaned: bool,
+        /// The job's problem counts in its table line after the run (never served).
+        problems: BTreeMap<String, u32>,
+    }
+
+    impl Fake {
+        fn new(messages: Vec<io::Result<Vec<u8>>>) -> Fake {
+            Fake {
+                messages,
+                free: Ok(10 << 30),
+                open_fails: false,
+                moved: Ok(Moved {
+                    outcomes: vec![Ok("a".repeat(32)), Err(Problem::Duplicate)],
+                    added: vec!["a".repeat(32)],
+                }),
+                cancel_in_helper: false,
+                opened: false,
+                copied: None,
+                announced: Mutex::default(),
+                cleaned: false,
+                problems: BTreeMap::new(),
+            }
+        }
+    }
+
+    impl ImportIo for Fake {
+        type Conn = FakeConn;
+        fn free_bytes(&self) -> io::Result<u64> {
+            match &self.free {
+                Ok(n) => Ok(*n),
+                Err(e) => Err(io::Error::new(e.kind(), "statvfs")),
+            }
+        }
+        fn open(&mut self, control: &Control) -> io::Result<FakeConn> {
+            self.opened = true;
+            if self.open_fails {
+                return Err(io::ErrorKind::ConnectionRefused.into());
+            }
+            let messages: VecDeque<_> = std::mem::take(&mut self.messages).into();
+            if self.cancel_in_helper {
+                // The interrupt ends the wait: here, by dropping what the helper would still say.
+                let shut = Arc::new(Mutex::new(false));
+                let flag = Arc::clone(&shut);
+                control.on_cancel(Some(Box::new(move || *flag.lock().unwrap() = true)));
+                control.cancel();
+                assert!(*shut.lock().unwrap(), "the cancel reached the connection");
+                // What the helper said before the shutdown, then the end of the connection.
+                return Ok(FakeConn(messages));
+            }
+            Ok(FakeConn(messages))
+        }
+        fn copy_in(
+            &mut self,
+            _: &Shared,
+            entries: &[StagedEntry],
+            added: u64,
+        ) -> Result<Moved, Status> {
+            assert_eq!(added, NOW as u64);
+            self.copied = Some(entries.len());
+            self.moved.clone()
+        }
+        fn announce_added(&self, added: &[String]) {
+            self.announced.lock().unwrap().extend_from_slice(added);
+        }
+        fn clean_up(&mut self) {
+            self.cleaned = true;
+        }
+    }
+
+    fn shared() -> Shared {
+        let systems = crate::mover::tests::systems();
+        Shared::new(Collection::new(systems, Ok(Index::default())))
+    }
+
+    /// Run one job over `fake`: its final record and every change announced.
+    fn run_job(fake: &mut Fake) -> (Dict, Vec<Change>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
+        let (id, control) = jobs.start("p1", "STICK", NOW).unwrap();
+        run(fake, &shared(), &jobs, &id, &control, &|| NOW);
+        assert!(
+            fake.cleaned,
+            "the staging folder is removed whatever happened"
+        );
+        fake.problems = jobs.table().unwrap().get(&id).unwrap().problems.clone();
+        let list = jobs.list().unwrap();
+        let (owner, record) = list.into_iter().last().unwrap();
+        assert_eq!(owner, "p1");
+        let seen = seen.lock().unwrap().clone();
+        (record, seen)
+    }
+
+    type Dict = ruya_jobs::record::Dict;
+
+    fn word(d: &Dict, key: &str) -> String {
+        <&str>::try_from(&*d[key]).unwrap().to_owned()
+    }
+
+    /// A job the helper finished: the mover copies the sets in, the refused one is a problem of
+    /// the job, it ends ok with its final state announced last; phases scan then copy.
+    #[test]
+    fn a_job_scans_copies_and_ends_ok() {
+        let mut fake = Fake::new(vec![
+            msg(&Message::Progress {
+                files: 1,
+                bytes: 10,
+            }),
+            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0))),
+            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0))),
+            done(2),
+        ]);
+        let (record, seen) = run_job(&mut fake);
+        assert_eq!(fake.copied, Some(2));
+        assert_eq!(word(&record, "status"), "ok");
+        assert_eq!(word(&record, "reason"), "");
+        assert_eq!(word(&record, "phase"), PHASE_COPY);
+        assert_eq!(&*record["bytes_total"], &Value::from(20u64));
+        assert_eq!(&*record["bytes_done"], &Value::from(10u64));
+        let phases: Vec<String> = seen.iter().map(|c| word(&c.record, "phase")).collect();
+        assert_eq!(phases.first().map(String::as_str), Some(PHASE_SCAN));
+        assert!(phases.contains(&PHASE_COPY.to_owned()));
+        assert!(seen.last().unwrap().last);
+        assert_eq!(seen.iter().filter(|c| c.last).count(), 1);
+        assert_eq!(*fake.announced.lock().unwrap(), ["a".repeat(32)]);
+        assert_eq!(&*record["percent"], &Value::from(100u32));
+    }
+
+    /// Criterion 1: /var at or below the reserve ends the job `no-space` before the helper is
+    /// asked; free space that cannot be read ends it `collection-failed`, also before.
+    #[test]
+    fn below_the_reserve_the_job_fails_no_space_before_the_drive_is_read() {
+        for (free, reason) in [
+            (Ok(ruya_ids::ROM_RESERVE_BYTES), "no-space"),
+            (Ok(0), "no-space"),
+            (Err(io::Error::other("x")), "collection-failed"),
+        ] {
+            let mut fake = Fake::new(vec![done(0)]);
+            fake.free = free;
+            let (record, _) = run_job(&mut fake);
+            assert!(!fake.opened, "the helper is not asked");
+            assert_eq!(word(&record, "status"), "failed");
+            assert_eq!(word(&record, "reason"), reason);
+        }
+    }
+
+    /// Every way the helper's side ends that is not `done` ends the job failed with its reason,
+    /// and the mover is never run.
+    #[test]
+    fn a_helper_that_does_not_finish_fails_the_job() {
+        let archive = || {
+            msg(&Message::Archive {
+                path: "a.7z".into(),
+            })
+        };
+        for (messages, open_fails, reason) in [
+            (vec![archive(), Ok(Vec::new())], false, "bad-archive"),
+            (
+                vec![msg(&Message::Failed(Failure::DriveUnreadable))],
+                false,
+                "drive-unreadable",
+            ),
+            (
+                vec![msg(&Message::Failed(Failure::NoSpace))],
+                false,
+                "no-space",
+            ),
+            (
+                vec![msg(&Message::Refused(Refusal::NotThePeer))],
+                false,
+                "helper-failed",
+            ),
+            (vec![Ok(Vec::new())], false, "helper-failed"),
+            (vec![], true, "helper-failed"),
+        ] {
+            let mut fake = Fake::new(messages);
+            fake.open_fails = open_fails;
+            let (record, _) = run_job(&mut fake);
+            assert_eq!(fake.copied, None, "{reason}");
+            assert_eq!(word(&record, "status"), "failed", "{reason}");
+            assert_eq!(word(&record, "reason"), reason);
+        }
+    }
+
+    /// The mover's failure (an unreadable index, a plan not written) is `collection-failed`.
+    #[test]
+    fn a_mover_that_fails_fails_the_job() {
+        let mut fake = Fake::new(vec![done(0)]);
+        fake.moved = Err(Status::Failed);
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(word(&record, "reason"), "collection-failed");
+    }
+
+    /// A cancel while the job waits for the helper ends the wait at once (the interrupt) and the
+    /// job `cancelled`, without the mover.
+    #[test]
+    fn a_cancel_ends_the_wait_for_the_helper() {
+        let mut fake = Fake::new(vec![done(1)]);
+        fake.cancel_in_helper = true;
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(fake.copied, None);
+        assert_eq!(word(&record, "status"), "cancelled");
+        assert_eq!(word(&record, "reason"), "");
+    }
+
+    /// The connection ending after an `archive` message names that archive (`bad-archive`, on
+    /// the job's line), unless a cancel shut it down: then the job ends `cancelled` and no
+    /// archive is blamed.
+    #[test]
+    fn only_an_end_that_was_not_a_cancel_blames_the_archive() {
+        let archive = || {
+            msg(&Message::Archive {
+                path: "a.7z".into(),
+            })
+        };
+        let mut fake = Fake::new(vec![archive(), Ok(Vec::new())]);
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(word(&record, "reason"), "bad-archive");
+        assert_eq!(
+            fake.problems,
+            BTreeMap::from([("bad-archive".to_owned(), 1)])
+        );
+        let mut fake = Fake::new(vec![archive()]);
+        fake.cancel_in_helper = true;
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(word(&record, "status"), "cancelled");
+        assert_eq!(fake.problems, BTreeMap::new());
+    }
+}

@@ -1,25 +1,32 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
-//! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs` and `settings.rs`; this file converts the
-//! filters, the records and the id lists, runs Delete and FixMatch off the bus's executor, and
-//! sends `EntriesChanged` (the identification's too, from its thread: `announce`).
+//! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs` and
+//! `volume.rs`; this file converts the filters, the records and the id lists, runs Delete,
+//! FixMatch and an import's start off the bus's executor, starts an import job's thread, and sends
+//! `EntriesChanged` (the identification's and an import's too, from their threads: `announce`),
+//! `JobChanged` (`announce_job`, paced by `jobs::announcer`) and `ImportAvailableChanged`
+//! (`announce_import_available`, from the follow of Devices1).
 
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLockReadGuard};
 
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
-use crate::collection::{Candidate, Collection, Location, Shared, SystemCount};
+use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::ident::{self, Tables};
+use crate::import::{self, HelperRun};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
+use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
 use crate::mover::{CollectionDir, StateDir};
 use crate::open::ViewOpener;
 use crate::settings::{Setting, Settings, SettingsStore};
 use crate::status::Status;
+use crate::volume::{self, Volume};
 
 pub const BUS_NAME: &str = "org.ruyaos.GameData1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/GameData1";
@@ -63,6 +70,37 @@ impl Folders {
     }
 }
 
+/// Where an import finds what it needs: the shell's media folder (`volume::MEDIA_DIR`), the
+/// staging folder (`mover::STAGE_DIR`) and the import helper's socket
+/// (`ruya_romimport_wire::wire::SOCKET`); `main.rs` reads overrides from the environment.
+#[derive(Debug, Clone)]
+pub struct ImportPlaces {
+    pub media: PathBuf,
+    pub stage: PathBuf,
+    pub socket: PathBuf,
+}
+
+impl Default for ImportPlaces {
+    fn default() -> ImportPlaces {
+        ImportPlaces {
+            media: PathBuf::from(volume::MEDIA_DIR),
+            stage: PathBuf::from(crate::mover::STAGE_DIR),
+            socket: PathBuf::from(ruya_romimport_wire::wire::SOCKET),
+        }
+    }
+}
+
+/// The job record GameData1 serves (`ruya_jobs::record::Dict`: sorted keys).
+pub type JobDict = ruya_jobs::record::Dict;
+
+/// Unix seconds now.
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 /// The three arrays `EntriesChanged` carries for a change (ADR-048 A12.2 point 5): `None` when
 /// nothing changed (no signal); all three empty when more than `MAX_SIGNAL_IDS` ids changed (the
 /// reader lists again); else the ids as they are.
@@ -96,6 +134,12 @@ pub struct GameDataIface {
     /// OpenEntry's (Linux only, above).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     opener: ViewOpener,
+    /// The import jobs (Import, ListJobs, CancelJob), shared with each job's thread.
+    jobs: Arc<Jobs>,
+    /// Whether a removable volume is importable now (ImportAvailable), as the follow of Devices1
+    /// last read it; false until then.
+    importable: Arc<AtomicBool>,
+    places: ImportPlaces,
 }
 
 impl GameDataIface {
@@ -106,6 +150,10 @@ impl GameDataIface {
         free_bytes: FreeBytes,
         folders: Folders,
     ) -> Self {
+        let jobs = Jobs::load(
+            ruya_jobs::table::TableFile::new(folders.state.join(JOBS_FILE), JOBS_FORMAT),
+            now_secs(),
+        );
         GameDataIface {
             collection: Arc::new(Shared::new(collection)),
             settings: Arc::new(settings),
@@ -113,6 +161,85 @@ impl GameDataIface {
             free_bytes,
             folders,
             opener,
+            jobs: Arc::new(jobs),
+            importable: Arc::new(AtomicBool::new(false)),
+            places: ImportPlaces::default(),
+        }
+    }
+
+    /// Where the imports find the media folder, the staging folder and the helper's socket.
+    pub fn with_places(mut self, places: ImportPlaces) -> Self {
+        self.places = places;
+        self
+    }
+
+    /// The import jobs, for the announcer (`Jobs::on_change`).
+    pub fn jobs(&self) -> Arc<Jobs> {
+        Arc::clone(&self.jobs)
+    }
+
+    /// Where the imports find their folders (the media folder, for the follow of Devices1).
+    pub fn places(&self) -> &ImportPlaces {
+        &self.places
+    }
+
+    /// Whether a volume is importable now, which the follow of Devices1 sets on its own thread.
+    pub fn importable(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.importable)
+    }
+
+    /// Import's checks before Devices1 is asked: an empty owner is `NotAllowed` (as CancelJob's
+    /// empty profile); an owner that is not a profile id, a volume id that is empty, longer than
+    /// `MAX_VOLUME_ID` or not plain text, and any key in `args` (none is defined yet) are
+    /// `InvalidArgument`; an index that could not be read is `Failed`; a job that runs is `Busy`.
+    pub fn import_check(
+        &self,
+        volume: &str,
+        owner: &str,
+        args: &HashMap<String, OwnedValue>,
+    ) -> Result<(), Status> {
+        if owner.is_empty() {
+            return Err(Status::NotAllowed);
+        }
+        if !ruya_ids::valid_profile_id(owner)
+            || !collection::valid_volume_id(volume)
+            || !args.is_empty()
+        {
+            return Err(Status::InvalidArgument);
+        }
+        self.read()?.index()?;
+        if self.jobs.busy()? {
+            return Err(Status::Busy);
+        }
+        Ok(())
+    }
+
+    pub fn list_jobs_reply(&self) -> (String, Vec<(String, JobDict)>) {
+        reply(self.jobs.list())
+    }
+
+    pub fn cancel_job_reply(&self, job: &str, profile: &str, admin: bool) -> String {
+        self.jobs.cancel(job, profile, admin).as_str().to_owned()
+    }
+
+    pub fn import_available_reply(&self) -> (String, bool) {
+        (
+            Status::Ok.as_str().to_owned(),
+            self.importable.load(Ordering::SeqCst),
+        )
+    }
+
+    /// `JobChanged(owner, job)` for one change (`jobs::announcer` paces them).
+    pub async fn announce_job(emitter: &SignalEmitter<'_>, change: &Change) {
+        if let Err(e) = Self::job_changed(emitter, &change.owner, &change.record).await {
+            eprintln!("ruya-gamedata: JobChanged not sent: {e}");
+        }
+    }
+
+    /// `ImportAvailableChanged(available)`.
+    pub async fn announce_import_available(emitter: &SignalEmitter<'_>, available: bool) {
+        if let Err(e) = Self::import_available_changed(emitter, available).await {
+            eprintln!("ruya-gamedata: ImportAvailableChanged not sent: {e}");
         }
     }
 
@@ -291,6 +418,82 @@ fn fix_in(
             Vec::new()
         }
     }))
+}
+
+/// What an import's start needs off the bus's executor.
+struct ImportStart {
+    shared: Arc<Shared>,
+    jobs: Arc<Jobs>,
+    folders: Folders,
+    places: ImportPlaces,
+    connection: zbus::Connection,
+}
+
+/// Start an import of the volume `id` of `volumes` for `owner` (`volume.rs`: one plain name below
+/// the media folder, opened and checked on its handle; else `NotFound`, logged with why), then
+/// its job's thread (`import::run`). Blocking (the bus method runs it off the executor).
+fn start_import(
+    start: ImportStart,
+    volumes: &[Volume],
+    id: &str,
+    owner: &str,
+) -> Result<String, Status> {
+    let Some((found, name)) = volume::find(volumes, id, &start.places.media) else {
+        eprintln!("ruya-gamedata: Import: volume {id:?} is not a mounted removable volume in the media folder");
+        return Err(Status::NotFound);
+    };
+    let var_dev = volume::device_of(&start.folders.collection).map_err(|e| {
+        eprintln!("ruya-gamedata: Import: the collection's device is not read: {e}");
+        Status::Failed
+    })?;
+    let drive = volume::open_drive(&start.places.media, name, var_dev).map_err(|e| {
+        eprintln!("ruya-gamedata: Import: volume {id:?} is refused: {e}");
+        Status::NotFound
+    })?;
+    let helper_uid =
+        ruya_users::uid_of(ruya_romimport_wire::wire::HELPER_USER).ok_or_else(|| {
+            eprintln!(
+                "ruya-gamedata: Import: no user {}",
+                ruya_romimport_wire::wire::HELPER_USER
+            );
+            Status::Failed
+        })?;
+    let (job, control) = start.jobs.start(owner, &found.title(), now_secs())?;
+    let connection = start.connection;
+    let mut run = HelperRun {
+        drive,
+        stage: start.places.stage,
+        job: job.clone(),
+        socket: start.places.socket,
+        folders: start.folders,
+        helper_uid,
+        added: Box::new(
+            move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
+                Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
+                    &emitter,
+                    added,
+                    &[],
+                    &[],
+                )),
+                Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
+            },
+        ),
+    };
+    let (jobs, shared, id) = (Arc::clone(&start.jobs), start.shared, job.clone());
+    let spawned = std::thread::Builder::new()
+        .name("import".into())
+        .spawn(move || import::run(&mut run, &shared, &jobs, &id, &control, &now_secs));
+    if let Err(e) = spawned {
+        eprintln!("ruya-gamedata: Import: the job's thread does not start: {e}");
+        start.jobs.finish(
+            &job,
+            ruya_jobs::record::STATUS_FAILED,
+            REASON_HELPER,
+            now_secs(),
+        );
+        return Err(Status::Failed);
+    }
+    Ok(job)
 }
 
 /// FixMatch's `fix` from its `a{sv}`: exactly one key, its value an `s` (`Fix::new` checks the
@@ -524,6 +727,63 @@ macro_rules! gamedata_interface {
                 Self::announce(&emitter, &[], &reply.1, &[]).await;
                 reply
             }
+
+            /// Starts an import job (`start_import`, off the executor) after `import_check` and
+            /// one `ListVolumes` of Devices1; its id, or "" with the status.
+            async fn import(
+                &self,
+                #[zbus(connection)] connection: &zbus::Connection,
+                volume: String,
+                owner: String,
+                args: HashMap<String, OwnedValue>,
+            ) -> (String, String) {
+                if let Err(status) = self.import_check(&volume, &owner, &args) {
+                    return (status.as_str().to_owned(), String::new());
+                }
+                let volumes = match crate::devices::list_volumes(connection).await {
+                    Ok(volumes) => volumes,
+                    Err(e) => {
+                        eprintln!("ruya-gamedata: Import: Devices1's volumes are not read: {e}");
+                        return (Status::NotFound.as_str().to_owned(), String::new());
+                    }
+                };
+                let start = ImportStart {
+                    shared: self.shared(),
+                    jobs: self.jobs(),
+                    folders: self.folders.clone(),
+                    places: self.places.clone(),
+                    connection: connection.clone(),
+                };
+                reply(blocking::unblock(move || start_import(start, &volumes, &volume, &owner)).await)
+            }
+
+            fn list_jobs(&self) -> (String, Vec<(String, JobDict)>) {
+                self.list_jobs_reply()
+            }
+
+            fn cancel_job(&self, job: String, profile: String, admin: bool) -> String {
+                self.cancel_job_reply(&job, &profile, admin)
+            }
+
+            fn import_available(&self) -> (String, bool) {
+                self.import_available_reply()
+            }
+
+            /// A job changed: its owner and its record (`announce_job`), at most twice a second
+            /// per job, its final state always.
+            #[zbus(signal)]
+            async fn job_changed(
+                emitter: &SignalEmitter<'_>,
+                owner: &str,
+                job: &JobDict,
+            ) -> zbus::Result<()>;
+
+            /// Whether a removable volume is importable changed (`announce_import_available`).
+            #[zbus(signal)]
+            async fn import_available_changed(
+                emitter: &SignalEmitter<'_>,
+                available: bool,
+            ) -> zbus::Result<()>;
 
             /// The collection changed (`announce`): an import added sets, a Delete removed some, a
             /// FixMatch changed one; at most `MAX_SIGNAL_IDS` ids, else all three empty.

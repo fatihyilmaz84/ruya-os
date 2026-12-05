@@ -866,3 +866,19 @@ fn plain_file_names() {
         assert!(!valid_file_name(bad), "{bad:?}");
     }
 }
+
+/// A folder opened for search only is the start of a walk to the folders below it (RUY-1384:
+/// ruya-gamedata on /run/media/ruya-shell, which it may search but not list).
+#[test]
+fn a_search_only_folder_walks_to_a_child() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::create_dir_all(tmp.path().join("STICK/roms")).expect("mkdir");
+    let media = Dir::open_search(tmp.path()).expect("open for search");
+    let stick = media.walk(Path::new("STICK")).expect("walk");
+    assert_eq!(
+        stick.kind(Path::new("roms")).expect("kind"),
+        Some(Kind::Dir)
+    );
+    assert!(media.walk(Path::new("../STICK")).is_err());
+    assert!(media.walk(Path::new("missing")).is_err());
+}

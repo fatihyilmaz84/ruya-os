@@ -10,13 +10,15 @@
   the ROM door of Platform1 (RUY-1306) and its manager door (ADR-048 A12, A12.2), calls only
   ListEntries and OpenEntry, the manager's reads ManageList, ManageSystems, Candidates,
   GetSettings, SetSetting and ListLocations and the manager's FixMatch (ADR-047, its per-method allow-list in
-  security-baseline.json "method_callers"); ruya-library calls only ListEntries (Library1's ROM
+  security-baseline.json "method_callers"; the door's ListJobs, CancelJob and ImportAvailable and the follow
+  of JobChanged and ImportAvailableChanged are RUY-1390's); ruya-library calls only ListEntries (Library1's ROM
   items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. A method marked
   org.ruyaos.Caller "shell" is root's and ruya-shell's only, never in a per-method allow-list
   (scripts/lint-bus-policies.ps1 rule 7 refuses it there, ADR-048 A12.2 point 4): CountEntries and
   EntriesOn (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
-  RemoveLocation (A12 point 4: the shell confirms, then calls them itself). The manager's calls
+  RemoveLocation (A12 point 4: the shell confirms, then calls them itself), and Import (A12 point 6: the
+  import sheet is the shell's). The manager's calls
   trust their caller for who may (A12.2 point 1: the admin gate of SetSetting and FixMatch is the
   door's and the shell's). There is no profile argument and no per-profile state: the collection and its
   settings are shared by every profile (ADR-048 point 2); a profile's grants are Platform1's.
@@ -84,22 +86,32 @@
                         string, a title that is empty, longer than 256 bytes or not plain text, a
                         system that is not in systems.toml, a match that is empty, longer than 64 bytes or not
                         plain text, a system that would make the entry a duplicate (another entry of that
-                        system has the same member sha1s)
+                        system has the same member sha1s); Import: an owner that is not a profile id
+                        ([A-Za-z0-9_-], 1 to 32 bytes), a volume id that is empty, longer than 256 bytes or not
+                        plain text, any key in `args` (none is defined yet)
     "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
-                        entry needs a system)
-    "not-allowed"       planned (ADR-048 A12.2 point 1, RUY-1384): CancelJob, the profile it is
-                        given may not cancel that job (a non-admin another profile's job, an empty
-                        profile); ruya-platform's manager door forwards it unchanged
+                        entry needs a system); Import: the volume cannot be imported from, one answer
+                        for every reason (Devices1 lists no removable, mounted volume of that id whose
+                        mount point is one plain name in /run/media/ruya-shell; its folder is not the
+                        root of a mount, of a file system Devices1 mounts, off /var's device; Devices1
+                        cannot be asked); CancelJob: no job has that id
+    "not-allowed"       (ADR-048 A12.2 point 1) CancelJob: the profile it is given may not cancel that
+                        job (a non-admin another profile's job, an empty or malformed profile);
+                        ruya-platform's manager door forwards it unchanged; Import: an empty owner
     "busy"              Delete, FixMatch: an import job or another change of the collection runs;
-                        nothing was changed (ask again when it ended)
+                        nothing was changed (ask again when it ended); Import: an import job runs (one
+                        at a time)
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
                         SetSetting: the settings file could not be written (the setting is
                         unchanged); ListLocations: the free space could not be read; Delete,
                         FixMatch: the index or a folder could not be written (nothing changed, or
-                        the service's next start completes or takes back the change)
+                        the service's next start completes or takes back the change); Import: the job
+                        table could not be written, the import helper's user does not exist, or the
+                        job's thread did not start (no job); ListJobs, CancelJob: the job table cannot
+                        be read (its lock is poisoned by a panic)
 -->
 <node>
   <interface name="org.ruyaos.GameData1">
@@ -356,6 +368,106 @@
       <arg name="removed" type="as" direction="out"/>
     </method>
 
+    <!-- The import jobs (ADR-048 A11 points 4-5, A12 point 6, A12.1 point 5, A12.2; RUY-1384). -->
+
+    <!-- The shell imports the ROMs of the removable volume `volume` (a Devices1.Storage volume id)
+         into the collection as a job started for `owner`, the profile the player is (the shell
+         gates guests, A12.3; this service trusts its caller for who acts, A12.2 point 1); `args`
+         takes no key yet (the copy target `location` and the preview's `systems` are planned). It
+         answers at once with the job's id; the job then runs on its own and is followed with
+         JobChanged.
+
+         Who may: root and ruya-shell only (org.ruyaos.Caller "shell"). The volume is resolved by
+         this service, never taken on the shell's word: one ListVolumes of Devices1.Storage (a plain
+         method call, the per-method allow-list of security-baseline.json "method_callers"), the
+         volume of that id must be removable and mounted with a mount_point that is exactly one
+         plain name (ruya_fs::valid_file_name) in /run/media/ruya-shell, compared by component; that
+         folder is opened from the media folder (which the service may search but not list) with
+         O_DIRECTORY | O_NOFOLLOW and must be, on its descriptor, the root of a mount
+         (STATX_ATTR_MOUNT_ROOT), of a file system Devices1 mounts (fstatfs: ext4, btrfs, exFAT,
+         vfat, NTFS) and not on /var's device. Anything else is "not-found".
+
+         The job: when /var holds no more than the 2 GiB reserve it ends "failed" (reason
+         "no-space") before the drive is read. Otherwise the import helper ruya-romimport is handed
+         the drive's folder and the job's staging folder as descriptors (no path) and walks,
+         unpacks, recognises the sets and stages their files (phase "scan"); the mover then checks
+         every staged file, copies each set into the collection whole and writes the index once
+         (phase "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set
+         the helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
+         staging folder is removed whatever happened. One import job runs at a time; Delete and
+         FixMatch answer "busy" while its sets are copied in.
+
+         Statuses: "ok", "invalid-argument", "not-allowed", "not-found", "busy", "failed" (the index
+         could not be read: a corrupt index is never written). -->
+    <method name="Import">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="volume" type="s" direction="in"/>
+      <arg name="owner" type="s" direction="in"/>
+      <arg name="args" type="a{sv}" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- Every import job the service keeps: the running one and the last 16 finished ones (kept
+         across a restart; a job that was running when the service stopped is finished "failed",
+         reason "interrupted", at the next start), oldest first, each as (owner, record): the
+         owner is the profile Import was given, kept beside the record and never in it (ADR-048
+         A12.2 point 1: the door computes `mine` from it and drops it; the shell does the same).
+
+         Job record (a{sv}), keys:
+           id           s  the job id ("job-<n>", never reused), what CancelJob takes
+           kind         s  "rom-import" ("rom-move" is planned, RUY-1420)
+           title        s  the drive's label; "" when it has none fit to show
+           state        s  "running" or "finished"
+           status       s  "" while it runs, then "ok", "failed" or "cancelled"
+           reason       s  why it ended "failed": "interrupted", "no-space", "bad-archive" (the
+                           helper ended inside an archive), "stage-failed" or "drive-unreadable"
+                           (the helper's), "helper-failed" (the helper could not be reached,
+                           refused, broke its wire or stopped answering), "collection-failed" (the
+                           collection's free space or index could not be read or its plan
+                           written); "" otherwise
+           phase        s  "scan" (the drive is read and its sets staged) or "copy" (the sets are
+                           copied into the collection)
+           percent      u  100 once it ended "ok", else 0 (unknown)
+           bytes_done   t  the bytes the helper staged so far
+           bytes_total  t  the bytes of the sets the helper found (from phase "copy"); 0 before
+           rate_bps     t  0 (unknown)
+           eta_s        u  0 (unknown)
+           started      x  when it started, seconds since the epoch
+           finished     x  when it ended; 0 before
+
+         The record carries no path, mount, volume, profile id or owner, and never `mine`. What
+         was refused (each named problem) is kept with the job but served by no record yet (the
+         import sheet's preview, RUY-1386). Statuses: "ok", "failed". -->
+    <method name="ListJobs">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="jobs" type="a(sa{sv})" direction="out"/>
+    </method>
+
+    <!-- Cancels the job `job` for `profile`, an admin when `admin` (A12.1 point 5 on the actor its
+         caller names, A12.2 point 1): an admin any job, any other profile only the jobs it
+         started; an empty or malformed profile none ("not-allowed"). A running job ends
+         "cancelled": while the helper reads the drive its connection is closed at once; once its
+         sets are being copied in it is no longer cancelled and ends as it would (JobChanged tells).
+         A finished job is "ok" and stays as it ended. Statuses: "ok", "not-allowed", "not-found",
+         "failed". -->
+    <method name="CancelJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="admin" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Whether a removable volume is mounted that Import would take by Devices1's record
+         (removable, mounted, its mount point one plain name in /run/media/ruya-shell): nothing on
+         the drive is opened or read (ADR-020 (6)). The service follows Devices1 (VolumesChanged,
+         and its name's owner: while Devices1 has none, false); false until it was first read.
+         Statuses: "ok". -->
+    <method name="ImportAvailable">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="available" type="b" direction="out"/>
+    </method>
+
     <!-- Planned (declared only, not served yet; in-place locations, RUY-1420). The shape is
          PROVISIONAL until RUY-1420 settles it (it differs from Platform1.RomsManage's request,
          which returns a request id; this is the shell's execution): the shell moves the entries `ids` to `location` as a job started for `owner`, the
@@ -387,6 +499,19 @@
       <arg name="location" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
+
+    <!-- A job changed: its owner (as ListJobs) and its Job record (ListJobs' block), at most twice
+         a second per job, the latest change; its final state (state "finished") always, at once
+         (ADR-048 A12.2 point 5). -->
+    <signal name="JobChanged">
+      <arg name="owner" type="s"/>
+      <arg name="job" type="a{sv}"/>
+    </signal>
+
+    <!-- What ImportAvailable answers changed. -->
+    <signal name="ImportAvailableChanged">
+      <arg name="available" type="b"/>
+    </signal>
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),

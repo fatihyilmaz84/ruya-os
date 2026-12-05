@@ -38,7 +38,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ruya_flatpak::valid_app_id;
 use ruya_ids::valid_entry_id;
@@ -1036,30 +1036,24 @@ pub fn entries_changed(
     lists
 }
 
-/// At most two `JobChanged` a second per job (A12.2 point 5).
-pub const JOB_INTERVAL: Duration = Duration::from_millis(500);
+/// At most two `JobChanged` a second per job (A12.2 point 5; the one pace, `ruya_jobs::pace`).
+pub use ruya_jobs::pace::JOB_INTERVAL;
 
-/// One job's pacing: when it was last sent and the latest record held back since.
-#[derive(Debug)]
-struct Paced<V> {
-    last: Instant,
-    held: Option<(String, Record<V>)>,
-}
-
-/// Paces GameData1's `JobChanged(owner, job)` for the door: a job's change goes out at once when
-/// none went in the last [`JOB_INTERVAL`], else the latest one waits until the interval is over
-/// ([`JobPacer::due`]); a job's final state (`state` "finished") always goes out at once and ends
-/// its pacing. A job of another kind is not served. The records are GameData1's: [`served_job`]
+/// Paces GameData1's `JobChanged(owner, job)` for the door on the one pacer,
+/// `ruya_jobs::pace::Pacer` (RUY-1384): a job's change goes out at once when none went in the last
+/// [`JOB_INTERVAL`], else the latest one waits until the interval is over ([`JobPacer::due`]); a
+/// job's final state (`state` "finished") always goes out at once and ends its pacing. A job of
+/// another kind is not served (the door's filter). The records are GameData1's: [`served_job`]
 /// rebuilds them per recipient.
 #[derive(Debug)]
 pub struct JobPacer<V> {
-    jobs: BTreeMap<String, Paced<V>>,
+    pace: ruya_jobs::pace::Pacer<String, (String, Record<V>)>,
 }
 
 impl<V> Default for JobPacer<V> {
     fn default() -> Self {
         JobPacer {
-            jobs: BTreeMap::new(),
+            pace: ruya_jobs::pace::Pacer::default(),
         }
     }
 }
@@ -1077,55 +1071,18 @@ impl<V: RecordValue> JobPacer<V> {
             return None;
         }
         let id = text("id")?.to_owned();
-        if text("state") == Some(ruya_jobs::record::State::Finished.as_str()) {
-            self.jobs.remove(&id);
-            return Some((owner, record));
-        }
-        match self.jobs.get_mut(&id) {
-            Some(paced) if now < paced.last + JOB_INTERVAL => {
-                paced.held = Some((owner, record));
-                None
-            }
-            _ => {
-                self.jobs.insert(
-                    id,
-                    Paced {
-                        last: now,
-                        held: None,
-                    },
-                );
-                Some((owner, record))
-            }
-        }
+        let last = text("state") == Some(ruya_jobs::record::State::Finished.as_str());
+        self.pace.offer(id, (owner, record), last, now)
     }
 
-    /// The held changes whose interval is over at `now`, to send now; a job with nothing held
-    /// whose interval is over is forgotten (its next change goes out at once anyway).
+    /// The held changes whose interval is over at `now`, to send now.
     pub fn due(&mut self, now: Instant) -> Vec<(String, Record<V>)> {
-        let mut out = Vec::new();
-        self.jobs.retain(|_, paced| {
-            if now < paced.last + JOB_INTERVAL {
-                return true;
-            }
-            match paced.held.take() {
-                Some(change) => {
-                    out.push(change);
-                    paced.last = now;
-                    true
-                }
-                None => false,
-            }
-        });
-        out
+        self.pace.due(now)
     }
 
     /// When the next held change is due, for the adapter's timer.
     pub fn next_due(&self) -> Option<Instant> {
-        self.jobs
-            .values()
-            .filter(|paced| paced.held.is_some())
-            .map(|paced| paced.last + JOB_INTERVAL)
-            .min()
+        self.pace.next_due()
     }
 }
 

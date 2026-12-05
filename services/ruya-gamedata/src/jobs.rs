@@ -1,0 +1,846 @@
+//! GameData1's import jobs (ADR-048 A12.1 point 5, A12.2 point 1; RUY-1384): the job table, who
+//! may cancel a job, and the record served for one.
+//!
+//! **The table** ([`JobTable`]) holds the running job (one at a time: a second `Import` is `busy`)
+//! and the last [`KEEP_FINISHED`] finished ones, kept across a restart in the state folder's
+//! [`JOBS_FILE`] (`ruya_jobs::table`: its frame, its damage policy, the atomic 0600 write). Each
+//! job keeps its **owner**, the profile the shell said started it (`Import`'s `owner`): persisted,
+//! never in a record; `ListJobs` and `JobChanged` hand it beside the record, and the door computes
+//! `mine` from it. A job that was running when the service stopped is finished at the next start,
+//! `failed` with the reason [`REASON_INTERRUPTED`]. What the helper and the mover refused is kept per
+//! job as counts by problem code ([`RomJob::problems`]): served by no record yet (the import sheet's
+//! preview and the problems' key are RUY-1386's).
+//!
+//! **Who may cancel** is this module's rule ([`JobTable::may_cancel`], A12.1 point 5 applied to the
+//! actor the caller names, A12.2 point 1): an admin any job, any other profile only the jobs it
+//! started; an empty or malformed profile none (`not-allowed`); an unknown job `not-found`. The
+//! door and the shell gate guests before they call (A12.3).
+//!
+//! **The record** ([`RomJob::to_record`]) is `ruya_jobs::record::JobRecord` of kind `rom-import`,
+//! served through [`JobRecord::gamedata_dict`]: the ROM Manager's keys without `mine`, never a
+//! path, a volume or a profile id. Its phases are `scan` (the helper walks the drive, unpacks and
+//! stages; `bytes_done` the bytes it staged) and `copy` (the mover copies the sets in; `bytes_total`
+//! the bytes of the sets the helper found). Its `reason` says why a job ended `failed`:
+//! [`REASON_INTERRUPTED`], [`REASON_NO_SPACE`] (/var holds no more than the 2 GiB reserve, or the
+//! helper's staging ran out), [`REASON_BAD_ARCHIVE`] (the connection ended after an `archive`
+//! message without `done` or `failed`: that archive ended the helper), the helper's own failures
+//! `stage-failed` and `drive-unreadable`, [`REASON_HELPER`] (the helper could not be reached, refused
+//! the request, broke its wire or stopped answering) and [`REASON_COLLECTION`] (the collection's free
+//! space could not be read, or the mover could not read the index or write the collection's plan).
+//!
+//! [`Jobs`] is the table as the bus calls and the job's thread share it: one lock for the table
+//! (held for memory only), one for the file (a save holds it, not the table's), the running job's
+//! [`Control`] (its cancel), and where each change is announced (`JobChanged`, paced by
+//! [`announcer`] on the service's thread with `ruya_jobs::pace`).
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+
+use ruya_jobs::pace::Pacer;
+use ruya_jobs::record::{
+    Dict, JobRecord, State, REASON_INTERRUPTED, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED,
+    STATUS_OK,
+};
+use ruya_jobs::table::{job_number, Line, Loaded, TableFile};
+
+use crate::status::Status;
+
+/// The job table in the service's state folder (`/var/lib/ruyaos/gamedata/jobs`).
+pub const JOBS_FILE: &str = "jobs";
+/// The table's format (`ruya_jobs::table`).
+pub const JOBS_FORMAT: u64 = 1;
+/// The finished jobs kept (the oldest goes first).
+pub const KEEP_FINISHED: usize = 16;
+/// The record's `source`: not served (the ROM Manager's keys leave it out), kept for the journal.
+pub const SOURCE: &str = "gamedata";
+/// The helper walks the drive, unpacks and stages.
+pub const PHASE_SCAN: &str = "scan";
+/// The mover copies the staged sets into the collection.
+pub const PHASE_COPY: &str = "copy";
+/// /var holds no more than the reserve, or the helper's staging ran out of room.
+pub const REASON_NO_SPACE: &str = "no-space";
+/// The connection ended after an `archive` message without `done` or `failed`.
+pub const REASON_BAD_ARCHIVE: &str = "bad-archive";
+/// The helper could not be reached, refused, broke its wire or stopped answering.
+pub const REASON_HELPER: &str = "helper-failed";
+/// The mover could not read the index or write the collection's plan.
+pub const REASON_COLLECTION: &str = "collection-failed";
+/// The longest title (a drive's label) and reason kept.
+pub const MAX_TITLE: usize = 64;
+const MAX_WORD: usize = 32;
+/// The most problem codes one job keeps counts of (the helper's and the mover's codes are fewer).
+pub const MAX_PROBLEM_CODES: usize = 64;
+
+/// One import job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomJob {
+    /// `job-<n>`.
+    pub id: String,
+    /// The profile that started it (`Import`'s `owner`): never served.
+    pub owner: String,
+    /// What it imports from: the drive's label ("" when it has none fit to show).
+    pub title: String,
+    /// `Running` or `Finished`.
+    pub state: State,
+    /// "" until finished, then `ok`, `failed` or `cancelled`.
+    pub status: String,
+    /// Why it ended `failed` (the module's reasons), "" otherwise.
+    pub reason: String,
+    /// [`PHASE_SCAN`] or [`PHASE_COPY`].
+    pub phase: &'static str,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    /// Unix seconds.
+    pub started: i64,
+    /// Unix seconds; 0 until finished.
+    pub finished: i64,
+    /// The entries it added.
+    pub added: u32,
+    /// What was refused, counted by problem code (the helper's and the mover's).
+    pub problems: BTreeMap<String, u32>,
+}
+
+/// The job's line in the table (unknown keys ignored, RUY-900).
+#[derive(Serialize, Deserialize)]
+struct Raw {
+    id: String,
+    owner: String,
+    title: String,
+    state: String,
+    status: String,
+    reason: String,
+    phase: String,
+    bytes_done: u64,
+    bytes_total: u64,
+    started: i64,
+    finished: i64,
+    added: u32,
+    problems: BTreeMap<String, u32>,
+}
+
+/// A word of a job line: plain text of at most `max` bytes.
+fn word_ok(word: &str, max: usize) -> bool {
+    word.len() <= max && ruya_ids::plain_text(word)
+}
+
+fn phase_of(word: &str) -> Option<&'static str> {
+    [PHASE_SCAN, PHASE_COPY].into_iter().find(|p| *p == word)
+}
+
+impl RomJob {
+    /// A new running job.
+    pub fn new(id: String, owner: &str, title: &str, now: i64) -> RomJob {
+        RomJob {
+            id,
+            owner: owner.to_owned(),
+            title: title.to_owned(),
+            state: State::Running,
+            status: String::new(),
+            reason: String::new(),
+            phase: PHASE_SCAN,
+            bytes_done: 0,
+            bytes_total: 0,
+            started: now,
+            finished: 0,
+            added: 0,
+            problems: BTreeMap::new(),
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.state == State::Running
+    }
+
+    /// Count one refusal of `code` (a new code past [`MAX_PROBLEM_CODES`] is not kept).
+    pub fn count_problem(&mut self, code: &str) {
+        if let Some(n) = self.problems.get_mut(code) {
+            *n = n.saturating_add(1);
+        } else if self.problems.len() < MAX_PROBLEM_CODES {
+            self.problems.insert(code.to_owned(), 1);
+        }
+    }
+
+    /// End it: `status` and `reason`, at `now`.
+    pub fn finish(&mut self, status: &str, reason: &str, now: i64) {
+        self.state = State::Finished;
+        self.status = status.to_owned();
+        self.reason = reason.to_owned();
+        self.finished = now;
+    }
+
+    /// The served record (module docs): GameData1's keys only.
+    pub fn to_record(&self) -> Dict {
+        let done = self.state == State::Finished && self.status == STATUS_OK;
+        JobRecord {
+            id: self.id.clone(),
+            source: SOURCE,
+            kind: ROM_IMPORT,
+            app: String::new(),
+            title: self.title.clone(),
+            state: self.state,
+            status: self.status.clone(),
+            reason: self.reason.clone(),
+            phase: self.phase,
+            percent: if done { 100 } else { 0 },
+            bytes_done: self.bytes_done,
+            bytes_total: self.bytes_total,
+            rate_bps: 0,
+            eta_s: 0,
+            position: 0,
+            resumable: false,
+            started: self.started,
+            finished: self.finished,
+            detail: None,
+            path: None,
+        }
+        .gamedata_dict()
+    }
+
+    fn raw(&self) -> Raw {
+        Raw {
+            id: self.id.clone(),
+            owner: self.owner.clone(),
+            title: self.title.clone(),
+            state: self.state.as_str().to_owned(),
+            status: self.status.clone(),
+            reason: self.reason.clone(),
+            phase: self.phase.to_owned(),
+            bytes_done: self.bytes_done,
+            bytes_total: self.bytes_total,
+            started: self.started,
+            finished: self.finished,
+            added: self.added,
+            problems: self.problems.clone(),
+        }
+    }
+
+    /// The job of a line, when every field keeps its rule.
+    fn of(raw: Raw) -> Option<RomJob> {
+        let state =
+            State::parse(&raw.state).filter(|s| matches!(s, State::Running | State::Finished))?;
+        let status_ok = match state {
+            State::Running => raw.status.is_empty(),
+            _ => [STATUS_OK, STATUS_FAILED, STATUS_CANCELLED].contains(&raw.status.as_str()),
+        };
+        let fields_ok = job_number(&raw.id).is_some()
+            && ruya_ids::valid_profile_id(&raw.owner)
+            && word_ok(&raw.title, MAX_TITLE)
+            && word_ok(&raw.reason, MAX_WORD)
+            && raw.problems.len() <= MAX_PROBLEM_CODES
+            && raw
+                .problems
+                .keys()
+                .all(|k| !k.is_empty() && word_ok(k, MAX_WORD));
+        if !status_ok || !fields_ok {
+            return None;
+        }
+        Some(RomJob {
+            id: raw.id,
+            owner: raw.owner,
+            title: raw.title,
+            state,
+            status: raw.status,
+            reason: raw.reason,
+            phase: phase_of(&raw.phase)?,
+            bytes_done: raw.bytes_done,
+            bytes_total: raw.bytes_total,
+            started: raw.started,
+            finished: raw.finished,
+            added: raw.added,
+            problems: raw.problems,
+        })
+    }
+}
+
+impl Line for RomJob {
+    fn decode(line: &str) -> Option<RomJob> {
+        serde_json::from_str::<Raw>(line).ok().and_then(RomJob::of)
+    }
+
+    fn encode(&self) -> Option<String> {
+        serde_json::to_string(&self.raw()).ok()
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// The table of the service's jobs (module docs).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JobTable {
+    counter: u64,
+    jobs: Vec<RomJob>,
+}
+
+impl JobTable {
+    /// The table as it was loaded; a job that was running is finished now as interrupted. Also
+    /// answers how many were.
+    pub fn of(loaded: Loaded<RomJob>, now: i64) -> (JobTable, usize) {
+        let mut jobs = loaded.jobs;
+        let mut interrupted = 0;
+        for job in jobs.iter_mut().filter(|j| j.running()) {
+            job.finish(STATUS_FAILED, REASON_INTERRUPTED, now);
+            interrupted += 1;
+        }
+        let mut table = JobTable {
+            counter: loaded.counter,
+            jobs,
+        };
+        table.trim();
+        (table, interrupted)
+    }
+
+    pub fn counter(&self) -> u64 {
+        self.counter
+    }
+
+    pub fn jobs(&self) -> &[RomJob] {
+        &self.jobs
+    }
+
+    pub fn running(&self) -> Option<&RomJob> {
+        self.jobs.iter().find(|j| j.running())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&RomJob> {
+        self.jobs.iter().find(|j| j.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut RomJob> {
+        self.jobs.iter_mut().find(|j| j.id == id)
+    }
+
+    /// A new running job for `owner`: `Busy` while another runs.
+    pub fn start(&mut self, owner: &str, title: &str, now: i64) -> Result<&RomJob, Status> {
+        if self.running().is_some() {
+            return Err(Status::Busy);
+        }
+        self.counter += 1;
+        self.jobs.push(RomJob::new(
+            format!("job-{}", self.counter),
+            owner,
+            title,
+            now,
+        ));
+        self.trim();
+        Ok(self.jobs.last().expect("the job was just pushed"))
+    }
+
+    /// Who may cancel (module docs): `Ok(running)` when `profile` (an admin when `admin`) may
+    /// cancel `id`; `NotAllowed` for an empty or malformed profile and for another profile's job
+    /// without `admin`; `NotFound` when no job has that id.
+    pub fn may_cancel(&self, id: &str, profile: &str, admin: bool) -> Result<bool, Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::NotAllowed);
+        }
+        let job = self.get(id).ok_or(Status::NotFound)?;
+        if !admin && job.owner != profile {
+            return Err(Status::NotAllowed);
+        }
+        Ok(job.running())
+    }
+
+    /// Every job with its owner, oldest first.
+    pub fn list(&self) -> Vec<(String, Dict)> {
+        self.jobs
+            .iter()
+            .map(|j| (j.owner.clone(), j.to_record()))
+            .collect()
+    }
+
+    /// Keep the running job and the last [`KEEP_FINISHED`] finished ones.
+    fn trim(&mut self) {
+        let finished = self.jobs.iter().filter(|j| !j.running()).count();
+        let mut drop = finished.saturating_sub(KEEP_FINISHED);
+        self.jobs.retain(|j| {
+            if drop > 0 && !j.running() {
+                drop -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+}
+
+/// One change of a job to announce (`JobChanged(owner, job)`): `last` is its final state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub id: String,
+    pub owner: String,
+    pub record: Dict,
+    pub last: bool,
+}
+
+/// Where [`Jobs`] tells its changes (the service's announcer, which paces them).
+pub type Announce = Box<dyn Fn(Change) + Send + Sync>;
+
+/// The running job's cancel: a flag the job looks at between its steps, and what ends its wait for
+/// the helper at once (the connection's shutdown, set while the job talks to the helper).
+#[derive(Default)]
+pub struct Control {
+    cancelled: AtomicBool,
+    interrupt: Mutex<Option<Box<dyn Fn() + Send>>>,
+}
+
+impl Control {
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Cancel: the flag, then the interrupt when one is set.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(interrupt) = self.interrupt.lock() {
+            if let Some(stop) = interrupt.as_ref() {
+                stop();
+            }
+        }
+    }
+
+    /// From now on a cancel calls `stop` (at once when it came already); `None` takes it back.
+    pub fn on_cancel(&self, stop: Option<Box<dyn Fn() + Send>>) {
+        if let Ok(mut interrupt) = self.interrupt.lock() {
+            *interrupt = stop;
+            if let (true, Some(stop)) = (self.cancelled(), interrupt.as_ref()) {
+                stop();
+            }
+        }
+    }
+}
+
+/// The table as the bus calls and the job's thread share it (module docs).
+pub struct Jobs {
+    table: Mutex<JobTable>,
+    /// Taken while the table's lock is still held and kept for the write alone, so saves are in
+    /// the order of the changes and no reader waits for a file.
+    file: Mutex<TableFile>,
+    running: Mutex<Option<Arc<Control>>>,
+    announce: OnceLock<Announce>,
+}
+
+fn poisoned<T>(_: T) -> Status {
+    eprintln!("ruya-gamedata: the job table's lock is poisoned");
+    Status::Failed
+}
+
+impl Jobs {
+    /// The table of `file`, loaded once (`ruya_jobs::table`'s damage policy); a job that was
+    /// running is finished as interrupted and the table saved again.
+    pub fn load(mut file: TableFile, now: i64) -> Jobs {
+        let loaded = file.load::<RomJob>();
+        if loaded.dropped > 0 {
+            eprintln!(
+                "ruya-gamedata: job table: {} lines left out",
+                loaded.dropped
+            );
+        }
+        let (table, interrupted) = JobTable::of(loaded, now);
+        if interrupted > 0 {
+            eprintln!("ruya-gamedata: {interrupted} import jobs were interrupted by the stop");
+            if let Err(e) = file.save(table.counter(), table.jobs()) {
+                eprintln!("ruya-gamedata: job table not written: {e}");
+            }
+        }
+        Jobs {
+            table: Mutex::new(table),
+            file: Mutex::new(file),
+            running: Mutex::new(None),
+            announce: OnceLock::new(),
+        }
+    }
+
+    /// From now on every change of a job is told to `announce` (set once).
+    pub fn on_change(&self, announce: Announce) {
+        if self.announce.set(announce).is_err() {
+            eprintln!("ruya-gamedata: the job announcer is set already");
+        }
+    }
+
+    pub(crate) fn table(&self) -> Result<MutexGuard<'_, JobTable>, Status> {
+        self.table.lock().map_err(poisoned)
+    }
+
+    /// Save the table as `table` holds it now, after releasing it (the file's lock is taken first,
+    /// so saves keep the order of the changes), then announce `job`'s change.
+    fn commit(&self, table: MutexGuard<'_, JobTable>, id: &str, save: bool) -> Result<(), Status> {
+        let change = table.get(id).map(|j| Change {
+            id: j.id.clone(),
+            owner: j.owner.clone(),
+            record: j.to_record(),
+            last: !j.running(),
+        });
+        let saved = if save {
+            let snapshot = (table.counter(), table.jobs().to_vec());
+            let file = self.file.lock().map_err(poisoned)?;
+            drop(table);
+            file.save(snapshot.0, &snapshot.1).map_err(|e| {
+                eprintln!("ruya-gamedata: job table not written: {e}");
+                Status::Failed
+            })
+        } else {
+            drop(table);
+            Ok(())
+        };
+        if let (Some(change), Some(announce)) = (change, self.announce.get()) {
+            announce(change);
+        }
+        saved
+    }
+
+    /// Start a job for `owner` (`Busy` while one runs): it is saved with its owner before it is
+    /// answered (`Failed`, and no job, when the table cannot be written).
+    pub fn start(
+        &self,
+        owner: &str,
+        title: &str,
+        now: i64,
+    ) -> Result<(String, Arc<Control>), Status> {
+        let mut table = self.table()?;
+        let id = table.start(owner, title, now)?.id.clone();
+        let control = Arc::new(Control::default());
+        *self.running.lock().map_err(poisoned)? = Some(Arc::clone(&control));
+        let snapshot = (table.counter(), table.jobs().to_vec());
+        let file = self.file.lock().map_err(poisoned)?;
+        drop(table);
+        if let Err(e) = file.save(snapshot.0, &snapshot.1) {
+            drop(file);
+            eprintln!("ruya-gamedata: job table not written, the import is not started: {e}");
+            self.table()?.jobs.retain(|j| j.id != id);
+            *self.running.lock().map_err(poisoned)? = None;
+            return Err(Status::Failed);
+        }
+        drop(file);
+        self.commit(self.table()?, &id, false)?;
+        Ok((id, control))
+    }
+
+    /// Change the job `id` (`save`: write the table too, for a change a restart should keep).
+    pub fn update(&self, id: &str, save: bool, change: impl FnOnce(&mut RomJob)) {
+        let Ok(mut table) = self.table() else { return };
+        match table.get_mut(id) {
+            Some(job) if job.running() => change(job),
+            _ => return,
+        }
+        // A save that failed is logged; the job goes on.
+        let _ = self.commit(table, id, save);
+    }
+
+    /// End the job `id` with `status` and `reason` at `now`; it is saved and its final state
+    /// announced.
+    pub fn finish(&self, id: &str, status: &str, reason: &str, now: i64) {
+        let Ok(mut table) = self.table() else { return };
+        match table.get_mut(id) {
+            Some(job) if job.running() => job.finish(status, reason, now),
+            _ => return,
+        }
+        table.trim();
+        if let Ok(mut running) = self.running.lock() {
+            *running = None;
+        }
+        let _ = self.commit(table, id, true);
+    }
+
+    /// `CancelJob`: the owner rule ([`JobTable::may_cancel`]); a running job is told to stop (it
+    /// ends `cancelled` unless it is copying its sets in already, then it ends as it would); a
+    /// finished one is `Ok` and stays as it is.
+    pub fn cancel(&self, id: &str, profile: &str, admin: bool) -> Status {
+        let running = match self.table().and_then(|t| t.may_cancel(id, profile, admin)) {
+            Ok(running) => running,
+            Err(status) => return status,
+        };
+        if running {
+            if let Ok(Some(control)) = self.running.lock().map(|r| r.clone()) {
+                control.cancel();
+            }
+        }
+        Status::Ok
+    }
+
+    /// `ListJobs`: every job with its owner.
+    pub fn list(&self) -> Result<Vec<(String, Dict)>, Status> {
+        Ok(self.table()?.list())
+    }
+
+    /// Whether a job runs now.
+    pub fn busy(&self) -> Result<bool, Status> {
+        Ok(self.table()?.running().is_some())
+    }
+}
+
+/// The announcer's loop (its own thread, as long as `changes` has a sender): each change of a job
+/// is sent through `send` as the one pacer, `ruya_jobs::pace::Pacer`, allows: at most two a second
+/// per job, the latest of what was held when its interval is over, the final state at once
+/// (A12.2 point 5).
+pub fn announcer(changes: Receiver<Change>, send: &dyn Fn(Change)) {
+    let mut pacer: Pacer<String, Change> = Pacer::default();
+    loop {
+        let got = match pacer.next_due() {
+            Some(at) => changes.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match got {
+            Ok(change) => {
+                let (id, last) = (change.id.clone(), change.last);
+                if let Some(change) = pacer.offer(id, change, last, Instant::now()) {
+                    send(change);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        for change in pacer.due(Instant::now()) {
+            send(change);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use zbus::zvariant::Value;
+
+    pub(crate) const NOW: i64 = 1_764_460_800;
+
+    fn table_in(dir: &std::path::Path) -> TableFile {
+        TableFile::new(dir.join(JOBS_FILE), JOBS_FORMAT)
+    }
+
+    /// The job table in `dir` and every change it announces, as it is announced.
+    pub(crate) fn recorded(dir: &std::path::Path) -> (Jobs, Arc<Mutex<Vec<Change>>>) {
+        let jobs = Jobs::load(table_in(dir), NOW);
+        let seen: Arc<Mutex<Vec<Change>>> = Arc::default();
+        let to = Arc::clone(&seen);
+        jobs.on_change(Box::new(move |c| to.lock().unwrap().push(c)));
+        (jobs, seen)
+    }
+
+    fn text(d: &Dict, key: &str) -> String {
+        <&str>::try_from(&*d[key]).unwrap().to_owned()
+    }
+
+    /// Criterion 2: the record is GameData1's keys (the ROM Manager's without `mine`), no owner,
+    /// no profile, no path.
+    #[test]
+    fn the_record_has_the_gamedata_keys_and_no_owner() {
+        let mut job = RomJob::new("job-3".into(), "p1", "STICK", NOW);
+        job.count_problem("link-or-device");
+        let d = job.to_record();
+        let keys: Vec<&str> = d.keys().map(String::as_str).collect();
+        let mut want: Vec<&str> = ruya_jobs::record::gamedata_job_keys()
+            .map(|(k, _)| k)
+            .collect();
+        want.sort_unstable();
+        assert_eq!(keys, want);
+        assert_eq!(text(&d, "kind"), "rom-import");
+        assert_eq!(text(&d, "state"), "running");
+        assert_eq!(text(&d, "phase"), "scan");
+        assert_eq!(text(&d, "title"), "STICK");
+        for v in d.values() {
+            if let Ok(s) = <&str>::try_from(&**v) {
+                assert_ne!(s, "p1", "the owner is in the record");
+            }
+        }
+        job.finish(STATUS_OK, "", NOW + 5);
+        let d = job.to_record();
+        assert_eq!(&*d["percent"], &Value::from(100u32));
+        assert_eq!(&*d["finished"], &Value::from(NOW + 5));
+    }
+
+    /// One job at a time: a second start is `busy` until the first finished; ids count up.
+    #[test]
+    fn a_second_import_is_busy() {
+        let mut t = JobTable::default();
+        assert_eq!(t.start("p1", "A", NOW).unwrap().id, "job-1");
+        assert_eq!(t.start("p2", "B", NOW).unwrap_err(), Status::Busy);
+        t.get_mut("job-1").unwrap().finish(STATUS_OK, "", NOW);
+        assert_eq!(t.start("p2", "B", NOW).unwrap().id, "job-2");
+    }
+
+    /// A12.1 point 5 on the actor given (A12.2 point 1): an admin any job, a profile its own,
+    /// another profile's `not-allowed`, an empty or malformed profile `not-allowed`, an unknown
+    /// job `not-found`; a finished job is not running.
+    #[test]
+    fn who_may_cancel_is_the_owner_or_an_admin() {
+        let mut t = JobTable::default();
+        t.start("p1", "A", NOW).unwrap();
+        assert_eq!(t.may_cancel("job-1", "p1", false), Ok(true));
+        assert_eq!(t.may_cancel("job-1", "p2", true), Ok(true));
+        assert_eq!(t.may_cancel("job-1", "p2", false), Err(Status::NotAllowed));
+        assert_eq!(t.may_cancel("job-1", "", true), Err(Status::NotAllowed));
+        assert_eq!(t.may_cancel("job-1", "p 1", true), Err(Status::NotAllowed));
+        assert_eq!(t.may_cancel("job-9", "p1", true), Err(Status::NotFound));
+        assert_eq!(t.may_cancel("nonsense", "p1", true), Err(Status::NotFound));
+        t.get_mut("job-1")
+            .unwrap()
+            .finish(STATUS_CANCELLED, "", NOW);
+        assert_eq!(t.may_cancel("job-1", "p1", false), Ok(false));
+    }
+
+    /// The owner is kept across a restart (never served); a job that was running is finished as
+    /// interrupted at the next start and the table written again; a line off its rules is left
+    /// out alone.
+    #[test]
+    fn the_owner_survives_a_restart_and_a_running_job_is_interrupted() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let jobs = Jobs::load(table_in(dir.path()), NOW);
+            let (id, _) = jobs.start("p7", "STICK", NOW).unwrap();
+            assert_eq!(id, "job-1");
+            jobs.update(&id, true, |j| j.count_problem("duplicate"));
+        }
+        let text = std::fs::read_to_string(dir.path().join(JOBS_FILE)).unwrap();
+        assert!(text.contains("\"owner\":\"p7\""), "{text}");
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.path().join(JOBS_FILE))
+            .unwrap();
+        use std::io::Write as _;
+        writeln!(
+            file,
+            "{}",
+            text.lines()
+                .nth(1)
+                .unwrap()
+                .replace("job-1", "job-2")
+                .replace("p7", "../x")
+        )
+        .unwrap();
+        drop(file);
+        let jobs = Jobs::load(table_in(dir.path()), NOW + 9);
+        let list = jobs.list().unwrap();
+        assert_eq!(list.len(), 1, "the line with a bad owner is left out");
+        let (owner, record) = &list[0];
+        assert_eq!(owner, "p7");
+        assert_eq!(&*record["state"], &Value::from("finished"));
+        assert_eq!(&*record["status"], &Value::from("failed"));
+        assert_eq!(&*record["reason"], &Value::from("interrupted"));
+        assert_eq!(&*record["finished"], &Value::from(NOW + 9));
+        let again = Jobs::load(table_in(dir.path()), NOW + 20);
+        let list = again.list().unwrap();
+        assert_eq!(
+            &*list[0].1["finished"],
+            &Value::from(NOW + 9),
+            "written at the start"
+        );
+        assert_eq!(
+            again.start("p1", "", NOW).unwrap().0,
+            "job-2",
+            "job-1 is never reused"
+        );
+    }
+
+    fn change(id: &str, n: u64, last: bool) -> Change {
+        let mut job = RomJob::new(id.to_owned(), "p1", "", NOW);
+        job.bytes_done = n;
+        if last {
+            job.finish(STATUS_OK, "", NOW);
+        }
+        Change {
+            id: id.to_owned(),
+            owner: "p1".to_owned(),
+            record: job.to_record(),
+            last,
+        }
+    }
+
+    /// The announcer sends a job's first change at once, holds the next ones and sends the latest
+    /// when the interval is over, and sends the final state at once (A12.2 point 5).
+    #[test]
+    fn the_announcer_paces_a_jobs_changes() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (out_tx, out) = std::sync::mpsc::channel::<Change>();
+        let thread = std::thread::spawn(move || announcer(rx, &|c| out_tx.send(c).unwrap()));
+        let wait = std::time::Duration::from_secs(5);
+        tx.send(change("job-1", 1, false)).unwrap();
+        assert_eq!(
+            &*out.recv_timeout(wait).unwrap().record["bytes_done"],
+            &Value::from(1u64)
+        );
+        tx.send(change("job-1", 2, false)).unwrap();
+        tx.send(change("job-1", 3, false)).unwrap();
+        // The held one goes out when the interval is over: the latest, 3, never 2.
+        assert_eq!(
+            &*out.recv_timeout(wait).unwrap().record["bytes_done"],
+            &Value::from(3u64)
+        );
+        tx.send(change("job-1", 4, false)).unwrap();
+        tx.send(change("job-1", 5, true)).unwrap();
+        // 3 just went out, so 4 waits the whole interval; the final state does not wait for it.
+        let fin = out
+            .recv_timeout(ruya_jobs::pace::JOB_INTERVAL * 3 / 5)
+            .expect("the final state goes out at once, before the interval is over");
+        assert!(fin.last, "the final state goes out at once");
+        assert_eq!(&*fin.record["bytes_done"], &Value::from(5u64));
+        drop(tx);
+        thread.join().unwrap();
+        assert!(
+            out.try_recv().is_err(),
+            "4 was held and superseded by the final state"
+        );
+    }
+
+    /// The running job and the last 16 finished ones are kept.
+    #[test]
+    fn the_last_finished_jobs_are_kept() {
+        let mut t = JobTable::default();
+        for n in 0..20 {
+            let id = t.start("p1", "", NOW + n).unwrap().id.clone();
+            t.get_mut(&id).unwrap().finish(STATUS_OK, "", NOW + n);
+        }
+        t.start("p1", "", NOW).unwrap();
+        assert_eq!(t.jobs().len(), KEEP_FINISHED + 1);
+        assert_eq!(t.jobs()[0].id, "job-5");
+        assert!(t.running().is_some());
+    }
+
+    /// Every change is announced with its owner; the final one is `last`; a cancel of the
+    /// running job reaches its control (and its interrupt, also one set after the cancel); a
+    /// finished job answers ok and nothing changes.
+    #[test]
+    fn changes_are_announced_and_a_cancel_reaches_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let (jobs, seen) = recorded(dir.path());
+        let (id, control) = jobs.start("p1", "S", NOW).unwrap();
+        jobs.update(&id, false, |j| j.bytes_done = 7);
+        assert_eq!(jobs.cancel(&id, "p2", false), Status::NotAllowed);
+        assert!(!control.cancelled());
+        let stops = Arc::new(AtomicUsize::new(0));
+        let n = Arc::clone(&stops);
+        control.on_cancel(Some(Box::new(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+        })));
+        assert_eq!(jobs.cancel(&id, "p1", false), Status::Ok);
+        assert!(control.cancelled());
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+        let late = Arc::new(AtomicUsize::new(0));
+        let n = Arc::clone(&late);
+        control.on_cancel(Some(Box::new(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+        })));
+        assert_eq!(
+            late.load(Ordering::SeqCst),
+            1,
+            "an interrupt set after the cancel runs at once"
+        );
+        jobs.finish(&id, STATUS_CANCELLED, "", NOW + 1);
+        assert_eq!(jobs.cancel(&id, "p1", false), Status::Ok);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen.iter().all(|c| c.owner == "p1" && c.id == id));
+        assert_eq!(&*seen[1].record["bytes_done"], &Value::from(7u64));
+        assert_eq!(
+            seen.iter().map(|c| c.last).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        assert_eq!(&*seen[2].record["status"], &Value::from("cancelled"));
+        assert!(!jobs.busy().unwrap());
+    }
+}

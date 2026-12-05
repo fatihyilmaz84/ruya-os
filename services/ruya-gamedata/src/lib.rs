@@ -6,18 +6,27 @@
 //! (`mover.rs`, RUY-1310), the ROM Manager's settings file (`settings.rs`, RUY-1366) and its
 //! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
 //! RUY-1399), and the identification of the entries against each system's table, fetched through
-//! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418). The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
+//! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418), and the import jobs
+//! (RUY-1384): the job table and who may cancel (`jobs.rs`), one job's steps through the import
+//! helper ruya-romimport and the mover (`import.rs`), which Devices1 volume may be read
+//! (`volume.rs`) and the client of Devices1 (`devices.rs`); both helpers' connection is
+//! `helper.rs`. The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
 //! through the read-only view, is Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
 
 pub mod collection;
 pub mod dbus;
+pub mod devices;
 pub mod fdrule;
 pub mod fetch;
+pub mod helper;
 pub mod ident;
+pub mod import;
 pub mod index;
+pub mod jobs;
 pub mod layout;
 pub mod manage;
 pub mod mover;
 pub mod open;
 pub mod settings;
 pub mod status;
+pub mod volume;

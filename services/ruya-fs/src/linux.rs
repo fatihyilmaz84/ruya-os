@@ -102,6 +102,21 @@ impl Dir {
         })
     }
 
+    /// The trusted folder at `path`, opened for search only (`O_PATH`): it needs only search (x)
+    /// permission, and serves as the folder the names below it are opened from (`openat`, `statat`)
+    /// but can never be listed or read itself.
+    pub(crate) fn open_search(path: &Path) -> io::Result<Dir> {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        Ok(Dir {
+            fd: rfs::openat(rfs::CWD, path, flags, Mode::empty())?,
+        })
+    }
+
+    /// The descriptor of this folder.
+    pub(crate) fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
+
     pub(crate) fn try_clone(&self) -> io::Result<Dir> {
         Ok(Dir {
             fd: self.fd.try_clone()?,

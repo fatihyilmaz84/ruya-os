@@ -1,13 +1,13 @@
 //! RUY-403: the interface ruya-gamedata serves is the one in api/dbus/org.ruyaos.GameData1.xml,
 //! and its records have exactly the documented keys (RUY-885): Entry, and the manager's
-//! ManageEntry, Candidate, Location and Settings (RUY-1366).
+//! ManageEntry, Candidate, Location and Settings (RUY-1366), and the import's Job (RUY-1384).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, member_annotations, read_contract,
-    record_signatures,
+    assert_interfaces_are, assert_record_served, assert_serves, member_annotations, parse_records,
+    read_contract, record_signatures,
 };
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
@@ -488,13 +488,21 @@ fn no_served_manager_record_names_a_path_a_mount_a_volume_or_a_dir() {
     let mut records = iface.manage_list_reply(&dict(&[]), 0, 500).1;
     records.extend(iface.locations_reply().1);
     records.push(iface.settings_reply().1);
+    iface.jobs().start("p1", "STICK", 0).unwrap();
+    records.extend(
+        iface
+            .list_jobs_reply()
+            .1
+            .into_iter()
+            .map(|(_, job)| job.into_iter().collect::<Dict>()),
+    );
     records.push(candidate_record(&Candidate {
         match_id: "m".into(),
         title: "t".into(),
         system: "psx".into(),
         region: Some("r".into()),
     }));
-    assert!(records.len() >= 6);
+    assert!(records.len() >= 7);
     for record in &records {
         for key in record.keys() {
             let k = key.to_ascii_lowercase();
@@ -742,4 +750,145 @@ fn candidates_and_fix_match_carry_the_rows_match() {
     let (_, unidentified) =
         iface.manage_list_reply(&dict(&[("state", Value::from("unidentified"))]), 0, 10);
     assert!(unidentified.iter().all(|r| text(r, "id") != ENTRY_A));
+}
+
+/// GameData1's Job record block is the ROM Manager's job allow-list without `mine`
+/// (`ruya_jobs::record::gamedata_job_keys`, ADR-048 A12.2 point 1), key for key and signature for
+/// signature; and the records ListJobs serves (a running job, a finished one) have exactly its
+/// keys, never the owner.
+#[test]
+fn the_job_record_is_the_rom_job_keys_without_mine() {
+    let records = parse_records(&read_contract(FILE)).expect("the contract parses");
+    let block: BTreeMap<String, String> = records["Job"]
+        .iter()
+        .map(|(k, key)| (k.clone(), key.signature.clone()))
+        .collect();
+    let keys: BTreeMap<String, String> = ruya_jobs::record::gamedata_job_keys()
+        .map(|(k, s)| (k.to_owned(), s.to_owned()))
+        .collect();
+    assert_eq!(block, keys);
+    assert!(!block.contains_key("mine") && !block.contains_key("owner"));
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let jobs = iface.jobs();
+    let (first, _) = jobs.start("p1", "STICK", 1_764_460_800).unwrap();
+    jobs.finish(&first, "ok", "", 1_764_460_900);
+    jobs.start("p2", "", 1_764_461_000).unwrap();
+    let (status, listed) = iface.list_jobs_reply();
+    assert_eq!((status.as_str(), listed.len()), ("ok", 2));
+    assert_eq!(
+        listed
+            .iter()
+            .map(|(owner, _)| owner.as_str())
+            .collect::<Vec<_>>(),
+        ["p1", "p2"]
+    );
+    let samples: Vec<(&str, BTreeMap<String, String>)> = vec![
+        ("a finished job", record_signatures(&listed[0].1)),
+        ("a running job", record_signatures(&listed[1].1)),
+    ];
+    assert_record_served(FILE, "Job", &samples);
+    for (owner, record) in &listed {
+        for value in record.values() {
+            if let Ok(text) = <&str>::try_from(&**value) {
+                assert_ne!(text, owner.as_str(), "the owner is in the record");
+            }
+        }
+    }
+}
+
+/// Import's checks over the bus's types, before Devices1 is asked (ADR-048 A12.2, the lead's
+/// decisions of RUY-1384): an empty owner is not-allowed, a malformed owner or volume id or any
+/// key of `args` invalid-argument, a corrupt index failed, a running job busy.
+#[test]
+fn import_refuses_what_is_not_of_its_form_a_corrupt_index_and_a_second_job() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let none = dict(&[]);
+    let check = |volume: &str, owner: &str, args: &HashMap<String, OwnedValue>| {
+        iface
+            .import_check(volume, owner, args)
+            .err()
+            .map(|s| s.as_str())
+    };
+    assert_eq!(
+        check("/org/freedesktop/UDisks2/block_devices/sdb1", "p1", &none),
+        None
+    );
+    assert_eq!(check("v1", "", &none), Some("not-allowed"));
+    assert_eq!(check("v1", "p 1", &none), Some("invalid-argument"));
+    assert_eq!(
+        check("v1", &"p".repeat(33), &none),
+        Some("invalid-argument")
+    );
+    assert_eq!(check("", "p1", &none), Some("invalid-argument"));
+    assert_eq!(
+        check(&"v".repeat(257), "p1", &none),
+        Some("invalid-argument")
+    );
+    assert_eq!(check("v\u{202e}1", "p1", &none), Some("invalid-argument"));
+    assert_eq!(
+        check("v1", "p1", &dict(&[("location", Value::from("internal"))])),
+        Some("invalid-argument")
+    );
+    iface.jobs().start("p2", "", 0).unwrap();
+    assert_eq!(check("v1", "p1", &none), Some("busy"));
+    let broken = iface_with(
+        Collection::new(
+            Systems::parse(SYSTEMS).unwrap(),
+            Err("index.json: not JSON".into()),
+        ),
+        state.path(),
+    );
+    assert_eq!(
+        broken.import_check("v1", "p1", &none).err(),
+        Some(Status::Failed)
+    );
+}
+
+/// CancelJob over the bus's types: the owner rule on the actor given (A12.1 point 5, A12.2
+/// point 1); ImportAvailable is false until Devices1 was read.
+#[test]
+fn cancel_job_applies_the_owner_rule_and_import_is_unavailable_at_first() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let (id, control) = iface.jobs().start("p1", "", 0).unwrap();
+    assert_eq!(iface.cancel_job_reply(&id, "", true), "not-allowed");
+    assert_eq!(iface.cancel_job_reply(&id, "p2", false), "not-allowed");
+    assert_eq!(iface.cancel_job_reply("job-9", "p1", true), "not-found");
+    assert!(!control.cancelled());
+    assert_eq!(iface.cancel_job_reply(&id, "p2", true), "ok");
+    assert!(control.cancelled());
+    assert_eq!(iface.import_available_reply(), ("ok".to_owned(), false));
+}
+
+/// ruya-gamedata may call exactly one method of another service: Devices1.Storage.ListVolumes
+/// (RUY-1384, the volume resolution of Import), a plain call with no property read.
+#[test]
+fn gamedata_may_call_list_volumes_only() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+    let methods = baseline["method_callers"]["ruya-gamedata"]["methods"]
+        .as_array()
+        .expect("ruya-gamedata has a method_callers entry");
+    let calls: Vec<(&str, &str, &str, &str)> = methods
+        .iter()
+        .map(|m| {
+            (
+                m["destination"].as_str().unwrap(),
+                m["path"].as_str().unwrap(),
+                m["interface"].as_str().unwrap(),
+                m["member"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [(
+            ruya_gamedata::devices::DEVICES_NAME,
+            ruya_gamedata::devices::DEVICES_PATH,
+            ruya_gamedata::devices::STORAGE_INTERFACE,
+            "ListVolumes"
+        )]
+    );
 }

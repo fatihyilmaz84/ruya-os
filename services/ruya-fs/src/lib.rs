@@ -19,7 +19,10 @@
 //!   kinds), a link reported as a link;
 //! - [`Dir::list`] and [`Dir::stat`]: the bounded read the walker ([`walk`]) is built on, a folder's
 //!   names with a cap and a stop check, one entry's size, device and inode, a link not followed;
-//! - [`Dir::from_fd`] (Linux): a folder handed over as an open file descriptor;
+//! - [`Dir::from_fd`] (Linux): a folder handed over as an open file descriptor, and its
+//!   descriptor handed on (`AsFd`);
+//! - [`Dir::open_search`]: a trusted folder opened for search only (`O_PATH`), the walk's start
+//!   where this user may search but not list;
 //! - [`Dir::open_file_on_mount`] (Linux): the fd door's open (ADR-048 A10 point 1), the same walk
 //!   with every descriptor held to the folder's own mount by its unique mount id ([`OtherMount`]),
 //!   and the last name opened whatever it is, for the caller's rule on the handle. No service uses
@@ -244,6 +247,15 @@ pub fn unique_mount_ids() -> bool {
         .is_ok()
 }
 
+/// The folder's descriptor (Linux), for a caller that hands it on (`SCM_RIGHTS`) or asks the
+/// kernel about the folder itself (`statx`, `fstatfs`); ruya-gamedata's import (RUY-1384).
+#[cfg(target_os = "linux")]
+impl std::os::fd::AsFd for Dir {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.inner.as_fd()
+    }
+}
+
 /// Every name in a folder (a folder this crate empties or copies is read whole; [`Dir::list`] is
 /// the bounded read).
 fn all_names(inner: &imp::Dir) -> io::Result<Vec<OsString>> {
@@ -271,6 +283,17 @@ impl Dir {
     pub fn open(path: &Path) -> io::Result<Dir> {
         Ok(Dir {
             inner: imp::Dir::open(path)?,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// Open the trusted folder `path` for search only (Linux `O_PATH`, RUY-1384): a folder this
+    /// user may search but not list (an ACL entry `--x`, as ruya-gamedata's on
+    /// `/run/media/ruya-shell`) is still the folder the names below it are walked from
+    /// ([`Self::walk`]); listing or reading it fails. Off Linux the same as [`Self::open`].
+    pub fn open_search(path: &Path) -> io::Result<Dir> {
+        Ok(Dir {
+            inner: imp::Dir::open_search(path)?,
             path: path.to_path_buf(),
         })
     }
