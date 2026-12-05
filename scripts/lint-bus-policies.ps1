@@ -46,7 +46,9 @@
 #      bus name, path, interface, member, follower crate and the bus name it owns). For each entry: the sender's
 #      user (its unit's User=, drop-ins included, root without one; a user unit's ConditionUser=; DynamicUser is
 #      refused) owns the sender's name and may send that signal to the follower's name (the last matching rule
-#      of its policies is an allow naming that destination; a service user also needs the service_signals entry),
+#      of its policies is an allow naming that destination; a service user also needs the service_signals entry,
+#      root and ruya-shell send under their own whole-service allows; the member is a <signal> of the interface
+#      in api/dbus/<sender's bus name>.xml, RUY-1384),
 #      and the follower's user owns its name and may receive the signal from the sender's name. A scan of
 #      services/*/src (every zbus `MatchRule::builder()` chain, its `.sender(...)` a literal or a const, carried
 #      to every crate that has the follower as a path dependency, as ruya-profiles-client is) fails when a service
@@ -323,14 +325,16 @@ function Test-ServiceSignalAllow($Rule, [string]$User, $Signals, [string]$ApiDir
 $standardSignals = @{ "org.freedesktop.DBus.Properties" = @("PropertiesChanged") }
 
 # Why `<interface>.<member>` is not a signal a service may be allowed to send or followed by, or nothing:
-# a <signal> of that interface in api/dbus/<interface>.xml, or a standard signal ($standardSignals).
-function Test-ContractSignal([string]$ApiDir, [string]$Interface, [string]$Member) {
+# a <signal> of that interface in api/dbus/<File>.xml (the interface's own name unless the caller knows the
+# sender's bus name, whose contract file also holds its other interfaces, as Devices1's holds Devices1.Storage),
+# or a standard signal ($standardSignals).
+function Test-ContractSignal([string]$ApiDir, [string]$Interface, [string]$Member, [string]$File = $Interface) {
     if ($standardSignals.Keys -ccontains $Interface) {
         if (@($standardSignals[$Interface]) -cnotcontains $Member) { return "sends $Interface.$Member, which is not a signal of that standard interface (only $(@($standardSignals[$Interface]) -join ', '))" }
         return $null
     }
     if ($Interface -cnotmatch '^[A-Za-z0-9_.]+$' -or $Member -cnotmatch '^[A-Za-z0-9_]+$') { return "sends `"$Interface.$Member`", which is not an exact interface and member name" }
-    $xml = Join-Path $ApiDir "$Interface.xml"
+    $xml = Join-Path $ApiDir "$File.xml"
     if (-not (Test-Path $xml)) { return "sends $Interface.$Member, but there is no $xml" }
     $settings = New-Object System.Xml.XmlReaderSettings
     $settings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
@@ -707,7 +711,7 @@ function Test-SignalFollowers([string]$Root, $Table, $Signals, [string]$ApiDir) 
         }
         if ([string]::IsNullOrWhiteSpace($e.reason)) { $errs.Add("${who}: no reason") }
         if (-not $exact) { continue }
-        $why = Test-ContractSignal $ApiDir $e.interface $e.member
+        $why = Test-ContractSignal $ApiDir $e.interface $e.member $e.name
         if ($why) { $errs.Add("${who}: $why") }
         $su = Get-UnitUser $rootfs $e.sender
         $fu = Get-UnitUser $rootfs "$($e.follower).service"
@@ -726,7 +730,7 @@ function Test-SignalFollowers([string]$Root, $Table, $Signals, [string]$ApiDir) 
         $send = @{ send_destination = $e.follower_name; send_type = "signal"; send_path = $e.path; send_interface = $e.interface; send_member = $e.member }
         $why = Test-UserMay $docs $su.User "send_" "send_destination" $send
         if ($why) { $errs.Add("${who}: the sender's user $($su.User) $why to send it to $($e.follower_name) (dbus-broker checks a broadcast's send rules against each receiver's names)") }
-        if ($su.User -cne "root") {
+        if ($su.User -cnotin @("root", "ruya-shell")) {
             $listed = @($Signals | Where-Object { $_.user -ceq $su.User -and $_.destination -ceq $e.follower_name -and $_.path -ceq $e.path -and $_.interface -ceq $e.interface -and $_.member -ceq $e.member })
             if ($listed.Count -eq 0) { $errs.Add("${who}: the sender's user $($su.User) is not root and service_signals has no entry for it") }
         }
@@ -1018,13 +1022,15 @@ if ($SelfTest) {
     Remove-Item -Recurse -Force $dir
     # Rule 6 (RUY-1275): a small tree. svc-s (a service user, like ruya-profiles) sends org.ruyaos.S1.Changed, which
     # fol-a (root) follows through its path dependency lib-c (like ruya-profiles-client); root's snd2 sends
-    # org.ruyaos.S2.Done, which fol-b (a user unit of ruya-shell, like ruya-devices) follows itself; tool's probe
-    # (like the conformance runner) follows S1 too and is a not_followers path.
+    # org.ruyaos.S2.Done, which fol-b (a user unit of ruya-shell, like ruya-devices) follows itself; snd3 (a user unit
+    # of ruya-shell, like ruya-devices) sends org.ruyaos.S3.Sub.Moved, an interface of org.ruyaos.S3.xml (like
+    # Devices1.Storage), under ruya-shell's whole-service allow, which fol-a follows (like ruya-gamedata, RUY-1384);
+    # tool's probe (like the conformance runner) follows S1 too and is a not_followers path.
     $tree = @{
         "services/lib-c/Cargo.toml" = "[package]`nname = `"lib-c`"`n"
         "services/lib-c/src/lib.rs" = "pub const NAME: &str = `"org.ruyaos.S1`";`nfn rule() { MatchRule::builder().sender(NAME).and_then(|b| b.member(`"Changed`")).map(|b| b.build()); }`n"
         "services/fol-a/Cargo.toml" = "[package]`nname = `"fol-a`"`n`n[dependencies]`nlib-c = { path = `"../lib-c`" }`n"
-        "services/fol-a/src/main.rs" = "fn main() {}`n"
+        "services/fol-a/src/main.rs" = "fn main() { MatchRule::builder().sender(`"org.ruyaos.S3`").and_then(|b| b.member(`"Moved`")).map(|b| b.build()); }`n"
         "services/fol-b/Cargo.toml" = "[package]`nname = `"fol-b`"`n"
         "services/fol-b/src/main.rs" = "const STORE: &str = `"org.ruyaos.S2`";`nfn main() { MatchRule::builder().sender(STORE).and_then(|b| b.member(`"Done`")).map(|b| b.build()); }`n"
         "services/fol-b/src/other.rs" = "fn other() {}`n"
@@ -1034,12 +1040,15 @@ if ($SelfTest) {
         "image/rootfs/usr/lib/systemd/system/snd2.service" = "[Service]`nExecStart=/x`n"
         "image/rootfs/usr/lib/systemd/system/fol-a.service" = "[Service]`nExecStart=/x`n"
         "image/rootfs/usr/lib/systemd/user/fol-b.service" = "[Unit]`nConditionUser=ruya-shell`n`n[Service]`nExecStart=/x`n"
+        "image/rootfs/usr/lib/systemd/user/snd3.service" = "[Unit]`nConditionUser=ruya-shell`n`n[Service]`nExecStart=/x`n"
+        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S3.conf" = '<busconfig><policy user="ruya-shell"><allow own="org.ruyaos.S3"/></policy><policy user="root"><allow receive_sender="org.ruyaos.S3" receive_type="signal"/></policy><policy context="default"><deny own="org.ruyaos.S3"/></policy></busconfig>'
         "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S1.conf" = '<busconfig><policy user="svc-s"><allow own="org.ruyaos.S1"/></policy><policy user="root"><allow send_destination="org.ruyaos.S1"/><allow receive_sender="org.ruyaos.S1" receive_type="signal"/></policy><policy context="default"><deny own="org.ruyaos.S1"/><deny send_destination="org.ruyaos.S1"/><deny receive_sender="org.ruyaos.S1" receive_type="signal"/></policy></busconfig>'
-        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F1.conf" = '<busconfig><policy user="root"><allow own="org.ruyaos.F1"/></policy><policy user="svc-s"><allow send_destination="org.ruyaos.F1" send_type="signal" send_path="/org/ruyaos/S1" send_interface="org.ruyaos.S1" send_member="Changed"/></policy><policy context="default"><deny own="org.ruyaos.F1"/><deny send_destination="org.ruyaos.F1"/></policy></busconfig>'
+        "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F1.conf" = '<busconfig><policy user="root"><allow own="org.ruyaos.F1"/></policy><policy user="svc-s"><allow send_destination="org.ruyaos.F1" send_type="signal" send_path="/org/ruyaos/S1" send_interface="org.ruyaos.S1" send_member="Changed"/></policy><policy user="ruya-shell"><allow send_destination="org.ruyaos.F1"/></policy><policy context="default"><deny own="org.ruyaos.F1"/><deny send_destination="org.ruyaos.F1"/></policy></busconfig>'
         "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S2.conf" = '<busconfig><policy user="root"><allow own="org.ruyaos.S2"/></policy><policy user="ruya-shell"><allow receive_sender="org.ruyaos.S2" receive_type="signal"/></policy><policy context="default"><deny own="org.ruyaos.S2"/><deny receive_sender="org.ruyaos.S2" receive_type="signal"/></policy></busconfig>'
         "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F2.conf" = '<busconfig><policy user="ruya-shell"><allow own="org.ruyaos.F2"/></policy><policy user="root"><allow send_destination="org.ruyaos.F2"/></policy><policy context="default"><deny own="org.ruyaos.F2"/><deny send_destination="org.ruyaos.F2"/></policy></busconfig>'
         "api/dbus/org.ruyaos.S1.xml" = '<node><interface name="org.ruyaos.S1"><signal name="Changed"/><signal name="Other"/><method name="Get"/></interface></node>'
         "api/dbus/org.ruyaos.S2.xml" = '<node><interface name="org.ruyaos.S2"><signal name="Done"/></interface></node>'
+        "api/dbus/org.ruyaos.S3.xml" = '<node><interface name="org.ruyaos.S3"/><interface name="org.ruyaos.S3.Sub"><signal name="Moved"/></interface></node>'
     }
     $f1 = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.F1.conf"; $s1 = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S1.conf"
     $s2 = "image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.S2.conf"
@@ -1052,6 +1061,8 @@ if ($SelfTest) {
         @{ Name = "followers: a service-user sender whose allow names another path"; File = $f1; From = 'send_path="/org/ruyaos/S1"'; To = 'send_path="/org/ruyaos/S9"'; Expect = 1 },
         @{ Name = "followers: a service-user sender's allow undone by a later deny"; File = $f1; From = "$f1Allow</policy>"; To = "$f1Allow<deny send_destination=`"org.ruyaos.F1`"/></policy>"; Expect = 1 },
         @{ Name = "followers: a service-user sender without a service_signals entry"; NoSignals = $true; Expect = 1 },
+        @{ Name = "followers: a ruya-shell sender without its allow to the follower"; File = $f1; From = '<policy user="ruya-shell"><allow send_destination="org.ruyaos.F1"/></policy>'; To = ""; Expect = 1 },
+        @{ Name = "followers: a signal whose interface is in no contract file of the sender"; File = "api/dbus/org.ruyaos.S3.xml"; From = '<signal name="Moved"/>'; To = ""; Expect = 1 },
         @{ Name = "followers: a sender a drop-in makes a service user, with no allow"; Add = @{ "image/rootfs/usr/lib/systemd/system/snd2.service.d/10-user.conf" = "[Service]`nUser=svc-t`n" }; Expect = 1 },
         @{ Name = "followers: a sender with DynamicUser"; File = "image/rootfs/usr/lib/systemd/system/snd.service"; From = "User=svc-s"; To = "User=svc-s`nDynamicUser=yes"; Expect = 1 },
         @{ Name = "followers: the sender's user does not own its name"; File = $s1; From = '<policy user="svc-s"><allow own="org.ruyaos.S1"/>'; To = '<policy user="svc-x"><allow own="org.ruyaos.S1"/>'; Expect = 1 },
@@ -1089,9 +1100,10 @@ if ($SelfTest) {
         }
         $entries = @(
             @{ sender = "snd.service"; name = "org.ruyaos.S1"; path = "/org/ruyaos/S1"; interface = "org.ruyaos.S1"; member = "Changed"; follower = "fol-a"; follower_name = "org.ruyaos.F1"; reason = "fixture" },
-            @{ sender = "snd2.service"; name = "org.ruyaos.S2"; path = "/org/ruyaos/S2"; interface = "org.ruyaos.S2"; member = "Done"; follower = "fol-b"; follower_name = "org.ruyaos.F2"; reason = "fixture" })
+            @{ sender = "snd2.service"; name = "org.ruyaos.S2"; path = "/org/ruyaos/S2"; interface = "org.ruyaos.S2"; member = "Done"; follower = "fol-b"; follower_name = "org.ruyaos.F2"; reason = "fixture" },
+            @{ sender = "snd3.service"; name = "org.ruyaos.S3"; path = "/org/ruyaos/S3"; interface = "org.ruyaos.S3.Sub"; member = "Moved"; follower = "fol-a"; follower_name = "org.ruyaos.F1"; reason = "fixture" })
         if ($c.Set) { $entries[$c.Set.i][$c.Set.k] = $c.Set.v }
-        if ($null -ne $c.Drop) { $entries = @($entries | Select-Object -Index @(@(0, 1) | Where-Object { $_ -ne $c.Drop })) }
+        if ($null -ne $c.Drop) { $entries = @($entries | Select-Object -Index @(@(0..($entries.Count - 1)) | Where-Object { $_ -ne $c.Drop })) }
         $exempt = @(if (-not $c.NoExempt) { @{ path = $(if ($c.ExemptPath) { $c.ExemptPath } else { "services/tool/src/bin/probe" }); reason = "fixture" } })
         $table = @{ Followers = $entries; NotFollowers = $exempt; Problem = $(if ($c.NoTable) { "no signal_followers table" } else { $null }) }
         $sigs = @(if (-not $c.NoSignals) { @{ user = "svc-s"; destination = "org.ruyaos.F1"; path = "/org/ruyaos/S1"; interface = "org.ruyaos.S1"; member = $(if ($c.SigMember) { $c.SigMember } else { "Changed" }); reason = "fixture" } })

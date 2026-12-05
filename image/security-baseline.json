@@ -20,7 +20,7 @@
     "ruya-gamedata.service": {
       "max_exposure": 0.8,
       "user": "ruya-gamedata",
-      "reason": "estimate (RUY-1153, ADR-048 A5), not measured yet: own user ruya-gamedata, empty capability set, no network (PrivateNetwork, AF_UNIX only), writes only its two StateDirectories and the import's staging folder /var/lib/ruyaos/romstage (ReadWritePaths, A11.4), the collection bound read-only into its own namespace for the fds it hands out; ruya-library's hardening (0.8) plus ProcSubset=pid. vm-roms-check.sh service prints the measured value"
+      "reason": "estimate (RUY-1153, ADR-048 A5), not measured yet: own user ruya-gamedata, empty capability set, no network (PrivateNetwork, AF_UNIX only), writes only its two StateDirectories and the import's staging folder /var/lib/ruyaos/romstage (ReadWritePaths, A11.4), the collection bound read-only into its own namespace for the fds it hands out; ruya-library's hardening (0.8) plus ProcSubset=pid. Its import (RUY-1384) adds no capability and no writable path: it calls Devices1 ListVolumes (method_callers), searches /run/media/ruya-shell (tmpfiles' ACL user:ruya-gamedata:--x) to open one removable drive's root folder, hands it and the job's staging folder to the import helper's socket (AF_UNIX, /run/ruya-romimport.sock) and copies the staged sets into its collection. vm-roms-check.sh service prints the measured value"
     },
     "ruya-inputd.service": {
       "max_exposure": 1.2,
@@ -149,6 +149,12 @@
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListGuests", "reason": "dbus.rs temporary_guests, on SetPlayWith with all_profiles only: the live temporary guests' ids, the guest rule of the all-profiles Play with layer (owner, RUY-838). Answers id, avatar colour and number." }
       ]
     },
+    "ruya-gamedata": {
+      "reason": "ADR-048 A11 point 5 (RUY-1384): GameData1.Import resolves the shell's volume id itself, so the collection's service never takes a drive's path on the shell's word. ruya-gamedata (its own user, no capability, no network) calls Devices1.Storage.ListVolumes once per Import and once per VolumesChanged (ImportAvailable), as a plain method call with no proxy, so no property of Devices1 is read; it reads nothing else of Devices1 and follows only VolumesChanged (signal_followers). services/ruya-gamedata/tests/contract.rs holds this entry to this method.",
+      "methods": [
+        { "destination": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "ListVolumes", "reason": "devices.rs list_volumes: the removable volumes (id, label, filesystem, sizes, removable, mounted, mount_point, read_only); the volume of Import's id must be removable and mounted with its mount point one plain name in /run/media/ruya-shell, and its folder is then opened and checked on the descriptor (volume.rs). Answers no file of a drive and no secret." }
+      ]
+    },
     "ruya-link": {
       "reason": "ADR-029 (owner, 2026-11-10): the companion link's service calls internal services only under a per-method allow-list; no method is on it yet (Input1.conf and Play1.conf say so).",
       "methods": []
@@ -182,7 +188,8 @@
       { "sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "watch_active_profile: the apps of a profile that left are frozen (T-165), the Steam scan follows the new one (RUY-1056)" },
       { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "ProfileScanWanted", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "library_feed: Library1.Rescan asks for a profile's Steam scan (RUY-1196)" },
       { "sender": "ruya-store.service", "name": "org.ruyaos.Store1", "path": "/org/ruyaos/Store1", "interface": "org.ruyaos.Store1", "member": "InstalledChanged", "follower": "ruya-devices", "follower_name": "org.ruyaos.Devices1", "reason": "watch_installed: the app sizes are measured again; a user unit of ruya-shell, which receives Store1's signals like the shell" },
-      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "follow_gamedata: an import's new sets reach Games without a restart (RUY-1310); the ROM reader reads the collection again" }
+      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "follow_gamedata: an import's new sets reach Games without a restart (RUY-1310); the ROM reader reads the collection again" },
+      { "sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "devices.rs follow: ImportAvailable reads ListVolumes again and ImportAvailableChanged goes out when a removable volume comes or goes (RUY-1384); a hint only. The sender is a user unit of ruya-shell (ConditionUser), whose GameData1 policy already allows it every message to GameData1" }
     ],
     "not_followers": [
       { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow Platform1.Lifecycle as apps do, through the public door (public_bus_doors)" }

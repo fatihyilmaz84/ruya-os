@@ -23,13 +23,23 @@ pub const REASON_PLAYING: &str = "playing";
 /// `failed`).
 pub const REASON_INTERRUPTED: &str = "interrupted";
 
+/// The kind of an import of a drive's ROMs into the collection (ruya-gamedata's `Import`, RUY-1384).
+pub const ROM_IMPORT: &str = "rom-import";
+/// The kind of a move of entries between locations (RUY-1420, planned).
+pub const ROM_MOVE: &str = "rom-move";
 /// The kinds of the ROM collection's jobs (ruya-gamedata's), the only ones the ROM Manager sees.
-pub const ROM_JOB_KINDS: &[&str] = &["rom-import", "rom-move"];
+pub const ROM_JOB_KINDS: &[&str] = &[ROM_IMPORT, ROM_MOVE];
 
-/// The ROM Manager's job record (ADR-048 A12.1 point 5): the one allow-list of keys, each with
-/// its signature, that ruya-gamedata serves and ruya-platform's manager door filters again. The
-/// common keys a sandboxed app may see, and `mine` (b, the job was started while the profile now
-/// active was). Never `source`, `app`, `position`, `detail` (free text), `path` or a profile id.
+/// The key of [`ROM_JOB_KEYS`] that ruya-gamedata never serves: the manager door computes it per
+/// recipient from the job's owner (ADR-048 A12.2 point 1).
+pub const ROM_JOB_MINE: &str = "mine";
+
+/// The ROM Manager's job record (ADR-048 A12.1 point 5, A12.2 point 1): the one allow-list of keys,
+/// each with its signature, that ruya-platform's manager door rebuilds every record from. The
+/// common keys a sandboxed app may see, and `mine` (b, the recipient's profile started the job),
+/// which the door adds; GameData1's own record is these keys without `mine`
+/// ([`gamedata_job_keys`], [`JobRecord::gamedata_dict`]). Never `source`, `app`, `position`,
+/// `detail` (free text), `path` or a profile id.
 pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
     ("id", "s"),
     ("kind", "s"),
@@ -45,8 +55,18 @@ pub const ROM_JOB_KEYS: &[(&str, &str)] = &[
     ("eta_s", "u"),
     ("started", "x"),
     ("finished", "x"),
-    ("mine", "b"),
+    (ROM_JOB_MINE, "b"),
 ];
+
+/// The keys of GameData1's job record (`ListJobs`, `JobChanged`): [`ROM_JOB_KEYS`] without
+/// [`ROM_JOB_MINE`], each with its signature (ADR-048 A12.2 point 1: a GameData1 record carries
+/// neither the owner nor `mine`).
+pub fn gamedata_job_keys() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ROM_JOB_KEYS
+        .iter()
+        .copied()
+        .filter(|(key, _)| *key != ROM_JOB_MINE)
+}
 
 /// Where a job is (`state`). Each service uses the states it has: Play's jobs never pause, the
 /// OS image job is never queued.
@@ -167,6 +187,16 @@ impl JobRecord {
         }
         d
     }
+
+    /// The record as GameData1 serves it (`ListJobs`, `JobChanged`): [`Self::dict`] with only the
+    /// keys of [`gamedata_job_keys`] (their signatures are [`Self::dict`]'s, which the test
+    /// `the_gamedata_record_is_the_rom_keys_without_mine` holds to the allow-list's).
+    pub fn gamedata_dict(&self) -> Dict {
+        self.dict()
+            .into_iter()
+            .filter(|(key, _)| gamedata_job_keys().any(|(k, _)| k == key))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -234,7 +264,7 @@ mod tests {
     }
 
     /// The ROM Manager's keys are common keys of the served record with the same signature,
-    /// apart from `mine`, which ruya-gamedata adds; no extra is among them.
+    /// apart from `mine`, which the manager door adds; no extra is among them.
     #[test]
     fn the_rom_job_keys_are_common_keys_and_mine() {
         let mut r = record();
@@ -252,6 +282,29 @@ mod tests {
         for never in ["source", "app", "position", "detail", "path"] {
             assert!(ROM_JOB_KEYS.iter().all(|(k, _)| *k != never), "{never}");
         }
+    }
+
+    /// GameData1's record is the ROM Manager's keys without `mine`, each with its signature, and
+    /// no extra or other common key, whatever the record holds.
+    #[test]
+    fn the_gamedata_record_is_the_rom_keys_without_mine() {
+        let mut r = record();
+        r.detail = Some("why".to_owned());
+        r.path = Some("/run/media/x".to_owned());
+        let d = r.gamedata_dict();
+        let served: Vec<(String, String)> = d
+            .iter()
+            .map(|(k, v)| (k.clone(), v.value_signature().to_string()))
+            .collect();
+        let mut want: Vec<(String, String)> = ROM_JOB_KEYS
+            .iter()
+            .filter(|(k, _)| *k != ROM_JOB_MINE)
+            .map(|(k, s)| ((*k).to_owned(), (*s).to_owned()))
+            .collect();
+        want.sort();
+        assert_eq!(served, want);
+        assert_eq!(gamedata_job_keys().count(), ROM_JOB_KEYS.len() - 1);
+        assert_eq!(ROM_JOB_KINDS, ["rom-import", "rom-move"]);
     }
 
     #[test]

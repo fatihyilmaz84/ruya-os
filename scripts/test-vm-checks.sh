@@ -320,14 +320,18 @@ touch "$sec/units/ruya-aaa.service" "$sec/units/ruya-bbb@.service"
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' > "$sec/units/ruya-platform.service"
 # RUY-1310: ruya-library, a follower as its own user, hears GameData1's EntriesChanged (the shipped GameData1.conf).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-library\nExecStart=/x\n' > "$sec/units/ruya-library.service"
+# RUY-1384: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged (the shipped Devices1.conf).
+printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-gamedata\nExecStart=/x\n' > "$sec/units/ruya-gamedata.service"
 cat > "$sec/baseline.json" <<'JSONEOF'
 {"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"},
            "ruya-platform.service": {"max_exposure": 1.5, "user": "ruya-platform", "reason": "t"},
-           "ruya-library.service": {"max_exposure": 1.5, "user": "ruya-library", "reason": "t"}},
+           "ruya-library.service": {"max_exposure": 1.5, "user": "ruya-library", "reason": "t"},
+           "ruya-gamedata.service": {"max_exposure": 1.5, "user": "ruya-gamedata", "reason": "t"}},
  "signal_followers": {"followers": [
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
-   {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"}]},
+   {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"},
+   {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
  "unconfined": [{"process": "ruya-odd", "reason": "t"}, {"process": "ruya-notifications", "reason": "t"}],
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
@@ -459,9 +463,12 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in Devices1 Input1 Library1 Session1 Store1 Update1; do
+for n in Input1 Library1 Session1 Store1 Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: org.ruyaos.$n signals go to root and ruya-shell only"
 done
+# RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
+expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
 # RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows.
 expect_contains "the shipped Profiles1 policy: root, ruya-shell and the two signals ruya-platform follows" "$out" \
     "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
@@ -4454,6 +4461,25 @@ if tool == "busctl":
     if args[0] == "get-property" or "get-property" in args:
         print('s "p1"')
         sys.exit(0)
+    # RUY-1384: import over the bus. Devices1 lists one stick (the folder STICK of the media folder) unless
+    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its four entries
+    # the ids below.
+    import json
+    bus_ids = ["e" * 31 + str(k) for k in range(4)]
+    def var(sig, value):
+        return {"type": sig, "data": value}
+    if "monitor" in args:
+        if "no_signals" not in bugs:
+            ids = bus_ids[:3] if "few_ids" in bugs else bus_ids
+            print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasas", [ids, [], []])}))
+            print(json.dumps({"type": "signal", "member": "JobChanged", "payload": var("sa{sv}", [
+                "check", {"id": var("s", "job-1"), "state": var("s", "finished"), "status": var("s", "ok")}])}))
+        sys.exit(0)
+    if "org.ruyaos.Devices1" in args:
+        vols = [] if "no_stick" in bugs else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
+                                               "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/STICK")}]
+        print(json.dumps(var("aa{sv}", [vols])))
+        sys.exit(0)
     member = args[args.index("org.ruyaos.GameData1", args.index("org.ruyaos.GameData1") + 1) + 1]
     denied = "Call failed: Access denied"
     if member == "ListSystems":
@@ -4469,7 +4495,33 @@ if tool == "busctl":
         except (OSError, ValueError, KeyError):
             n = 0
         refused = (who == "ruya-platform" and "platform_denied" in bugs) or (who == "ruya-library" and "library_denied" in bugs)
+        if bus_ids[0] in args and not refused:
+            # The import's entries: only the nes file has a system (the sets need one).
+            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 1 1 "id" s "%s"' % bus_ids[3])
+            sys.exit(0)
         print(denied if refused else 'saa{sv} "ok" %d' % (n if "seed_lost" not in bugs else 0))
+    elif member == "Import":
+        rest = args[args.index(member) + 1:]
+        if not (who == "root" or who == "ruya-shell" or (who == "ruya-platform" and "platform_import" in bugs)):
+            print(denied)
+        elif rest[2] == "":
+            print('ss "not-allowed" ""')
+        elif rest[1] != "stick-1":
+            print('ss "not-found" ""')
+        else:
+            print('ss "ok" "job-1"')
+    elif member == "ImportAvailable":
+        print('sb "ok" %s' % ("false" if "unavailable" in bugs else "true"))
+    elif member == "ListJobs":
+        rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "finished"),
+               "status": var("s", "failed" if "job_failed" in bugs else "ok"), "reason": var("s", "no-space" if "job_failed" in bugs else ""),
+               "phase": var("s", "scan" if "job_failed" in bugs else "copy")}
+        if "mine_served" in bugs:
+            rec["mine"] = var("b", True)
+        print(json.dumps(var("sa(sa{sv})", ["ok", [["check", rec]]])))
+    elif member == "CancelJob":
+        rest = args[args.index(member) + 1:]
+        print('s "ok"' if rest[2] == "check" or "cancel_any" in bugs else 's "not-allowed"')
     elif member in ("CountEntries", "EntriesOn"):
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_shell_only" in bugs) or (who == "ruya-library" and "library_shell_only" in bugs)
         print(denied if not allowed else 'sut "ok" 0 0' if member == "CountEntries" else 'sas "ok" 0')
@@ -4493,6 +4545,9 @@ if tool == "busctl":
                 doc = json.load(open(path, encoding="utf-8"))
             except (OSError, ValueError):
                 doc = {"version": 1, "entries": []}
+            if ids and ids[0] in bus_ids:
+                print(" ".join(['sas "ok" %d' % len(ids)] + ['"%s"' % i for i in ids]))
+                sys.exit(0)
             gone = [e for e in doc["entries"] if e["id"] in ids]
             if "delete_keeps" not in bugs:
                 for e in gone:
@@ -4506,6 +4561,11 @@ if tool == "busctl":
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_reads_denied" not in bugs)
         if not allowed:
             print(denied)
+        elif member == "ManageList" and bus_ids[0] in args:
+            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1}
+            entries = [{"id": var("s", i), "system": var("s", "nes" if k == 3 else ""),
+                        "members": var("a(sta{ss})", [["m%d" % m, 1, {}] for m in range(members[k])])} for k, i in enumerate(bus_ids)]
+            print(json.dumps(var("saa{sv}", ["ok", entries])))
         elif member == "SetSetting" and "artwork" in args:
             # RUY-1418 (ident): artwork off fetches nothing; on, the helper's table of one row is kept when an nes
             # entry waits (ident.rs's wake), written as ruya_romfetch_wire::table encodes it.
@@ -4872,7 +4932,9 @@ expect_contains "vm-library-check.sh romsjudge gone: none listed passes" "$(rj "
 expect_contains "vm-library-check.sh romsjudge gone: one left fails" "$(rj "$(ij_list "$(rj_rec "$O" 1 1)")" gone "$S" "$O")" "rom:$O is still listed"
 expect_contains "vm-library-check.sh romsjudge: no reply fails" "$(rj "" present "$S" "$O")" "no ListItems reply"
 # RUY-1309: import, the ROM import helper (its socket, staging folder, groups and unit; one job over the
-# fixture drive the check makes, the probe's answer faked from that drive's hashes).
+# fixture drive the check makes, the probe's answer faked from that drive's hashes). RUY-1384: then over the
+# bus, with the stick Devices1 lists (the folder STICK of the fake media folder; the fake's job and signals).
+mkdir -p "$rt/media/ruya-shell/STICK"
 out="$(roms import)"
 for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.sock is 600 ruya-gamedata" \
     "PASS: $rt/romstage is 2770 ruya-gamedata:ruya-romstage" "PASS: ruya-romimport is in ruya-romstage" "PASS: ruya-gamedata is in ruya-romstage" \
@@ -4883,10 +4945,21 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: the zip's ../ entry is refused" "PASS: the zip inside the zip is not unpacked" "PASS: the cue with a missing track is refused" \
     "PASS: the job is done with four entries" "PASS: no set member is an entry of its own" "PASS: the 12 members are staged" \
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the helper's journal line has the job's totals" \
-    "PASS: the helper's journal names no file of the drive" "ALL CHECKS PASSED"; do
+    "PASS: the helper's journal names no file of the drive" "PASS: ImportAvailable is true with the stick (stick-1)" \
+    "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
+    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the four new ids" \
+    "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes file" \
+    "PASS: ListEntries (as ruya-platform) lists the nes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
+    "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" "ALL CHECKS PASSED"; do
     expect_contains "roms import: $want" "$out" "$want"
 done
 expect_lacks "roms import: no FAIL when all is well" "$out" "FAIL"
+expect_lacks "roms import: a stick is there, so no SKIP" "$out" "SKIP"
+[ -z "$(ls -A "$rt/media/ruya-shell/STICK")" ] && pass "roms import: the fixture is removed from the stick afterwards" \
+    || fail "roms import: the stick keeps $(ls -A "$rt/media/ruya-shell/STICK" | tr '\n' ' ')"
+out="$(FAKE_BUG=no_stick roms import)"
+expect_contains "roms import: no stick is a SKIP" "$out" "SKIP: Devices1 lists no mounted removable volume"
+expect_contains "roms import: no stick still passes the helper's part" "$out" "ALL CHECKS PASSED"
 [ ! -d "$rt/work/import-drive" ] && pass "roms import: the fixture drive is removed afterwards" || fail "roms import: the fixture drive is left in $rt/work"
 for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_net:FAIL: the helper unit lacks PrivateNetwork=yes" \
     "imp_af:FAIL: the helper unit lacks RestrictAddressFamilies=: 'RestrictAddressFamilies=~'" \
@@ -4895,7 +4968,12 @@ for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_n
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
     "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
     "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket" \
-    "journal_names:FAIL: the helper's journal names a file of the drive" "down:FAIL: ruya-romimport.socket is not active"; do
+    "journal_names:FAIL: the helper's journal names a file of the drive" "down:FAIL: ruya-romimport.socket is not active" \
+    "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
+    "mine_served:FAIL: the job finished ok in its copy phase" "no_signals:FAIL: EntriesChanged carried 0 new ids" \
+    "few_ids:FAIL: EntriesChanged carried 3 new ids" "no_signals:FAIL: JobChanged carried the owner" \
+    "bus_members:FAIL: ManageList (as ruya-platform) has the nes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes file" \
+    "cancel_any:FAIL: CancelJob by another profile"; do
     out="$(FAKE_BUG="${case%%:*}" roms import)"
     expect_contains "roms import: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms import: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -4920,7 +4998,7 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms manage)"
 for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" "PASS: ruya-platform may not call Delete" \
     "PASS: ruya-platform may not call Move" "PASS: ruya-platform may not call AddLocation" "PASS: ruya-platform may not call RemoveLocation" \
-    "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-shell reaches AddLocation" "PASS: ruya-shell reaches RemoveLocation" \
+    "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-shell reaches AddLocation" "PASS: ruya-shell reaches RemoveLocation" \
     "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
     "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \
     "PASS: ruya-platform may call FixMatch" "PASS: FixMatch files the set that needs a system under nes" "PASS: the set's folder moved whole to nes/" \
@@ -4932,6 +5010,7 @@ expect_lacks "roms manage: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/coll/needs-system" ] && [ ! -d "$rt/work/index-backup" ] \
     && pass "roms manage: the planted entries are gone and the real index is back" || fail "roms manage: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
 for case in "platform_delete:FAIL: ruya-platform may not call Delete" "shell_denied:FAIL: ruya-shell may call Delete" \
+    "platform_import:FAIL: ruya-platform may not call Import" \
     "platform_reads_denied:FAIL: ruya-platform may call ManageList" "fix_stays:FAIL: the set's folder did not move whole" \
     "delete_keeps:FAIL: a deleted entry's folder is left"; do
     out="$(FAKE_BUG="${case%%:*}" roms manage)"

@@ -29,6 +29,11 @@ fn kind_of(ft: fs::FileType) -> Kind {
 }
 
 impl Dir {
+    /// Off Linux there is no `O_PATH`: the same as [`Dir::open`].
+    pub(crate) fn open_search(path: &Path) -> io::Result<Dir> {
+        Dir::open(path)
+    }
+
     pub(crate) fn open(path: &Path) -> io::Result<Dir> {
         if !fs::metadata(path)?.is_dir() {
             return Err(io::Error::new(

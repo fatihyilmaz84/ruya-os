@@ -6,8 +6,8 @@
 //! reply. The body is handed back as bytes: the caller (`ident.rs`) decodes them with
 //! `table::decode`, which checks every rule again, before it keeps or stores anything.
 //!
-//! The exchange runs over an injected [`Exchange`], so the reading of the reply is tested on any
-//! host; [`HelperDat`] is the Linux connection (`ruya_seqpacket::connect`), where each send and
+//! The exchange runs over an injected [`Exchange`] (`helper.rs`), so the reading of the reply is
+//! tested on any host; [`HelperDat`] is the Linux connection (`ruya_seqpacket::connect`), where each send and
 //! each receive gives up after [`WAIT`]. Whether a fetch may happen at all (artwork on, a dat set,
 //! no failure this run) is `ident.rs`'s rule: a [`DatSource`] fetches when asked.
 
@@ -20,6 +20,8 @@ use ruya_romfetch_wire::reply::{decode_header, Body, Header, Refusal, MAX_HEADER
 use ruya_romfetch_wire::request::Request;
 use ruya_seqpacket::WireError;
 use ruya_systems::System;
+
+pub use crate::helper::Exchange;
 
 /// How long one send or one receive on the helper's connection may take: longer than the
 /// helper's own overall timeout for a fetch (`ruya-romfetch`'s `fetch::GLOBAL_TIMEOUT`, 120 s), so
@@ -71,16 +73,6 @@ pub trait DatSource {
     fn dat(&self, system: &System) -> Result<Vec<u8>, FetchError>;
 }
 
-/// One connection to the helper.
-pub trait Exchange {
-    /// Send one message whole.
-    fn send(&mut self, message: &[u8]) -> io::Result<()>;
-    /// One message of at most `max` bytes (one byte more when it was longer, so the wire refuses
-    /// it); an empty one when the helper closed the connection. A message that came with a
-    /// descriptor, or was cut by the kernel, is an error.
-    fn receive(&mut self, max: usize) -> io::Result<Vec<u8>>;
-}
-
 /// The table of `system` over `conn`: the `dat` request, then the header and the body in its
 /// chunks, each checked by the wire crate. A refusal, another kind of body or a broken body is
 /// the error.
@@ -129,26 +121,7 @@ impl Default for HelperDat {
 #[cfg(target_os = "linux")]
 impl DatSource for HelperDat {
     fn dat(&self, system: &System) -> Result<Vec<u8>, FetchError> {
-        use std::os::fd::{AsFd, OwnedFd};
-
-        struct Connection(OwnedFd);
-
-        impl Exchange for Connection {
-            fn send(&mut self, message: &[u8]) -> io::Result<()> {
-                ruya_seqpacket::send(self.0.as_fd(), message)
-            }
-            fn receive(&mut self, max: usize) -> io::Result<Vec<u8>> {
-                let got = ruya_seqpacket::receive(self.0.as_fd(), max, 0)?;
-                if got.truncated || !got.fds.is_empty() {
-                    return Err(io::Error::other(
-                        "a message was cut or came with a descriptor",
-                    ));
-                }
-                Ok(got.data)
-            }
-        }
-
-        let mut conn = Connection(ruya_seqpacket::connect(&self.socket, WAIT)?);
+        let mut conn = crate::helper::Connection(ruya_seqpacket::connect(&self.socket, WAIT)?);
         fetch_dat(&mut conn, system)
     }
 }

@@ -43,7 +43,16 @@
 #            hash, the named problems (link-or-device, unsafe-path, nested-archive, member-missing),
 #            every staged file 640 ruya-romimport:ruya-romstage and named by a number; root is refused
 #            (not-the-peer), nobody cannot connect, and the helper's journal line names no file of the
-#            drive; prints its exposure
+#            drive; prints its exposure. Then over the bus (RUY-1384, ADR-048 A11 point 5), with a BLANK USB stick
+#            Devices1 lists removable and mounted (QEMU: -drive if=none,id=u,file=stick.img,format=raw -device
+#            usb-storage,drive=u, a vfat or exFAT image; the Dell: a stick plugged in; none: SKIP): ImportAvailable
+#            is true, an Import without an owner is not-allowed and of an unlisted volume not-found; the fixture
+#            (without the symlink) written onto the stick and ruya-shell's Import of it answers ok and a job id;
+#            ListJobs shows it finished ok, its owner and no `mine`; busctl monitor saw
+#            EntriesChanged with the four ids and JobChanged with the owner and the final state; ManageList as
+#            ruya-platform lists the nes file and the three sets (one entry each, needing a system), ListEntries
+#            the nes file; CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted
+#            and the fixture removed again
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -59,7 +68,7 @@
 #            mkdir + fchmod(0770) works under RestrictSUIDSGID. The real helper runs in `import`, the real
 #            gamedata job folder with RUY-1384.
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
-#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation) is AccessDenied
+#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation, Import) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move, AddLocation and RemoveLocation are
 #            declared, not built: UnknownMethod); ruya-platform's forwarded members ManageList, ManageSystems,
 #            Candidates, GetSettings, SetSetting (an unknown key, nothing written), ListLocations and FixMatch answer;
@@ -103,6 +112,9 @@ media="${ROMS_MEDIA:-/run/media/ruya-shell}"
 gd_run="${ROMS_GD_RUN:-/run/ruya-gamedata}"
 imp_sock="${ROMS_IMPORT_SOCK:-/run/ruya-romimport.sock}"
 imp_user=ruya-romimport
+# import over the bus: how many polls of ListJobs (one a pause) before the job counts as stuck, and the pause.
+imp_tries="${ROMS_IMPORT_TRIES:-300}"
+imp_pause="${ROMS_IMPORT_PAUSE:-1}"
 stage_group=ruya-romstage
 helpers="$work/helpers"
 index="$state/index.json"
@@ -472,7 +484,7 @@ check_manage() {
     ghost="$(id_of 99)"
     # The shell's members: never ruya-platform's (lint-bus-policies rule 7); the shell's calls reach the service.
     for m in "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move asss 1 $ghost internal p1" \
-        "AddLocation s /org/freedesktop/UDisks2/block_devices/sdz1" "RemoveLocation s $ghost"; do
+        "AddLocation s /org/freedesktop/UDisks2/block_devices/sdz1" "RemoveLocation s $ghost" "Import ssa{sv} vol p1 0"; do
         # shellcheck disable=SC2086 # the member and its arguments, split on purpose
         out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" $m)"
         expect "ruya-platform may not call ${m%% *} (the shell's)" "$out" 'Access denied|AccessDenied'
@@ -596,7 +608,7 @@ check_ident() {
     unplant
 }
 
-# import_drive <dir>: the fixture drive of check_import (python3's zipfile writes the archive).
+# import_drive <dir> [nolink]: the fixture drive of check_import (python3's zipfile writes the archive).
 import_drive() {
     python3 -I - "$1" <<'PY'
 import io, os, sys, zipfile
@@ -629,7 +641,8 @@ with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("inner.zip", inner.getvalue())
 put("zip/Set.zip", archive.getvalue())
 PY
-    ln -s /etc/shadow "$1/link.nes"
+    # A stick's vfat or exFAT has no symlinks (`import_drive <dir> nolink`).
+    [ "${2:-}" = nolink ] || ln -s /etc/shadow "$1/link.nes"
 }
 
 check_import() {
@@ -696,6 +709,134 @@ check_import() {
     else pass "the helper's journal names no file of the drive"; fi
     echo "    $(systemd-analyze security ruya-romimport@check.service --no-pager 2>&1 | grep -i 'overall exposure' | tr -d '\r')"
     rm -rf "${job:?}" "$job-root" "/tmp/ruya-romimport-nobody-$$" "$drive"
+    check_import_bus
+}
+
+# The JSON of `busctl --json=short` on stdin, read by python3 (busctl's own text is not split safely); one
+# small program per question, its arguments after it.
+bus_json() { python3 -I -c "$1" "${@:2}" 2>&1 | tr -d '\r'; }
+# import_stick: "<volume id> <mount point>" of the first volume Devices1 lists removable and mounted with its
+# mount point one name in the media folder (what GameData1.Import accepts), or nothing.
+import_stick() {
+    busctl --system --json=short call org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Storage ListVolumes 2>/dev/null | bus_json '
+import json, os, sys
+try:
+    volumes = json.load(sys.stdin)["data"][0]
+except (ValueError, KeyError, IndexError):
+    sys.exit(0)
+for v in volumes:
+    get = lambda k: v.get(k, {}).get("data")
+    mp = get("mount_point") or ""
+    if get("removable") and get("mounted") and os.path.dirname(mp) == sys.argv[1] and " " not in (get("id") or "") + mp:
+        print(get("id"), mp)
+        break
+' "$media"
+}
+# $import_job_of <job>, ListJobs' JSON on stdin: "<owner> <kind> <state> <status> <reason> <phase> <mine?>", or nothing.
+import_job_of='
+import json, sys
+try:
+    jobs = json.load(sys.stdin)["data"][1]
+except (ValueError, KeyError, IndexError):
+    sys.exit(0)
+for owner, rec in jobs:
+    get = lambda k: rec.get(k, {}).get("data", "-")
+    if get("id") == sys.argv[1]:
+        print(owner, get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
+              "mine" if "mine" in rec else "no-mine")
+'
+# The signals busctl monitor wrote (one JSON object a line): "ENTRIES <added ids, space-separated>" per
+# EntriesChanged and "JOB <owner> <id> <state> <status>" per JobChanged.
+import_signals_of='
+import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    data = m.get("payload", {}).get("data", [])
+    if m.get("member") == "EntriesChanged" and data:
+        print("ENTRIES", " ".join(data[0]))
+    elif m.get("member") == "JobChanged" and len(data) == 2:
+        rec = data[1]
+        print("JOB", data[0], *(rec.get(k, {}).get("data", "-") or "-" for k in ("id", "state", "status")))
+'
+# ManageList's JSON: "<system or -> <members>" per entry, sorted.
+import_entries_of='
+import json, sys
+try:
+    entries = json.load(sys.stdin)["data"][1]
+except (ValueError, KeyError, IndexError):
+    sys.exit(0)
+rows = sorted("%s %d" % (e.get("system", {}).get("data") or "-", len(e.get("members", {}).get("data", []))) for e in entries)
+print("\n".join(rows))
+'
+
+# import over the bus (RUY-1384, ADR-048 A11 point 5): GameData1.Import of a USB stick Devices1 lists. Needs a
+# mounted, BLANK removable volume (every file on it is imported): in QEMU
+# `-drive if=none,id=u,file=stick.img,format=raw -device usb-storage,drive=u` (a vfat or exFAT image) or the
+# monitor's drive_add + device_add, on the Dell a stick plugged in. Without one it says SKIP.
+check_import_bus() {
+    local stick vid mp dir out job i state mon signals ids n
+    echo "--- import over the bus: GameData1.Import of a USB stick (RUY-1384)"
+    stick="$(import_stick)"
+    if [ -z "$stick" ]; then
+        echo "SKIP: Devices1 lists no mounted removable volume in $media (attach a blank USB stick: see the header, import)"
+        return
+    fi
+    vid="${stick%% *}"; mp="${stick#* }"
+    expect "ImportAvailable is true with the stick ($vid)" "$(call ImportAvailable)" '^sb "ok" true$'
+    expect "an Import with no owner is not-allowed" "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" '' 0)" '^ss "not-allowed" ""$'
+    expect "an Import of a volume Devices1 does not list is not-found" \
+        "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "no-such-volume" check 0)" '^ss "not-found" ""$'
+    dir="$mp/ruya-roms-check"
+    rm -rf "$dir"; mkdir -p "$dir"
+    import_drive "$dir" nolink || { bad "cannot write the fixture onto the stick at $mp"; rm -rf "$dir"; return; }
+    sync
+    signals="$work/import-signals"
+    busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath'" > "$signals" 2>&1 &
+    mon=$!
+    sleep "$imp_pause"
+    out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" check 0)"
+    expect "ruya-shell's Import answers ok with a job id" "$out" '^ss "ok" "job-[0-9]+"$'
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    state=""
+    if [ -n "$job" ]; then
+        for i in $(seq 1 "$imp_tries"); do
+            state="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$import_job_of" "$job")"
+            case "$state" in *" finished "*) break ;; esac
+            sleep "$imp_pause"
+        done
+    fi
+    sleep "$imp_pause"
+    kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
+    echo "    ListJobs: ${state:-no record of $job}"
+    expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key)" "$state" \
+        '^check rom-import finished ok - copy no-mine$'
+    out="$(bus_json "$import_signals_of" < "$signals")"
+    echo "$out" | sed 's/^/    /'
+    ids="$(echo "$out" | sed -n 's/^ENTRIES //p' | tr ' ' '\n' | grep -E '^[0-9a-f]{32}$' | sort -u | tr '\n' ' ')"
+    n="$(echo "$ids" | wc -w | tr -d ' ')"
+    if [ "$n" = 4 ]; then pass "EntriesChanged carried the four new ids"; else bad "EntriesChanged carried $n new ids, want 4: '$ids'"; fi
+    expect "JobChanged carried the owner and the final state" "$out" "^JOB check $job finished ok\$"
+    if [ "$n" -gt 0 ]; then
+        # shellcheck disable=SC2086 # the ids, split on purpose
+        out="$(as ruya-platform busctl --system --json=short call "$dest" "$opath" "$dest" ManageList 'a{sv}uu' 1 ids as "$n" $ids 0 500 | bus_json "$import_entries_of")"
+        expect "ManageList (as ruya-platform) has the nes file, the zip's cue set, the cue of three tracks and the m3u of two discs (sets need a system)" \
+            "$(echo "$out" | tr '\n' ' ')" '^- 2 - 4 - 5 nes 1 $'
+        # shellcheck disable=SC2086
+        out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 1 ids as "$n" $ids 0 500)"
+        expect "ListEntries (as ruya-platform) lists the nes file" "$out" '^saa\{sv\} "ok" 1 '
+    fi
+    if [ -n "$job" ]; then
+        expect "CancelJob by another profile, not an admin, is not-allowed" "$(call CancelJob ssb "$job" other false)" '^s "not-allowed"$'
+        expect "CancelJob of the finished job by its owner is ok" "$(call CancelJob ssb "$job" check false)" '^s "ok"$'
+    fi
+    if [ "$n" -gt 0 ]; then
+        # shellcheck disable=SC2086
+        expect "the imported entries are deleted again" "$(call Delete as "$n" $ids)" "^sas \"ok\" $n "
+    fi
+    rm -rf "$dir" "$signals"
 }
 
 # check_access: the drive mounts and the staging folder as the unit's users meet them (RUY-1449).

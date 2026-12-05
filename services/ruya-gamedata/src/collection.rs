@@ -189,8 +189,13 @@ pub trait Opener {
 /// The volume id of the internal collection (/var/lib/ruyaos/roms). A Devices1 volume id is a
 /// udisks object path, so none is this.
 pub const INTERNAL_VOLUME: &str = "internal";
-/// The longest volume id `EntriesOn` takes, in bytes.
+/// The longest volume id `EntriesOn` and `Import` take, in bytes.
 pub const MAX_VOLUME_ID: usize = 256;
+
+/// A volume id of `EntriesOn` and `Import`: not empty, at most `MAX_VOLUME_ID` bytes, plain text.
+pub fn valid_volume_id(volume: &str) -> bool {
+    !volume.is_empty() && volume.len() <= MAX_VOLUME_ID && ruya_ids::plain_text(volume)
+}
 
 /// One row of `ManageSystems`: (id, display name, entries, bytes).
 pub type SystemCount = (String, String, u32, u64);
@@ -375,9 +380,7 @@ impl Collection {
     /// `MAX_VOLUME_ID` or not plain text, for an id that is not an entry id, or for more than
     /// `MAX_PAGE` ids. An id no entry has, or a volume that holds nothing, is not an error.
     pub fn entries_on(&self, volume: &str, ids: &[String]) -> Result<Vec<String>, Status> {
-        if volume.is_empty()
-            || volume.len() > MAX_VOLUME_ID
-            || !ruya_ids::plain_text(volume)
+        if !valid_volume_id(volume)
             || ids.len() > MAX_PAGE
             || !ids.iter().all(|id| ruya_ids::valid_entry_id(id))
         {
