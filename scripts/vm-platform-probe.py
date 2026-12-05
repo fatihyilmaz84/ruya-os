@@ -5,9 +5,10 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
 
   app LOG       Register; then what the instance holds, "held <status> <entry ids>" (Roms.ListRoms
                 "held", a ROM a launch grant gave it, RUY-1414); then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
-                services), each "refused <what> <error name>" or "REACHED <what> <reply>"; then every
-                message that arrives, "signal <interface>.<member> <value_ms>"; on Stopping it calls SaveDone
-                ("savedone <status>"). Runs until it is stopped, or 900 s.
+                services), each "refused <what> <error name>" or "REACHED <what> <reply>"; when roms.json is
+                beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307); then
+                "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
+                Stopping it calls SaveDone ("savedone <status>"). Runs until it is stopped, or 900 s.
   register      one Register, prints "register <status>" or "register error <error name>".
   helper SOCK UID  one request to the identity helper's socket (RUY-1129, ADR-022 decision 4) with this
                 process's own pidfd, for UID: connects, holds the connection 2 s first (so the check can read
@@ -17,6 +18,9 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 (services/ruya-platform-identify/src/wire.rs).
 """
 
+import hashlib
+import importlib.util
+import json
 import os
 import re
 import socket
@@ -71,8 +75,120 @@ def u64(body):
     return struct.unpack_from("<Q", body, 0)[0] if len(body) >= 8 else -1
 
 
+def wait_file(path, seconds):
+    """True once `path` exists (the check's signal), False after `seconds`."""
+    end = time.monotonic() + seconds
+    while not os.path.exists(path):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def read_all(fd):
+    """The bytes behind `fd`, from its start (pread: its offset is left alone)."""
+    out, off = b"", 0
+    while True:
+        chunk = os.pread(fd, 1 << 20, off)
+        if not chunk:
+            return out
+        out, off = out + chunk, off + len(chunk)
+
+
+def roms_probe():
+    """vm-roms-probe.py (next to this script): its D-Bus connection that passes fds (`Conn`, the one such
+    client of the VM checks) and its errno words (`err`)."""
+    spec = importlib.util.spec_from_file_location(
+        "vm_roms_probe", os.path.join(os.path.dirname(os.path.abspath(__file__)), "vm-roms-probe.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def open_rom(rp, conn, rom):
+    """OpenRom(rom): (status, [(member name, fd)]); the fds are the caller's to close."""
+    try:
+        (status, members), fds = conn.call(DEST, PATH, ROMS, "OpenRom", "s", (rom,))
+    except rp.DBusError as e:
+        return "error %s" % e.name, []
+    return status, [(name, fds[i]) for name, i in members if i < len(fds)]
+
+
+def members_line(members):
+    """name=sha1 of each member, comma-separated, in OpenRom's order."""
+    return ",".join("%s=%s" % (name, hashlib.sha1(read_all(fd)).hexdigest()) for name, fd in members)
+
+
+def close_all(members):
+    for _, fd in members:
+        os.close(fd)
+
+
+def roms(rp, conn, data, log):
+    """vm-platform-check.sh roms (RUY-1307), on `conn` (a connection of vm-roms-probe.py's `rp`): what roms.json in
+    the app's data folder names. A `hash` request the stored keys allow ("request <status>", "response <status>
+    <ids, sorted>"), then "ready"; once the check made the file `go`: OpenRom of each `open` id ("open <id> <status>
+    <count> <name=sha1,...>", and "rdwr <id> <errno>" for a reopen of its first member's /proc/self/fd/N for
+    writing, "ok" when it opened), of the `ungranted` and the `missing` id ("ungranted <status>", "missing
+    <status>"), then "opened"; once the check made `withdrawn`: OpenRom of the first id again ("after <status>")
+    and what the fds of its first OpenRom, kept open, read now ("heldfd <name=sha1,...>"), "done"."""
+    args = json.load(open(os.path.join(data, "roms.json")))
+    sha1s = [("system", ("s", args["system"])), ("sha1s", ("as", args["sha1s"]))]
+    try:
+        (status, request), _ = conn.call(DEST, PATH, ROMS, "RequestRomAccess", "sa{sv}", ("hash", sha1s))
+    except rp.DBusError as e:
+        status, request = "error %s" % e.name, ""
+    log.write("request %s\n" % status)
+    answer = None
+    conn.sock.settimeout(30)
+    try:
+        while request and answer is None:
+            m = conn.next()
+            close_all([(None, fd) for fd in m["fds"]])
+            if (m["type"] == 4 and m["f"].get(2) == ROMS and m["f"].get(3) == "RomAccessResponse"
+                    and m["args"][0] == request):
+                answer = m["args"]
+    except OSError:
+        pass  # no answer in 30 s
+    conn.sock.settimeout(None)
+    if answer is None:
+        log.write("response none\n")
+        return
+    log.write("response %s %s\n" % (answer[1], ",".join(sorted(answer[2]))))
+    log.write("ready\n")
+    if not wait_file(os.path.join(data, "go"), 120):
+        log.write("no go\n")
+        return
+    kept = []
+    for rom in args["open"]:
+        status, members = open_rom(rp, conn, rom)
+        log.write("open %s %s %d %s\n" % (rom, status, len(members), members_line(members)))
+        if members:
+            path = "/proc/self/fd/%d" % members[0][1]
+            log.write("rdwr %s %s\n" % (rom, rp.err(lambda: os.close(os.open(path, os.O_RDWR)))))
+        if rom == args["open"][0]:
+            kept = members
+        else:
+            close_all(members)
+    for word in ("ungranted", "missing"):
+        status, members = open_rom(rp, conn, args[word])
+        log.write("%s %s\n" % (word, status))
+        close_all(members)
+    log.write("opened\n")
+    if not wait_file(os.path.join(data, "withdrawn"), 120):
+        log.write("no withdrawn\n")
+        return
+    status, members = open_rom(rp, conn, args["open"][0])
+    log.write("after %s\n" % status)
+    close_all(members)
+    log.write("heldfd %s\n" % members_line(kept))
+    close_all(kept)
+    log.write("done\n")
+
+
 def app(log_path):
     log = open(log_path, "a", buffering=1)
+    data = os.path.dirname(log_path)
     bus = Bus()
     log.write("register %s\n" % register(bus))
     log.write("held %s\n" % held(bus))
@@ -84,6 +200,9 @@ def app(log_path):
             log.write("refused %s %s\n" % (label, e.name))
         except RuntimeError as e:
             log.write("refused %s %s\n" % (label, e))
+    if os.path.exists(os.path.join(data, "roms.json")):
+        rp = roms_probe()
+        roms(rp, rp.Conn(), data, log)
     log.write("listening\n")
     end = time.monotonic() + 900
     while time.monotonic() < end:

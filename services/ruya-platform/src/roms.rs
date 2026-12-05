@@ -906,24 +906,21 @@ fn lookup_done<R>(
             return;
         }
     };
-    let ids: BTreeSet<String> = entries
-        .into_iter()
-        .filter(|e| {
-            lookup.filter.system.as_deref() == Some(e.system.as_str())
-                && lookup
-                    .filter
-                    .sha1s
-                    .as_ref()
-                    .is_some_and(|s| s.contains(&e.sha1))
-        })
-        .map(|e| e.id)
-        .collect();
-    if ids.is_empty() {
+    let keyed = keyed_roms(entries.iter().filter(|e| {
+        lookup.filter.system.as_deref() == Some(e.system.as_str())
+            && lookup
+                .filter
+                .sha1s
+                .as_ref()
+                .is_some_and(|s| s.contains(&e.sha1))
+    }));
+    if keyed.is_empty() {
         roms.ask_shell(&lookup.request);
         return;
     }
-    let ids: Vec<String> = ids.into_iter().collect();
-    let granted = door.grants_mut().grant_roms(&who, &ids);
+    // Held under their keys: a later deny or clear of one ends that id (A4).
+    let granted = door.grants_mut().grant_hash_roms(&who, &keyed);
+    let ids: Vec<String> = keyed.into_iter().map(|(id, _)| id).collect();
     let Ok(roms) = handler(door) else {
         return;
     };
@@ -1072,14 +1069,18 @@ fn answer_end<R>(
         roms.set_phase(request, Phase::Shell);
         return Status::InvalidArgument;
     }
-    let sha1s: Vec<String> = entries
-        .iter()
-        .filter(|e| asked.contains(e.id.as_str()))
-        .map(|e| e.sha1.clone())
-        .collect::<BTreeSet<_>>()
+    let keyed = keyed_roms(entries.iter().filter(|e| asked.contains(e.id.as_str())));
+    apply(door, request, choice, ids, &keyed, by)
+}
+
+/// Each entry's id with its `rom.<sha1>` key (the primary SHA-1's), one pair per id: what a `hash`
+/// grant holds each id under (`grants::Grants::grant_hash_roms`) and what its `always` stores.
+fn keyed_roms<'a, R: 'a>(entries: impl Iterator<Item = &'a Entry<R>>) -> Vec<(String, String)> {
+    entries
+        .map(|e| (e.id.clone(), rom_key(&e.sha1)))
+        .collect::<BTreeMap<_, _>>()
         .into_iter()
-        .collect();
-    apply(door, request, choice, ids, &sha1s, by)
+        .collect()
 }
 
 /// Writes `keys` for the request's (profile, app) through the one writer, `set_permission`; the
@@ -1103,14 +1104,14 @@ fn store(
     Status::Ok
 }
 
-/// The answer, its `ids` checked: `matched` are the primary SHA-1s of the entries the player chose
-/// (what an `always` of a `hash` stores).
+/// The answer, its `ids` checked: `matched` are the entries the player chose, each with its
+/// `rom.<sha1>` key (`keyed_roms`: what a `hash` grant is held under and its `always` stores).
 fn apply(
     door: &mut Platform,
     request: &str,
     choice: Choice,
     ids: &[String],
-    matched: &[String],
+    matched: &[(String, String)],
     by: Manager,
 ) -> Status {
     let Ok(roms) = handler(door) else {
@@ -1150,7 +1151,7 @@ fn grant(
     scope: &Scope,
     choice: Choice,
     ids: &[String],
-    matched: &[String],
+    matched: &[(String, String)],
     by: Manager,
 ) -> Status {
     let always = choice == Choice::Always && !door.is_guest(&who.profile);
@@ -1159,9 +1160,15 @@ fn grant(
         Scope::Pick { .. } | Scope::Hash { .. } => {
             // Granted first: an instance that holds as many as it may gets nothing this time, and
             // then nothing is stored either (the app hears `failed`, never a stored yes it lacks).
-            let granted = door.grants_mut().grant_roms(who, ids);
+            // A hash's ids are held under their keys, so withdrawing a key ends them (A4); a
+            // pick's under none (a pick never implies a key).
+            let granted = match scope {
+                Scope::Hash { .. } => door.grants_mut().grant_hash_roms(who, matched),
+                _ => door.grants_mut().grant_roms(who, ids),
+            };
             if granted && always && matches!(scope, Scope::Hash { .. }) {
-                let keys: Vec<String> = matched.iter().map(|s| rom_key(s)).collect();
+                let keys: BTreeSet<String> = matched.iter().map(|(_, k)| k.clone()).collect();
+                let keys: Vec<String> = keys.into_iter().collect();
                 status = store(door, who, &keys, true, by);
             }
             (granted, ids.to_vec())
@@ -2637,6 +2644,58 @@ mod tests {
             State::Ask,
             "no stored yes the app was not given"
         );
+    }
+
+    /// RUY-1307 (ADR-048 A4): a withdrawn grant stops new OpenRom calls. An id a hash request gave
+    /// (the player's Always, a stored allow's lookup, a Once) ends with a deny or a clear of its
+    /// `rom.<sha1>` in every instance of the app; what was handed out stays held open; a pick is no
+    /// key and stays.
+    #[test]
+    fn a_withdrawn_rom_key_stops_opening_what_its_hash_gave() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
+        let key = rom_key(&sha1(1));
+        // Always: stored, and held by this instance under the key.
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1)]));
+        assert!(requested(&t.notices()));
+        assert_eq!(t.answer(&opened.request, "always", &[entry(1)]), Status::Ok);
+        assert_eq!(response(&t.notices()).1, vec![entry(1)]);
+        // Opened, and sent: the fds are the app's now (the door's close after the reply).
+        drop(t.open(&apps[0], &entry(1)).expect("granted"));
+        // A stored allow: the next instance's lookup grants it at once, under the key too.
+        let opened = t.request(&apps[1], "hash", &hash("snes", &[sha1(1)]));
+        block_on(finish_lookup(
+            &t.core,
+            &t.gd,
+            opened.lookup.expect("looks up"),
+        ));
+        assert_eq!(response(&t.notices()).1, vec![entry(1)]);
+        // A pick of the same entry holds it under no key.
+        let opened = t.request(&apps[2], "pick", &pick("snes", false));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "once", &[entry(1)]), Status::Ok);
+        t.notices();
+        assert_eq!(
+            t.door().clear_permission("p1", APP, &key, Manager::Shell),
+            Status::Ok
+        );
+        for a in &apps[..2] {
+            assert_eq!(t.open(a, &entry(1)).err(), Some(Status::NotAllowed));
+            assert_eq!(t.list(a, "held").map(|l| l.len()), Ok(0));
+        }
+        assert!(t.open(&apps[2], &entry(1)).is_ok(), "a pick is no key");
+        assert_eq!(
+            t.held_open().len(),
+            2,
+            "the held-open records stay: the fds handed out are still valid"
+        );
+        // A Once, then a deny of the key: the same.
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1)]));
+        t.notices();
+        assert_eq!(t.answer(&opened.request, "once", &[entry(1)]), Status::Ok);
+        t.notices();
+        assert!(t.open(&apps[0], &entry(1)).is_ok());
+        t.set("p1", APP, &key, false);
+        assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::NotAllowed));
     }
 
     // ---- the door's parts ----

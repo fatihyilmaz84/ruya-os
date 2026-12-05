@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch sandbox
-# needs: profile check identity deputy perms romlaunch sandbox
+# modes: check clean identity deputy perms romlaunch roms sandbox
+# needs: profile check identity deputy perms romlaunch roms sandbox
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -47,6 +47,15 @@
 # item; a second LaunchItem is "already-running" with no second grant; after 14 s reported in front (ReportPresence)
 # and a Stop, ListSessions names the ROM and the door logs "ended, 1 grant(s) dropped". The choices, the apps and
 # the seeded entries are removed at the end.
+# Mode `roms` (RUY-1307, ADR-048 A4 and A10): vm-roms-check.sh seed big plants its nes entries (a set, a single file and
+# a set of 128 members; it must be next to this script); root stores rom.<sha1> for A of the single file's and the
+# 128-member set's record hashes (the player's "always"); A's probe (vm-platform-probe.py with roms.json in its data
+# folder, over vm-roms-probe.py's fd-passing connection, through xdg-dbus-proxy and dbus-broker) asks for both by
+# hash and the stored keys answer ok with both ids, no card; OpenRom of each gives every member with the sha1 of the
+# planted bytes (128 fds in one reply), a reopen of a member's /proc/self/fd for writing is refused, an ungranted and
+# a missing id both answer not-allowed, and the door holds as many fds after the replies as before them; after root's
+# ClearPermission of the single file's key the next OpenRom of it is not-allowed while the fds A kept still read the
+# planted bytes. The keys, the apps and the seeded entries are removed at the end.
 # Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the per-app half RUY-1482's, amendment
 # (b), (g); the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
 # /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
@@ -65,10 +74,10 @@
 # classes its sandbox's /.flatpak-info grants none of them and keeps /run/media:ro. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
-# The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py) are copied to a world-readable
+# The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -92,9 +101,10 @@ proc="${PLAT_PROC:-/proc}"
 sock="${PLAT_SOCK:-/run/ruya-platform-identify.sock}"
 state="${PLAT_STATE:-/var/lib/ruyaos/platform}"
 pstore="${PLAT_PSTORE:-/var/lib/ruyaos/profiles}"
-# romlaunch: the ROM seeder and the seconds between two presence reports.
+# romlaunch, roms: the ROM seeder and the seconds between two presence reports; roms: the collection it plants in.
 roms_check="${PLAT_ROMS_CHECK:-$here/vm-roms-check.sh}"
 presence_every="${PLAT_PRESENCE_EVERY:-2}"
+roms_coll="${PLAT_ROMS_COLL:-/var/lib/ruyaos/roms}"
 # sandbox: the console's global Flatpak override, its link in /var, the profiles' empty Flatpak user folder,
 # the fixture app that asks for every withdrawn permission, and how long Steam gets to start.
 global_link="${PLAT_GLOBAL_LINK:-/var/lib/flatpak/overrides/global}"
@@ -147,7 +157,7 @@ build_repo() {
     py="$(readlink -f /usr/bin/python3)"
     for id in "$appa" "$appb"; do
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
-        cp "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$work/$id/files/share/" || return 1
+        cp "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$here/vm-roms-probe.py" "$work/$id/files/share/" || return 1
         # The image's python3, loaded by the host's loader from /run/host (the runtime has no python).
         cat > "$work/$id/files/bin/run" <<EOF
 #!/bin/sh
@@ -171,7 +181,7 @@ EOF
 
 # The probe and its client where a profile user can read them.
 put_helpers() {
-    install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$helpers/"
+    install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$here/vm-roms-probe.py" "$helpers/"
 }
 # The signed-in profile: sets pid, user and home.
 signed_in() {
@@ -735,6 +745,93 @@ check_sandbox() {
     sb_steam
 }
 
+# RUY-1307 (ADR-048 A4, A10): the ROM door from inside a sandbox, through xdg-dbus-proxy and dbus-broker.
+# name=sha1 of each planted member of entry $1, comma-separated, in the order GameData1 opens them (the
+# index's: vm-roms-check.sh seed lists them sorted by name).
+planted_of() {
+    (cd "$roms_coll/nes/$1" 2>/dev/null && LC_ALL=C ls | xargs sha1sum) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}'
+}
+# The first member's sha1 of a planted_of line: the entry's record hash (the index names no primary: the first).
+primary_of() { local first="${1%%,*}"; echo "${first#*=}"; }
+# How many fds process $1 holds.
+fds_of() { ls "$proc/$1/fd" 2>/dev/null | wc -l | tr -d ' '; }
+ro_data=""; ro_keys=""; ro_inst=""
+ro_clean() {
+    local k
+    for k in $ro_keys; do busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" "rom.$k" >/dev/null 2>&1; done
+    [ -n "$ro_inst" ] && stop_app "$ro_inst"
+    stop_all; drop_apps
+    [ -n "$ro_data" ] && rm -f "$ro_data/roms.json" "$ro_data/go" "$ro_data/withdrawn" "$ro_data/platform.log"
+    bash "$roms_check" clean >/dev/null 2>&1
+}
+check_roms() {
+    local ids set one big missing p_one p_big k out dpid before after n line want log
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    ids="$(bash "$roms_check" seedids big)"; set="${ids%% *}"; big="${ids##* }"; one="${ids#* }"; one="${one%% *}"
+    # vm-roms-check.sh plants c0ffee... ids and no import makes one of all f: an entry that is not there.
+    missing=ffffffffffffffffffffffffffffffff
+    out="$(bash "$roms_check" seed big 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries, one of 128 members" \
+        || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    p_one="$(planted_of "$one")"; p_big="$(planted_of "$big")"
+    n="$(echo "$p_big" | tr ',' '\n' | grep -c .)"
+    [ "$n" = 128 ] && ok "the plant of $big has 128 members" || { bad "the plant of $big has $n members, want 128"; return; }
+
+    echo "--- the player allowed both hashes for good: the keys stored as root"
+    for k in "$(primary_of "$p_one")" "$(primary_of "$p_big")"; do
+        out="$(busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$appa" "rom.$k" true 2>&1)"
+        ro_keys="$ro_keys $k"
+        [ "$out" = 's "ok"' ] && ok "SetPermission rom.$k for A as root: ok" || { bad "SetPermission rom.$k as root: $out"; return; }
+    done
+    setup_apps || return
+    ro_data="$home/.var/app/$appa/data"; log="$(log_of "$appa")"
+    runuser -u "$user" -- mkdir -p "$ro_data"
+    printf '{"system": "nes", "sha1s": ["%s", "%s"], "open": ["%s", "%s"], "ungranted": "%s", "missing": "%s"}\n' \
+        "$(primary_of "$p_one")" "$(primary_of "$p_big")" "$one" "$big" "$set" "$missing" \
+        | runuser -u "$user" -- tee "$ro_data/roms.json" >/dev/null
+    out="$(launch "$appa")"; ro_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$ro_inst" ] && ok "Launch A: ok ($ro_inst)" || { bad "Launch A: $out"; return; }
+    wait_line "$appa" '^(ready|response none)$' 60 || { bad "A's probe did not get to its request: $(tr '\n' ' ' < "$log" 2>&1)"; return; }
+    line="$(grep '^request ' "$log")"
+    [ "$line" = "request ok" ] && ok "RequestRomAccess(\"hash\") from the sandbox: ok" || bad "RequestRomAccess from the sandbox: '$line'"
+    line="$(grep '^response ' "$log")"
+    want="response ok $(printf '%s\n' "$one" "$big" | LC_ALL=C sort | paste -sd, -)"
+    [ "$line" = "$want" ] && ok "the stored keys answer it with both entries, no card" || { bad "the hash request's answer: '$line', want '$want'"; return; }
+
+    echo "--- OpenRom from the sandbox: each member's bytes, 128 fds in one reply, nothing left in the door"
+    dpid="$(systemctl show -p MainPID --value ruya-platform.service 2>/dev/null)"
+    before="$(fds_of "$dpid")"
+    touch "$ro_data/go"
+    wait_line "$appa" '^opened$' 60 || { bad "A's probe did not get through its opens: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return; }
+    # The door closes what it passed on once the reply is sent: give it 2 s.
+    n=0; after="$(fds_of "$dpid")"
+    while [ "$after" != "$before" ] && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); after="$(fds_of "$dpid")"; done
+    [ "$after" = "$before" ] && ok "the door holds $before fds after the replies, as before them" || bad "the door's fds: $before before the opens, $after after"
+    line="$(grep "^open $one " "$log")"
+    [ "$line" = "open $one ok 1 $p_one" ] && ok "OpenRom $one: its one member, the planted bytes" || bad "OpenRom of $one: '$line', want 'open $one ok 1 $p_one'"
+    line="$(grep "^open $big " "$log")"
+    [ "$line" = "open $big ok 128 $p_big" ] && ok "OpenRom $big: 128 members in one reply through xdg-dbus-proxy, each the planted bytes" \
+        || bad "OpenRom of $big: '$(echo "$line" | cut -c1-160)...', want 'open $big ok 128 <the plant>'"
+    for k in "$one" "$big"; do
+        line="$(grep "^rdwr $k " "$log")"
+        case "$line" in "rdwr $k E"*) ok "a reopen of $k's first fd for writing is refused (${line##* })" ;; *) bad "a reopen of $k's first fd for writing: '$line'" ;; esac
+    done
+    line="$(grep -E '^(ungranted|missing) ' "$log" | tr '\n' ' ')"
+    [ "$line" = "ungranted not-allowed missing not-allowed " ] && ok "an ungranted and a missing id answer alike: not-allowed" \
+        || bad "the ungranted and the missing id: '$line', want both not-allowed"
+
+    echo "--- the player withdrew $one: no new open, the fds A holds still read"
+    k="$(primary_of "$p_one")"
+    out="$(busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" "rom.$k" 2>&1)"
+    [ "$out" = 's "ok"' ] && ok "ClearPermission rom.$k as root: ok" || bad "ClearPermission rom.$k as root: $out"
+    touch "$ro_data/withdrawn"
+    wait_line "$appa" '^done$' 30 || { bad "A's probe did not finish: $(tail -n 3 "$log" 2>&1 | tr '\n' ' ')"; return; }
+    line="$(grep '^after ' "$log")"
+    [ "$line" = "after not-allowed" ] && ok "OpenRom $one after the withdrawal: not-allowed" || bad "OpenRom of $one after the withdrawal: '$line', want 'after not-allowed'"
+    line="$(grep '^heldfd ' "$log")"
+    [ "$line" = "heldfd $p_one" ] && ok "the fds of the earlier OpenRom still read the planted bytes" || bad "the held fds after the withdrawal: '$line', want 'heldfd $p_one'"
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -757,19 +854,25 @@ romlaunch)
     check_romlaunch
     rl_clean
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+roms)
+    signed_in || exit 1
+    stop_all; drop_apps
+    check_roms
+    ro_clean
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 sandbox)
     signed_in || exit 1
     check_sandbox
     drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|sandbox]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|sandbox]"; exit 2 ;;
 esac
 
 echo "--- the service"
 [ "$(systemctl is-active ruya-platform.service)" = active ] && ok "ruya-platform.service is active" || { bad "ruya-platform.service is not active"; journalctl -b -u ruya-platform --no-pager -n 20; exit 1; }
 echo "info: $(systemd-analyze security ruya-platform.service --no-pager 2>/dev/null | tail -1)"
-for f in vm-platform-probe.py vm_dbus.py; do [ -f "$here/$f" ] || { bad "$f must be next to this script"; exit 1; }; done
+for f in vm-platform-probe.py vm_dbus.py vm-roms-probe.py; do [ -f "$here/$f" ] || { bad "$f must be next to this script"; exit 1; }; done
 
 signed_in || exit 1
 

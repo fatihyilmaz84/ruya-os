@@ -93,4 +93,25 @@ done
 target=${CARGO_TARGET_DIR:-$root/services/target}
 (cd "$root/services" && CARGO_TARGET_DIR="$target" cargo build --locked -q -p ruya-platform \
     --features dev-mock --bin ruya-platform-mock --bin ruya-platform-conformance)
-exec dbus-run-session -- bash "$0" --inner "$target/debug" "$self_test" "${args[@]}"
+# The console's system bus is dbus-broker, which passes up to 253 fds in one message (the kernel's
+# SCM_MAX_FD; the RUY-1152 spike); dbus-daemon's session bus passes 16 (its default since
+# CVE-2014-3636). An OpenRom of the largest set carries 128 (ADR-048 A10 point 3, RUY-1307), so the
+# private bus is the distribution's session bus with the console's limit.
+session_conf=
+for f in /usr/share/dbus-1/session.conf /etc/dbus-1/session.conf; do
+    if [ -f "$f" ]; then session_conf=$f; break; fi
+done
+if [ -z "$session_conf" ]; then
+    echo "CONFORMANCE: NOT RUN (no dbus-1 session.conf in /usr/share/dbus-1 or /etc/dbus-1)"
+    exit 2
+fi
+bus_conf="$target/conformance-bus.conf"
+cat > "$bus_conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <include>$session_conf</include>
+  <limit name="max_message_unix_fds">253</limit>
+</busconfig>
+EOF
+exec dbus-run-session --config-file="$bus_conf" -- bash "$0" --inner "$target/debug" "$self_test" "${args[@]}"

@@ -7,9 +7,9 @@
   (services/ruya-platform/src/bin/ruya-platform-mock.rs) serves it on the SESSION bus at
   /org/ruyaos/Platform1Mock under its own bus name org.ruyaos.Platform1Mock, next to the real
   org.ruyaos.Platform1 objects (Lifecycle, Manage and Roms, the same code as the service; Roms over
-  a mock collection of one three-member set, entry 00112233445566778899aabbccddeeff of system
-  "psx": a playlist and two discs, its record hash 2222222222222222222222222222222222222222,
-  RUY-1357). Manage is not
+  the mock collection of the scenario file's "entries", RUY-1357 and RUY-1307: each entry's members
+  written into the mock's state folder 0444, their SHA-1s computed from those bytes, its systems
+  the image's systems.toml). Manage is not
   checked there (the session-bus dev mode; every Manage caller counts as the shell), so a
   permission is set, denied or cleared with Manage.SetPermission and Manage.ClearPermission, the
   families and their defaults are Manage.ListCapabilities (a(ssb)), and a lifecycle event can also
@@ -20,7 +20,8 @@
   Untagged: no element here is public API (docs/developers/api-surface.md).
 
   Statuses: "ok"; "invalid-argument" (an app the scenario does not have, a profile it does not
-  list, a member that cannot be faulted, a string too long or with a control character); every
+  list, a member that cannot be faulted, a string too long or with a control character, a string
+  that is no entry id); "not-found" (RemoveEntry: an entry the collection does not hold); every
   other status is the one NotifyLifecycle answers (api/dbus/org.ruyaos.Platform1.xml).
 -->
 <node>
@@ -59,6 +60,14 @@
     <method name="GameDataCalls">
       <arg name="status" type="s" direction="out"/>
       <arg name="calls" type="u" direction="out"/>
+    </method>
+
+    <!-- Takes the entry `id` out of the mock's collection, as a deletion in the ROM Manager takes
+         it out of GameData1's (its files stay in the state folder): an id an instance still holds
+         then answers OpenRom "not-found" (RUY-1307). "ok", "invalid-argument", "not-found". -->
+    <method name="RemoveEntry">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
     </method>
   </interface>
 </node>

@@ -11,12 +11,20 @@
 //!     ruya-platform-mock fire <event> [<value_ms>] [--app <name>]
 //!     ruya-platform-mock switch-profile <profile-id>
 //!     ruya-platform-mock fault <Register|SaveDone> [<status>]  no status: the real answer again
+//!     ruya-platform-mock answer <always|once|deny|cancel> [<entry-id>...] [--app <app-id>] [--wait <seconds>]
+//!         the player's answer to the one ROM request waiting (of that app), waiting for it
+//!         (default 10 s): Manage.ListAccessRequests, then Manage.AnswerAccess (RUY-1307)
+//!     ruya-platform-mock remove-entry <entry-id>               the entry leaves the collection
 //!
-//! `fire`, `switch-profile` and `fault` print the answer and exit 0 once the mock answered.
+//! `fire`, `switch-profile`, `fault`, `answer` and `remove-entry` print the answer and exit 0 once
+//! the mock answered.
 
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use std::collections::HashMap;
+
+use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::mock::{MOCK_BUS_NAME, MOCK_PATH};
 use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
@@ -27,7 +35,10 @@ const USAGE: &str = "usage: ruya-platform-mock --scenario <file> [--state <dir>]
        ruya-platform-mock wait [<seconds>]
        ruya-platform-mock fire <background|resume|stopping> [<value_ms>] [--app <name>]
        ruya-platform-mock switch-profile <profile-id>
-       ruya-platform-mock fault <Register|SaveDone> [<status>]";
+       ruya-platform-mock fault <Register|SaveDone> [<status>]
+       ruya-platform-mock answer <always|once|deny|cancel> [<entry-id>...] [--app <app-id>] [--wait <seconds>]
+       ruya-platform-mock remove-entry <entry-id>";
+const MANAGE_INTERFACE: &str = "org.ruyaos.Platform1.Manage";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,6 +50,8 @@ fn main() {
             "Fault",
             (args[1].as_str(), args.get(2).map_or("", String::as_str)),
         ),
+        Some("answer") => answer(&args[1..]),
+        Some("remove-entry") if args.len() == 2 => control("RemoveEntry", (args[1].as_str(),)),
         Some("--help") | Some("-h") => {
             println!("{USAGE}");
             Ok(())
@@ -104,6 +117,86 @@ fn fire(args: &[String]) -> Result<(), Box<dyn Error>> {
     control("Fire", (app.as_str(), event, value_ms))
 }
 
+/// The player's answer to a waiting ROM request, without a shell (sample tests, RUY-1307): Manage
+/// as the shell calls it (the mock's Manage is unchecked). The one request waiting, of `--app`
+/// when given; several waiting is an error that names their apps.
+fn answer(args: &[String]) -> Result<(), Box<dyn Error>> {
+    let (mut app, mut secs, mut rest) = (None, 10u64, Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--app" => app = Some(it.next().ok_or(USAGE)?.clone()),
+            "--wait" => secs = it.next().ok_or(USAGE)?.parse().map_err(|_| USAGE)?,
+            _ => rest.push(a.as_str()),
+        }
+    }
+    let Some((choice, ids)) = rest.split_first() else {
+        return Err(USAGE.into());
+    };
+    futures_lite::future::block_on(async {
+        let conn = Connection::session().await?;
+        if !mock_runs(&conn).await? {
+            return Err(not_running());
+        }
+        let until = Instant::now() + Duration::from_secs(secs);
+        let request = loop {
+            let reply = conn
+                .call_method(
+                    Some(BUS_NAME),
+                    OBJECT_PATH,
+                    Some(MANAGE_INTERFACE),
+                    "ListAccessRequests",
+                    &(),
+                )
+                .await?;
+            let (status, list): (String, Vec<HashMap<String, zbus::zvariant::OwnedValue>>) =
+                reply.body().deserialize()?;
+            if status != "ok" {
+                return Err(format!("ListAccessRequests: {status}").into());
+            }
+            let text = |r: &HashMap<String, zbus::zvariant::OwnedValue>, k: &str| {
+                r.get(k)
+                    .and_then(|v| <&str>::try_from(&**v).ok())
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let waiting: Vec<(String, String)> = list
+                .iter()
+                .map(|r| (text(r, "request"), text(r, "app")))
+                .filter(|(_, a)| app.as_ref().is_none_or(|want| want == a))
+                .collect();
+            match waiting.as_slice() {
+                [(request, _)] => break request.clone(),
+                [] if Instant::now() < until => {
+                    async_io::Timer::after(Duration::from_millis(50)).await;
+                }
+                [] => return Err(format!("no ROM request waited within {secs} s").into()),
+                several => {
+                    let apps: Vec<&str> = several.iter().map(|(_, a)| a.as_str()).collect();
+                    return Err(format!(
+                        "{} requests wait ({}): name the app with --app",
+                        several.len(),
+                        apps.join(", ")
+                    )
+                    .into());
+                }
+            }
+        };
+        let reply = conn
+            .call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some(MANAGE_INTERFACE),
+                "AnswerAccess",
+                &(request.as_str(), *choice, ids),
+            )
+            .await?;
+        let status: String = reply.body().deserialize()?;
+        println!("{status}");
+        Ok(())
+    })
+}
+
 /// Calls `member` of the control interface and prints its status.
 fn control<B>(member: &str, body: B) -> Result<(), Box<dyn Error>>
 where
@@ -162,6 +255,11 @@ mod serve {
         let scenario = Arc::new(
             Scenario::parse(&text).map_err(|e| format!("{}: {e}", scenario_file.display()))?,
         );
+        // A member's `file` is relative to the scenario file's folder.
+        let base = scenario_file
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
         // Each run starts with no choices: every capability has its default. A folder the mock
         // made itself is removed when it ends (the bus closed, SIGTERM, SIGINT or an error); one
         // given with --state is the caller's.
@@ -172,7 +270,7 @@ mod serve {
         if own {
             remove_on_signal(state.clone());
         }
-        let result = serve(scenario, &state);
+        let result = serve(scenario, &state, &base);
         if own {
             let _ = std::fs::remove_dir_all(&state);
         }
@@ -200,10 +298,18 @@ mod serve {
         });
     }
 
-    fn serve(scenario: Arc<Scenario>, state: &std::path::Path) -> Result<(), Box<dyn Error>> {
+    fn serve(
+        scenario: Arc<Scenario>,
+        state: &std::path::Path,
+        base: &std::path::Path,
+    ) -> Result<(), Box<dyn Error>> {
         let store = Store::open(state)?;
         let core = mock::core(scenario.clone(), Box::new(LinuxProcesses), store)?;
-        let gd = Arc::new(MockGameData::new(&state.join("roms"))?);
+        let gd = Arc::new(MockGameData::new(
+            &state.join("roms"),
+            &scenario.entries,
+            base,
+        )?);
         let after = Arc::new(Executor::new());
         let objects = mock::Objects::new(core.clone(), scenario.clone(), gd, after.clone());
         let opened = objects.opened;

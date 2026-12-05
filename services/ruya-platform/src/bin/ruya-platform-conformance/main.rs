@@ -129,6 +129,13 @@ fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if !peer::write_reopen_checked() {
+        // Said, never passed silently: as root a 0444 file reopens for writing whatever the mock
+        // does, so this run cannot check it (vm-platform-check.sh roms does, on a console).
+        println!(
+            "NOTE: running as root: a received fd's reopen for writing is not checked (root passes              any file mode; vm-platform-check.sh roms checks it against the console's service)"
+        );
+    }
     let mut passed = 0;
     for case in cases::CASES {
         match ctx.run(case) {

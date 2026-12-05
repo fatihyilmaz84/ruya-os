@@ -3,12 +3,18 @@
 that is not ruya-platform without reading its request, and closes, so the probe's send, 2 s after it connected,
 gets EPIPE while the refusal is already queued (SOCK_SEQPACKET keeps it). helper() must still read that
 refusal. The sockets, the pidfd and the sleep are fakes, so this runs on a host without AF_UNIX
-SOCK_SEQPACKET. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
+SOCK_SEQPACKET. Also (RUY-1307) the probe's `roms` flow over a fake
+connection. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
 script; exit 1 on a failure."""
+import hashlib
 import importlib.util
+import io
+import json
 import os
+import shutil
 import struct
 import sys
+import tempfile
 import types
 
 sys.dont_write_bytecode = True
@@ -79,5 +85,115 @@ check("another send error: nothing is read", "recv" not in calls, calls)
 got, calls = run_helper(connect_error=PermissionError(13, "Permission denied"), reply=NOT_THE_DOOR)
 check("a refused connect (a profile user) is still 'helper error PermissionError'", got == "helper error PermissionError", got)
 check("a refused connect: nothing is sent", calls == ["connect"], calls)
+
+# RUY-1307: the probe's `roms` flow (vm-platform-check.sh roms) over a fake connection, in the shape of
+# vm-roms-probe.py's Conn: call() answers (args, fds) or raises the module's DBusError, next() the next message.
+ONE, BIG, SET, GHOST = "1" * 32, "2" * 32, "3" * 32, "f" * 32
+
+
+class FakeError(RuntimeError):
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
+def fake_err(fn):
+    """vm-roms-probe.py's err(): "ok" or the errno's word."""
+    try:
+        fn()
+        return "ok"
+    except OSError:
+        return "EROFS"
+
+
+rp = types.SimpleNamespace(DBusError=FakeError, err=fake_err)
+
+
+class FakeConn:
+    """The door as the probe sees it: the request is allowed by the stored keys, ONE (until the withdrawal)
+    and BIG open, SET and GHOST do not."""
+
+    def __init__(self, withdrawn, request_error=None, answer=True):
+        self.withdrawn, self.request_error, self.answer = withdrawn, request_error, answer
+        self.calls, self.next_fd, self.timeouts = [], 100, []
+        self.sock = types.SimpleNamespace(settimeout=self.timeouts.append)
+
+    def call(self, dest, path, iface, member, sig="", args=()):
+        self.calls.append((member, sig, args))
+        if member == "RequestRomAccess":
+            if self.request_error:
+                raise FakeError(self.request_error)
+            return ("ok", "req1"), []
+        rom = args[0]
+        if rom in (ONE, BIG) and not (rom == ONE and os.path.exists(self.withdrawn)):
+            count = 1 if rom == ONE else 3
+            fds = list(range(self.next_fd, self.next_fd + count))
+            self.next_fd += count
+            return ("ok", [("m%d.bin" % n, n) for n in range(count)]), fds
+        return ("not-allowed", []), []
+
+    def next(self):
+        if not self.answer:
+            raise OSError("timed out")
+        return {"type": 4, "f": {2: probe.ROMS, 3: "RomAccessResponse"}, "args": ["req1", "ok", [BIG, ONE]], "fds": []}
+
+
+def refuse_rdwr(path, flags):
+    raise OSError(30, "Read-only file system")
+
+
+def run_roms(**conn_args):
+    """probe.roms over a FakeConn in a fresh data folder; returns (log lines, the conn, the fds closed)."""
+    work = tempfile.mkdtemp()
+    with open(os.path.join(work, "roms.json"), "w") as f:
+        json.dump({"system": "nes", "sha1s": ["ab" * 20, "cd" * 20], "open": [ONE, BIG], "ungranted": SET,
+                   "missing": GHOST}, f)
+    open(os.path.join(work, "go"), "w").close()
+    closed = []
+
+    class Log(io.StringIO):
+        """The probe's log; "opened" makes the check's withdrawal (the file `withdrawn`)."""
+
+        def write(self, line):
+            if line == "opened\n":
+                open(os.path.join(work, "withdrawn"), "w").close()
+            return super().write(line)
+
+    probe.read_all = lambda fd: b"bytes %d" % fd
+    probe.os = types.SimpleNamespace(path=os.path, close=closed.append, open=refuse_rdwr, O_RDWR=os.O_RDWR)
+    probe.time = __import__("time")
+    conn = FakeConn(os.path.join(work, "withdrawn"), **conn_args)
+    log = Log()
+    try:
+        probe.roms(rp, conn, work, log)
+    finally:
+        probe.os = os
+        shutil.rmtree(work)
+    return log.getvalue().splitlines(), conn, closed
+
+
+got, conn, closed = run_roms()
+sha = lambda fd: hashlib.sha1(b"bytes %d" % fd).hexdigest()  # noqa: E731
+want = [
+    "request ok", "response ok %s,%s" % (ONE, BIG), "ready",
+    "open %s ok 1 m0.bin=%s" % (ONE, sha(100)), "rdwr %s EROFS" % ONE,
+    "open %s ok 3 m0.bin=%s,m1.bin=%s,m2.bin=%s" % (BIG, sha(101), sha(102), sha(103)), "rdwr %s EROFS" % BIG,
+    "ungranted not-allowed", "missing not-allowed", "opened", "after not-allowed", "heldfd m0.bin=%s" % sha(100), "done",
+]
+check("roms: the request, the opens, the two refusals, the withdrawal and the kept fd, in order", got == want,
+      "\n".join(got))
+check("roms: the request is a hash of the given sha1s",
+      conn.calls[0] == ("RequestRomAccess", "sa{sv}",
+                        ("hash", [("system", ("s", "nes")), ("sha1s", ("as", ["ab" * 20, "cd" * 20]))])), conn.calls[0])
+check("roms: every fd is closed, the kept one last", closed == [101, 102, 103, 100], closed)
+check("roms: the wait for the answer has a timeout, lifted after", conn.timeouts == [30, None], conn.timeouts)
+
+got, conn, closed = run_roms(request_error="org.freedesktop.DBus.Error.AccessDenied")
+check("roms: a refused request is logged and nothing waits for an answer",
+      got == ["request error org.freedesktop.DBus.Error.AccessDenied", "response none"], got)
+
+got, conn, closed = run_roms(answer=False)
+check("roms: no answer within the timeout is 'response none', nothing opened",
+      got == ["request ok", "response none"] and len(conn.calls) == 1, got)
 
 sys.exit(1 if fails else 0)
