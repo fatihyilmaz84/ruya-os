@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // The About section of the game page (02 §1.8, 04 §5 "Game page", RUY-534): the Store's description in
 // `typeBody` (line 40, at most 1200 wide: the reading measure; the block spans the column), 6 lines

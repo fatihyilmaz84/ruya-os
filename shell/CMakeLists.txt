@@ -35,7 +35,7 @@ set_property(DIRECTORY kit PROPERTY QT_EXCLUDE_FROM_TRANSLATION ON)
 # Everything except main() and the kit is a static QML module, so the app and the tests share it.
 qt_add_library(ruyashell STATIC)
 
-set_source_files_properties(qml/Sfx.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/RunnerText.qml qml/InstallationText.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/SoundPlayer.qml qml/Notifications.qml qml/DeviceIcons.qml qml/ControllerPads.qml qml/GameControls.qml qml/BluetoothText.qml qml/SoundThemeText.qml qml/ProfileStatus.qml qml/DurationText.qml qml/ArtRoles.qml qml/DisplayText.qml qml/ThermalText.qml qml/DriveHealth.qml qml/PlayTrust.qml qml/PlayCopy.qml qml/RunnerText.qml qml/InstallationText.qml qml/PermissionText.qml qml/AppName.qml qml/IdleClock.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyashell
     URI RuyaShell
@@ -50,7 +50,7 @@ qt_add_qml_module(ruyashell
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
         src/profiles/Profiles.h src/profiles/Profiles.cpp
         src/settings/DeviceSettings.h src/settings/DeviceSettings.cpp
-        src/settings/ShellThemeSource.h src/settings/ShellThemeSource.cpp
+        src/kithost/ShellKit.h src/kithost/ShellKit.cpp
         src/system/SystemInfo.h src/system/SystemInfo.cpp
         src/system/SystemDetailsBackend.h
         src/system/MockSystemDetailsBackend.h src/system/MockSystemDetailsBackend.cpp
@@ -156,7 +156,7 @@ qt_add_qml_module(ruyashell
     QML_FILES
         qml/Main.qml
         qml/Shell.qml
-        qml/Sfx.qml
+        qml/SoundPlayer.qml
         qml/AmbientLoop.qml
         qml/ThermalText.qml
         qml/DriveHealth.qml
@@ -189,8 +189,6 @@ qt_add_qml_module(ruyashell
         qml/PermissionList.qml
         qml/TrailerPlayer.qml
         qml/PlayerChip.qml
-        qml/ButtonGlyph.qml
-        qml/HintBar.qml
         qml/Backdrop.qml
         qml/WallpaperLayer.qml
         qml/WallpaperPicker.qml
@@ -212,8 +210,6 @@ qt_add_qml_module(ruyashell
         qml/StickPlot.qml
         qml/ProfileCard.qml
         qml/PinPad.qml
-        qml/TextEntry.qml
-        qml/TailText.qml
         qml/Page.qml
         qml/ComingSoon.qml
         qml/GamesPage.qml
@@ -225,11 +221,7 @@ qt_add_qml_module(ruyashell
         qml/ArtCard.qml
         qml/ArtGrid.qml
         qml/HeroBlock.qml
-        qml/HoldRing.qml
-        qml/AcceptHold.qml
         qml/OptionsMenu.qml
-        qml/PrimaryButton.qml
-        qml/SecondaryButton.qml
         qml/SectionNav.qml
         qml/IdleClock.qml
         qml/ScreenSaver.qml
@@ -260,7 +252,6 @@ qt_add_qml_module(ruyashell
         qml/LaunchSplash.qml
         qml/ThermalNotice.qml
         qml/ThermalPolicy.qml
-        qml/SettingsPane.qml
         qml/ProfilePaneBase.qml
         qml/MyProfilePane.qml
         qml/ManageProfilesPane.qml
@@ -290,19 +281,10 @@ qt_add_qml_module(ruyashell
         qml/GameActivity.qml
         qml/ScreenshotRow.qml
         qml/ScreenshotViewer.qml
-        qml/BarChart.qml
         qml/DurationText.qml
         qml/ArtRoles.qml
         qml/UsagePresence.qml
         qml/InputRoute.qml
-        qml/controls/ChartRow.qml
-        qml/controls/SettingControl.qml
-        qml/controls/SettingRow.qml
-        qml/controls/ToggleRow.qml
-        qml/controls/ChoiceRow.qml
-        qml/controls/SliderRow.qml
-        qml/controls/GlyphNote.qml
-        qml/controls/ThemeRow.qml
     RESOURCES
         src/gamesettings/mock-game-settings.json
         assets/wallpapers/catalog.json
@@ -338,11 +320,11 @@ if(RUYA_SOUNDS_RESOURCE)
 endif()
 
 # qmltyperegistrar includes the QML_ELEMENT headers by file name.
-target_include_directories(ruyashell PUBLIC src/backend src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform)
+target_include_directories(ruyashell PUBLIC src/backend src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform)
 # Qt6::GuiPrivate: ScreenPower calls QPlatformScreen::setPowerState (DPMS under eglfs_kms, T-202).
 target_include_directories(ruyashell PUBLIC src/performance)   # T-451
 target_link_libraries(ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::DBus Qt6::GuiPrivate)
-# ShellThemeSource (src/settings) is the shell's provider of RuyaKit's ThemeSource.
+# ShellKit (src/kithost) holds the shell's providers of RuyaKit's ThemeSource, Sfx and InputSource.
 target_link_libraries(ruyashell PUBLIC ruyakit)
 
 # Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
@@ -383,7 +365,7 @@ qt_add_executable(ruya-shell src/main.cpp)
 target_link_libraries(ruya-shell PRIVATE Qt6::Gui Qt6::Quick ruyashellplugin ruyakitplugin)
 target_include_directories(ruya-shell PRIVATE src/sound)   # --check-sound-theme (T-227) uses the checker without the UI
 target_include_directories(ruya-shell PRIVATE src/system)  # the systemd watchdog (RUY-483), started from main.cpp
-target_include_directories(ruya-shell PRIVATE src/settings kit/src)   # ShellThemeSource and RuyaKit.h (fonts, RUY-1404)
+target_include_directories(ruya-shell PRIVATE src/kithost kit/src)   # ShellKit and RuyaKit.h (fonts, RUY-1404)
 
 # A module of its own, outside RuyaShell, so qmllint, lupdate and the tests (Windows) never see it.
 if(RUYA_COMPOSITOR)
@@ -420,7 +402,7 @@ if(RUYA_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/backend kit/src)   # the theme-persistence check; ShellThemeSource, RuyaKit.h
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/backend src/kithost kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

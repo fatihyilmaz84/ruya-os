@@ -1,13 +1,6 @@
 #include "ThemeSource.h"
 
-namespace {
-// One per process: the host registers it before its first engine (RuyaKit::setThemeProvider).
-ThemeSource::Provider &provider()
-{
-    static ThemeSource::Provider p;
-    return p;
-}
-}
+#include "HostHooks_p.h"
 
 ThemeSource::ThemeSource(QObject *parent)
     : QObject(parent)
@@ -16,17 +9,7 @@ ThemeSource::ThemeSource(QObject *parent)
 
 ThemeSource *ThemeSource::create(QQmlEngine *qmlEngine, QJSEngine *)
 {
-    if (provider()) {
-        if (ThemeSource *source = provider()(qmlEngine))
-            return source;
-        qWarning("RuyaKit: the theme provider returned nothing; using the defaults");
-    }
-    return new ThemeSource;
-}
-
-void ThemeSource::setProvider(Provider p)
-{
-    provider() = std::move(p);
+    return RuyaKit::Hooks::create<ThemeSource>(qmlEngine, "theme", [] { return new ThemeSource; });
 }
 
 void ThemeSource::setTheme(const QString &theme)

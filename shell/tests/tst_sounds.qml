@@ -3,7 +3,7 @@ import QtTest
 import RuyaShell
 
 // Sound themes, the cue set and the ambient bed (T-227, 02 §5). The checker is tested on the fixture
-// folders SoundThemes writes (the same ones scripts/lint-sound-themes.ps1 runs); Sfx is tested through its
+// folders SoundThemes writes (the same ones scripts/lint-sound-themes.ps1 runs); SoundPlayer is tested through its
 // properties and counters: there is nothing to listen to offscreen. The ambient bed and the Settings rows
 // are in tst_sound_ui.qml.
 Item {
@@ -278,7 +278,7 @@ Item {
             DeviceSettings.soundTheme = "dreamglass"
             IdleClock.reset()
             tryVerify(() => Audio.channelVolumes.ui === 100)
-            tryCompare(Sfx, "ducking", false, 3000)
+            tryCompare(SoundPlayer, "ducking", false, 3000)
         }
 
         function cleanup() {
@@ -289,34 +289,34 @@ Item {
         function test_every_cue_plays_through_the_theme() {
             tryCompare(SoundThemes, "activeId", "dreamglass")
             for (const n of cues.names) {
-                const url = Sfx.themeCues[n[0]]
+                const url = SoundPlayer.themeCues[n[0]]
                 verify(url !== undefined && url.endsWith("/dreamglass/" + n[0] + ".wav"), n[0] + " comes from the theme: " + url)
-                const effect = Sfx[n[3]]
+                const effect = SoundPlayer[n[3]]
                 tryVerify(() => effect.source.toString() === url, 2000, n[0] + " effect follows the theme")
-                const count = Sfx[n[2]]
-                const played = Sfx.playedCount
-                Sfx[n[1]]()
-                compare(Sfx[n[2]], count + 1, n[0] + " counter")
-                compare(Sfx.playedCount, played + 1, n[0] + " sounded")
+                const count = SoundPlayer[n[2]]
+                const played = SoundPlayer.playedCount
+                SoundPlayer[n[1]]()
+                compare(SoundPlayer[n[2]], count + 1, n[0] + " counter")
+                compare(SoundPlayer.playedCount, played + 1, n[0] + " sounded")
             }
         }
 
         function test_the_toggle_cue_follows_the_direction() {
-            const on = Sfx.toggleOnCount
-            const off = Sfx.toggleOffCount
+            const on = SoundPlayer.toggleOnCount
+            const off = SoundPlayer.toggleOffCount
             Sfx.toggled(true)
             Sfx.toggled(false)
             Sfx.toggled(false)
-            compare(Sfx.toggleOnCount, on + 1)
-            compare(Sfx.toggleOffCount, off + 2)
+            compare(SoundPlayer.toggleOnCount, on + 1)
+            compare(SoundPlayer.toggleOffCount, off + 2)
         }
 
         function test_the_ui_channel_scales_every_cue() {
             Audio.setChannelVolume("ui", 50)
-            tryCompare(Sfx, "gain", 0.5)
+            tryCompare(SoundPlayer, "gain", 0.5)
             for (const n of cues.names) {
                 const base = n[0] === "navigate" ? 0.6 : (n[0] === "volume" ? 0.8 : 1)
-                const effect = Sfx[n[3]]
+                const effect = SoundPlayer[n[3]]
                 tryVerify(() => Math.abs(effect.volume - base * 0.5) < 0.001, 2000, n[0] + " volume")
             }
         }
@@ -324,57 +324,57 @@ Item {
         function test_the_duck_is_held_for_the_length_of_the_cue() {
             verify(SoundThemes.cueMs.startup > 1000, "the checker measured the start-up cue: " + SoundThemes.cueMs.startup)
             verify(SoundThemes.cueMs.navigate < SoundThemes.duckMs)
-            Sfx.startup()
-            compare(Sfx.duckTimer.interval, SoundThemes.cueMs.startup, "held as long as the cue")
+            SoundPlayer.startup()
+            compare(SoundPlayer.duckTimer.interval, SoundThemes.cueMs.startup, "held as long as the cue")
             Sfx.navigate()
-            compare(Sfx.duckTimer.interval, SoundThemes.duckMs, "a short cue holds for the minimum")
-            tryCompare(Sfx, "ducking", false, 4000)
+            compare(SoundPlayer.duckTimer.interval, SoundThemes.duckMs, "a short cue holds for the minimum")
+            tryCompare(SoundPlayer, "ducking", false, 4000)
         }
 
         function test_gain_zero_is_silent() {
             Audio.setChannelVolume("ui", 0)
-            tryCompare(Sfx, "gain", 0)
-            tryCompare(Sfx.selectEffect, "volume", 0)
-            const played = Sfx.playedCount
-            const ducks = Sfx.duckCount
-            const selects = Sfx.selectCount
+            tryCompare(SoundPlayer, "gain", 0)
+            tryCompare(SoundPlayer.selectEffect, "volume", 0)
+            const played = SoundPlayer.playedCount
+            const ducks = SoundPlayer.duckCount
+            const selects = SoundPlayer.selectCount
             Sfx.select()
-            compare(Sfx.selectCount, selects + 1, "the request is counted")
-            compare(Sfx.playedCount, played, "but nothing sounds")
-            compare(Sfx.duckCount, ducks, "and the ambient bed is not lowered for a cue nobody hears")
+            compare(SoundPlayer.selectCount, selects + 1, "the request is counted")
+            compare(SoundPlayer.playedCount, played, "but nothing sounds")
+            compare(SoundPlayer.duckCount, ducks, "and the ambient bed is not lowered for a cue nobody hears")
         }
 
         function test_reduced_motion_does_not_silence_sound() {
             DeviceSettings.reducedMotion = true
             tryCompare(Theme, "reducedMotion", true)
-            const played = Sfx.playedCount
+            const played = SoundPlayer.playedCount
             Sfx.select()
-            compare(Sfx.playedCount, played + 1)
+            compare(SoundPlayer.playedCount, played + 1)
             DeviceSettings.reducedMotion = false
         }
 
         function test_silent_while_the_screen_is_covered() {
             for (const stage of ["saver", "off", "sleep"]) {
                 IdleClock.stage = stage
-                verify(Sfx.quiet, stage)
-                const played = Sfx.playedCount
-                const selects = Sfx.selectCount
+                verify(SoundPlayer.quiet, stage)
+                const played = SoundPlayer.playedCount
+                const selects = SoundPlayer.selectCount
                 Sfx.select()
-                compare(Sfx.selectCount, selects + 1)
-                compare(Sfx.playedCount, played, "no cue under the " + stage + " stage")
+                compare(SoundPlayer.selectCount, selects + 1)
+                compare(SoundPlayer.playedCount, played, "no cue under the " + stage + " stage")
             }
             IdleClock.stage = "active"
-            const played = Sfx.playedCount
+            const played = SoundPlayer.playedCount
             Sfx.select()
-            compare(Sfx.playedCount, played + 1)
+            compare(SoundPlayer.playedCount, played + 1)
         }
 
         function test_a_cue_asks_the_bed_to_duck() {
-            const ducks = Sfx.duckCount
+            const ducks = SoundPlayer.duckCount
             Sfx.back()
-            compare(Sfx.duckCount, ducks + 1)
-            verify(Sfx.ducking)
-            tryCompare(Sfx, "ducking", false, 3000)
+            compare(SoundPlayer.duckCount, ducks + 1)
+            verify(SoundPlayer.ducking)
+            tryCompare(SoundPlayer, "ducking", false, 3000)
         }
 
         function test_a_missing_cue_falls_back_to_the_bundled_theme() {
@@ -396,7 +396,7 @@ Item {
             verify(SoundThemes.cues.navigate.includes("/dreamglass/navigate.wav"), "a cue the theme lacks comes from the bundled one")
             compare(SoundThemes.ambientUrl, "", "a theme without ambient has none")
             const url = SoundThemes.cues.select
-            tryVerify(() => Sfx.selectEffect.source.toString() === url, 2000, "Sfx follows")
+            tryVerify(() => SoundPlayer.selectEffect.source.toString() === url, 2000, "SoundPlayer follows")
         }
 
         function test_a_broken_theme_leaves_the_bundled_one_active() {

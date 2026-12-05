@@ -718,9 +718,9 @@ Item {
             spy.target = toggle
             spy.signalName = "toggled"
             spy.clear()
-            const selects = Sfx.selectCount
-            const ons = Sfx.toggleOnCount
-            const offs = Sfx.toggleOffCount
+            const selects = SoundPlayer.selectCount
+            const ons = SoundPlayer.toggleOnCount
+            const offs = SoundPlayer.toggleOffCount
             keyClick(Qt.Key_Left)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Up)
@@ -730,9 +730,9 @@ Item {
             keyClick(Qt.Key_Enter)
             compare(toggle.checked, false)
             compare(spy.count, 2)
-            compare(Sfx.toggleOnCount, ons + 1, "switching on takes the toggle-on cue")
-            compare(Sfx.toggleOffCount, offs + 1, "switching off takes the toggle-off cue")
-            compare(Sfx.selectCount, selects, "a switch no longer uses the select cue")
+            compare(SoundPlayer.toggleOnCount, ons + 1, "switching on takes the toggle-on cue")
+            compare(SoundPlayer.toggleOffCount, offs + 1, "switching off takes the toggle-off cue")
+            compare(SoundPlayer.selectCount, selects, "a switch no longer uses the select cue")
 
             // ChoiceRow: Left/Right cycle (wrapping), nothing else changes it.
             const choice = createTemporaryObject(choiceComponent, host)
@@ -741,7 +741,7 @@ Item {
             spy.target = choice
             spy.signalName = "edited"
             spy.clear()
-            const navs = Sfx.navigateCount
+            const navs = SoundPlayer.navigateCount
             compare(choice.value, "a")
             keyClick(Qt.Key_Return)
             compare(choice.value, "b", "A steps to the next option (RUY-512)")
@@ -756,7 +756,7 @@ Item {
             keyClick(Qt.Key_Left)
             compare(choice.value, "c", "wraps before the first option")
             compare(spy.count, 6)
-            compare(Sfx.navigateCount, navs + 6, "changes take the navigate sound path")
+            compare(SoundPlayer.navigateCount, navs + 6, "changes take the navigate sound path")
 
             // SliderRow: steps within the bounds and clamps.
             const slider = createTemporaryObject(sliderComponent, host)
@@ -823,11 +823,11 @@ Item {
             spy.target = row
             spy.signalName = "activated"
             spy.clear()
-            const selects = Sfx.selectCount
+            const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Enter)
             compare(spy.count, 0, "A emits nothing")
-            compare(Sfx.selectCount, selects, "A makes no sound")
+            compare(SoundPlayer.selectCount, selects, "A makes no sound")
         }
 
         function test_kind_is_required() {
@@ -1026,7 +1026,7 @@ Item {
             spy.target = choice
             spy.signalName = "edited"
             spy.clear()
-            const navs = Sfx.navigateCount
+            const navs = SoundPlayer.navigateCount
             keyClick(Qt.Key_Return)
             compare(choice.value, "b", "A steps to the next")
             keyClick(Qt.Key_Enter)
@@ -1034,7 +1034,7 @@ Item {
             keyClick(Qt.Key_Return)
             compare(choice.value, "a", "and wraps")
             compare(spy.count, 3)
-            compare(Sfx.navigateCount, navs + 3)
+            compare(SoundPlayer.navigateCount, navs + 3)
             compare(choice.hintKind, "choice")
         }
 
@@ -1047,7 +1047,7 @@ Item {
             choice.forceActiveFocus()
             const edited = createTemporaryObject(spyComponent, host, { target: choice, signalName: "edited" })
             const blocked = createTemporaryObject(spyComponent, host, { target: choice, signalName: "blocked" })
-            const navs = Sfx.navigateCount
+            const navs = SoundPlayer.navigateCount
             keyClick(Qt.Key_Left)
             keyClick(Qt.Key_Right)
             compare(choice.value, "a")
@@ -1058,7 +1058,7 @@ Item {
             compare(choice.value, "a", "A does not step")
             compare(edited.count, 0)
             compare(blocked.count, 2, "A reports it")
-            compare(Sfx.navigateCount, navs, "silent")
+            compare(SoundPlayer.navigateCount, navs, "silent")
             compare(choice.hints.map(h => h.action + " " + h.text).join("|"), "accept Select|back Back", "no Change, no Next")
             choice.dimmed = false
             compare(choice.hintKind, "choice", "undimmed: Change and Next again")

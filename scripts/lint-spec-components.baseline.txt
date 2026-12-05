@@ -25,7 +25,7 @@ ProfileAddFlow.qml
 ProfileManageFlow.qml
 ProfilePicker.qml
 ProfileStatus.qml
-Sfx.qml
+SoundPlayer.qml
 StorePage.qml
 SystemInfoPage.qml
 SystemInfoRows.qml

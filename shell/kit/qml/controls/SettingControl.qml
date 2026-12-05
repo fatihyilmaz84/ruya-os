@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Base of every settings row: a rounded bar with the label on the left and a visible focus
 // ring. Subtypes add their own content on the right. Rows handle only the keys they use;

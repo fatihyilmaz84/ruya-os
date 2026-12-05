@@ -54,7 +54,7 @@ Item {
             tryCompare(Profiles, "activeProfile", "p2")
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
             clearToasts()
-            tryCompare(Sfx, "ducking", false, 3000)
+            tryCompare(SoundPlayer, "ducking", false, 3000)
         }
 
         function cleanup() {
@@ -82,51 +82,51 @@ Item {
 
         function test_the_cues_are_wired_to_their_events() {
             // A toast says how much attention it wants; a sticky one and a warning have their own cue.
-            const n = Sfx.notificationCount
-            const w = Sfx.warningCount
+            const n = SoundPlayer.notificationCount
+            const w = SoundPlayer.warningCount
             Notifications.show("one", "info")
-            compare(Sfx.notificationCount, n + 1, "a toast")
+            compare(SoundPlayer.notificationCount, n + 1, "a toast")
             Notifications.show("two", "success")
-            compare(Sfx.notificationCount, n + 2)
+            compare(SoundPlayer.notificationCount, n + 2)
             clearToasts()                       // the layer shows three at a time; the cue plays when a toast appears
             Notifications.show("three", "warning")
-            compare(Sfx.warningCount, w + 1, "a warning toast")
+            compare(SoundPlayer.warningCount, w + 1, "a warning toast")
             Notifications.show("four", "error")
-            compare(Sfx.warningCount, w + 2)
+            compare(SoundPlayer.warningCount, w + 2)
             clearToasts()
             Notifications.showSticky("cue-test", "five", "info")
-            compare(Sfx.warningCount, w + 3, "a sticky toast")
+            compare(SoundPlayer.warningCount, w + 3, "a sticky toast")
             Notifications.remove("cue-test")
             clearToasts()
 
             // The Guide overlay: open on the way in, close on the way out.
-            const o = Sfx.openCount
-            const c = Sfx.closeCount
+            const o = SoundPlayer.openCount
+            const c = SoundPlayer.closeCount
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open, 2000)
-            compare(Sfx.openCount, o + 1)
+            compare(SoundPlayer.openCount, o + 1)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("systemPanel").open, 2000)
-            compare(Sfx.closeCount, c + 1)
+            compare(SoundPlayer.closeCount, c + 1)
             tryVerify(() => find("homePlay").activeFocus, 2000)
 
             // A section changes.
-            const p = Sfx.pageCount
+            const p = SoundPlayer.pageCount
             keyClick(Qt.Key_PageDown)
             tryVerify(() => tc.shell.currentPage !== "", 2000, "RB leaves Home")
-            compare(Sfx.pageCount, p + 1)
+            compare(SoundPlayer.pageCount, p + 1)
 
             // The volume bar ticks, but not while muted.
-            const v = Sfx.volumeCount
+            const v = SoundPlayer.volumeCount
             Audio.stepVolume(5)
-            tryCompare(Sfx, "volumeCount", v + 1)
+            tryCompare(SoundPlayer, "volumeCount", v + 1)
             Audio.setMuted(true)                // muting is silent, too
             tryCompare(Audio, "muted", true)
             wait(150)
-            const during = Sfx.volumeCount
+            const during = SoundPlayer.volumeCount
             Audio.stepVolume(-5)                // Volume Down while muted: the OSD, no tick
             wait(150)
-            compare(Sfx.volumeCount, during, "no tick while muted")
+            compare(SoundPlayer.volumeCount, during, "no tick while muted")
             Audio.setMuted(false)
         }
 
@@ -270,12 +270,12 @@ Item {
             tryCompare(bed, "fade", 1, 3000)
             tryVerify(() => Math.abs(bed.duck - 1) < 0.001, 2000, "not ducked before the cue")
             verify(Math.abs(SoundThemes.duckGain - Math.pow(10, -8 / 20)) < 0.001)
-            const ducks = Sfx.duckCount
+            const ducks = SoundPlayer.duckCount
             Sfx.select()
-            compare(Sfx.duckCount, ducks + 1, "ducking is requested")
+            compare(SoundPlayer.duckCount, ducks + 1, "ducking is requested")
             tryVerify(() => bed.ducked, 1000)
             tryVerify(() => Math.abs(bed.duck - SoundThemes.duckGain) < 0.02, 2000, "the bed is lowered: " + bed.duck)
-            tryCompare(Sfx, "ducking", false, 3000)
+            tryCompare(SoundPlayer, "ducking", false, 3000)
             tryVerify(() => Math.abs(bed.duck - 1) < 0.02, 2000, "and comes back")
         }
 
@@ -322,10 +322,10 @@ Item {
                 keyClick(Qt.Key_Down)
             tryVerify(() => find("rowAmbientSound").activeFocus, 2000, "the switch sits under the Ambient slider")
             verify(find("rowAmbientSound").checked, "on by default")
-            const off = Sfx.toggleOffCount
+            const off = SoundPlayer.toggleOffCount
             keyClick(Qt.Key_Return)
             tryCompare(DeviceSettings, "ambientSound", false)
-            compare(Sfx.toggleOffCount, off + 1)
+            compare(SoundPlayer.toggleOffCount, off + 1)
             verify(find("rowAmbientSound").activeFocus)
             keyClick(Qt.Key_Return)
             tryCompare(DeviceSettings, "ambientSound", true)
@@ -462,9 +462,9 @@ Item {
             // Confirm: the copy is gone, the bundled theme plays, no cue other than the button's own click.
             const plainPath = SoundThemes.themes.find(t => t.id === "user:Plain").path
             verify(SoundThemes.check(plainPath).ok)
-            const startups = Sfx.startupCount
-            const notes = Sfx.notificationCount
-            const warns = Sfx.warningCount
+            const startups = SoundPlayer.startupCount
+            const notes = SoundPlayer.notificationCount
+            const warns = SoundPlayer.warningCount
             clearToasts()
             keyClick(Qt.Key_Return)
             tryVerify(() => find("soundDeleteConfirm").shown, 2000)
@@ -484,9 +484,9 @@ Item {
             tryVerify(() => !del.visible, 2000, "the bundled theme has no Delete row")
             tryVerify(() => find("rowSoundTheme").activeFocus, 2000, "focus lands on the Sound theme row")
             tryCompare(find("rowSoundTheme"), "currentLabel", "Dreamglass")
-            compare(Sfx.startupCount, startups, "the start-up cue is not replayed")
-            compare(Sfx.notificationCount, notes, "no toast, no notification cue: " + tc.toastTexts().join(" | "))
-            compare(Sfx.warningCount, warns)
+            compare(SoundPlayer.startupCount, startups, "the start-up cue is not replayed")
+            compare(SoundPlayer.notificationCount, notes, "no toast, no notification cue: " + tc.toastTexts().join(" | "))
+            compare(SoundPlayer.warningCount, warns)
             compare(tc.toastTexts().length, 0, "and nothing is said")
             tryVerify(() => find("driveTheme_drive:Ruya Stick/Plain") !== null, 3000, "the deleted theme is on the stick still and offered again")
 

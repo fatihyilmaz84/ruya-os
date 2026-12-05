@@ -150,6 +150,130 @@
     </message>
 </context>
 <context>
+    <name>SettingControl</name>
+    <message>
+        <location filename="../qml/controls/SettingControl.qml" line="+91"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Options</source>
+        <translation>Seçenekler</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Toggle</source>
+        <translation>Aç/Kapat</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Next</source>
+        <translation>İleri</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Adjust</source>
+        <translation>Ayarla</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsPane</name>
+    <message>
+        <location filename="../qml/SettingsPane.qml" line="+20"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+1"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+</context>
+<context>
+    <name>TextEntry</name>
+    <message>
+        <location filename="../qml/TextEntry.qml" line="+59"/>
+        <location line="+3"/>
+        <source>Delete</source>
+        <translation>Sil</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <location line="+3"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="-1"/>
+        <source>Type</source>
+        <translation>Yaz</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Press Back to delete, Back on an empty field to cancel</source>
+        <translation>Silmek için Geri&apos;ye basın; boş alanda Geri iptal eder</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Press Back to cancel</source>
+        <translation>İptal etmek için Geri&apos;ye basın</translation>
+    </message>
+    <message>
+        <location line="+83"/>
+        <source>Space</source>
+        <translation>Boşluk</translation>
+    </message>
+    <message>
+        <location line="-88"/>
+        <location line="+3"/>
+        <location line="+86"/>
+        <source>Done</source>
+        <translation>Bitti</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+31"/>
+        <source>Del</source>
+        <translation>Sil</translation>
+    </message>
+    <message>
+        <location line="-16"/>
+        <location line="+2"/>
+        <location line="+2"/>
+        <source>ABC</source>
+        <translation>ABC</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <location line="+2"/>
+        <location line="+2"/>
+        <source>#+=</source>
+        <translation>#+=</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Shift</source>
+        <translation>Shift</translation>
+    </message>
+</context>
+<context>
     <name>Themes</name>
     <message>
         <location filename="../qml/themes/Themes.qml" line="+50"/>

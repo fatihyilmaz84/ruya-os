@@ -10,7 +10,7 @@ import RuyaShell
 //  - It fades out over `SoundThemes.ambientFadeMs` (800 ms) when `wanted` goes false and in again on
 //    return; once the fade has finished the players are stopped (the output closes), so nothing is decoded while an app is
 //    in front. Reduced motion does not shorten it: this is sound, not motion.
-//  - It is lowered by `SoundThemes.duckGain` (-8 dB) while a UI cue sounds (`Sfx.ducking`). All the timing here
+//  - It is lowered by `SoundThemes.duckGain` (-8 dB) while a UI cue sounds (`SoundPlayer.ducking`). All the timing here
 //    (fade, ramp, cross-fade, poll) is a constant of SoundThemes (04 3.9).
 //  - The loop is two players that take turns: the second one starts at the loop start
 //    `SoundThemes.crossMs` before the first reaches the loop end, and the two are cross-faded, so the join never
@@ -34,7 +34,7 @@ Item {
     Behavior on fade { NumberAnimation { duration: SoundThemes.ambientFadeMs; easing.type: Easing.InOutQuad } }
     // True while the players run (also during the fades); false once faded out and paused.
     readonly property bool playing: wantsSound || fade > 0
-    readonly property bool ducked: Sfx.ducking
+    readonly property bool ducked: SoundPlayer.ducking
     // 1, or the duck gain: it follows quickly (a cue is short).
     property real duck: ducked ? SoundThemes.duckGain : 1
     Behavior on duck { NumberAnimation { duration: SoundThemes.duckRampMs; easing.type: Easing.OutQuad } }

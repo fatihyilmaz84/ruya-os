@@ -135,10 +135,10 @@ jobs:
         run: |
           bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint
           bash scripts/lint-test-members.sh shell/build/kit/.rcc/qmllint/ruyakit.rsp /usr/lib64/qt6/bin/qmllint shell/kit/tests Theme
-      - name: RuyaKit dynamic module test (shell/kit alone, SHARED, RUY-1404)
+      - name: RuyaKit dynamic module and host hooks tests (shell/kit alone, SHARED, RUY-1404, RUY-1469)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit
+        run: cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit && shell/build-kit/tst_ruyakit_hooks
       - name: Qt Quick tests
         # offscreen uses the software renderer: effects are skipped, focus/flow logic is tested.
         env:

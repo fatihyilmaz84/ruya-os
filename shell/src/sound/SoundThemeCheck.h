@@ -32,7 +32,7 @@ constexpr double MaxLowShare = 0.5;        // refused when more than half the en
 constexpr double MinAmbientDbfs = -40.0;   // refused when the median 1 s RMS of the loop is below this
 constexpr qint64 MaxMeasuredMs = 60000;    // the first minute of the loop is measured, the rest is not decoded
 
-// The cue names: the contract between the shell and a theme (Sfx.qml has one function for each).
+// The cue names: the contract between the shell and a theme (SoundPlayer.qml has one function for each).
 const QStringList &cueNames();
 
 struct Ambient

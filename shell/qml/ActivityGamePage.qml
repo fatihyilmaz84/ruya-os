@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // One game's activity (T-247): total time, how often it was played, first and last time, the
 // longest and the average session, and the last 30 days as a strip of bars. Opened with

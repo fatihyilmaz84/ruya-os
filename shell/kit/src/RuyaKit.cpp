@@ -1,5 +1,7 @@
 #include "RuyaKit.h"
 
+#include "HostHooks_p.h"
+
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -30,7 +32,17 @@ bool loadTranslation(QTranslator *translator, const QString &language)
 
 void setThemeProvider(ThemeSource::Provider provider)
 {
-    ThemeSource::setProvider(std::move(provider));
+    Hooks::provider<ThemeSource>() = std::move(provider);
+}
+
+void setSoundProvider(Sfx::Provider provider)
+{
+    Hooks::provider<Sfx>() = std::move(provider);
+}
+
+void setInputProvider(InputSource::Provider provider)
+{
+    Hooks::provider<InputSource>() = std::move(provider);
 }
 
 }

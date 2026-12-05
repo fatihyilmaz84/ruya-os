@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // "Uninstall <app>?" (04 §5 Dialog card and Dialog buttons, 02 §1.7, RUY-499): the one dialog of the
 // Options menu's Uninstall… row and of the app page's Uninstall button. A scrim and a `panel` card with

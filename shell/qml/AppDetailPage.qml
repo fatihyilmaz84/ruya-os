@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // The game page (spec 02 §1.8, 04 §5 "Game page"; part 1: RUY-524): one page per Library or Store item,
 // a header that changes with the state, then the sections This app can, Information and Manage (Your

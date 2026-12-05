@@ -365,18 +365,18 @@ Item {
         }
 
         function test_ui_channel_drives_sfx() {
-            compare(Sfx.gain, 1)
+            compare(SoundPlayer.gain, 1)
             Audio.setChannelVolume("ui", 40)
-            tryCompare(Sfx, "gain", 0.4)
-            tryVerify(() => Math.abs(Sfx.navigateEffect.volume - 0.24) < 0.001, 2000, "navigate keeps its 0.6 base")
-            compare(Sfx.selectEffect.volume, 0.4)
-            compare(Sfx.backEffect.volume, 0.4)
+            tryCompare(SoundPlayer, "gain", 0.4)
+            tryVerify(() => Math.abs(SoundPlayer.navigateEffect.volume - 0.24) < 0.001, 2000, "navigate keeps its 0.6 base")
+            compare(SoundPlayer.selectEffect.volume, 0.4)
+            compare(SoundPlayer.backEffect.volume, 0.4)
             Audio.setChannelVolume("ui", 0)
-            tryCompare(Sfx.selectEffect, "volume", 0)
+            tryCompare(SoundPlayer.selectEffect, "volume", 0)
 
             // And through the slider in Settings.
             Audio.setChannelVolume("ui", 100)
-            tryCompare(Sfx.selectEffect, "volume", 1)
+            tryCompare(SoundPlayer.selectEffect, "volume", 1)
             openAudioPane()
             for (let i = 0; i < 5; ++i)
                 keyClick(Qt.Key_Down)
@@ -384,7 +384,7 @@ Item {
             keyClick(Qt.Key_Left)
             keyClick(Qt.Key_Left)
             tryVerify(() => Audio.channelVolumes.ui === 90)
-            tryVerify(() => Math.abs(Sfx.selectEffect.volume - 0.9) < 0.001)
+            tryVerify(() => Math.abs(SoundPlayer.selectEffect.volume - 0.9) < 0.001)
         }
 
         function test_volumes_clamp() {

@@ -1,5 +1,5 @@
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Label plus a bar. Left/Right step by `stepSize` within from..to (clamped, no wrapping) and
 // are always consumed, so they never move focus out of the pane. edited(value) reports a

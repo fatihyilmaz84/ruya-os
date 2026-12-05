@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import RuyaShell
+import RuyaKit
 
 // Label plus a value text, in one of four kinds (RUY-512, 04 §5 "Setting row kinds"): what A does is
 // drawn at the row's right end.

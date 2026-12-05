@@ -137,22 +137,22 @@ Item {
             openRow("org.example.Racer")
             toRow()
             compare(strip().currentIndex, 0)
-            let navs = Sfx.navigateCount
+            let navs = SoundPlayer.navigateCount
             keyClick(Qt.Key_Left)
             compare(strip().currentIndex, 0)
-            compare(Sfx.navigateCount, navs, "no sound at the start")
+            compare(SoundPlayer.navigateCount, navs, "no sound at the start")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             compare(strip().currentIndex, 2)
-            compare(Sfx.navigateCount, navs + 2)
+            compare(SoundPlayer.navigateCount, navs + 2)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             compare(strip().currentIndex, 4)
-            navs = Sfx.navigateCount
+            navs = SoundPlayer.navigateCount
             keyClick(Qt.Key_Right)
             compare(strip().currentIndex, 4)
-            compare(Sfx.navigateCount, navs, "no sound at the end")
+            compare(SoundPlayer.navigateCount, navs, "no sound at the end")
             verify(strip().activeFocus, "still on the row")
         }
 
@@ -243,21 +243,21 @@ Item {
             openRow("org.example.Racer")
             openViewer(0)
             compare(find("viewerCounter").text, "1 of 5")
-            let navs = Sfx.navigateCount
+            let navs = SoundPlayer.navigateCount
             keyClick(Qt.Key_Left)
             compare(viewer().index, 0)
-            compare(Sfx.navigateCount, navs, "no sound at the first")
+            compare(SoundPlayer.navigateCount, navs, "no sound at the first")
             keyClick(Qt.Key_Right)
             compare(viewer().index, 1)
-            compare(Sfx.navigateCount, navs + 1)
+            compare(SoundPlayer.navigateCount, navs + 1)
             for (let i = 0; i < 3; ++i)
                 keyClick(Qt.Key_Right)
             compare(viewer().index, 4)
             compare(find("viewerCounter").text, "5 of 5")
-            navs = Sfx.navigateCount
+            navs = SoundPlayer.navigateCount
             keyClick(Qt.Key_Right)
             compare(viewer().index, 4)
-            compare(Sfx.navigateCount, navs, "no sound at the last")
+            compare(SoundPlayer.navigateCount, navs, "no sound at the last")
         }
 
         function test_the_arrows_show_only_with_a_neighbour() {
@@ -295,10 +295,10 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
-            const backs = Sfx.backCount
+            const backs = SoundPlayer.backCount
             keyClick(Qt.Key_Escape)
             tryVerify(() => !viewer().shown, 1000)
-            compare(Sfx.backCount, backs + 1)
+            compare(SoundPlayer.backCount, backs + 1)
             tryVerify(() => strip().activeFocus, 1000, "the row has the focus again")
             compare(strip().currentIndex, 3)
             compare(tc.shell.currentPage, "appDetail", "Back closed the viewer only")

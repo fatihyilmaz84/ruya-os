@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // The Store (spec 02 §1, 03 §4.2): a toolbar (Search, Show all apps) above four rows of app
 // cards. Apps without controller support are hidden unless "Show all apps" is on; the service

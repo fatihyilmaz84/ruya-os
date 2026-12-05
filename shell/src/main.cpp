@@ -1,5 +1,5 @@
 #include "RuyaKit.h"
-#include "ShellThemeSource.h"
+#include "ShellKit.h"
 #include "SoundThemeCheck.h"
 #include "SystemdWatchdog.h"
 
@@ -88,9 +88,9 @@ int main(int argc, char *argv[])
     app.setOrganizationDomain(QStringLiteral("ruyaos.org"));
 
     // The icon cuts (04 §3.7) and Inter (04 §3.2, the default font) must be registered before the
-    // engine draws any text; RuyaKit's tokens follow DeviceSettings and Display (ADR-015, RUY-1404).
+    // engine draws any text; RuyaKit's tokens, sounds and glyphs follow the shell (ADR-015, RUY-1404, RUY-1469).
     RuyaKit::loadFonts();
-    ShellThemeSource::install();
+    ShellKit::install();
 
     QCommandLineParser parser;
     parser.addHelpOption();

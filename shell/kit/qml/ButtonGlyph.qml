@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
-import RuyaShell
+import RuyaKit
 
 // A controller button or key on a primaryFill circle (04 §3.7, RUY-41): the glyph of an `action`
 // (06 §11.1: accept, back, options, tabPrev, ...) on the active input, after the Confirm setting, or
@@ -14,8 +14,8 @@ Rectangle {
 
     property string action: ""
     property string position: ""
-    property string family: Input.activeFamily
-    property string confirmMode: Input.confirmButton
+    property string family: InputSource.activeFamily
+    property string confirmMode: InputSource.confirmButton
     property real u: 1
     // The colour of the letter, shape or dots: onPrimary on the primaryFill circle (a drawn pad's
     // face button sets its own fill and ink).

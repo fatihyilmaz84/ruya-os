@@ -32,12 +32,12 @@ services/ruya-store/src/dbus.rs | services/ruya-store/src/dbus.rs | 112  # debt
 services/ruya-store/src/dbus.rs | services/ruya-update/src/dbus.rs | 277  # debt
 services/ruya-store/src/service.rs | services/ruya-store/src/service.rs | 100  # debt
 services/ruya-update/src/service.rs | services/ruya-update/src/service.rs | 81  # debt
+shell/kit/qml/PrimaryButton.qml | shell/kit/qml/SecondaryButton.qml | 98  # debt
 shell/qml/AppDetailPage.qml | shell/qml/InstallPackagePage.qml | 549  # debt
 shell/qml/BatteryListModal.qml | shell/qml/ThermalNotice.qml | 84  # debt
 shell/qml/InstallConfirmSheet.qml | shell/qml/InstallPackagePage.qml | 81  # debt
 shell/qml/InstallResultDialog.qml | shell/qml/ZonePicker.qml | 84  # debt
 shell/qml/LaunchSplash.qml | shell/qml/Shell.qml | 136  # debt
-shell/qml/PrimaryButton.qml | shell/qml/SecondaryButton.qml | 98  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/audio/DBusAudioBackend.cpp | 267  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/battery/DBusBatteryBackend.cpp | 171  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/bluetooth/DBusBluetoothBackend.cpp | 115  # debt

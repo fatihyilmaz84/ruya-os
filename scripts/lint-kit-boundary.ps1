@@ -7,7 +7,7 @@
 #       any include named like a header under shell/src or shell/compositor); Qt and system headers are fine;
 #   (c) a file name (.qml, .js, .h, .cpp) under both shell/{qml,src} and shell/kit (two copies, and for a
 #       singleton two instances: Theme out of step), or a source listed in both CMake modules.
-# The kit reads the host only through ThemeSource (and, Kit-1b, its Sfx and Input adapters).
+# The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
 # Exit code 0 = clean, 1 = findings. -SelfTest plants each kind of finding in a temporary tree.
@@ -20,7 +20,7 @@ param(
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 
 # The shell's singletons the kit must never read (lead-58/64): its settings, services and routing.
-$ShellOnly = 'DeviceSettings|Input|Audio|Session|Store|Shell|KeyRouter|Display|SoundThemes|Library'
+$ShellOnly = 'DeviceSettings|Input|Audio|Session|Store|Shell|KeyRouter|Display|SoundThemes|SoundPlayer|IdleClock|Library'
 $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
@@ -60,8 +60,8 @@ function Invoke-Lint([string]$repo) {
         # Strings out too: "Shell.qml" in a message is prose.
         $code = [regex]::Replace($code, '"[^"\n]*"|''[^''\n]*''', { param($m) ' ' * $m.Value.Length })
         $rel = Get-Rel $f.FullName $repo
-        foreach ($m in $ImportRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): imports RuyaShell; the kit sees the host only through ThemeSource") }
-        foreach ($m in $MemberRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): reads $($m.Groups[1].Value).*, a shell-only singleton; take it from ThemeSource (or the kit's adapters)") }
+        foreach ($m in $ImportRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): imports RuyaShell; the kit sees the host only through its adapters (ThemeSource, Sfx, InputSource)") }
+        foreach ($m in $MemberRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): reads $($m.Groups[1].Value).*, a shell-only singleton; take it from the kit's adapters (ThemeSource, Sfx, InputSource)") }
         if ($typeRe) {
             foreach ($m in $typeRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): uses $($m.Groups[1].Value), a type of shell/qml; move the type into the kit or leave it out") }
         }
@@ -165,7 +165,7 @@ if ($SelfTest) {
 $found = @(Invoke-Lint ([IO.Path]::GetFullPath($Root)))
 foreach ($f in $found) { Write-Host "    $f" -ForegroundColor Yellow }
 if ($found.Count -gt 0) {
-    Write-Host "    shell/kit is RuyaKit, shared with apps: it reads the host through ThemeSource only (scripts/lint-kit-boundary.ps1)."
+    Write-Host "    shell/kit is RuyaKit, shared with apps: it reads the host through its adapters only (scripts/lint-kit-boundary.ps1)."
     exit 1
 }
 Write-Host "    ok: shell/kit reaches no shell code and shares no file with it"

@@ -21,18 +21,18 @@ Item {
 
         function test_the_start_up_cue_sounds_once() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
-            compare(Sfx.startupCount, 0, "nothing before the shell draws")
+            compare(SoundPlayer.startupCount, 0, "nothing before the shell draws")
             const shell = createTemporaryObject(shellComponent, host)
             verify(shell)
-            tryCompare(Sfx, "startupCount", 1, 5000, "the first frame")
-            const played = Sfx.playedCount
+            tryCompare(SoundPlayer, "startupCount", 1, 5000, "the first frame")
+            const played = SoundPlayer.playedCount
             verify(played >= 1, "and it sounded")
             wait(300)                                       // more frames
-            compare(Sfx.startupCount, 1, "not again for the next frame")
+            compare(SoundPlayer.startupCount, 1, "not again for the next frame")
             const second = createTemporaryObject(shellComponent, host)
             verify(second)
             wait(300)
-            compare(Sfx.startupCount, 1, "nor for the next window")
+            compare(SoundPlayer.startupCount, 1, "nor for the next window")
         }
     }
 }

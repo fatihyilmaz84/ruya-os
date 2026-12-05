@@ -3,13 +3,26 @@ import QtTest
 import RuyaKit
 
 // RuyaKit as a dynamic QML module (ADR-015 A2, Kit-1a): this executable links neither the kit nor its
-// plugin, so every type below comes from the shared build on the import path (tst_ruyakit.cpp).
+// plugin, so every type below comes from the shared build on the import path (tst_ruyakit.cpp). Nothing
+// here registers a host provider: the kit's adapters (ThemeSource, Sfx, InputSource) run on their
+// defaults, as in an app without a host. The hooks themselves are tested in tst_ruyakit_hooks.
 Item {
     id: root
-    // The singleton a probe object resolved last (test_every_listed_type_instantiates).
+    // The singleton a probe object resolved last (resolves()).
     property var seenSingleton: null
     width: 640
     height: 360
+
+    // AC4's button, declared so its type is known (test_a_press_without_a_sound_sink_is_silent).
+    PrimaryButton {
+        id: playButton
+        text: "Play"
+    }
+    SignalSpy {
+        id: acceptSpy
+        target: playButton
+        signalName: "accepted"
+    }
 
     TestCase {
         name: "RuyaKit"
@@ -27,8 +40,11 @@ Item {
             return out
         }
 
-        // Values for the required properties of a type that has some (a theme set takes a theme's).
+        // Values for the required properties of a type that has some (a theme set takes a theme's, a
+        // setting row its kind).
         function requiredOf(name) {
+            if (name === "SettingRow")
+                return { kind: "page" }
             if (name !== "ThemeSet")
                 return {}
             const set = Themes.byKey(Themes.defaultKey)
@@ -38,9 +54,13 @@ Item {
             return o
         }
 
-        function cleanup() {
-            ThemeSource.theme = Themes.defaultKey
-            ThemeSource.reducedMotion = false
+        // Whether a singleton of the module resolves in a fresh object (not through this file's imports);
+        // the instance is then in root.seenSingleton.
+        function resolves(name) {
+            root.seenSingleton = null
+            const probe = Qt.createQmlObject("import QtQuick\nimport RuyaKit\nQtObject { Component.onCompleted: root.seenSingleton = " + name + " }", root, name)
+            probe.destroy()
+            return root.seenSingleton !== null && root.seenSingleton !== undefined
         }
 
         function test_loaded_from_the_shared_build() {
@@ -57,10 +77,7 @@ Item {
             for (let i = 0; i < types.length; ++i) {
                 const t = types[i]
                 if (t.singleton) {
-                    root.seenSingleton = null
-                    const probe = Qt.createQmlObject("import QtQuick\nimport RuyaKit\nQtObject { Component.onCompleted: root.seenSingleton = " + t.name + " }", root, t.name)
-                    verify(root.seenSingleton !== null && root.seenSingleton !== undefined, "singleton " + t.name)
-                    probe.destroy()
+                    verify(resolves(t.name), "singleton " + t.name)
                     continue
                 }
                 const c = Qt.createComponent("RuyaKit", t.name)
@@ -71,30 +88,28 @@ Item {
             }
         }
 
-        function test_theme_source_drives_the_tokens() {
-            ThemeSource.reducedMotion = true   // the switch is then immediate (tintMs 0)
+        // The C++ singletons, which the qmldir does not list (its .qml lines are the QML types): the host
+        // adapters, each from the shared build, on its defaults without a host.
+        function test_host_adapters_resolve_on_their_defaults() {
+            for (const name of ["ThemeSource", "Sfx", "InputSource"]) {
+                verify(resolves(name), "singleton " + name)
+                const from = kitProbe.codeFileOf(root.seenSingleton)
+                verify(from.toLowerCase().indexOf("ruyakit") >= 0, name + " comes from the RuyaKit library: " + from)
+            }
+            compare(ThemeSource.theme, Themes.defaultKey)
             compare(Theme.themeKey, Themes.defaultKey)
-            const before = Theme.background
-            const target = Themes.byKey("ember")
-            verify(!Qt.colorEqual(before, target.background), "the two themes differ")
-            ThemeSource.theme = "ember"
-            tryCompare(Theme, "themeKey", "ember")
-            verify(Qt.colorEqual(Theme.background, target.background), "Theme.background follows ThemeSource.theme: " + Theme.background)
-            compare(Theme.reducedMotion, true)
+            compare(InputSource.activeFamily, "", "no press yet")
+            compare(InputSource.confirmButton, "family")
+        }
 
-            ThemeSource.tier = "performance"
-            compare(Theme.blurMax, 0)
-            ThemeSource.tier = "high"
-            compare(Theme.blurMax, 64)
-            ThemeSource.uiScale = 1.5
-            compare(Theme.uiScale, 1.5)
-            ThemeSource.uiScale = 1
-            ThemeSource.safeArea = 0.08
-            compare(Theme.safeArea, 0.08)
-            ThemeSource.safeArea = 0.05
-            ThemeSource.language = "tr"
-            compare(CapsText.upper("risk"), "RİSK")
-            ThemeSource.language = "en"
+        // AC4 (RUY-1469): with no host sink, a kit button's press plays nothing and says nothing (no
+        // warning, no error); the button still does its job. A cue reaching a sink: tst_ruyakit_hooks.
+        function test_a_press_without_a_sound_sink_is_silent() {
+            failOnWarning(/.*/)
+            playButton.forceActiveFocus()
+            verify(playButton.activeFocus, "the button has the focus")
+            keyClick(Qt.Key_Return)
+            compare(acceptSpy.count, 1, "Accept still fires")
         }
     }
 }

@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
-import "controls"
 
 // "Your activity" on the game page (RUY-532, 02 §1.8, 04 §5 "Activity summary"): one block with three
 // numbers, the last 30 days as bars and a chevron; A opens the game's Activity page. The page decides

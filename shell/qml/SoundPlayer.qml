@@ -4,17 +4,20 @@ import QtQuick
 import QtMultimedia
 import RuyaShell
 
-// UI sound cues (T-227, 02 §5), preloaded once and shared by every component. Which file a cue plays
-// comes from the sound theme (SoundThemes.cues: the chosen theme's file, else the bundled theme's; a
-// cue with no file anywhere is silent). One function per cue, and a counter for each that tests read:
-// the counter counts requests, `playedCount` the cues that really sounded.
+// The shell's player of the UI sound cues (T-227, 02 §5), preloaded once. Code plays a cue through
+// RuyaKit's `Sfx` (`Sfx.select()`, in the shell as in the kit's components); the shell's sink (ShellSfx,
+// src/kithost) forwards each cue to the function of the same name here, so call those only for what Sfx
+// has no verb for (`startup`). Which file a cue plays comes from the sound theme (SoundThemes.cues: the
+// chosen theme's file, else the bundled theme's; a cue with no file anywhere is silent). One function
+// per cue, and a counter for each that tests read: the counter counts requests, `playedCount` the cues
+// that really sounded.
 //
 //   navigate  focus moves             select   Accept              back    Back
 //   error     wrong PIN, refused      notification  a toast        warning a sticky or warning toast
 //   open/close  the Guide overlay     page     a page changes      volume  the volume OSD
 //   startup   once, at the first frame            toggleOn/toggleOff  a switch changes
 QtObject {
-    id: sfx
+    id: player
 
     // The "UI sounds" channel (Settings -> Audio), 0..1; scales every cue. Reduced motion does not
     // silence sound; a channel at 0 does.
@@ -33,8 +36,8 @@ QtObject {
     component Cue: SoundEffect {
         required property string cue
         property real base: 1.0
-        source: sfx.themeCues[cue] ?? ""
-        volume: base * sfx.gain
+        source: player.themeCues[cue] ?? ""
+        volume: base * player.gain
         // Test runs (RUYA_SOUNDS_DRY) play every cue as usual, muted, so nothing is heard and the
         // counters and states the tests read are unchanged.
         muted: SoundThemes.dry
@@ -92,8 +95,6 @@ QtObject {
     function startup() { startupCount++; fire(startupEffect, "startup") }
     function toggleOn() { toggleOnCount++; fire(toggleOnEffect, "toggle-on") }
     function toggleOff() { toggleOffCount++; fire(toggleOffEffect, "toggle-off") }
-    // A switch changed: the cue says which way.
-    function toggled(checked) { if (checked) toggleOn(); else toggleOff() }
 
     // Plays one cue unless the console is dark or the channel is at 0 (nothing to hear, nothing to duck).
     // The bed stays lowered for the cue's own length (the checker measured it), at least SoundThemes.duckMs.
@@ -109,6 +110,6 @@ QtObject {
     }
 
     readonly property Timer duckTimer: Timer {
-        onTriggered: sfx.ducking = false
+        onTriggered: player.ducking = false
     }
 }

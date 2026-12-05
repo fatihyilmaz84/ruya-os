@@ -132,9 +132,9 @@ Item {
             keyClick(Qt.Key_Up)
             tryVerify(() => find("rowNetStatus").activeFocus, 2000, "Up skips the label and lands on the fact")
             compare(pane.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|"), "back Back")
-            const selects = Sfx.selectCount
+            const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
-            compare(Sfx.selectCount, selects, "Accept on the fact makes no sound")
+            compare(SoundPlayer.selectCount, selects, "Accept on the fact makes no sound")
             keyClick(Qt.Key_Down)
             tryVerify(() => find("wifi_wifi-lounge").activeFocus, 2000, "Down skips the label")
             compare(pane.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|"), "accept Connect|options Options|back Back",
