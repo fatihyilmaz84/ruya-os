@@ -262,7 +262,7 @@ impl Config {
             let ordered = finite(t.warm)
                 && finite(t.hot)
                 && t.warm < t.hot
-                && t.critical.map_or(true, |c| finite(c) && t.hot < c);
+                && t.critical.is_none_or(|c| finite(c) && t.hot < c);
             if !ordered {
                 return Err(format!("[{name}] needs warm < hot < critical"));
             }

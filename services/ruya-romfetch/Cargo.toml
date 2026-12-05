@@ -4,7 +4,7 @@ description = "RuyaOS ROM fetch helper (ADR-048 A14): downloads a system's libre
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version = "1.85"  # ureq 3 and ureq-proto (ADR-048 A14.6); clippy gates lints on it, so the other crates keep 1.80
+rust-version.workspace = true
 
 [dependencies]
 ruya-romfetch-wire = { path = "../ruya-romfetch-wire" }  # the request, the table and the reply, shared with ruya-gamedata (which links no HTTP stack)

@@ -1016,8 +1016,8 @@ impl Book {
         let fits = |p: &Profile| match &p.matches {
             None => true,
             Some(m) => {
-                m.family.as_deref().map_or(true, |f| f == family)
-                    && m.device.as_deref().map_or(true, |d| d == device)
+                m.family.as_deref().is_none_or(|f| f == family)
+                    && m.device.as_deref().is_none_or(|d| d == device)
             }
         };
         let mut slots = Vec::with_capacity(3);

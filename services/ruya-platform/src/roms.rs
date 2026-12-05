@@ -1207,10 +1207,10 @@ pub fn cancel_access(
         Ok(roms) => roms,
         Err(status) => return status,
     };
-    if !roms
+    if roms
         .requests
         .get(request)
-        .is_some_and(|r| instance(&r.who) == instance(&who))
+        .is_none_or(|r| instance(&r.who) != instance(&who))
     {
         return Status::NotAllowed;
     }

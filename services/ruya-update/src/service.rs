@@ -511,7 +511,7 @@ impl<B: Bootc> Update<B> {
             inner.progress = job.percent;
             let due = inner
                 .last_job_emit_ms
-                .map_or(true, |at| now_ms >= at + JOB_EMIT_MS);
+                .is_none_or(|at| now_ms >= at + JOB_EMIT_MS);
             if seen.phase_changed || due {
                 inner.last_job_emit_ms = Some(now_ms);
             }

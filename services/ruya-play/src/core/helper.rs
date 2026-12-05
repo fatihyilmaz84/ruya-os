@@ -318,7 +318,7 @@ impl Session {
                     let lang_ok = a
                         .lang
                         .as_deref()
-                        .map_or(true, |l| word_ok(l, 35, |b| b == b'-'));
+                        .is_none_or(|l| word_ok(l, 35, |b| b == b'-'));
                     if !slot_ok || !lang_ok || !a.files.iter().all(|f| art_path_ok(f)) {
                         return Err("the helper named art that is not a plain path".into());
                     }
@@ -368,7 +368,7 @@ impl Session {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())

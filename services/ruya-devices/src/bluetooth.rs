@@ -307,7 +307,7 @@ fn label_of(d: &RawDevice) -> String {
 /// A length of time for the journal: whole minutes as `35 min`, else seconds.
 fn span(d: Duration) -> String {
     let s = d.as_secs();
-    if s >= 60 && s % 60 == 0 {
+    if s >= 60 && s.is_multiple_of(60) {
         format!("{} min", s / 60)
     } else {
         format!("{s} s")
@@ -1265,7 +1265,7 @@ impl<B: Bluez> Bluetooth<B> {
                         && st
                             .window
                             .as_ref()
-                            .map_or(true, |w| w.paired_before.contains(&d.address))
+                            .is_none_or(|w| w.paired_before.contains(&d.address))
                 })
                 .map(|d| d.address.clone())
                 .collect()
@@ -1718,7 +1718,7 @@ impl<B: Bluez> Bluetooth<B> {
             AgentCall::Authorize { device } => (device, None),
             AgentCall::Service { device, uuid } => (device, Some(uuid)),
         };
-        if !self.lock().window.as_ref().is_some_and(|w| now < w.until) {
+        if self.lock().window.as_ref().is_none_or(|w| now >= w.until) {
             return false;
         }
         let Some(address) = address_of_path(device) else {
@@ -1763,7 +1763,7 @@ impl<B: Bluez> Bluetooth<B> {
             return false;
         }
         // An input device asking for anything but an input service is refused too.
-        !uuid.is_some_and(|u| !is_hid_service(u))
+        uuid.is_none_or(is_hid_service)
     }
 }
 

@@ -839,7 +839,7 @@ pub fn run() -> io::Result<()> {
     let mut last_ping = Instant::now();
     loop {
         let now = Instant::now();
-        if last_scan.map_or(true, |t| now.duration_since(t) >= RESCAN_INTERVAL) {
+        if last_scan.is_none_or(|t| now.duration_since(t) >= RESCAN_INTERVAL) {
             scanner.scan();
             last_scan = Some(now);
         }

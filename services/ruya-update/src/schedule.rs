@@ -118,7 +118,7 @@ impl Schedule {
     /// The first thing a tick does: the service's start is the first activity. A time after
     /// `now` (the clock was set back) restarts the idle count instead of holding it off.
     pub fn seen(&mut self, now: i64) {
-        if self.last_activity.map_or(true, |t| t > now) {
+        if self.last_activity.is_none_or(|t| t > now) {
             self.last_activity = Some(now);
         }
     }

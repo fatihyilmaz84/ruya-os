@@ -968,9 +968,9 @@ impl<B: Backend> Router<B> {
             (true, Some(_)) => guide.then_some("player-guide"),
             (true, None) if guide => Some("guide"),
             (true, None) if other_button => {
-                let due = pad.foreign_press.map_or(true, |t| {
-                    now.saturating_duration_since(t) >= FOREIGN_PRESS_GAP
-                });
+                let due = pad
+                    .foreign_press
+                    .is_none_or(|t| now.saturating_duration_since(t) >= FOREIGN_PRESS_GAP);
                 if due {
                     pad.foreign_press = Some(now);
                 }
@@ -1379,7 +1379,7 @@ impl<B: Backend> Router<B> {
             let Some((n, _)) = &seats[&key] else {
                 continue;
             };
-            if self.pads.get(&key).map_or(true, |p| p.virt.is_some()) {
+            if self.pads.get(&key).is_none_or(|p| p.virt.is_some()) {
                 continue;
             }
             if let Some(i) = spare.iter().position(|(_, v)| v.n == *n) {
@@ -1936,7 +1936,7 @@ impl<B: Backend> Router<B> {
 
     /// Announces the end of a preparation once each of its pads is ready or its udev fallback ran.
     fn answer_prepared(&mut self) {
-        if self.prepared.as_ref().map_or(true, |p| p.answered) {
+        if self.prepared.as_ref().is_none_or(|p| p.answered) {
             return;
         }
         let virts: Vec<&Virtual> = self.pads.values().filter_map(|p| p.virt.as_ref()).collect();

@@ -734,12 +734,12 @@ impl Filter {
     /// Every key given holds for `e` (the needs-system rule aside: the manager's filter lists
     /// those entries too).
     fn matches(&self, e: &Entry) -> bool {
-        self.system.as_ref().map_or(true, |s| *s == e.system)
+        self.system.as_ref().is_none_or(|s| *s == e.system)
             && self
                 .sha1s
                 .as_ref()
-                .map_or(true, |l| l.contains(&e.primary().sha1))
-            && self.ids.as_ref().map_or(true, |l| l.contains(&e.id))
+                .is_none_or(|l| l.contains(&e.primary().sha1))
+            && self.ids.as_ref().is_none_or(|l| l.contains(&e.id))
     }
 }
 
@@ -816,8 +816,8 @@ impl ManageFilter {
 
     fn takes(&self, e: &Entry) -> bool {
         self.keys.matches(e)
-            && self.location.as_ref().map_or(true, |l| l == e.location())
-            && self.state.map_or(true, |s| s.holds(e))
+            && self.location.as_ref().is_none_or(|l| l == e.location())
+            && self.state.is_none_or(|s| s.holds(e))
     }
 }
 

@@ -161,7 +161,7 @@ pub fn is_rom_key(key: &str) -> bool {
 /// `roms.<system>` key, never "every system is known". Clearing a key is not checked: a system
 /// that left the file may still be cleared.
 pub fn known_system(key: &str, systems: Option<&Systems>) -> Result<(), Status> {
-    if !family(key).is_some_and(|f| f.key == ROMS_SYSTEM) {
+    if family(key).is_none_or(|f| f.key != ROMS_SYSTEM) {
         return Ok(());
     }
     let Some(systems) = systems else {

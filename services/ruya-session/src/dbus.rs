@@ -1291,7 +1291,7 @@ pub async fn forward(
             let changed = usage_lock(&usage).tick(Instant::now(), unix_now());
             send_usage_changed(&connection, changed).await;
             seconds += 1;
-            if system && seconds % PURGE_EVERY_SECS == 0 {
+            if system && seconds.is_multiple_of(PURGE_EVERY_SECS) {
                 // A failed read must not look like "no profiles".
                 if let Ok(ids) = fetch_profile_ids(&connection).await {
                     let gone = usage_lock(&usage).purge_except(&ids);

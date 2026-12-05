@@ -67,8 +67,9 @@ impl Rom {
     }
 
     fn refill(&mut self) {
-        let copy =
-            matches!(self.data, Data::Rom) && self.history.len() >= HISTORY && self.next() % 2 == 0;
+        let copy = matches!(self.data, Data::Rom)
+            && self.history.len() >= HISTORY
+            && self.next().is_multiple_of(2);
         self.block = if matches!(self.data, Data::Random) {
             (0..BLOCK).map(|_| (self.next() >> 24) as u8).collect()
         } else if copy {

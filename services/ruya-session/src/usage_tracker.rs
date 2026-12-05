@@ -563,7 +563,7 @@ impl<S: UsageStore, Z: Zone> Tracker<S, Z> {
 /// browse another profile's play (`active` is `None` where there is no `Profiles1` to ask: the
 /// development mode).
 pub fn may_read(profile: &str, active: Option<&str>) -> bool {
-    valid_profile_id(profile) && active.map_or(true, |a| a == profile)
+    valid_profile_id(profile) && active.is_none_or(|a| a == profile)
 }
 
 /// How a `ClearHistory` call is authorised.
