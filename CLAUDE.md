@@ -22,14 +22,14 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 1. **Orient** (direct sessions). Paper Plane `next` (the best Ready ticket you may claim). **One ticket per session**, unless it says it is small enough to pair.
    - `git status` shows changes you didn't make? Another session may be running: stop and tell the user.
    - Nothing Ready? Stop and say the backlog needs a planning session. Don't invent work.
-2. **Read before coding.** The whole ticket (`get`: description and latest comments), every spec section it links, the `CLAUDE.md` of each area you touch, and the existing code you will change.
-3. **Claim it:** `claim` the ticket (moves it to In Progress, assigns you).
+2. **Read before coding:** the whole ticket (`get`: description and latest comments), the spec sections it links, the area `CLAUDE.md`s and the code you will change.
+3. **Claim it** (`claim`: In Progress, assigned to you).
 4. **Build within scope.** Implement exactly the ticket's Scope.
    - **Every follow-up** you notice (debt, flaky build, missing feature, spec gap) is one `inbox` line in your handover; one only in prose is lost.
    - Crossing the shell/service boundary: **D-Bus XML first**; mock, client and service follow it. Contracts are drafts until the first release: if the task needs it, extend the contract in the same commit (XML, service and tests, mock, client) and say so in the Outcome; never break behaviour other code relies on.
 5. **Verify.**
-   - `.\scripts\dev.ps1 test` must end with `ALL GREEN`. Its Qt Quick tests run **offscreen**, independent of the desktop. A red `test` is a real failure.
-   - UI change: also `.\scripts\dev.ps1 shots` (real GPU windows; needs an unlocked, undisturbed desktop: `TEST WINDOW LOST ACTIVATION` → re-run, never edit a test to suit the desktop). Read the changed screenshots in `output\shell-shots\review\` (half size) against the criteria and `04` §8, and fix what you see.
+   - `.\scripts\dev.ps1 test` must end with `ALL GREEN` (Qt Quick tests run **offscreen**; a red `test` is a real failure).
+   - UI change: also `.\scripts\dev.ps1 shots` (GPU windows, an unlocked desktop: `TEST WINDOW LOST ACTIVATION` → re-run, never edit a test to suit the desktop). Read the changed screenshots in `output\shell-shots\review\` against the criteria and `04` §8; fix what you see.
    - Image builds: see Hard rules, **Host**.
 6. **Document.**
    - Update every spec section whose behaviour changed (specs describe what the code does) and `docs/dev-setup.md` if commands changed.
@@ -42,7 +42,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 - [ ] `.\scripts\dev.ps1 test` → `ALL GREEN` (Hard rules: tests).
 - [ ] New QML/C++ files are in `shell/CMakeLists.txt`; new strings use `qsTr()`; UI uses only existing design tokens and components (a missing one is an `inbox` line, `04` §8).
 - [ ] Contracts, mocks, D-Bus clients and services agree (method names, argument order, status strings).
-- [ ] The ticket's evidence and `Outcome:` comment and the specs are updated. Whatever couldn't run on this machine is marked **unverified**.
+- [ ] The ticket's evidence, `Outcome:` comment and the specs are updated; what couldn't run here is marked **unverified**.
 
 ## Hard rules
 
@@ -59,7 +59,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
   - Third-party apps run only in Flatpak sandboxes, never as root or as `ruya-shell`.
   - Services keep their systemd hardening.
   - Services reachable from a sandbox (Platform1) hold no capabilities; a privileged read for them goes through a bus-less helper that returns data, never a path (ADR-022 decision 4).
-  - D-Bus policies stay restrictive: the shell and root only, plus `ruya-link` (ADR-029, owner 2026-11-10) and `ruya-platform` (ADR-047, owner 2026-11-23) each under its per-method allow-list (`security-baseline.json` `method_callers`) and every user to the public interfaces of `Platform1` only (ADR-022; the `public_bus_doors` list, enforced by `lint-bus-policies.ps1`), plus signal-only allows a service user needs to notify another service, each listed in `security-baseline.json` `service_signals` with its exact interface and member (ADR-045 amendment, owner 2026-11-25).
+  - D-Bus policies stay restrictive: the shell and root only, plus exactly what `security-baseline.json` lists (enforced by `lint-bus-policies.ps1`): `method_callers` (per-method allow-lists for `ruya-link`, ADR-029, and `ruya-platform`, ADR-047), `public_bus_doors` (every user, `Platform1`'s public interfaces only, ADR-022) and `service_signals` (signal-only allows between services, exact interface and member, ADR-045).
 - **Honesty in the log.** Tickets, comments and handoffs report what actually happened, failures and undone work included.
 
 ## Working style
