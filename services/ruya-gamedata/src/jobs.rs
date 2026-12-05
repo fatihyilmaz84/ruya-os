@@ -31,16 +31,17 @@
 //! [`Jobs`] is the table as the bus calls and the job's thread share it: one lock for the table
 //! (held for memory only), one for the file (a save holds it, not the table's), the running job's
 //! [`Control`] (its cancel), and where each change is announced (`JobChanged`, paced by
-//! [`announcer`] on the service's thread).
+//! [`announcer`] on the service's thread with `ruya_jobs::pace`).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use ruya_jobs::pace::Pacer;
 use ruya_jobs::record::{
     Dict, JobRecord, State, REASON_INTERRUPTED, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED,
     STATUS_OK,
@@ -462,7 +463,7 @@ impl Jobs {
         }
     }
 
-    fn table(&self) -> Result<MutexGuard<'_, JobTable>, Status> {
+    pub(crate) fn table(&self) -> Result<MutexGuard<'_, JobTable>, Status> {
         self.table.lock().map_err(poisoned)
     }
 
@@ -573,45 +574,30 @@ impl Jobs {
     }
 }
 
-/// At most two `JobChanged` a second per job (ADR-048 A12.2 point 5).
-pub const JOB_INTERVAL: Duration = Duration::from_millis(500);
-
-/// The announcer's loop (its own thread, as long as `changes` has a sender): a change goes out at
-/// once when nothing went out in the last [`JOB_INTERVAL`]; otherwise each job's latest change is
-/// held and they go out together when the interval is over; a job's final state goes out at once
-/// and drops what was held of it. So at most two a second per job, each the latest, and the final
-/// state is never lost (A12.2 point 5).
+/// The announcer's loop (its own thread, as long as `changes` has a sender): each change of a job
+/// is sent through `send` as the one pacer, `ruya_jobs::pace::Pacer`, allows: at most two a second
+/// per job, the latest of what was held when its interval is over, the final state at once
+/// (A12.2 point 5).
 pub fn announcer(changes: Receiver<Change>, send: &dyn Fn(Change)) {
-    let mut held: BTreeMap<String, Change> = BTreeMap::new();
-    // Before this only a final state goes out.
-    let mut next = Instant::now();
+    let mut pacer: Pacer<String, Change> = Pacer::default();
     loop {
-        let got = if held.is_empty() {
-            changes.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            changes.recv_timeout(next.saturating_duration_since(Instant::now()))
+        let got = match pacer.next_due() {
+            Some(at) => changes.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match got {
-            Ok(change) if change.last => {
-                held.remove(&change.id);
-                send(change);
-            }
             Ok(change) => {
-                held.insert(change.id.clone(), change);
+                let (id, last) = (change.id.clone(), change.last);
+                if let Some(change) = pacer.offer(id, change, last, Instant::now()) {
+                    send(change);
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => return,
         }
-        let now = Instant::now();
-        if now >= next && !held.is_empty() {
-            for (_, change) in std::mem::take(&mut held) {
-                send(change);
-            }
-            next = now + JOB_INTERVAL;
+        for change in pacer.due(Instant::now()) {
+            send(change);
         }
-    }
-    for (_, change) in held {
-        send(change);
     }
 }
 
@@ -787,7 +773,10 @@ pub(crate) mod tests {
         );
         tx.send(change("job-1", 4, false)).unwrap();
         tx.send(change("job-1", 5, true)).unwrap();
-        let fin = out.recv_timeout(wait).unwrap();
+        // 3 just went out, so 4 waits the whole interval; the final state does not wait for it.
+        let fin = out
+            .recv_timeout(ruya_jobs::pace::JOB_INTERVAL * 3 / 5)
+            .expect("the final state goes out at once, before the interval is over");
         assert!(fin.last, "the final state goes out at once");
         assert_eq!(&*fin.record["bytes_done"], &Value::from(5u64));
         drop(tx);

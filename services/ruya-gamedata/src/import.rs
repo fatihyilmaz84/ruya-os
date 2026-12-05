@@ -129,12 +129,6 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
             Err(e) => break Ending::Broken(format!("the reply broke the wire: {}", e.0)),
         }
     };
-    if heard.ending == Ending::BadArchive {
-        *heard
-            .problems
-            .entry(REASON_BAD_ARCHIVE.to_owned())
-            .or_insert(0) += 1;
-    }
     heard
 }
 
@@ -205,14 +199,19 @@ fn steps<I: ImportIo>(
     });
     drop(conn);
     control.on_cancel(None);
+    // A cancel shuts the connection down: its end then names no archive.
+    let cancelled = control.cancelled();
     jobs.update(id, false, |job| {
         for (code, n) in &heard.problems {
             for _ in 0..*n {
                 job.count_problem(code);
             }
         }
+        if heard.ending == Ending::BadArchive && !cancelled {
+            job.count_problem(REASON_BAD_ARCHIVE);
+        }
     });
-    if control.cancelled() {
+    if cancelled {
         return (STATUS_CANCELLED, "");
     }
     match &heard.ending {
@@ -542,11 +541,6 @@ mod tests {
             let heard = hear(&mut conn, &mut |_| {});
             assert_eq!(heard.ending, want);
         }
-        let mut conn = FakeConn(VecDeque::from([archive(), Ok(Vec::new())]));
-        assert_eq!(
-            hear(&mut conn, &mut |_| {}).problems,
-            BTreeMap::from([("bad-archive".to_owned(), 1)])
-        );
     }
 
     /// A job's world: what the helper says, the free bytes, what the mover answers.
@@ -561,6 +555,8 @@ mod tests {
         copied: Option<usize>,
         announced: Mutex<Vec<String>>,
         cleaned: bool,
+        /// The job's problem counts in its table line after the run (never served).
+        problems: BTreeMap<String, u32>,
     }
 
     impl Fake {
@@ -578,6 +574,7 @@ mod tests {
                 copied: None,
                 announced: Mutex::default(),
                 cleaned: false,
+                problems: BTreeMap::new(),
             }
         }
     }
@@ -603,7 +600,8 @@ mod tests {
                 control.on_cancel(Some(Box::new(move || *flag.lock().unwrap() = true)));
                 control.cancel();
                 assert!(*shut.lock().unwrap(), "the cancel reached the connection");
-                return Ok(FakeConn(VecDeque::new()));
+                // What the helper said before the shutdown, then the end of the connection.
+                return Ok(FakeConn(messages));
             }
             Ok(FakeConn(messages))
         }
@@ -640,6 +638,7 @@ mod tests {
             fake.cleaned,
             "the staging folder is removed whatever happened"
         );
+        fake.problems = jobs.table().unwrap().get(&id).unwrap().problems.clone();
         let list = jobs.list().unwrap();
         let (owner, record) = list.into_iter().last().unwrap();
         assert_eq!(owner, "p1");
@@ -757,5 +756,29 @@ mod tests {
         assert_eq!(fake.copied, None);
         assert_eq!(word(&record, "status"), "cancelled");
         assert_eq!(word(&record, "reason"), "");
+    }
+
+    /// The connection ending after an `archive` message names that archive (`bad-archive`, on
+    /// the job's line), unless a cancel shut it down: then the job ends `cancelled` and no
+    /// archive is blamed.
+    #[test]
+    fn only_an_end_that_was_not_a_cancel_blames_the_archive() {
+        let archive = || {
+            msg(&Message::Archive {
+                path: "a.7z".into(),
+            })
+        };
+        let mut fake = Fake::new(vec![archive(), Ok(Vec::new())]);
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(word(&record, "reason"), "bad-archive");
+        assert_eq!(
+            fake.problems,
+            BTreeMap::from([("bad-archive".to_owned(), 1)])
+        );
+        let mut fake = Fake::new(vec![archive()]);
+        fake.cancel_in_helper = true;
+        let (record, _) = run_job(&mut fake);
+        assert_eq!(word(&record, "status"), "cancelled");
+        assert_eq!(fake.problems, BTreeMap::new());
     }
 }
