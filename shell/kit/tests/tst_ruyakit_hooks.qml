@@ -33,6 +33,7 @@ Item {
 
         function cleanup() {
             hooks.useArtFetcher("")
+            hooks.drainWorkers()   // a fetcher's answer still in flight lands now, not in the next test
             hooks.setTheme(Themes.defaultKey)
             hooks.setTier("high")
             hooks.setUiScale(1)
