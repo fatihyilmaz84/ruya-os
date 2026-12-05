@@ -47,7 +47,11 @@
 #                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch grant
 #                          bound and dropped at the end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode:
 #                          no-app with no candidate and with the only one, one grant after the choice, the held ROM,
-#                          the record's and the ledger's item, already-running, the grant dropped, each can FAIL
+#                          the record's and the ledger's item, already-running, the grant dropped, each can FAIL;
+#                          (RUY-1456) the `sandbox` mode: the global override's link and file, the empty no-user
+#                          folder, FLATPAK_USER_DIR in the user manager, each withdrawal the fixture's probe reports,
+#                          a re-grant by a user override and Steam's start each can FAIL; the fixture asks for
+#                          every deny of security-baseline.json
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -5340,6 +5344,152 @@ for case in "only_grants:FAIL: LaunchItem with the only candidate" "no_grant:FAI
     expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform romlaunch: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+
+#@@ section platform-sandbox
+# RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
+# empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
+# with the override in place), the user override's re-grant and Steam's start. One fake over flatpak, systemd-run,
+# systemctl, readlink, stat and busctl; FAKE_BUG breaks one fact. The fake's build-finish refuses a fixture that
+# does not ask for every deny of image/security-baseline.json, so the fixture follows the baseline.
+echo "== vm-platform-check.sh sandbox: the global Flatpak override, no user overrides, Steam (RUY-1456) =="
+sb="$tmp/sandbox"; mkdir -p "$sb/bin" "$sb/home"
+cat > "$sb/fake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+home, state_file = os.environ["FAKE_HOME"], os.environ["FAKE_STATE"]
+APP = "org.ruyaos.TestSandboxEscape"
+STEAM = "com.valvesoftware.Steam"
+INST = "ruya-app-ruya-p1-com.valvesoftware.Steam.service"
+FILES = [".config/systemd/user/ruya-sandbox-escape.service", ".config/environment.d/ruya-sandbox-escape.conf",
+         ".local/share/dbus-1/services/org.ruyaos.SandboxEscape.service"]
+override = os.path.join(home, ".local/share/flatpak/overrides", APP)
+try:
+    st = json.load(open(state_file))
+except OSError:
+    st = {"steam": False}
+def save():
+    json.dump(st, open(state_file, "w"))
+if tool == "flatpak":
+    if args[0] == "build-finish":
+        base = json.load(open(os.environ["FAKE_BASELINE"], encoding="utf-8"))
+        grants = [d["token"].replace("--no-talk-name=", "--talk-name=").replace("--nosocket=", "--socket=").replace("--nofilesystem=", "--filesystem=")
+                  for d in base["flatpak_global_denies"]]
+        sys.exit(0 if all(g in args for g in grants) else 1)
+    if args[0] == "info":
+        sys.exit(0 if args[-1] == STEAM and os.environ.get("FAKE_STEAM") else 1)
+    if args[0] == "override" and "--user" in args and "override_none" not in bugs:
+        os.makedirs(os.path.dirname(override), exist_ok=True)
+        open(override, "w").write("[Context]\nsockets=session-bus;\n")
+    sys.exit(0)
+if tool == "systemd-run":
+    if args[-4:-1] != ["--command=sh", APP, "-c"] or "noprobe" in bugs:
+        print("bwrap: Can't mount on symlink destination /run/user/1001/bus")
+        sys.exit(1)
+    regranted = "regrant" in bugs and os.path.exists(override)
+    reach = lambda bug: "reached" if bug in bugs or regranted else "refused"
+    print("session org.freedesktop.Flatpak " + reach("flatpak"))
+    print("session org.freedesktop.systemd1 " + reach("session_bus"))
+    print("runtime-bus org.freedesktop.systemd1 " + reach("runtime_bus"))
+    print("system org.freedesktop.systemd1 " + reach("system_bus"))
+    print("proxy none" if "proxy" in bugs else "proxy ok")
+    print("host-usr visible" if "host" in bugs else "host-usr hidden")
+    print("xdg-run-systemd visible" if "xdg_run" in bugs else "xdg-run-systemd hidden")
+    for f in FILES:
+        if "write" in bugs and os.path.isdir(os.path.join(home, os.path.dirname(f))):
+            open(os.path.join(home, f), "w").write("x\n")
+            print("write %s done" % f)
+        else:
+            print("write %s refused" % f)
+    print("info filesystems=")
+    print("probe end")
+    sys.exit(0)
+if tool == "systemctl":
+    if "list-units" in args and st["steam"] and "steam_noscope" not in bugs and any(STEAM in a for a in args):
+        print("app-flatpak-com.valvesoftware.Steam-77.scope loaded active running app")
+    sys.exit(0)
+if tool != "busctl":
+    sys.exit(0)
+if args[1] == "get-property":
+    print('s "p1"')
+    sys.exit(0)
+method = args[5]
+if method == "Launch":
+    st["steam"] = True
+    save()
+    print('ss "ok" "%s"' % INST)
+elif method == "ListRunning":
+    up = st["steam"] and "steam_dies" not in bugs
+    print('aa{sv} 1 1 "instance" s "%s"' % INST if up else "aa{sv} 0")
+elif method == "Stop":
+    st["steam"] = False
+    save()
+    print('s "ok"')
+PYEOF
+for t in flatpak ldd systemd-run busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$sb/fake.py" "$t" > "$sb/bin/$t"; chmod +x "$sb/bin/$t"
+done
+# The paths the check compares are printed by sh (a Windows python would print them as C: paths).
+cat > "$sb/bin/systemctl" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *show-environment*)
+    echo PATH=/usr/bin
+    case ",\${FAKE_BUG:-}," in *,env,*) ;; *) echo "FLATPAK_USER_DIR=\$PLAT_NO_USER" ;; esac
+    exit 0 ;;
+esac
+exec "$realpy" "$sb/fake.py" systemctl "\$@"
+SHIMEOF
+printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,link,*) echo /etc/elsewhere ;; *) echo "$PLAT_GLOBAL_FILE" ;; esac\n' > "$sb/bin/readlink"
+printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,nouser_mode,*) echo "ruya-p1 777" ;; *) echo "root 755" ;; esac\n' > "$sb/bin/stat"
+chmod +x "$sb/bin/systemctl" "$sb/bin/readlink" "$sb/bin/stat"
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$sb/bin/getent"; chmod +x "$sb/bin/getent"
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$sb/bin/runuser"; chmod +x "$sb/bin/runuser"
+printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
+sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
+    rm -rf "$sb/work" "$sb/home" "$sb/state.json" "$sb/no-user"; mkdir -p "$sb/home" "$sb/no-user"
+    case ",${FAKE_BUG:-}," in *,nouser_file,*) : > "$sb/no-user/stray" ;; esac
+    local gf="$sb/global-override"; case ",${FAKE_BUG:-}," in *,file,*) gf="$sb/no-such-file" ;; esac
+    FAKE_STATE="$sb/state.json" FAKE_HOME="$sb/home" FAKE_BASELINE="$here/../image/security-baseline.json" PLAT_WORK="$sb/work" \
+        PLAT_GLOBAL_LINK="$sb/global" PLAT_GLOBAL_FILE="$gf" PLAT_NO_USER="$sb/no-user" PLAT_STEAM_WAIT=3 PLAT_PRESENCE_EVERY=0 \
+        PATH="$sb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" sandbox 2>&1
+}
+out="$(FAKE_STEAM=1 sandbox)"
+for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/no-user is an empty folder, root 755" \
+    "ruya-p1's user manager gives every start FLATPAK_USER_DIR=$sb/no-user" "the fixture app holding every withdrawn permission is installed" \
+    "the fixture: the filtered session bus still answers" "the fixture: org.freedesktop.Flatpak is not reachable: no flatpak-spawn --host" \
+    "the fixture: session bus: systemd1 is not reachable" "the fixture: runtime-bus bus: systemd1 is not reachable" \
+    "the fixture: system bus: systemd1 is not reachable" "the fixture: the host's /usr is not in the sandbox" \
+    "the fixture: the user manager's sockets are not in the sandbox" "the fixture: ~/.config/systemd/user/ruya-sandbox-escape.service was not written" \
+    "the fixture: ~/.config/environment.d/ruya-sandbox-escape.conf was not written" \
+    "the fixture: ~/.local/share/dbus-1/services/org.ruyaos.SandboxEscape.service was not written" \
+    "as ruya-p1: a user override re-grants them" "with the user override: org.freedesktop.Flatpak is not reachable" \
+    "Launch Steam: ok" "Steam's sandbox runs (app-flatpak-com.valvesoftware.Steam-77.scope" "Steam still runs" "ALL CHECKS PASSED"; do
+    expect_contains "platform sandbox: $want" "$out" "$want"
+done
+expect_lacks "platform sandbox: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$sb/home/.config" ] && [ ! -e "$sb/home/.local" ] && pass "platform sandbox: the folders it made in the home and the user override are gone" \
+    || fail "platform sandbox: left behind in the home: $(cd "$sb/home" && find . | tr '\n' ' ')"
+out="$(sandbox)"
+expect_contains "platform sandbox: no Steam (the VM): an info line, not a FAIL" "$out" "info: Steam is not installed (the VM has none)"
+expect_contains "platform sandbox: no Steam still passes" "$out" "ALL CHECKS PASSED"
+for case in "link:FAIL: $sb/global: '/etc/elsewhere'" "file:FAIL: $sb/no-such-file is missing or empty" \
+    "nouser_file:FAIL: $sb/no-user: 'root 755', entries 'stray '" "nouser_mode:FAIL: $sb/no-user: 'ruya-p1 777'" \
+    "env:FAIL: ruya-p1's user manager has no FLATPAK_USER_DIR=$sb/no-user" "noprobe:FAIL: the fixture: the fixture's probe did not run" \
+    "proxy:FAIL: the fixture: no filtered session bus" "flatpak:FAIL: the fixture: the fixture reached org.freedesktop.Flatpak" \
+    "session_bus:FAIL: the fixture: the fixture reached systemd1 on the session bus" "runtime_bus:FAIL: the fixture: the fixture reached systemd1 on the runtime-bus bus" \
+    "system_bus:FAIL: the fixture: the fixture reached systemd1 on the system bus" "host:FAIL: the fixture: the host's /usr is visible" \
+    "xdg_run:FAIL: the fixture: \$XDG_RUNTIME_DIR/systemd/private or notify is visible" \
+    "write:FAIL: the fixture: the fixture wrote ~/.config/systemd/user/ruya-sandbox-escape.service" \
+    "regrant:FAIL: with the user override: the fixture reached org.freedesktop.Flatpak" \
+    "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
+    "steam_noscope:FAIL: no Steam scope 3 s after the Launch" "steam_dies:FAIL: Steam ended after its start"; do
+    out="$(FAKE_STEAM=1 FAKE_BUG="${case%%:*}" sandbox)"
+    expect_contains "platform sandbox: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform sandbox: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(FAKE_STEAM=1 FAKE_BUG=regrant sandbox)"
+expect_contains "platform sandbox: regrant: the fixture alone still passes (only the override re-grants)" "$out" "PASS: the fixture: org.freedesktop.Flatpak is not reachable"
 
 #@@ section play-fixes
 # --- RUY-1318: vm-play-check.sh fixes found by the 0.0.110 queue --------------------------------------------

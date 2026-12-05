@@ -193,11 +193,13 @@ RUN test -x /usr/lib/ruyaos/play/launcher/bin/ruya-play-launch \
 # The SELinux modules (ADR-036; RUY-999 labels the runner trees textrel_shlib_t) only change the
 # policy here: no file is labelled at build time. ostree labels every file of /usr from the final
 # image's policy when bootc turns the image into the deployment, so the runners copied above get it.
+# /usr/share/ruyaos/flatpak/no-user is the empty Flatpak user directory of every profile (ADR-048
+# A15 amendment (c), user.conf.d/50-ruyaos-flatpak.conf); git keeps no empty folder, so it is made here.
 ARG RUYA_VERSION=0.0.0-dev
 RUN --mount=type=bind,source=image/build,target=/ctx/build \
     --mount=type=bind,source=image/rootfs,target=/ctx/rootfs \
     cp -r --no-preserve=mode,ownership /ctx/rootfs/. / \
-    && mkdir -p /usr/lib/ruyaos \
+    && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \
     && echo "${RUYA_VERSION}" > /usr/lib/ruyaos/version \
     && chmod 0755 /usr/libexec/ruyaos/wait-shell-ready /usr/libexec/ruyaos/grub-menu-sync /usr/lib/greenboot/check/required.d/*.sh \
     && for f in /usr/bin/pkexec /usr/bin/pam_timestamp_check; do if [ -e "$f" ]; then chmod u-s,g-s "$f"; fi; done \

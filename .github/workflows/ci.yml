@@ -89,6 +89,8 @@ jobs:
           pwsh -NoProfile -File scripts/lint-app-table.ps1 -SelfTest
       - name: Private state lint (the PIN store hidden from every other root unit, RUY-1130)
         run: pwsh -NoProfile -File scripts/lint-private-state.ps1 -SelfTest
+      - name: Flatpak global override lint (the baseline's denies, ADR-048 A15, RUY-1456)
+        run: pwsh -NoProfile -File scripts/lint-flatpak-global.ps1 -SelfTest
 
   services:
     runs-on: ubuntu-24.04

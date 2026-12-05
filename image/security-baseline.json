@@ -387,5 +387,61 @@
       "domain": "xserver_t",
       "reason": "RUY-436 (ADR-034): the X server of an X11-only app, started on demand by the app's helper as the profile user. Fedora's policy labels /usr/bin/Xwayland xserver_t (seen on the Dell spike, RUY-1); the image adds no module for it. RUY-20 (SELinux domains for the ruya-* services) does not cover it: Xwayland is not a ruya-* process. Confirm on the first VM run of vm-x11-check.sh."
     }
+  ],
+  "flatpak_global_denies": [
+    {
+      "token": "--no-talk-name=org.freedesktop.Flatpak",
+      "reason": "flatpak-spawn --host runs a host process as the profile user (RUY-1452: ProtonPlus and pupgui2 did)"
+    },
+    {
+      "token": "--no-talk-name=org.freedesktop.systemd1",
+      "reason": "StartTransientUnit on the user bus starts a host unit as the profile user"
+    },
+    {
+      "token": "--nosocket=session-bus",
+      "reason": "the unfiltered user bus reaches systemd1, the Flatpak session helper and every other user service"
+    },
+    {
+      "token": "--nosocket=system-bus",
+      "reason": "the unfiltered system bus; apps keep the filtered proxy, so --system-talk-name=org.ruyaos.Platform1 still works"
+    },
+    {
+      "token": "--nofilesystem=host",
+      "reason": "writes ~/.config/systemd/user and ~/.config/environment.d: code at the next user-manager start (RUY-1452: ProtonPlus and zsnes did)"
+    },
+    {
+      "token": "--nofilesystem=host-os",
+      "reason": "the host's /usr, /etc and /lib under /run/host: the host's binaries next to a writable home"
+    },
+    {
+      "token": "--nofilesystem=home",
+      "reason": "the whole home folder, its user units, environment.d and D-Bus service files included"
+    },
+    {
+      "token": "--nofilesystem=xdg-config",
+      "reason": "~/.config: systemd/user and environment.d"
+    },
+    {
+      "token": "--nofilesystem=xdg-data",
+      "reason": "~/.local/share: user units, D-Bus service files and .desktop Exec lines"
+    },
+    {
+      "token": "--nofilesystem=xdg-run/bus",
+      "reason": "the user bus socket itself, past the filtering proxy (by reasoning, RUY-1452)"
+    },
+    {
+      "token": "--nofilesystem=xdg-run/systemd",
+      "reason": "the user manager's private socket and notify sockets (by reasoning, RUY-1452)"
+    }
+  ],
+  "flatpak_run_sockets": [
+    {
+      "path": "xdg-run/pipewire-0",
+      "reason": "PipeWire's socket: Steam asks for it read-only (Flathub metadata on the Dell, 2026-12-05); the console's sound route for apps that use PipeWire directly"
+    },
+    {
+      "path": "/run/udev",
+      "reason": "the udev database, read-only: Steam (and SDL) find controllers and their hotplug through it (Steam's Flathub metadata asks /run/udev:ro); the control sockets in it are root-only"
+    }
   ]
 }
