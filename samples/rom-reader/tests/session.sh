@@ -1,0 +1,116 @@
+#!/bin/sh
+# SPDX-License-Identifier: CC0-1.0
+#
+# The steps of `make test`, inside the private bus of tests/run.sh: session.sh <sample> <mock>.
+# The reader uses the system bus as on a console; here that is the private bus. The scenario's
+# collection (tests/scenario.json) holds a cue set of three members and a cartridge; its bytes are
+# a few words of text, never a ROM.
+set -eu
+
+here=$1
+mock=$2
+reader="$here/rom-reader"
+work=$(mktemp -d)
+mock_pid=
+reader_pid=
+cleanup() {
+    [ -z "$reader_pid" ] || kill "$reader_pid" 2>/dev/null || true
+    [ -z "$mock_pid" ] || kill "$mock_pid" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+export XDG_RUNTIME_DIR="$work/run"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
+cue=0123456789abcdef0123456789abcdef
+cart=fedcba9876543210fedcba9876543210
+
+fail() {
+    echo "rom-reader test: FAILED: $*" >&2
+    for log in "$work"/*.log; do
+        [ -f "$log" ] || continue
+        echo "--- $(basename "$log")" >&2
+        cat "$log" >&2
+    done
+    exit 1
+}
+
+# wait_for <log> <text>: until the text is in the log, at most 10 s.
+wait_for() {
+    i=0
+    while ! grep -qF -- "$2" "$work/$1" 2>/dev/null; do
+        i=$((i + 1))
+        [ "$i" -le 100 ] || fail "'$2' did not appear in $1 within 10 s"
+        sleep 0.1
+    done
+}
+
+# has <log> <text>: the text is in the finished log.
+has() {
+    grep -qF -- "$2" "$work/$1" || fail "'$2' is not in $1"
+}
+
+# finish <log>: waits for the reader and wants exit status 0.
+finish() {
+    code=0
+    wait "$reader_pid" || code=$?
+    reader_pid=
+    [ "$code" -eq 0 ] || fail "the reader exited $code ($1)"
+}
+
+sha1_of() {
+    printf '%s' "$1" | sha1sum | cut -d' ' -f1
+}
+
+# 1. No service on the bus: the reader says so and exits 0.
+"$reader" --pick psx > "$work/alone.log" 2>&1 || fail "the reader failed with no service"
+has alone.log "no Platform service: no ROM to read"
+
+# 2. The mock on the bus. The reader asks for a pick; the player picks the cue set, only this time.
+"$mock" --scenario "$here/tests/scenario.json" --state "$work/state" 2> "$work/mock.log" &
+mock_pid=$!
+"$mock" wait 10 2>> "$work/mock.log" || fail "the mock did not start"
+"$reader" --pick psx > "$work/pick.log" 2>&1 &
+reader_pid=$!
+wait_for pick.log "RequestRomAccess: ok"
+answer=$("$mock" answer once "$cue" 2>> "$work/mock.log") || fail "the mock could not answer"
+[ "$answer" = ok ] || fail "AnswerAccess answered '$answer', not 'ok'"
+finish pick.log
+has pick.log "RomAccessResponse: ok"
+has pick.log "ListRoms(held): ok, 1 entries"
+has pick.log "entry $cue: Mock Disc (psx), 3 members"
+has pick.log "OpenRom $cue: ok"
+has pick.log "member Mock Disc.cue: "
+has pick.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track"), as the record says"
+has pick.log "member Mock Disc (Track 2).bin: 11 bytes, sha1 $(sha1_of "audio track"), as the record says"
+if grep -qF "NOT as the record says" "$work/pick.log"; then fail "a member is not as its record says"; fi
+# The path to open is the cue's link (the first member), never the primary data track's.
+has pick.log "open this: $XDG_RUNTIME_DIR/ruya-roms/$cue/Mock Disc.cue"
+has pick.log "through the folder: Mock Disc (Track 2).bin reads as its fd"
+has pick.log "done"
+
+# 3. The same instance holds the set this time: --held reads it without asking.
+"$reader" --held > "$work/held.log" 2>&1 || fail "the reader failed reading what it holds"
+has held.log "ListRoms(held): ok, 1 entries"
+has held.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track"), as the record says"
+has held.log "done"
+
+# 4. Without permission: another app asks, the player says no. It exits 0 with no ROM.
+RUYA_MOCK_APP=other "$reader" --pick nes > "$work/deny.log" 2>&1 &
+reader_pid=$!
+wait_for deny.log "RequestRomAccess: ok"
+answer=$("$mock" answer deny --app org.example.Other 2>> "$work/mock.log") || fail "the mock could not answer"
+[ "$answer" = ok ] || fail "AnswerAccess deny answered '$answer', not 'ok'"
+finish deny.log
+has deny.log "RomAccessResponse: cancelled"
+has deny.log "no ROM: the player gave none"
+if grep -qF "OpenRom" "$work/deny.log"; then fail "the reader opened a ROM it was not given"; fi
+
+# 5. That app holds nothing: --held has nothing to read, and the cartridge is not its to open.
+RUYA_MOCK_APP=other "$reader" --held > "$work/none.log" 2>&1 || fail "the reader failed holding nothing"
+has none.log "ListRoms(held): ok, 0 entries"
+has none.log "no ROM held: nothing to read"
+if grep -qF "$cart" "$work/none.log"; then fail "the other app saw the cartridge"; fi
+
+echo "rom-reader test: ok"

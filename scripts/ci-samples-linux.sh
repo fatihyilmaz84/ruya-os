@@ -4,7 +4,9 @@
 # CI "samples" job (RUY-822): compile both .play samples, build each .play.zip with the real
 # ruya-pack and inspect it; then (RUY-158) the Platform conformance run against the developer mock
 # with its self-test, platform-demo's `make test` against the mock, and the same test with no mock
-# (it must fail and say why). Run it in Fedora 44 (the CI container, or WSL: FedoraLinux-44):
+# (it must fail and say why); (RUY-1308) rom-reader's `make test` (its folder helper's test, then
+# the reader against the mock) and the same with no mock. Run it in Fedora 44 (the CI container, or
+# WSL: FedoraLinux-44):
 #
 #     bash scripts/ci-samples-linux.sh
 #
@@ -77,6 +79,23 @@ else
     printf '%s\n' "$absent"
 fi
 make -C "$root/samples/platform-demo" clean > /dev/null
+
+# RUY-1308: the ROM door's sample, against the same mock.
+if make -C "$root/samples/rom-reader" test; then
+    summary="${summary}rom-reader: make test ok\n"
+else
+    summary="${summary}rom-reader: FAILED (make test)\n"; fail=1
+fi
+# With no mock the test must fail and say what is missing.
+if absent=$(RUYA_PLATFORM_MOCK=/nonexistent/ruya-platform-mock make -C "$root/samples/rom-reader" test 2>&1); then
+    summary="${summary}rom-reader: FAILED (make test passed with no mock)\n"; fail=1
+elif printf '%s\n' "$absent" | grep -q "no Platform mock at /nonexistent/ruya-platform-mock"; then
+    summary="${summary}rom-reader: with no mock it fails and says so\n"
+else
+    summary="${summary}rom-reader: FAILED (no readable message with no mock)\n"; fail=1
+    printf '%s\n' "$absent"
+fi
+make -C "$root/samples/rom-reader" clean > /dev/null
 
 echo "== ci-samples summary =="
 printf '%b' "$summary"

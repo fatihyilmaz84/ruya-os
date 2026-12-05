@@ -1,0 +1,25 @@
+{
+  "app-id": "org.ruyaos.samples.RomReader",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "rom-reader",
+  "finish-args": [
+    "--system-talk-name=org.ruyaos.Platform1"
+  ],
+  "modules": [
+    {
+      "name": "rom-reader",
+      "buildsystem": "simple",
+      "build-commands": [
+        "make test-rom-set",
+        "./test-rom-set",
+        "make",
+        "make install PREFIX=/app"
+      ],
+      "sources": [
+        { "type": "dir", "path": ".", "skip": ["output", ".flatpak-builder", "build-dir", "repo", "rom-reader", "test-rom-set"] }
+      ]
+    }
+  ]
+}

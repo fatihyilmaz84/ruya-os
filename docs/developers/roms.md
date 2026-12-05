@@ -1,0 +1,125 @@
+# ROMs: the ROM door
+
+The console keeps one ROM collection for every profile (ADR-048): the player imports games from a USB drive once, and every emulator or recomp they allow reads them from there. Your app never sees the collection's folders. It asks the player through `org.ruyaos.Platform1.Roms` (*experimental*, Since 0; `api/dbus/org.ruyaos.Platform1.xml`), and gets each ROM it was given as read-only file descriptors. Everything here may still change before the first release ([The public surface](api-surface.md)).
+
+What you need:
+
+- The one bus permission every console app uses: `--system-talk-name=org.ruyaos.Platform1` in your manifest's `finish-args`. No `--filesystem` entry: a ROM never comes to you as a path in the collection.
+- Your profile must be the signed-in one. Your app is identified from its connection (its sandbox's app id and instance), never from an argument.
+- The player's answer. What they allow is stored per profile as the `rom.<sha1>`, `roms.<system>` and `roms.all` permissions ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)); "Only this time" lasts until your app's instance ends.
+
+The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, sd-bus, CC0) does all of it: it asks for one ROM, lists its record, reads every member through its fd, prints each member's name, size and SHA-1 and makes the folder an emulator core opens.
+
+## Asking for ROMs
+
+- `org.ruyaos.Platform1.Roms.RequestRomAccess` `(scope s, args a{sv}) -> (status s, request s)` asks the player. `scope` and its `args`:
+
+  | `scope` | `args` | The player is asked for |
+  |---|---|---|
+  | `pick` | `system` s (required), `several` b (default false) | one ROM of that system from the shell's picker, or up to 256 with `several` |
+  | `hash` | `system` s, `sha1s` as (1 to 16 distinct SHA-1s, 40 lowercase hex digits each) | the entries whose record hash (`hashes.sha1`, see below) is one of yours |
+  | `system` | `system` s | every ROM of that system, now and later |
+  | `all` | none | the whole collection |
+
+  `system` is an id of the console's system list (`/usr/share/ruyaos/systems.toml`, such as `nes`, `snes`, `psx`). Any other key, a missing one or another type is `invalid-argument`, and so is an `args` dict of more than 2 keys, a key of more than 16 bytes, a string (or an array element) of more than 64 bytes or an array of more than 16 elements. The answer only says whether the request was opened: `ok` and a request id (32 lowercase hex digits, opaque). One request per instance at a time.
+- `org.ruyaos.Platform1.Roms.RomAccessResponse` `(request s, status s, roms as)` is the outcome, sent to your instance's connections alone and always after `RequestRomAccess` answered the id. Set up the signal match **before** you call. `ok`: access is granted; for `pick` and `hash`, `roms` holds the entry ids your instance holds now; for `system` and `all` it is empty and `ListRoms` lists them. Anything else leaves `roms` empty.
+- `org.ruyaos.Platform1.Roms.CancelRomAccess` `(request s) -> (status s)` ends your own open request; it ends as `cancelled`, and the shell closes its card. Allowed from a profile that is no longer the signed-in one, so you can tidy up.
+
+For `hash`, `system` and `all` the player's stored choices are read first: a stored Don't allow ends the request as `cancelled` at once, a stored Always grants it without asking (for `hash`: the matching entries; with none the player is asked as for an unset choice), and an unset choice asks. `pick` always opens the picker. A request ends as `cancelled` after 600 s or when your instance ends. After the player cancelled or denied three requests of your instance, every further request of it ends as `cancelled` at once until the instance ends: ask when the player wants a game, not in a loop.
+
+## What your app can and cannot learn (the probe rule)
+
+The door tells your app nothing about the player's collection that the player did not give it (ADR-048 A11 point 1):
+
+- `RequestRomAccess` answers at once only for reasons that do not depend on the collection. Whether a ROM of that system or hash exists never changes its answer.
+- `RomAccessResponse` has three statuses only. `cancelled` covers every no, and you cannot tell them apart: the player cancelled or chose Don't allow, a stored no, nothing matched and the player imported nothing, your instance's earlier refusals, your own `CancelRomAccess`, the instance ended, the time ran out. Treat it as "no ROM" and offer to ask again later.
+- `ListRoms` and `OpenRom` outside a grant answer `not-allowed`, whether or not the system has entries or the id exists. `not-found` is only for an id your instance holds whose entry the player has since deleted.
+
+## Listing and opening
+
+- `org.ruyaos.Platform1.Roms.ListRoms` `(scope s, offset u, limit u) -> (status s, roms aa{sv})` lists what you may open, ordered by system, then title, then id: `held` (what your instance holds this time: a pick, a hash match, the ROM it was started with), a system id (with `roms.<system>` or `roms.all` allowed) or `all` (with `roms.all` allowed). `offset` skips that many; at most `limit` come back, capped at 500; a page past the end is `ok` and empty. Each record (a{sv}) has exactly these keys:
+
+  | Key | Type | What it is |
+  |---|---|---|
+  | `id` | s | the entry id (32 lowercase hex); what `OpenRom` takes |
+  | `title` | s | the display title |
+  | `system` | s | its system id |
+  | `region` | s | the region, as the identification database names it; absent when unknown |
+  | `hashes` | a{ss} | the **primary** member's hashes: `sha1` always, `crc32` and `md5` when known, lowercase hex. The primary is the file itself; for a cue or gdi set its first data track; for an m3u set its first disc's primary. This is the hash `hash` requests and the `rom.<sha1>` permission match. |
+  | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes as above) |
+  | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
+
+- `org.ruyaos.Platform1.Roms.OpenRom` `(id s) -> (status s, members a(sh))` gives one read-only fd per member, each with its file name, in the record's `members` order. A multi-disc or multi-track set is one entry and always comes whole, in one reply: at most **128 members** (a 99-track disc and its cue fit). The console keeps no fd after its reply. **Your fds stay valid until you close them**, also when the player takes the permission back while you play; the next `OpenRom` of that entry is then `not-allowed`. One `OpenRom` per instance at a time (`busy`), and the console holds at most 512 fds in flight for every app together (`rate-limited`: try again shortly).
+- `org.ruyaos.Platform1.Roms.OpenRomArt` `(id s) -> (status s, art h)` (box art) is declared and **planned**: today the call fails with the D-Bus error `UnknownMethod`.
+
+The sample reads the record of what it holds with one `ListRoms("held", 0, 500)`, then opens each entry once. An fd that arrives in a message belongs to the message: duplicate it, with close-on-exec, before you let the message go:
+
+```c
+/* sample: samples/rom-reader/src/rom-reader.c */
+    r = sd_bus_message_enter_container(reply, 'a', "(sh)");
+    while (r >= 0 && (r = sd_bus_message_read(reply, "(sh)", &name, &fd)) > 0) {
+        /* ... */
+        out[n].fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+```
+
+Read a member from its fd with `pread` or `read`; the sample hashes every member from offset 0 and compares the size and SHA-1 with the record.
+
+## Statuses
+
+Every status is a stable string ([`org.ruyaos.Platform1.xml`](../../api/dbus/org.ruyaos.Platform1.xml) lists them all). By call:
+
+| Call | Statuses |
+|---|---|
+| `RequestRomAccess` | `ok`, `not-an-app` (not a sandboxed app of a signed-up profile), `invalid-argument`, `not-allowed` (your profile is not the signed-in one), `busy` (your instance has a request open), `rate-limited`, `failed` |
+| `RomAccessResponse` | `ok`, `cancelled`, `failed` (an internal error, or your instance holds as many ROMs as it may this time: 256) |
+| `CancelRomAccess` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed` (not your instance's open request, unknown or another's alike), `rate-limited`, `failed` |
+| `ListRoms` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `rate-limited`, `failed` |
+| `OpenRom` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `not-found`, `busy`, `rate-limited`, `failed`; `unavailable` (a held entry whose drive is absent) is declared and not returned yet |
+
+Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing.
+
+## Sets: multi-disc and multi-track games
+
+A game on several discs (an m3u playlist), or a disc image of several tracks (a cue or a gdi with its bin, raw or iso files), is **one** entry: it is granted, listed, opened, moved and deleted whole. Its members come in one order, in `ListRoms` and `OpenRom` alike (ADR-048 A11 point 7):
+
+1. the set's descriptor first (the `.m3u`, `.cue` or `.gdi`),
+2. then the files it names, in its order; for an m3u, each disc followed by its own tracks.
+
+A single file is its only member. **The first member is the one to open**: give your core the descriptor, never the primary. The primary (whose hashes are the record's, the one a `hash` request matches) is a data track or a disc, and is never first in a set.
+
+How a game changes discs is your app's job (owner, 2026-11-29): the console hands over every member of the set, and your emulator or recomp decides when it needs disc 2 and switches to it, by the m3u's list or by its own menu.
+
+## Opening a set by path
+
+An emulator core usually wants a path, and a cue or an m3u names its other files by name, next to itself. The members do not sit side by side anywhere your app can see, and their fds have no names you could pass along. `ruya_rom_materialise_set()` builds a folder where they do: one symbolic link per member, named as the member, to `/proc/self/fd/<fd>`, in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/` (0700), and gives you the path of the first member's link. It never reads or parses a descriptor, so it works the same for every format.
+
+There is no console client library yet: the function is a CC0 C file in the sample, [`samples/rom-reader/src/ruya-rom-set.c`](../../samples/rom-reader/src/ruya-rom-set.c) with its header, which you copy into your app. A later version of the console carries the same function in a versioned library, with the same behaviour, and a `Roms` type for QML apps (*planned*, ADR-048 A11 point 7).
+
+```c
+/* sample: samples/rom-reader/src/rom-reader.c */
+    err = ruya_rom_materialise_set(e->id, members, (size_t)n, path, sizeof path);
+```
+
+Each call builds the folder afresh: a new folder is filled, then put in place of the old one, so no link of an earlier call survives. It refuses (`-EINVAL`) an entry id that is not 32 lowercase hex, no member or more than 128, and a member name that is empty, `.`, `..`, has a `/` or is there twice; `-EBADF` for an fd that is not open; `-ENOENT` without `XDG_RUNTIME_DIR`.
+
+The rules your app keeps:
+
+- **Open the path you are given, as it is. Never canonicalise it** (`realpath`, `readlink -f`, a framework's "absolute path"): the links point into `/proc/self/fd`, and next to the real file the other members are not there, so a cue's `FILE` lines would not resolve. The sample's test shows it with members in different folders and deleted after they were opened.
+- **`/proc/self` is the opener's.** The links work for the process that holds the fds. A core in a child process must inherit them: clear close-on-exec on each fd and keep the same numbers.
+- **Keep the fds open while the set is in use.** After you close them the links point nowhere; the folder is rebuilt by your next call.
+- **Members are plain names.** A descriptor that names a file in a sub-folder (`sub/track.bin`) or by an absolute path cannot resolve in the folder; the console's importer refuses such sets.
+- **Opening a link opens the member's file again**, read-only (a new open, not your fd). That works because the collection keeps its files readable (mode 0644); write nothing to them.
+
+## Started to play a ROM
+
+*Experimental*; built in the service (RUY-1414), the shell's Play button is **planned**. When the player plays a ROM game with your emulator (an app whose metainfo lists the game's system in `x-ruya-systems`, see [AppStream metadata](appstream-metadata.md), and that the player chose for that system or game), the console grants your next instance that one ROM. You get no launch argument: call `org.ruyaos.Platform1.Lifecycle.Register`, then `ListRoms("held")`, and open the one entry it lists with `OpenRom` (the sample's `rom-reader --held`). The grant may be bound shortly after you start: if `ListRoms("held")` is empty, ask again (a `HeldChanged` signal that tells you is planned, ADR-048 A15, RUY-1455). The developer mock does not simulate a launch grant yet. Being the only installed emulator for a system is not enough: the player is asked first and the choice is stored. When your app already runs for the profile, the console does not start a second instance, and the running one is not granted the new ROM.
+
+## The player's side, and testing
+
+The player's side is **planned**: the shell's request card and picker are not built yet (spec 03 section 4.4), so today on a console a request that needs the player's answer waits and ends as `cancelled` after 600 s; one that a stored choice answers (Always, Don't allow) ends at once.
+
+Off the console, the developer mock serves the door over the collection your scenario file lists, and you answer as the player would with `ruya-platform-mock answer` ([Testing and debugging](testing-and-debugging.md#testing-the-platform-api-off-the-console)). The sample's `make test` does exactly that: the folder helper's own test first (no bus), then the reader with no service (it says so and exits 0), a pick answered "only this time" and read whole, the same instance reading what it holds, and another app the player says no to. `bash scripts/conformance.sh` runs the console's conformance cases for the door, a set of 128 members included.
+
+## Sources
+
+Written on 2026-12-05 for RUY-1308 against: `api/dbus/org.ruyaos.Platform1.xml` (the Roms interface, its statuses and the member order) and `api/dbus/org.ruyaos.GameData1.xml` (the Entry record); `docs/specs/00-overview.md` ADR-048 A10, A11 (point 1, the probe rule; point 7 and its amendment, the member order and the helper) and A15; `services/ruya-platform/src/roms.rs`, `src/roms_dbus.rs` and `src/mock.rs` (the scenario's set order); `services/ruya-romimport/src/sets.rs` (the order the importer gives a set); `samples/rom-reader` (its `make test`, written for the Fedora samples job; it was not run on this Windows host when this was written). The ROM door section of [Permissions and sandbox](permissions-and-sandbox.md) moved here (it was written on 2026-11-29 for RUY-1357, and the launch paragraph for RUY-1414).

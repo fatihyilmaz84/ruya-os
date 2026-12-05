@@ -112,10 +112,12 @@ pub struct ScenarioEntry {
     /// Its region, as an identification database names it; absent: unknown (the record has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
-    /// The member whose SHA-1 is the record's (ADR-048 A10 point 6: for an m3u its first disc).
+    /// The member whose SHA-1 is the record's (ADR-048 A10 point 6: for an m3u its first disc);
+    /// 0 for a single file, more than 0 in a set (never its descriptor).
     #[serde(default, skip_serializing_if = "is_first")]
     pub primary: usize,
-    /// 1 to 128 members, in OpenRom's order.
+    /// 1 to 128 members, in OpenRom's order: a set's descriptor (m3u, cue or gdi) first, then the
+    /// files it names (ADR-048 A11 point 7).
     pub members: Vec<ScenarioMember>,
 }
 
@@ -194,6 +196,23 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
         }
         if m.file.is_some() == m.text.is_some() {
             return Some(format!("{:?} needs exactly one of file and text", m.name));
+        }
+    }
+    // The order OpenRom serves (ADR-048 A11 point 7): a set's descriptor first, the one an app
+    // opens, and its primary among the files the descriptor names; a single file is its own
+    // primary (0, the only one the check above lets through). The descriptor rule is the import
+    // helper's (`ruya_ids::set_kind`), never a copy.
+    if e.members.len() > 1 {
+        if ruya_ids::set_kind(&e.members[0].name).is_none() {
+            return Some(format!(
+                "a set's first member is its descriptor (m3u, cue or gdi), not {:?}",
+                e.members[0].name
+            ));
+        }
+        if e.primary == 0 {
+            return Some(
+                "a set's primary is a file its descriptor names, never the descriptor".into(),
+            );
         }
     }
     None
@@ -1262,14 +1281,66 @@ mod tests {
         assert!(Scenario::parse(&twice.to_string())
             .expect_err("refused")
             .contains("twice"));
-        // The largest entry passes.
+        // The largest entry passes: a cue and 127 tracks, its primary the first track.
         let most: Vec<serde_json::Value> = (0..MAX_ENTRY_MEMBERS)
-            .map(|n| serde_json::json!({"name": format!("t{n}.bin"), "text": "x"}))
+            .map(|n| match n {
+                0 => serde_json::json!({"name": "t.cue", "text": "x"}),
+                n => serde_json::json!({"name": format!("t{n}.bin"), "text": "x"}),
+            })
             .collect();
         let mut v = base.clone();
         v["entries"][0]["members"] = most.into();
-        v["entries"][0]["primary"] = 0.into();
         assert!(Scenario::parse(&v.to_string()).is_ok());
+    }
+
+    /// RUY-1308 (ADR-048 A11 point 7): OpenRom's first member is the one an app opens, so a set
+    /// the scenario serves starts with its descriptor and its primary is a file the descriptor
+    /// names; a single file is its own primary.
+    #[test]
+    fn a_set_is_served_descriptor_first() {
+        let base = with_entries();
+        let parse = |v: &serde_json::Value| Scenario::parse(&v.to_string());
+        // A bin first: refused, whatever the primary.
+        let mut bin_first = base.clone();
+        let members = bin_first["entries"][0]["members"]
+            .as_array_mut()
+            .expect("members");
+        members.swap(0, 1);
+        for primary in [0, 1, 2] {
+            bin_first["entries"][0]["primary"] = primary.into();
+            assert!(
+                parse(&bin_first)
+                    .expect_err("refused")
+                    .contains("first member is its descriptor"),
+                "primary {primary}"
+            );
+        }
+        // The descriptor as the primary: refused.
+        let mut descriptor_primary = base.clone();
+        descriptor_primary["entries"][0]["primary"] = 0.into();
+        assert!(parse(&descriptor_primary)
+            .expect_err("refused")
+            .contains("never the descriptor"));
+        // Every descriptor kind, any case, leads a set.
+        for name in ["Mock Disc.cue", "Mock Disc.GDI", "Mock Disc.m3u"] {
+            let mut v = base.clone();
+            v["entries"][0]["members"][0]["name"] = name.into();
+            assert!(parse(&v).is_ok(), "{name}");
+        }
+        // A single file is its only member, whatever its name; its primary 1 names no member.
+        let mut single = base.clone();
+        single["entries"][1]["members"][0]["name"] = "Solo.cue".into();
+        assert!(parse(&single).is_ok());
+        single["entries"][1]["primary"] = 1.into();
+        assert!(parse(&single)
+            .expect_err("refused")
+            .contains("names no member"));
+        let mut two_files = base;
+        two_files["entries"][2]["members"] = serde_json::json!([{"name": "Cart.nes", "text": "a"}, {"name": "Cart.sav", "text": "b"}]);
+        two_files["entries"][2]["primary"] = 1.into();
+        assert!(parse(&two_files)
+            .expect_err("refused")
+            .contains("first member is its descriptor"));
     }
 
     /// The mock knows the image's systems: one source with the console's `roms.<system>` keys.

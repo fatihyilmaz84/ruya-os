@@ -70,9 +70,9 @@ jobs:
       - name: Test lint
         run: pwsh -NoProfile -File scripts/lint-tests.ps1
       - name: Developer guide lint
-        # platform-demo's test needs a bus that passes ProcessFD (the developer mock, RUY-158);
-        # this runner's dbus has none, so the Fedora `samples` job runs it.
-        run: pwsh -NoProfile -File scripts/lint-dev-docs.ps1 -Samples -SkipSample platform-demo
+        # platform-demo's and rom-reader's tests need a bus that passes ProcessFD (the developer
+        # mock, RUY-158, RUY-1308); this runner's dbus has none, so the Fedora `samples` job runs them.
+        run: pwsh -NoProfile -File scripts/lint-dev-docs.ps1 -Samples -SkipSample platform-demo,rom-reader
       - name: VM check lint
         run: pwsh -NoProfile -File scripts/lint-vm-checks.ps1
       - name: Shared-homes lint (user names only from ruya-ids, RUY-1021; flatpak run only from ruya-flatpak, RUY-1453)
@@ -148,7 +148,8 @@ jobs:
         run: bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest
 
   # RUY-822: compile both .play samples, build each zip with the real ruya-pack and inspect it.
-  # RUY-158: the Platform conformance run against the developer mock, and platform-demo's test.
+  # RUY-158: the Platform conformance run against the developer mock, and platform-demo's test;
+  # RUY-1308: rom-reader's test (its folder helper's test, then the reader against the mock).
   samples:
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44

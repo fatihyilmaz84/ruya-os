@@ -5657,6 +5657,112 @@ for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash
     expect_contains "platform roms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
+#@@ section platform-rom-reader
+# RUY-1308: vm-platform-check.sh rom-reader (ADR-048 A11 point 7): the sample as a Flatpak reads the seeded set it was
+# picked. A fake collection with the seeder's two-disc set, a fake busctl (Session1's Launch and Stop, the shell's
+# ListAccessRequests and AnswerAccess) and the sample: launched, it writes its request line; answered, it writes what
+# the real rom-reader prints, read from the plant. FAKE_BUG breaks one fact.
+echo "== vm-platform-check.sh rom-reader: the sample reads a picked set in a sandbox (RUY-1308) =="
+rr="$tmp/platrr"; mkdir -p "$rr/bin" "$rr/home"
+rr_set=c0ffee00000000000000000000000016; rr_one=c0ffee00000000000000000000000017
+mkdir -p "$rr/coll/nes/$rr_set" "$rr/coll/nes/$rr_one"
+for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do echo "bytes of $m" > "$rr/coll/nes/$rr_set/$m"; done
+echo "one cart" > "$rr/coll/nes/$rr_one/one.nes"
+printf '#!/bin/sh\necho the sample\n' > "$rr/rom-reader"
+cat > "$rr/app.sh" <<'APPEOF'
+#!/bin/bash
+# The sample's output, one phase per call: launch (its request), answer (what it read).
+d="$FAKE_HOME/.var/app/org.ruyaos.TestRomReader/data"; log="$d/platform.log"; mkdir -p "$d"
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+set="$FAKE_SET"; dir="$FAKE_DIR/coll/nes/$set"
+case "$1" in
+launch)
+    if has no_request; then echo "RequestRomAccess: not-allowed" >> "$log"; else echo "RequestRomAccess: ok" >> "$log"; fi ;;
+answer)
+    if has cancelled; then printf 'RomAccessResponse: cancelled\nno ROM: the player gave none\n' >> "$log"; exit 0; fi
+    printf 'RomAccessResponse: ok\nListRoms(held): ok, 1 entries\nOpenRom %s: ok\n' "$set" >> "$log"
+    for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do
+        has short_set && [ "$m" = d2.bin ] && continue
+        sha="$(sha1sum "$dir/$m" | cut -d' ' -f1)"
+        has wrong_sha && [ "$m" = d1.bin ] && sha=0000000000000000000000000000000000000000
+        if has not_record && [ "$m" = d2.cue ]; then
+            echo "member $m: $(wc -c < "$dir/$m" | tr -d ' ') bytes, sha1 $sha, NOT as the record says" >> "$log"
+        else
+            echo "member $m: $(wc -c < "$dir/$m" | tr -d ' ') bytes, sha1 $sha, as the record says" >> "$log"
+        fi
+    done
+    first=set.m3u; has primary_path && first=d1.bin
+    echo "open this: /run/user/1001/ruya-roms/$set/$first" >> "$log"
+    for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do
+        has short_set && [ "$m" = d2.bin ] && continue
+        if has folder_bad && [ "$m" = d1.bin ]; then echo "through the folder: $m does not read as its fd" >> "$log"
+        else echo "through the folder: $m reads as its fd" >> "$log"; fi
+    done
+    has no_done || echo done >> "$log" ;;
+esac
+APPEOF
+cat > "$rr/bin/busctl" <<'SHIMEOF'
+#!/bin/bash
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
+inst=ruya-app-ruya-p1-org.ruyaos.TestRomReader.service
+req=0123456789abcdef0123456789abcdef
+case "$6" in
+Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
+ListAccessRequests) if has no_listed; then echo 'saa{sv} "ok" 0'; else echo "saa{sv} \"ok\" 1 4 \"request\" s \"$req\" \"profile\" s \"p1\" \"app\" s \"org.ruyaos.TestRomReader\" \"scope\" s \"pick\""; fi ;;
+AnswerAccess)
+    echo "$7 $8 $9 ${10} ${11}" >> "$FAKE_DIR/answers"
+    if has answer_refused || [ "$8" != "$req" ]; then echo 's "invalid-argument"'; else bash "$FAKE_DIR/app.sh" answer; echo 's "ok"'; fi ;;
+ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
+Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
+*) echo 's "ok"' ;;
+esac
+SHIMEOF
+printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$rr/bin/flatpak"
+printf '#!/bin/sh\nexit 0\n' > "$rr/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$rr/bin/ldd"
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$rr/bin/getent"
+# The seeder: the ids (the set's first) and a seed that plants without big; clean as on the guest.
+printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ -z "$2" ] && echo "ALL CHECKS PASSED" ;; esac\nexit 0\n' \
+    "$rr_set" "$rr_one" > "$rr/roms-check.sh"
+chmod +x "$rr/bin"/* "$rr/rom-reader"
+platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
+    rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
+    FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
+        PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
+}
+out="$(platrr)"
+d1sha="$(sha1sum "$rr/coll/nes/$rr_set/d1.bin" | cut -d' ' -f1)"
+for want in "GameData1 holds the seeded nes entries" "the rom-reader fixture is built" "Launch rom-reader: ok" \
+    "RequestRomAccess(\"pick\") from the sandbox: ok" "ListAccessRequests as the shell names the request" \
+    "AnswerAccess once $rr_set: ok" "RomAccessResponse: ok" \
+    "member d1.bin: 16 bytes, sha1 $d1sha, as the record says" "d2.bin opens by its name next to the path" \
+    "the seeded set has its five members" "the path to open is the m3u's link in the app's runtime folder" \
+    "rom-reader is done" "ALL CHECKS PASSED"; do
+    expect_contains "platform rom-reader: $want" "$out" "$want"
+done
+expect_lacks "platform rom-reader: no FAIL when all is well" "$out" "FAIL"
+expect_contains "platform rom-reader: the answer is once, with the set alone" "$(cat "$rr/answers")" "ssas 0123456789abcdef0123456789abcdef once 1 $rr_set"
+[ ! -e "$rr/running" ] && pass "platform rom-reader: the app is stopped at the end" || fail "platform rom-reader: the app is left running"
+for case in "no_request:FAIL: RequestRomAccess from the sandbox: 'RequestRomAccess: not-allowed'" \
+    "no_listed:FAIL: ListAccessRequests as the shell names no request" \
+    "answer_refused:FAIL: AnswerAccess once $rr_set: s \"invalid-argument\"" \
+    "cancelled:FAIL: RomAccessResponse: 'RomAccessResponse: cancelled'" \
+    "wrong_sha:FAIL: rom-reader on d1.bin: 'member d1.bin: 16 bytes, sha1 0000" \
+    "not_record:FAIL: a member is not as its record says" \
+    "folder_bad:FAIL: through the folder, d1.bin: 'through the folder: d1.bin does not read as its fd'" \
+    "short_set:FAIL: rom-reader on d2.bin: '', want" \
+    "primary_path:FAIL: the path to open: 'open this: /run/user/1001/ruya-roms/$rr_set/d1.bin'" \
+    "no_done:FAIL: rom-reader did not finish"; do
+    out="$(FAKE_BUG="${case%%:*}" platrr)"
+    expect_contains "platform rom-reader: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform rom-reader: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(platrr "$rr/none"; echo "exit $?")"
+expect_contains "platform rom-reader: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no rom-reader at $rr/none: build it in FedoraLinux-44"
+expect_contains "platform rom-reader: without the built sample it exits 2" "$out" "exit 2"
+
 #@@ section platform-sandbox
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell

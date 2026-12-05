@@ -255,7 +255,12 @@
                                 itself; for cue/gdi the first data track; for m3u the first disc's
                                 primary)
            members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
-                                in bytes, its hashes as above)
+                                in bytes, its hashes as above); the order is a set's descriptor
+                                (m3u, cue or gdi) first, then the files it names, in its order
+                                (an m3u: each disc followed by its tracks); a single file is its
+                                only member. The first member is the one to open; the primary,
+                                whose hashes are the record's, is never first in a set (ADR-048
+                                A11 point 7)
            available  b         the entry can be opened now; always true for the internal
                                 collection (a drive's entries are later, RUY-1420)
 
@@ -273,7 +278,8 @@
 
     <!-- Read-only fds of every member of the entry `id`, one per member in the record's order,
          each with its file name (a multi-disc or cue/bin set is one entry and is never split; at
-         most 128 members). The service keeps no fd after its reply; the app's fds stay valid until
+         most 128 members). The order is the record's `members` order, so the first fd is the one
+         to open. The service keeps no fd after its reply; the app's fds stay valid until
          it closes them, also when the permission is taken back later. One OpenRom in flight per
          instance (a second is "busy"), and the door holds at most 512 fds in flight for every app
          together ("rate-limited"). An id the instance holds no grant for is "not-allowed", whether
