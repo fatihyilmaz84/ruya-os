@@ -27,9 +27,10 @@
 //! - every `[Session Bus Policy]` name that talks to or owns a denied name, a wildcard
 //!   (`org.freedesktop.*`) covering one included.
 //!
-//! Read-only entries outside `/run` and `xdg-run` stay. [`negations`] leaves out what the global
-//! override already negates with the identical token; [`filesystem_escapes`] and [`bus_escapes`]
-//! name every escape, those included (a positive per-app entry would beat the global one).
+//! Read-only entries outside `/run` and `xdg-run` stay. [`floor`] negates every escape, the global
+//! override's identical tokens included (what the app keeps at most, RUY-1504); [`negations`], the
+//! per-app half, leaves those out; [`filesystem_escapes`] and [`bus_escapes`] name every escape
+//! (a positive per-app entry would beat the global one).
 
 use std::collections::BTreeSet;
 
@@ -278,30 +279,30 @@ fn granted(value: Option<&str>) -> impl Iterator<Item = &str> {
         .filter(|e| !e.starts_with('!'))
 }
 
-/// The per-app floor of a metadata or override keyfile: one `flatpak override` negation for every
-/// granted entry that escapes and that the global override does not negate with the identical
-/// token, sorted, each once (`--nofilesystem=<path>` without the mode, `--no-talk-name=<name>`).
-/// A text the keyfile reader cannot read is an error: the caller fails rather than deploy an app
-/// whose floor it does not know.
-pub fn negations(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
+/// The sandbox floor of a metadata or override keyfile: one `flatpak override` negation for every
+/// granted entry that escapes, the global override's own tokens included, sorted, each once
+/// (`--nofilesystem=<path>` without the mode, `--nosocket=<name>`, `--no-talk-name=<name>`). What
+/// the app keeps at most once the global override and its own per-app floor ([`negations`]) are on
+/// top of it: `ruya-store` reads the console's withdrawals (`GetPermissions` `console`) from it. A
+/// text the keyfile reader cannot read is an error: the caller fails rather than guess the floor.
+pub fn floor(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
     let file = Keyfile::parse_lenient(keyfile)?;
     let mut out = BTreeSet::new();
     if let Some(context) = file.group("Context") {
         for entry in granted(context.get("filesystems")) {
-            let path = split_mode(entry).0;
-            if filesystem_escapes(entry) && !global("--nofilesystem", path) {
-                out.insert(format!("--nofilesystem={path}"));
+            if filesystem_escapes(entry) {
+                out.insert(format!("--nofilesystem={}", split_mode(entry).0));
             }
         }
         for name in granted(context.get("sockets")) {
-            if socket_escapes(name) && !global("--nosocket", name) {
+            if socket_escapes(name) {
                 out.insert(format!("--nosocket={name}"));
             }
         }
     }
     if let Some(bus) = file.group("Session Bus Policy") {
         for name in bus.keys() {
-            if bus_escapes(name, bus.get(name).unwrap_or("")) && !global("--no-talk-name", name) {
+            if bus_escapes(name, bus.get(name).unwrap_or("")) {
                 out.insert(format!("--no-talk-name={name}"));
             }
         }
@@ -309,26 +310,37 @@ pub fn negations(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
     Ok(out.into_iter().collect())
 }
 
+/// The per-app floor of a metadata or override keyfile: the [`floor`] minus what the global
+/// override already negates with the identical token ([`GLOBAL_DENIES`]), the negations the
+/// console writes into the app's own override. A text the keyfile reader cannot read is an
+/// error: the caller fails rather than deploy an app whose floor it does not know.
+pub fn negations(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
+    Ok(floor(keyfile)?
+        .into_iter()
+        .filter(|negation| !GLOBAL_DENIES.contains(&negation.as_str()))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The floor of one `filesystems` entry.
-    fn floor(entry: &str) -> Vec<String> {
+    /// The per-app negations of one `filesystems` entry.
+    fn floor_of(entry: &str) -> Vec<String> {
         negations(&format!("[Context]\nfilesystems={entry};\n")).unwrap()
     }
 
     fn negated(entry: &str) {
         let path = split_mode(entry).0;
         assert_eq!(
-            floor(entry),
+            floor_of(entry),
             vec![format!("--nofilesystem={path}")],
             "{entry} is negated"
         );
     }
 
     fn kept(entry: &str) {
-        assert!(floor(entry).is_empty(), "{entry} is kept");
+        assert!(floor_of(entry).is_empty(), "{entry} is kept");
         assert!(!filesystem_escapes(entry), "{entry} is no escape");
     }
 
@@ -376,7 +388,7 @@ mod tests {
         assert_eq!(list_items("/run/a\\;b;c"), vec!["/run/a\\;b", "c"]);
         assert_eq!(list_items("a\\\\;b"), vec!["a\\\\", "b"]);
         assert_eq!(
-            floor("/run/a\\;xdg-download"),
+            floor_of("/run/a\\;xdg-download"),
             vec!["--nofilesystem=/run/a\\;xdg-download"]
         );
         assert!(list_items("").is_empty());
@@ -594,7 +606,7 @@ mod tests {
             "xdg-run/systemd:ro",
         ] {
             assert!(filesystem_escapes(entry), "{entry}");
-            assert!(floor(entry).is_empty(), "{entry}: the global negates it");
+            assert!(floor_of(entry).is_empty(), "{entry}: the global negates it");
         }
         // Other spellings are this function's.
         negated("host/");
@@ -603,6 +615,32 @@ mod tests {
         assert!(negations(bus).unwrap().is_empty());
         assert!(socket_escapes("session-bus") && socket_escapes("system-bus"));
         assert!(!socket_escapes("wayland") && !socket_escapes("pulseaudio"));
+    }
+
+    #[test]
+    fn the_floor_holds_the_globals_tokens_and_the_per_app_half_does_not() {
+        let text = "[Context]\nfilesystems=home;xdg-download;xdg-run/x:ro;host:ro;/opt/x;\n\
+                    sockets=wayland;session-bus;\n\n[Session Bus Policy]\n\
+                    org.freedesktop.Flatpak=talk\norg.freedesktop.*=talk\na.b=talk\n";
+        let every = [
+            "--no-talk-name=org.freedesktop.*",
+            "--no-talk-name=org.freedesktop.Flatpak",
+            "--nofilesystem=home",
+            "--nofilesystem=host",
+            "--nofilesystem=xdg-run/x",
+            "--nosocket=session-bus",
+        ];
+        assert_eq!(floor(text).unwrap(), every);
+        // The per-app half: the floor minus the global's identical tokens, nothing else.
+        assert_eq!(
+            negations(text).unwrap(),
+            [
+                "--no-talk-name=org.freedesktop.*",
+                "--nofilesystem=xdg-run/x"
+            ]
+        );
+        assert!(floor("").unwrap().is_empty());
+        assert!(floor("[Context]\nnot a line\n").is_err());
     }
 
     #[test]

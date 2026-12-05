@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, record_lines, record_signatures,
 };
-use ruya_store::app::{App, JobStatus};
+use ruya_store::app::{App, JobStatus, Status};
 use ruya_store::appstream::Screenshot;
 use ruya_store::dbus::{day_record, job_record, record, DynFlatpak, StoreIface};
 use ruya_store::flatpak::{FakeFlatpak, FlatpakError, Operation, Phase};
@@ -261,5 +261,40 @@ fn store1_job_record_is_served_unchanged() {
             "status s \"ok\"",
             "title s \"Racer Deluxe\"",
         ]
+    );
+}
+
+/// RUY-1504: GetPermissions answers its four lists in this order (`assert_serves` checks the
+/// signature, not the names, so a swap of two `as` lists would pass it), and the header lists the
+/// status the permission calls answer for a console key under the service's own spelling.
+#[test]
+fn store1_get_permissions_names_its_four_lists_in_order() {
+    let xml = ruya_contract_test::read_contract("org.ruyaos.Store1.xml");
+    let method = xml
+        .split_once("<method name=\"GetPermissions\">")
+        .and_then(|(_, rest)| rest.split_once("</method>"))
+        .expect("Store1.xml has GetPermissions")
+        .0;
+    let out: Vec<&str> = method
+        .lines()
+        .filter(|l| l.contains("direction=\"out\""))
+        .filter_map(|l| l.split_once("name=\"")?.1.split_once('"'))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(
+        out,
+        [
+            "status",
+            "effective",
+            "withdrawn",
+            "withdrawable",
+            "console"
+        ]
+    );
+    let status = format!("\"{}\"", Status::ConsoleWithdrawn.as_str());
+    let header = xml.split_once("-->").expect("Store1.xml has a header").0;
+    assert!(
+        header.lines().any(|l| l.trim_start().starts_with(&status)),
+        "the header lists {status}"
     );
 }

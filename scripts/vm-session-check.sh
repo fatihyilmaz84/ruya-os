@@ -170,6 +170,25 @@ app_unit_problem() {
     return 0
 }
 # --- app_unit end
+# --- exact_attach begin
+# exact_attach <unit> <scope>: reads ruya-session's journal (-o cat) on stdin and judges the last
+# "<unit>: attached <scope> (active at READY)" or "(not yet active at READY)" line (RUY-1495, ADR-048 A15.3):
+# the run attached exactly <scope>, the scope of the instance its StatusText named. Prints "active at READY" or
+# "not yet active at READY" when it did, "problem: <what>" otherwise. vm-x11-check.sh uses this copy too.
+exact_attach() {
+    local line got
+    line="$(grep -a -F "$1: attached " | tail -1)"
+    [ -n "$line" ] || { echo "problem: no '$1: attached' line"; return 0; }
+    got="${line##*: attached }"
+    got="${got%% *}"
+    [ "$got" = "$2" ] || { echo "problem: attached $got, not $2"; return 0; }
+    case "$line" in
+        *" (active at READY)") echo "active at READY" ;;
+        *" (not yet active at READY)") echo "not yet active at READY" ;;
+        *) echo "problem: the attach line does not say whether the scope was active at READY: $line" ;;
+    esac
+}
+# --- exact_attach end
 # --- steam_pair begin
 # steam_pair: reads a ListRunning answer (busctl --json=short) on stdin and prints
 # "<steam instance>|<game instance>|<game appid>" of the first Steam instance with a game child
@@ -765,6 +784,7 @@ restart)
     wait_sig "\"member\":\"AppStarted\".*$sleeper" 30 && ok "AppStarted arrived" || bad "no AppStarted within 30 s"
     pgrep -u "$user" -f "sleep 3000" >/dev/null && ok "the app runs" || bad "no sleep process of $user"
     kill "$mon" 2>/dev/null
+    t_restart="$(date +%s)"
     systemctl restart ruya-session && ok "ruya-session restarted" || bad "restart failed"
     n=0
     until running >/dev/null 2>&1 || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
@@ -777,6 +797,17 @@ restart)
     pgrep -u "$user" -f "sleep 3000" >/dev/null && ok "the app was not touched by the restart" || bad "the app died with the restart"
     journalctl -u ruya-session -b --no-pager | grep -a "adopted $inst" | tail -1
     journalctl -u ruya-session -b --no-pager | grep -a -q "adopted $inst" && ok "the journal says it was adopted" || bad "no 'adopted' line in the journal"
+    # RUY-1495: the adoption reads the unit's StatusText and attaches the scope it names (a line since the restart).
+    run_id="$(systemctl --user -M "$user@.host" show -p StatusText --value "$inst" </dev/null 2>&1 | cat | sed -n 's/^instance=//p')"
+    n=0
+    until journalctl -u ruya-session -b --since "@$t_restart" --no-pager -o cat 2>/dev/null | grep -a -q -F "$inst: attached " \
+        || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    att="$(journalctl -u ruya-session -b --since "@$t_restart" --no-pager -o cat 2>/dev/null \
+        | exact_attach "$inst" "app-flatpak-$sleeper_unit-$run_id.scope")"
+    case "$att" in
+        problem:*) bad "the adopted run's attach (RUY-1495): ${att#problem: }" ;;
+        *) ok "the adopted run attached app-flatpak-$sleeper-$run_id, the scope its StatusText names ($att)" ;;
+    esac
     case "$(launch "$sleeper" "$pid")" in 'ss "already-running" ""') ok "a relaunch: already-running";; *) bad "relaunch after the restart";; esac
     # LaunchItem (RUY-1051): a Flatpak item is Launch; a Steam game (RUY-1067) needs Steam, which
     # the VM has not: "unknown-app".
@@ -1281,6 +1312,13 @@ check)
     else
         bad "no active scope app-flatpak-$sleeper-${run_id:-?} for the id app-run reported (scopes: $(app_scope_names "$user" | tr '\n' ' '))"
     fi
+    # RUY-1495: the run attached exactly that scope (the watch read the same StatusText), and the journal says
+    # whether the scope was active already when the id came with READY.
+    att="$(journalctl -u ruya-session -b --no-pager -o cat 2>/dev/null | exact_attach "$inst" "app-flatpak-$sleeper_unit-$run_id.scope")"
+    case "$att" in
+        problem:*) bad "the run's attach (RUY-1495): ${att#problem: }" ;;
+        *) ok "the run attached app-flatpak-$sleeper-$run_id, the scope its StatusText names ($att)" ;;
+    esac
     # T-435: a second scope of the same app (as the Flatpak portal makes for an Electron zygote),
     # entered after the run attached its own; Stop must reach it too.
     extra_scope "$user" "app-flatpak-$sleeper_unit-4242.scope" 3001
@@ -1587,7 +1625,8 @@ check)
     n=0; while [ "$(grep -c "\"member\":\"AppStarted\"" "$work/signals.log")" -le "$n0" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
     # The run attaches its scope (a new "attached" line for this unit name).
     n=0; until [ "$(attached "$inst3" | wc -l)" -gt "$a0" ] || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
-    own="$(attached "$inst3" | tail -1 | sed 's/.*attached //')"
+    # The scope's name, without the " (active at READY)" the line ends with since RUY-1495.
+    own="$(attached "$inst3" | tail -1 | sed 's/.*attached //; s/ .*//')"
     echo "attached: $own"
     case "$own" in "app-flatpak-$sleeper_unit-"*.scope) ok "the run attached $own";; *) bad "no new attached scope for $inst3";; esac
     extra_scope "$user" "app-flatpak-$sleeper_unit-4343.scope" 3002

@@ -162,10 +162,12 @@ signals:
     // whose jobs it had given up on when the service was lost.
     void jobsListed(const QList<StoreJob> &jobs);
     // status: see the XML ("ok", "unknown-app", "failed", ...; a failed call is "failed"). effective: what
-    // the app gets now; withdrawn: what the console's override takes away; withdrawable: what an admin can
-    // withdraw on this console. The lists are empty unless status is "ok".
+    // the app gets now; withdrawn: what an admin's override takes away; withdrawable: what an admin can
+    // withdraw on this console; console: what the console's sandbox floor takes away (RUY-1504, never in
+    // withdrawn or withdrawable). The lists are empty unless status is "ok".
     void permissionsLoaded(const QString &id, const QString &status, const QStringList &effective,
-                           const QStringList &withdrawn, const QStringList &withdrawable);
+                           const QStringList &withdrawn, const QStringList &withdrawable,
+                           const QStringList &console);
     void permissionChanged(const QString &id, const QString &key, const QString &status);
     // app id -> how many of its permissions are withdrawn (an int), only the apps that have any. Empty when the
     // call failed: nothing is known to be withdrawn, and an older answer is not shown in its place.
@@ -200,10 +202,11 @@ protected:
     // One sequence per app: a slow answer about one app never drops a newer one about another.
     quint64 beginPermissionsRequest(const QString &id) { return m_permissionsSeq[id].begin(); }
     void deliverPermissions(const QString &id, quint64 request, const QString &status, const QStringList &effective,
-                            const QStringList &withdrawn, const QStringList &withdrawable)
+                            const QStringList &withdrawn, const QStringList &withdrawable,
+                            const QStringList &console)
     {
         if (m_permissionsSeq[id].accept(request))
-            emit permissionsLoaded(id, status, effective, withdrawn, withdrawable);
+            emit permissionsLoaded(id, status, effective, withdrawn, withdrawable, console);
     }
     // The batch is one sequence: any newer reply, a failure included, makes an older one stale.
     quint64 beginWithdrawnCountsRequest() { return m_withdrawnCountsSeq.begin(); }

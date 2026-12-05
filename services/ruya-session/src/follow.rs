@@ -3,11 +3,14 @@
 //! follows there, and only while it follows something (a run it started or adopted).
 //!
 //! - **The Flatpak scopes of the runs** (`scope::RunScopes`): after each `Subscribe` one listing
-//!   over the bus, then the manager's `UnitNew`, `PropertiesChanged` and `UnitRemoved` attach a
-//!   run's scope, end it and hand on the unit end it held (a signal sent before the reply of a
-//!   read that covered its unit is superseded by it, `Serial`); the CPU is read over the bus.
-//!   The wait lasts until the next thing that has no signal (`RunScopes::next_deadline`), a
-//!   signal, or a poke of another thread (a held end, a probe's verdict, a new run).
+//!   over the bus, then the manager's `UnitNew`, `PropertiesChanged` (a unit's `ActiveState` and,
+//!   on the Service interface, the `StatusText` app-run's READY sets) and `UnitRemoved` attach the
+//!   scope a run's `StatusText` names, end it and hand on the unit end it held (a signal sent
+//!   before the reply of a read that covered its unit is superseded by it, `Serial`); the CPU is
+//!   read over the bus. A run that cannot be identified is stopped on this thread (`settle`,
+//!   `Sink::stop`) before its end is handed on. The wait lasts until the next thing that has no
+//!   signal (`RunScopes::next_deadline`), a signal, or a poke of another thread (a held end, a
+//!   probe's verdict, a new run).
 //! - **The app units that were already running when the service started** (`Follower`):
 //!   `PropertiesChanged` of a unit (`ActiveState`, `ExecMainStatus`, `ExecMainCode`) and
 //!   `UnitRemoved` keep the real exit status that a `--collect`ed unit takes with it. A unit
@@ -34,7 +37,7 @@ use std::time::{Duration, Instant};
 use futures_lite::{future, Stream, StreamExt};
 use zbus::message::{Message, Type};
 
-use crate::scope::{ProbeRequest, RunScopes, Sweep};
+use crate::scope::{ProbeRequest, RunScopes, Stop, Sweep};
 use crate::spawner::{ShowUnit, UnitChange, UnitEvent, UnitWatch, STARTED_TIMESTAMP};
 use ruya_ids::profile_of_user;
 
@@ -132,9 +135,9 @@ pub trait ManagerLink {
     /// has not passed yet; true when it is connected now.
     fn reconnect(&mut self) -> bool;
     /// The units matching `names` (names and globs), any state, over the connection, with
-    /// `STARTED_TIMESTAMP`, `FreezerState` and `CPUUsageNSec`, and the serial of the reply
-    /// their states came from; `None` when the connection broke (it is dropped then). Starts no
-    /// process.
+    /// `STARTED_TIMESTAMP`, `FreezerState`, `CPUUsageNSec` and a service's `StatusText`, and the
+    /// serial of the reply their states came from; `None` when the connection broke (it is
+    /// dropped then). Starts no process.
     fn list(&mut self, names: &[String]) -> Option<Read>;
     /// `CPUUsageNSec` of each of `units` that has one, over the connection; `None` when the
     /// connection broke (it is dropped then). Starts no process.
@@ -280,6 +283,9 @@ pub trait Sink {
     fn scopes(&self) -> &Mutex<RunScopes>;
     /// Clears what is left of runs that ended, before their ends are sent (`spawner::sweep_commands`).
     fn sweep(&self, sweeps: Vec<Sweep>);
+    /// Stops a run that could not be identified (RUY-1495): its unit and every scope of its app,
+    /// as `Spawner::stop` does, and returns once the stop was asked (bounded).
+    fn stop(&self, stop: &Stop);
     /// An event on its way to the core.
     fn send(&self, event: UnitEvent);
     /// Probes to run (`steam-probe`), on a worker of their own; each verdict comes back through
@@ -292,18 +298,43 @@ fn scopes_of(sink: &dyn Sink) -> MutexGuard<'_, RunScopes> {
 }
 
 /// Runs `judge` on the scopes and hands on what it released: the sweeps first, then the ends (a
-/// child's before its parent's, in `RunScopes`' order), then the probes it asked for.
+/// child's before its parent's, in `RunScopes`' order), then the stops of the runs it could not
+/// identify (`stop_unidentified`), then the probes it asked for.
 pub fn settle(sink: &dyn Sink, judge: impl FnOnce(&mut RunScopes) -> Vec<UnitEvent>) {
-    let (ended, sweeps, probes) = {
+    let (ended, sweeps, stops, probes) = {
         let mut scopes = scopes_of(sink);
         let ended = judge(&mut scopes);
-        (ended, scopes.take_sweeps(), scopes.take_probes())
+        (
+            ended,
+            scopes.take_sweeps(),
+            scopes.take_stops(),
+            scopes.take_probes(),
+        )
     };
     sink.sweep(sweeps);
     for event in ended {
         sink.send(event);
     }
+    stop_unidentified(sink, stops);
     sink.probe(probes);
+}
+
+/// Stops the runs `RunScopes` could not identify (RUY-1495), one after the other on the caller's
+/// thread (the user's watch), outside the scopes' lock. Each run's end is held until its stop has
+/// run (`RunScopes::stopped`) and handed on only then, after its sweep: the end never reaches the
+/// core before the stop, so the stop can never reach a relaunch under the same unit name.
+fn stop_unidentified(sink: &dyn Sink, stops: Vec<Stop>) {
+    for stop in stops {
+        sink.stop(&stop);
+        let (ended, sweeps) = {
+            let mut scopes = scopes_of(sink);
+            (scopes.stopped(&stop.unit), scopes.take_sweeps())
+        };
+        sink.sweep(sweeps);
+        if let Some(event) = ended {
+            sink.send(event);
+        }
+    }
 }
 
 /// What `deliver` did with a unit's event.
@@ -708,6 +739,8 @@ pub fn parse_signal(message: &Message) -> Option<ManagerEvent> {
                     .and_then(|v| u64::try_from(v.clone()).ok())
                     .map(usec_to_secs),
                 freezer_state: text("FreezerState"),
+                // The Service interface's: app-run's `instance=<id>`, sent with its READY.
+                status_text: text("StatusText"),
             };
             Some(ManagerEvent::Changed { unit, change })
         }
@@ -947,7 +980,12 @@ mod tests {
         scopes: Mutex<RunScopes>,
         sent: RefCell<Vec<UnitEvent>>,
         sweeps: RefCell<Vec<Sweep>>,
+        stops: RefCell<Vec<Stop>>,
         probes: RefCell<Vec<ProbeRequest>>,
+        /// The unit's end that comes (`deliver`, as from its `systemd-run --wait` thread) while
+        /// its stop runs, and whether `deliver` held it.
+        end_in_stop: RefCell<Option<UnitEvent>>,
+        held_in_stop: RefCell<Option<bool>>,
     }
 
     impl Sink for Recorder {
@@ -956,6 +994,13 @@ mod tests {
         }
         fn sweep(&self, sweeps: Vec<Sweep>) {
             self.sweeps.borrow_mut().extend(sweeps);
+        }
+        fn stop(&self, stop: &Stop) {
+            self.stops.borrow_mut().push(stop.clone());
+            if let Some(end) = self.end_in_stop.borrow_mut().take() {
+                let held = deliver(self, end, Instant::now()).held;
+                *self.held_in_stop.borrow_mut() = Some(held);
+            }
         }
         fn send(&self, event: UnitEvent) {
             self.sent.borrow_mut().push(event);
@@ -1301,6 +1346,22 @@ mod tests {
                 }
             })
         );
+        // RUY-1495: app-run's READY sets the Service interface's StatusText, in its own change.
+        let m = props_signal(
+            A,
+            "org.freedesktop.systemd1.Service",
+            HashMap::from([("StatusText", Value::from("instance=4242"))]),
+        );
+        assert_eq!(
+            parse_signal(&m),
+            Some(ManagerEvent::Changed {
+                unit: A.to_owned(),
+                change: UnitChange {
+                    status_text: Some("instance=4242".to_owned()),
+                    ..UnitChange::default()
+                }
+            })
+        );
         // Some other interface's change is not ours.
         let m = props_signal(A, "org.freedesktop.systemd1.Scope", HashMap::new());
         assert_eq!(parse_signal(&m), None);
@@ -1385,10 +1446,10 @@ mod tests {
     // RUY-1250: the scopes of launched runs follow the same connection's signals.
 
     use crate::scope::tests::{
-        child, child_started, exited as run_exited, scope_show, unit_show, APP, ATTACHED, GAME,
-        SCOPE, STEAM, STEAM_UNIT, UNIT,
+        child, child_started, exited as run_exited, launch_failed, scope_show, starting_unit,
+        steam_unit, unit_show, APP, ATTACHED, GAME, ID, SCOPE, STEAM, STEAM_UNIT, UNIT,
     };
-    use crate::scope::{CHILD_GRACE, CPU_EVERY};
+    use crate::scope::{CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
 
     /// The manager makes `show` (it loads it and it becomes active): its `UnitNew`, then its
     /// `PropertiesChanged`.
@@ -1406,6 +1467,34 @@ mod tests {
                 ..UnitChange::default()
             },
         });
+    }
+
+    /// app-run's READY for `UNIT`: the unit becomes active (the Unit interface's change), and its
+    /// StatusText names `SCOPE` (the Service interface's, a second change of the same moment), when
+    /// `id` says so (RUY-1495).
+    fn ready(link: &mut FakeLink, id: bool) {
+        let mut show = unit_show(1000, None);
+        if !id {
+            show.status_text.clear();
+        }
+        link.mgr.set(show);
+        link.signal(ManagerEvent::Changed {
+            unit: UNIT.to_owned(),
+            change: UnitChange {
+                active_state: Some("active".to_owned()),
+                entered: Some(1000),
+                ..UnitChange::default()
+            },
+        });
+        if id {
+            link.signal(ManagerEvent::Changed {
+                unit: UNIT.to_owned(),
+                change: UnitChange {
+                    status_text: Some(format!("instance={ID}")),
+                    ..UnitChange::default()
+                },
+            });
+        }
     }
 
     /// The manager drops `name`: its `UnitRemoved`.
@@ -1449,16 +1538,9 @@ mod tests {
         );
         assert_eq!((link.connects, link.lists), (1, 1));
         assert_eq!(sink.runs().scope_of(UNIT), None, "no scope yet");
-        // The unit starts, then `flatpak run` makes its scope a second later.
-        link.mgr.set(unit_show(1000, None));
-        link.signal(ManagerEvent::Changed {
-            unit: UNIT.to_owned(),
-            change: UnitChange {
-                active_state: Some("active".to_owned()),
-                entered: Some(1000),
-                ..UnitChange::default()
-            },
-        });
+        // The unit says READY and names its instance (two changes), then the instance's scope
+        // comes (RUY-1495: from the signals alone, the unit was read before READY).
+        ready(&mut link, true);
         up(&mut link, scope_show(SCOPE, 1001, None));
         assert!(drain(&mut w, &mut link, &sink).is_empty());
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
@@ -1477,6 +1559,101 @@ mod tests {
         // The listing after Subscribe and the read of the new scope: nothing else was looked at.
         assert_eq!(link.lists, 2);
         assert!(!w.step(&mut link, &sink), "nothing is left to follow");
+    }
+
+    #[test]
+    fn a_run_with_no_instance_id_is_stopped_by_its_watch_and_ends_launch_failed() {
+        // RUY-1495: READY came without a StatusText. The window runs out on the watch's own
+        // timer (no signal), the stop runs on the watch's thread, and the unit's end that comes
+        // while it runs is held until it has run, then handed on as a failed launch.
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
+        ready(&mut link, false);
+        up(&mut link, scope_show(SCOPE, 1001, None));
+        drain(&mut w, &mut link, &sink);
+        assert!(sink.stops.borrow().is_empty(), "not before the window ends");
+        let at = link.now();
+        *sink.end_in_stop.borrow_mut() = Some(run_exited(15));
+        for round in 0.. {
+            if !sink.stops.borrow().is_empty() {
+                break;
+            }
+            step(&mut w, &mut link, &sink);
+            assert!(
+                link.now() - at <= IDENTIFY_WINDOW && round < 10,
+                "the window never ended"
+            );
+        }
+        assert_eq!(
+            *sink.stops.borrow(),
+            [Stop {
+                unit: UNIT.to_owned(),
+                user: USER.to_owned(),
+                app_id: APP.to_owned(),
+            }]
+        );
+        assert_eq!(
+            *sink.held_in_stop.borrow(),
+            Some(true),
+            "held while stopping"
+        );
+        assert_eq!(*sink.sent.borrow(), [launch_failed(UNIT)]);
+        assert_eq!(sink.sweeps.borrow().len(), 1);
+        assert_eq!(sink.runs().scope_of(UNIT), None, "never attached");
+        assert_eq!(link.spawns, 0);
+        assert!(!w.step(&mut link, &sink), "nothing is left to follow");
+    }
+
+    #[test]
+    fn a_unit_that_ends_after_ready_before_its_scope_came_is_not_stopped_and_not_waited_for() {
+        // The game quit (or crashed) a moment after READY: the unit is on its way out when the
+        // window ends. Nothing is stopped, the watch does not spin on the window that ran out,
+        // and the unit's own end passes as it is.
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
+        ready(&mut link, false);
+        drain(&mut w, &mut link, &sink);
+        link.signal(changed(UNIT, Some("deactivating"), None, None));
+        drain(&mut w, &mut link, &sink);
+        let at = link.now();
+        for _ in 0..3 {
+            step(&mut w, &mut link, &sink);
+        }
+        assert!(
+            link.now() - at > IDENTIFY_WINDOW,
+            "the watch waited, it did not spin"
+        );
+        assert!(sink.stops.borrow().is_empty());
+        assert!(!deliver(&sink, run_exited(3), link.now()).held);
+        assert_eq!(*sink.sent.borrow(), [run_exited(3)]);
+    }
+
+    #[test]
+    fn a_malformed_instance_id_from_the_signals_is_stopped_at_once() {
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
+        ready(&mut link, false);
+        link.signal(ManagerEvent::Changed {
+            unit: UNIT.to_owned(),
+            change: UnitChange {
+                status_text: Some(
+                    "instance=4242
+READY=1"
+                        .to_owned(),
+                ),
+                ..UnitChange::default()
+            },
+        });
+        let at = link.now();
+        drain(&mut w, &mut link, &sink);
+        assert_eq!(sink.stops.borrow().len(), 1);
+        assert_eq!(link.now(), at, "no window");
+        // The stop ran first; the unit's end then passes at once.
+        assert_eq!(
+            deliver(&sink, run_exited(15), link.now()),
+            Delivered {
+                held: false,
+                poke: Some(USER.to_owned())
+            }
+        );
+        assert_eq!(*sink.sent.borrow(), [launch_failed(UNIT)]);
     }
 
     #[test]
@@ -1504,7 +1681,7 @@ mod tests {
     /// Steam's run with its sandbox attached by the listing.
     fn steam_watch() -> (UserWatch, FakeLink, Recorder) {
         let mut link = connected_link();
-        link.mgr.set(scope_show(STEAM_UNIT, 1000, None));
+        link.mgr.set(steam_unit());
         link.mgr.set(scope_show(ATTACHED, 1001, None));
         let sink = Recorder::default();
         let mut w = UserWatch::new(USER);
@@ -1764,7 +1941,7 @@ mod tests {
 
     #[test]
     fn a_new_scope_is_read_at_its_unit_new_so_a_change_without_its_timestamp_still_attaches() {
-        let (mut w, mut link, sink) = launched(vec![unit_show(1000, None)]);
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
         // The scope's UnitNew, and a change that names its state only: what the read over the
         // bus said of it (when it became active) is what places it after the unit.
         link.mgr.set(scope_show(SCOPE, 1001, None));
@@ -1778,6 +1955,7 @@ mod tests {
                 ..UnitChange::default()
             },
         });
+        ready(&mut link, true);
         drain(&mut w, &mut link, &sink);
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
         assert_eq!((link.lists, link.spawns), (2, 0));
@@ -1788,13 +1966,14 @@ mod tests {
         // RUY-1317 (VM 0.0.110): a new scope's UnitNew, PropertiesChanged inactive and active
         // came 4 ms apart; the read at the UnitNew answered active, the queued inactive was
         // applied after it, and the run counted its scope gone at once.
-        let (mut w, mut link, sink) = launched(vec![unit_show(1000, None)]);
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
         link.mgr.set(scope_show(SCOPE, 1001, None));
         link.signal(ManagerEvent::New {
             unit: SCOPE.to_owned(),
         });
         link.signal(changed(SCOPE, Some("inactive"), None, None));
         link.signal(changed(SCOPE, Some("active"), None, None));
+        ready(&mut link, true);
         assert!(drain(&mut w, &mut link, &sink).is_empty());
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
         // The Stop: the unit ends first, its end is held while the scope is stopped.
@@ -1843,7 +2022,7 @@ mod tests {
     fn signals_sent_after_a_read_still_change_the_picture() {
         // The read of the new scope came between its inactive and its active: it found it not
         // started yet, and the active sent after the read attaches it.
-        let (mut w, mut link, sink) = launched(vec![unit_show(1000, None)]);
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
         let mut starting = scope_show(SCOPE, 0, None);
         starting.active_state = "inactive".to_owned();
         link.mgr.set(starting);
@@ -1864,6 +2043,7 @@ mod tests {
                 ..UnitChange::default()
             },
         });
+        ready(&mut link, true);
         drain(&mut w, &mut link, &sink);
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
         // A failed seen after the scope was alive is its end: the held end goes on at once.
@@ -2034,8 +2214,8 @@ mod tests {
 
     #[test]
     fn the_end_of_a_run_pokes_its_watch_so_the_connection_closes_at_once() {
-        // A run whose app made no scope: its end passes at once, and nothing is left to follow.
-        let (mut w, mut link, sink) = launched(vec![unit_show(1000, None)]);
+        // A run that ends before READY: its end passes at once, and nothing is left to follow.
+        let (mut w, mut link, sink) = launched(vec![starting_unit()]);
         let started = UnitEvent::Started {
             unit: UNIT.to_owned(),
         };

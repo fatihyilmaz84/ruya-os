@@ -264,8 +264,8 @@ elif what == "items":
     for s in (data[0] if data else []):
         print(val(s.get("id")))
 elif what == "keys":
-    # A Store1 GetPermissions answer (sasasas): the list named by arg
-    i = {"effective": 1, "withdrawn": 2, "withdrawable": 3}.get(arg, 0)
+    # A Store1 GetPermissions answer (sasasasas): the list named by arg
+    i = {"effective": 1, "withdrawn": 2, "withdrawable": 3, "console": 4}.get(arg, 0)
     print(" ".join(data[i]) if i and len(data) > i else "")
 elif what == "key":
     rec = data[1] if len(data) > 1 else {}
