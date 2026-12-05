@@ -10,6 +10,16 @@ Item {
     width: 640
     height: 360
 
+    PrimaryButton {
+        id: playButton
+        text: "Play"
+    }
+    // Follows InputSource: neither family nor confirmMode is set.
+    ButtonGlyph {
+        id: glyph
+        action: "accept"
+    }
+
     TestCase {
         name: "RuyaKitHooks"
         when: windowShown
@@ -63,37 +73,35 @@ Item {
         function test_the_adapters_are_read_only_for_qml() {
             hooks.setTheme("ember")
             hooks.setActiveFamily("playstation")
+            // [object, property, a value to try, the provider's value]; written by name, as app code
+            // could, since qmllint already refuses a literal write.
             const writes = [
-                [() => { ThemeSource.theme = "dreamglass" }, () => ThemeSource.theme, "ember", "ThemeSource.theme"],
-                [() => { ThemeSource.reducedMotion = true }, () => ThemeSource.reducedMotion, false, "ThemeSource.reducedMotion"],
-                [() => { ThemeSource.language = "tr" }, () => ThemeSource.language, "en", "ThemeSource.language"],
-                [() => { InputSource.activeFamily = "xbox" }, () => InputSource.activeFamily, "playstation", "InputSource.activeFamily"],
-                [() => { InputSource.confirmButton = "east" }, () => InputSource.confirmButton, "family", "InputSource.confirmButton"]
+                [ThemeSource, "theme", "dreamglass", "ember"],
+                [ThemeSource, "reducedMotion", true, false],
+                [ThemeSource, "language", "tr", "en"],
+                [InputSource, "activeFamily", "xbox", "playstation"],
+                [InputSource, "confirmButton", "east", "family"]
             ]
             for (const w of writes) {
                 let threw = false
                 try {
-                    w[0]()
+                    w[0][w[1]] = w[2]
                 } catch (e) {
                     threw = true
                 }
-                verify(threw, w[3] + " cannot be written from QML")
-                compare(w[1](), w[2], w[3] + " keeps the provider's value")
+                verify(threw, w[1] + " cannot be written from QML")
+                compare(w[0][w[1]], w[3], w[1] + " keeps the provider's value")
             }
         }
 
         // AC4 (RUY-1469): with the host's sink registered, a kit button's press reaches it as the cue.
         // The no-sink half is tst_ruyakit's (no provider registered there at all).
         function test_a_kit_button_press_reaches_the_sink() {
-            const c = Qt.createComponent("RuyaKit", "PrimaryButton")
-            compare(c.status, Component.Ready, c.errorString())
-            const button = c.createObject(root, { text: "Play" })
-            button.forceActiveFocus()
-            verify(button.activeFocus, "the button has the focus")
+            playButton.forceActiveFocus()
+            verify(playButton.activeFocus, "the button has the focus")
             compare(hooks.cues(), [])
             keyClick(Qt.Key_Return)
             compare(hooks.cues(), ["Select"], "Accept plays select")
-            button.destroy()
 
             Sfx.toggled(true)
             Sfx.toggled(false)
@@ -104,9 +112,6 @@ Item {
         // The glyphs follow the host's input: ButtonGlyph takes the family and the Confirm button from
         // InputSource unless its caller sets them.
         function test_glyphs_follow_the_input_source() {
-            const c = Qt.createComponent("RuyaKit", "ButtonGlyph")
-            compare(c.status, Component.Ready, c.errorString())
-            const glyph = c.createObject(root, { action: "accept" })
             compare(glyph.family, "")
             compare(glyph.confirmMode, "family")
             hooks.setActiveFamily("playstation")
@@ -115,7 +120,6 @@ Item {
             hooks.setConfirmButton("east")
             compare(glyph.confirmMode, "east")
             verify(glyph.entry.name !== cross, "Confirm on the right button changes the accept glyph: " + cross + " / " + glyph.entry.name)
-            glyph.destroy()
         }
     }
 }

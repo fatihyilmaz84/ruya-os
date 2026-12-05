@@ -13,6 +13,17 @@ Item {
     width: 640
     height: 360
 
+    // AC4's button, declared so its type is known (test_a_press_without_a_sound_sink_is_silent).
+    PrimaryButton {
+        id: playButton
+        text: "Play"
+    }
+    SignalSpy {
+        id: acceptSpy
+        target: playButton
+        signalName: "accepted"
+    }
+
     TestCase {
         name: "RuyaKit"
         when: windowShown
@@ -94,19 +105,11 @@ Item {
         // AC4 (RUY-1469): with no host sink, a kit button's press plays nothing and says nothing (no
         // warning, no error); the button still does its job. A cue reaching a sink: tst_ruyakit_hooks.
         function test_a_press_without_a_sound_sink_is_silent() {
-            const c = Qt.createComponent("RuyaKit", "PrimaryButton")
-            compare(c.status, Component.Ready, c.errorString())
-            const button = c.createObject(root, { text: "Play" })
-            // From here on: the press (creating the first Text may warn about the platform's fonts).
             failOnWarning(/.*/)
-            const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"accepted\" }", root, "spy")
-            spy.target = button
-            button.forceActiveFocus()
-            verify(button.activeFocus, "the button has the focus")
+            playButton.forceActiveFocus()
+            verify(playButton.activeFocus, "the button has the focus")
             keyClick(Qt.Key_Return)
-            compare(spy.count, 1, "Accept still fires")
-            spy.destroy()
-            button.destroy()
+            compare(acceptSpy.count, 1, "Accept still fires")
         }
     }
 }
