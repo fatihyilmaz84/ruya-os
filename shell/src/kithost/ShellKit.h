@@ -35,7 +35,7 @@ void setUpEngine(QQmlEngine *engine, const QString &cacheDir);
 
 // The network access of the shell's engines (RUY-1480): every manager an engine makes (its own, its type
 // loader's, its image reader's) gets a QNetworkDiskCache on one directory, at most MaxCacheBytes. A remote
-// picture an Image has loaded is then on disk when ArtPalette's fetch asks for it (ShellArtFetcher prefers
+// picture an Image has loaded is then on disk when ArtPalette's fetch asks for it (ShellArtFetcher reads
 // the cache, and AppArt and the top bar ask only once the picture is Ready), so it is downloaded once. The
 // interim cache until one fetch feeds the Image and the palette (RUY-1518), not a second design. Each
 // manager owns its own cache object (a manager owns its cache, and the managers live on different threads);
@@ -57,8 +57,9 @@ private:
 };
 
 // RuyaKit's art fetcher for http and https (RuyaKit::setArtFetcher): a GET through the engine's network
-// access manager that prefers its disk cache, redirects only to an equally safe scheme, ended after
-// DownloadTimeoutMs without progress or above MaxDownloadBytes, the reply parented to the kit's context.
+// access manager that reads its disk cache first (the network on a miss), redirects only to an equally safe
+// scheme, ended after DownloadTimeoutMs without progress or above MaxDownloadBytes, the reply parented to the
+// kit's context.
 // Empty bytes on any failure.
 namespace ShellArtFetcher {
 

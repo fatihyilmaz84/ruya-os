@@ -91,17 +91,17 @@ QString ShellNetworkFactory::defaultCacheDir()
 
 namespace ShellArtFetcher {
 
-void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<void(QByteArray)> done)
+namespace {
+
+// One GET of `url`: from the disk cache only (`fromCache`), else from the network (a fresh cached copy is still
+// served from the cache). A cache miss or a cache error goes on to the network.
+void get(QNetworkAccessManager *nam, const QUrl &url, QObject *context, bool fromCache,
+         std::function<void(QByteArray)> done)
 {
-    QNetworkAccessManager *nam = engine ? engine->networkAccessManager() : nullptr;
-    if (!nam) {
-        done(QByteArray());
-        return;
-    }
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    // The picture's Image has usually loaded it already: read it from the disk cache (ShellNetworkFactory).
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
+                         fromCache ? QNetworkRequest::AlwaysCache : QNetworkRequest::PreferNetwork);
     request.setTransferTimeout(DownloadTimeoutMs);   // a stalled server ends as a failure, not a source pending for ever
     QNetworkReply *reply = nam->get(request);
     reply->setParent(context);   // the kit's context ends the request when the picture is no longer wanted
@@ -109,10 +109,31 @@ void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<
         if (got > MaxDownloadBytes)
             reply->abort();
     });
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, done] {
+    QObject::connect(reply, &QNetworkReply::finished, reply, [nam, url, context, fromCache, reply, done] {
         reply->deleteLater();
-        done(reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray());
+        if (reply->error() == QNetworkReply::NoError)
+            done(reply->readAll());
+        else if (fromCache)
+            get(nam, url, context, false, done);
+        else
+            done(QByteArray());
     });
+}
+
+}
+
+void fetch(QQmlEngine *engine, const QUrl &url, QObject *context, std::function<void(QByteArray)> done)
+{
+    QNetworkAccessManager *nam = engine ? engine->networkAccessManager() : nullptr;
+    if (!nam) {
+        done(QByteArray());
+        return;
+    }
+    // The picture's Image has usually loaded it already (AppArt and the top bar ask once it is Ready): read
+    // those bytes from the disk cache (ShellNetworkFactory) whatever their freshness, the network only on a
+    // miss. (PreferCache would not do it: Qt's http backend revalidates a stale entry under it as under
+    // PreferNetwork. An entry the server marked no-cache or must-revalidate Qt never serves from the cache.)
+    get(nam, url, context, true, std::move(done));
 }
 
 }

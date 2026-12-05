@@ -44,10 +44,14 @@ Item {
 
         // A glowing remote picture is downloaded once (RUY-1480 round 2): AppArt's Image loads it through the
         // engine's cached network access (ShellNetworkFactory), AppArt asks the palette only once the Image is
-        // Ready, and the shell's fetcher prefers the cache, so the server sees one request and the glow still
-        // takes the picture's colour.
-        function test_a_glowing_remote_picture_is_downloaded_once() {
-            const source = artServer.url("/glow.png")
+        // Ready, and the shell's fetcher reads the cache first, so the server sees one request and the glow still
+        // takes the picture's colour. Both for a picture the server lets clients keep for an hour (a CDN) and for
+        // one with only a validator (an ETag, no freshness), which Qt asks for again under PreferNetwork and PreferCache.
+        function test_a_glowing_remote_picture_is_downloaded_once_data() {
+            return [{ tag: "max-age", path: "/glow.png" }, { tag: "etag only", path: "/plain.png" }]
+        }
+        function test_a_glowing_remote_picture_is_downloaded_once(data) {
+            const source = artServer.url(data.path)
             verify(source.length > 0, "the local server listens")
             const art = createTemporaryObject(artComponent, host, { picture: source })
             verify(art !== null)
@@ -55,7 +59,8 @@ Item {
             tryVerify(() => art.sampled, 10000, "the palette has the picture's colour")
             tryCompare(ArtPalette, "pending", 0)
             verify(art.glowColor.r > art.glowColor.g + 0.2 && art.glowColor.r > art.glowColor.b + 0.2, "red: " + art.glowColor)
-            compare(artServer.hits("/glow.png"), 1, "the Image's download, and the palette read the cache")
+            const hits = artServer.hits(data.path)
+            compare(hits, 1, "the Image's download, and the palette read the cache: " + hits + " requests")
         }
 
         // A body over the cap and a 404 end as empty art, silently, and leave nothing loading. (Over a

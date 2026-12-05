@@ -536,7 +536,11 @@ private:
         QByteArray status = "200 OK";
         QByteArray headers = "Content-Type: image/png\r\nCache-Control: max-age=3600\r\n";
         QByteArray body;
-        if (path == "/a.png" || path == "/glow.png" || path == "/big.png") {
+        if (path == "/plain.png")
+            // Only a validator, no freshness: stale at once, so Qt revalidates it under PreferNetwork and
+            // PreferCache (If-None-Match, one more request).
+            headers = "Content-Type: image/png\r\nETag: \"glow-1\"\r\n";
+        if (path == "/a.png" || path == "/glow.png" || path == "/plain.png" || path == "/big.png") {
             QImage image(160, 90, QImage::Format_RGB32);
             image.fill(Qt::red);
             QBuffer buffer(&body);
