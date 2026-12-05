@@ -108,8 +108,9 @@ public:
     // ---- Permissions of an installed app (RUY-744, GetPermissions and the three changes) ----
     // Reads them from the service; answers with permissionsLoaded(appId), then permissions(appId) holds them.
     Q_INVOKABLE void loadPermissions(const QString &appId);
-    // { status, effective, withdrawn, withdrawable } as last read ({} before the first answer): the keys of
-    // the App record's permissions; status "ok" or the service's refusal ("unknown-app", "failed", ...).
+    // { status, effective, withdrawn, withdrawable, console } as last read ({} before the first answer): the keys
+    // of the App record's permissions (console: what the sandbox floor takes, RUY-1504); status "ok" or the
+    // service's refusal ("unknown-app", "failed", ...).
     Q_INVOKABLE QVariantMap permissions(const QString &appId) const;
     // How many permissions the console withdraws from each installed app (GetWithdrawnCounts, one call for all,
     // RUY-1190: the Privacy pane's rows). Answers with withdrawnCountsChanged when the counts differ.
@@ -211,7 +212,7 @@ signals:
     void permissionsLoaded(const QString &appId);
     // withdrawnCount() of some app changed.
     void withdrawnCountsChanged();
-    // status: see api/dbus/org.ruyaos.Store1.xml ("ok", "forbidden", "not-withdrawable", ...).
+    // status: see api/dbus/org.ruyaos.Store1.xml ("ok", "forbidden", "not-withdrawable", "console-withdrawn", ...).
     void permissionChanged(const QString &appId, const QString &key, const QString &status);
 
 private:

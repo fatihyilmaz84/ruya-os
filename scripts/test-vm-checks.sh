@@ -1268,10 +1268,15 @@ sed "s#/proc/net/dev#$tmp/netdev-lo#" "$tmp/perms-probe.sh" > "$tmp/perms-probe-
 sed "s#/proc/net/dev#$tmp/netdev-eth#" "$tmp/perms-probe.sh" > "$tmp/perms-probe-eth.sh"
 expect_contains "vm-store-check.sh perms: lo alone is no network" "$(bash "$tmp/perms-probe-lo.sh")" "net=0"
 expect_contains "vm-store-check.sh perms: lo and eth0 is one interface" "$(bash "$tmp/perms-probe-eth.sh")" "net=1"
-grep -q 'flatpak build-finish --command=probe --share=network --device=all --socket=pulseaudio' "$here/vm-store-check.sh" \
+grep -q 'flatpak build-finish --command=probe --share=network --device=all --socket=pulseaudio --socket=session-bus' "$here/vm-store-check.sh" \
     && ! grep -q 'build-finish.*device=dri' "$here/vm-store-check.sh" \
     && pass "vm-store-check.sh perms: the test app asks for all devices and not dri (so /dev/dri stays only through the override)" \
     || fail "vm-store-check.sh perms: the test app's devices do not test the withdrawal"
+grep -qF "WithdrawPermission ss \"\$papp\" session-bus)\" in 's \"console-withdrawn\"'" "$here/vm-store-check.sh" \
+    && grep -qF "RestorePermission ss \"\$papp\" session-bus)\" in 's \"console-withdrawn\"'" "$here/vm-store-check.sh" \
+    && grep -qF "0 2 \"network\" \"all-devices\" 1 \"session-bus\"'" "$here/vm-store-check.sh" \
+    && pass "vm-store-check.sh perms: the session bus is the console's in GetPermissions and refused both ways (RUY-1504)" \
+    || fail "vm-store-check.sh perms: no check of the console's withdrawal of the session bus"
 grep -q 'usb=yes' "$tmp/perms-probe.sh" && pass "vm-store-check.sh perms: the probe reports /dev/bus/usb (the node a device withdrawal takes)" || fail "vm-store-check.sh perms: the probe does not look at /dev/bus/usb"
 # The override's devices entries in whatever order Flatpak writes them: one sorted line.
 eval "$(grep '^perms_devices_of()' "$here/vm-store-check.sh")"
@@ -2940,10 +2945,10 @@ bus="$(printf '%s%s\n' "$shown" 'org.freedesktop.Flatpak=talk' | pp)"
 grep -q 'if \[ "\$mode" = perms \]' "$here/vm-play-check.sh" && grep -q -- '--show-permissions' "$here/vm-play-check.sh" && pass "vm-play-check.sh has a perms mode that reads --show-permissions" || fail "vm-play-check.sh: no perms mode"
 # RUY-854: the perms mode asks Store1 (as root, an admin) for the .play app's permission list, withdraws the
 # network and tests it from inside the app's sandbox with a connection attempt.
-store_json='{"type":"sasasas","data":["ok",["network","audio"],["gamepad","all-devices"],["network"]]}'
+store_json='{"type":"sasasasas","data":["ok",["network","audio"],["gamepad","all-devices"],["network"],["session-bus"]]}'
 [ "$(echo "$store_json" | pc status)" = ok ] && pass "play perms: a GetPermissions status" || fail "play perms: status of '$store_json'"
-[ "$(echo "$store_json" | pc keys effective)" = "network audio" ] && [ "$(echo "$store_json" | pc keys withdrawn)" = "gamepad all-devices" ] && [ "$(echo "$store_json" | pc keys withdrawable)" = network ] && pass "play perms: the three lists of a GetPermissions answer" || fail "play perms: the lists read as '$(echo "$store_json" | pc keys effective)' '$(echo "$store_json" | pc keys withdrawn)' '$(echo "$store_json" | pc keys withdrawable)'"
-[ -z "$(echo '{"type":"sasasas","data":["unknown-app",[],[],[]]}' | pc keys effective)" ] && pass "play perms: an unknown app has no keys" || fail "play perms: unknown-app read with keys"
+[ "$(echo "$store_json" | pc keys effective)" = "network audio" ] && [ "$(echo "$store_json" | pc keys withdrawn)" = "gamepad all-devices" ] && [ "$(echo "$store_json" | pc keys withdrawable)" = network ] && [ "$(echo "$store_json" | pc keys console)" = session-bus ] && pass "play perms: the four lists of a GetPermissions answer" || fail "play perms: the lists read as '$(echo "$store_json" | pc keys effective)' '$(echo "$store_json" | pc keys withdrawn)' '$(echo "$store_json" | pc keys withdrawable)' '$(echo "$store_json" | pc keys console)'"
+[ -z "$(echo '{"type":"sasasasas","data":["unknown-app",[],[],[],[]]}' | pc keys effective)" ] && pass "play perms: an unknown app has no keys" || fail "play perms: unknown-app read with keys"
 np="$tmp/netprobe"; mkdir -p "$np"
 probe="$(sed -n "/^NET_PROBE='/,/connect=no\"; fi'\$/p" "$here/vm-play-check.sh" | sed "1s/^NET_PROBE='//; \$s/'\$//")"
 printf 'Inter-|   Receive\n face |bytes\n    lo: 1 2\n  eth0: 3 4\n' > "$np/shared"

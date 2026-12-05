@@ -33,6 +33,8 @@
                         also the reserved name "ruyaos-play-local", the remote ruya-play installs
                         every .play app from)
     "not-withdrawable"  WithdrawPermission/RestorePermission of a key the console leaves alone
+    "console-withdrawn" WithdrawPermission/RestorePermission of a key the console's sandbox floor
+                        withdraws (GetPermissions `console`): no admin can give it back or take it
     "unknown-job"       PauseJob/ResumeJob/CancelJob/MoveJob: no job with that id in the table
     "wrong-state"       PauseJob of a job that is not running or queued, ResumeJob of a job that is
                         not paused, CancelJob of a finished job, MoveJob of a job that is not queued
@@ -324,9 +326,9 @@
       Permissions of an installed app (RUY-744, spec 03 §4.4), per console, not per profile. The
       keys are those of the App record's permissions, read from the installed version's Flatpak
       metadata. The console withdraws a permission with a system-wide Flatpak override
-      (/var/lib/flatpak/overrides/<id>, written through the `flatpak override` command, system
-      installation; the one exception is a RestorePermission that fails halfway, see there); the
-      override is the only record, re-read on every call, and it only ever withdraws. The calls
+      (/var/lib/flatpak/overrides/<id>: a withdrawal is added through the `flatpak override`
+      command, system installation; RestorePermission and ResetPermissions write the whole file at
+      once); the override is the only record, re-read on every call, and it only ever withdraws. The calls
       that change an override run one at a time, from their read to their last write, also
       against the drop after an uninstall. The options it writes (each with two leading dashes, which an XML comment cannot
       hold):
@@ -339,8 +341,8 @@
                      app names it nowhere else (its own entry keeps it, a negated one stays);
                      not-withdrawable on a Flatpak without device=input (before 1.15.6)
         audio        not-withdrawable: output and microphone share the one PulseAudio socket
-        session-bus  not-withdrawable: apps break unpredictably without it
         gamepad      not-withdrawable: a console keeps its controllers
+        session-bus  no withdrawal of its own: the sandbox floor takes it (console-withdrawn)
       A change applies the next time the app starts; a running app keeps what it started with.
       An override written outside the Store (an admin with a shell) is reported as it is, also
       when it adds a key; ResetPermissions removes it, and RestorePermission rewrites the override
@@ -350,26 +352,42 @@
       GetPermissions is open to the shell for every profile (a Standard profile sees them
       read-only); the other three need an admin (root, or the shell while the active profile is
       an admin). Statuses: "ok", "invalid" (a malformed id, see above for a key), "unknown-app" (no
-      installed app with that id), "not-withdrawable", "forbidden", "failed" (the metadata or the
-      override could not be read or written). Each reads Flatpak's installed set first, like
-      Install (InstalledChanged).
+      installed app with that id), "not-withdrawable", "console-withdrawn", "forbidden", "failed"
+      (the metadata or the override could not be read or written). Each reads Flatpak's installed
+      set first, like Install (InstalledChanged).
+
+      The console's own withdrawals (ADR-048 A15, RUY-1504): the sandbox floor negates every entry
+      of the app's metadata that reaches outside the sandbox (the global override for every app,
+      the app's own override for the rest; computed from the metadata alone, never read from the
+      global file). Per key, with "a + b" for b merged on top of a (the later entry of a name
+      wins, as in Flatpak) and keys() for the keys a context grants:
+        console      = keys(app) - keys(app + floor): what the floor takes away, whoever asks
+        withdrawn    = keys(app + floor) - effective: the override's withdrawals only, never a
+                       console key (a floor negation in the app's override counts for nothing)
+        effective    = keys(app + floor + override)
+        withdrawable = the keys of keys(app) WithdrawPermission accepts, never a console key
+      A key the floor takes only in part stays (home negated, xdg-download kept: home-files is
+      effective, not console). WithdrawPermission and RestorePermission of a console key answer
+      "console-withdrawn".
 
       Reads never wait for each other: GetPermissions and GetWithdrawnCounts take no lock against
-      one another. A read waits only for a change that is under way (a restore resets the override
-      and writes the rest back, two steps), so it answers from the override before the change or
-      after it, never from the step in between.
+      one another. A read waits only for a change that is under way, so it answers from the
+      override before the change or after it.
     -->
 
-    <!-- effective: what the app gets now (its metadata with the override on top), in contract order.
-         withdrawn: the keys of its metadata the override takes away. withdrawable: the keys of its
-         metadata WithdrawPermission accepts on this console, withdrawn now or not. All empty unless
-         status is "ok". -->
+    <!-- effective: what the app gets now (its metadata, the sandbox floor and the override on top),
+         in contract order. withdrawn: the keys of its metadata an admin's override takes away.
+         withdrawable: the keys of its metadata WithdrawPermission accepts on this console,
+         withdrawn now or not. console: the keys of its metadata the sandbox floor takes away
+         (RUY-1504), disjoint from withdrawn and withdrawable. The rule is in the block above. All
+         empty unless status is "ok". -->
     <method name="GetPermissions">
       <arg name="app_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="effective" type="as" direction="out"/>
       <arg name="withdrawn" type="as" direction="out"/>
       <arg name="withdrawable" type="as" direction="out"/>
+      <arg name="console" type="as" direction="out"/>
     </method>
 
     <!-- How many of its permissions the console withdraws, for every installed app at once (the
@@ -394,18 +412,19 @@
     </method>
 
     <!-- Gives a withdrawn key back. Flatpak cannot take back one option of an override, so the
-         override is reset and the keys that stay withdrawn are withdrawn again: what else an
-         override written outside the Store held goes with it. "ok" also when it is not withdrawn.
-         It never fails open: when the second step fails after the reset, the service writes the
-         override it read at the start back to its file and answers "failed". -->
+         whole override is written again in one write: the app's sandbox floor and the keys that
+         stay withdrawn; what else an override written outside the Store held goes with it. "ok"
+         also when it is not withdrawn. A failed write leaves the override as it was and answers
+         "failed". A console key is "console-withdrawn": the floor stays. -->
     <method name="RestorePermission">
       <arg name="app_id" type="s" direction="in"/>
       <arg name="key" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- Removes the app's override (the reset option of flatpak override), whoever wrote it: the app has what
-         its metadata asks for again. "ok" also without one. -->
+    <!-- Takes back every withdrawal, whoever wrote it: the override is written again as the app's
+         sandbox floor alone, so the app has what its metadata asks for minus the console keys.
+         "ok" also without an override. -->
     <method name="ResetPermissions">
       <arg name="app_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
