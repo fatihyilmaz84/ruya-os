@@ -77,16 +77,19 @@ foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.ps1") {
 function Get-VmGlobalDenyProblems([string]$Path, [string[]]$Denied) {
     $found = New-Object System.Collections.Generic.List[string]
     $exempt = $false
+    $markedAt = 0
     $n = 0
     foreach ($l in [IO.File]::ReadAllLines($Path)) {
         $n++
-        if ($l -match '^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{.*#\s*lint-vm-checks:\s*global-deny-probe') { $exempt = $true; continue }
+        if ($l -match '^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{.*#\s*lint-vm-checks:\s*global-deny-probe') { $exempt = $true; $markedAt = $n; continue }
         if ($exempt) { if ($l -match '^\}') { $exempt = $false }; continue }
         if ($l -match '^\s*#') { continue }
         foreach ($t in $Denied) {
             if ($l -match ('--filesystem=' + [regex]::Escape($t) + '(:(ro|rw|create))?(?![A-Za-z0-9_/.-])')) { $found.Add("${n}: grants --filesystem=$t, which the image's global override denies (carry what the fixture needs in its runtime: scripts/lib/vm-flatpak-rt.sh)") }
         }
     }
+    # fail closed: a marked function that never closes would exempt the rest of the file
+    if ($exempt) { $found.Add("${markedAt}: the global-deny-probe function has no closing } in column 0, so it exempts nothing") }
     return $found
 }
 $baseline = Get-Content -Raw (Join-Path $Repo "image\security-baseline.json") | ConvertFrom-Json
@@ -113,6 +116,7 @@ try {
         @{ name = "exact-tilde"; want = 1; lines = @('flatpak override --filesystem=~:rw "$d"') },
         @{ name = "comment"; want = 0; lines = @('# the old fixture used --filesystem=host-os:ro') },
         @{ name = "marked-function"; want = 0; lines = @('sb_setup() {   # lint-vm-checks: global-deny-probe (tests the deny)', '    flatpak build-finish --filesystem=host --filesystem=host-os "$d"', '}') },
+        @{ name = "marked-never-closed"; want = 1; lines = @('sb_setup() {   # lint-vm-checks: global-deny-probe', '    flatpak build-finish --filesystem=host-os "$d"') },
         @{ name = "function-after-marked"; want = 1; lines = @('sb_setup() {   # lint-vm-checks: global-deny-probe', '    :', '}', 'other() {', '    flatpak build-finish --filesystem=host-os "$d"', '}') }
     )
     foreach ($c in $gdCases) {

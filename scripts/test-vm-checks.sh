@@ -5988,6 +5988,13 @@ case "$out" in *rc=0) pass "flatpak-rt: init, program, tree and export succeed" 
 [ -f "$w/rt/usr/lib64/qt6/plugins/data.txt" ] && [ -f "$w/rt/usr/lib64/qt6/plugins/plug.so" ] && pass "flatpak-rt: a tree is copied at its own path" || fail "flatpak-rt: tree missing"
 [ -f "$w/rt/usr/lib64/pulseaudio/libpc.so" ] && pass "flatpak-rt: a library of a tree's shared object keeps its directory" || fail "flatpak-rt: closure of the tree missing"
 grep -q '^name=org.test.Rt$' "$w/rt/metadata" && grep -q 'build-export --runtime' "$rtd/flatpak.log" && pass "flatpak-rt: export writes the metadata and exports the runtime" || fail "flatpak-rt: export"
+cp "$rtd/src/usr/lib64/libc.so.6" "$rtd/src/usr/lib64/ld-linux-x86-64.so.2" "$rtroot/src/usr/lib64/"   # what the fake ldd names
+out="$( export PATH="$rtd/bin:$rtroot/bin:$PATH" RT_SRC_ROOT="$rtroot/src" FAKE_LOG="$rtd/flatpak.log"; rt=org.test.Rt; . "$here/lib/vm-flatpak-rt.sh"; rt_init "$rtd/w4" && rt_add_python; echo rc=$? )"
+w4="$rtd/w4/rt/usr"
+case "$out" in *rc=0) ;; *) fail "flatpak-rt: rt_add_python: $out" ;; esac
+[ -e "$w4/bin/python3" ] && pass "flatpak-rt: rt_add_python copies the interpreter as python3" || fail "flatpak-rt: the interpreter is missing"
+[ -f "$w4/lib/python3.99/os.py" ] && pass "flatpak-rt: rt_add_python copies the standard library" || fail "flatpak-rt: the stdlib is missing"
+[ -f "$w4/lib64/python3.99/lib-dynload/_x.so" ] && pass "flatpak-rt: rt_add_python copies the platform library with lib-dynload" || fail "flatpak-rt: lib-dynload is missing"
 out="$(FAKE_OUTSIDE=1 rtrun "rt_init $rtd/w2 && rt_add_program $rtd/src/usr/bin/prog; echo rc=\$?")"
 case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a library outside /usr fails" ;; *) fail "flatpak-rt: a library outside /usr: $out" ;; esac
 out="$(rtrun "rt_init $rtd/w3 && rt_add_tree /etc; echo rc=\$?")"

@@ -7,6 +7,7 @@
 # the other vm-*-check.sh (the lead's queue copies vm-x11-client.py and vm-session-check.sh, whose exact_attach
 # it uses, next to it):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-x11-check.sh scripts/vm-x11-client.py scripts/vm-session-check.sh root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-x11-check.sh [check|clean]
 # It builds a tiny local Flatpak repository (a runtime made of the guest's own bash and sleep; the test apps run
 # a copy of the guest's python3 in the test runtime), installs it system-wide, and drives Session1 as ruya-shell.

@@ -78,6 +78,7 @@
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -142,7 +143,6 @@ build_repo() {
     # image's global override denies host-os, so a fixture carries its own interpreter).
     . "$here/lib/vm-flatpak-rt.sh" || return 1
     rt_init "$work" && rt_add_python && rt_export || return 1
-    py="$(readlink -f /usr/bin/python3)"
     for id in "$appa" "$appb"; do
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
         cp "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$here/vm-roms-probe.py" "$work/$id/files/share/" || return 1
