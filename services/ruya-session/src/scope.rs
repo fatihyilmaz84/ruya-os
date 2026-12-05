@@ -1342,6 +1342,15 @@ pub(crate) mod tests {
         Instant::now()
     }
 
+    /// A run of `UNIT` whose first look attached `SCOPE` (its unit after READY, naming it).
+    fn attached(now: Instant) -> (RunScopes, FakeManager) {
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
+        round(&mut scopes, &mut mgr, now);
+        (scopes, mgr)
+    }
+
     #[test]
     fn a_flatpak_scope_is_attached_to_its_run() {
         let now = t0();
@@ -1681,10 +1690,7 @@ pub(crate) mod tests {
     #[test]
     fn the_run_ends_only_when_the_scope_is_gone() {
         let now = t0();
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, mut mgr) = attached(now);
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
         // The `flatpak run` front end ends first; the game keeps running: nothing ends yet.
         assert_eq!(scopes.on_unit_event(exited(0), now), None);
@@ -1713,10 +1719,7 @@ pub(crate) mod tests {
     fn a_held_end_looks_at_the_scope_every_second_so_a_killed_stop_ends_before_the_launch_gives_up()
     {
         let now = t0();
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, mut mgr) = attached(now);
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
         // `Stop` was ignored, the kill came a moment before the unit's end: the unit ends, the
         // scope goes with the kill. The scope was last looked at 2 s ago (every 5 s while the
@@ -1764,10 +1767,7 @@ pub(crate) mod tests {
     #[test]
     fn a_manager_that_does_not_answer_keeps_the_end_held_for_a_while_then_gives_it() {
         let now = t0();
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, mut mgr) = attached(now);
         assert_eq!(scopes.on_unit_event(exited(3), now), None);
         mgr.down = true;
         let mut at = now;
@@ -1782,10 +1782,7 @@ pub(crate) mod tests {
     #[test]
     fn a_unit_that_ends_with_the_scope_already_gone_is_not_held() {
         let now = t0();
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, mut mgr) = attached(now);
         mgr.set(gone_scope(SCOPE));
         round(&mut scopes, &mut mgr, now + WATCH_EVERY);
         assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
@@ -1848,20 +1845,14 @@ pub(crate) mod tests {
         assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
         assert_eq!(scopes.take_sweeps(), [sweep()]);
         // The scope went first; the unit's end then passes and sweeps.
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, mut mgr) = attached(now);
         mgr.set(gone_scope(SCOPE));
         round(&mut scopes, &mut mgr, now + WATCH_EVERY);
         assert!(scopes.take_sweeps().is_empty(), "the unit still runs");
         assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
         assert_eq!(scopes.take_sweeps(), [sweep()]);
         // The manager stops answering: the held end is given up with a sweep.
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, mut mgr) = attached(now);
         assert_eq!(scopes.on_unit_event(exited(0), now), None);
         mgr.down = true;
         let mut at = now;
@@ -1934,10 +1925,7 @@ pub(crate) mod tests {
         // answered "Unit ... not loaded" (exit 1), so every such kill read as a failure. RUY-736:
         // while the end is held, the kill names the scopes alone.
         let now = t0();
-        let mut scopes = RunScopes::new();
-        scopes.begin(UNIT, USER, APP, now);
-        let mut mgr = FakeManager::new(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
-        round(&mut scopes, &mut mgr, now);
+        let (mut scopes, _) = attached(now);
         assert!(!scopes.unit_ended(UNIT), "the unit still runs");
         let listed = [SCOPE.to_owned()];
         let live = kill_command(USER, UNIT, APP, &listed, scopes.unit_ended(UNIT)).expect("kill");
