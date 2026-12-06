@@ -216,7 +216,7 @@ FocusScope {
     // by itself, or HubPause would thaw it behind the window that took the screen. A frozen app the Hub
     // did not freeze (its profile left and ruya-session froze it, T-165; a shell restart) is thawed by
     // HubPause's sweep as soon as its profile is signed in, so it may be the front app: signing in again
-    // brings the game back in front.
+    // brings the game back in front. A game the sleep froze (ADR-051) is adopted into `asked`: frozen here too.
     function appFrozen(record) {
         const run = instanceOfWindow(record)
         return run ? hubPause.asked.includes(run.instance) : false
@@ -1340,6 +1340,7 @@ FocusScope {
     // (T-457, 02 §1.6, §1.9).
     HubPause {
         id: hubPause
+        objectName: "hubPause"
         overlayOpen: systemPanel.open || whosPlaying.pausing
         front: root.appOpen && root.quickMenuApp ? root.quickMenuApp.instance : ""
         pauseOn: DeviceSettings.pauseGamesInHub
@@ -1348,6 +1349,11 @@ FocusScope {
         onResuming: instance => {
             if (root.lastPausingOverlay === "hub")
                 hubProbe.begin(instance)
+        }
+        // The game in front was frozen by the sleep (ADR-051): the player wakes to the Hub over it.
+        onSleptInFront: {
+            console.info("ruya-shell: the game in front slept frozen: the Hub opens over it")
+            systemPanel.open = true
         }
     }
 
@@ -3169,7 +3175,13 @@ FocusScope {
         z: 25
         u: root.u
         onConfirmed: done => {
-            systemPanel.open = false
+            // A suspend keeps the Hub open: closing it would resume the game as the system goes to sleep
+            // (RUY-1548). ruya-session freezes every app before the sleep (ADR-051), and the player wakes
+            // to the Hub on its first row (Resume over a game), not on the power choices.
+            if (done === "suspend")
+                systemPanel.present()
+            else
+                systemPanel.open = false
             if (done === "restart" && root.pendingRestartItem > 0)
                 NotificationCentre.invoke(root.pendingRestartItem, "restart")   // the centre's Restart now (RUY-413)
             root.pendingRestartItem = 0

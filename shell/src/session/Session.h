@@ -12,8 +12,9 @@
 // QML face of org.ruyaos.Session1: launch an installed app as a profile, stop it, and the list
 // of what runs. Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
-// Running records are plain objects: { instance, appId, item, parent, profile, started, state, frozen }.
-// `frozen` follows FrozenChanged and `state` becomes "stopping" on AppStopping, both in place; a later
+// Running records are plain objects: { instance, appId, item, parent, profile, started, state, frozen,
+// frozenBy }. `frozen` and `frozenBy` ("pause" | "profile" | "sleep", "" while not frozen; ADR-051) follow
+// FrozenChanged together and `state` becomes "stopping" on AppStopping, all in place; a later
 // ListRunning reply replaces the whole list (one computed before a stop can say "running" again).
 // `item` is the Library1 item id ("flatpak:<appId>", or "steam:<appid>" for a Steam game) and `parent`
 // the instance of the Steam instance a game runs under ("" for every other record), ADR-041.
@@ -94,6 +95,11 @@ public:
     // The app the player chose to play ROM item `item` ("rom:<entry-id>"), as Library1's stored Play-with
     // choice; "" clears it (and mockReset clears all): LaunchItem of the ROM answers "no-app" (RUY-1414).
     Q_INVOKABLE void mockRomApp(const QString &item, const QString &appId);
+    // logind's PrepareForSleep(true) as ruya-session follows it (ADR-051): every running app is frozen
+    // ("freeze <instance>", FrozenChanged(instance, true, "sleep")); Thaw, Launch and LaunchItem answer
+    // "sleeping" until mockWake (PrepareForSleep(false)), which thaws nothing. mockReset wakes it too.
+    Q_INVOKABLE void mockSleep();
+    Q_INVOKABLE void mockWake();
     // "freeze <instance>", "thaw <instance>", "stop <instance>", "kill <instance>", "forward steam:<appid>"
     // (a Steam game handed to the running Steam) and "grant <entry-id> <appId>" (Platform1's GrantLaunch
     // before a ROM's app starts) in the order they were asked.
@@ -105,8 +111,9 @@ signals:
     void runningChanged();
 
 private:
-    // Sets `key` of the running record of `instance` in place (runningChanged when it changed).
-    void setRecordValue(const QString &instance, const QString &key, const QVariant &value);
+    // Sets `values` (key: value) of the running record of `instance` in place, all at once (one
+    // runningChanged when any changed).
+    void setRecordValues(const QString &instance, const QVariantMap &values);
 
     std::unique_ptr<SessionBackend> m_backend;
     QVariantList m_running;

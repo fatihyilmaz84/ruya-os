@@ -112,7 +112,8 @@ async fn emit_record_signals(emitter: &SignalEmitter<'_>, signals: Vec<RecordSig
             ),
             RecordSignal::Frozen(c) => (
                 "FrozenChanged",
-                SessionIface::frozen_changed(emitter, c.instance, c.frozen).await,
+                SessionIface::frozen_changed(emitter, c.instance, c.frozen, c.frozen_by.to_owned())
+                    .await,
             ),
         };
         if let Err(err) = sent {
@@ -163,16 +164,24 @@ where
     ended
 }
 
-/// The system goes down (RUY-888): `shutdown::follow_shutdowns` over logind. A delay inhibitor
-/// lock ("shutdown", "delay") makes logind wait, after `PrepareForShutdown(true)` and before it
-/// queues the shutdown, until this service has stopped every app (`stop_all_and_wait`) and closed
-/// the lock's file descriptor (at most `InhibitDelayMaxSec`, 40 s in the image's
-/// `logind.conf.d/50-ruyaos-inhibit-delay.conf`). Nothing has stopped yet then: the compositor,
-/// the profiles' user managers and the `--machine=` bridges to them still run, and new jobs are
-/// still allowed. Runs until the bus closes.
+/// One of logind's delay locks (`delay_lock::DelayLock`) over `delay_lock::follow_delay_lock`: it
+/// subscribes to the lock's `Prepare...` signal, then takes the lock with `Inhibit(what,
+/// "RuyaOS session", why, "delay")`; at `true` it runs `started` and then closes the lock's file
+/// descriptor, which lets logind go on (logind waits at most `InhibitDelayMaxSec`, 40 s in the
+/// image's `logind.conf.d/50-ruyaos-inhibit-delay.conf`); at `false` it runs `ended` and takes the
+/// lock again. Runs until the bus closes.
 #[cfg(target_os = "linux")]
-pub async fn watch_shutdown(connection: Connection, session: Shared) {
-    use crate::shutdown::{follow_shutdowns, INHIBIT_WHO, INHIBIT_WHY, STOP_ALL_WAIT};
+async fn watch_delay_lock<S, SF, E>(
+    connection: &Connection,
+    kind: crate::delay_lock::DelayLock,
+    started: S,
+    ended: E,
+) where
+    S: Fn() -> SF,
+    SF: std::future::Future<Output = ()>,
+    E: Fn(),
+{
+    use crate::delay_lock::{follow_delay_lock, INHIBIT_WHO};
     const LOGIND_NAME: &str = "org.freedesktop.login1";
     const LOGIND_PATH: &str = "/org/freedesktop/login1";
     const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -181,24 +190,28 @@ pub async fn watch_shutdown(connection: Connection, session: Shared) {
         .sender(LOGIND_NAME)
         .and_then(|b| b.path(LOGIND_PATH))
         .and_then(|b| b.interface(LOGIND_MANAGER))
-        .and_then(|b| b.member("PrepareForShutdown"))
+        .and_then(|b| b.member(kind.signal))
         .map(|b| b.build());
-    // Subscribed before the lock is taken, so a shutdown that starts in between is not missed.
+    // Subscribed before the lock is taken, so a shutdown or sleep that starts in between is not
+    // missed.
     let stream = match rule {
-        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
+        Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
         Err(err) => Err(err),
     };
     let stream = match stream {
         Ok(s) => s,
         Err(err) => {
-            return eprintln!("ruya-session: cannot follow logind's PrepareForShutdown: {err}");
+            return eprintln!(
+                "ruya-session: cannot follow logind's {}: {err}",
+                kind.signal
+            );
         }
     };
     let signals = futures_lite::StreamExt::filter_map(stream, |msg| {
         match msg.and_then(|m| m.body().deserialize::<bool>()) {
             Ok(start) => Some(start),
             Err(err) => {
-                eprintln!("ruya-session: unreadable PrepareForShutdown: {err}");
+                eprintln!("ruya-session: unreadable {}: {err}", kind.signal);
                 None
             }
         }
@@ -210,20 +223,38 @@ pub async fn watch_shutdown(connection: Connection, session: Shared) {
                 LOGIND_PATH,
                 Some(LOGIND_MANAGER),
                 "Inhibit",
-                &("shutdown", INHIBIT_WHO, INHIBIT_WHY, "delay"),
+                &(kind.what, INHIBIT_WHO, kind.why, "delay"),
             )
             .await;
         match reply.and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>()) {
             Ok(fd) => {
-                eprintln!("ruya-session: holding logind's shutdown delay lock");
+                eprintln!("ruya-session: holding logind's {} delay lock", kind.what);
                 Some(fd)
             }
             Err(err) => {
-                eprintln!("ruya-session: no shutdown delay lock from logind: {err}");
+                eprintln!(
+                    "ruya-session: no {} delay lock from logind: {err}",
+                    kind.what
+                );
                 None
             }
         }
     };
+    follow_delay_lock(take, signals, started, ended).await;
+    eprintln!(
+        "ruya-session: the bus closed, logind's {} is not followed",
+        kind.signal
+    );
+}
+
+/// The system goes down (RUY-888): the shutdown lock (`delay_lock::SHUTDOWN`) makes logind wait,
+/// after `PrepareForShutdown(true)` and before it queues the shutdown, until this service has
+/// stopped every app (`stop_all_and_wait`). Nothing has stopped yet then: the compositor, the
+/// profiles' user managers and the `--machine=` bridges to them still run, and new jobs are still
+/// allowed. Runs until the bus closes.
+#[cfg(target_os = "linux")]
+pub async fn watch_shutdown(connection: Connection, session: Shared) {
+    use crate::shutdown::STOP_ALL_WAIT;
     let stop_all = || async {
         let emit = |signals: Vec<RecordSignal>| async {
             if let Ok(iface) = connection
@@ -236,8 +267,65 @@ pub async fn watch_shutdown(connection: Connection, session: Shared) {
         };
         stop_all_and_wait(&session, STOP_ALL_WAIT, emit).await;
     };
-    follow_shutdowns(take, signals, stop_all).await;
-    eprintln!("ruya-session: the bus closed, shutdowns are not followed");
+    watch_delay_lock(&connection, crate::delay_lock::SHUTDOWN, stop_all, || ()).await;
+}
+
+/// The system sleeps (ADR-051): the sleep lock (`delay_lock::SLEEP`) makes logind wait, after
+/// `PrepareForSleep(true)`, until every app is frozen (`freeze_for_sleep`, in the freezer's turn);
+/// at `PrepareForSleep(false)` Thaw and the launches are served again and nothing is thawed
+/// (`Session::sleep_ended`). Runs until the bus closes.
+#[cfg(target_os = "linux")]
+pub async fn watch_sleep(connection: Connection, session: Shared, turn: FreezerTurn) {
+    let started = || async {
+        let emit = |changes: Vec<FrozenChange>| async {
+            if let Ok(iface) = connection
+                .object_server()
+                .interface::<_, SessionIface>(OBJECT_PATH)
+                .await
+            {
+                emit_frozen(iface.signal_emitter(), changes).await;
+            }
+        };
+        freeze_for_sleep(&session, &turn, emit).await;
+    };
+    let ended = || {
+        lock(&session).sleep_ended();
+        eprintln!("ruya-session: the system woke up, what the sleep froze stays frozen until it is resumed");
+    };
+    watch_delay_lock(&connection, crate::delay_lock::SLEEP, started, ended).await;
+}
+
+/// The system is going to sleep (ADR-051): in the freezer's turn (after the Freeze and Thaw calls
+/// that came first), every app is frozen (`Session::sleep_started`), and the `frozen` changes are
+/// handed to `emit` while the turn is still held (RUY-570), so they are on the bus before the
+/// lock is released and before any Thaw served next. Logs the count and each failure.
+#[cfg(any(target_os = "linux", test))]
+async fn freeze_for_sleep<E, EFut>(session: &Shared, turn: &FreezerTurn, emit: E)
+where
+    E: FnOnce(Vec<FrozenChange>) -> EFut,
+    EFut: std::future::Future<Output = ()>,
+{
+    let _turn = turn.lock().await;
+    let (asked, changes) = {
+        let mut session = lock(session);
+        let asked = session.sleep_started(Instant::now());
+        (asked, session.take_frozen_changes())
+    };
+    eprintln!(
+        "ruya-session: the system sleeps, every app is frozen first: {} running",
+        asked.len()
+    );
+    for (unit, status) in &asked {
+        if *status != Status::Ok {
+            eprintln!(
+                "ruya-session: freezing {unit} before the sleep: {}, it runs on",
+                status.as_str()
+            );
+        }
+    }
+    if !changes.is_empty() {
+        emit(changes).await;
+    }
 }
 
 fn unix_now() -> i64 {
@@ -256,6 +344,7 @@ pub fn running_dict(app: RunningApp) -> Dict {
         ("started", Value::from(app.started)),
         ("state", Value::from(app.state.as_str())),
         ("frozen", Value::from(app.frozen)),
+        ("frozen_by", Value::from(app.frozen_by)),
     ]
     .into_iter()
     .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
@@ -909,6 +998,7 @@ impl SessionIface {
         emitter: &SignalEmitter<'_>,
         instance: String,
         frozen: bool,
+        frozen_by: String,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
@@ -1313,7 +1403,7 @@ pub async fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Status;
+    use crate::session::{FrozenBy, Status};
     use crate::spawner::{unit_name, AdoptGate, FakeSpawner};
 
     const APP: &str = "org.ruyaos.Racer";
@@ -1468,10 +1558,7 @@ mod tests {
                     instance: unit.clone(),
                     app_id: APP.to_owned()
                 }),
-                RecordSignal::Frozen(FrozenChange {
-                    instance: unit,
-                    frozen: false
-                })
+                RecordSignal::Frozen(FrozenChange::thawed(&unit))
             ]
         );
         assert!(lock(&shared).list().is_empty());
@@ -1485,10 +1572,7 @@ mod tests {
     }
 
     fn thawed(instance: &str) -> RecordSignal {
-        RecordSignal::Frozen(FrozenChange {
-            instance: instance.to_owned(),
-            frozen: false,
-        })
+        RecordSignal::Frozen(FrozenChange::thawed(instance))
     }
 
     #[test]
@@ -1627,6 +1711,62 @@ mod tests {
         assert!(turn.try_lock().is_some(), "the turn is released afterwards");
     }
 
+    // ---- The sleep (ADR-051, RUY-1548) -------------------------------------------------------
+
+    #[test]
+    fn the_sleeps_freezes_are_announced_while_the_freezer_turn_is_still_held() {
+        let (shared, unit, _) = signed_in_session();
+        let turn: FreezerTurn = Arc::new(async_lock::Mutex::new(()));
+        let seen = Mutex::new(None);
+        let (turn_ref, seen_ref) = (&turn, &seen);
+        futures_lite::future::block_on(freeze_for_sleep(&shared, &turn, |changes| async move {
+            *seen_ref.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((turn_ref.try_lock().is_none(), changes));
+        }));
+        assert_eq!(
+            seen.into_inner().unwrap_or_else(|e| e.into_inner()),
+            Some((true, vec![FrozenChange::froze(&unit, FrozenBy::Sleep)])),
+            "emitted inside the turn"
+        );
+        assert!(turn.try_lock().is_some(), "the turn is released afterwards");
+    }
+
+    #[test]
+    fn a_thaw_queued_before_the_sleep_is_served_first_and_the_game_sleeps_frozen() {
+        // Hub > Suspend before RUY-1548: the Hub closed (a Thaw) right after the suspend was asked.
+        // The Thaw holds the turn when PrepareForSleep(true) comes; the sleep waits for it, then
+        // freezes the game again, and a Thaw after that answers "sleeping".
+        let (shared, unit, _) = signed_in_session();
+        assert_eq!(
+            lock(&shared).freeze(&unit, Some("p1"), Instant::now()),
+            Status::Ok
+        );
+        let turn: FreezerTurn = Arc::new(async_lock::Mutex::new(()));
+        futures_lite::future::block_on(async {
+            let thaw_turn = turn.lock().await;
+            let mut sleep = Box::pin(freeze_for_sleep(&shared, &turn, |_| async {}));
+            assert!(
+                futures_lite::future::poll_once(&mut sleep).await.is_none(),
+                "the sleep waits for the Thaw's turn"
+            );
+            assert_eq!(
+                lock(&shared).thaw(&unit, Some("p1"), Instant::now()),
+                Status::Ok
+            );
+            drop(thaw_turn);
+            sleep.await;
+        });
+        assert!(is_frozen(&shared, &unit), "the game sleeps frozen");
+        assert!(lock(&shared)
+            .list()
+            .iter()
+            .any(|a| a.instance == unit && a.frozen_by == "sleep"));
+        assert_eq!(
+            lock(&shared).thaw(&unit, Some("p1"), Instant::now()),
+            Status::Sleeping
+        );
+    }
+
     fn is_frozen(shared: &Shared, unit: &str) -> bool {
         lock(shared)
             .list()
@@ -1660,13 +1800,7 @@ mod tests {
             lock(&shared).take_frozen_changes(); // the Hub's freeze and thaw, announced by them
             drop(thaw_turn);
             let changes = change.await;
-            assert_eq!(
-                changes,
-                [FrozenChange {
-                    instance: unit.clone(),
-                    frozen: true
-                }]
-            );
+            assert_eq!(changes, [FrozenChange::froze(&unit, FrozenBy::Profile)]);
         });
         assert!(is_frozen(&shared, &unit), "the final state is frozen");
         assert_eq!(last.as_deref(), Some(""));
@@ -1734,13 +1868,7 @@ mod tests {
             assert!(!is_frozen(&shared, &unit));
             drop(held);
             let changes = check.await;
-            assert_eq!(
-                changes,
-                [FrozenChange {
-                    instance: unit.clone(),
-                    frozen: true
-                }]
-            );
+            assert_eq!(changes, [FrozenChange::froze(&unit, FrozenBy::Profile)]);
         });
         assert!(is_frozen(&shared, &unit));
     }

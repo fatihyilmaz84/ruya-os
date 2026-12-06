@@ -38,17 +38,20 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
     connect(m_backend.get(), &SessionSignals::freezeFinished, this, &SessionSignals::freezeFinished);
     connect(m_backend.get(), &SessionSignals::thawFinished, this, &SessionSignals::thawFinished);
     connect(m_backend.get(), &SessionSignals::instanceOfPidFinished, this, &SessionSignals::instanceOfPidFinished);
-    // The record changes in place, so a binding on `running` sees the new `frozen` at once.
-    connect(m_backend.get(), &SessionBackend::frozenChanged, this, [this](const QString &instance, bool frozen) {
-        setRecordValue(instance, QStringLiteral("frozen"), frozen);
-        emit frozenChanged(instance, frozen);
-    });
+    // The record changes in place, so a binding on `running` sees the new `frozen` at once, and with its
+    // `frozenBy` in the same change: HubPause must never see a record the sleep froze without its reason
+    // (ADR-051, its sweep would thaw it).
+    connect(m_backend.get(), &SessionBackend::frozenChanged, this,
+            [this](const QString &instance, bool frozen, const QString &frozenBy) {
+                setRecordValues(instance, {{QStringLiteral("frozen"), frozen}, {QStringLiteral("frozenBy"), frozenBy}});
+                emit frozenChanged(instance, frozen, frozenBy);
+            });
     // AppStopping (RUY-1235): the record is "stopping" at once, before the thaw of the same stop arrives,
     // whoever asked for the stop. The signal goes out first (RUY-1238), so a handler still sees what held
     // when the stop began (Shell.qml's stop hold: whether the route held the game's pads).
     connect(m_backend.get(), &SessionBackend::appStopping, this, [this](const QString &instance, const QString &appId) {
         emit appStopping(instance, appId);
-        setRecordValue(instance, QStringLiteral("state"), QStringLiteral("stopping"));
+        setRecordValues(instance, {{QStringLiteral("state"), QStringLiteral("stopping")}});
     });
     connect(m_backend.get(), &SessionBackend::appStarted, this, [this](const QString &instance, const QString &appId) {
         m_backend->refresh();
@@ -64,14 +67,20 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
 
 Session::~Session() = default;
 
-void Session::setRecordValue(const QString &instance, const QString &key, const QVariant &value)
+void Session::setRecordValues(const QString &instance, const QVariantMap &values)
 {
     for (QVariant &v : m_running) {
         QVariantMap m = v.toMap();
         if (m.value(QStringLiteral("instance")).toString() != instance)
             continue;
-        if (m.value(key) != value) {
-            m.insert(key, value);
+        bool changed = false;
+        for (auto it = values.cbegin(); it != values.cend(); ++it) {
+            if (m.value(it.key()) != it.value()) {
+                m.insert(it.key(), it.value());
+                changed = true;
+            }
+        }
+        if (changed) {
             v = m;
             emit runningChanged();
         }
@@ -243,6 +252,18 @@ void Session::mockChildLaunchWait(int ms)
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
         mock->setChildLaunchWait(ms);
+}
+
+void Session::mockSleep()
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->sleep();
+}
+
+void Session::mockWake()
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->wake();
 }
 
 void Session::mockStopAll()

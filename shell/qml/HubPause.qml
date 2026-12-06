@@ -26,6 +26,13 @@ import RuyaShell
 //
 // The belt (T-464): an app in `asked` that runs again while another app or Home is in front is frozen
 // again (`rebelt`). Shell never makes a frozen app the front app by itself (Shell.fallbackFront).
+//
+// The sleep (ADR-051, RUY-1548): ruya-session freezes every app before the system sleeps (the record's
+// `frozenBy` "sleep") and answers a Thaw with "sleeping" until the wake. Only the player resumes such an
+// app: this object adopts it into `asked` (the sweep never thaws it), so Resume, B, Guide, the Running card
+// and Switch to thaw it like a game the Hub paused, and when it is the app in front with no pausing overlay
+// open, `sleptInFront` asks Shell to open the Hub over it. A Thaw answered "sleeping" (a Resume that crossed
+// the sleep) is adopted the same way: the game is frozen again by then.
 QtObject {
     id: pause
 
@@ -41,6 +48,9 @@ QtObject {
     // The Hub closed over a game this object froze and its Thaw goes out (Resume, B, Guide; the sweep's
     // Thaws are not this): the shell times it (HubProbe, RUY-405).
     signal resuming(string instance)
+    // The app in front, with no pausing overlay open, was frozen by the sleep (ADR-051): Shell opens the Hub
+    // over it, so the player sees how to resume.
+    signal sleptInFront(string instance)
 
     property var asked: []
     property var thawing: []
@@ -81,11 +91,24 @@ QtObject {
             || (r.parent !== undefined && r.parent !== "" && (asked.includes(r.parent) || thawing.includes(r.parent)))
     }
 
+    // An app the sleep froze (ADR-051) waits for the player: it is this object's to resume from now on, and
+    // with no pausing overlay over it in front, the Hub is asked for.
+    function adopt(instance) {
+        if (!asked.includes(instance))
+            asked = asked.concat([instance])
+        if (!overlayOpen && instance === front)
+            sleptInFront(instance)
+    }
+
     function sweep() {
         if (profile === "")
             return
         for (const r of Session.running) {
-            if (r.profile === profile && r.frozen === true && !covered(r))
+            if (r.profile !== profile || r.frozen !== true || covered(r))
+                continue
+            if (r.frozenBy === "sleep")
+                adopt(r.instance)
+            else
                 thaw(r.instance)
         }
     }
@@ -141,6 +164,10 @@ QtObject {
                 Notifications.show(qsTr("Could not resume the game. Open Ruya Hub and choose Resume."), "warning", "", "", "",
                                    { urgency: "critical" })
             }
+            // "sleeping" (ADR-051): the Thaw crossed the sleep, which froze the game again; it is the
+            // player's to resume after the wake.
+            if (status === "sleeping")
+                pause.adopt(instance)
             // "not-allowed" (the profile changed as the Hub closed): the sweep thaws it when the
             // profile is back; "not-running": it is gone.
         }

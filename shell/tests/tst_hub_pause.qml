@@ -800,6 +800,27 @@ Item {
             compare(Session.mockCalls(), ["freeze " + instance, "thaw " + instance])
         }
 
+        // ADR-051 (RUY-1548): a game that slept frozen is not the sweep's, even for a shell that starts after
+        // the wake (no Thaw answered "sleeping" to learn it from): the record's frozenBy "sleep" makes it the
+        // Hub's to resume, and it stays frozen until the player does.
+        function test_a_game_that_slept_frozen_before_a_shell_restart_stays_frozen() {
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            const n = launchedSpy.count
+            Session.launch("org.example.Racer", "p2")
+            tryCompare(launchedSpy, "count", n + 1)
+            const instance = launchedSpy.signalArguments[n][3]
+            tryVerify(() => recordOf(instance) !== undefined && recordOf(instance).state === "running")
+            Session.mockSleep()
+            Session.mockWake()
+            tryVerify(() => recordOf(instance).frozen && recordOf(instance).frozenBy === "sleep")
+            start()                                         // a new shell: locks, then Ada signs in
+            tryVerify(() => Profiles.activeProfile === "p2" && find("hubPause").asked.indexOf(instance) >= 0, 2000,
+                      "the new shell's sweep adopted it")
+            verify(recordOf(instance).frozen, "still frozen")
+            compare(Session.mockCalls(), ["freeze " + instance], "no Thaw")
+        }
+
         // Review (T-457 round 2): a refused Thaw says so, the game stays frozen, and the next Hub over it
         // thaws it when it closes.
         function test_a_failed_thaw_toasts_and_the_next_close_tries_again() {
@@ -948,6 +969,120 @@ Item {
             compare(Session.mockCalls(), ["freeze " + racer.instance, "thaw " + racer.instance])
         }
 
+        // ---- The sleep (ADR-051, RUY-1548): an app is never running when the machine sleeps ---------
+        // Session.mockSleep / mockWake stand in for logind's PrepareForSleep(true) / (false) as ruya-session
+        // follows them: every running app frozen ("sleep"), Thaw "sleeping" until the wake, nothing thawed by it.
+
+        // Hub > Power > Suspend, confirmed: the Hub stays open (its close would thaw the game as the system
+        // sleeps), back on its first row.
+        function suspendFromTheHub() {
+            goTo("panel:power")
+            keyClick(Qt.Key_Return)
+            tryCompare(find("systemPanel"), "powerMode", true)
+            keyClick(Qt.Key_Return)                          // Suspend, the first choice
+            tryVerify(() => find("overlayPowerConfirm").shown)
+            compare(find("overlayPowerConfirm").action, "suspend")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)                          // Confirm
+            tryCompare(Power, "lastAction", "suspend")
+            tryVerify(() => !find("overlayPowerConfirm").shown)
+            verify(find("systemPanel").open, "the Hub stays open over the game")
+            compare(find("systemPanel").powerMode, false, "on the Hub's first row again")
+            tryVerify(() => find("quickMenuItem_resume").focused, 2000, "the focus is on Resume")
+        }
+
+        // The wake leaves the game frozen and sends no Thaw; Resume thaws it and gives it the focus back.
+        function wakeAndResume(run, callsBefore) {
+            Session.mockWake()
+            wait(100)                                        // the sweep's turns: it must not thaw the game
+            verify(recordOf(run.instance).frozen, "the wake thaws nothing")
+            compare(Session.mockCalls(), callsBefore, "no Thaw before the player's Resume")
+            verify(find("systemPanel").open && find("quickMenuItem_resume").focused, "the Hub waits on Resume")
+            keyClick(Qt.Key_Return)                          // Resume
+            tryVerify(() => run.app.activeFocus, 2000, "Resume gives the game the focus back")
+            compare(Session.mockCalls(), callsBefore.concat(["thaw " + run.instance]))
+            tryVerify(() => recordOf(run.instance).frozen === false, 2000, "the game runs again")
+        }
+
+        function test_hub_suspend_sends_no_thaw_and_resume_after_the_wake_thaws() {
+            start()
+            const run = playRacer()
+            openHubAndPause(run.instance)
+            suspendFromTheHub()
+            wait(100)
+            compare(Session.mockCalls(), ["freeze " + run.instance], "the suspend thaws nothing")
+            Session.mockSleep()                              // frozen already: it keeps its reason
+            wait(50)
+            compare(recordOf(run.instance).frozenBy, "pause")
+            wakeAndResume(run, ["freeze " + run.instance])
+        }
+
+        function test_with_the_setting_off_the_sleep_freezes_the_game_and_resume_after_the_wake_thaws() {
+            start()
+            DeviceSettings.pauseGamesInHub = false
+            const run = playRacer()
+            openHub()
+            suspendFromTheHub()
+            compare(Session.mockCalls(), [], "nothing paused the game before the sleep")
+            Session.mockSleep()
+            tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the sleep froze the game")
+            compare(recordOf(run.instance).frozenBy, "sleep")
+            wakeAndResume(run, ["freeze " + run.instance])
+        }
+
+        // The idle stage's suspend (IdleClock calls Power.suspend with the game in front, no Hub): the game
+        // sleeps frozen and the player wakes to the Hub over it.
+        function test_a_game_in_front_that_slept_frozen_wakes_under_the_hub() {
+            start()
+            const run = playRacer()
+            verify(!find("systemPanel").open)
+            Session.mockSleep()
+            tryVerify(() => find("systemPanel").open, 2000, "the Hub opens over the game")
+            tryVerify(() => find("quickMenuItem_resume").focused, 2000, "on Resume")
+            tryVerify(() => find("hubCardState").text.startsWith("Paused"), 2000, "the game card says Paused")
+            compare(Session.mockCalls(), ["freeze " + run.instance], "no Freeze of the Hub's own on top")
+            wakeAndResume(run, ["freeze " + run.instance])
+        }
+
+        // A Resume that crosses the sleep (the Thaw served after the sleep's freeze) is answered "sleeping":
+        // the game stays frozen and the Hub comes back over it.
+        function test_a_resume_answered_sleeping_brings_the_hub_back() {
+            start()
+            const run = playRacer()
+            openHubAndPause(run.instance)
+            Session.mockSleep()
+            keyClick(Qt.Key_Return)                          // Resume, as the system goes to sleep
+            tryVerify(() => find("systemPanel").open && find("quickMenuItem_resume").focused, 2000,
+                      "the Hub is back over the game")
+            verify(recordOf(run.instance).frozen)
+            compare(Session.mockCalls(), ["freeze " + run.instance], "the Thaw did nothing")
+            wakeAndResume(run, ["freeze " + run.instance])
+        }
+
+        // A page or Home in front (the Power page's suspend): the game behind it sleeps frozen, no Hub opens,
+        // and its Running card resumes it after the wake.
+        function test_a_game_behind_home_sleeps_frozen_and_its_card_resumes_it() {
+            start()
+            DeviceSettings.pauseGamesInHub = false
+            const run = playRacer()
+            openHub()
+            goTo("home")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
+            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is on the game's card")
+            verify(!recordOf(run.instance).frozen, "with the setting off it runs behind Home")
+            Session.mockSleep()
+            tryVerify(() => recordOf(run.instance).frozen === true, 2000, "the sleep froze it")
+            Session.mockWake()
+            wait(100)
+            verify(!find("systemPanel").open, "no Hub over Home")
+            verify(find("recentRow").activeFocus)
+            compare(Session.mockCalls(), ["freeze " + run.instance], "no Thaw behind Home")
+            keyClick(Qt.Key_Return)                          // the Running card resumes it
+            tryVerify(() => run.app.activeFocus, 2000, "the card resumes the game")
+            compare(Session.mockCalls(), ["freeze " + run.instance, "thaw " + run.instance])
+        }
+
         // The setting survives a restart (tst_main.cpp, an ini file in a temporary directory).
         function test_the_setting_survives_a_restart() {
             compare(pausePersistence, "")
@@ -963,6 +1098,19 @@ Item {
             openHubAndPause(run.instance)
             wait(800)
             grabImage(tc.shell).save(shotsDir + "/hub-5-paused.png")
+        }
+
+        // ADR-051 (RUY-1548): the console woke from a sleep that froze the game in front: the Hub over it, paused.
+        function test_zz_screenshots_hub_after_the_wake() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start()
+            playRacer(pictureAppComponent)
+            Session.mockSleep()
+            Session.mockWake()
+            tryVerify(() => find("systemPanel").open && find("hubCardState").text.startsWith("Paused"), 2000)
+            wait(800)
+            grabImage(tc.shell).save(shotsDir + "/hub-6-after-wake.png")
         }
 
         // RUY-401: the Hub at 100 and 150 % (a game with two others; at 150 % a game alone, the strip's name open).

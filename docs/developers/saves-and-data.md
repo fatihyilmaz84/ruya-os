@@ -181,7 +181,7 @@ Known about the Flatpak sandbox: `SIGTERM` sent to all processes of a running sa
 
 ## Suspend and resume
 
-Apps keep running across suspend (the console does not stop them). Nothing special is needed; do not rely on wall-clock time continuing smoothly across a resume.
+Apps survive suspend (the console does not stop them): they are frozen right before the sleep and stay frozen after the wake until the player resumes them from Ruya Hub *(experimental, ADR-051; see [Full screen and lifecycle](fullscreen-and-lifecycle.md#suspend-profile-switch-and-sleep))*. Nothing special is needed; do not rely on wall-clock time continuing smoothly across a resume.
 
 ## What the console does with your data
 

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use async_channel::{Receiver, Sender};
 use ruya_session::app_run::Subcommand;
 use ruya_session::dbus::{
-    adopt_late, adopt_running, forward, watch_active_profile, DynSpawner, SessionIface, Shared,
-    SharedUsage, BUS_NAME, OBJECT_PATH,
+    adopt_late, adopt_running, forward, watch_active_profile, DynSpawner, FreezerTurn,
+    SessionIface, Shared, SharedUsage, BUS_NAME, OBJECT_PATH,
 };
 use ruya_session::directory::ProfileSnapshot;
 use ruya_session::lifecycle::{platform_notify, Link, NOTIFY_SLACK};
@@ -101,16 +101,34 @@ fn x11_cleanup(_app_id: &str) -> ! {
     std::process::exit(ruya_session::x11::EXIT_LAUNCH_FAILED)
 }
 
+/// logind's two delay locks (system mode): every app quits before the system goes down (RUY-888)
+/// and is frozen before it sleeps (ADR-051).
 #[cfg(target_os = "linux")]
-async fn follow_shutdowns_of(connection: &zbus::Connection, session: &Shared, system: bool) {
+async fn follow_logind_of(
+    connection: &zbus::Connection,
+    session: &Shared,
+    turn: FreezerTurn,
+    system: bool,
+) {
     if system {
-        ruya_session::dbus::watch_shutdown(connection.clone(), session.clone()).await;
+        futures_lite::future::zip(
+            ruya_session::dbus::watch_shutdown(connection.clone(), session.clone()),
+            ruya_session::dbus::watch_sleep(connection.clone(), session.clone(), turn),
+        )
+        .await;
     }
 }
 
-/// logind is Linux's; off Linux only `--session` runs, where nothing goes down before the apps.
+/// logind is Linux's; off Linux only `--session` runs, where nothing goes down or sleeps under the
+/// apps.
 #[cfg(not(target_os = "linux"))]
-async fn follow_shutdowns_of(_connection: &zbus::Connection, _session: &Shared, _system: bool) {}
+async fn follow_logind_of(
+    _connection: &zbus::Connection,
+    _session: &Shared,
+    _turn: FreezerTurn,
+    _system: bool,
+) {
+}
 
 /// Each profile's Steam items into Library1 (ADR-045, RUY-1056): system mode only, where the
 /// reader runs in the profile's manager.
@@ -234,10 +252,11 @@ fn run() -> Result<(), Box<dyn Error>> {
                 adopt_late(&connection, &session, &usage, !dev, settled),
             ),
             futures_lite::future::zip(
-                watch_active_profile(connection.clone(), session.clone(), turn, scan_tx),
+                watch_active_profile(connection.clone(), session.clone(), turn.clone(), scan_tx),
                 futures_lite::future::zip(
-                    // Before the system goes down, every app quits (RUY-888; logind, system mode).
-                    follow_shutdowns_of(&connection, &session, !dev),
+                    // Before the system goes down, every app quits (RUY-888), and before it sleeps
+                    // every app is frozen (ADR-051; logind, system mode).
+                    follow_logind_of(&connection, &session, turn, !dev),
                     feed_library_of(&connection, scans),
                 ),
             ),

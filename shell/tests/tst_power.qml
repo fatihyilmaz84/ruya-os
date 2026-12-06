@@ -368,6 +368,27 @@ Item {
             tryVerify(() => find("homePlay").activeFocus, 2000, "focus returns to the shelf")
         }
 
+        // RUY-1548: a confirmed Suspend keeps the Hub open (its close would resume a game as the system
+        // sleeps; ADR-051), back on its first row, so the player wakes to the Hub and not to the power choices.
+        function test_overlay_suspend_keeps_the_hub_open_on_its_first_row() {
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus)
+            hubGoTo("panel:power")
+            keyClick(Qt.Key_Return)                    // Power
+            tryCompare(find("systemPanel"), "powerMode", true)
+            keyClick(Qt.Key_Return)                    // Suspend
+            tryVerify(() => find("overlayPowerConfirm").shown)
+            compare(find("overlayPowerConfirm").action, "suspend")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Power, "lastAction", "suspend")
+            tryVerify(() => !find("overlayPowerConfirm").shown)
+            verify(find("systemPanel").open, "the Hub stays open")
+            compare(find("systemPanel").powerMode, false, "on its first row, not the power choices")
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub has the focus")
+            compare(find("systemActions").currentIndex, 0)
+        }
+
         function test_overlay_power_choices_by_menu() {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)

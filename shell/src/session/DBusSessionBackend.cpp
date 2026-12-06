@@ -50,6 +50,7 @@ QList<RunningApp> parseRunning(const QDBusArgument &arg)
         r.started = d.value(QStringLiteral("started")).toLongLong();
         r.state = d.value(QStringLiteral("state"), r.state).toString();
         r.frozen = d.value(QStringLiteral("frozen"), false).toBool();
+        r.frozenBy = d.value(QStringLiteral("frozen_by")).toString();
         out.append(r);
     }
     arg.endArray();
@@ -67,7 +68,8 @@ DBusSessionBackend::DBusSessionBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("AppStopping"), this, SIGNAL(appStopping(QString, QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("AppExited"), this,
                   SIGNAL(appExited(QString, QString, int, QString)));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("FrozenChanged"), this, SIGNAL(frozenChanged(QString, bool)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("FrozenChanged"), this,
+                  SIGNAL(frozenChanged(QString, bool, QString)));
 }
 
 void DBusSessionBackend::refresh()

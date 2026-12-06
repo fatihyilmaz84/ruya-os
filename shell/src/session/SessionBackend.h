@@ -16,7 +16,8 @@ struct RunningApp
     QString profile;
     qint64 started = 0; // unix seconds
     QString state = QStringLiteral("starting"); // "starting" | "running" | "stopping"
-    bool frozen = false; // frozen by Freeze (T-457)
+    bool frozen = false; // frozen by Freeze (T-457), a profile that left or the sleep
+    QString frozenBy; // why (ADR-051): "pause" | "profile" | "sleep", "" while not frozen
     int pid = 0; // the mock only: the process id its window's client has (T-459)
 
     // The record as QML sees it (camelCase keys).
@@ -31,6 +32,7 @@ struct RunningApp
             {QStringLiteral("started"), started},
             {QStringLiteral("state"), state},
             {QStringLiteral("frozen"), frozen},
+            {QStringLiteral("frozenBy"), frozenBy},
         };
     }
 };
