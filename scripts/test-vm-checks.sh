@@ -5706,7 +5706,37 @@ for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash
     expect_contains "platform roms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
-#@@ section platform-rom-reader
+#@@ shared sample-fake
+# The fake tools of the one-app sample fixtures (rom-reader, chip8): sample_fake_tools <fixture folder> writes its bin/
+# (a fake busctl for Session1's Launch, ListRunning and Stop and the shell's ListAccessRequests and AnswerAccess, and
+# flatpak, systemctl, ldd and getent that do nothing). The app is the caller's FAKE_APP; the fixture's app.sh plays the
+# sample, FAKE_BUG breaks one fact.
+sample_fake_tools() {
+    local d="$1"
+cat > "$d/bin/busctl" <<'SHIMEOF'
+#!/bin/bash
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
+inst=ruya-app-ruya-p1-$FAKE_APP.service
+req=0123456789abcdef0123456789abcdef
+case "$6" in
+Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
+ListAccessRequests) if has no_listed; then echo 'saa{sv} "ok" 0'; else echo "saa{sv} \"ok\" 1 4 \"request\" s \"$req\" \"profile\" s \"p1\" \"app\" s \"$FAKE_APP\" \"scope\" s \"pick\""; fi ;;
+AnswerAccess)
+    echo "$7 $8 $9 ${10} ${11}" >> "$FAKE_DIR/answers"
+    if has answer_refused || [ "$8" != "$req" ]; then echo 's "invalid-argument"'; else bash "$FAKE_DIR/app.sh" answer; echo 's "ok"'; fi ;;
+ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
+Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
+*) echo 's "ok"' ;;
+esac
+SHIMEOF
+printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$d/bin/flatpak"
+printf '#!/bin/sh\nexit 0\n' > "$d/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$d/bin/ldd"
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$d/bin/getent"
+}
+
+#@@ section platform-rom-reader uses sample-fake
 # RUY-1308: vm-platform-check.sh rom-reader (ADR-048 A11 point 7): the sample as a Flatpak reads the seeded set it was
 # picked. A fake collection with the seeder's two-disc set, a fake busctl (Session1's Launch and Stop, the shell's
 # ListAccessRequests and AnswerAccess) and the sample: launched, it writes its request line; answered, it writes what
@@ -5750,34 +5780,14 @@ answer)
     has no_done || echo done >> "$log" ;;
 esac
 APPEOF
-cat > "$rr/bin/busctl" <<'SHIMEOF'
-#!/bin/bash
-has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
-[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
-inst=ruya-app-ruya-p1-org.ruyaos.TestRomReader.service
-req=0123456789abcdef0123456789abcdef
-case "$6" in
-Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
-ListAccessRequests) if has no_listed; then echo 'saa{sv} "ok" 0'; else echo "saa{sv} \"ok\" 1 4 \"request\" s \"$req\" \"profile\" s \"p1\" \"app\" s \"org.ruyaos.TestRomReader\" \"scope\" s \"pick\""; fi ;;
-AnswerAccess)
-    echo "$7 $8 $9 ${10} ${11}" >> "$FAKE_DIR/answers"
-    if has answer_refused || [ "$8" != "$req" ]; then echo 's "invalid-argument"'; else bash "$FAKE_DIR/app.sh" answer; echo 's "ok"'; fi ;;
-ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
-Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
-*) echo 's "ok"' ;;
-esac
-SHIMEOF
-printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$rr/bin/flatpak"
-printf '#!/bin/sh\nexit 0\n' > "$rr/bin/systemctl"
-printf '#!/bin/sh\nexit 0\n' > "$rr/bin/ldd"
-printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$rr/bin/getent"
+sample_fake_tools "$rr"
 # The seeder: the ids (the set's first) and a seed that plants without big; clean as on the guest.
 printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ -z "$2" ] && echo "ALL CHECKS PASSED" ;; esac\nexit 0\n' \
     "$rr_set" "$rr_one" > "$rr/roms-check.sh"
 chmod +x "$rr/bin"/* "$rr/rom-reader"
 platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
     rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
-    FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
+    FAKE_APP=org.ruyaos.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
         PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
 }
@@ -5812,7 +5822,7 @@ out="$(platrr "$rr/none"; echo "exit $?")"
 expect_contains "platform rom-reader: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no rom-reader at $rr/none: build it in FedoraLinux-44"
 expect_contains "platform rom-reader: without the built sample it exits 2" "$out" "exit 2"
 
-#@@ section platform-chip8
+#@@ section platform-chip8 uses sample-fake
 # RUY-1534: vm-platform-check.sh chip8 (ADR-048 A11): the sample (an emulator) as a Flatpak plays the test ROM it is
 # picked, headless for 60 frames, and restores its save when it is started again. The ROM is made on the "guest" from the
 # sample's own text (the repository's samples/chip8/rom/test.ch8.hex, 418 bytes). A fake collection that vm-roms-check.sh
@@ -5848,27 +5858,7 @@ answer)
     else mkdir -p "$d/saves"; : > "$slot"; echo "saved $slot (quit)" >> "$log"; fi ;;
 esac
 APPEOF
-cat > "$c8/bin/busctl" <<'SHIMEOF'
-#!/bin/bash
-has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
-[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
-inst=ruya-app-ruya-p1-org.ruyaos.TestChip8.service
-req=0123456789abcdef0123456789abcdef
-case "$6" in
-Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
-ListAccessRequests) if has no_listed; then echo 'saa{sv} "ok" 0'; else echo "saa{sv} \"ok\" 1 4 \"request\" s \"$req\" \"profile\" s \"p1\" \"app\" s \"org.ruyaos.TestChip8\" \"scope\" s \"pick\""; fi ;;
-AnswerAccess)
-    echo "$7 $8 $9 ${10} ${11}" >> "$FAKE_DIR/answers"
-    if has answer_refused || [ "$8" != "$req" ]; then echo 's "invalid-argument"'; else bash "$FAKE_DIR/app.sh" answer; echo 's "ok"'; fi ;;
-ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
-Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
-*) echo 's "ok"' ;;
-esac
-SHIMEOF
-printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$c8/bin/flatpak"
-printf '#!/bin/sh\nexit 0\n' > "$c8/bin/systemctl"
-printf '#!/bin/sh\nexit 0\n' > "$c8/bin/ldd"
-printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$c8/bin/getent"
+sample_fake_tools "$c8"
 # The seeder: the entry's id, and a seed chip8 that plants the ROM it is given as the collection's one chip8 entry.
 cat > "$c8/roms-check.sh" <<SEEDEOF
 #!/bin/sh
@@ -5882,7 +5872,7 @@ SEEDEOF
 chmod +x "$c8/bin"/* "$c8/chip8"
 platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one), $2: the ROM's text (default the repository's)
     rm -rf "$c8/work" "$c8/home/.var" "$c8/running" "$c8/answers" "$c8/coll/chip8"
-    FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
+    FAKE_APP=org.ruyaos.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
 }
