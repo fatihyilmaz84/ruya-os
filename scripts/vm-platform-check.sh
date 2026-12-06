@@ -182,10 +182,11 @@ door_priv="--reuid=$door_user --regid=$door_user --clear-groups"
 as_door() { setpriv $door_priv -- "$@"; }
 
 drop_apps() {
-    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$rr_app" "$c8_app" "$rt"; do
+    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$sf_varrun_app" "$rr_app" "$c8_app" "$rt"; do
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
     flatpak override --system --reset "$sf_app" >/dev/null 2>&1
+    flatpak override --system --reset "$sf_varrun_app" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     flatpak remote-delete --system --force "$sf_remote" >/dev/null 2>&1
     rm -rf "$work"
@@ -740,13 +741,13 @@ sb_run() {
 # wildcard covering org.freedesktop.Flatpak), for host-root, which the global negates since amendment (i) (the Store
 # writes no negation of its own for it), and for the kept ones (the removable drives and /run/ruya-ui read-only, the
 # baseline's flatpak_run_keep), which must survive the global.
-sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home"
-# Flatpak 1.18.6 refuses to start an app that is granted any /var/run/<sub> (bwrap: Can't make symlink at /var/run:
-# existing destination is ../run), with or without the image's override: it fails closed, but it would take the probe
-# of every other class with it. So the start test re-grants the other classes (sf_classes_run) and tries /var/run on
-# its own (sf_varrun), where a refused start is the expected, safe answer (RUY-1549).
+sf_classes="xdg-run/ruya-floor /run/user ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home"
+# The /var/run class has a fixture of its own (RUY-1549): Flatpak 1.18.6 refuses to start an app whose metadata asks for
+# any /var/run/<sub> (bwrap: Can't make symlink at /var/run: existing destination is ../run), the Store's negation or
+# not. That fails closed, but it would take the probe of every other class with it, so the class is asked by a second
+# fixture (sf_varrun_app) and checked by the Store's override and by its start (refused, or started without the grant).
+sf_varrun_app=org.ruyaos.TestSandboxVarRun
 sf_varrun="/var/run/dbus"
-sf_classes_run="${sf_classes/$sf_varrun /}"
 sf_global="host-root"
 sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
 sf_talk='org.freedesktop.*'
@@ -758,40 +759,56 @@ sf_probe='while IFS= read -r l; do case "$l" in filesystems=*|org.freedesktop.*)
 echo "probe end"'
 sf_call() { as_shell busctl --system call "$sf_store" "$sf_spath" "$sf_store" "$@" 2>&1; }
 
-# The signed repository with the fixture (the runtime of the global half, $work/rt, exported again beside it).
+# One fixture of the signed repository, built under $work/floor/<dir> and exported into it: $1 the app id, $2 the
+# directory, then the build-finish options it asks for (--filesystem=..., --talk-name=...).
+sf_build_app() {
+    local id="$1" dir="$work/floor/$2"
+    shift 2
+    mkdir -p "$dir/files" "$dir/var"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$id" "$rt" "$rt" > "$dir/metadata"
+    # shellcheck disable=SC2086 # sf_sign is two options
+    flatpak build-finish --command=sh "$@" "$dir" >/dev/null 2>&1 \
+        && flatpak build-export $sf_sign "$work/floor/repo" "$dir" stable >/dev/null 2>&1
+}
+
+# The signed repository with the two fixtures (the runtime of the global half, $work/rt, exported again beside them).
 sf_setup() {
-    local key sign e
+    local key e
     local -a fs=()
-    rm -rf "$work/floor"; mkdir -p "$work/floor/gpg" "$work/floor/app/files" "$work/floor/app/var"; chmod 700 "$work/floor/gpg"
+    rm -rf "$work/floor"; mkdir -p "$work/floor/gpg"; chmod 700 "$work/floor/gpg"
     gpg --homedir "$work/floor/gpg" --batch --pinentry-mode loopback --passphrase '' \
         --quick-generate-key "ruya-sandbox-floor <test@example.org>" default default never >/dev/null 2>&1 || { bad "gpg: no signing key"; return 1; }
     key="$(gpg --homedir "$work/floor/gpg" --list-keys --with-colons | awk -F: '/^pub/ {k=$5} END {print k}')"
-    sign="--gpg-sign=$key --gpg-homedir=$work/floor/gpg"
-    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$sf_app" "$rt" "$rt" > "$work/floor/app/metadata"
+    sf_sign="--gpg-sign=$key --gpg-homedir=$work/floor/gpg"
     for e in $sf_classes $sf_global $sf_kept; do fs+=("--filesystem=$e"); done
-    # shellcheck disable=SC2086 # sign is two options
-    flatpak build-finish --command=sh "${fs[@]}" --talk-name="$sf_talk" "$work/floor/app" >/dev/null 2>&1 \
-        && flatpak build-export --runtime $sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 \
-        && flatpak build-export $sign "$work/floor/repo" "$work/floor/app" stable >/dev/null 2>&1 \
-        && flatpak build-update-repo $sign "$work/floor/repo" >/dev/null 2>&1 \
-        || { bad "cannot build the per-app fixture"; return 1; }
+    # shellcheck disable=SC2086 # sf_sign is two options
+    flatpak build-export --runtime $sf_sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 \
+        && sf_build_app "$sf_app" app "${fs[@]}" "--talk-name=$sf_talk" \
+        && sf_build_app "$sf_varrun_app" varrun "--filesystem=$sf_varrun" \
+        && flatpak build-update-repo $sf_sign "$work/floor/repo" >/dev/null 2>&1 \
+        || { bad "cannot build the per-app fixtures"; return 1; }
     gpg --homedir "$work/floor/gpg" --export "$key" > "$work/floor/key.gpg"
     # Root adds the test remote (file: and a key), as vm-store-check.sh's downloads mode does.
     flatpak remote-add --system --gpg-import="$work/floor/key.gpg" "$sf_remote" "file://$work/floor/repo" >/dev/null 2>&1 \
         || { bad "flatpak remote-add of $sf_remote"; return 1; }
 }
 
-# Installs the fixture through Store1 (the Store reads the remotes' apps at start: restarted first) and waits for it.
-sf_install() {
+# Installs a fixture through Store1 and waits for it; $1 the app id, $2 the name its Search finds it by, $3 what to call it.
+sf_install_one() {
     local n=0 out
-    systemctl restart ruya-store
-    until sf_call Search 'sa{sv}' TestSandboxFloor 0 | grep -qF "$sf_app" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
-    out="$(sf_call Install s "$sf_app")"
-    echo "$out" | grep -q '^ss "ok"' && ok "Store1.Install of the per-app fixture: $out" || { bad "Store1.Install of $sf_app: $out"; return 1; }
+    until sf_call Search 'sa{sv}' "$2" 0 | grep -qF "$1" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    out="$(sf_call Install s "$1")"
+    echo "$out" | grep -q '^ss "ok"' && ok "Store1.Install of the $3: $out" || { bad "Store1.Install of $1: $out"; return 1; }
     n=0
-    until flatpak info --system "$sf_app" >/dev/null 2>&1 || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
-    flatpak info --system "$sf_app" >/dev/null 2>&1 && ok "the per-app fixture is installed through the Store" \
-        || { bad "$sf_app is not installed 120 s after Install: $(sf_call ListJobs | tail -c 400)"; return 1; }
+    until flatpak info --system "$1" >/dev/null 2>&1 || [ "$n" -ge 120 ]; do sleep 1; n=$((n + 1)); done
+    flatpak info --system "$1" >/dev/null 2>&1 && ok "the $3 is installed through the Store" \
+        || { bad "$1 is not installed 120 s after Install: $(sf_call ListJobs | tail -c 400)"; return 1; }
+}
+
+# Installs both fixtures (the Store reads the remotes' apps at start: restarted first).
+sf_install() {
+    systemctl restart ruya-store
+    sf_install_one "$sf_app" TestSandboxFloor "per-app fixture" && sf_install_one "$sf_varrun_app" TestSandboxVarRun "/var/run fixture"
 }
 
 # The override ruya-store wrote: every class negated, nothing kept negated, the wildcard set to none.
@@ -811,51 +828,31 @@ sf_override() {
         echo "$fs" | grep -qxF -e "!$p" -e "$p" -e "$e" && bad "the override of $sf_app names the kept $e" || ok "no negation for the kept $e"
     done
     echo "$over" | grep -qxF "$sf_talk=none" && ok "the Store set $sf_talk to none" || bad "the override of $sf_app does not set $sf_talk to none"
+    over="$(flatpak override --system --show "$sf_varrun_app" 2>&1)"
+    echo "$over" | sed 's|^|info: the /var/run fixture override: |'
+    echo "$over" | sed -n 's/^filesystems=//p' | tr ';' '\n' | grep -qxF -- "!$sf_varrun" \
+        && ok "the Store negated $sf_varrun before the deploy" || bad "the override of $sf_varrun_app has no !$sf_varrun"
 }
 
-# Writes a user override of the fixture that re-grants the entries given (and the talk-name wildcard); $1 names the
-# check. The override file is the caller's to remove.
-sf_regrant() {
-    local e uo="$home/.local/share/flatpak/overrides/$sf_app"
-    local -a regrant=()
-    for e in "${@:2}"; do regrant+=("--filesystem=$e"); done
-    runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
-        "${regrant[@]}" --talk-name="$sf_talk" "$sf_app" >/dev/null 2>&1
-    [ -f "$uo" ] && ok "as $user: $1" || bad "as $user: flatpak override --user wrote no $uo"
-}
-
-# The fixture's probe as the profile user. Flatpak prints three harmless stderr lines at every start (F: Not replacing
-# "/run", "/var/run" and the reserved no-user path with tmpfs), so a caller reads the probe's own lines, never the
-# whole output.
+# The probe of a fixture as the profile user. Flatpak prints three harmless stderr lines at every start (F: Not
+# replacing "/run", "/var/run" and the reserved no-user path with tmpfs), so a caller reads the probe's own lines,
+# never the whole output.
 sf_start() {
     systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --command=sh "$sf_app" -c "$sf_probe" </dev/null 2>&1
+        flatpak run --command=sh "$1" -c "$sf_probe" </dev/null 2>&1
 }
 
-# /var/run/<sub> re-granted on its own: Flatpak 1.18.6 refuses the start (fails closed), another Flatpak may start the
-# app without the grant; granted in /.flatpak-info, or any other failure, is the FAIL.
-sf_varrun_start() {
-    local uo="$home/.local/share/flatpak/overrides/$sf_app" out
-    sf_regrant "a user override re-grants $sf_varrun" "$sf_varrun"
-    out="$(sf_start)"
-    rm -f "$uo"
-    if echo "$out" | grep -qx "probe end"; then
-        echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n' | grep -qxF -e "$sf_varrun" -e "$sf_varrun:ro" -e "$sf_varrun:rw" -e "$sf_varrun:create" \
-            && bad "the per-app fixture's sandbox is granted $sf_varrun" || ok "the per-app fixture re-granted $sf_varrun alone: its sandbox is not granted it"
-    elif echo "$out" | grep -qF "Can't make symlink at /var/run"; then
-        ok "an app re-granted $sf_varrun does not start: bwrap cannot make the /var/run symlink (Flatpak 1.18.6 fails closed)"
-    else
-        bad "the per-app fixture re-granted $sf_varrun neither ran nor failed on the /var/run symlink: $(echo "$out" | tail -3 | tr '\n' ' ')"
-    fi
-}
-
-# The fixture's sandbox as the profile user with a user override that re-grants every class but /var/run: none of them
-# is granted (the /var/run class is sf_varrun_start's).
+# The fixture's sandbox as the profile user with a user override that re-grants every class: none of them is granted
+# (a start through the user manager has FLATPAK_USER_DIR=no-user, so the user override is never read).
 sf_sandbox() {
     local uo out fs e
+    local -a regrant=()
+    for e in $sf_classes $sf_global; do regrant+=("--filesystem=$e"); done
     uo="$home/.local/share/flatpak/overrides/$sf_app"
-    sf_regrant "a user override re-grants the per-app classes" $sf_classes_run $sf_global
-    out="$(sf_start)"
+    runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
+        "${regrant[@]}" --talk-name="$sf_talk" "$sf_app" >/dev/null 2>&1
+    [ -f "$uo" ] && ok "as $user: a user override re-grants the per-app classes" || bad "as $user: flatpak override --user wrote no $uo"
+    out="$(sf_start "$sf_app")"
     rm -f "$uo"
     echo "$out" | grep -qx "probe end" || { bad "the per-app fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     echo "$out" | sed -n 's/^info /info: the per-app fixture: /p'
@@ -870,8 +867,26 @@ sf_sandbox() {
     echo "$out" | grep -qxF "info $sf_talk=talk" && bad "the per-app fixture may talk to $sf_talk" || ok "the per-app fixture may not talk to $sf_talk"
 }
 
+# The /var/run fixture's start, with the Store's override as the only one: Flatpak 1.18.6 refuses it (fails closed),
+# another Flatpak may start it without the grant. A grant, a probe without its filesystems line, or any other failure
+# is the FAIL; the refusal is never a skip.
+sf_varrun_start() {
+    local out fs
+    out="$(sf_start "$sf_varrun_app")"
+    if echo "$out" | grep -qx "probe end"; then
+        echo "$out" | grep -q '^info filesystems=' || { bad "the /var/run fixture's probe printed no filesystems line: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+        fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
+        echo "$fs" | grep -qxF -e "$sf_varrun" -e "$sf_varrun:ro" -e "$sf_varrun:rw" -e "$sf_varrun:create" \
+            && bad "the /var/run fixture's sandbox is granted $sf_varrun" || ok "the /var/run fixture started and its sandbox is not granted $sf_varrun"
+    elif echo "$out" | grep -qF "Can't make symlink at /var/run"; then
+        ok "the /var/run fixture does not start: bwrap cannot make the /var/run symlink (Flatpak 1.18.6 fails closed)"
+    else
+        bad "the /var/run fixture neither ran nor failed on the /var/run symlink: $(echo "$out" | tail -3 | tr '\n' ' ')"
+    fi
+}
+
 sf_check() {
-    echo "--- the per-app floor: a fixture with one entry of each class, installed through the Store"
+    echo "--- the per-app floor: fixtures with one entry of each class, installed through the Store"
     sf_setup && sf_install && { sf_override; sf_sandbox; sf_varrun_start; }
 }
 
