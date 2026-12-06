@@ -299,7 +299,11 @@
          one held seat's pad, which then takes the new id; 06 §4.1), is the seat's pad again, held
          false, and its virtual pad is bound to it: no virtual device is made or destroyed, so the
          app sees no pad go or come. When the hold runs out seat n >= 2 is freed and seat 1 keeps its
-         profile with device_id ""; their virtual pads stay, quiet, until the owner ends (RUY-681):
+         profile with device_id "" and remembers its pad's stable id (ADR-017 point 9, RUY-1547):
+         that same id connecting again while seat 1 has no pad is seated as player 1 again, with no
+         JoinPlayer (a like pad is not; a profile change, any pad seated in seat 1 or the remembered
+         pad joining another seat forgets it); its DeviceAdded record already carries slot 1, and
+         it is bound to the quiet pad1. Their virtual pads stay, quiet, until the owner ends (RUY-681):
          a virtual pad keeps its number for the owner's whole life, and the next pad seated in that
          number (the same player or another) is bound to it. The quiet phase has no event and no
          flag: the pad is only silent (no input; the app's rumble uploads are kept, its plays are
@@ -307,8 +311,9 @@
          profile change or the end of the owner (SetRoute) destroys it. A held seat keeps its number
          (unseated pads never take 1-4).
          The seat gate is on since RUY-122 (the shell's "Who's playing?" calls JoinPlayer): an
-         unseated connected pad never gets a virtual pad. Only JoinPlayer seats a pad: also seat 1's,
-         when seat 1 has no pad (a keyboard sign-in, or its pad's hold ran out); a press takes no
+         unseated connected pad never gets a virtual pad. Besides a sign-in, the hold and seat 1's
+         remembered pad above, only JoinPlayer seats a pad: also seat 1's, when seat 1 has no pad (a
+         keyboard sign-in, or a pad other than the remembered one after its hold ran out); a press takes no
          seat (RUY-38's interim fallback, while the gate was off, is gone), it is a ForeignInput
          "press", and the shell's prompt then offers player 1's profile (JoinPlayer as player 1).
          A restarted service knows no seats: the shell joins the players it last knew again on the

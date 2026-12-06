@@ -796,7 +796,9 @@ impl<B: Backend> Router<B> {
             foreign_press: None,
         };
         self.pads.insert(key, pad);
-        // A pad back within its seat's hold sits there again, on the virtual pad it had (RUY-627).
+        // A pad back within its seat's hold sits there again, on the virtual pad it had (RUY-627);
+        // so does seat 1's pad after its hold ran out (ADR-017 point 9). Before the record is
+        // built: it carries the slot, so the shell does not ask.
         self.take_held_seat(key, &id, port_bound);
         let rec = self.record(key, &self.pads[&key]);
         self.notices.push(Notice::DeviceAdded(rec));
@@ -1485,17 +1487,17 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// A pad that connects takes a held seat back (RUY-627): its own (the same stable id) or, for a
-    /// serial-less USB pad, the held seat of the one like pad (a serial-less USB pad with the same
-    /// `vid:pid`, 06 §4.1; with two or more such seats it takes none). The virtual pad the seat
-    /// kept, if any, is bound to it.
+    /// A pad that connects takes a held seat back (RUY-627): its own (the same stable id; also seat
+    /// 1's remembered pad after its hold ran out, ADR-017 point 9) or, for a serial-less USB pad,
+    /// the held seat of the one like pad (a serial-less USB pad with the same `vid:pid`, 06 §4.1;
+    /// with two or more such seats it takes none). The virtual pad the seat kept, if any, is bound
+    /// to it; after a hold ran out `make_missing` binds the seat number's quiet one (RUY-681).
     fn take_held_seat(&mut self, key: PadKey, id: &str, port_bound: bool) {
-        if self.holds.is_empty() {
-            return;
-        }
         let before = self.seats.clone();
         let old = if self.seats.resume(id).is_some() {
             id.to_owned()
+        } else if self.holds.is_empty() {
+            return;
         } else if let Some(like) = like_key(id).filter(|_| port_bound) {
             let candidates: Vec<String> = self
                 .holds
@@ -6939,11 +6941,82 @@ mod tests {
         assert!(destroyed(&r.backend_mut().take()).is_empty());
         assert_eq!(r.idle.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(phys_of(&r, c).as_deref(), Some("ruya-input/pad3"));
-        // The same pad back after the hold is not seated: only JoinPlayer seats player 1 again.
+        // Seat 1's own pad back after the hold sits there again (ADR-017 point 9, RUY-1542): on
+        // pad1, the quiet device the game kept, so nothing is created; seat 2's b is not seated.
+        let v1 = r.idle[&1].id;
         let a2 = r.add_pad(pad("a"), t + Duration::from_secs(62));
-        assert_eq!(phys_of(&r, a2), None);
-        assert_eq!(seats_of(&r)[0], seat(1, "p1", ""));
+        assert_eq!(seats_of(&r)[0], seat(1, "p1", "a"));
+        assert_eq!(phys_of(&r, a2).as_deref(), Some("ruya-input/pad1"));
+        assert_eq!(virtual_id(&r, a2), Some(v1));
+        assert_eq!(r.idle.keys().copied().collect::<Vec<_>>(), vec![2]);
         assert!(created(&r.backend_mut().take()).is_empty());
+        assert!(journal(&mut r).contains(&"player 1 (ruya-p1) is back on a".to_owned()));
+        let b2 = r.add_pad(pad("b"), t + Duration::from_secs(63));
+        assert_eq!(phys_of(&r, b2), None);
+        assert_eq!(seats_of(&r), vec![seat(1, "p1", "a"), seat(3, "p3", "c")]);
+    }
+
+    #[test]
+    fn seat_1_s_pad_back_after_the_hold_carries_slot_1_in_its_device_added() {
+        // The shell asks nobody about a pad whose record has a slot (WhosPlaying.mayAsk).
+        let (mut r, a, _b, _c) = three_players();
+        let t = t0();
+        r.remove_pad_at(a, t);
+        r.tick(t + Duration::from_secs(61));
+        r.take_notices();
+        r.add_pad(pad("a"), t + Duration::from_secs(62));
+        let n = r.take_notices();
+        let added: Vec<(String, u32, String)> = n
+            .iter()
+            .filter_map(|x| match x {
+                Notice::DeviceAdded(d) => Some((d.id.clone(), d.slot, d.profile.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(added, vec![("a".into(), 1, "p1".into())]);
+        assert_eq!(players_signals(&n).len(), 1);
+        // A different pad is not seated.
+        r.take_notices();
+        let z = r.add_pad(pad("z"), t + Duration::from_secs(63));
+        assert_eq!(phys_of(&r, z), None);
+        assert_eq!(r.devices().into_iter().find(|d| d.id == "z").expect("z").slot, 0);
+    }
+
+    #[test]
+    fn seat_1_s_pad_back_after_the_hold_under_the_overlay_gets_pad1_at_the_next_app() {
+        let mut r = router();
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        app(&mut r, "i1", STK, "p1");
+        settle(&mut r);
+        let v1 = virtual_id(&r, a).expect("pad1");
+        let t = t0();
+        r.remove_pad_at(a, t);
+        r.tick(t + Duration::from_secs(61));
+        r.set_route("overlay", "i1", STK, "p1", SHELL, t + Duration::from_secs(62));
+        r.backend_mut().take();
+        let a2 = r.add_pad(pad("a"), t + Duration::from_secs(63));
+        assert_eq!(seats_of(&r), vec![seat(1, "p1", "a")]);
+        assert_eq!(phys_of(&r, a2), None, "not under the overlay");
+        app(&mut r, "i1", STK, "p1");
+        let calls = r.backend_mut().take();
+        assert!(created(&calls).is_empty());
+        assert!(destroyed(&calls).is_empty());
+        assert_eq!(virtual_id(&r, a2), Some(v1));
+        assert_eq!(phys_of(&r, a2).as_deref(), Some("ruya-input/pad1"));
+    }
+
+    #[test]
+    fn a_new_sign_in_forgets_seat_1_s_pad() {
+        let (mut r, a, _b, _c) = three_players();
+        let t = t0();
+        r.remove_pad_at(a, t);
+        r.tick(t + Duration::from_secs(61));
+        r.set_route("shell", "", "", "p2", SHELL, t + Duration::from_secs(62));
+        r.set_route("shell", "", "", "p1", SHELL, t + Duration::from_secs(62));
+        r.add_pad(pad("a"), t + Duration::from_secs(63));
+        assert_eq!(seats_of(&r), vec![seat(1, "p1", "")]);
+        assert_eq!(r.devices().into_iter().find(|d| d.id == "a").expect("a").slot, 0);
     }
 
     // ---- the seat hold (RUY-627) ----------------------------------------------------------

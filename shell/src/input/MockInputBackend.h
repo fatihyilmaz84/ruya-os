@@ -25,7 +25,9 @@
 // none), Join/Leave follow rules (a) to (e), and the device records' slot and profile follow. A
 // removed seated pad holds its seat (RUY-627: held, held_secs; 60 s, setSeatHoldMs for tests): the
 // same id added again within the hold sits there again, and at its end the seat is freed (2-4) or
-// seat 1 keeps its profile without a pad. One PlayersChanged as a hold starts and one as it ends.
+// seat 1 keeps its profile without a pad and remembers the pad: the same id added again while
+// seat 1 has no pad sits there again (ADR-017 point 9; a sign-in, a pad joined to seat 1 or the
+// pad joined elsewhere forget it). One PlayersChanged as a hold starts and one as it ends.
 // Like pads (another id) are the service's rule only. PlayersChanged is not heard while the name
 // has no owner. Who drives the UI (RUY-38, routing.rs `navigates`): every pad while nobody is
 // signed in, else only the navigator (SetNavigator) or seat 1's pad (not while its seat is held);
@@ -250,6 +252,7 @@ private:
     bool m_confirmsDelayed = false;
     QString m_activeDevice;
     QList<Seat> m_seats;           // 4 while a profile is signed in (index 0 is seat 1), else none
+    QString m_lastDevice;          // seat 1's pad whose hold ran out (seats.rs last_device), "" for none
     QSet<QString> m_guests;             // temporary guests (tests, RUY-669)
     QHash<QString, QString> m_owners;   // stable pad id -> the profile that last played on it (RUY-124)
     QString m_padSinceChange;      // the pad of the last press since the profile last changed
