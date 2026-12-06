@@ -1,0 +1,283 @@
+; test.ch8: the CHIP-8 test ROM of samples/chip8 (CC0-1.0, RUY-1315). Hex bytes, one instruction per
+; line, `;` starts a comment; `make` turns this file into the binary (tools/hex2bin.c). The ROM is
+; not shipped in any image.
+;
+; What it does. First a self-test: each check works something out and draws the answer as a hex
+; digit (the font glyph of the value, so the checks use the font and DXYN too). The screen then
+; reads, row by row, exactly this (tests/test-core.c compares the digits and the display hash):
+;     row 0 (y 0):   8 1 2 1 0 E 3 F 9 5 6 1     the ALU: carry, borrow, shift, or, and, xor
+;     row 1 (y 6):   2 1 4 5 6 7 1 5 6 9 7 0     shift, the four skips, BCD, store/load, random
+;     row 2 (y 12):  A 1 0 0 9 5 6               I + VX, collision, timer, jump + V0, keys
+; then it waits for a key (FX0A), draws that key's digit next to the row 2 digits, and lets the
+; player move a box with the keys 2 (up), 4 (left), 6 (right), 8 (down); key 5 beeps. It stays in
+; the lower part of the screen (y 18 to 31).
+;
+; Registers: V4 the digit to draw, VC and VD where it goes, VA and VB the box (V7 and V8 where it was), V3 the saved VF, V0 to V2, V5 and V6
+; scratch. Data: the box sprite after the code, a scratch area at 0x400.
+;
+12 0A  ; 200 jump over the draw routine
+; --- draw: the glyph of V4 at (VC, VD), then VC moves 5 to the right (the next cell)
+
+; draw: 202
+F4 29  ; 202 I = the font glyph of V4
+DC D5  ; 204 draw 5 rows at (VC, VD)
+7C 05  ; 206 VC = VC + 5
+00 EE  ; 208 return
+
+; main: 20A
+00 E0  ; 20A clear the screen
+6C 00  ; 20C VC = 0
+6D 00  ; 20E VD = 0
+; --- row 0
+6A 05  ; 210 VA = 5
+7A 03  ; 212 VA = VA + 3 (8)
+84 A0  ; 214 V4 = VA
+22 02  ; 216 call draw
+; 8XY4 carry: F0 + 20 = 0x110, V5 = 0x10, VF = 1
+65 F0  ; 218
+66 20  ; 21A
+85 64  ; 21C
+84 F0  ; 21E V4 = VF (the carry)
+22 02  ; 220 call draw
+; 8XY5 no borrow: 5 - 3 = 2, VF = 1
+65 05  ; 222
+66 03  ; 224
+85 65  ; 226
+83 F0  ; 228 V3 = VF (a draw overwrites VF)
+84 50  ; 22A V4 = V5
+22 02  ; 22C call draw
+84 30  ; 22E V4 = V3 (no borrow)
+22 02  ; 230 call draw
+; 8XY5 borrow: 3 - 5 = 0xFE, VF = 0
+65 03  ; 232
+66 05  ; 234
+85 65  ; 236
+84 F0  ; 238 V4 = VF
+22 02  ; 23A call draw
+84 50  ; 23C V4 = V5 (low digit E)
+22 02  ; 23E call draw
+; 8XY6 shifts VX in place (VY is not read): 7 >> 1 = 3 although V6 = 0x20
+65 07  ; 240
+66 20  ; 242
+85 66  ; 244
+84 50  ; 246
+22 02  ; 248 call draw
+; 8XY1 OR: 0x0C | 0x03 = 0x0F
+65 0C  ; 24A
+66 03  ; 24C
+85 61  ; 24E
+84 50  ; 250
+22 02  ; 252 call draw
+; 8XY2 AND: 0x1B & 0x0D = 0x09
+65 1B  ; 254
+66 0D  ; 256
+85 62  ; 258
+84 50  ; 25A
+22 02  ; 25C call draw
+; 8XY3 XOR: 0x5A ^ 0x0F = 0x55
+65 5A  ; 25E
+66 0F  ; 260
+85 63  ; 262
+84 50  ; 264
+22 02  ; 266 call draw
+; 8XY7: VX = VY - VX: 9 - 3 = 6, VF = 1 (no borrow)
+65 03  ; 268
+66 09  ; 26A
+85 67  ; 26C
+83 F0  ; 26E V3 = VF
+84 50  ; 270
+22 02  ; 272 call draw
+84 30  ; 274 V4 = V3
+22 02  ; 276 call draw
+; --- row 1
+6C 00  ; 278 VC = 0
+6D 06  ; 27A VD = 6
+; 8XYE shifts VX in place: 0x81 << 1 = 0x02, VF = 1
+65 81  ; 27C
+85 0E  ; 27E
+83 F0  ; 280 V3 = VF
+84 50  ; 282
+22 02  ; 284 call draw
+84 30  ; 286 V4 = V3
+22 02  ; 288 call draw
+; 3XNN skips when equal: V5 = 7
+64 04  ; 28A
+65 07  ; 28C
+35 07  ; 28E skip the next if V5 == 7
+64 0F  ; 290 (skipped)
+22 02  ; 292 call draw
+; 4XNN skips when different
+64 05  ; 294
+65 07  ; 296
+45 08  ; 298 skip the next if V5 != 8
+64 0F  ; 29A (skipped)
+22 02  ; 29C call draw
+; 5XY0 skips when VX == VY
+64 06  ; 29E
+65 07  ; 2A0
+66 07  ; 2A2
+55 60  ; 2A4 skip the next if V5 == V6
+64 0F  ; 2A6 (skipped)
+22 02  ; 2A8 call draw
+; 9XY0 skips when VX != VY
+64 07  ; 2AA
+65 07  ; 2AC
+66 08  ; 2AE
+95 60  ; 2B0 skip the next if V5 != V6
+64 0F  ; 2B2 (skipped)
+22 02  ; 2B4 call draw
+; FX33 BCD of 156 at 0x400, FX65 loads V0 to V2
+A4 00  ; 2B6 I = 0x400
+65 9C  ; 2B8 V5 = 156
+F5 33  ; 2BA
+F2 65  ; 2BC V0 = 1, V1 = 5, V2 = 6
+84 00  ; 2BE
+22 02  ; 2C0 call draw
+84 10  ; 2C2
+22 02  ; 2C4 call draw
+84 20  ; 2C6
+22 02  ; 2C8 call draw
+; FX55 stores V0 to V2 at 0x410, FX65 loads them back; I stays at 0x410 after both
+A4 10  ; 2CA
+60 07  ; 2CC
+61 08  ; 2CE
+62 09  ; 2D0
+F2 55  ; 2D2
+60 00  ; 2D4
+61 00  ; 2D6
+62 00  ; 2D8
+A4 10  ; 2DA
+F2 65  ; 2DC
+84 20  ; 2DE V4 = V2 (9)
+F0 65  ; 2E0 V0 = the byte at I: 7 when I stayed at 0x410 (it would be 0 if I had moved on)
+83 00  ; 2E2 V3 = V0 (the draw routine moves I)
+22 02  ; 2E4 call draw
+84 30  ; 2E6
+22 02  ; 2E8 call draw
+C4 00  ; 2EA V4 = random AND 0 = 0
+22 02  ; 2EC call draw
+; --- row 2
+6C 00  ; 2EE
+6D 0C  ; 2F0 VD = 12
+; FX55 with V0 only, then FX1E: I = 0x400 + 5, FX65 reads it back
+60 0A  ; 2F2
+A4 05  ; 2F4
+F0 55  ; 2F6 the byte at 0x405 is 0x0A
+A4 00  ; 2F8
+65 05  ; 2FA
+F5 1E  ; 2FC I = I + V5 = 0x405
+F0 65  ; 2FE V0 = 0x0A
+84 00  ; 300
+22 02  ; 302 call draw
+; DXYN collision: the same glyph drawn twice erases itself and sets VF
+65 00  ; 304
+F5 29  ; 306
+DC D5  ; 308
+DC D5  ; 30A
+84 F0  ; 30C
+22 02  ; 30E call draw
+; 7XNN has no carry: 0xFF + 1 = 0 and VF stays 0
+6F 00  ; 310
+65 FF  ; 312
+75 01  ; 314
+84 F0  ; 316
+22 02  ; 318 call draw
+; FX15 and FX07: the delay timer counts down at 60 Hz; wait until it is 0
+65 05  ; 31A
+F5 15  ; 31C DT = 5
+
+; wait_dt: 31E
+F4 07  ; 31E V4 = DT
+34 00  ; 320 skip the next when it is 0
+13 1E  ; 322
+22 02  ; 324 call draw
+; BNNN jumps to NNN + V0: V0 = 4 lands on the 6409 line
+60 04  ; 326
+
+; b0: 328
+B3 2A  ; 328 jump to b0 + 2 + V0 = b0 + 6
+64 0F  ; 32A
+13 32  ; 32C
+64 09  ; 32E
+13 32  ; 330
+
+; after_b: 332
+22 02  ; 332 call draw
+; EXA1 skips when the key is up (key 3 is not pressed in the test)
+64 05  ; 334
+65 03  ; 336
+E5 A1  ; 338
+64 0F  ; 33A (skipped)
+22 02  ; 33C call draw
+; EX9E skips when the key is down: it is not, so the next line runs
+64 0F  ; 33E
+65 03  ; 340
+E5 9E  ; 342
+64 06  ; 344
+22 02  ; 346 call draw
+; --- FX0A: wait for a key, draw its digit, then the box
+F4 0A  ; 348 V4 = the key that is down (repeats until one is)
+22 02  ; 34A call draw
+6A 1C  ; 34C VA = 28 (the box's x)
+6B 12  ; 34E VB = 18 (the box's y)
+A3 9A  ; 350 I = the box sprite
+DA B8  ; 352 draw the box (8 rows)
+
+; loop: 354
+87 A0  ; 354 V7 = VA (where the box is drawn now)
+88 B0  ; 356 V8 = VB
+; key 4: left, not past x = 0
+65 04  ; 358
+E5 9E  ; 35A
+13 62  ; 35C
+3A 00  ; 35E
+7A FF  ; 360 VA = VA - 1
+
+; k6: 362
+; key 6: right, not past x = 56
+65 06  ; 362
+E5 9E  ; 364
+13 6C  ; 366
+3A 38  ; 368
+7A 01  ; 36A
+
+; k2: 36C
+; key 2: up, not above y = 18
+65 02  ; 36C
+E5 9E  ; 36E
+13 76  ; 370
+3B 12  ; 372
+7B FF  ; 374
+
+; k8: 376
+; key 8: down, not below y = 24
+65 08  ; 376
+E5 9E  ; 378
+13 80  ; 37A
+3B 18  ; 37C
+7B 01  ; 37E
+
+; k5: 380
+; key 5: the beep (the sound timer runs for 3 frames)
+65 05  ; 380
+E5 9E  ; 382
+13 8A  ; 384
+66 03  ; 386
+F6 18  ; 388
+
+; sync: 38A
+; wait for the start of the next 60 Hz frame, then erase and draw the box one after the other, so a
+; frame never shows it half done (no flicker)
+65 01  ; 38A
+F5 15  ; 38C DT = 1
+
+; tick: 38E
+F5 07  ; 38E
+35 00  ; 390
+13 8E  ; 392
+D7 88  ; 394 erase the box where it was
+DA B8  ; 396 draw it where it is
+13 54  ; 398
+
+; sprite: 39A
+FF 81 BD A5 A5 BD 81 FF  ; 39A the box

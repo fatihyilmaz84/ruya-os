@@ -5,8 +5,9 @@
 # ruya-pack and inspect it; then (RUY-158) the Platform conformance run against the developer mock
 # with its self-test, platform-demo's `make test` against the mock, and the same test with no mock
 # (it must fail and say why); (RUY-1308) rom-reader's `make test` (its folder helper's test, then
-# the reader against the mock) and the same with no mock. Run it in Fedora 44 (the CI container, or
-# WSL: FedoraLinux-44):
+# the reader against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
+# core's test, then the player headless against the mock) and the same with no mock. Run it in
+# Fedora 44 (the CI container, or WSL: FedoraLinux-44):
 #
 #     bash scripts/ci-samples-linux.sh
 #
@@ -96,6 +97,23 @@ else
     printf '%s\n' "$absent"
 fi
 make -C "$root/samples/rom-reader" clean > /dev/null
+
+# RUY-1315: the CHIP-8 emulator, which plays a ROM it gets through the same door.
+if make -C "$root/samples/chip8" test; then
+    summary="${summary}chip8: make test ok\n"
+else
+    summary="${summary}chip8: FAILED (make test)\n"; fail=1
+fi
+# With no mock the test must fail and say what is missing.
+if absent=$(RUYA_PLATFORM_MOCK=/nonexistent/ruya-platform-mock make -C "$root/samples/chip8" test 2>&1); then
+    summary="${summary}chip8: FAILED (make test passed with no mock)\n"; fail=1
+elif printf '%s\n' "$absent" | grep -q "no Platform mock at /nonexistent/ruya-platform-mock"; then
+    summary="${summary}chip8: with no mock it fails and says so\n"
+else
+    summary="${summary}chip8: FAILED (no readable message with no mock)\n"; fail=1
+    printf '%s\n' "$absent"
+fi
+make -C "$root/samples/chip8" clean > /dev/null
 
 echo "== ci-samples summary =="
 printf '%b' "$summary"

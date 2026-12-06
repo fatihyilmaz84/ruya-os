@@ -1,0 +1,29 @@
+{
+  "app-id": "org.ruyaos.samples.Chip8",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "chip8",
+  "finish-args": [
+    "--socket=wayland",
+    "--device=dri",
+    "--device=input",
+    "--socket=pulseaudio",
+    "--system-talk-name=org.ruyaos.Platform1"
+  ],
+  "modules": [
+    {
+      "name": "chip8",
+      "buildsystem": "simple",
+      "build-commands": [
+        "make test-core tests/test.ch8",
+        "./test-core tests/test.ch8",
+        "make",
+        "make install PREFIX=/app"
+      ],
+      "sources": [
+        { "type": "dir", "path": ".", "skip": ["output", ".flatpak-builder", "build-dir", "repo", "chip8", "test-core", "hex2bin", "tests/test.ch8"] }
+      ]
+    }
+  ]
+}

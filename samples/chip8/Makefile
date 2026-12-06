@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: CC0-1.0
+# No tab characters in this repository (scripts/lint-text.ps1): recipes start with '>'.
+.RECIPEPREFIX = >
+PREFIX ?= /app
+CFLAGS ?= -O2 -g
+CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra
+
+all: chip8
+
+# SDL3 (the window, the controller, the beep) and sd-bus (libsystemd: the ROM door and the
+# lifecycle events), both in the freedesktop runtime.
+chip8: src/main.c src/door.c src/chip8.c src/save.c
+>$(CC) $(CFLAGS) $(shell pkg-config --cflags sdl3 libsystemd) -o $@ $^ $(shell pkg-config --libs sdl3 libsystemd)
+
+# The test ROM is text in the repository (rom/test.ch8.hex) and a binary only here, git-ignored.
+hex2bin: tools/hex2bin.c
+>$(CC) $(CFLAGS) -o $@ $<
+
+tests/test.ch8: rom/test.ch8.hex hex2bin
+>./hex2bin rom/test.ch8.hex $@
+
+# The machine needs no SDL and no bus: its own test, run on any Linux with a C compiler.
+test-core: tests/test-core.c src/chip8.c
+>$(CC) $(CFLAGS) -o $@ $^
+
+# The core's test, then the player against the developer mock on a private bus (tests/run.sh).
+test: chip8 test-core tests/test.ch8
+>./test-core tests/test.ch8
+>sh tests/run.sh
+
+install: chip8
+>install -Dm755 chip8 $(DESTDIR)$(PREFIX)/bin/chip8
+
+clean:
+>rm -f chip8 test-core hex2bin tests/test.ch8
+
+.PHONY: all test install clean

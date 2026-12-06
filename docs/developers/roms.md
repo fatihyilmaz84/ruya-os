@@ -8,7 +8,7 @@ What you need:
 - Your profile must be the signed-in one. Your app is identified from its connection (its sandbox's app id and instance), never from an argument.
 - The player's answer. What they allow is stored per profile as the `rom.<sha1>`, `roms.<system>` and `roms.all` permissions ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)); "Only this time" lasts until your app's instance ends.
 
-The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, sd-bus, CC0) does all of it: it asks for one ROM, lists its record, reads every member through its fd, prints each member's name, size and SHA-1 and makes the folder an emulator core opens.
+The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, sd-bus, CC0) does all of it: it asks for one ROM, lists its record, reads every member through its fd, prints each member's name, size and SHA-1 and makes the folder an emulator core opens. The sample [`samples/chip8`](../../samples/chip8/README.md) (C, SDL3, sd-bus, CC0) is an emulator that plays what it gets: a tiny CHIP-8 machine whose ROM is one file, so it reads the one member's fd whole, plays it with a controller, keeps a save per ROM and answers `Stopping`; its `src/door.c` is the door's client cut down to that case, to copy. CHIP-8 is the system `chip8` (`.ch8`) of the console's `systems.toml`; the sample's test ROM is text in its folder and is never in the console's image.
 
 ## Asking for ROMs
 
@@ -76,7 +76,7 @@ Every status is a stable string ([`org.ruyaos.Platform1.xml`](../../api/dbus/org
 | `ListRoms` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `rate-limited`, `failed` |
 | `OpenRom` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `not-found`, `busy`, `rate-limited`, `failed`; `unavailable` (a held entry whose drive is absent) is declared and not returned yet |
 
-Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing.
+Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing. The Roms calls and Lifecycle's `Register` and `SaveDone` draw on the same per-instance budget, so an app that starts, reads and stops quickly spends it on all of them. An entry id is not promised to stay the same when the player deletes an entry and imports it again; a save keyed on it (as [`samples/chip8`](../../samples/chip8/README.md) does) is then not found, and the app starts a new game.
 
 ## Sets: multi-disc and multi-track games
 
@@ -122,4 +122,4 @@ Off the console, the developer mock serves the door over the collection your sce
 
 ## Sources
 
-Written on 2026-12-05 for RUY-1308 against: `api/dbus/org.ruyaos.Platform1.xml` (the Roms interface, its statuses and the member order) and `api/dbus/org.ruyaos.GameData1.xml` (the Entry record); `docs/specs/00-overview.md` ADR-048 A10, A11 (point 1, the probe rule; point 7 and its amendment, the member order and the helper) and A15; `services/ruya-platform/src/roms.rs`, `src/roms_dbus.rs` and `src/mock.rs` (the scenario's set order); `services/ruya-romimport/src/sets.rs` (the order the importer gives a set); `samples/rom-reader` (its `make test`, written for the Fedora samples job; it was not run on this Windows host when this was written). The ROM door section of [Permissions and sandbox](permissions-and-sandbox.md) moved here (it was written on 2026-11-29 for RUY-1357, and the launch paragraph for RUY-1414).
+Written on 2026-12-05 for RUY-1308 against: `api/dbus/org.ruyaos.Platform1.xml` (the Roms interface, its statuses and the member order) and `api/dbus/org.ruyaos.GameData1.xml` (the Entry record); `docs/specs/00-overview.md` ADR-048 A10, A11 (point 1, the probe rule; point 7 and its amendment, the member order and the helper) and A15; `services/ruya-platform/src/roms.rs`, `src/roms_dbus.rs` and `src/mock.rs` (the scenario's set order); `services/ruya-romimport/src/sets.rs` (the order the importer gives a set); `samples/rom-reader` (its `make test`, written for the Fedora samples job; it was not run on this Windows host when this was written). The ROM door section of [Permissions and sandbox](permissions-and-sandbox.md) moved here (it was written on 2026-11-29 for RUY-1357, and the launch paragraph for RUY-1414). The `samples/chip8` paragraph was added on 2026-12-06 for RUY-1315 against `samples/chip8` (`make test` run in the Fedora 44 WSL distribution, headless against the developer mock; the player's window, the controller and the sound were not run) and `image/rootfs/usr/share/ruyaos/systems.toml` (the `chip8` system).

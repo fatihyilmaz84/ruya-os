@@ -462,17 +462,19 @@ extensions = {ext}
     }
 
     /// Every system the image ships names its dat set: the cartridge systems No-Intro, the disc
-    /// systems Redump (each checked against the database on 2026-11-30, RUY-1417).
+    /// systems Redump (each checked against the database on 2026-11-30, RUY-1417). CHIP-8 has none
+    /// (the libretro database holds no CHIP-8 dat, RUY-1315): `None`, as ruya-romfetch treats it.
     #[test]
     fn the_image_file_names_a_dat_set_for_every_system() {
         let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
         let s = Systems::parse(text).unwrap();
         for system in s.list() {
             let want = match system.id.as_str() {
-                "saturn" | "dreamcast" | "psx" | "ps2" | "psp" => DatSet::Redump,
-                _ => DatSet::NoIntro,
+                "saturn" | "dreamcast" | "psx" | "ps2" | "psp" => Some(DatSet::Redump),
+                "chip8" => None,
+                _ => Some(DatSet::NoIntro),
             };
-            assert_eq!(system.dat, Some(want), "{}", system.id);
+            assert_eq!(system.dat, want, "{}", system.id);
         }
     }
 
@@ -537,10 +539,9 @@ extensions = {ext}
         assert_eq!(s.unidentified("Zelda.nes"), under("nes", "Zelda"));
         assert_eq!(s.unidentified("Zelda.sfc"), under("snes", "Zelda"));
         assert_eq!(s.unidentified("Game.pbp"), needs("Game"));
-        assert!(
-            s.for_extension("chip8").is_empty(),
-            "chip8 is another ticket's"
-        );
+        // RUY-1315: the first-party CHIP-8 sample's system, the one that names `.ch8`.
+        assert_eq!(s.unidentified("Zelda.ch8"), under("chip8", "Zelda"));
+        assert_eq!(s.for_extension("ch8").len(), 1);
     }
 
     /// ADR-048 A13.2: an app's `x-ruya-systems` value. Known ids in the value's order, once each;

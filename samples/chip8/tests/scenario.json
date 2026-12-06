@@ -1,0 +1,24 @@
+{
+  "profile": "p1",
+  "profiles": ["p1"],
+  "default_app": "player",
+  "apps": {
+    "player": { "app_id": "org.ruyaos.samples.Chip8", "instance": "1" },
+    "other": { "app_id": "org.example.Other", "instance": "2" }
+  },
+  "entries": [
+    { "id": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c1", "system": "chip8", "title": "Chip Test",
+      "members": [ { "name": "Chip Test.ch8", "file": "test.ch8" } ] },
+    { "id": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c2", "system": "chip8", "title": "Too Big",
+      "members": [ { "name": "Too Big.ch8", "file": "big.ch8" } ] },
+    { "id": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c3", "system": "chip8", "title": "Empty",
+      "members": [ { "name": "Empty.ch8", "text": "" } ] },
+    { "id": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c4", "system": "chip8", "title": "Pair", "primary": 1,
+      "members": [
+        { "name": "Pair.m3u", "text": "Pair (1).ch8\n" },
+        { "name": "Pair (1).ch8", "text": "x" }
+      ] },
+    { "id": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c5", "system": "chip8", "title": "Exact",
+      "members": [ { "name": "Exact.ch8", "file": "exact.ch8" } ] }
+  ]
+}

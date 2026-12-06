@@ -130,3 +130,12 @@ name = "Atari 2600"
 libretro = "Atari - 2600"
 dat = "no-intro"
 extensions = ["a26"]
+
+# CHIP-8 (RUY-1315): the first-party sample's system (samples/chip8). The libretro database has no
+# CHIP-8 dat, so there is no `dat` and nothing is fetched for it; `libretro` only has to be a name
+# (the loader refuses an empty one).
+[[system]]
+id = "chip8"
+name = "CHIP-8"
+libretro = "CHIP-8"
+extensions = ["ch8"]
