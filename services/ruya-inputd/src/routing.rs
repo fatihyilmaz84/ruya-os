@@ -6979,7 +6979,14 @@ mod tests {
         r.take_notices();
         let z = r.add_pad(pad("z"), t + Duration::from_secs(63));
         assert_eq!(phys_of(&r, z), None);
-        assert_eq!(r.devices().into_iter().find(|d| d.id == "z").expect("z").slot, 0);
+        assert_eq!(
+            r.devices()
+                .into_iter()
+                .find(|d| d.id == "z")
+                .expect("z")
+                .slot,
+            0
+        );
     }
 
     #[test]
@@ -6993,7 +7000,14 @@ mod tests {
         let t = t0();
         r.remove_pad_at(a, t);
         r.tick(t + Duration::from_secs(61));
-        r.set_route("overlay", "i1", STK, "p1", SHELL, t + Duration::from_secs(62));
+        r.set_route(
+            "overlay",
+            "i1",
+            STK,
+            "p1",
+            SHELL,
+            t + Duration::from_secs(62),
+        );
         r.backend_mut().take();
         let a2 = r.add_pad(pad("a"), t + Duration::from_secs(63));
         assert_eq!(seats_of(&r), vec![seat(1, "p1", "a")]);
@@ -7016,7 +7030,14 @@ mod tests {
         r.set_route("shell", "", "", "p1", SHELL, t + Duration::from_secs(62));
         r.add_pad(pad("a"), t + Duration::from_secs(63));
         assert_eq!(seats_of(&r), vec![seat(1, "p1", "")]);
-        assert_eq!(r.devices().into_iter().find(|d| d.id == "a").expect("a").slot, 0);
+        assert_eq!(
+            r.devices()
+                .into_iter()
+                .find(|d| d.id == "a")
+                .expect("a")
+                .slot,
+            0
+        );
     }
 
     // ---- the seat hold (RUY-627) ----------------------------------------------------------
