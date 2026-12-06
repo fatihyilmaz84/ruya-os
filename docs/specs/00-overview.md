@@ -880,3 +880,18 @@ i. **The global's tokens come from the classifier** (*Accepted (architect, 2026-
 **Decision.** Systemd drop-ins on foreign units are not the mechanism: the list is open-ended and a root shell bypasses them. The boundary is a SELinux file type for `/var/lib/ruyaos/profiles` that only ruya-profiles' domain may read, built under RUY-20. Until then the invariant holds by DAC, hiding and lint against RuyaOS units, sandboxes and profile users. The three exceptions keep their recorded reasons in `security-baseline.json`.
 
 **Consequences.** RUY-1259 folds into RUY-20 and gains a VM check: an `unconfined_service_t` process gets EACCES on the store. The invariant's wording is unchanged.
+
+### ADR-051 — One owner for sleep: ruya-session freezes every app before the system sleeps, and only the player's Resume thaws it (answers RUY-1548) — *Accepted (architect, 2026-12-06, lead-72)*
+
+**Context.** Sleep starts from the Hub, the Power page, the idle stage, logind's keys, the lid and `systemctl`. The shell sees only some of these and closed its Hub (which thaws the game) right after asking logind to suspend. A Proton game that slept while running never drew again (RUY-1548, Dell 2026-12-06: `thawed (Thaw)` and `PM: suspend entry` 90 ms apart).
+
+**Decision.**
+1. ruya-session holds a logind "sleep" delay inhibitor, the same mechanism as RUY-888's shutdown lock (`follow_shutdowns` becomes one follower used twice; no second copy).
+2. On `PrepareForSleep(true)`, in the freezer's turn (so Freeze or Thaw calls already queued are served first), it freezes every running app of every profile that is not frozen yet, by Freeze's own path (scopes, children, audio park, each app's freeze rule, so Steam's "never" stays unfrozen as in ADR-042). Then it releases the lock. A failed or timed-out freeze is logged and never holds sleep back beyond the freezer's 5 s bound.
+3. Between `PrepareForSleep(true)` and `(false)`, Thaw and Launch answer "sleeping".
+4. `PrepareForSleep(false)` thaws nothing; it takes the lock again.
+5. The running record gets `frozen_by` s = "pause" (Freeze, or taken over after a service restart), "profile" (T-165) or "sleep".
+6. The shell thaws a "sleep" app only through the normal paths (Hub Resume, B or Guide, the Running card, Switch to); a front app marked "sleep" with no overlay open opens the Hub over it. HubPause adopts such apps into `asked`, and its sweep never thaws them.
+7. The image does not rely on systemd's user-session freeze (`SYSTEMD_SLEEP_FREEZE_USER_SESSIONS`): that freeze also stops the shell, which is the compositor, and thaws everything by itself at wake. The NVIDIA package's drop-in `nvidia-suspend-nofreeze.conf` (image/build/40-nvidia.sh) stays on every machine and is not overridden: its reason (nvidia-sleep.sh switches VTs and a frozen display server deadlocks it) holds for the shell too, and a hardware condition would need a generator.
+
+**Consequences.** Every entry path is covered without the shell's help. A game wakes still frozen under the Hub, and an app that sleeps frozen sees no CLOCK_MONOTONIC jump. 01 §2.2 ("apps keep running across suspend") is corrected; 02 §1.6, §1.4 and 03 (Freeze/Thaw) are updated. Stays inside ADR-033 point 3: apps survive sleep, frozen. RUY-1545 closes with RUY-1548. The no-frame sheet of RUY-1186 is needed for RUY-1548's criterion 4.
