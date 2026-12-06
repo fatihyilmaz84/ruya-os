@@ -5918,6 +5918,11 @@ SEEDEOF
 chmod +x "$c8/bin"/* "$c8/chip8"
 platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one), $2: the ROM's text (default the repository's)
     rm -rf "$c8/work" "$c8/home/.var" "$c8/running" "$c8/answers" "$c8/coll/chip8"
+    # STALE=1: an earlier run died and left its save and a frame count of 0 in the app's data folder.
+    if [ -n "${STALE:-}" ]; then
+        mkdir -p "$c8/home/.var/app/org.ruyaos.TestChip8/data/saves"
+        : > "$c8/home/.var/app/org.ruyaos.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/org.ruyaos.TestChip8/data/frames"
+    fi
     FAKE_APP=org.ruyaos.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
@@ -5935,6 +5940,12 @@ expect_contains "platform chip8: the answer is once, with the entry alone" "$(ca
     "ssas 0123456789abcdef0123456789abcdef once 1 $c8_id"
 [ "$(wc -l < "$c8/answers" | tr -d ' ')" = 2 ] && pass "platform chip8: the shell answered twice, one pick each start" || fail "platform chip8: answers: $(cat "$c8/answers")"
 [ ! -e "$c8/running" ] && pass "platform chip8: the app is stopped at the end" || fail "platform chip8: the app is left running"
+[ ! -e "$c8/home/.var/app/org.ruyaos.TestChip8" ] && pass "platform chip8: the app's data folder is removed at the end" || fail "platform chip8: its data folder is left: $(ls -R "$c8/home/.var" 2>&1 | tr '\n' ' ')"
+# A save and a frame count of 0 left by an earlier run must not turn the first start into a restore of 0 frames.
+out="$(STALE=1 platc8)"
+expect_contains "platform chip8: a stale save and frame count are removed at the start" "$out" "PASS: display hash: c22c935b after 60 frames"
+expect_contains "platform chip8: a stale save does not make the first start a restore" "$out" "PASS: save: none, a new game"
+expect_contains "platform chip8: with stale data it ends passed" "$out" "ALL CHECKS PASSED"
 for case in "no_listed:FAIL: chip8 (first) asked for nothing" \
     "answer_refused:FAIL: AnswerAccess once $c8_id (first): s \"invalid-argument\"" \
     "cancelled:FAIL: the first run of chip8 has no 'Register: ok'" \

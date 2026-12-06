@@ -106,7 +106,7 @@
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
-#   (chip8 also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/)
+#   (chip8 also: the queue copies chip8 and test.ch8.hex; by hand: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
@@ -972,6 +972,28 @@ check_roms() {
     [ "$line" = "heldfd $p_one" ] && ok "the fds of the earlier OpenRom still read the planted bytes" || bad "the held fds after the withdrawal: '$line', want 'heldfd $p_one'"
 }
 
+# The C samples as Flatpaks (rom-reader RUY-1308, chip8 RUY-1534): sample_build <app> <binary> writes the app, whose
+# only permission is --system-talk-name=org.ruyaos.Platform1 and whose test runtime is the binary and its libraries, into
+# the test repository; its run script is stdin. sample_clean <app> <instance> ends the run, removes the apps, the remote,
+# the app's data folder and the planted entries.
+sample_build() {
+    local app="$1" bin="$2"
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program "$bin" && rt_export || return 1
+    mkdir -p "$work/$app/files/bin" "$work/$app/var"
+    cat > "$work/$app/files/bin/run"
+    chmod 755 "$work/$app/files/bin/run"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$app" "$rt" "$rt" > "$work/$app/metadata"
+    flatpak build-finish --command=run --system-talk-name="$dest" "$work/$app" >/dev/null 2>&1 || return 1
+    flatpak build-export "$work/repo" "$work/$app" stable >/dev/null 2>&1
+}
+sample_clean() {
+    [ -n "$2" ] && stop_app "$2"
+    stop_all; drop_apps
+    [ -n "${home:-}" ] && rm -rf "$home/.var/app/$1"
+    bash "$roms_check" clean >/dev/null 2>&1
+}
+
 # RUY-1308 (ADR-048 A11 point 7): the sample samples/rom-reader as a Flatpak, its only permission
 # --system-talk-name=org.ruyaos.Platform1, its runtime the sample's binary and the libraries it loads (the
 # runtime lib; no host-os). It asks for a pick of nes; the shell's answer (AnswerAccess once, as ruya-shell)
@@ -979,25 +1001,13 @@ check_roms() {
 # name, size and sha1 read from its fd, as the record says, and the path an emulator opens: the m3u's link
 # in its own runtime folder, every member reading through that folder as through its fd.
 rr_build() {
-    . "$here/lib/vm-flatpak-rt.sh" || return 1
-    rt_init "$work" && rt_add_program "$rr_bin" && rt_export || return 1
-    mkdir -p "$work/$rr_app/files/bin" "$work/$rr_app/var"
-    cat > "$work/$rr_app/files/bin/run" <<'EOF'
+    sample_build "$rr_app" "$rr_bin" <<'EOF'
 #!/bin/sh
 exec /usr/bin/rom-reader --pick nes > "$XDG_DATA_HOME/platform.log" 2>&1
 EOF
-    chmod 755 "$work/$rr_app/files/bin/run"
-    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$rr_app" "$rt" "$rt" > "$work/$rr_app/metadata"
-    flatpak build-finish --command=run --system-talk-name="$dest" "$work/$rr_app" >/dev/null 2>&1 || return 1
-    flatpak build-export "$work/repo" "$work/$rr_app" stable >/dev/null 2>&1
 }
 rr_inst=""
-rr_clean() {
-    [ -n "$rr_inst" ] && stop_app "$rr_inst"
-    stop_all; drop_apps
-    [ -n "${home:-}" ] && rm -f "$(log_of "$rr_app")"
-    bash "$roms_check" clean >/dev/null 2>&1
-}
+rr_clean() { sample_clean "$rr_app" "$rr_inst"; }
 check_rom_reader() {
     local ids set out log req line m sha n want
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
@@ -1052,27 +1062,15 @@ check_rom_reader() {
 # frames, prints the display's hash and saves; started again it restores that save. The second start plays 0 frames: its
 # number is in $XDG_DATA_HOME/frames (the run script reads it with bash's read, the runtime has no cat).
 c8_build() {
-    . "$here/lib/vm-flatpak-rt.sh" || return 1
-    rt_init "$work" && rt_add_program "$c8_bin" && rt_export || return 1
-    mkdir -p "$work/$c8_app/files/bin" "$work/$c8_app/var"
-    cat > "$work/$c8_app/files/bin/run" <<'EOF'
+    sample_build "$c8_app" "$c8_bin" <<'EOF'
 #!/bin/sh
 frames=60
 [ -f "$XDG_DATA_HOME/frames" ] && read -r frames < "$XDG_DATA_HOME/frames"
 exec /usr/bin/chip8 --pick --headless "$frames" > "$XDG_DATA_HOME/platform.log" 2>&1
 EOF
-    chmod 755 "$work/$c8_app/files/bin/run"
-    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$c8_app" "$rt" "$rt" > "$work/$c8_app/metadata"
-    flatpak build-finish --command=run --system-talk-name="$dest" "$work/$c8_app" >/dev/null 2>&1 || return 1
-    flatpak build-export "$work/repo" "$work/$c8_app" stable >/dev/null 2>&1
 }
 c8_inst=""
-c8_clean() {
-    [ -n "$c8_inst" ] && stop_app "$c8_inst"
-    stop_all; drop_apps
-    [ -n "${home:-}" ] && rm -rf "$home/.var/app/$c8_app"
-    bash "$roms_check" clean >/dev/null 2>&1
-}
+c8_clean() { sample_clean "$c8_app" "$c8_inst"; }
 # c8_run <what>: starts the app, waits for its request, has the shell answer it once with entry $2, and waits for it to
 # finish; sets c8_inst and leaves the log in place. $1 names the run in the messages.
 c8_run() {
@@ -1094,6 +1092,8 @@ c8_run() {
 check_chip8() {
     local id out log line rom
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    # A save or a frame count an earlier run left would make the first start a restore (the end clean-up may not have run).
+    rm -rf "$home/.var/app/$c8_app"
     rom="$work/test.ch8"
     # The text is bytes of two hex digits, and a `;` starts a comment to the end of the line (tools/hex2bin.c's format).
     mkdir -p "$work" && python3 -I -c 'import re,sys; open(sys.argv[2],"wb").write(bytes.fromhex(re.sub(r";[^\n]*","",open(sys.argv[1],encoding="utf-8").read())))' "$c8_hex" "$rom" \

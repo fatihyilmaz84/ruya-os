@@ -359,6 +359,14 @@ try {
     [IO.File]::WriteAllText((Join-Path $sd "rom-reader"), "x")
     $got = @((Get-SampleVmFiles $qt).files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
     if ($got.Count -ne 2 -or $got[0] -ne "chip8" -or $got[1] -ne "rom-reader") { $problems.Add("vm-queue rules: Get-SampleVmFiles with both lists: $($got -join ' ')") }
+    # chip8's test ROM text (RUY-1534) is copied when the repository has it, as data (no chmod), never as a built file.
+    if (@((Get-SampleVmFiles $qt).data).Count -ne 0) { $problems.Add("vm-queue rules: Get-SampleVmFiles lists the ROM text when samples\chip8\rom\test.ch8.hex does not exist") }
+    $rd = Join-Path $qt "samples\chip8\rom"
+    New-Item -ItemType Directory -Force $rd | Out-Null
+    [IO.File]::WriteAllText((Join-Path $rd "test.ch8.hex"), "12 0A")
+    $got = @((Get-SampleVmFiles $qt).data | ForEach-Object { Split-Path $_ -Leaf })
+    if ($got.Count -ne 1 -or $got[0] -ne "test.ch8.hex") { $problems.Add("vm-queue rules: Get-SampleVmFiles data with the ROM text lists: $($got -join ' ')") }
+    if (@((Get-SampleVmFiles $qt).files | Where-Object { (Split-Path $_ -Leaf) -eq "test.ch8.hex" }).Count -ne 0) { $problems.Add("vm-queue rules: the ROM text is listed as a built file (it would be chmod +x'ed)") }
 } finally { Remove-Item -Recurse -Force $qt -ErrorAction SilentlyContinue }
 
 # 1e. One WSL command builds the .play files (RUY-890): dev-setup.md quotes the very string the queue's
