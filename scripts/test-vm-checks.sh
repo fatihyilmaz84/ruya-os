@@ -5065,6 +5065,24 @@ seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("
 [ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
 roms clean >/dev/null
 [ ! -d "$rt/coll/nes" ] && pass "roms clean: the set of 128 is gone too" || fail "roms clean after seed big: $(ls "$rt/coll/nes" 2>&1 | tr '\n' ' ')"
+# RUY-1534: seed chip8 <file> plants that file alone as an entry of the system chip8, its size and sha1 in the index (the
+# nes seed's members are 16 bytes); seedids chip8 names it; clean removes it and puts the real index back.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+printf 'a chip8 program of 24 b.' > "$rt/work/c8.rom"
+ids="$(roms seedids chip8)"
+[ "$ids" = "c0ffee$(printf '%026x' 29)" ] && pass "roms seedids chip8: the chip8 entry's id alone" || fail "roms seedids chip8: '$ids'"
+out="$(roms seed chip8 "$rt/work/c8.rom")"
+expect_contains "roms seed chip8: the entry is listed" "$out" "PASS: the chip8 entry is listed"
+expect_contains "roms seed chip8: ends passed" "$out" "ALL CHECKS PASSED"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%s:%d:%s:%d" % (e["id"][-2:], e["system"], len(e["members"]), e["members"][0]["name"], e["members"][0]["size"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+[ "$seeded" = "1d:chip8:1:test.ch8:24" ] && pass "roms seed chip8: the index holds the one chip8 entry with the file's size" || fail "roms seed chip8: index '$seeded'"
+cmp -s "$rt/work/c8.rom" "$rt/coll/chip8/$ids/test.ch8" && pass "roms seed chip8: the file is planted as given" || fail "roms seed chip8: no planted file: $(ls -R "$rt/coll" 2>&1 | tr '\n' ' ')"
+roms clean >/dev/null
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/chip8" ] && pass "roms clean: the chip8 entry is gone and the real index is back" \
+    || fail "roms clean after seed chip8: '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
+out="$(roms seed chip8 "$rt/work/none.rom")"
+expect_contains "roms seed chip8: a ROM that is not there FAILs" "$out" "FAIL: no ROM at '$rt/work/none.rom'"
+rm -f "$rt/work/c8.rom"
 out="$(FAKE_BUG=seed_lost roms seed)"
 expect_contains "roms seed: entries GameData1 does not list FAIL" "$out" "FAIL: the seeded entries are listed"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a failed seed cleans up itself" \
@@ -5793,6 +5811,113 @@ done
 out="$(platrr "$rr/none"; echo "exit $?")"
 expect_contains "platform rom-reader: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no rom-reader at $rr/none: build it in FedoraLinux-44"
 expect_contains "platform rom-reader: without the built sample it exits 2" "$out" "exit 2"
+
+#@@ section platform-chip8
+# RUY-1534: vm-platform-check.sh chip8 (ADR-048 A11): the sample (an emulator) as a Flatpak plays the test ROM it is
+# picked, headless for 60 frames, and restores its save when it is started again. The ROM is made on the "guest" from the
+# sample's own text (the repository's samples/chip8/rom/test.ch8.hex, 418 bytes). A fake collection that vm-roms-check.sh
+# seed chip8 plants into, a fake busctl (Session1's Launch and Stop, the shell's ListAccessRequests and AnswerAccess) and
+# the sample: started, it prints nothing; answered, it prints what the real one prints (ROM, save, hash) for the frames
+# the run script reads from the data folder (60, or 0 once the check wrote it). FAKE_BUG breaks one fact.
+echo "== vm-platform-check.sh chip8: the sample plays a picked ROM and restores its save in a sandbox (RUY-1534) =="
+c8="$tmp/platc8"; mkdir -p "$c8/bin" "$c8/home" "$c8/coll"
+c8_id=c0ffee$(printf '%026x' 29)
+c8_hex="$here/../samples/chip8/rom/test.ch8.hex"
+printf '#!/bin/sh\necho the sample\n' > "$c8/chip8"
+printf '12 0A ; too short to be the test ROM\n' > "$c8/short.hex"
+cat > "$c8/app.sh" <<'APPEOF'
+#!/bin/bash
+# The sample's output, one phase per call: launch (nothing yet), answer (what it played).
+d="$FAKE_HOME/.var/app/org.ruyaos.TestChip8/data"; log="$d/platform.log"; mkdir -p "$d"
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+id="$FAKE_ID"; slot="$d/saves/$id.state"; frames=60
+[ -f "$d/frames" ] && read -r frames < "$d/frames"
+case "$1" in
+launch) : ;;
+answer)
+    has cancelled && { printf 'chip8: The player gave no game.\n' >> "$log"; exit 0; }
+    echo "Register: ok" >> "$log"
+    echo "ROM $id: $(wc -c < "$FAKE_DIR/coll/chip8/$id/test.ch8" | tr -d ' ') bytes" >> "$log"
+    if [ -f "$slot" ] && ! has no_restore; then echo "save: restored $slot" >> "$log"
+    else echo "save: none, a new game ($slot)" >> "$log"; fi
+    hash=c22c935b; has wrong_hash && hash=deadbeef
+    n=$frames; has wrong_frames && n=$((frames - 1))
+    echo "display hash: $hash after $n frames" >> "$log"
+    echo "done, saving" >> "$log"
+    if has no_save; then echo "chip8: cannot save to $slot: Read-only file system" >> "$log"
+    else mkdir -p "$d/saves"; : > "$slot"; echo "saved $slot (quit)" >> "$log"; fi ;;
+esac
+APPEOF
+cat > "$c8/bin/busctl" <<'SHIMEOF'
+#!/bin/bash
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+[ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
+inst=ruya-app-ruya-p1-org.ruyaos.TestChip8.service
+req=0123456789abcdef0123456789abcdef
+case "$6" in
+Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
+ListAccessRequests) if has no_listed; then echo 'saa{sv} "ok" 0'; else echo "saa{sv} \"ok\" 1 4 \"request\" s \"$req\" \"profile\" s \"p1\" \"app\" s \"org.ruyaos.TestChip8\" \"scope\" s \"pick\""; fi ;;
+AnswerAccess)
+    echo "$7 $8 $9 ${10} ${11}" >> "$FAKE_DIR/answers"
+    if has answer_refused || [ "$8" != "$req" ]; then echo 's "invalid-argument"'; else bash "$FAKE_DIR/app.sh" answer; echo 's "ok"'; fi ;;
+ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
+Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
+*) echo 's "ok"' ;;
+esac
+SHIMEOF
+printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$c8/bin/flatpak"
+printf '#!/bin/sh\nexit 0\n' > "$c8/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$c8/bin/ldd"
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$c8/bin/getent"
+# The seeder: the entry's id, and a seed chip8 that plants the ROM it is given as the collection's one chip8 entry.
+cat > "$c8/roms-check.sh" <<SEEDEOF
+#!/bin/sh
+case "\$1 \$2" in
+"seedids chip8") echo "$c8_id" ;;
+"seed chip8") [ -f "\$3" ] || { echo "FAIL: no ROM at '\$3'"; exit 1; }
+    mkdir -p "$c8/coll/chip8/$c8_id" && cp "\$3" "$c8/coll/chip8/$c8_id/test.ch8" && echo "ALL CHECKS PASSED" ;;
+esac
+exit 0
+SEEDEOF
+chmod +x "$c8/bin"/* "$c8/chip8"
+platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one), $2: the ROM's text (default the repository's)
+    rm -rf "$c8/work" "$c8/home/.var" "$c8/running" "$c8/answers" "$c8/coll/chip8"
+    FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
+        PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
+}
+out="$(platc8)"
+for want in "the test ROM is 418 bytes, made from its text" "GameData1 holds the chip8 entry" "the chip8 fixture is built" "chip8 installed" \
+    "Launch chip8 (first): ok" "ListAccessRequests as the shell names the request (first)" "AnswerAccess once $c8_id (first): ok" \
+    "PASS: Register: ok" "PASS: ROM $c8_id: 418 bytes" "PASS: save: none, a new game" "PASS: display hash: c22c935b after 60 frames" \
+    "the save is written under its own data folder" "Launch chip8 (restart): ok" "AnswerAccess once $c8_id (restart): ok" \
+    "PASS: display hash: c22c935b after 0 frames" "the save is restored" "ALL CHECKS PASSED"; do
+    expect_contains "platform chip8: $want" "$out" "$want"
+done
+expect_lacks "platform chip8: no FAIL when all is well" "$out" "FAIL"
+expect_contains "platform chip8: the answer is once, with the entry alone" "$(cat "$c8/answers")" \
+    "ssas 0123456789abcdef0123456789abcdef once 1 $c8_id"
+[ "$(wc -l < "$c8/answers" | tr -d ' ')" = 2 ] && pass "platform chip8: the shell answered twice, one pick each start" || fail "platform chip8: answers: $(cat "$c8/answers")"
+[ ! -e "$c8/running" ] && pass "platform chip8: the app is stopped at the end" || fail "platform chip8: the app is left running"
+for case in "no_listed:FAIL: chip8 (first) asked for nothing" \
+    "answer_refused:FAIL: AnswerAccess once $c8_id (first): s \"invalid-argument\"" \
+    "cancelled:FAIL: the first run of chip8 has no 'Register: ok'" \
+    "wrong_hash:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
+    "wrong_frames:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
+    "no_save:FAIL: chip8 did not save under saves/$c8_id.state" \
+    "no_restore:FAIL: chip8 did not restore its save: save: none, a new game"; do
+    out="$(FAKE_BUG="${case%%:*}" platc8)"
+    expect_contains "platform chip8: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform chip8: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(platc8 "" "$c8/short.hex")"
+expect_contains "platform chip8: a ROM that is not 418 bytes FAILs before anything runs" "$out" "FAIL: the test ROM made from $c8/short.hex is '2' bytes, want 418"
+out="$(platc8 "$c8/none"; echo "exit $?")"
+expect_contains "platform chip8: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no chip8 at $c8/none: build it in FedoraLinux-44"
+expect_contains "platform chip8: without the built sample it exits 2" "$out" "exit 2"
+out="$(platc8 "" "$c8/none.hex"; echo "exit $?")"
+expect_contains "platform chip8: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $c8/none.hex: copy samples/chip8/rom/test.ch8.hex"
+expect_contains "platform chip8: without the ROM's text it exits 2" "$out" "exit 2"
 
 #@@ section platform-sandbox slow
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the

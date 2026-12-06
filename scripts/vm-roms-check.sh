@@ -90,8 +90,10 @@
 #            `seed big` also plants a third nes entry of 128 members, the descriptor m000.cue and the 127 files
 #            m001.bin to m127.bin, the primary m001.bin (the largest set, ADR-048 A10 point 3, in the order
 #            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307)
+#            `seed chip8 <file>` plants that one file as the only entry, of the system chip8 (ROM <file>'s own bytes
+#            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
-#            third's
+#            third's; `seedids chip8` prints the chip8 entry's alone
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
@@ -129,7 +131,8 @@ good="$(id_of 1)"; set3="$(id_of 2)"; wr="$(id_of 3)"; own="$(id_of 4)"; guest="
 link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
 ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
-seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"
+seed_sys=chip8
+seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8="$(id_of 29)"
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
 # ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
@@ -216,7 +219,8 @@ for spec in specs:
             sha = hashlib.sha1(open(p, "rb").read()).hexdigest() if os.path.isfile(p) and not os.path.islink(p) else "0" * 40
         except OSError:
             sha = "0" * 40
-        members.append({"name": n, "size": 16, "sha1": sha})
+        size = os.path.getsize(p) if os.path.isfile(p) and not os.path.islink(p) else 16
+        members.append({"name": n, "size": size, "sha1": sha})
     # Every index entry has its import time, `added` (RUY-1366: an entry without it makes the index unusable).
     entries.append({"id": eid, "system": esys, "title": "check " + eid[-2:], "added": int(time.time()), "primary": primary, "members": members})
 with open(out, "w", encoding="utf-8") as f:
@@ -226,7 +230,7 @@ PY
 
 # entry <root> <id>: an entry folder; file <root> <id> <name> [<mode> <owner>]: a member of 16 bytes.
 private_dir() { mkdir -p "$1" && chmod 0700 "$1"; }
-entry() { private_dir "$1/$sys/$2" && chown "$gd_user:$gd_user" "$1/$sys" "$1/$sys/$2"; }
+entry() { private_dir "$1/${3:-$sys}/$2" && chown "$gd_user:$gd_user" "$1/${3:-$sys}" "$1/${3:-$sys}/$2"; }
 file() {
     head -c 16 /dev/urandom > "$1/$sys/$2/$3"
     chown "${5:-$gd_user}:${5:-$gd_user}" "$1/$sys/$2/$3"; chmod "${4:-0644}" "$1/$sys/$2/$3"
@@ -253,7 +257,8 @@ unplant() {
     for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
-    rmdir "$coll/$sys" "$coll/$needs" 2>/dev/null
+    rm -rf "${coll:?}/$seed_sys/$seed_c8"
+    rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
     rm -rf "$work/index-backup"
@@ -476,6 +481,7 @@ big_members() { local n; printf 'm000.cue'; for n in $(seq 1 127); do printf ',m
 # with big also the set of 128 (vm-platform-check.sh roms, RUY-1307).
 seed() {
     local m specs=() want=2 word=two
+    [ "${1:-}" = chip8 ] && { seed_chip8 "${2:-}"; return; }
     echo "--- seed: a two-disc set and a single file${1:+ and a set of 128}, left for Library1 and the ROM door"
     backup_index
     entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
@@ -493,6 +499,23 @@ seed() {
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     expect "the seeded entries are listed: $word, the set once" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" $want( |\$)"
     # Left for the library check: `clean` (or a failed seed, through the exit trap) removes them.
+    [ "$fail" = 0 ] && planted=0
+}
+
+# seed chip8 <file>: <file> as the one entry of the system chip8 (RUY-1534: the sample's ROM, which is not nes), left in
+# the collection like the seed above; its size and sha1 in the index are the file's.
+seed_chip8() {
+    local rom="$1" name=test.ch8
+    echo "--- seed: $rom as the one chip8 entry, left for the ROM door"
+    [ -f "$rom" ] || { bad "no ROM at '$rom'"; return; }
+    backup_index
+    entry "$coll" "$seed_c8" "$seed_sys" || { bad "cannot make the entry"; return; }
+    cp "$rom" "$coll/$seed_sys/$seed_c8/$name" || { bad "cannot plant $rom"; return; }
+    chown "$gd_user:$gd_user" "$coll/$seed_sys/$seed_c8/$name"; chmod 0644 "$coll/$seed_sys/$seed_c8/$name"
+    write_index "$coll" "$seed_c8:$name:$seed_sys" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    expect "the chip8 entry is listed" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" 1( |\$)"
     [ "$fail" = 0 ] && planted=0
 }
 
@@ -904,8 +927,8 @@ check_access() {
 
 case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
-seedids) if [ "${2:-}" = big ]; then echo "$seed_set $seed_one $seed_big"; else echo "$seed_set $seed_one"; fi; exit 0 ;;
-seed) seed "${2:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
+seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
+seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev|import|access|manage|ident) ;;
 *) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|access|manage|ident|clean|seed|seedids]"; exit 2 ;;
 esac

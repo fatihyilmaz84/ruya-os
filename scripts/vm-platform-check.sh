@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch roms rom-reader sandbox
-# needs: profile check identity deputy perms romlaunch roms rom-reader sandbox
+# modes: check clean identity deputy perms romlaunch roms rom-reader chip8 sandbox
+# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -65,6 +65,17 @@
 # it, and it prints each of the five members' name, size and sha1 read from its fd, as the record says and equal to
 # the planted bytes; the path it would open is the m3u's link in /run/user/<uid>/ruya-roms/<id>/, and every member
 # opens by its name next to it. The app and the seeded entries are removed at the end.
+# Mode `chip8` (RUY-1534, ADR-048 A11): the sample samples/chip8, an emulator, built as rom-reader is (the binary next to
+# this script as chip8, env PLAT_CHIP8; without it the mode exits 2, SKIPPED) and its test ROM from the sample's own
+# text form (samples/chip8/rom/test.ch8.hex next to this script as test.ch8.hex, env PLAT_CHIP8_HEX; the guest has no
+# compiler, python3 turns the text into the 418 bytes). vm-roms-check.sh seed chip8 plants the ROM as the one chip8
+# entry; the sample runs as a Flatpak whose only permission is --system-talk-name=org.ruyaos.Platform1 and whose test
+# runtime is the binary and its libraries, as `chip8 --pick --headless 60` (no window: the guest has no display),
+# started through Session1. The shell's answer (ListAccessRequests, AnswerAccess once with the entry) grants it,
+# and it prints `ROM <id>: 418 bytes`, `save: none, a new game`, `display hash: c22c935b after 60 frames` (the test
+# ROM's display, the hash tests/test-core.c holds) and writes its save; the app is started again (another pick, 0
+# frames): it restores the save (`save: restored`) and the display is the same hash after 0 frames. The app and the
+# planted entry are removed at the end.
 # Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the per-app half RUY-1482's, amendment
 # (b), (g); the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
 # /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
@@ -95,6 +106,7 @@
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
+#   (chip8 also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
@@ -146,6 +158,14 @@ rr_app=org.ruyaos.TestRomReader
 rr_bin="${PLAT_ROM_READER:-$here/rom-reader}"
 # How long rom-reader gets to ask and to finish (the host tests shorten it).
 rr_wait="${PLAT_RR_WAIT:-60}"
+# chip8 (RUY-1534): the sample samples/chip8 and the text of its test ROM, both next to this script; the display's
+# hash after 60 frames and the ROM's size are the test ROM's (tests/test-core.c, tests/session.sh).
+c8_app=org.ruyaos.TestChip8
+c8_bin="${PLAT_CHIP8:-$here/chip8}"
+c8_hex="${PLAT_CHIP8_HEX:-$here/test.ch8.hex}"
+c8_wait="${PLAT_C8_WAIT:-60}"
+c8_hash=c22c935b
+c8_bytes=418
 steam_wait="${PLAT_STEAM_WAIT:-120}"
 # CAP_DAC_READ_SEARCH (bit 2) and CAP_SYS_PTRACE (bit 19), as /proc/<pid>/status shows a set.
 helper_caps=0000000000080004
@@ -160,7 +180,7 @@ door_priv="--reuid=$door_user --regid=$door_user --clear-groups"
 as_door() { setpriv $door_priv -- "$@"; }
 
 drop_apps() {
-    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$rr_app" "$rt"; do
+    for id in "$appa" "$appb" "$sb_app" "$sf_app" "$rr_app" "$c8_app" "$rt"; do
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
     flatpak override --system --reset "$sf_app" >/dev/null 2>&1
@@ -1026,6 +1046,90 @@ check_rom_reader() {
     grep -qx done "$log" && ok "rom-reader is done" || bad "rom-reader did not end with done: $(tail -n 2 "$log" | tr '\n' ' ')"
 }
 
+# RUY-1534 (ADR-048 A11): the sample samples/chip8, an emulator, as a Flatpak; its only permission is
+# --system-talk-name=org.ruyaos.Platform1, its runtime the binary and its libraries. It runs headless (the guest has no
+# display): it asks for a pick of chip8, the shell's AnswerAccess (once) gives it the planted test ROM, it plays 60
+# frames, prints the display's hash and saves; started again it restores that save. The second start plays 0 frames: its
+# number is in $XDG_DATA_HOME/frames (the run script reads it with bash's read, the runtime has no cat).
+c8_build() {
+    . "$here/lib/vm-flatpak-rt.sh" || return 1
+    rt_init "$work" && rt_add_program "$c8_bin" && rt_export || return 1
+    mkdir -p "$work/$c8_app/files/bin" "$work/$c8_app/var"
+    cat > "$work/$c8_app/files/bin/run" <<'EOF'
+#!/bin/sh
+frames=60
+[ -f "$XDG_DATA_HOME/frames" ] && read -r frames < "$XDG_DATA_HOME/frames"
+exec /usr/bin/chip8 --pick --headless "$frames" > "$XDG_DATA_HOME/platform.log" 2>&1
+EOF
+    chmod 755 "$work/$c8_app/files/bin/run"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$c8_app" "$rt" "$rt" > "$work/$c8_app/metadata"
+    flatpak build-finish --command=run --system-talk-name="$dest" "$work/$c8_app" >/dev/null 2>&1 || return 1
+    flatpak build-export "$work/repo" "$work/$c8_app" stable >/dev/null 2>&1
+}
+c8_inst=""
+c8_clean() {
+    [ -n "$c8_inst" ] && stop_app "$c8_inst"
+    stop_all; drop_apps
+    [ -n "${home:-}" ] && rm -rf "$home/.var/app/$c8_app"
+    bash "$roms_check" clean >/dev/null 2>&1
+}
+# c8_run <what>: starts the app, waits for its request, has the shell answer it once with entry $2, and waits for it to
+# finish; sets c8_inst and leaves the log in place. $1 names the run in the messages.
+c8_run() {
+    local out req="" n=0 log="$(log_of "$c8_app")"
+    rm -f "$log"
+    out="$(launch "$c8_app")"; c8_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$c8_inst" ] && ok "Launch chip8 ($1): ok ($c8_inst)" || { bad "Launch chip8 ($1): $out"; return 1; }
+    # The sample prints nothing before it has a ROM: the request is what the shell sees, so ask for it until it is there.
+    while [ -z "$req" ] && [ "$n" -lt "$c8_wait" ]; do
+        req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
+        [ -n "$req" ] || { sleep 1; n=$((n + 1)); }
+    done
+    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($1)" || { bad "chip8 ($1) asked for nothing: $(tr '\n' ' ' < "$log" 2>&1)"; return 1; }
+    out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$2")"
+    [ "$out" = 's "ok"' ] && ok "AnswerAccess once $2 ($1): ok" || { bad "AnswerAccess once $2 ($1): $out"; return 1; }
+    wait_line "$c8_app" '^(saved |chip8: )' "$c8_wait" \
+        || { bad "chip8 ($1) did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return 1; }
+}
+check_chip8() {
+    local id out log line rom
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    rom="$work/test.ch8"
+    # The text is bytes of two hex digits, and a `;` starts a comment to the end of the line (tools/hex2bin.c's format).
+    mkdir -p "$work" && python3 -I -c 'import re,sys; open(sys.argv[2],"wb").write(bytes.fromhex(re.sub(r";[^\n]*","",open(sys.argv[1],encoding="utf-8").read())))' "$c8_hex" "$rom" \
+        && [ "$(stat -c %s "$rom")" = "$c8_bytes" ] && ok "the test ROM is $c8_bytes bytes, made from its text" \
+        || { bad "the test ROM made from $c8_hex is '$(stat -c %s "$rom" 2>&1)' bytes, want $c8_bytes"; return; }
+    id="$(bash "$roms_check" seedids chip8)"
+    out="$(bash "$roms_check" seed chip8 "$rom" 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry" \
+        || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    c8_build && ok "the chip8 fixture is built (its runtime: the sample and its libraries)" || { bad "cannot build the chip8 fixture"; return; }
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return; }
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$c8_app" >"$work/install.log" 2>&1 \
+        && ok "chip8 installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of chip8 failed"; return; }
+    log="$(log_of "$c8_app")"
+
+    echo "--- the player picks the test ROM, only this time: 60 frames, a hash, a save"
+    c8_run first "$id" || return
+    for line in "Register: ok" "ROM $id: $c8_bytes bytes" "display hash: $c8_hash after 60 frames"; do
+        grep -qxF "$line" "$log" && ok "$line" || bad "the first run of chip8 has no '$line': $(tr '\n' ' ' < "$log" | cut -c1-300)"
+    done
+    grep -qE "^save: none, a new game \(.*/saves/$id\.state\)$" "$log" && ok "save: none, a new game" \
+        || bad "chip8 did not start a new game: $(grep '^save:' "$log" | tr '\n' ' ')"
+    grep -qE "^saved .*/saves/$id\.state \(quit\)$" "$log" && ok "the save is written under its own data folder" \
+        || bad "chip8 did not save under saves/$id.state: $(grep '^saved' "$log" | tr '\n' ' ')"
+    stop_app "$c8_inst"
+
+    echo "--- started again (another pick, 0 frames): the save is restored and the display is the same"
+    printf '0\n' > "$(dirname "$log")/frames"
+    c8_run restart "$id" || return
+    for line in "ROM $id: $c8_bytes bytes" "display hash: $c8_hash after 0 frames"; do
+        grep -qxF "$line" "$log" && ok "$line" || bad "the restart of chip8 has no '$line': $(tr '\n' ' ' < "$log" | cut -c1-300)"
+    done
+    grep -qE "^save: restored .*/saves/$id\.state$" "$log" && ok "the save is restored" \
+        || bad "chip8 did not restore its save: $(grep '^save:' "$log" | tr '\n' ' ')"
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -1062,13 +1166,22 @@ rom-reader)
     check_rom_reader
     rr_clean
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+chip8)
+    # Built on a Linux host, never here (the image has no compiler): without it the check cannot run.
+    [ -x "$c8_bin" ] || { echo "SKIPPED: no chip8 at $c8_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
+    [ -f "$c8_hex" ] || { echo "SKIPPED: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
+    signed_in || exit 1
+    stop_all; drop_apps
+    check_chip8
+    c8_clean
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 sandbox)
     signed_in || exit 1
     check_sandbox
     drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|sandbox]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox]"; exit 2 ;;
 esac
 
 echo "--- the service"
