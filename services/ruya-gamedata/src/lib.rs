@@ -1,7 +1,8 @@
 //! ruya-gamedata: the console's one shared ROM collection (ADR-048, RUY-1153). The rules are pure
 //! and tested on any host: the systems (`ruya-systems`, the data file `/usr/share/ruyaos/systems.toml`),
 //! the layout of the collection (`layout.rs`), the index of its entries and its pages
-//! (`index.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
+//! (`index.rs`; the shape rules of an entry's members, which the mover shares, are
+//! `entry_rules.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
 //! (`collection.rs`), and the mover that copies an import's staged sets in and writes the index
 //! (`mover.rs`, RUY-1310), the ROM Manager's settings file (`settings.rs`, RUY-1366) and its
 //! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
@@ -16,6 +17,7 @@
 pub mod collection;
 pub mod dbus;
 pub mod devices;
+pub mod entry_rules;
 pub mod fdrule;
 pub mod fetch;
 pub mod helper;
