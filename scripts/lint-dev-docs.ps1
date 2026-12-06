@@ -23,7 +23,7 @@
 #     in a chapter other than api-surface.md;
 #   - no .ch8 file under <Repo>/image (RUY-1315: samples/chip8's test ROM is never shipped);
 #   - samples/chip8/src/save.c and save.h equal samples/hello-game/src/'s below the header, the
-#     first #include line (RUY-1535: they are verbatim copies, so a fix in one cannot miss the other);
+#     leading comments (RUY-1535: they are verbatim copies, so a fix in one cannot miss the other);
 #   - samples (-Samples only): `make -C samples/<name> test` for every sample with a Makefile; a
 #     failing test or a missing make is a finding. Without -Samples the lint prints
 #     "samples not built (use -Samples)" and stays green. -SkipSample <name>,... leaves out samples
@@ -566,9 +566,11 @@ if (Test-Path $imageRoot) {
 
 # --- samples/chip8's save copy (RUY-1535) -------------------------------------------------------
 # samples/chip8/src/save.c and save.h are verbatim copies of samples/hello-game/src/ (each sample
-# stands alone). Below the header (everything before the first #include line: the licence, the note
-# "a copy of ...", the include guard's name) the two must be equal, so a fix in one cannot leave the
-# other behind. Line endings do not count. Skipped when neither sample folder exists (a fixture).
+# stands alone). Below the header the two must be equal, so a fix in one cannot leave the other
+# behind. The header is only the leading comment blocks and blank lines (the licence, the note
+# "a copy of ..."): a #define or a declaration above the first #include counts as code. The include
+# guard's name (CHIP8_SAVE_H / HELLO_SAVE_H) is replaced by one placeholder before the comparison.
+# Line endings do not count. Skipped when neither sample folder exists (a fixture).
 $saveCopyDir = "samples/chip8/src"
 $saveOrigDir = "samples/hello-game/src"
 if ((Test-Path (Join-Path $Repo $saveCopyDir)) -or (Test-Path (Join-Path $Repo $saveOrigDir))) {
@@ -579,10 +581,10 @@ if ((Test-Path (Join-Path $Repo $saveCopyDir)) -or (Test-Path (Join-Path $Repo $
         if (-not (Test-Path $origPath)) { Fail "$saveOrigDir/$name" "is missing ($saveCopyDir/$name is a copy of it)"; continue }
         $bodies = foreach ($p in @($copyPath, $origPath)) {
             $text = ([IO.File]::ReadAllText($p, $Utf8)) -replace "`r`n", "`n"
-            $m = [regex]::Match($text, '(?m)^#include\b')
-            if ($m.Success) { $text.Substring($m.Index) } else { "" }
+            $header = [regex]::Match($text, '\A(?:\s+|/\*.*?\*/|//[^\n]*)*', [Text.RegularExpressions.RegexOptions]::Singleline)
+            ($text.Substring($header.Length)) -creplace '\b(?:CHIP8|HELLO)_SAVE_H\b', '<SAVE_H guard>'
         }
-        if ($bodies[0] -eq "" -or $bodies[1] -eq "") { Fail "$saveCopyDir/$name" "or its original has no #include line to tell the header from the code"; continue }
+        if ($bodies[0] -eq "" -or $bodies[1] -eq "") { Fail "$saveCopyDir/$name" "or its original has no code below its leading comments"; continue }
         if ($bodies[0] -cne $bodies[1]) { Fail "$saveCopyDir/$name" "differs from $saveOrigDir/$name below the header: a verbatim copy, change both" }
     }
 }

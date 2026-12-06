@@ -1464,7 +1464,7 @@ Checked 2026-11-06.
            files = @{ "samples/chip8/tests/test.ch8" = "x"; "image/rootfs/usr/share/ruyaos/systems.toml" = "x" }; expect = 0; text = "" }
     )
     # RUY-1535: samples/chip8/src/save.c and save.h are verbatim copies of hello-game's below the
-    # header (the first #include line): a change in one alone, or a missing one, is a finding.
+    # header (its leading comments): a change in one alone, or a missing one, is a finding.
     $saveC = "#include `"save.h`"`nint save_atomic(void) { return 0; }`n"
     $saveH = "#include <stddef.h>`nint save_atomic(void);`n#endif`n"
     $saveFiles = { param($copyC, $origC, $copyH, $origH)
@@ -1483,6 +1483,10 @@ Checked 2026-11-06.
            files = (& $saveFiles $saveC $saveC ($saveH + "int more(void);`n") $saveH); expect = 1; text = "samples/chip8/src/save.h: differs from samples/hello-game/src/save.h below the header" },
         @{ name = "save.h changed in hello-game's original only"; a = $chapter; other = $other;
            files = (& $saveFiles $saveC $saveC $saveH ($saveH + "int more(void);`n")); expect = 1; text = "samples/chip8/src/save.h: differs from samples/hello-game/src/save.h below the header" },
+        @{ name = "a #define above the first include in the chip8 save.c only"; a = $chapter; other = $other;
+           files = (& $saveFiles ("/* SPDX */`n#define _GNU_SOURCE`n" + $saveC) ("/* SPDX */`n" + $saveC) $saveH $saveH); expect = 1; text = "samples/chip8/src/save.c: differs from samples/hello-game/src/save.c below the header" },
+        @{ name = "a declaration above the include guard in hello-game's save.h only"; a = $chapter; other = $other;
+           files = (& $saveFiles $saveC $saveC ("#ifndef CHIP8_SAVE_H`n#define CHIP8_SAVE_H`n" + $saveH) ("int early;`n#ifndef HELLO_SAVE_H`n#define HELLO_SAVE_H`n" + $saveH)); expect = 1; text = "samples/chip8/src/save.h: differs from samples/hello-game/src/save.h below the header" },
         @{ name = "chip8's save.h missing"; a = $chapter; other = $other;
            files = @{ "samples/chip8/src/save.c" = $saveC; "samples/hello-game/src/save.c" = $saveC; "samples/hello-game/src/save.h" = $saveH }; expect = 1; text = "samples/chip8/src/save.h: is missing" }
     )
