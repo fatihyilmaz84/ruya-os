@@ -37,7 +37,9 @@
 # after a FAIL) and a second profile "Check Player" is made and removed. Uinput pad B is seat 2 in `app` (ruya-input/pad2);
 # B's device is destroyed and made again with the same phys (its stable id) within the hold: ListPlayers (JSON) has seat 2
 # held, then held false with B's id, pad2 keeps its sysname, and `udevadm monitor` saw no remove of it; B destroyed again,
-# after 6 s seat 2 is gone but pad2 stays, the same device (RUY-681), until the probe's route leaves the game.
+# after 6 s seat 2 is gone but pad2 stays, the same device (RUY-681), until the probe's route leaves the game; B made
+# again then stays unseated. Seat 1's pad A destroyed for 6 s and made again (RUY-1547, ADR-017 point 9): seat 1 is A's
+# again with no JoinPlayer, on the same pad1, with no remove of it.
 # `coop` (RUY-681, split-screen co-op) with the same drop-in, profile and stopped shell as `seathold`: pad A signs the
 # profile in, pad B joins as player 2, and in the route `app` both virtual pads exist; a test client opens pad2 as the
 # profile user and hears B's BTN_SOUTH (and not A's button). B is destroyed for 7 s (past the 5 s hold): seat 2 ends,

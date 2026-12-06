@@ -2119,7 +2119,9 @@ def cmd_seathold(args):
     B is made again with the same phys (its stable id, as a Bluetooth pad's address would be) within the hold:
     seat 2 is B's again (held false), pad2 has the same sysname, and `udevadm monitor` saw no `remove` of it (the
     game would have seen its pad go). B is destroyed again and the hold runs out (6 s): seat 2 is gone, pad2 stays (the
-    same sysname, RUY-681) until the route leaves the game, and is gone then."""
+    same sysname, RUY-681); B made again then stays unseated. A is destroyed and its hold runs out: seat 1 keeps the
+    profile with no pad; A made again with the same phys is seat 1's again with no JoinPlayer, on the same pad1 with
+    no `remove` of it (ADR-017 point 9, RUY-1547). pad2 stays until the route leaves the game, and is gone then."""
     fails = 0
 
     def ok(msg):
@@ -2204,6 +2206,38 @@ def cmd_seathold(args):
         seat1 = player_row(players(), 1)
         ok("seat 1 stays A's") if seat1 and seat1.get("device_id") == a_id and not seat1.get("held") \
             else bad(f"seat 1: {seat1}")
+        # Seats 2-4 are not remembered: B back after its hold is unseated (ADR-017 point 9, RUY-1547).
+        pad_b = FakePad(0x1234, 0x5679, b_phys, names[1])
+        time.sleep(1)
+        ok("B back after its hold: seat 2 stays free") if player_row(players(), 2) is None \
+            else bad(f"B back after its hold took a seat: {players()}")
+        pad_b.close()
+        # Seat 1 remembers its pad (RUY-1547): A gone past its hold, then back, is player 1 again on the same pad1.
+        node1, sys1 = node_by("phys", "ruya-input/pad1")
+        if not node1:
+            bad("A has no ruya-input/pad1 in the route app")
+            return fails
+        monitor = subprocess.Popen(["udevadm", "monitor", "--kernel", "--udev", "--subsystem-match=input"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        time.sleep(0.5)
+        pad_a.close()
+        padless = wait_for(lambda: (r := player_row(players(), 1)) and r.get("device_id") == "" and not r.get("held")
+                           and r, 8)
+        ok("A gone for 6 s: seat 1 keeps its profile with no pad") if padless \
+            else bad(f"A gone: seat 1 should have no pad, not held: {players()}")
+        pad_a = FakePad(phys="vm-check/pad0", name=names[0])
+        row = wait_for(lambda: (r := player_row(players(), 1)) and r.get("device_id") == a_id and r, 4)
+        ok("A back after the hold: seat 1 is A's again, with no JoinPlayer") if row and not row.get("held") \
+            else bad(f"A back after the hold: seat 1 should be A's: {players()}")
+        time.sleep(0.5)
+        ok(f"pad1 is the same device ({sys1})") if node_by("phys", "ruya-input/pad1")[1] == sys1 \
+            else bad(f"pad1 is {node_by('phys', 'ruya-input/pad1')} after A came back, before {sys1}")
+        monitor.terminate()
+        seen = monitor.communicate(timeout=5)[0]
+        monitor = None
+        removes = udev_removes(seen, sys1)
+        ok(f"udevadm monitor saw no remove of pad1 ({sys1})") if not removes \
+            else bad(f"pad1 was removed and made again: {removes}")
         status = bus.call(SVC, PATH, IFC, "SetRoute", ["shell", "", "", args.profile])
         ok("the game's route ends: pad2 is gone") \
             if status == "ok" and wait_for(lambda: not node_by("phys", "ruya-input/pad2")[0], 3) \

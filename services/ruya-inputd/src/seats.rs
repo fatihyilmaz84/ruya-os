@@ -15,6 +15,9 @@
 //!   deadline. The same id back resumes it (`resume`), a like pad takes it over (`take_over`), a
 //!   join that moves the profile ends it, and at the deadline (`expire`) the seat is freed (2-4) or
 //!   seat 1 keeps its profile without a pad (`pad_gone`).
+//! - Seat 1 remembers the pad it lost that way (ADR-017 point 9, RUY-1547): the same id back,
+//!   while seat 1 has no pad, sits there again (`resume`). The memory ends with a sign-in, with any
+//!   pad seated in seat 1, and when the remembered pad joins another seat.
 
 use std::time::Instant;
 
@@ -63,6 +66,8 @@ struct Seat {
 pub struct Seats {
     /// Index 0 is seat 1. Empty while nobody is signed in; seat 1 is always taken otherwise.
     seats: Vec<Option<Seat>>,
+    /// The pad seat 1 lost when its hold ran out (`pad_gone`), "" for none (ADR-017 point 9).
+    last_device: String,
 }
 
 impl Seats {
@@ -70,6 +75,7 @@ impl Seats {
     /// ("" for none).
     pub fn sign_in(&mut self, profile: &str, device: &str) {
         self.seats.clear();
+        self.last_device.clear();
         if profile.is_empty() {
             return;
         }
@@ -190,6 +196,10 @@ impl Seats {
                 i
             }
         };
+        // Seat 1 has a pad now, or its remembered pad sits elsewhere: the memory ends.
+        if slot == 0 || next.last_device == device {
+            next.last_device.clear();
+        }
         *self = next;
         Joined::Seated {
             slot: slot as u32 + 1,
@@ -209,13 +219,13 @@ impl Seats {
     }
 
     /// The pad `device` is gone for good (its hold ran out): its seat is freed (2..=SEATS) or seat
-    /// 1 keeps its profile without a pad. The slot it had, if any.
+    /// 1 keeps its profile without a pad and remembers the pad (`resume`). The slot it had, if any.
     pub fn pad_gone(&mut self, device: &str) -> Option<u32> {
         let (slot, _) = self.seat_of(device)?;
         let i = slot as usize - 1;
         if i == 0 {
             if let Some(s) = self.seats[0].as_mut() {
-                s.device.clear();
+                self.last_device = std::mem::take(&mut s.device);
                 s.held_until = None;
             }
         } else {
@@ -266,8 +276,18 @@ impl Seats {
             .collect()
     }
 
-    /// The pad `device` is back within its hold: the seat is its again. The slot, if it was held.
+    /// The pad `device` is back: within its hold the seat is its again; after seat 1's hold ran out
+    /// (`pad_gone`), seat 1's remembered pad sits there again while seat 1 has no pad (ADR-017
+    /// point 9). The slot, if it was held or remembered.
     pub fn resume(&mut self, device: &str) -> Option<u32> {
+        if !device.is_empty() && self.last_device == device {
+            let seat = self.seats.first_mut()?.as_mut()?;
+            if !seat.device.is_empty() {
+                return None;
+            }
+            seat.device = std::mem::take(&mut self.last_device);
+            return Some(1);
+        }
         let (slot, _) = self.seat_of(device)?;
         let seat = self.seat_mut(device)?;
         seat.held_until.take()?;
@@ -566,5 +586,79 @@ mod tests {
         s.hold("c", t);
         s.sign_in("p1", "c");
         assert!(s.held().is_empty());
+    }
+
+    // ---- seat 1 remembers its pad (ADR-017 point 9, RUY-1547) -------------------------------
+
+    /// p1 on a, p2 on b, both holds ran out: seat 1 has no pad, seat 2 is free.
+    fn both_holds_ran_out() -> Seats {
+        let t = Instant::now();
+        let mut s = Seats::default();
+        s.sign_in("p1", "a");
+        s.join("b", "p2");
+        s.hold("a", t);
+        s.hold("b", t);
+        assert_eq!(s.expire(t).len(), 2);
+        assert_eq!(line(&s), vec![row(1, "p1", "")]);
+        s
+    }
+
+    #[test]
+    fn seat_1_s_pad_back_after_the_hold_is_player_1_again() {
+        let mut s = both_holds_ran_out();
+        assert_eq!(s.resume("a"), Some(1));
+        assert_eq!(line(&s), vec![row(1, "p1", "a")]);
+        assert!(s.held().is_empty());
+        // Once: a twin of a finds seat 1 taken.
+        assert_eq!(s.resume("a"), None);
+    }
+
+    #[test]
+    fn another_pad_is_not_seat_1_s_pad() {
+        let mut s = both_holds_ran_out();
+        assert_eq!(s.resume("z"), None);
+        assert_eq!(s.resume(""), None);
+        assert_eq!(line(&s), vec![row(1, "p1", "")]);
+        // a is still remembered.
+        assert_eq!(s.resume("a"), Some(1));
+    }
+
+    #[test]
+    fn seats_2_to_4_are_not_remembered() {
+        let mut s = both_holds_ran_out();
+        assert_eq!(s.resume("b"), None);
+        assert_eq!(line(&s), vec![row(1, "p1", "")]);
+    }
+
+    #[test]
+    fn a_sign_in_forgets_seat_1_s_pad() {
+        let mut s = both_holds_ran_out();
+        s.sign_in("p2", "");
+        assert_eq!(s.resume("a"), None);
+        // Back to p1 too: the pad was the old sign-in's.
+        s.sign_in("p1", "");
+        assert_eq!(s.resume("a"), None);
+        assert_eq!(line(&s), vec![row(1, "p1", "")]);
+    }
+
+    #[test]
+    fn a_remembered_pad_that_joined_another_seat_is_not_player_1_later() {
+        let t = Instant::now();
+        let mut s = both_holds_ran_out();
+        assert_eq!(s.join("a", "p2"), seated(2));
+        s.hold("a", t);
+        s.expire(t);
+        assert_eq!(s.resume("a"), None);
+        assert_eq!(line(&s), vec![row(1, "p1", "")]);
+    }
+
+    #[test]
+    fn a_move_to_seat_1_forgets_its_old_pad() {
+        let mut s = both_holds_ran_out();
+        assert_eq!(s.join("z", "p1"), seated(1));
+        // z leaves seat 1 for another profile: seat 1 has no pad, and a is still not its pad.
+        assert_eq!(s.join("z", "p3"), seated(2));
+        assert_eq!(s.resume("a"), None);
+        assert_eq!(line(&s), vec![row(1, "p1", ""), row(2, "p3", "z")]);
     }
 }

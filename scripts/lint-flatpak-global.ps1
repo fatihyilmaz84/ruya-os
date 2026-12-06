@@ -204,7 +204,7 @@ if ($SelfTest) {
             @{ token = "--nofilesystem=xdg-run/bus"; reason = "r" })
         flatpak_run_keep = @(@{ path = "xdg-run/pipewire-0"; reason = "r" }, @{ path = "/run/udev"; reason = "r" })
         flatpak_run_data_ro = @(@{ path = "/run/ruya-ui"; reason = "r" })
-        flatpak_tokens_version = "1.18.4"
+        flatpak_tokens_version = "1.18.6"
         flatpak_tokens = @(
             @{ token = "home"; stored = "home" },
             @{ token = "~"; stored = "home"; reason = "r" },

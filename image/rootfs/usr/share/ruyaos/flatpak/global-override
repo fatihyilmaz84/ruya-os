@@ -9,17 +9,18 @@
 #   --no-talk-name=org.freedesktop.Flatpak --no-talk-name=org.freedesktop.systemd1
 #   --nosocket=session-bus --nosocket=system-bus
 #   --nofilesystem=host --nofilesystem=host-os --nofilesystem=host-root --nofilesystem=home
-#   --nofilesystem=xdg-config --nofilesystem=xdg-data --nofilesystem=xdg-run
+#   --nofilesystem=xdg-config --nofilesystem=xdg-data
 #   --nofilesystem=xdg-run/bus --nofilesystem=xdg-run/systemd
 #   --nofilesystem=/var --nofilesystem=/run --nofilesystem=/var/run
 # Exactly image/security-baseline.json "flatpak_global_denies", checked by
 # scripts/lint-flatpak-global.ps1. The filesystem denies are ruya_flatpak::escape's projection onto
 # Flatpak's bare tokens (amendment (i): every token Flatpak accepts that escapes in every mode, in
-# the form Flatpak stores it; `~` is stored as `home`, and `/`, which Flatpak refuses, is left out).
+# the form Flatpak stores it; `~` is stored as `home`; `/`, `xdg-run` and `xdg-run/`, which Flatpak
+# 1.18.6 refuses and drops from every keyfile, are left out, RUY-1550).
 # A negation removes only the identical token: the other spellings are negated per app (amendment (b)).
 [Context]
 sockets=!session-bus;!system-bus;
-filesystems=!host;!host-os;!host-root;!home;!xdg-config;!xdg-data;!xdg-run;!xdg-run/bus;!xdg-run/systemd;!/var;!/run;!/var/run;
+filesystems=!host;!host-os;!host-root;!home;!xdg-config;!xdg-data;!xdg-run/bus;!xdg-run/systemd;!/var;!/run;!/var/run;
 
 [Session Bus Policy]
 org.freedesktop.Flatpak=none
