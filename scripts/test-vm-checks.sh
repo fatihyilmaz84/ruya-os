@@ -225,13 +225,16 @@ export PATH="$shims:$PATH"
 realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
 pc() { PATH="$shims:$PATH" bash "$here/vm-play-check.sh" parse "$@"; }
 # A fake guest /usr for scripts/lib/vm-flatpak-rt.sh (RT_SRC_ROOT): bash, a python3 with a standard library and a
-# lib-dynload, and a python3 shim that answers the library's two sysconfig questions (RUY-1515). The fixtures that run
-# vm-platform-check.sh's build_repo with fake flatpak and ldd put $rtroot/bin first in PATH and set RT_SRC_ROOT=$rtroot/src.
-rtroot="$tmp/rtroot"; mkdir -p "$rtroot/bin" "$rtroot/src/usr/bin" "$rtroot/src/usr/lib/python3.99" "$rtroot/src/usr/lib64/python3.99/lib-dynload"
+# lib-dynload, and a python3 shim that answers the library's two sysconfig questions (RUY-1515) as Fedora's python does
+# (RUY-1549): stdlib /usr/lib64/python3.99 with lib-dynload inside it, DESTSHARED the lib-dynload folder (FAKE_DESTSHARED
+# moves it outside the stdlib), and no /usr/local, where Fedora's posix_prefix points the platform paths.
+# The fixtures that run vm-platform-check.sh's build_repo with fake flatpak and ldd put $rtroot/bin first in PATH and set
+# RT_SRC_ROOT=$rtroot/src.
+rtroot="$tmp/rtroot"; mkdir -p "$rtroot/bin" "$rtroot/src/usr/bin" "$rtroot/src/usr/lib64/python3.99/lib-dynload" "$rtroot/src/usr/lib64/pydyn"
 echo bash > "$rtroot/src/usr/bin/bash"; echo py > "$rtroot/src/usr/bin/python3.99"; ln -sf python3.99 "$rtroot/src/usr/bin/python3"
-echo x > "$rtroot/src/usr/lib/python3.99/os.py"; echo x > "$rtroot/src/usr/lib64/python3.99/lib-dynload/_x.so"
+echo x > "$rtroot/src/usr/lib64/python3.99/os.py"; echo x > "$rtroot/src/usr/lib64/python3.99/lib-dynload/_x.so"; echo x > "$rtroot/src/usr/lib64/pydyn/_y.so"
 printf '#!/bin/sh
-case "$*" in *platstdlib*) echo /usr/lib64/python3.99 ;; *stdlib*) echo /usr/lib/python3.99 ;; *) exec "%s" "$@" ;; esac
+case "$*" in *DESTSHARED*) echo "${FAKE_DESTSHARED:-/usr/lib64/python3.99/lib-dynload}" ;; *platstdlib*) echo /usr/local/lib64/python3.99 ;; *stdlib*) echo /usr/lib64/python3.99 ;; *) exec "%s" "$@" ;; esac
 ' "$realpy" > "$rtroot/bin/python3"; chmod +x "$rtroot/bin/python3"
 ij_list() { local IFS=,; printf '{"type":"aa{sv}","data":[[%s]]}' "$*"; }
 
@@ -6046,9 +6049,29 @@ if tool == "flatpak":
     if args[0] == "override" and "--user" in args and "override_none" not in bugs:
         path = override if args[-1] == APP else os.path.join(home, ".local/share/flatpak/overrides", args[-1])
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").write("[Context]\nsockets=session-bus;\n")
+        grants = [a.split("=", 1)[1] for a in args if a.startswith("--filesystem=")]
+        open(path, "w").write("[Context]\nsockets=session-bus;\n" + ("filesystems=" + "".join(g + ";" for g in grants) + "\n" if grants else ""))
     sys.exit(0)
 if tool == "systemd-run" and args[-3] == FLOOR:
+    # Flatpak's three harmless stderr lines of every start (the check reads the probe's own lines).
+    for p in ['"/run"', '"/var/run"', '"/usr/share/ruyaos/flatpak/no-user"']:
+        print("F: Not replacing %s with tmpfs, as it is reserved" % p)
+    # Flatpak 1.18.6 refuses to start an app that is granted any /var/run/<sub> (RUY-1549); the grant here is the user
+    # override the check wrote (floor_varrun_starts: another Flatpak that starts it; floor_varrun_granted: one that
+    # starts it with the grant; floor_varrun_other: a start that fails for another reason).
+    uo = os.path.join(home, ".local/share/flatpak/overrides", FLOOR)
+    asked = open(uo).read() if os.path.exists(uo) else ""
+    varrun = "/var/run/" in asked
+    if varrun and "floor_varrun_other" in bugs:
+        print("bwrap: Can't mount proc on /newroot/proc: Operation not permitted")
+        sys.exit(1)
+    if varrun and not bugs & {"floor_varrun_starts", "floor_varrun_granted"}:
+        print("bwrap: Can't make symlink at /var/run: existing destination is ../run")
+        sys.exit(1)
+    if varrun:
+        print("info filesystems=" + ("/var/run/dbus;" if "floor_varrun_granted" in bugs else "!/var/run/dbus;"))
+        print("probe end")
+        sys.exit(0)
     # The fixture's /.flatpak-info: the system override negates the classes, the user override is never read.
     # The global's negations merge in; a kept entry survives them.
     regrant = "floor_regrant" in bugs
@@ -6259,6 +6282,20 @@ sandbox_bugs host_root,granted,floor_global,kept_lost \
     "FAIL: the override of org.ruyaos.TestSandboxFloor names host-root, which the global negates" \
     "FAIL: the per-app fixture lost /run/udev:ro"
 sandbox_bugs tok_noid "FAIL: flatpak override refuses org.ruyaos.TestFlatpakTokens, which is not installed"
+# RUY-1549: the /var/run class on its own. The all-well run above has the start refused (Flatpak 1.18.6) and passes it
+# as failing closed; a Flatpak that starts the app passes it when the grant is absent and FAILs when it is there; a start
+# that fails for any other reason is a FAIL, not a skip.
+sandbox_bugs floor_varrun_granted "FAIL: the per-app fixture's sandbox is granted /var/run/dbus"
+sandbox_bugs floor_varrun_other "FAIL: the per-app fixture re-granted /var/run/dbus neither ran nor failed on the /var/run symlink"
+out="$(FAKE_STEAM=1 FAKE_BUG=floor_varrun_starts sandbox)"
+expect_contains "platform sandbox: a Flatpak that starts the /var/run app without the grant passes" "$out" "PASS: the per-app fixture re-granted /var/run/dbus alone: its sandbox is not granted it"
+expect_lacks "platform sandbox: floor_varrun_starts: no FAIL" "$out" "FAIL"
+grep -q 'work="${PLAT_WORK:-/var/lib/ruya-platform-check}"' "$here/vm-platform-check.sh" \
+    && pass "platform sandbox: the work folder defaults to /var/lib (ruya-store has PrivateTmp: a repository in /var/tmp is not there for Store1.Install)" \
+    || fail "platform sandbox: the work folder does not default to /var/lib/ruya-platform-check"
+out="$(FAKE_STEAM=1 sandbox)"
+expect_contains "platform sandbox: the /var/run start is refused: failing closed is a pass" "$out" "PASS: an app re-granted /var/run/dbus does not start: bwrap cannot make the /var/run symlink"
+expect_contains "platform sandbox: the other classes are still probed when /var/run is refused" "$out" "PASS: the per-app fixture's sandbox is not granted xdg-run/ruya-floor"
 
 #@@ section play-fixes
 # --- RUY-1318: vm-play-check.sh fixes found by the 0.0.110 queue --------------------------------------------
@@ -6380,8 +6417,13 @@ out="$( export PATH="$rtd/bin:$rtroot/bin:$PATH" RT_SRC_ROOT="$rtroot/src" FAKE_
 w4="$rtd/w4/rt/usr"
 case "$out" in *rc=0) ;; *) fail "flatpak-rt: rt_add_python: $out" ;; esac
 [ -e "$w4/bin/python3" ] && pass "flatpak-rt: rt_add_python copies the interpreter as python3" || fail "flatpak-rt: the interpreter is missing"
-[ -f "$w4/lib/python3.99/os.py" ] && pass "flatpak-rt: rt_add_python copies the standard library" || fail "flatpak-rt: the stdlib is missing"
-[ -f "$w4/lib64/python3.99/lib-dynload/_x.so" ] && pass "flatpak-rt: rt_add_python copies the platform library with lib-dynload" || fail "flatpak-rt: lib-dynload is missing"
+[ -f "$w4/lib64/python3.99/os.py" ] && pass "flatpak-rt: rt_add_python copies the standard library (Fedora's /usr/lib64/python3.x)" || fail "flatpak-rt: the stdlib is missing"
+[ -f "$w4/lib64/python3.99/lib-dynload/_x.so" ] && pass "flatpak-rt: rt_add_python copies the lib-dynload that lies inside the stdlib" || fail "flatpak-rt: lib-dynload is missing"
+[ ! -e "$w4/lib64/pydyn" ] && [ ! -e "$w4/local" ] && pass "flatpak-rt: rt_add_python copies nothing outside the stdlib when DESTSHARED lies inside it" || fail "flatpak-rt: rt_add_python copied a tree outside the stdlib"
+# a DESTSHARED outside the stdlib is copied on its own
+out="$( export PATH="$rtd/bin:$rtroot/bin:$PATH" RT_SRC_ROOT="$rtroot/src" FAKE_LOG="$rtd/flatpak.log" FAKE_DESTSHARED=/usr/lib64/pydyn; rt=org.test.Rt; . "$here/lib/vm-flatpak-rt.sh"; rt_init "$rtd/w5" && rt_add_python; echo rc=$? )"
+case "$out" in *rc=0) ;; *) fail "flatpak-rt: rt_add_python with a DESTSHARED outside the stdlib: $out" ;; esac
+[ -f "$rtd/w5/rt/usr/lib64/pydyn/_y.so" ] && pass "flatpak-rt: rt_add_python copies a DESTSHARED that lies outside the stdlib" || fail "flatpak-rt: a DESTSHARED outside the stdlib is missing"
 out="$(FAKE_OUTSIDE=1 rtrun "rt_init $rtd/w2 && rt_add_program $rtd/src/usr/bin/prog; echo rc=\$?")"
 case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a library outside /usr fails" ;; *) fail "flatpak-rt: a library outside /usr: $out" ;; esac
 out="$(rtrun "rt_init $rtd/w3 && rt_add_tree /etc; echo rc=\$?")"

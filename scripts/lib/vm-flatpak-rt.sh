@@ -54,15 +54,17 @@ rt_add_tree() {
 }
 
 rt_add_python() {
-    local py std plat
+    local py std dyn
     py="$(readlink -f "${RT_SRC_ROOT:-}/usr/bin/python3")" || return 1
     rt_add_program "$py" || return 1
     ln -sf "$(basename "$py")" "$RT_WORK/rt/usr/bin/python3"
     std="$(python3 -I -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
-    plat="$(python3 -I -c 'import sysconfig; print(sysconfig.get_path("platstdlib"))')"
-    # platstdlib holds lib-dynload (_hashlib, select, socket, mmap, fcntl: the probes import them)
+    # lib-dynload (_hashlib, select, socket, mmap, fcntl: the probes import them) is DESTSHARED. Fedora's stdlib
+    # (/usr/lib64/python3.x) holds it; platstdlib is no use: Fedora's posix_prefix points it at /usr/local, which the
+    # image does not have (RUY-1549).
+    dyn="$(python3 -I -c 'import sysconfig; print(sysconfig.get_config_var("DESTSHARED") or "")')"
     rt_add_tree "$std" || return 1
-    [ "$plat" = "$std" ] || rt_add_tree "$plat"
+    case "$dyn/" in "$std"/*|/) ;; *) rt_add_tree "$dyn" ;; esac
 }
 
 rt_export() {

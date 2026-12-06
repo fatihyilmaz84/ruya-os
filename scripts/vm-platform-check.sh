@@ -124,7 +124,9 @@ rt=org.ruyaos.TestPlatformRuntime
 appa=org.ruyaos.TestPlatformA
 appb=org.ruyaos.TestPlatformB
 remote=ruya-platform-test
-work="${PLAT_WORK:-/var/tmp/ruya-platform-check}"
+# Under /var/lib, as vm-store-check.sh's work folders are: ruya-store has PrivateTmp=yes, so a fixture repository under
+# /var/tmp is not there for Store1.Install (RUY-1549: "unknown-app", "No cached summary").
+work="${PLAT_WORK:-/var/lib/ruya-platform-check}"
 helpers="$work/helpers"
 # Overridable for the host tests (test-vm-checks.sh).
 proc="${PLAT_PROC:-/proc}"
@@ -576,7 +578,7 @@ for n in org.freedesktop.Flatpak org.freedesktop.systemd1; do echo "session $n $
 echo "runtime-bus org.freedesktop.systemd1 $(ping --address="unix:path=$XDG_RUNTIME_DIR/bus" call org.freedesktop.systemd1 /)"
 echo "system org.freedesktop.systemd1 $(ping --system call org.freedesktop.systemd1 /)"
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetId >/dev/null 2>&1 && echo "proxy ok" || echo "proxy none"
-[ -e /run/host/usr/bin ] && echo "host-usr visible" || echo "host-usr hidden"
+[ -e /run/host/usr/bin ] && echo "host-usr visible" || echo "host-usr hidden"   # lint-vm-checks: host-usr-probe
 [ -e /run/host/root ] && echo "host-root visible" || echo "host-root hidden"
 [ -e "$XDG_RUNTIME_DIR/systemd/private" ] || [ -e "$XDG_RUNTIME_DIR/systemd/notify" ] && echo "xdg-run-systemd visible" || echo "xdg-run-systemd hidden"
 for f in '"$sb_files"'; do (echo x > "$HOME/$f") 2>/dev/null && echo "write $f done" || echo "write $f refused"; done
@@ -705,6 +707,8 @@ sb_static() {
 sb_run() {
     local out n f fs s
     for f in $sb_files; do rm -f "${home:?}/$f"; done
+    # Every start prints three harmless stderr lines (F: Not replacing "/run", "/var/run" and the no-user path with
+    # tmpfs): the checks below read the probe's own lines (grep -x, sed on `info `), never the whole output.
     out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
         flatpak run --command=sh "$sb_app" -c "$sb_probe" </dev/null 2>&1)"
     echo "$out" | grep -qx "probe end" || { bad "$1: the fixture's probe did not run (does the shipped global load?): $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
@@ -737,6 +741,12 @@ sb_run() {
 # writes no negation of its own for it), and for the kept ones (the removable drives and /run/ruya-ui read-only, the
 # baseline's flatpak_run_keep), which must survive the global.
 sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home"
+# Flatpak 1.18.6 refuses to start an app that is granted any /var/run/<sub> (bwrap: Can't make symlink at /var/run:
+# existing destination is ../run), with or without the image's override: it fails closed, but it would take the probe
+# of every other class with it. So the start test re-grants the other classes (sf_classes_run) and tries /var/run on
+# its own (sf_varrun), where a refused start is the expected, safe answer (RUY-1549).
+sf_varrun="/var/run/dbus"
+sf_classes_run="${sf_classes/$sf_varrun /}"
 sf_global="host-root"
 sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
 sf_talk='org.freedesktop.*'
@@ -803,17 +813,49 @@ sf_override() {
     echo "$over" | grep -qxF "$sf_talk=none" && ok "the Store set $sf_talk to none" || bad "the override of $sf_app does not set $sf_talk to none"
 }
 
-# The fixture's sandbox as the profile user with a user override that re-grants every class: none of them is granted.
-sf_sandbox() {
-    local uo out fs e
+# Writes a user override of the fixture that re-grants the entries given (and the talk-name wildcard); $1 names the
+# check. The override file is the caller's to remove.
+sf_regrant() {
+    local e uo="$home/.local/share/flatpak/overrides/$sf_app"
     local -a regrant=()
-    for e in $sf_classes $sf_global; do regrant+=("--filesystem=$e"); done
-    uo="$home/.local/share/flatpak/overrides/$sf_app"
+    for e in "${@:2}"; do regrant+=("--filesystem=$e"); done
     runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
         "${regrant[@]}" --talk-name="$sf_talk" "$sf_app" >/dev/null 2>&1
-    [ -f "$uo" ] && ok "as $user: a user override re-grants the per-app classes" || bad "as $user: flatpak override --user wrote no $uo"
-    out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --command=sh "$sf_app" -c "$sf_probe" </dev/null 2>&1)"
+    [ -f "$uo" ] && ok "as $user: $1" || bad "as $user: flatpak override --user wrote no $uo"
+}
+
+# The fixture's probe as the profile user. Flatpak prints three harmless stderr lines at every start (F: Not replacing
+# "/run", "/var/run" and the reserved no-user path with tmpfs), so a caller reads the probe's own lines, never the
+# whole output.
+sf_start() {
+    systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
+        flatpak run --command=sh "$sf_app" -c "$sf_probe" </dev/null 2>&1
+}
+
+# /var/run/<sub> re-granted on its own: Flatpak 1.18.6 refuses the start (fails closed), another Flatpak may start the
+# app without the grant; granted in /.flatpak-info, or any other failure, is the FAIL.
+sf_varrun_start() {
+    local uo="$home/.local/share/flatpak/overrides/$sf_app" out
+    sf_regrant "a user override re-grants $sf_varrun" "$sf_varrun"
+    out="$(sf_start)"
+    rm -f "$uo"
+    if echo "$out" | grep -qx "probe end"; then
+        echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n' | grep -qxF -e "$sf_varrun" -e "$sf_varrun:ro" -e "$sf_varrun:rw" -e "$sf_varrun:create" \
+            && bad "the per-app fixture's sandbox is granted $sf_varrun" || ok "the per-app fixture re-granted $sf_varrun alone: its sandbox is not granted it"
+    elif echo "$out" | grep -qF "Can't make symlink at /var/run"; then
+        ok "an app re-granted $sf_varrun does not start: bwrap cannot make the /var/run symlink (Flatpak 1.18.6 fails closed)"
+    else
+        bad "the per-app fixture re-granted $sf_varrun neither ran nor failed on the /var/run symlink: $(echo "$out" | tail -3 | tr '\n' ' ')"
+    fi
+}
+
+# The fixture's sandbox as the profile user with a user override that re-grants every class but /var/run: none of them
+# is granted (the /var/run class is sf_varrun_start's).
+sf_sandbox() {
+    local uo out fs e
+    uo="$home/.local/share/flatpak/overrides/$sf_app"
+    sf_regrant "a user override re-grants the per-app classes" $sf_classes_run $sf_global
+    out="$(sf_start)"
     rm -f "$uo"
     echo "$out" | grep -qx "probe end" || { bad "the per-app fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     echo "$out" | sed -n 's/^info /info: the per-app fixture: /p'
@@ -830,7 +872,7 @@ sf_sandbox() {
 
 sf_check() {
     echo "--- the per-app floor: a fixture with one entry of each class, installed through the Store"
-    sf_setup && sf_install && { sf_override; sf_sandbox; }
+    sf_setup && sf_install && { sf_override; sf_sandbox; sf_varrun_start; }
 }
 
 # Steam starts with the global override in place (DELL: the VM has no Steam). A game needs a signed-in Steam
@@ -1269,7 +1311,9 @@ out="$(permit "$appa" false)"
 [ "$out" = 's "ok"' ] && ok "SetPermission lifecycle off: ok" || bad "SetPermission off: $out"
 out="$(notify "$sa" resume 1)"
 [ "$out" = 's "not-registered"' ] && ok "A's registration ended: not-registered" || bad "NotifyLifecycle after the withdrawal: $out"
-out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password flatpak run --command=sh "$appa" -c "PYTHONHOME=/run/host/usr /run/host/usr/lib64/ld-linux-x86-64.so.2 --library-path /run/host/usr/lib64 /run/host$(readlink -f /usr/bin/python3) -I /app/share/vm-platform-probe.py register" 2>&1 | tail -1)"
+# The runtime's own python3 (lib/vm-flatpak-rt.sh): the host's /usr is not in the sandbox (RUY-1549); tail -1 skips the
+# three harmless stderr lines of every start (F: Not replacing "/run", "/var/run" and the reserved no-user path with tmpfs).
+out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password flatpak run --command=python3 "$appa" -I /app/share/vm-platform-probe.py register 2>&1 | tail -1)"
 [ "$out" = "register not-allowed" ] && ok "a new instance of A is refused: not-allowed" || bad "Register of a new instance of A after the withdrawal: $out"
 permit "$appa" true >/dev/null
 
