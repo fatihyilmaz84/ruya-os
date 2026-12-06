@@ -761,6 +761,26 @@ Item {
             tryVerify(() => find("homeDetails").activeFocus, 2000, "and it navigates")
         }
 
+        // ADR-017 point 9 (RUY-1547): seat 1's own pad back after its hold ran out is player 1 again with
+        // no prompt (its record carries slot 1); a different pad that connects then still asks.
+        function test_seat_1_s_own_pad_back_after_the_hold_does_not_ask() {
+            signIn()
+            Input.mockSeatHoldMs(300)
+            Input.mockRemoveDevice(host.xbox)
+            tryVerify(() => Input.players.length === 1 && Input.players[0].device_id === "" && !Input.players[0].held,
+                      3000, "the hold ran out: seat 1 has no pad")
+            verify(!prompt().shown)
+            Input.mockAddDevice({ id: host.xbox, name: "Xbox Wireless Controller", family: "xbox", bus: "usb" })
+            tryVerify(() => Input.players[0].device_id === host.xbox, 2000, "the Xbox pad is player 1 again")
+            tryVerify(() => (Input.devices.find(d => d.id === host.xbox) ?? {}).slot === 1, 2000,
+                      "its record carries slot 1")
+            Input.mockAddDevice({ id: host.extra, name: "8BitDo Pro 2", family: "generic" })
+            tryVerify(() => prompt().shown && prompt().pad === host.extra, 2000, "a different pad still asks")
+            verify(!prompt().queue.includes(host.xbox), "seat 1's own pad never asked")
+            compare(joinSpy.count, 0, "no JoinPlayer: the service re-seated it")
+            compare(Profiles.activeProfile, "p1")
+        }
+
         // ---- a pad remembers its player (RUY-124) ----------------------------------------------------------
 
         // `who` plays on the DualSense, so the pad learns it as its owner (the seat may be given up again).

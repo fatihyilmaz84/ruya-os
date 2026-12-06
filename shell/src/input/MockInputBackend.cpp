@@ -12,6 +12,7 @@
 #include <QWindow>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 // The rule of Session1 and ruya-inputd (accounts.rs valid_app_id): three dot-separated parts or
@@ -116,7 +117,8 @@ MockInputBackend::MockInputBackend(QObject *parent)
     connect(&m_holdTimer, &QTimer::timeout, this, &MockInputBackend::expireHolds);
 }
 
-// The service's expire_holds (RUY-627): seats 2-4 are freed, seat 1 keeps its profile without a pad.
+// The service's expire_holds (RUY-627): seats 2-4 are freed, seat 1 keeps its profile without a pad
+// and remembers it (ADR-017 point 9).
 void MockInputBackend::expireHolds()
 {
     const qint64 now = m_clock.elapsed();
@@ -131,7 +133,7 @@ void MockInputBackend::expireHolds()
             continue;
         }
         if (i == 0) {
-            s.device.clear();
+            m_lastDevice = std::exchange(s.device, QString());
             s.heldUntil = 0;
         } else {
             s = {};
@@ -258,11 +260,16 @@ void MockInputBackend::addDevice(const QVariantMap &device)
     }
     if (!replaced)
         m_devices.append(d);
-    // RUY-627: the pad is back within its seat's hold, and sits there again.
+    // RUY-627: the pad is back within its seat's hold, and sits there again; seat 1's remembered pad
+    // after its hold ran out too (ADR-017 point 9).
     const int at = seatOfDevice(id);
     if (at >= 0 && m_seats.at(at).heldUntil != 0) {
         const QVariantList before = playerList();
         m_seats[at].heldUntil = 0;
+        seatsChanged(before);
+    } else if (!id.isEmpty() && id == m_lastDevice && !m_seats.isEmpty() && m_seats.at(0).device.isEmpty()) {
+        const QVariantList before = playerList();
+        m_seats[0].device = std::exchange(m_lastDevice, QString());
         seatsChanged(before);
     }
     QTimer::singleShot(0, this, [this] { emit devicesChanged(); });
@@ -379,6 +386,7 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
             // RUY-121: the new profile is seat 1, on the pad that pressed since the last change.
             const QVariantList before = playerList();
             m_seats.clear();
+            m_lastDevice.clear();
             if (!profile.isEmpty()) {
                 m_seats = QList<Seat>(4);
                 m_seats[0] = {profile, m_padSinceChange};
@@ -480,6 +488,7 @@ void MockInputBackend::restart()
     m_preparedAppId.clear();
     // Nor does it know the seats; a process that is gone sends no PlayersChanged.
     m_seats.clear();
+    m_lastDevice.clear();
     m_padSinceChange.clear();
     m_navigator.clear();
     m_foreignPress.clear();
@@ -744,6 +753,8 @@ void MockInputBackend::joinPlayer(const QString &deviceId, const QString &profil
             } else {
                 const QVariantList before = playerList();
                 m_seats = next;
+                if (mine == 0 || deviceId == m_lastDevice)
+                    m_lastDevice.clear();           // seat 1 has a pad, or its pad sits elsewhere
                 rememberOwner(deviceId, profile);   // the last profile seated on the pad (RUY-124)
                 slot = uint(mine + 1);
                 seatsChanged(before);
