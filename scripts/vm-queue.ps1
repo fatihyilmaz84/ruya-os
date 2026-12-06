@@ -101,6 +101,7 @@ if ($play.ready) { $files += $play.files }
 # checks test for, so it is set below.
 $sampleBins = @((Get-SampleVmFiles $Repo).files)
 $files += $sampleBins
+$files += @((Get-SampleVmFiles $Repo).data)   # the text of chip8's test ROM (RUY-1534): no program, so no chmod below
 & scp @scp @files "root@127.0.0.1:/root/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy helper files to the guest (scp exit $LASTEXITCODE)"); $failed++ }
 elseif ($sampleBins) {

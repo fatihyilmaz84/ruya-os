@@ -306,12 +306,16 @@ function Get-PlayVmFiles([string]$Repo) {
     return @{ files = $have; ready = (@($need | Where-Object { Test-Path $_ }).Count -eq $need.Count); windows = (Test-Path $wine) }
 }
 
-# The sample binaries the platform checks copy (RUY-1531): @{ files = <paths that exist, in /root/ under their own name> }.
+# The sample binaries the platform checks copy (RUY-1531): @{ files = <paths that exist, in /root/ under their own name>; data = <the files they read> }.
 # Each is independent: sample-vm-files.sh writes rom-reader first, so a failed chip8 build leaves rom-reader usable.
 function Get-SampleVmFiles([string]$Repo) {
     $dir = Join-Path $Repo "output\sample-vm"
     $have = @(@("rom-reader", "chip8") | ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path $_ })
-    return @{ files = $have }
+    # data: a file the checks read that is no program (no chmod +x) and needs no build. chip8's test ROM is text in the
+    # repository (RUY-1534): the guest has no compiler, so vm-platform-check.sh chip8 makes the 418 bytes from it with
+    # python3, from /root/test.ch8.hex.
+    $data = @(Join-Path $Repo "samples\chip8\rom\test.ch8.hex" | Where-Object { Test-Path $_ })
+    return @{ files = $have; data = $data }
 }
 
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
