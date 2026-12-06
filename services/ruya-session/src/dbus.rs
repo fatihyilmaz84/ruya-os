@@ -1737,25 +1737,13 @@ mod tests {
         // The Thaw holds the turn when PrepareForSleep(true) comes; the sleep waits for it, then
         // freezes the game again, and a Thaw after that answers "sleeping".
         let (shared, unit, _) = signed_in_session();
-        assert_eq!(
-            lock(&shared).freeze(&unit, Some("p1"), Instant::now()),
-            Status::Ok
-        );
         let turn: FreezerTurn = Arc::new(async_lock::Mutex::new(()));
-        futures_lite::future::block_on(async {
-            let thaw_turn = turn.lock().await;
-            let mut sleep = Box::pin(freeze_for_sleep(&shared, &turn, |_| async {}));
-            assert!(
-                futures_lite::future::poll_once(&mut sleep).await.is_none(),
-                "the sleep waits for the Thaw's turn"
-            );
-            assert_eq!(
-                lock(&shared).thaw(&unit, Some("p1"), Instant::now()),
-                Status::Ok
-            );
-            drop(thaw_turn);
-            sleep.await;
-        });
+        futures_lite::future::block_on(served_after_a_hub_thaw(
+            &shared,
+            &turn,
+            &unit,
+            freeze_for_sleep(&shared, &turn, |_| async {}),
+        ));
         assert!(is_frozen(&shared, &unit), "the game sleeps frozen");
         assert!(lock(&shared)
             .list()
@@ -1774,34 +1762,48 @@ mod tests {
             .any(|a| a.instance == unit && a.frozen)
     }
 
+    /// The Hub froze `unit` and its Thaw holds the freezer's turn when `queued` (a profile change,
+    /// the sleep) comes: `queued` waits; the Thaw is served, its changes taken (the Hub's freeze
+    /// and thaw, announced by them), and once the turn is free `queued` runs and its output is
+    /// returned.
+    async fn served_after_a_hub_thaw<T>(
+        shared: &Shared,
+        turn: &FreezerTurn,
+        unit: &str,
+        queued: impl std::future::Future<Output = T>,
+    ) -> T {
+        assert_eq!(
+            lock(shared).freeze(unit, Some("p1"), Instant::now()),
+            Status::Ok
+        );
+        let thaw_turn = turn.lock().await;
+        let mut queued = Box::pin(queued);
+        assert!(
+            futures_lite::future::poll_once(&mut queued).await.is_none(),
+            "it waits for the Thaw's turn"
+        );
+        assert_eq!(
+            lock(shared).thaw(unit, Some("p1"), Instant::now()),
+            Status::Ok
+        );
+        lock(shared).take_frozen_changes();
+        drop(thaw_turn);
+        queued.await
+    }
+
     #[test]
     fn a_change_waits_for_the_thaw_ahead_of_it_and_the_game_ends_frozen() {
         // Switch profile from the Hub: the Hub closes (a Thaw), then the profile locks. The Thaw
         // came first and holds the turn while it reads Profiles1; the change waits for it.
         let (shared, unit, mut last) = signed_in_session();
-        assert_eq!(
-            lock(&shared).freeze(&unit, Some("p1"), Instant::now()),
-            Status::Ok
-        );
         let turn: FreezerTurn = Arc::new(async_lock::Mutex::new(()));
-        futures_lite::future::block_on(async {
-            let thaw_turn = turn.lock().await;
-            let mut change = Box::pin(follow(&shared, &turn, &mut last, || async {
-                Some(String::new())
-            }));
-            assert!(
-                futures_lite::future::poll_once(&mut change).await.is_none(),
-                "the change waits for the Thaw's turn"
-            );
-            assert_eq!(
-                lock(&shared).thaw(&unit, Some("p1"), Instant::now()),
-                Status::Ok
-            );
-            lock(&shared).take_frozen_changes(); // the Hub's freeze and thaw, announced by them
-            drop(thaw_turn);
-            let changes = change.await;
-            assert_eq!(changes, [FrozenChange::froze(&unit, FrozenBy::Profile)]);
-        });
+        let changes = futures_lite::future::block_on(served_after_a_hub_thaw(
+            &shared,
+            &turn,
+            &unit,
+            follow(&shared, &turn, &mut last, || async { Some(String::new()) }),
+        ));
+        assert_eq!(changes, [FrozenChange::froze(&unit, FrozenBy::Profile)]);
         assert!(is_frozen(&shared, &unit), "the final state is frozen");
         assert_eq!(last.as_deref(), Some(""));
     }
