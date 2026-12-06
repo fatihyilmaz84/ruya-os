@@ -54,7 +54,8 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use crate::collection::{IndexWrite, Shared};
-use crate::index::{Change, Entry, Index, Member, INDEX_FILE, MAX_MEMBERS, MAX_TITLE};
+use crate::entry_rules::{self, EntryFault, MemberRef};
+use crate::index::{Change, Entry, Index, Member, INDEX_FILE, MAX_TITLE};
 use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
@@ -373,26 +374,21 @@ impl Known {
 
 /// Step 1 of the module docs: the entry's form, then its system and title.
 fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Problem> {
-    if e.members.is_empty() || e.members.len() > MAX_MEMBERS {
-        return Err(Problem::BadEntry);
-    }
-    // The order OpenRom serves (ADR-048 A11 point 7), the one rule the index is read with.
-    if ruya_ids::check_member_order(&e.members[0].name, e.members.len(), e.primary).is_err() {
-        return Err(Problem::BadEntry);
-    }
-    let mut names = HashSet::new();
+    // The shape rules the index is read with (`entry_rules.rs`, RUY-1532); the mover adds its
+    // own: a staged file is one member.
+    let refs: Vec<MemberRef<'_>> = e
+        .members
+        .iter()
+        .map(|m| (m.name.as_str(), m.sha1.as_str()))
+        .collect();
+    entry_rules::check_shape(&refs, e.primary).map_err(|_| Problem::BadEntry)?;
+    entry_rules::check_members(&refs).map_err(|fault| match fault {
+        EntryFault::NameTwice(_) => Problem::MemberNameTwice,
+        _ => Problem::BadEntry,
+    })?;
     let mut staged = HashSet::new();
-    for m in &e.members {
-        if !ruya_fs::valid_file_name(&m.name)
-            || !ruya_ids::plain_text(&m.name)
-            || !ruya_ids::valid_sha1(&m.sha1)
-            || !staged.insert(m.staged)
-        {
-            return Err(Problem::BadEntry);
-        }
-        if !names.insert(m.name.as_str()) {
-            return Err(Problem::MemberNameTwice);
-        }
+    if !e.members.iter().all(|m| staged.insert(m.staged)) {
+        return Err(Problem::BadEntry);
     }
     let system = match systems.unidentified(&e.members[e.primary].name) {
         Unidentified::Under { system, .. } => system,
@@ -1099,7 +1095,7 @@ impl Staging for StageJob {
 pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
-    use crate::index::MAX_INDEX;
+    use crate::index::{MAX_INDEX, MAX_MEMBERS};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 

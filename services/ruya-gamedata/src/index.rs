@@ -31,7 +31,7 @@
 //! A file that is too big, is not JSON or is not version 1 makes the index unusable (`failed`; it
 //! is never overwritten). An entry that breaks a rule (an id that is not an entry id or is written
 //! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
-//! a member name the layout refuses or written twice, a primary that names no member, members not
+//! a member name the layout refuses, that is not plain text or is written twice, a primary that names no member, members not
 //! in the order `OpenRom` serves (a set's descriptor first and its primary a file the descriptor
 //! names, ADR-048 A11 point 7: `ruya_ids::check_member_order`), a sha1 that
 //! is not 40 lowercase hex digits, a title or region that is not plain text, a `match` that is not
@@ -46,6 +46,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::entry_rules::{self, EntryFault, MemberRef};
 use crate::status::Status;
 use ruya_romfetch_wire::table::Row;
 use ruya_systems::{display_text, Systems};
@@ -418,6 +419,22 @@ pub struct Index {
     kept_ids: std::collections::HashSet<String>,
 }
 
+/// The sentence of the left-out list for a fault of the shared entry rules.
+fn fault_sentence(fault: &EntryFault, members: &[MemberRef<'_>]) -> String {
+    match *fault {
+        EntryFault::Count(n) => format!("{n} members, not 1 to {MAX_MEMBERS}"),
+        EntryFault::Order(why) => why.to_string(),
+        EntryFault::NotFileName(at) | EntryFault::NotPlainText(at) => {
+            format!(
+                "the member name {:?} is not a plain file name",
+                members[at].0
+            )
+        }
+        EntryFault::NameTwice(at) => format!("the member {:?} is written twice", members[at].0),
+        EntryFault::BadSha1(at) => format!("the member {:?} has no valid sha1", members[at].0),
+    }
+}
+
 /// Why one entry of the file is left out.
 fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     if !ruya_ids::valid_entry_id(&doc.id) {
@@ -430,15 +447,13 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
             doc.system
         ));
     }
-    if doc.members.is_empty() || doc.members.len() > MAX_MEMBERS {
-        return Err(format!(
-            "{} members, not 1 to {MAX_MEMBERS}",
-            doc.members.len()
-        ));
-    }
-    // The order OpenRom serves (ADR-048 A11 point 7), the one rule the importer writes it with.
-    ruya_ids::check_member_order(&doc.members[0].name, doc.members.len(), doc.primary)
-        .map_err(|why| why.to_string())?;
+    // The shape rules the mover writes an entry with (`entry_rules.rs`, RUY-1532).
+    let refs: Vec<MemberRef<'_>> = doc
+        .members
+        .iter()
+        .map(|m| (m.name.as_str(), m.sha1.as_str()))
+        .collect();
+    entry_rules::check_shape(&refs, doc.primary).map_err(|fault| fault_sentence(&fault, &refs))?;
     if !display_text(&doc.title, MAX_TITLE) {
         return Err("its title is empty, too long or not plain text".into());
     }
@@ -454,26 +469,16 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
     {
         return Err("its match is not 40 lowercase hex digits".into());
     }
-    let mut members: Vec<Member> = Vec::with_capacity(doc.members.len());
-    for m in doc.members {
-        if !ruya_fs::valid_file_name(&m.name) {
-            return Err(format!(
-                "the member name {:?} is not a plain file name",
-                m.name
-            ));
-        }
-        if members.iter().any(|known| known.name == m.name) {
-            return Err(format!("the member {:?} is written twice", m.name));
-        }
-        if !ruya_ids::valid_sha1(&m.sha1) {
-            return Err(format!("the member {:?} has no valid sha1", m.name));
-        }
-        members.push(Member {
+    entry_rules::check_members(&refs).map_err(|fault| fault_sentence(&fault, &refs))?;
+    let members: Vec<Member> = doc
+        .members
+        .into_iter()
+        .map(|m| Member {
             name: m.name,
             size: m.size,
             sha1: m.sha1,
-        });
-    }
+        })
+        .collect();
     Ok(Entry {
         id: doc.id,
         system: doc.system,
@@ -948,6 +953,12 @@ pub(crate) mod tests {
             ),
             (
                 entry_json(2, "nes", "S", 1).replace("m0.bin", ".hidden"),
+                "not a plain file name",
+            ),
+            // A direction override in a name is a file name for the layout, not plain text
+            // (RUY-1532: the mover refused it, the index read it).
+            (
+                entry_json(2, "nes", "S", 1).replace("m0.bin", "a\\u202eb.bin"),
                 "not a plain file name",
             ),
             (
