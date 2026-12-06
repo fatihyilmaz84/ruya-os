@@ -21,6 +21,12 @@
 # this string, and lint-vm-checks.ps1 checks that it does.
 $script:PlayCommand = "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS/scripts/play-vm-files.sh"
 
+# The C samples' binaries (RUY-1531): the image has no compiler, so scripts/sample-vm-files.sh builds samples/rom-reader
+# (vm-platform-check.sh rom-reader) and samples/chip8 (RUY-1534) into output\sample-vm. The queue copies each that exists
+# to /root/; the check itself says SKIPPED (exit 2) without its binary, so the queue never skips on their account.
+# docs/dev-setup.md quotes this string, and lint-vm-checks.ps1 checks that it does.
+$script:SampleCommand = "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS/scripts/sample-vm-files.sh"
+
 # The modes a script lists in its `# modes:` line; $null when it has no such line.
 function Get-VmModes([string]$Path) {
     foreach ($l in [IO.File]::ReadAllLines($Path)) {
@@ -298,6 +304,14 @@ function Get-PlayVmFiles([string]$Repo) {
     $wine = Join-Path $dir "hello-play-wine.play.zip"
     $have = @(($need + $wine) | Where-Object { Test-Path $_ })
     return @{ files = $have; ready = (@($need | Where-Object { Test-Path $_ }).Count -eq $need.Count); windows = (Test-Path $wine) }
+}
+
+# The sample binaries the platform checks copy (RUY-1531): @{ files = <paths that exist, in /root/ under their own name> }.
+# Each is independent: sample-vm-files.sh writes rom-reader first, so a failed chip8 build leaves rom-reader usable.
+function Get-SampleVmFiles([string]$Repo) {
+    $dir = Join-Path $Repo "output\sample-vm"
+    $have = @(@("rom-reader", "chip8") | ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path $_ })
+    return @{ files = $have }
 }
 
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
