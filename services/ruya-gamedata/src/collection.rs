@@ -477,7 +477,14 @@ mod tests {
         let opener = FakeOpener::default();
         let got = c.open(&opener, &id(1)).unwrap();
         let want: Vec<(String, String)> = (0..3)
-            .map(|i| (format!("m{i}.bin"), format!("psx/{}/m{i}.bin", id(1))))
+            .map(|i| {
+                let name = if i == 0 {
+                    "m0.cue".to_owned()
+                } else {
+                    format!("m{i}.bin")
+                };
+                (name.clone(), format!("psx/{}/{name}", id(1)))
+            })
             .collect();
         assert_eq!(got, want);
         assert_eq!(opener.asked.borrow().len(), 1);

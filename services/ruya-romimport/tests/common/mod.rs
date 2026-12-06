@@ -133,14 +133,29 @@ pub struct Run {
 }
 
 impl Run {
+    /// The entries sent; each one is held to the member order gamedata's index and mover accept
+    /// (`ruya_ids::check_member_order`, ADR-048 A11 point 7), so the importer and the index cannot
+    /// drift: every test that reads entries asserts it.
     pub fn entries(&self) -> Vec<&Entry> {
-        self.messages
+        let entries: Vec<&Entry> = self
+            .messages
             .iter()
             .filter_map(|m| match m {
                 Message::Entry(e) => Some(e),
                 _ => None,
             })
-            .collect()
+            .collect();
+        for e in &entries {
+            let first = e.members.first().map_or("", |m| m.name.as_str());
+            assert_eq!(
+                ruya_ids::check_member_order(first, e.members.len(), usize::from(e.primary)),
+                Ok(()),
+                "{} {:?} is not sent in the order the index reads",
+                e.kind.as_str(),
+                e.path
+            );
+        }
+        entries
     }
 
     /// Every (problem, path, inner) sent.

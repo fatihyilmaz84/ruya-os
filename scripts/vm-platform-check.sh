@@ -753,8 +753,9 @@ check_sandbox() {   # lint-vm-checks: global-deny-probe (the user-override half 
 planted_of() {
     (cd "$roms_coll/nes/$1" 2>/dev/null && LC_ALL=C ls | xargs sha1sum) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}'
 }
-# The first member's sha1 of a planted_of line: the entry's record hash (the index names no primary: the first).
-primary_of() { local first="${1%%,*}"; echo "${first#*=}"; }
+# The sha1 of member $2 (1-based, default the first) of a planted_of line: the entry's record hash, the primary's.
+# A single file is its own primary; the set of 128 lists its descriptor m000.cue first, so its primary is the 2nd.
+primary_of() { local m; m="$(echo "$1" | cut -d, -f"${2:-1}")"; echo "${m#*=}"; }
 # How many fds process $1 holds.
 fds_of() { ls "$proc/$1/fd" 2>/dev/null | wc -l | tr -d ' '; }
 ro_data=""; ro_keys=""; ro_inst=""
@@ -780,7 +781,7 @@ check_roms() {
     [ "$n" = 128 ] && ok "the plant of $big has 128 members" || { bad "the plant of $big has $n members, want 128"; return; }
 
     echo "--- the player allowed both hashes for good: the keys stored as root"
-    for k in "$(primary_of "$p_one")" "$(primary_of "$p_big")"; do
+    for k in "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)"; do
         out="$(busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$appa" "rom.$k" true 2>&1)"
         ro_keys="$ro_keys $k"
         [ "$out" = 's "ok"' ] && ok "SetPermission rom.$k for A as root: ok" || { bad "SetPermission rom.$k as root: $out"; return; }
@@ -789,7 +790,7 @@ check_roms() {
     ro_data="$home/.var/app/$appa/data"; log="$(log_of "$appa")"
     runuser -u "$user" -- mkdir -p "$ro_data"
     printf '{"system": "nes", "sha1s": ["%s", "%s"], "open": ["%s", "%s"], "ungranted": "%s", "missing": "%s"}\n' \
-        "$(primary_of "$p_one")" "$(primary_of "$p_big")" "$one" "$big" "$set" "$missing" \
+        "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)" "$one" "$big" "$set" "$missing" \
         | runuser -u "$user" -- tee "$ro_data/roms.json" >/dev/null
     out="$(launch "$appa")"; ro_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$ro_inst" ] && ok "Launch A: ok ($ro_inst)" || { bad "Launch A: $out"; return; }

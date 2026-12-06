@@ -183,9 +183,6 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
             e.members.len()
         ));
     }
-    if e.primary >= e.members.len() {
-        return Some(format!("its primary {} names no member", e.primary));
-    }
     let mut names = BTreeSet::new();
     for m in &e.members {
         if !ruya_fs::valid_file_name(&m.name) {
@@ -198,24 +195,11 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
             return Some(format!("{:?} needs exactly one of file and text", m.name));
         }
     }
-    // The order OpenRom serves (ADR-048 A11 point 7): a set's descriptor first, the one an app
-    // opens, and its primary among the files the descriptor names; a single file is its own
-    // primary (0, the only one the check above lets through). The descriptor rule is the import
-    // helper's (`ruya_ids::set_kind`), never a copy.
-    if e.members.len() > 1 {
-        if ruya_ids::set_kind(&e.members[0].name).is_none() {
-            return Some(format!(
-                "a set's first member is its descriptor (m3u, cue or gdi), not {:?}",
-                e.members[0].name
-            ));
-        }
-        if e.primary == 0 {
-            return Some(
-                "a set's primary is a file its descriptor names, never the descriptor".into(),
-            );
-        }
-    }
-    None
+    // The order OpenRom serves (ADR-048 A11 point 7): the one rule the import helper writes, the
+    // real index reads and the mover accepts (`ruya_ids::check_member_order`).
+    ruya_ids::check_member_order(&e.members[0].name, e.members.len(), e.primary)
+        .err()
+        .map(|why| why.to_string())
 }
 
 impl Scenario {

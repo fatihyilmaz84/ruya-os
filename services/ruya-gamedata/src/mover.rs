@@ -4,7 +4,9 @@
 //! it, so its owner, links and bytes are not the collection's.
 //!
 //! **Per entry** ([`import`]), in this order, each refusal a named [`Problem`] of that entry alone:
-//! 1. its form: 1 to 128 members, a primary that is one of them, every name `ruya_fs::valid_file_name`
+//! 1. its form: 1 to 128 members in the order `OpenRom` serves (`ruya_ids::check_member_order`, A11
+//!    point 7: a single file is its own primary, a set has its descriptor first and a primary
+//!    that is a file the descriptor names), every name `ruya_fs::valid_file_name`
 //!    and `ruya_ids::plain_text`, written once, every sha1 40 lowercase hex, no staged number twice
 //!    (`bad-entry`, `member-name-twice`); its system is the one the primary member's extension names
 //!    and its title the first member's file stem (`Systems::unidentified`; the first member is the
@@ -371,7 +373,11 @@ impl Known {
 
 /// Step 1 of the module docs: the entry's form, then its system and title.
 fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Problem> {
-    if e.members.is_empty() || e.members.len() > MAX_MEMBERS || e.primary >= e.members.len() {
+    if e.members.is_empty() || e.members.len() > MAX_MEMBERS {
+        return Err(Problem::BadEntry);
+    }
+    // The order OpenRom serves (ADR-048 A11 point 7), the one rule the index is read with.
+    if ruya_ids::check_member_order(&e.members[0].name, e.members.len(), e.primary).is_err() {
         return Err(Problem::BadEntry);
     }
     let mut names = HashSet::new();
@@ -1722,7 +1728,7 @@ pub(crate) mod tests {
         ];
         for (code, spoil) in cases {
             let mut w = World::new();
-            let set = w.stage.entry(0, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
+            let set = w.stage.entry(1, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
             spoil(&mut w.stage.files.get_mut(&2).unwrap().1);
             let moved = w.run(&[set]).unwrap();
             assert_eq!(problems(&moved), [code]);
@@ -1786,11 +1792,32 @@ pub(crate) mod tests {
         assert_eq!(w.reread().len(), 3);
     }
 
+    /// RUY-1530 (A11 point 7): the order is part of the entry's form, refused before the duplicate
+    /// check: the members of a known set with its descriptor as the primary are `bad-entry`, not a
+    /// duplicate (the index's `Entry::new` would refuse it too, later).
+    #[test]
+    fn a_wrong_member_order_is_bad_entry_even_for_a_known_set() {
+        let mut w = World::new();
+        let members: [(&str, &[u8]); 2] = [("A.cue", b"cue"), ("A.bin", b"bin")];
+        let set = w.stage.entry(1, &members);
+        assert_eq!(problems(&w.run(&[set]).unwrap()), ["ok"]);
+        let again = w.stage.entry(1, &members);
+        assert_eq!(problems(&w.run(&[again]).unwrap()), ["duplicate"]);
+        let descriptor_primary = w.stage.entry(0, &members);
+        assert_eq!(
+            problems(&w.run(&[descriptor_primary]).unwrap()),
+            ["bad-entry"]
+        );
+        let mut bin_first = w.stage.entry(1, &members);
+        bin_first.members.swap(0, 1);
+        assert_eq!(problems(&w.run(&[bin_first]).unwrap()), ["bad-entry"]);
+    }
+
     /// A11 point 5: /var keeps 2 GiB free; a set is copied only when its bytes fit above it.
     #[test]
     fn the_reserve_on_var_is_kept() {
         let mut w = World::new();
-        let set = w.stage.entry(0, &[("A.cue", b"cue"), ("A.bin", b"bin!")]);
+        let set = w.stage.entry(1, &[("A.cue", b"cue"), ("A.bin", b"bin!")]);
         w.free = ROM_RESERVE_BYTES + 7 - 1;
         let set = [set];
         assert_eq!(problems(&w.run(&set).unwrap()), ["no-space"]);
@@ -1874,7 +1901,7 @@ pub(crate) mod tests {
     #[test]
     fn an_entry_not_of_its_form_is_refused() {
         let mut w = World::new();
-        let good = w.stage.entry(0, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
+        let good = w.stage.entry(1, &[("A.cue", b"cue"), ("A.bin", b"bin")]);
         let spoil = |f: fn(&mut StagedEntry)| {
             let mut e = good.clone();
             f(&mut e);
@@ -1900,6 +1927,11 @@ pub(crate) mod tests {
                 spoil(|e| e.members[1].staged = e.members[0].staged),
             ),
             ("bad-entry", spoil(|e| e.primary = 2)),
+            // ADR-048 A11 point 7 (RUY-1530): a set's descriptor first and its primary a file the
+            // descriptor names (`ruya_ids::check_member_order`).
+            ("bad-entry", spoil(|e| e.primary = 0)),
+            ("bad-entry", spoil(|e| e.members.swap(0, 1))),
+            ("bad-entry", spoil(|e| e.members[0].name = "A.nes".into())),
             ("bad-entry", spoil(|e| e.members[0].sha1 = "A".repeat(40))),
             ("bad-entry", spoil(|e| e.members.clear())),
             (
@@ -1925,12 +1957,15 @@ pub(crate) mod tests {
             !w.state.path().join(PENDING_FILE).exists(),
             "nothing was planned"
         );
-        // At the cap: 128 members are one entry.
+        // At the cap: 128 members (a descriptor and 127 files) are one entry.
         let at_cap: Vec<(String, Vec<u8>)> = (0..MAX_MEMBERS)
-            .map(|n| (format!("{n:03}.bin"), vec![n as u8]))
+            .map(|n| match n {
+                0 => ("000.cue".to_owned(), vec![0]),
+                n => (format!("{n:03}.bin"), vec![n as u8]),
+            })
             .collect();
         let refs: Vec<(&str, &[u8])> = at_cap.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
-        let full = w.stage.entry(0, &refs);
+        let full = w.stage.entry(1, &refs);
         assert_eq!(problems(&w.run(&[full]).unwrap()), ["ok"]);
     }
 
