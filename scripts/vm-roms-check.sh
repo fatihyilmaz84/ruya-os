@@ -87,8 +87,9 @@
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
-#            `seed big` also plants a third nes entry of 128 members, m000.bin to m127.bin, the primary
-#            m000.bin (the largest set, ADR-048 A10 point 3; for vm-platform-check.sh roms, RUY-1307)
+#            `seed big` also plants a third nes entry of 128 members, the descriptor m000.cue and the 127 files
+#            m001.bin to m127.bin, the primary m001.bin (the largest set, ADR-048 A10 point 3, in the order
+#            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307)
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
@@ -190,9 +191,12 @@ restart_unit() {
 view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target "$view" 2>&1 | tr -d '\r' | tail -1; }
 
 # write_index <entry spec>...: the index the planted entries need; each spec is
-# <id>:<name>[,<name>...][:<system>] for files below $coll/<system>/<id>/ (the system $sys when none is
+# <id>:<name>[,<name>...][:<system>[:<primary>]] for files below $coll/<system>/<id>/ (the system $sys when none is
 # given; "-" is an entry that needs a system, below $coll/needs-system/<id>/; their sha1 is read from
-# <root>, the first argument, so a drive's files can be indexed before the drive is mounted).
+# <root>, the first argument, so a drive's files can be indexed before the drive is mounted). The members are
+# in the order the service enforces (ADR-048 A11 point 7): one file is its own primary (0); a set lists its
+# descriptor first and its <primary> is a file the descriptor names (1, the first member after it, when none is
+# given; give it with the system, "<id>:<names>:$sys:2").
 write_index() {
     local root="$1"; shift
     python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
@@ -205,6 +209,7 @@ for spec in specs:
     esys = parts[2] if len(parts) > 2 else system
     esys = "" if esys == "-" else esys
     members = []
+    primary = int(parts[3]) if len(parts) > 3 else (1 if "," in names else 0)
     for n in names.split(","):
         p = os.path.join(root, esys or "needs-system", eid, n)
         try:
@@ -213,7 +218,7 @@ for spec in specs:
             sha = "0" * 40
         members.append({"name": n, "size": 16, "sha1": sha})
     # Every index entry has its import time, `added` (RUY-1366: an entry without it makes the index unusable).
-    entries.append({"id": eid, "system": esys, "title": "check " + eid[-2:], "added": int(time.time()), "members": members})
+    entries.append({"id": eid, "system": esys, "title": "check " + eid[-2:], "added": int(time.time()), "primary": primary, "members": members})
 with open(out, "w", encoding="utf-8") as f:
     json.dump({"version": 1, "entries": entries}, f)
 PY
@@ -464,8 +469,9 @@ check_xdev() {
     rm -rf "$outside"
 }
 
-# The 128 member names of the big seed, in its order (the first the primary), comma-separated.
-big_members() { local n; for n in $(seq 0 127); do printf 'm%03d.bin' "$n"; [ "$n" = 127 ] || printf ','; done; }
+# The 128 member names of the big seed, in its order, comma-separated: the descriptor m000.cue, then the 127 files
+# m001.bin to m127.bin (the first the primary, index 1); that order is also the names' sorted order.
+big_members() { local n; printf 'm000.cue'; for n in $(seq 1 127); do printf ',m%03d.bin' "$n"; done; }
 # seed [big]: a two-disc set and a single file, left in the collection for vm-library-check.sh roms (RUY-144);
 # with big also the set of 128 (vm-platform-check.sh roms, RUY-1307).
 seed() {
@@ -475,7 +481,8 @@ seed() {
     entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
     for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do file "$coll" "$seed_set" "$m"; done
     file "$coll" "$seed_one" one.nes
-    specs=("$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin" "$seed_one:one.nes")
+    # The set's primary is the first disc's primary, d1.bin (index 2): what the import helper sets.
+    specs=("$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin:$sys:2" "$seed_one:one.nes")
     if [ "${1:-}" = big ]; then
         entry "$coll" "$seed_big" || { bad "cannot make the entry of 128"; return; }
         for m in $(big_members | tr ',' ' '); do file "$coll" "$seed_big" "$m"; done

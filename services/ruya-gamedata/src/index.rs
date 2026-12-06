@@ -31,7 +31,9 @@
 //! A file that is too big, is not JSON or is not version 1 makes the index unusable (`failed`; it
 //! is never overwritten). An entry that breaks a rule (an id that is not an entry id or is written
 //! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
-//! a member name the layout refuses or written twice, a primary that names no member, a sha1 that
+//! a member name the layout refuses or written twice, a primary that names no member, members not
+//! in the order `OpenRom` serves (a set's descriptor first and its primary a file the descriptor
+//! names, ADR-048 A11 point 7: `ruya_ids::check_member_order`), a sha1 that
 //! is not 40 lowercase hex digits, a title or region that is not plain text, a `match` that is not
 //! a sha1) is left out alone, and the reason is logged; it is kept as the file wrote it and
 //! written back unchanged, so no write of the index drops it (RUY-1310 review: a system
@@ -434,9 +436,9 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
             doc.members.len()
         ));
     }
-    if doc.primary >= doc.members.len() {
-        return Err(format!("its primary {} names no member", doc.primary));
-    }
+    // The order OpenRom serves (ADR-048 A11 point 7), the one rule the importer writes it with.
+    ruya_ids::check_member_order(&doc.members[0].name, doc.members.len(), doc.primary)
+        .map_err(|why| why.to_string())?;
     if !display_text(&doc.title, MAX_TITLE) {
         return Err("its title is empty, too long or not plain text".into());
     }
@@ -842,22 +844,30 @@ pub(crate) mod tests {
         format!("{n:02x}{}", "e".repeat(38))
     }
 
-    /// The JSON of one entry with `members` members named m0, m1, ... (sha1 of n + i each).
+    /// The JSON of one entry with `members` members (sha1 of n + i each): one file m0.bin, or a
+    /// set in the order `OpenRom` serves (ADR-048 A11 point 7): the descriptor m0.cue first, the
+    /// files m1.bin, m2.bin, ... after it, the first of them the primary (`"primary": 1`).
     pub(crate) fn entry_json(n: u8, system: &str, title: &str, members: usize) -> String {
-        let members: Vec<String> = (0..members)
+        let members_json: Vec<String> = (0..members)
             .map(|i| {
+                let name = if members > 1 && i == 0 {
+                    "m0.cue".to_owned()
+                } else {
+                    format!("m{i}.bin")
+                };
                 format!(
-                    r#"{{"name": "m{i}.bin", "size": {}, "sha1": "{}"}}"#,
+                    r#"{{"name": "{name}", "size": {}, "sha1": "{}"}}"#,
                     i * 10,
                     sha(n.wrapping_add(i as u8))
                 )
             })
             .collect();
+        let primary = if members > 1 { r#""primary": 1, "# } else { "" };
         format!(
-            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "added": {}, "members": [{}]}}"#,
+            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "added": {}, {primary}"members": [{}]}}"#,
             id(n),
             added_at(n),
-            members.join(", ")
+            members_json.join(", ")
         )
     }
 
@@ -890,14 +900,12 @@ pub(crate) mod tests {
     #[test]
     fn the_primary_member_holds_the_record_hash() {
         let text =
-            doc(&[entry_json(1, "nes", "Set", 3)
-                .replace(r#""members""#, r#""primary": 2, "members""#)]);
+            doc(&[entry_json(1, "nes", "Set", 3).replace(r#""primary": 1"#, r#""primary": 2"#)]);
         let (index, _) = parse(&text);
         assert_eq!(index.get(&id(1)).unwrap().primary().name, "m2.bin");
         assert_eq!(index.get(&id(1)).unwrap().primary().sha1, sha(3));
         let text =
-            doc(&[entry_json(1, "nes", "Set", 3)
-                .replace(r#""members""#, r#""primary": 3, "members""#)]);
+            doc(&[entry_json(1, "nes", "Set", 3).replace(r#""primary": 1"#, r#""primary": 3"#)]);
         let (index, left_out) = parse(&text);
         assert!(index.is_empty());
         assert!(
@@ -943,8 +951,25 @@ pub(crate) mod tests {
                 "not a plain file name",
             ),
             (
-                entry_json(2, "nes", "S", 2).replace("m1.bin", "m0.bin"),
+                entry_json(2, "nes", "S", 2).replace("m1.bin", "m0.cue"),
                 "written twice",
+            ),
+            // ADR-048 A11 point 7 (RUY-1530): a set is served descriptor first, its primary a file
+            // the descriptor names, as `ruya_ids::check_member_order` says; every wrong order is
+            // left out alone, like any other entry that breaks a rule.
+            (
+                entry_json(2, "nes", "S", 2).replace(r#""primary": 1, "#, ""),
+                "never the descriptor",
+            ),
+            (
+                entry_json(2, "nes", "S", 2).replace("m0.cue", "m0.bin"),
+                "first member is its descriptor",
+            ),
+            (
+                entry_json(2, "nes", "S", 3)
+                    .replace("m0.cue", "m9.bin")
+                    .replace(r#""primary": 1"#, r#""primary": 0"#),
+                "first member is its descriptor",
             ),
             (
                 entry_json(2, "nes", "S", 1).replace(&sha(2), &sha(2).to_uppercase()),
@@ -1034,7 +1059,7 @@ pub(crate) mod tests {
         let (index, _) = parse(&doc(&[
             entry_json(2, "nes", "B", 1)
                 .replace(r#""members""#, r#""region": "Europe", "members""#),
-            entry_json(3, "", "Needs", 2).replace(r#""members""#, r#""primary": 1, "members""#),
+            entry_json(3, "", "Needs", 2),
         ]));
         let added = Entry::new(
             id(1),
@@ -1127,7 +1152,7 @@ pub(crate) mod tests {
     fn a_correction_keeps_the_rules_of_the_file() {
         let s = systems();
         let (index, _) = parse(&doc(&[entry_json(1, "nes", "A", 3).replace(
-            r#""members""#,
+            r#""primary": 1, "members""#,
             &format!(
                 r#""region": "Europe", "primary": 2, "match": "{}", "members""#,
                 sha(3)

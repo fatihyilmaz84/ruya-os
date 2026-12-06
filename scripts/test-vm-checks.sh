@@ -4616,8 +4616,13 @@ if tool == "busctl":
     elif member == "ListEntries":
         # The index's entries (the seed's two; none for the other modes' calls before a plant).
         import json
+        # An entry not in the order ruya_ids::check_member_order accepts (ADR-048 A11 point 7: a single file is
+        # its own primary, a set has its descriptor first and a primary after it) is left out, as the real index does.
+        def ordered(e):
+            m, p = e["members"], e.get("primary", 0)
+            return p < len(m) and (len(m) == 1 or (m[0]["name"].rsplit(".", 1)[-1].lower() in ("cue", "gdi", "m3u") and p > 0))
         try:
-            n = len(json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["entries"])
+            n = len([e for e in json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["entries"] if ordered(e)])
         except (OSError, ValueError, KeyError):
             n = 0
         refused = (who == "ruya-platform" and "platform_denied" in bugs) or (who == "ruya-library" and "library_denied" in bugs)
@@ -4878,8 +4883,17 @@ done
 # setpriv as a user: the fake tools read who calls from FAKE_AS.
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rt/bin/setpriv"; chmod +x "$rt/bin/setpriv"
 # No chown on the host; mkfifo and ln -s make plain files; mount and umount mark the drive; the proxy exits.
-printf '#!/bin/sh\nexit 0\n' > "$rt/bin/chown"; chmod +x "$rt/bin/chown"
-cp "$rt/bin/chown" "$rt/bin/mkfs.vfat"
+printf '#!/bin/sh\nexit 0\n' > "$rt/bin/mkfs.vfat"; chmod +x "$rt/bin/mkfs.vfat"
+# chown also marks the one bug a seeder can have here (RUY-1530): FAKE_BUG=seed_no_primary strips every entry's
+# "primary" from the index it was just asked to chown, the index a seeder wrote before A11 point 7 was enforced.
+cat > "$rt/bin/chown" <<SHIMEOF
+#!/bin/sh
+case ",\$FAKE_BUG," in *,seed_no_primary,*)
+    for a in "\$@"; do case "\$a" in */index.json) "$realpy" -c 'import json, sys; d = json.load(open(sys.argv[1])); [e.pop("primary", None) for e in d["entries"]]; json.dump(d, open(sys.argv[1], "w"))' "\$a" ;; esac; done ;;
+esac
+exit 0
+SHIMEOF
+chmod +x "$rt/bin/chown"
 # RUY-1449: nsenter running a command (setpriv ...) in the service's namespace is that command here; the
 # other nsenter calls (findmnt) are the fake's.
 cat > "$rt/bin/nsenter" <<SHIMEOF
@@ -5027,21 +5041,23 @@ ids="$(roms seedids)"
 out="$(roms seed)"
 expect_contains "roms seed: the two entries are listed" "$out" "PASS: the seeded entries are listed: two, the set once"
 expect_contains "roms seed: ends passed" "$out" "ALL CHECKS PASSED"
-seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d" % (e["id"][-2:], len(e["members"])) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
-[ "$seeded" = "16:5 17:1" ] && pass "roms seed: the index holds the set with five members and the file, and is left" || fail "roms seed: index '$seeded'"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%d" % (e["id"][-2:], len(e["members"]), e["primary"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+# RUY-1530 (ADR-048 A11 point 7): each entry names its primary, the set's the first disc's d1.bin (index 2), the file's 0.
+[ "$seeded" = "16:5:2 17:1:0" ] && pass "roms seed: the index holds the set (primary d1.bin) and the file, and is left" || fail "roms seed: index '$seeded'"
 [ -f "$rt/coll/nes/${ids%% *}/d2.bin" ] && [ -d "$rt/work/index-backup" ] && pass "roms seed: the files and the real index's backup are left" \
     || fail "roms seed: left nothing: $(ls -R "$rt/coll" "$rt/work" 2>&1 | tr '\n' ' ')"
 out="$(roms clean)"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ ! -d "$rt/work/index-backup" ] \
     && pass "roms clean: the seed is gone and the real index is back" || fail "roms clean: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
-# RUY-1307: seed big adds the set of 128 (m000.bin the primary) for vm-platform-check.sh roms; seedids big names it third.
+# RUY-1307: seed big adds the set of 128 (RUY-1530: the descriptor m000.cue, then m001.bin the primary, to m127.bin) for
+# vm-platform-check.sh roms; seedids big names it third.
 ids="$(roms seedids big)"
 [ "$ids" = "c0ffee$(printf '%026x' 22) c0ffee$(printf '%026x' 23) c0ffee$(printf '%026x' 28)" ] && pass "roms seedids big: the set, the file, the set of 128" \
     || fail "roms seedids big: '$ids'"
 out="$(roms seed big)"
 expect_contains "roms seed big: the three entries are listed" "$out" "PASS: the seeded entries are listed: three, the set once"
-seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%s" % (e["id"][-2:], len(e["members"]), e["members"][0]["name"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
-[ "$seeded" = "16:5:set.m3u 17:1:one.nes 1c:128:m000.bin" ] && pass "roms seed big: the index holds the set of 128, m000.bin first" || fail "roms seed big: index '$seeded'"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%s:%d" % (e["id"][-2:], len(e["members"]), e["members"][0]["name"], e["primary"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+[ "$seeded" = "16:5:set.m3u:2 17:1:one.nes:0 1c:128:m000.cue:1" ] && pass "roms seed big: the index holds the set of 128, the descriptor m000.cue first, m001.bin the primary" || fail "roms seed big: index '$seeded'"
 [ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
 roms clean >/dev/null
 [ ! -d "$rt/coll/nes" ] && pass "roms clean: the set of 128 is gone too" || fail "roms clean after seed big: $(ls "$rt/coll/nes" 2>&1 | tr '\n' ' ')"
@@ -5049,6 +5065,14 @@ out="$(FAKE_BUG=seed_lost roms seed)"
 expect_contains "roms seed: entries GameData1 does not list FAIL" "$out" "FAIL: the seeded entries are listed"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a failed seed cleans up itself" \
     || fail "roms seed: a failed seed left '$(cat "$rt/state/index.json")'"
+rm -f "$rt/state/index.json"
+# RUY-1530: a seeded index that breaks the member order (no primary: the set's primary is its descriptor) is left out
+# by the service, so the seed's own listing check fails; it cleans up after itself.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(FAKE_BUG=seed_no_primary roms seed)"
+expect_contains "roms seed: an index that breaks the member order FAILs the listing" "$out" "FAIL: the seeded entries are listed"
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a seed that broke the order cleans up too" \
+    || fail "roms seed: a seed that broke the order left '$(cat "$rt/state/index.json")'"
 rm -f "$rt/state/index.json"
 # RUY-144: vm-library-check.sh romsjudge reads ListItems (busctl --json=short): each seeded entry one game.
 rj_rec() { # <entry> <members> <discs> [source] [available] [launch]
@@ -5569,11 +5593,13 @@ ro_set=c0ffee00000000000000000000000016; ro_one=c0ffee00000000000000000000000017
 mkdir -p "$ro/coll/nes/$ro_set" "$ro/coll/nes/$ro_one" "$ro/coll/nes/$ro_big"
 echo "#EXTM3U" > "$ro/coll/nes/$ro_set/set.m3u"
 echo "one cart" > "$ro/coll/nes/$ro_one/one.nes"
-for n in $(seq 0 127); do printf 'track %d\n' "$n" > "$ro/coll/nes/$ro_big/$(printf 'm%03d.bin' "$n")"; done
+# The set of 128 as the seeder plants it (RUY-1530): the descriptor m000.cue, then m001.bin (the primary) to m127.bin.
+printf 'track 0\n' > "$ro/coll/nes/$ro_big/m000.cue"
+for n in $(seq 1 127); do printf 'track %d\n' "$n" > "$ro/coll/nes/$ro_big/$(printf 'm%03d.bin' "$n")"; done
 for n in 1 2 3 4 5; do : > "$ro/proc/4242/fd/$n"; done
 # What the app's fds read: name=sha1 of each member, in the order the fixture made them.
 (cd "$ro/coll/nes/$ro_one" && sha1sum one.nes) | awk '{printf "%s=%s", $2, $1}' > "$ro/one.plant"
-(cd "$ro/coll/nes/$ro_big" && sha1sum m*.bin) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}' > "$ro/big.plant"
+(cd "$ro/coll/nes/$ro_big" && sha1sum m*) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}' > "$ro/big.plant"
 realtouch="$(command -v touch)"
 cat > "$ro/app.sh" <<'APPEOF'
 #!/bin/bash
@@ -5584,9 +5610,10 @@ one="$(cat "$FAKE_DIR/one.plant")"; big="$(cat "$FAKE_DIR/big.plant")"
 case "$1" in
 launch)
     printf 'register ok\nheld ok \n' >> "$log"
-    # The probe asks only when roms.json names the ids and the record hashes (the members' first sha1s).
+    # The probe asks only when roms.json names the ids and the record hashes (the primaries' sha1s: the file's
+    # first member, the set of 128's second, after its descriptor, RUY-1530).
     if ! grep -q "\"open\": \[\"$FAKE_ONE\", \"$FAKE_BIG\"\]" "$d/roms.json" 2>/dev/null \
-        || ! grep -q "\"sha1s\": \[\"${one#*=}\", \"$(echo "${big%%,*}" | cut -d= -f2)\"\]" "$d/roms.json"; then
+        || ! grep -q "\"sha1s\": \[\"${one#*=}\", \"$(echo "$big" | cut -d, -f2 | cut -d= -f2)\"\]" "$d/roms.json"; then
         echo listening >> "$log"; exit 0
     fi
     echo "request ok" >> "$log"
@@ -5645,7 +5672,7 @@ for want in "GameData1 holds the seeded nes entries, one of 128 members" "the pl
     expect_contains "platform roms: $want" "$out" "$want"
 done
 expect_lacks "platform roms: no FAIL when all is well" "$out" "FAIL"
-expect_contains "platform roms: both keys are cleared at the end" "$(cat "$ro/cleared")" "rom.$(cut -d, -f1 "$ro/big.plant" | cut -d= -f2)"
+expect_contains "platform roms: both keys are cleared at the end" "$(cat "$ro/cleared")" "rom.$(cut -d, -f2 "$ro/big.plant" | cut -d= -f2)"
 for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash request's answer: 'response none'" \
     "wrong_sha:FAIL: OpenRom of $ro_one: 'open $ro_one ok 1 one.nes=0000" "short_big:FAIL: OpenRom of $ro_big: 'open $ro_big ok 127 " \
     "rdwr_ok:FAIL: a reopen of $ro_one's first fd for writing: 'rdwr $ro_one ok'" \

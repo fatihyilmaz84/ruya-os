@@ -131,6 +131,47 @@ fn a_gdi_is_one_entry_whose_hash_is_its_first_data_track() {
     assert_eq!(run.entries()[0].sha1_hex(), digest::of(&t1).sha1_hex());
 }
 
+/// RUY-1530 (ADR-048 A11 point 7): the order the importer sends (descriptor first, primary a file
+/// it names, a single file its own primary) is the one `ruya_ids::check_member_order` accepts,
+/// the rule gamedata's index and mover enforce; `Run::entries` asserts it for every entry.
+#[test]
+fn every_kind_of_entry_is_sent_in_the_order_gamedata_enforces() {
+    let mut drive = FakeDrive::new();
+    drive
+        .file("a/Game.m3u", "Game (Disc 1).cue\nGame (Disc 2).cue\n")
+        .file(
+            "a/Game (Disc 1).cue",
+            cue(&[("Game (Disc 1).bin", "MODE2/2352")]),
+        )
+        .file(
+            "a/Game (Disc 2).cue",
+            cue(&[("Game (Disc 2).bin", "MODE2/2352")]),
+        )
+        .file("a/Game (Disc 1).bin", bytes("d1", 100))
+        .file("a/Game (Disc 2).bin", bytes("d2", 100))
+        .file(
+            "b/Game.cue",
+            cue(&[("t1.bin", "AUDIO"), ("t2.bin", "MODE1/2352")]),
+        )
+        .file("b/t1.bin", bytes("t1", 100))
+        .file("b/t2.bin", bytes("t2", 100))
+        .file(
+            "c/Game.gdi",
+            "2\n1 0 0 2352 track01.raw 0\n2 756 4 2352 track02.bin 0\n",
+        )
+        .file("c/track01.raw", bytes("g1", 100))
+        .file("c/track02.bin", bytes("g2", 100))
+        .file("d/Cart.nes", bytes("nes", 100));
+    let run = run(&drive);
+    let entries = run.entries();
+    let kinds: Vec<&str> = entries.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds.len(), 4, "{kinds:?}");
+    for e in entries {
+        let more = e.members.len() > 1;
+        assert_eq!(e.primary > 0, more, "{} {:?}", e.kind.as_str(), e.path);
+    }
+}
+
 /// A folder of one descriptor and the files it may name; the problem it must get, and that
 /// nothing of the set is imported or left staged.
 fn refused(descriptor: (&str, &str), files: &[&str], want: Problem) {

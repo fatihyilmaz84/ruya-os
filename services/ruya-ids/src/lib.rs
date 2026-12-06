@@ -160,6 +160,62 @@ pub fn set_kind(name: &str) -> Option<SetKind> {
     }
 }
 
+/// Why an entry's members are not in the order `OpenRom` serves (`check_member_order`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberOrderError {
+    /// The primary index (carried) is at or past the last member (or there is no member).
+    PrimaryNamesNoMember(usize),
+    /// A set (more than one member) whose first member is no descriptor (m3u, cue or gdi).
+    FirstIsNoDescriptor,
+    /// A set whose primary is its first member, the descriptor: the primary is a file the
+    /// descriptor names.
+    PrimaryIsDescriptor,
+}
+
+impl std::fmt::Display for MemberOrderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PrimaryNamesNoMember(p) => write!(f, "its primary {p} names no member"),
+            Self::FirstIsNoDescriptor => {
+                write!(
+                    f,
+                    "a set's first member is its descriptor (m3u, cue or gdi)"
+                )
+            }
+            Self::PrimaryIsDescriptor => {
+                write!(
+                    f,
+                    "a set's primary is a file its descriptor names, never the descriptor"
+                )
+            }
+        }
+    }
+}
+
+/// The member order of a ROM entry (ADR-048 A11 point 7), the one rule the import helper writes,
+/// the index is read with, the mover accepts and Platform1's mock holds a scenario to: a single
+/// file is its own primary (0); a set (more than one member) has its descriptor first, the one an
+/// app opens (`first`, the first member's name; `members` counts them), and its primary is one of
+/// the files the descriptor names, so never member 0.
+pub fn check_member_order(
+    first: &str,
+    members: usize,
+    primary: usize,
+) -> Result<(), MemberOrderError> {
+    if primary >= members {
+        return Err(MemberOrderError::PrimaryNamesNoMember(primary));
+    }
+    if members > 1 {
+        if set_kind(first).is_none() {
+            return Err(MemberOrderError::FirstIsNoDescriptor);
+        }
+        if primary == 0 {
+            return Err(MemberOrderError::PrimaryIsDescriptor);
+        }
+    }
+    Ok(())
+}
+
 /// The digits of a SHA-1 in hex.
 pub const SHA1_HEX: usize = 40;
 
@@ -220,6 +276,78 @@ mod tests {
         for no in ["Game.bin", "cue", ".cue", "Game.cue.bin", "Game."] {
             assert_eq!(set_kind(no), None, "{no:?}");
         }
+    }
+
+    #[test]
+    fn member_order_accepts_a_file_and_a_set_with_its_descriptor_first() {
+        use MemberOrderError::*;
+        // A single file is its own primary, whatever its name (a descriptor alone included).
+        assert_eq!(check_member_order("Game.nes", 1, 0), Ok(()));
+        assert_eq!(check_member_order("Game.cue", 1, 0), Ok(()));
+        assert_eq!(
+            check_member_order("Game.nes", 1, 1),
+            Err(PrimaryNamesNoMember(1))
+        );
+        assert_eq!(
+            check_member_order("Game.nes", 0, 0),
+            Err(PrimaryNamesNoMember(0))
+        );
+        // A set: the descriptor first, the primary one of the files it names.
+        for descriptor in ["Game.cue", "Game.GDI", "Game.m3u"] {
+            assert_eq!(check_member_order(descriptor, 3, 1), Ok(()), "{descriptor}");
+            assert_eq!(check_member_order(descriptor, 3, 2), Ok(()), "{descriptor}");
+            assert_eq!(
+                check_member_order(descriptor, 3, 0),
+                Err(PrimaryIsDescriptor)
+            );
+            assert_eq!(
+                check_member_order(descriptor, 3, 3),
+                Err(PrimaryNamesNoMember(3))
+            );
+        }
+    }
+
+    #[test]
+    fn member_order_refuses_a_set_without_its_descriptor_first() {
+        use MemberOrderError::*;
+        // The descriptor is not first, or there is none: the order OpenRom serves is lost.
+        assert_eq!(
+            check_member_order("Track 01.bin", 2, 1),
+            Err(FirstIsNoDescriptor)
+        );
+        assert_eq!(
+            check_member_order("Track 01.bin", 2, 0),
+            Err(FirstIsNoDescriptor)
+        );
+        // 128 members (the cap): a descriptor and 127 files, or 128 files with no descriptor.
+        assert_eq!(check_member_order("Big.cue", 128, 1), Ok(()));
+        assert_eq!(check_member_order("Big.cue", 128, 127), Ok(()));
+        assert_eq!(
+            check_member_order("Big.cue", 128, 128),
+            Err(PrimaryNamesNoMember(128))
+        );
+        assert_eq!(
+            check_member_order("t000.bin", 128, 0),
+            Err(FirstIsNoDescriptor)
+        );
+        assert_eq!(
+            check_member_order("t000.bin", 128, 1),
+            Err(FirstIsNoDescriptor)
+        );
+    }
+
+    #[test]
+    fn member_order_errors_read_as_sentences() {
+        assert_eq!(
+            MemberOrderError::PrimaryNamesNoMember(3).to_string(),
+            "its primary 3 names no member"
+        );
+        assert!(MemberOrderError::FirstIsNoDescriptor
+            .to_string()
+            .contains("descriptor"));
+        assert!(MemberOrderError::PrimaryIsDescriptor
+            .to_string()
+            .contains("never the descriptor"));
     }
 
     #[test]
