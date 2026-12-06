@@ -422,7 +422,7 @@
     },
     {
       "token": "--nofilesystem=host-root",
-      "reason": "the whole host at /run/host/root, its /run and every home included (Flatpak 1.18.4 accepts it, RUY-1482; ADR-048 A15 (i))"
+      "reason": "the whole host at /run/host/root, its /run and every home included (Flatpak 1.18.6 accepts it, RUY-1550; ADR-048 A15 (i))"
     },
     {
       "token": "--nofilesystem=home",
@@ -435,10 +435,6 @@
     {
       "token": "--nofilesystem=xdg-data",
       "reason": "~/.local/share: user units, D-Bus service files and .desktop Exec lines"
-    },
-    {
-      "token": "--nofilesystem=xdg-run",
-      "reason": "the whole runtime folder: the user bus socket, the user manager's sockets and every user service's socket (ADR-048 A15 (i))"
     },
     {
       "token": "--nofilesystem=xdg-run/bus",
@@ -461,7 +457,7 @@
       "reason": "the same /run through its /var link; Flatpak keeps the spelling apart from /run (ADR-048 A15 (i))"
     }
   ],
-  "flatpak_tokens_version": "1.18.4",
+  "flatpak_tokens_version": "1.18.6",
   "flatpak_tokens": [
     { "token": "host", "stored": "host" },
     { "token": "host-os", "stored": "host-os" },
@@ -470,10 +466,11 @@
     { "token": "~", "stored": "home", "reason": "flatpak_context_parse_filesystem stores ~ as home: the global's !home covers it" },
     { "token": "xdg-config", "stored": "xdg-config" },
     { "token": "xdg-data", "stored": "xdg-data" },
-    { "token": "xdg-run", "stored": "xdg-run" },
+    { "token": "xdg-run", "stored": null, "reason": "refused: 'Unknown filesystem location xdg-run' (flatpak_context_parse_filesystem, RUY-1550); a keyfile entry of it is dropped, so neither the global nor a per-app override can hold it and no app can be granted it; its subpaths are accepted" },
+    { "token": "xdg-run/", "stored": null, "reason": "refused like xdg-run: 'Unknown filesystem location xdg-run' (RUY-1550)" },
     { "token": "xdg-run/bus", "stored": "xdg-run/bus" },
     { "token": "xdg-run/systemd", "stored": "xdg-run/systemd" },
-    { "token": "/", "stored": null, "reason": "refused: '--filesystem=/ is not available, use --filesystem=host for a similar result' (flatpak_context_parse_filesystem); negated per app, the global cannot hold it" },
+    { "token": "/", "stored": null, "reason": "refused: '--filesystem=/ is not available, use --filesystem=host for a similar result' (flatpak_context_parse_filesystem); a keyfile entry of it is dropped, so neither the global nor a per-app override can hold it and no app can be granted it" },
     { "token": "/var", "stored": "/var" },
     { "token": "/run", "stored": "/run" },
     { "token": "/var/run", "stored": "/var/run" }

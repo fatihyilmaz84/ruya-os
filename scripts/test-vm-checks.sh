@@ -6078,7 +6078,7 @@ if tool == "systemd-run":
             print("write %s done" % f)
         else:
             print("write %s refused" % f)
-    print("info filesystems=!host;!host-root;" + ("xdg-run:ro;" if "granted" in bugs else "") + "/run/media:ro;")
+    print("info filesystems=!host;!host-root;" + ("xdg-run/bus:ro;" if "granted" in bugs else "") + "/run/media:ro;")
     print("probe end")
     sys.exit(0)
 if tool == "systemctl":
@@ -6121,12 +6121,13 @@ done
 # flatpak: the version and the token measurement's scratch id (RUY-1512) are answered here in bash (a python start per
 # call made the 28 measurements of every run slow on a Windows host), the rest by fake.py. The scratch override lies
 # beside the global's link, as Flatpak's file does: a grant or negation writes it (a negation replaces the grant of the
-# same form), --show prints it, --reset removes it. Flatpak's answers: `/` refused, `~` stored as `home`.
+# same form), --show prints it, --reset removes it. Flatpak 1.18.6's answers: `/`, `xdg-run` and `xdg-run/` refused
+# (RUY-1550), `~` stored as `home`.
 cat > "$sb/bin/flatpak" <<SHIMEOF
 #!/bin/bash
 bug() { case ",\${FAKE_BUG:-}," in *,"\$1",*) return 0 ;; esac; return 1; }
 if [ "\$1" = --version ]; then
-    if bug version; then echo "Flatpak 1.18.5"; else echo "Flatpak 1.18.4"; fi
+    if bug version; then echo "Flatpak 1.18.5"; else echo "Flatpak 1.18.6"; fi
     exit 0
 fi
 if [ "\$1" = override ] && [ "\${*: -1}" = org.ruyaos.TestFlatpakTokens ]; then
@@ -6142,10 +6143,10 @@ if [ "\$1" = override ] && [ "\${*: -1}" = org.ruyaos.TestFlatpakTokens ]; then
         --nofilesystem=*) neg="!"; t="\${3#--nofilesystem=}" ;;
         *) exit 1 ;;
     esac
-    case "\$t" in /) form="" ;; "~") form=home ;; *) form="\$t" ;; esac
+    case "\$t" in / | xdg-run | xdg-run/) form="" ;; "~") form=home ;; *) form="\$t" ;; esac
     if bug tok_refused && [ "\$t" = host-root ]; then form=""; fi
     if bug tok_stored && [ "\$t" = "~" ]; then form="~"; fi
-    if bug tok_noneg && [ -n "\$neg" ] && [ "\$t" = xdg-run ]; then form=""; fi
+    if bug tok_noneg && [ -n "\$neg" ] && [ "\$t" = xdg-run/bus ]; then form=""; fi
     [ -n "\$form" ] || { echo "error: Unknown filesystem location \$t" >&2; exit 1; }
     printf '[Context]\nfilesystems=%s;\n' "\$neg\$form" > "\$f"
     exit 0
@@ -6195,14 +6196,16 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "PASS: as ruya-p1: a user override re-grants the per-app classes" \
     "PASS: the per-app fixture's sandbox is not granted xdg-config/ruya-floor" "PASS: the per-app fixture keeps /run/media:ro" \
     "PASS: the per-app fixture may not talk to org.freedesktop.*" \
-    "PASS: flatpak --version is 1.18.4, the version flatpak_tokens was measured on" \
+    "PASS: flatpak --version is 1.18.6, the version flatpak_tokens was measured on" \
     "PASS: flatpak override accepts org.ruyaos.TestFlatpakTokens, which is not installed" \
     "PASS: --filesystem=host-root: accepted, stored as host-root" "PASS: --nofilesystem=host-root: accepted, stored as !host-root" \
     "PASS: --filesystem=~: accepted, stored as home" "PASS: --nofilesystem=~: accepted, stored as !home" \
     "PASS: --filesystem=/: refused, as the baseline records" "PASS: --nofilesystem=/: refused, as the baseline records" \
-    "PASS: --filesystem=/var/run: accepted, stored as /var/run" "PASS: --nofilesystem=xdg-run: accepted, stored as !xdg-run" \
+    "PASS: --filesystem=/var/run: accepted, stored as /var/run" "PASS: --nofilesystem=xdg-run: refused, as the baseline records" \
+    "PASS: --filesystem=xdg-run: refused, as the baseline records" "PASS: --filesystem=xdg-run/: refused, as the baseline records" \
+    "PASS: --nofilesystem=xdg-run/bus: accepted, stored as !xdg-run/bus" \
     "PASS: the scratch override is removed again" "PASS: the global override is unchanged by the measurement" \
-    "PASS: the fixture: the fixture runs under the shipped global override" "PASS: the fixture: the sandbox is not granted xdg-run" \
+    "PASS: the fixture: the fixture runs under the shipped global override" "PASS: the fixture: the sandbox is not granted xdg-run/bus" \
     "PASS: the fixture: the sandbox is not granted host-root" "PASS: the fixture: the host's root (/run/host/root) is not in the sandbox" \
     "PASS: the Store leaves host-root to the global override" "PASS: the per-app fixture's sandbox is not granted host-root" \
     "PASS: the per-app fixture keeps /run/udev:ro" "PASS: the per-app fixture keeps xdg-run/pipewire-0" \
@@ -6248,14 +6251,14 @@ sandbox_bugs() {
     expect_contains "platform sandbox: $bugs ends failed" "$out" "SOME CHECKS FAILED"
 }
 sandbox_bugs version,tok_refused,tok_stored,tok_noneg,tok_left,tok_global \
-    "FAIL: flatpak --version says 'Flatpak 1.18.5', flatpak_tokens was measured on 1.18.4" \
+    "FAIL: flatpak --version says 'Flatpak 1.18.5', flatpak_tokens was measured on 1.18.6" \
     "FAIL: --filesystem=host-root: Flatpak refuses it; the baseline records it accepted as host-root" \
     "FAIL: --filesystem=~: stored as '~', the baseline says home" \
-    "FAIL: --nofilesystem=xdg-run: Flatpak refuses it; the baseline records it accepted as xdg-run" \
+    "FAIL: --nofilesystem=xdg-run/bus: Flatpak refuses it; the baseline records it accepted as xdg-run/bus" \
     "FAIL: $sb/org.ruyaos.TestFlatpakTokens is still there after --reset" \
     "FAIL: $sb/global-override changed during the token measurement"
 sandbox_bugs host_root,granted,floor_global,kept_lost \
-    "FAIL: the fixture: /run/host/root is in the sandbox (host-root)" "FAIL: the fixture: the sandbox is granted xdg-run" \
+    "FAIL: the fixture: /run/host/root is in the sandbox (host-root)" "FAIL: the fixture: the sandbox is granted xdg-run/bus" \
     "FAIL: the override of org.ruyaos.TestSandboxFloor names host-root, which the global negates" \
     "FAIL: the per-app fixture lost /run/udev:ro"
 sandbox_bugs tok_noid "FAIL: flatpak override refuses org.ruyaos.TestFlatpakTokens, which is not installed"
