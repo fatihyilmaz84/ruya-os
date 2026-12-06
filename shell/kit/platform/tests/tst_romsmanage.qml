@@ -1,0 +1,322 @@
+import QtQuick
+import QtTest
+import RuyaPlatform
+
+// RuyaPlatform's RomsManage on its mock backend (RUY-1407): the mock reproduces ruya-platform's manager
+// door (services/ruya-platform/src/roms_manage.rs): the gate before the arguments (an admitted caller,
+// no guest, an admin for FixMatch, Delete and SetSetting), one open request per instance, ManageResponse
+// only after the call replied its id, the signals only after Lifecycle.Register. Status words reach the
+// app unchanged (the app's copy names the problem).
+TestCase {
+    id: root
+    name: "RomsManage"
+
+    readonly property string alpha: "a1000000000000000000000000000001"
+    readonly property string beta: "b2000000000000000000000000000002"
+    readonly property string gamma: "c3000000000000000000000000000003"
+    readonly property string dump: "d4000000000000000000000000000004"
+    readonly property string mystery: "e5000000000000000000000000000005"
+
+    SignalSpy {
+        id: entriesSpy
+        target: RomsManage
+        signalName: "entriesChanged"
+    }
+    SignalSpy {
+        id: jobSpy
+        target: RomsManage
+        signalName: "jobChanged"
+    }
+    SignalSpy {
+        id: responseSpy
+        target: RomsManage
+        signalName: "manageResponse"
+    }
+    SignalSpy {
+        id: driveSpy
+        target: RomsManage
+        signalName: "importAvailableChanged"
+    }
+    SignalSpy {
+        id: locationsSpy
+        target: RomsManage
+        signalName: "locationsChanged"
+    }
+
+    function sha(c) {
+        return c.repeat(40)
+    }
+
+    // Calls RomsManage.<method>(args...) and waits for its own <method>Finished: [call, status, outs...].
+    function ask(method, ...args) {
+        let reply = null
+        let call = -1
+        const done = function() {
+            if (arguments[0] === call)
+                reply = Array.prototype.slice.call(arguments)
+        }
+        RomsManage[method + "Finished"].connect(done)
+        call = RomsManage[method](...args)
+        tryVerify(() => reply !== null, 2000, method + " answered")
+        RomsManage[method + "Finished"].disconnect(done)
+        return reply
+    }
+
+    // Lifecycle.Register on this engine's connection: RomsManage's signals reach only a registered one.
+    function registerConnection() {
+        let status = ""
+        const done = (call, s) => status = s
+        Lifecycle.registerInstanceFinished.connect(done)
+        Lifecycle.registerInstance()
+        tryVerify(() => status === "ok", 2000, "Register answered ok")
+        Lifecycle.registerInstanceFinished.disconnect(done)
+    }
+
+    // Every member, each with arguments of the right form.
+    function everyMember() {
+        return [
+            ["listEntries", {}, 0, 10], ["listSystems"], ["candidates", alpha, ""], ["fixMatch", dump, { title: "Mine" }],
+            ["deleteEntries", [alpha]], ["startImport", {}], ["listLocations"], ["getSettings"],
+            ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"]
+        ]
+    }
+
+    function init() {
+        Lifecycle.mockReset()
+        RomsManage.mockReset()
+        for (const spy of [entriesSpy, jobSpy, responseSpy, driveSpy, locationsSpy])
+            spy.clear()
+    }
+
+    function test_the_mock_is_selected() {
+        verify(RomsManage.mock)
+    }
+
+    // ListEntries: the collection's order (system, title, id), the XML's keys, a multi-disc set as one
+    // entry whose first member is its descriptor.
+    function test_list_entries_in_order_with_the_record_keys() {
+        const r = ask("listEntries", {}, 0, 100)
+        compare(r[1], "ok")
+        const ids = r[2].map(e => e.id)
+        compare(ids, [mystery, beta, alpha, dump, gamma])
+        const g = r[2][4]
+        compare(Object.keys(g).sort(), ["added", "available", "hashes", "id", "identified", "location", "match", "members",
+                                        "missing", "region", "system", "title"])
+        compare(g.members.length, 5, "a multi-disc set is one entry")
+        compare(g.members[0].name, "Gamma Saga.m3u")
+        compare(Object.keys(g.members[0]).sort(), ["hashes", "name", "size"])
+        compare(g.hashes.sha1, sha("c"), "the primary is the first disc's data track")
+        verify(!("region" in r[2][0]), "region is absent when unknown")
+    }
+
+    function test_list_entries_filters_and_pages() {
+        compare(ask("listEntries", { system: "nes" }, 0, 100)[2].map(e => e.id), [alpha, dump])
+        compare(ask("listEntries", { state: "needs-system" }, 0, 100)[2].map(e => e.id), [mystery])
+        compare(ask("listEntries", { state: "unidentified" }, 0, 100)[2].map(e => e.id), [mystery, dump])
+        compare(ask("listEntries", { ids: [gamma, alpha] }, 0, 100)[2].map(e => e.id), [alpha, gamma])
+        compare(ask("listEntries", { location: "internal" }, 1, 2)[2].map(e => e.id), [beta, alpha])
+        compare(ask("listEntries", {}, 9, 10)[2].length, 0, "a page past the end is ok and empty")
+        compare(ask("listEntries", { colour: "red" }, 0, 10)[1], "invalid-argument")
+        compare(ask("listEntries", { system: "amiga" }, 0, 10)[1], "invalid-argument")
+        compare(ask("listEntries", { ids: [alpha, alpha] }, 0, 10)[1], "invalid-argument")
+        compare(ask("listEntries", { state: "broken" }, 0, 10)[2].length, 0, "a refused call carries an empty page")
+    }
+
+    function test_list_systems_counts_entries_and_bytes() {
+        const r = ask("listSystems")
+        compare(r[1], "ok")
+        compare(r[2].map(s => s.id), ["nes", "megadrive", "psx"])
+        compare(r[2][0].name, "Nintendo Entertainment System")
+        compare(r[2][0].entries, 2)
+        compare(r[2][0].bytes, 40976 + 24592)
+        compare(r[2][2].bytes, 64 + 120 + 700000000 + 120 + 690000000, "every member of a set counts")
+    }
+
+    function test_candidates_and_fix_match() {
+        let r = ask("candidates", alpha, "")
+        compare(r[1], "ok")
+        compare(r[2][0].match, sha("a"), "the entry's own sha1 row first")
+        compare(r[2].map(c => c.title), ["Alpha Quest", "Alpha Quest II"])
+        compare(Object.keys(r[2][0]).sort(), ["match", "region", "system", "title"])
+        r = ask("candidates", dump, "delta")
+        compare(r[2].map(c => c.title), ["Delta Dungeon"])
+        compare(ask("candidates", mystery, "")[2].length, 0, "an entry that needs a system has none")
+        compare(ask("candidates", "f".repeat(32), "")[1], "not-found")
+        compare(ask("candidates", "nope", "")[1], "invalid-argument")
+
+        registerConnection()
+        compare(ask("fixMatch", dump, { match: sha("9") })[1], "ok")
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][2], [dump])
+        const e = ask("listEntries", { ids: [dump] }, 0, 1)[2][0]
+        compare(e.title, "Delta Dungeon")
+        verify(e.identified)
+        compare(ask("fixMatch", dump, { match: sha("b") })[1], "not-found", "a row of another system's table")
+        compare(ask("fixMatch", dump, { match: "" })[1], "invalid-argument")
+        compare(ask("fixMatch", dump, { title: "A", system: "nes" })[1], "invalid-argument", "exactly one key")
+        compare(ask("fixMatch", mystery, { system: "psx" })[1], "ok")
+        compare(ask("listEntries", { ids: [mystery] }, 0, 1)[2][0].system, "psx")
+    }
+
+    // AC3: a guest is refused on every member, before its arguments are read, exactly as admits() does.
+    function test_a_guest_is_refused_everywhere() {
+        verify(RomsManage.mockRole("guest"))
+        for (const m of everyMember())
+            compare(ask(...m)[1], "not-allowed", m[0])
+        compare(ask("listEntries", { colour: "red" }, 0, 10)[1], "not-allowed", "the gate comes before the arguments")
+        compare(RomsManage.mockOpenRequest(), "", "no request opened")
+    }
+
+    // A standard profile may read, import and cancel its own jobs; FixMatch, Delete and SetSetting are an
+    // admin's.
+    function test_a_non_admin_is_refused_an_admins_members() {
+        verify(RomsManage.mockRole("standard"))
+        compare(ask("fixMatch", dump, { title: "Mine" })[1], "not-allowed")
+        compare(ask("deleteEntries", [alpha])[1], "not-allowed")
+        compare(ask("setSetting", "artwork", false)[1], "not-allowed")
+        compare(ask("fixMatch", dump, {})[1], "not-allowed", "the role comes before the arguments")
+        compare(ask("listSystems")[1], "ok")
+        compare(ask("startImport", {})[1], "ok")
+        verify(!RomsManage.mockRole("owner"), "no such role")
+    }
+
+    function test_a_caller_that_is_not_admitted_is_refused() {
+        RomsManage.mockAdmit(false)
+        for (const m of everyMember())
+            compare(ask(...m)[1], "not-allowed", m[0])
+    }
+
+    // An error status passes through as the XML's word; the caller's identity comes before the gate.
+    function test_an_error_status_passes_unchanged() {
+        RomsManage.mockFail("ListSystems", "failed")
+        const r = ask("listSystems")
+        compare(r[1], "failed")
+        compare(r[2], [], "a refused call carries an empty list")
+        RomsManage.mockFail("ListSystems", "not-an-app")
+        verify(RomsManage.mockRole("guest"))
+        compare(ask("listSystems")[1], "not-an-app", "identity before the gate")
+        RomsManage.mockFail("ListSystems", "failed")
+        compare(ask("listSystems")[1], "not-allowed", "GameData1's word after the gate")
+        verify(RomsManage.mockRole("admin"))
+        RomsManage.mockFail("FixMatch", "busy")
+        compare(ask("fixMatch", dump, { title: "x" })[1], "busy", "an import runs")
+        RomsManage.mockFail("ListSystems", "")
+        compare(ask("listSystems")[1], "ok")
+    }
+
+    // Delete: a request, one open per instance; ManageResponse only after the call replied its id.
+    function test_a_request_answers_after_its_reply() {
+        registerConnection()
+        let order = []
+        const replied = (call, status, request) => order.push("reply " + status + " " + request)
+        const responded = (request, status, job) => order.push("response " + status + " " + request)
+        RomsManage.deleteEntriesFinished.connect(replied)
+        RomsManage.manageResponse.connect(responded)
+        RomsManage.deleteEntries([alpha, beta])
+        const request = RomsManage.mockOpenRequest()
+        verify(/^[0-9a-f]{32}$/.test(request), request)
+        // The shell answers at once, before the app's reply was delivered.
+        verify(RomsManage.mockAnswer("ok"))
+        tryVerify(() => order.length === 2, 2000, "reply and response")
+        RomsManage.deleteEntriesFinished.disconnect(replied)
+        RomsManage.manageResponse.disconnect(responded)
+        compare(order, ["reply ok " + request, "response ok " + request])
+        compare(responseSpy.signalArguments[0][2], "", "no job for a delete")
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][1], [alpha, beta])
+        compare(ask("listEntries", {}, 0, 100)[2].length, 3)
+        verify(!RomsManage.mockAnswer("ok"), "nothing is open")
+    }
+
+    function test_one_open_request_per_instance() {
+        compare(ask("startImport", { location: "internal" })[1], "ok")
+        compare(ask("deleteEntries", [alpha])[1], "busy")
+        compare(ask("startImport", {})[1], "busy")
+        verify(!RomsManage.mockAnswer("rate-limited"), "the door's own words are no answer")
+        verify(RomsManage.mockAnswer("cancelled"))
+        tryCompare(responseSpy, "count", 1)
+        compare(responseSpy.signalArguments[0][1], "cancelled")
+        compare(ask("deleteEntries", [alpha])[1], "ok", "free again once answered")
+        compare(ask("startImport", { location: "/media/usb" })[1], "invalid-argument", "no path, an opaque location id")
+        compare(ask("startImport", { drive: "x" })[1], "invalid-argument")
+    }
+
+    // StartImport ok: the response carries the job, which ListJobs and JobChanged follow; CancelJob ends it.
+    function test_an_import_job_is_followed_and_cancelled() {
+        registerConnection()
+        ask("startImport", {})
+        verify(RomsManage.mockAnswer("ok"))
+        tryCompare(responseSpy, "count", 1)
+        const job = responseSpy.signalArguments[0][2]
+        verify(/^[0-9a-f]{32}$/.test(job), job)
+        tryCompare(jobSpy, "count", 1)
+        compare(jobSpy.signalArguments[0][0].id, job)
+        compare(jobSpy.signalArguments[0][0].kind, "rom-import")
+        verify(jobSpy.signalArguments[0][0].mine)
+        const jobs = ask("listJobs")[2]
+        compare(jobs.length, 1)
+        compare(Object.keys(jobs[0]).sort(), ["bytes_done", "bytes_total", "eta_s", "finished", "id", "kind", "mine", "percent",
+                                              "phase", "rate_bps", "reason", "started", "state", "status", "title"])
+        compare(ask("cancelJob", job)[1], "ok")
+        tryCompare(jobSpy, "count", 2)
+        compare(jobSpy.signalArguments[1][0].state, "finished")
+        compare(jobSpy.signalArguments[1][0].status, "cancelled")
+        compare(ask("cancelJob", "elsewhere")[1], "not-found")
+        compare(ask("cancelJob", "")[1], "invalid-argument")
+    }
+
+    function test_a_non_admin_cancels_only_its_own_jobs() {
+        verify(RomsManage.mockFire("job-changed", { id: "theirs", kind: "rom-import", state: "running", mine: false }))
+        verify(RomsManage.mockFire("job-changed", { id: "ours", kind: "rom-import", state: "running", mine: true, path: "/x" }))
+        compare(Object.keys(ask("listJobs")[2][1]).indexOf("path"), -1, "a key the record table does not name never reaches QML")
+        verify(RomsManage.mockRole("standard"))
+        compare(ask("cancelJob", "theirs")[1], "not-allowed")
+        compare(ask("cancelJob", "ours")[1], "ok")
+    }
+
+    // A signal arrives only at a registered connection that passes the gate when it is sent.
+    function test_signals_need_register_and_the_gate() {
+        verify(RomsManage.mockFire("import-available", true))
+        compare(ask("importAvailable")[2], true)
+        compare(driveSpy.count, 0, "not registered: no signal")
+        registerConnection()
+        verify(RomsManage.mockFire("import-available", false))
+        tryCompare(driveSpy, "count", 1)
+        compare(driveSpy.signalArguments[0][0], false)
+        verify(RomsManage.mockRole("guest"))
+        verify(RomsManage.mockFire("locations-changed"))
+        verify(RomsManage.mockRole("admin"))
+        verify(RomsManage.mockFire("import-available", true))
+        tryCompare(driveSpy, "count", 2)
+        compare(locationsSpy.count, 0, "the guest's LocationsChanged was never sent")
+    }
+
+    function test_entries_changed_carries_at_most_500_ids() {
+        registerConnection()
+        verify(RomsManage.mockFire("entries-changed", { added: [alpha], removed: [], changed: ["not-an-id"] }))
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][0], [alpha])
+        compare(entriesSpy.signalArguments[0][2], [], "only entry ids")
+        let many = []
+        for (let i = 0; i < 501; ++i)
+            many.push(i.toString(16).padStart(32, "0"))
+        verify(RomsManage.mockFire("entries-changed", { added: many, removed: [], changed: [] }))
+        tryCompare(entriesSpy, "count", 2)
+        compare(entriesSpy.signalArguments[1][0], [], "more than 500: all three empty, list again")
+    }
+
+    function test_settings_and_locations() {
+        compare(ask("getSettings")[2], { artwork: true })
+        compare(ask("setSetting", "artwork", false)[1], "ok")
+        compare(ask("getSettings")[2], { artwork: false })
+        compare(ask("setSetting", "artwork", "no")[1], "invalid-argument")
+        compare(ask("setSetting", "theme", true)[1], "invalid-argument")
+        const l = ask("listLocations")[2]
+        compare(l.length, 1)
+        compare(l[0].id, "internal")
+        compare(l[0].entries, 5)
+        compare(Object.keys(l[0]).sort(), ["bytes", "entries", "free", "id", "kind", "name", "present"])
+        ignoreWarning(/mockFire: no RomsManage event "drive"/)
+        verify(!RomsManage.mockFire("drive", true))
+    }
+}

@@ -43,8 +43,6 @@ qt_add_qml_module(ruyashell
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RuyaShell   # lets qmllint resolve the module
     IMPORTS RuyaKit   # every `import RuyaShell` sees RuyaKit's types too
     SOURCES
-        src/backend/RequestSequence.h
-        src/backend/ServicesChoice.h
         src/profiles/ProfilesBackend.h
         src/profiles/MockProfilesBackend.h src/profiles/MockProfilesBackend.cpp
         src/profiles/DBusProfilesBackend.h src/profiles/DBusProfilesBackend.cpp
@@ -318,7 +316,7 @@ if(RUYA_SOUNDS_RESOURCE)
 endif()
 
 # qmltyperegistrar includes the QML_ELEMENT headers by file name.
-target_include_directories(ruyashell PUBLIC src/backend src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform)
+target_include_directories(ruyashell PUBLIC src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform)
 # Qt6::GuiPrivate: ScreenPower calls QPlatformScreen::setPowerState (DPMS under eglfs_kms, T-202).
 target_include_directories(ruyashell PUBLIC src/performance)   # T-451
 target_link_libraries(ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::DBus Qt6::GuiPrivate)
@@ -401,7 +399,7 @@ if(RUYA_BUILD_TESTS)
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/backend src/kithost kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

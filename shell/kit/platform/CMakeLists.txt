@@ -1,0 +1,66 @@
+# RuyaPlatform (ADR-015 A3.1, Kit-4, RUY-1407): the Platform1 bindings an app imports, a QML module of
+# its own beside RuyaKit in the runtime extension. Lifecycle and RomsManage, each a singleton with a D-Bus
+# backend (the system bus) and a mock backend (RUYA_SERVICES, ServicesChoice.h), so an app's QML tests run
+# offscreen. The only kit folder that may use QtDBus (scripts/lint-kit-boundary.ps1 rule d); RuyaKit
+# never imports it and the shell uses neither binding, so only the kit's standalone build makes it.
+# Every member follows one table, Platform1Members.h; tst_platform_contract compares it with the XML.
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Qml DBus)
+
+if(RUYAKIT_SHARED)
+    qt_add_library(ruyaplatform SHARED)
+else()
+    qt_add_library(ruyaplatform STATIC)
+endif()
+
+qt_add_qml_module(ruyaplatform
+    URI RuyaPlatform
+    VERSION 0.1
+    # Beside RuyaKit in the top build folder: one import path for both modules, as in the extension.
+    OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/RuyaPlatform
+    SOURCES
+        Platform1Members.h
+        DoorBackend.h
+        DBusDoorBackend.h DBusDoorBackend.cpp
+        MockDoorConnection.h
+        MockLifecycleBackend.h MockLifecycleBackend.cpp
+        MockRomsManageBackend.h MockRomsManageBackend.cpp
+        Lifecycle.h Lifecycle.cpp
+        RomsManage.h RomsManage.cpp
+)
+
+# ServicesChoice.h, the transport rule every facade shares (RuyaKit's header; no link to RuyaKit).
+target_include_directories(ruyaplatform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(ruyaplatform PRIVATE Qt6::Core Qt6::Qml Qt6::DBus)
+# Beside the kit's library and tests (one folder per config), where a test executable finds it.
+set_target_properties(ruyaplatform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+
+if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
+    # The plugin beside its qmldir in every generator (as RuyaKit's).
+    set_target_properties(ruyaplatformplugin PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/RuyaPlatform>"
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/RuyaPlatform>")
+    find_package(Qt6 REQUIRED COMPONENTS QuickTest Test)
+
+    # The bindings as an app's offscreen tests use them: loaded from the import path, mock backends
+    # (RUYA_SERVICES=mock). Each tst_*.qml of tests/ runs in a fresh engine (fresh singletons).
+    qt_add_executable(tst_ruyaplatform tests/tst_ruyaplatform.cpp)
+    target_link_libraries(tst_ruyaplatform PRIVATE Qt6::Quick Qt6::QuickTest)
+    target_compile_definitions(tst_ruyaplatform PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    set_target_properties(tst_ruyaplatform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_dependencies(tst_ruyaplatform ruyaplatformplugin)
+    add_test(NAME ruyaplatform COMMAND tst_ruyaplatform)
+
+    # The contract: the member table against api/dbus/org.ruyaos.Platform1.xml (QXmlStreamReader, never
+    # the private QDBusIntrospection, A2.1) and the facades' meta-objects against the table.
+    qt_add_executable(tst_platform_contract tests/tst_platform_contract.cpp)
+    target_link_libraries(tst_platform_contract PRIVATE Qt6::Qml Qt6::Test)
+    target_include_directories(tst_platform_contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(tst_platform_contract PRIVATE
+        RUYA_PLATFORM1_XML="${CMAKE_CURRENT_SOURCE_DIR}/../../../api/dbus/org.ruyaos.Platform1.xml"
+        RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    set_target_properties(tst_platform_contract PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_dependencies(tst_platform_contract ruyaplatformplugin)
+    add_test(NAME platform_contract COMMAND tst_platform_contract)
+endif()
