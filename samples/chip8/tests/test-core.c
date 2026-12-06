@@ -259,6 +259,9 @@ static void test_keys_timers_and_waiting(void)
     prog(&m, P(0x6005, 0xF015, 0x1204), 3);
     CHECK(chip8_frame(&m) == CHIP8_OK);
     CHECK(m.dt == 4); /* set by instruction 2, ticked once at the end of the frame */
+    /* 10 instructions a frame, 600 a second: twelve increments of V1, ten of them run. */
+    prog(&m, P(0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101, 0x7101), 12);
+    CHECK(chip8_frame(&m) == CHIP8_OK && m.v[1] == 10 && CHIP8_CYCLES_PER_FRAME == 10);
     /* The error of an instruction stops the frame. */
     prog(&m, P(0x5011), 1);
     CHECK(chip8_frame(&m) == CHIP8_BAD_OPCODE && m.dt == 0);
