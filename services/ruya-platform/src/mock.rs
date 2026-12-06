@@ -23,7 +23,8 @@ use zbus::zvariant::{OwnedValue, Value};
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
 use ruya_ids::{
-    plain_text, user_of, valid_entry_id, valid_profile_id, valid_system_id, MAX_ENTRY_MEMBERS,
+    plain_text, user_of, valid_entry_id, valid_profile_id, valid_system_id, MemberOrderError,
+    MAX_ENTRY_MEMBERS,
 };
 use ruya_systems::Systems;
 use serde::{Deserialize, Serialize};
@@ -197,9 +198,18 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
     }
     // The order OpenRom serves (ADR-048 A11 point 7): the one rule the import helper writes, the
     // real index reads and the mover accepts (`ruya_ids::check_member_order`).
+    // The error is `Copy` and shared by four callers, so it names no file; the mock says which one.
     ruya_ids::check_member_order(&e.members[0].name, e.members.len(), e.primary)
         .err()
-        .map(|why| why.to_string())
+        .map(|why| match why {
+            MemberOrderError::PrimaryNamesNoMember(_) => why.to_string(),
+            MemberOrderError::FirstIsNoDescriptor => {
+                format!("member {:?}: {why}", e.members[0].name)
+            }
+            MemberOrderError::PrimaryIsDescriptor => {
+                format!("member {:?}: {why}", e.members[e.primary].name)
+            }
+        })
 }
 
 impl Scenario {
@@ -1290,21 +1300,26 @@ mod tests {
             .as_array_mut()
             .expect("members");
         members.swap(0, 1);
+        // The refusal names the member that is wrong, so the author sees which file to fix.
+        let first = bin_first["entries"][0]["members"][0]["name"]
+            .as_str()
+            .expect("name")
+            .to_owned();
         for primary in [0, 1, 2] {
             bin_first["entries"][0]["primary"] = primary.into();
+            let why = parse(&bin_first).expect_err("refused");
             assert!(
-                parse(&bin_first)
-                    .expect_err("refused")
-                    .contains("first member is its descriptor"),
+                why.contains("first member is its descriptor"),
                 "primary {primary}"
             );
+            assert!(why.contains(&format!("{first:?}")), "{why}");
         }
-        // The descriptor as the primary: refused.
+        // The descriptor as the primary: refused, naming the descriptor.
         let mut descriptor_primary = base.clone();
         descriptor_primary["entries"][0]["primary"] = 0.into();
-        assert!(parse(&descriptor_primary)
-            .expect_err("refused")
-            .contains("never the descriptor"));
+        let why = parse(&descriptor_primary).expect_err("refused");
+        assert!(why.contains("never the descriptor"));
+        assert!(why.contains("\"Mock Disc.m3u\""), "{why}");
         // Every descriptor kind, any case, leads a set.
         for name in ["Mock Disc.cue", "Mock Disc.GDI", "Mock Disc.m3u"] {
             let mut v = base.clone();
@@ -1316,15 +1331,15 @@ mod tests {
         single["entries"][1]["members"][0]["name"] = "Solo.cue".into();
         assert!(parse(&single).is_ok());
         single["entries"][1]["primary"] = 1.into();
-        assert!(parse(&single)
-            .expect_err("refused")
-            .contains("names no member"));
+        let why = parse(&single).expect_err("refused");
+        assert!(why.contains("names no member"));
+        assert!(why.contains("primary 1"), "{why}");
         let mut two_files = base;
         two_files["entries"][2]["members"] = serde_json::json!([{"name": "Cart.nes", "text": "a"}, {"name": "Cart.sav", "text": "b"}]);
         two_files["entries"][2]["primary"] = 1.into();
-        assert!(parse(&two_files)
-            .expect_err("refused")
-            .contains("first member is its descriptor"));
+        let why = parse(&two_files).expect_err("refused");
+        assert!(why.contains("first member is its descriptor"));
+        assert!(why.contains("\"Cart.nes\""), "{why}");
     }
 
     /// The mock knows the image's systems: one source with the console's `roms.<system>` keys.

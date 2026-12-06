@@ -1463,6 +1463,33 @@ Checked 2026-11-06.
         @{ name = "a .ch8 file in the sample's folder and other files under image/"; a = $chapter; other = $other;
            files = @{ "samples/chip8/tests/test.ch8" = "x"; "image/rootfs/usr/share/ruyaos/systems.toml" = "x" }; expect = 0; text = "" }
     )
+    # RUY-1535: samples/chip8/src/save.c and save.h are verbatim copies of hello-game's below the
+    # header (its leading comments): a change in one alone, or a missing one, is a finding.
+    $saveC = "#include `"save.h`"`nint save_atomic(void) { return 0; }`n"
+    $saveH = "#include <stddef.h>`nint save_atomic(void);`n#endif`n"
+    $saveFiles = { param($copyC, $origC, $copyH, $origH)
+        @{ "samples/chip8/src/save.c" = $copyC; "samples/hello-game/src/save.c" = $origC;
+           "samples/chip8/src/save.h" = $copyH; "samples/hello-game/src/save.h" = $origH } }
+    $cases += @(
+        @{ name = "chip8's save copy equal below a different header"; a = $chapter; other = $other;
+           files = (& $saveFiles ("/* SPDX */`n/* A copy of hello-game's. */`n" + $saveC) ("/* SPDX */`n" + $saveC) ("/* A copy. */`n#ifndef CHIP8_SAVE_H`n#define CHIP8_SAVE_H`n" + $saveH) ("#ifndef HELLO_SAVE_H`n#define HELLO_SAVE_H`n" + $saveH)); expect = 0; text = "" },
+        @{ name = "chip8's save copy with CRLF line endings"; a = $chapter; other = $other;
+           files = (& $saveFiles ($saveC -replace "`n", "`r`n") $saveC $saveH $saveH); expect = 0; text = "" },
+        @{ name = "save.c changed in the chip8 copy only"; a = $chapter; other = $other;
+           files = (& $saveFiles ($saveC + "/* fix */`n") $saveC $saveH $saveH); expect = 1; text = "samples/chip8/src/save.c: differs from samples/hello-game/src/save.c below the header" },
+        @{ name = "save.c changed in hello-game's original only"; a = $chapter; other = $other;
+           files = (& $saveFiles $saveC ($saveC + "/* fix */`n") $saveH $saveH); expect = 1; text = "samples/chip8/src/save.c: differs from samples/hello-game/src/save.c below the header" },
+        @{ name = "save.h changed in the chip8 copy only"; a = $chapter; other = $other;
+           files = (& $saveFiles $saveC $saveC ($saveH + "int more(void);`n") $saveH); expect = 1; text = "samples/chip8/src/save.h: differs from samples/hello-game/src/save.h below the header" },
+        @{ name = "save.h changed in hello-game's original only"; a = $chapter; other = $other;
+           files = (& $saveFiles $saveC $saveC $saveH ($saveH + "int more(void);`n")); expect = 1; text = "samples/chip8/src/save.h: differs from samples/hello-game/src/save.h below the header" },
+        @{ name = "a #define above the first include in the chip8 save.c only"; a = $chapter; other = $other;
+           files = (& $saveFiles ("/* SPDX */`n#define _GNU_SOURCE`n" + $saveC) ("/* SPDX */`n" + $saveC) $saveH $saveH); expect = 1; text = "samples/chip8/src/save.c: differs from samples/hello-game/src/save.c below the header" },
+        @{ name = "a declaration above the include guard in hello-game's save.h only"; a = $chapter; other = $other;
+           files = (& $saveFiles $saveC $saveC ("#ifndef CHIP8_SAVE_H`n#define CHIP8_SAVE_H`n" + $saveH) ("int early;`n#ifndef HELLO_SAVE_H`n#define HELLO_SAVE_H`n" + $saveH)); expect = 1; text = "samples/chip8/src/save.h: differs from samples/hello-game/src/save.h below the header" },
+        @{ name = "chip8's save.h missing"; a = $chapter; other = $other;
+           files = @{ "samples/chip8/src/save.c" = $saveC; "samples/hello-game/src/save.c" = $saveC; "samples/hello-game/src/save.h" = $saveH }; expect = 1; text = "samples/chip8/src/save.h: is missing" }
+    )
     # RUY-656: apis.json carries the normalised argument signature of each element.
     $sigXml = $xmlHead + "<method name=`"Do`"><arg name=`"a`" type=`"s`" direction=`"in`"/><arg name=`"b`" type=`"i`"/><arg name=`"r`" type=`"b`" direction=`"out`"/>$stabOk$sinceOk</method>" +
         "<signal name=`"Sig`"><arg name=`"x`" type=`"s`"/><arg name=`"y`" type=`"u`"/>$stabOk$sinceOk</signal>" +

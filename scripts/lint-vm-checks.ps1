@@ -38,11 +38,11 @@ function Run-Native([string]$exe, [string[]]$arguments) {
 
 $bash = Find-Bash
 if (-not $bash) { Write-Host "    bash was not found: the VM check scripts cannot be checked" -ForegroundColor Yellow; exit 1 }
-$bashScripts = @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-Item (Join-Path $Scripts "test-vm-checks.sh"), (Join-Path $Scripts "play-vm-files.sh"), (Join-Path $Scripts "lib-samples.sh"))
+$bashScripts = @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-Item (Join-Path $Scripts "test-vm-checks.sh"), (Join-Path $Scripts "play-vm-files.sh"), (Join-Path $Scripts "sample-vm-files.sh"), (Join-Path $Scripts "lib-samples.sh"))
 
 # 1. syntax and exec bit
 $modes = @{}
-foreach ($line in @(git -C $Repo ls-files -s -- "scripts/vm-*.sh" "scripts/test-vm-checks.sh" "scripts/play-vm-files.sh" "scripts/lib-samples.sh")) {
+foreach ($line in @(git -C $Repo ls-files -s -- "scripts/vm-*.sh" "scripts/test-vm-checks.sh" "scripts/play-vm-files.sh" "scripts/sample-vm-files.sh" "scripts/lib-samples.sh")) {
     if ($line -match '^(\d+) [0-9a-f]+ \d+\t(.+)$') { $modes[$Matches[2]] = $Matches[1] }
 }
 foreach ($f in $bashScripts) {
@@ -345,6 +345,20 @@ try {
         if ($got) { $problems.Add("vm-queue rules: 'vm-play-check.sh $m' should run with the Windows sample, got: $got") }
     }
     if ((Get-PlayVmFiles $qt).files.Count -ne 3) { $problems.Add("vm-queue rules: Get-PlayVmFiles does not list the Windows sample") }
+    # The C samples' binaries (RUY-1531): none, either one, both. The checks that use them are never skipped by the queue
+    # (they say SKIPPED themselves, exit 2), and the queue copies exactly the ones that exist.
+    if ((Get-SampleVmFiles $qt).files.Count -ne 0) { $problems.Add("vm-queue rules: Get-SampleVmFiles lists a file when output\sample-vm does not exist") }
+    foreach ($c in @("vm-a-check.sh", "vm-platform-check.sh rom-reader", "vm-platform-check.sh chip8")) {
+        if ((Get-CheckSkip $c $qs $qt) -like "*sample-vm*") { $problems.Add("vm-queue rules: '$c' is skipped by the queue for want of a sample binary; the check says SKIPPED itself") }
+    }
+    $sd = Join-Path $qt "output\sample-vm"
+    New-Item -ItemType Directory -Force $sd | Out-Null
+    [IO.File]::WriteAllText((Join-Path $sd "chip8"), "x")
+    $got = @((Get-SampleVmFiles $qt).files | ForEach-Object { Split-Path $_ -Leaf })
+    if ($got.Count -ne 1 -or $got[0] -ne "chip8") { $problems.Add("vm-queue rules: Get-SampleVmFiles with chip8 alone lists: $($got -join ' ')") }
+    [IO.File]::WriteAllText((Join-Path $sd "rom-reader"), "x")
+    $got = @((Get-SampleVmFiles $qt).files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
+    if ($got.Count -ne 2 -or $got[0] -ne "chip8" -or $got[1] -ne "rom-reader") { $problems.Add("vm-queue rules: Get-SampleVmFiles with both lists: $($got -join ' ')") }
 } finally { Remove-Item -Recurse -Force $qt -ErrorAction SilentlyContinue }
 
 # 1e. One WSL command builds the .play files (RUY-890): dev-setup.md quotes the very string the queue's
@@ -352,6 +366,8 @@ try {
 $devSetup = [IO.File]::ReadAllText((Join-Path $Repo "docs\dev-setup.md"))
 if (-not $devSetup.Contains($script:PlayCommand)) { $problems.Add("docs/dev-setup.md does not quote the queue's play-vm-files command: $($script:PlayCommand)") }
 if (@([regex]::Matches($devSetup, 'wsl -d FedoraLinux-44[^\r\n`]*play-vm-files\.sh') | ForEach-Object { $_.Value } | Sort-Object -Unique).Count -gt 1) { $problems.Add("docs/dev-setup.md gives more than one WSL command for play-vm-files.sh") }
+# Likewise the one command that builds the C samples' binaries (RUY-1531).
+if (-not $devSetup.Contains($script:SampleCommand)) { $problems.Add("docs/dev-setup.md does not quote the queue's sample-vm-files command: $($script:SampleCommand)") }
 
 # 2. the host tests on canned data
 if ($Quick) {
