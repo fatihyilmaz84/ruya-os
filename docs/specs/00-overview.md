@@ -895,3 +895,18 @@ i. **The global's tokens come from the classifier** (*Accepted (architect, 2026-
 7. The image does not rely on systemd's user-session freeze (`SYSTEMD_SLEEP_FREEZE_USER_SESSIONS`): that freeze also stops the shell, which is the compositor, and thaws everything by itself at wake. The NVIDIA package's drop-in `nvidia-suspend-nofreeze.conf` (image/build/40-nvidia.sh) stays on every machine and is not overridden: its reason (nvidia-sleep.sh switches VTs and a frozen display server deadlocks it) holds for the shell too, and a hardware condition would need a generator.
 
 **Consequences.** Every entry path is covered without the shell's help. A game wakes still frozen under the Hub, and an app that sleeps frozen sees no CLOCK_MONOTONIC jump. 01 §2.2 ("apps keep running across suspend") is corrected; 02 §1.6, §1.4 and 03 (Freeze/Thaw) are updated. Stays inside ADR-033 point 3: apps survive sleep, frozen. RUY-1545 closes with RUY-1548. The no-frame sheet of RUY-1186 is needed for RUY-1548's criterion 4.
+
+### ADR-052 — A frozen run never outlives its scope (answers RUY-1551) — *Accepted (architect, 2026-12-06, lead-72)*
+
+**Context.** ruya-session freezes the whole run: the app-run unit and the app's active scopes. The `Exited` event comes only from the unit, whose main process app-run waits for the child and exits with its status. A frozen app-run cannot reap a dead child, so a frozen app killed from outside (SIGKILL, OOM) stayed listed for ever (RUY-1551, VM image 0.0.115). scope.rs sees the scope go (`look`, "scope gone", `run.done = true`) but can only hand on an end that is already held, and nothing is held while the unit lives.
+
+**Decision.**
+1. When the run's attached scope is gone while its unit still lives and the manager answers, scope.rs reports it once (a new `UnitEvent::ScopeGone { unit }` through the same Gate/deliver path as `Exited`). The gone-scope branch of `look` only, not the `missed` branch (a manager that does not answer cannot thaw anything).
+2. `Session::on_event(ScopeGone)` marks the instance `scope_gone`. If the instance or any of its children is frozen, it calls `spawner.thaw(unit)` (the unit and the app's remaining own scopes). If that fails, it calls `spawner.kill(unit)` (cgroup v2 delivers SIGKILL to frozen tasks). A failed reclaim is cancelled first, as in `thaw_one`.
+3. app-run then exits with the real status and the normal path reports it: AppExited "killed" for a signal, "crashed" for a non-zero exit. No FrozenChanged(false) is sent; AppExited is the only signal.
+4. A `scope_gone` instance is never frozen again: Freeze, profile_changed, freeze_if_away and ADR-051's sleep sweep all skip it, so the guard lives in the shared freezer path, not in a caller.
+5. This internal thaw is not a Thaw call: ADR-051 point 3 ("sleeping") does not gate it and it needs no signed-in profile.
+
+Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds the private X server and the bridge, ADR-034/048, and T-457 freezes the run as one whole).
+
+**Consequences.** `Session1.xml` has no new member, only comment text. Spec 03 (Freeze/Thaw, AppExited) and 02 §1.6 get one line each. RUY-1551 is built after RUY-1548: both touch session.rs `freeze_at` and `profile_changed`.
