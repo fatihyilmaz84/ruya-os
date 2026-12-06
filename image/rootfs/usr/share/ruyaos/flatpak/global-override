@@ -1,4 +1,4 @@
-# The console's global Flatpak override (ADR-048 A15.2 and its amendment (a); owner decision
+# The console's global Flatpak override (ADR-048 A15.2 and its amendments (a) and (i); owner decision
 # RUY-1451, measured by RUY-1452). It withdraws from every app, of every installation, the
 # permissions that reach code running outside the sandbox as the profile user. There is no re-grant:
 # no RuyaOS code writes a positive escape into any override, and no user override is read
@@ -8,14 +8,18 @@
 # `flatpak override --system` writes for:
 #   --no-talk-name=org.freedesktop.Flatpak --no-talk-name=org.freedesktop.systemd1
 #   --nosocket=session-bus --nosocket=system-bus
-#   --nofilesystem=host --nofilesystem=host-os --nofilesystem=home --nofilesystem=xdg-config
-#   --nofilesystem=xdg-data --nofilesystem=xdg-run/bus --nofilesystem=xdg-run/systemd
+#   --nofilesystem=host --nofilesystem=host-os --nofilesystem=host-root --nofilesystem=home
+#   --nofilesystem=xdg-config --nofilesystem=xdg-data --nofilesystem=xdg-run
+#   --nofilesystem=xdg-run/bus --nofilesystem=xdg-run/systemd
+#   --nofilesystem=/var --nofilesystem=/run --nofilesystem=/var/run
 # Exactly image/security-baseline.json "flatpak_global_denies", checked by
-# scripts/lint-flatpak-global.ps1. A negation removes only the identical token: the other spellings
-# are negated per app (amendment (b)).
+# scripts/lint-flatpak-global.ps1. The filesystem denies are ruya_flatpak::escape's projection onto
+# Flatpak's bare tokens (amendment (i): every token Flatpak accepts that escapes in every mode, in
+# the form Flatpak stores it; `~` is stored as `home`, and `/`, which Flatpak refuses, is left out).
+# A negation removes only the identical token: the other spellings are negated per app (amendment (b)).
 [Context]
 sockets=!session-bus;!system-bus;
-filesystems=!host;!host-os;!home;!xdg-config;!xdg-data;!xdg-run/bus;!xdg-run/systemd;
+filesystems=!host;!host-os;!host-root;!home;!xdg-config;!xdg-data;!xdg-run;!xdg-run/bus;!xdg-run/systemd;!/var;!/run;!/var/run;
 
 [Session Bus Policy]
 org.freedesktop.Flatpak=none

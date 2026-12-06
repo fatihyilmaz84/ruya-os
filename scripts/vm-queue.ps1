@@ -88,7 +88,7 @@ $scp = @($o + @("-P", "2222"))
 # sources it as $here/lib/vm-flatpak-rt.sh: the same place as in the repository.
 $rtLib = Join-Path $PSScriptRoot "lib\vm-flatpak-rt.sh"
 $files = Get-ChildItem $PSScriptRoot -Include "vm-*.sh", "vm-*.qml", "vm-*.py", "vm_*.py" -Recurse | Where-Object { $_.FullName -ne $rtLib } | ForEach-Object { $_.FullName }
-$files += (Join-Path $Repo "image\security-baseline.json")   # vm-security-check.sh reads it next to itself
+$files += (Join-Path $Repo "image\security-baseline.json")   # vm-security-check.sh and vm-platform-check.sh sandbox read it next to themselves
 $files += (Join-Path $Repo "samples\hello-runner\run-windows.py")   # vm-runner-check.sh sample runs it (RUY-36)
 # The .play checks find the sample package and ruya-pack in /root (scripts/play-vm-files.sh builds them);
 # without both, those checks are SKIPPED below.

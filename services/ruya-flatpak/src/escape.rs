@@ -1,9 +1,11 @@
-//! The sandbox floor's per-app half (ADR-048 A15 amendment (b) and (g), RUY-1482): which entries of
-//! a Flatpak metadata or override keyfile reach code outside the sandbox, so the console negates
-//! them in the app's own override. The global override (`flatpak_global_denies`, amendment (a))
-//! negates its tokens for every app, but a negation removes only the identical token: every other
-//! spelling of an escape is negated per app, from the metadata about to be deployed, by
-//! `ruya-store`. Pure: keyfile text in, negation arguments out.
+//! The sandbox floor (ADR-048 A15 amendment (b), (g) and (i); RUY-1482, RUY-1512): which entries of
+//! a Flatpak metadata or override keyfile reach code outside the sandbox. The classes below are the
+//! one source. The global override (`flatpak_global_denies`) is their finite projection: every bare
+//! token Flatpak accepts ([`FLATPAK_TOKENS`]) that escapes in every mode, in the form Flatpak
+//! stores it, plus the socket and talk-name denies ([`GLOBAL_DENIES`], a test holds the two
+//! equal). A negation removes only the identical token, so every other spelling of an escape is
+//! negated per app, from the metadata about to be deployed, by `ruya-store`. Pure: keyfile text in,
+//! negation arguments out.
 //!
 //! The classes (each spelling with its mode, a later entry never saving an earlier one):
 //! - every `xdg-run` entry (bare, `xdg-run/`, any subpath), in any mode, except the baseline's
@@ -12,25 +14,25 @@
 //!   token, [`REMOVABLE_MEDIA`] and below in any mode, and [`RUN_DATA_RO`] and below read-only;
 //!   both exceptions only for a clean spelling (no `.`, `..` or empty component);
 //! - a path that contains one of those (`/`, `/var`), in any mode;
-//! - `host`, `host-os` and every spelling of `home` (`~`, `~/`, `home/`), in any mode, as the
-//!   global's identical token;
+//! - `host`, `host-os`, `host-root` and every spelling of `home` (`~`, `~/`, `home/`), in any mode;
 //! - bare `xdg-config` and `xdg-data` (`xdg-config/` included), in any mode;
 //! - every writable entry under a home dot-path (`~/.x`, `home/.x`), under `xdg-config/`,
 //!   `xdg-data/`, `xdg-cache` or `xdg-state`, or under an absolute home path (`/home`,
 //!   `/var/home`, or a path containing them);
 //! - any entry with a `..` component, in any mode (it can lead anywhere);
 //! - any entry with a `\` (Flatpak and GKeyFile unescape it: not classified, fail closed);
-//! - every relative token the allow-list does not name (`host-root`, a token Flatpak learns
-//!   later): kept are only `host-etc`, the XDG user folders (`xdg-download`, ...), home subpaths,
-//!   and the read-only or `xdg-run/app` entries above;
+//! - every relative token the allow-list does not name (a token Flatpak learns later): kept are
+//!   only `host-etc`, the XDG user folders (`xdg-download`, ...), home subpaths, and the read-only
+//!   or `xdg-run/app` entries above;
 //! - the session bus `sockets` the global denies;
 //! - every `[Session Bus Policy]` name that talks to or owns a denied name, a wildcard
 //!   (`org.freedesktop.*`) covering one included.
 //!
 //! Read-only entries outside `/run` and `xdg-run` stay. [`floor`] negates every escape, the global
-//! override's identical tokens included (what the app keeps at most, RUY-1504); [`negations`], the
-//! per-app half, leaves those out; [`filesystem_escapes`] and [`bus_escapes`] name every escape
-//! (a positive per-app entry would beat the global one).
+//! override's own tokens included (what the app keeps at most, RUY-1504); [`negations`], the
+//! per-app half, leaves out what the global negates with the same token, as Flatpak stores it;
+//! [`filesystem_escapes`] and [`bus_escapes`] name every escape (a positive per-app entry would
+//! beat the global one).
 
 use std::collections::BTreeSet;
 
@@ -38,20 +40,62 @@ use ruya_keyfile::{Keyfile, KeyfileError};
 
 /// The global override's denies, as `flatpak override` options: exactly
 /// `image/security-baseline.json` `flatpak_global_denies` (a test holds them equal) and the
-/// image's `global-override` file (`lint-flatpak-global.ps1`).
-pub const GLOBAL_DENIES: [&str; 11] = [
+/// image's `global-override` file (`lint-flatpak-global.ps1`). The `--nofilesystem=` entries are
+/// the classifier's projection onto [`FLATPAK_TOKENS`] (amendment (i); the test
+/// `global_is_the_classifiers_projection`).
+pub const GLOBAL_DENIES: [&str; 16] = [
     "--no-talk-name=org.freedesktop.Flatpak",
     "--no-talk-name=org.freedesktop.systemd1",
     "--nosocket=session-bus",
     "--nosocket=system-bus",
     "--nofilesystem=host",
     "--nofilesystem=host-os",
+    "--nofilesystem=host-root",
     "--nofilesystem=home",
     "--nofilesystem=xdg-config",
     "--nofilesystem=xdg-data",
+    "--nofilesystem=xdg-run",
     "--nofilesystem=xdg-run/bus",
     "--nofilesystem=xdg-run/systemd",
+    "--nofilesystem=/var",
+    "--nofilesystem=/run",
+    "--nofilesystem=/var/run",
 ];
+
+/// One bare `filesystems` token as Flatpak answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlatpakToken {
+    /// The spelling, as an app's metadata or `flatpak override --filesystem=` writes it.
+    pub token: &'static str,
+    /// The form `flatpak override --show` prints it in, or `None` when Flatpak refuses it.
+    pub stored: Option<&'static str>,
+}
+
+/// Flatpak's bare `filesystems` tokens that escape (amendment (i)), as the Flatpak version
+/// `image/security-baseline.json` `flatpak_tokens_version` answers them: exactly the baseline's
+/// `flatpak_tokens` (a test holds them equal); `vm-platform-check.sh sandbox` measures each on the
+/// image. Flatpak's own parser (`flatpak_context_parse_filesystem`) stores `~` as `home` and
+/// refuses `/` ("use --filesystem=host for a similar result").
+pub const FLATPAK_TOKENS: [FlatpakToken; 14] = [
+    token("host", Some("host")),
+    token("host-os", Some("host-os")),
+    token("host-root", Some("host-root")),
+    token("home", Some("home")),
+    token("~", Some("home")),
+    token("xdg-config", Some("xdg-config")),
+    token("xdg-data", Some("xdg-data")),
+    token("xdg-run", Some("xdg-run")),
+    token("xdg-run/bus", Some("xdg-run/bus")),
+    token("xdg-run/systemd", Some("xdg-run/systemd")),
+    token("/", None),
+    token("/var", Some("/var")),
+    token("/run", Some("/run")),
+    token("/var/run", Some("/var/run")),
+];
+
+const fn token(token: &'static str, stored: Option<&'static str>) -> FlatpakToken {
+    FlatpakToken { token, stored }
+}
 
 /// What an app keeps under the runtime folder and `/run`, each the exact token in any mode:
 /// `image/security-baseline.json` `flatpak_run_keep` (a test holds them equal).
@@ -142,14 +186,34 @@ fn denied_names() -> impl Iterator<Item = &'static str> {
         .filter_map(|t| t.strip_prefix("--no-talk-name="))
 }
 
+/// The form Flatpak stores the `filesystems` path `path` in: a bare token's from
+/// [`FLATPAK_TOKENS`] (`~` is `home`), any other path as spelled.
+fn stored_form(path: &str) -> &str {
+    FLATPAK_TOKENS
+        .iter()
+        .find(|t| t.token == path)
+        .and_then(|t| t.stored)
+        .unwrap_or(path)
+}
+
+/// Whether the global override negates what the negation `negation` removes, with the token
+/// Flatpak stores (`--nofilesystem=~` is the global's `!home`).
+fn left_to_the_global(negation: &str) -> bool {
+    match negation.strip_prefix("--nofilesystem=") {
+        Some(path) => global("--nofilesystem", stored_form(path)),
+        None => GLOBAL_DENIES.contains(&negation),
+    }
+}
+
 /// Whether the `filesystems` entry `entry` (with its mode) reaches outside the sandbox: one of the
-/// classes of the module text, the global override's own tokens included.
+/// classes of the module text. The global override's tokens are not looked up: they are this
+/// function's projection (amendment (i)), so a test can hold the global to it.
 pub fn filesystem_escapes(entry: &str) -> bool {
     let (path, mode) = split_mode(entry);
     let writable = mode != Mode::ReadOnly;
     // Flatpak unescapes `\` in the path (`/r\un/dbus` is `/run/dbus`) and GKeyFile unescapes
     // again before it: no spelling with a `\` is classified, every one is negated (fail closed).
-    if path.contains('\\') || global("--nofilesystem", path) {
+    if path.contains('\\') {
         return true;
     }
     let raw: Vec<&str> = path.split('/').collect();
@@ -229,7 +293,7 @@ const USER_DIRS: [&str; 8] = [
 /// named here (one Flatpak may learn later included) are escapes.
 fn relative_escapes(parts: &[&str], clean: bool, writable: bool) -> bool {
     match parts {
-        // A spelling of `home`, which the global negates in every mode.
+        // A spelling of `home`, in every mode.
         ["home" | "~"] => true,
         ["home" | "~", first, ..] => writable && first.starts_with('.'),
         ["xdg-run", "app", _, ..] => !clean,
@@ -311,13 +375,14 @@ pub fn floor(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
 }
 
 /// The per-app floor of a metadata or override keyfile: the [`floor`] minus what the global
-/// override already negates with the identical token ([`GLOBAL_DENIES`]), the negations the
-/// console writes into the app's own override. A text the keyfile reader cannot read is an
-/// error: the caller fails rather than deploy an app whose floor it does not know.
+/// override already negates with the token Flatpak stores ([`GLOBAL_DENIES`]; `~` is the global's
+/// `home`), the negations the console writes into the app's own override. A text the keyfile
+/// reader cannot read is an error: the caller fails rather than deploy an app whose floor it does
+/// not know.
 pub fn negations(keyfile: &str) -> Result<Vec<String>, KeyfileError> {
     Ok(floor(keyfile)?
         .into_iter()
-        .filter(|negation| !GLOBAL_DENIES.contains(&negation.as_str()))
+        .filter(|negation| !left_to_the_global(negation))
         .collect())
 }
 
@@ -342,6 +407,19 @@ mod tests {
     fn kept(entry: &str) {
         assert!(floor_of(entry).is_empty(), "{entry} is kept");
         assert!(!filesystem_escapes(entry), "{entry} is no escape");
+    }
+
+    /// An escape the global override negates itself (amendment (i)): in the floor, never in the
+    /// app's own override.
+    fn global_token(entry: &str) {
+        let path = split_mode(entry).0;
+        assert!(filesystem_escapes(entry), "{entry} is an escape");
+        assert_eq!(
+            floor(&format!("[Context]\nfilesystems={entry};\n")).unwrap(),
+            vec![format!("--nofilesystem={path}")],
+            "{entry} is in the floor"
+        );
+        assert!(floor_of(entry).is_empty(), "{entry}: the global negates it");
     }
 
     #[test]
@@ -396,9 +474,11 @@ mod tests {
 
     #[test]
     fn an_unknown_relative_token_is_an_escape() {
+        // host-root (the whole host at /run/host/root) is the global's since amendment (i).
+        global_token("host-root");
+        global_token("host-root:ro");
         for entry in [
-            "host-root",
-            "host-root:ro",
+            "host-root/",
             "host-etc/x",
             "xdg-foo",
             "xdg-downloads",
@@ -457,11 +537,20 @@ mod tests {
         ] {
             kept(entry);
         }
+        // The bare tokens are the global's since amendment (i); their other spellings are per app.
         for entry in [
             "/run",
             "/run:ro",
-            "/run/",
             "/var/run",
+            "/var/run:create",
+            "xdg-run",
+            "xdg-run:ro",
+        ] {
+            global_token(entry);
+        }
+        for entry in [
+            "/run/",
+            "/var/run/",
             "/run/dbus/system_bus_socket:ro",
             "/run/user/1000/bus",
             "/run/flatpak",
@@ -480,8 +569,6 @@ mod tests {
             "/run//udev",
             "xdg-run/pipewire-0/",
             "xdg-run/pipewire-0-manager",
-            "xdg-run",
-            "xdg-run:ro",
             "xdg-run/",
             "xdg-run/app",
             "xdg-run/app/",
@@ -498,8 +585,12 @@ mod tests {
 
     #[test]
     fn a_path_containing_run_or_a_home_is_an_escape() {
-        for entry in ["/", "/:ro", "//", "/var", "/var:ro", "/var:rw", "/./var"] {
+        // Flatpak refuses `/` (FLATPAK_TOKENS), so the global cannot hold it: it stays per app.
+        for entry in ["/", "/:ro", "//", "/./var", "/var/"] {
             negated(entry);
+        }
+        for entry in ["/var", "/var:ro", "/var:rw"] {
+            global_token(entry);
         }
         for entry in [
             "/var/home",
@@ -525,15 +616,10 @@ mod tests {
 
     #[test]
     fn spellings_of_home_and_the_home_dot_paths() {
-        for entry in [
-            "~",
-            "~/",
-            "home/",
-            "~:ro",
-            "home/:ro",
-            "~/.config",
-            "home/.local/share",
-        ] {
+        // Flatpak stores `~` as `home` (FLATPAK_TOKENS): the global's `!home` negates it.
+        global_token("~");
+        global_token("~:ro");
+        for entry in ["~/", "home/", "home/:ro", "~/.config", "home/.local/share"] {
             negated(entry);
         }
         negated("~/.var/app/x:create");
@@ -605,8 +691,7 @@ mod tests {
             "xdg-run/bus",
             "xdg-run/systemd:ro",
         ] {
-            assert!(filesystem_escapes(entry), "{entry}");
-            assert!(floor_of(entry).is_empty(), "{entry}: the global negates it");
+            global_token(entry);
         }
         // Other spellings are this function's.
         negated("host/");
