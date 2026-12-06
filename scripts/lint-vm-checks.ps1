@@ -126,6 +126,44 @@ try {
     }
 } finally { Remove-Item $gd -ErrorAction SilentlyContinue }
 
+# 1b3. No VM check reaches the host's /usr through /run/host/usr (RUY-1549): the image's global override denies host-os,
+# so the path is not in a sandbox and the line fails on the first image that ships the global (RUY-1515 left one in
+# vm-platform-check.sh). A fixture carries its own interpreter (scripts/lib/vm-flatpak-rt.sh) and runs it by
+# `flatpak run --command=python3`. A line that only tests whether the path is visible says so in a marker
+# `# lint-vm-checks: host-usr-probe` at its end (inside a probe's sh text it is an sh comment); comment lines are skipped.
+function Get-VmHostUsrProblems([string]$Path) {
+    $found = New-Object System.Collections.Generic.List[string]
+    $n = 0
+    foreach ($l in [IO.File]::ReadAllLines($Path)) {
+        $n++
+        if ($l -match '^\s*#') { continue }
+        if ($l -notmatch '/run/host/usr') { continue }
+        if ($l -match '#\s*lint-vm-checks:\s*host-usr-probe\s*$') { continue }
+        $found.Add("${n}: reaches the host's /usr through /run/host/usr, which the global override hides (run the runtime's own program: flatpak run --command=python3; a visibility probe carries # lint-vm-checks: host-usr-probe at its end)")
+    }
+    return $found
+}
+foreach ($f in @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-ChildItem (Join-Path $Scripts "spikes") -Filter "*.sh" -Recurse)) {
+    foreach ($p in @(Get-VmHostUsrProblems $f.FullName)) { $problems.Add("$($f.FullName.Substring($Repo.Length + 1) -replace '\\', '/'):$p") }
+}
+# the rule on fixtures: the path in a command fails, in a probe line with the marker it does not, a marker on another line
+# does not cover it, a comment does not count, and every line is counted
+$hu = Join-Path ([IO.Path]::GetTempPath()) ("ruya-hostusr-" + [guid]::NewGuid().ToString("N") + ".sh")
+try {
+    $huCases = @(
+        @{ name = "command"; want = 1; lines = @('flatpak run --command=sh "$app" -c "PYTHONHOME=/run/host/usr /run/host/usr/bin/python3 -I x"') },
+        @{ name = "probe-marked"; want = 0; lines = @('[ -e /run/host/usr/bin ] && echo visible || echo hidden   # lint-vm-checks: host-usr-probe') },
+        @{ name = "marker-elsewhere"; want = 1; lines = @('# lint-vm-checks: host-usr-probe', '[ -e /run/host/usr/bin ] && echo visible') },
+        @{ name = "comment"; want = 0; lines = @('# the old check ran /run/host/usr/bin/python3') },
+        @{ name = "two-lines"; want = 2; lines = @('a=/run/host/usr/lib64', 'b=/run/host/usr/bin') }
+    )
+    foreach ($c in $huCases) {
+        [IO.File]::WriteAllText($hu, "#!/usr/bin/env bash`n" + ($c.lines -join "`n") + "`n")
+        $got = @(Get-VmHostUsrProblems $hu).Count
+        if ($got -ne $c.want) { $problems.Add("host-usr fixture '$($c.name)': $got finding(s), want $($c.want)") }
+    }
+} finally { Remove-Item $hu -ErrorAction SilentlyContinue }
+
 # 1c. The modes line (RUY-860): the queue reads it, so it must say what the script dispatches.
 foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
     foreach ($p in @(Get-VmModesProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
