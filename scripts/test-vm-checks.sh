@@ -5767,7 +5767,7 @@ out="$(platrr "$rr/none"; echo "exit $?")"
 expect_contains "platform rom-reader: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no rom-reader at $rr/none: build it in FedoraLinux-44"
 expect_contains "platform rom-reader: without the built sample it exits 2" "$out" "exit 2"
 
-#@@ section platform-sandbox
+#@@ section platform-sandbox slow
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
 # with the override in place), the user override's re-grant and Steam's start. One fake over flatpak, systemd-run,
