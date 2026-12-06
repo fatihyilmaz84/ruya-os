@@ -8,6 +8,8 @@
 # vm-library-check.sh play) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
 # when both exist (build them with `$script:PlayCommand in vm-queue-lib.ps1); otherwise they are SKIPPED with that command.
 # vm-play-check.sh launch-windows and bundled also need output\play-vm\hello-play-wine.play.zip (same command).
+# vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
+# copied to /root/ when they exist (build them with `$script:SampleCommand in vm-queue-lib.ps1); without one the check says SKIPPED itself.
 # Output: output\vm-queue\<script>-<mode>.log (full), output\vm-queue\summary.txt (at most 16 lines: every FAIL or SKIPPED line, passes counted when there are many).
 # A check's exit code: 0 PASS, 2 SKIPPED ("not run": a check that cannot run here says so, e.g. steam-pause without Steam), else FAIL.
 # Exits 0 when nothing FAILED. Run it only when no other QEMU is running; never builds an image.
@@ -94,8 +96,18 @@ $files += (Join-Path $Repo "samples\hello-runner\run-windows.py")   # vm-runner-
 # without both, those checks are SKIPPED below.
 $play = Get-PlayVmFiles $Repo
 if ($play.ready) { $files += $play.files }
+# The C samples' binaries (scripts/sample-vm-files.sh builds them, RUY-1531): each that exists goes to /root/. Without
+# one, its check says SKIPPED itself (exit 2) and names the command. scp from Windows drops the exec bit, which the
+# checks test for, so it is set below.
+$sampleBins = @((Get-SampleVmFiles $Repo).files)
+$files += $sampleBins
 & scp @scp @files "root@127.0.0.1:/root/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy helper files to the guest (scp exit $LASTEXITCODE)"); $failed++ }
+elseif ($sampleBins) {
+    $names = ($sampleBins | ForEach-Object { "/root/" + (Split-Path $_ -Leaf) }) -join " "
+    & ssh @o -p 2222 root@127.0.0.1 "chmod +x $names" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL chmod +x the sample binaries on the guest (ssh exit $LASTEXITCODE)"); $failed++ }
+}
 & ssh @o -p 2222 root@127.0.0.1 "mkdir -p /root/lib" 2>&1 | Out-Null
 & scp @scp $rtLib "root@127.0.0.1:/root/lib/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy lib/vm-flatpak-rt.sh to the guest (scp exit $LASTEXITCODE)"); $failed++ }

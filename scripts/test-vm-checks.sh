@@ -3653,6 +3653,52 @@ expect_contains "samples_clean_outputs: another sample is untouched" "$left" "sa
 ! grep -q 'rm -rf "\$p/package' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" && pass "no copy of the sample clean-up outside lib-samples.sh" || fail "a copy of the sample clean-up"
 grep -q 'trap .samples_clean_outputs' "$here/play-vm-files.sh" && grep -q 'output/play-vm' "$here/play-vm-files.sh" && pass "play-vm-files.sh cleans up on exit and writes output/play-vm" || fail "play-vm-files.sh: no clean-up trap or wrong folder"
 
+#@@ section sample-vm-files
+echo "== C sample VM files (RUY-1531) =="
+# scripts/sample-vm-files.sh in a fake repo (a copy of the script, two sample folders) with a fake make that writes the
+# target and a fake cc and pkg-config: the files it writes, what it leaves behind, and the one-line reasons.
+sv="$tmp/sv-root"; svb="$tmp/sv-bin"
+mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$svb"
+cp "$here/sample-vm-files.sh" "$sv/scripts/"
+cat > "$svb/make" <<'EOF'
+#!/bin/bash
+[ "$1" = -C ] || exit 2
+dir=$2; target=$3
+case "$target" in
+    clean) rm -f "$dir/rom-reader" "$dir/chip8" ;;
+    "${FAKE_MAKE_FAIL:-none}") echo "make: *** $target failed"; exit 2 ;;
+    *) printf '#!/bin/sh\n' > "$dir/$target"; chmod +x "$dir/$target" ;;   # a shebang: a Windows host sees no other file as executable
+esac
+EOF
+cat > "$svb/pkg-config" <<'EOF'
+#!/bin/bash
+[ "$1" = --exists ] && [ "$2" != "${FAKE_PKG_MISSING:-none}" ]
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$svb/cc"
+chmod +x "$svb/make" "$svb/pkg-config" "$svb/cc"
+svrun() { (cd "$sv" && PATH="$svb:$PATH" "$@" bash "$sv/scripts/sample-vm-files.sh" 2>&1); }
+svleft() { (cd "$sv" && find samples -type f | tr '\n' ' '); }
+out="$(svrun env)"; rc=$?
+[ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
+[ -x "$sv/output/sample-vm/rom-reader" ] && pass "sample-vm-files: the copies keep the exec bit" || fail "sample-vm-files: rom-reader is not executable"
+[ -z "$(svleft)" ] && ! ls "$sv/output/sample-vm" | grep -q log && pass "sample-vm-files: make clean ran in both sample folders, no build log is left" || fail "sample-vm-files: left $(svleft)"
+rm -rf "$sv/output"
+out="$(svrun env CC=no-such-cc-ruya)"; rc=$?
+[ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] && pass "sample-vm-files: no compiler exits 1 with one line" || fail "sample-vm-files: no compiler: exit $rc, out: $out"
+expect_contains "sample-vm-files: the line names the compiler" "$out" "no no-such-cc-ruya"
+[ ! -e "$sv/output/sample-vm/rom-reader" ] && pass "sample-vm-files: no compiler builds nothing" || fail "sample-vm-files: no compiler wrote a binary"
+out="$(svrun env FAKE_PKG_MISSING=sdl3)"; rc=$?
+[ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] && pass "sample-vm-files: no SDL3 exits 1 with one line" || fail "sample-vm-files: no sdl3: exit $rc, out: $out"
+expect_contains "sample-vm-files: the line names the module" "$out" "finds no sdl3"
+# chip8 fails after rom-reader was built: rom-reader stays usable, a stale chip8 is gone, the sample folders are clean.
+mkdir -p "$sv/output/sample-vm"; printf 'old' > "$sv/output/sample-vm/chip8"
+out="$(svrun env FAKE_MAKE_FAIL=chip8)"; rc=$?
+[ "$rc" = 1 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ ! -e "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: a failed chip8 build keeps rom-reader and removes a stale chip8" || fail "sample-vm-files: chip8 failure: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1)"
+expect_contains "sample-vm-files: the failure names the sample" "$out" "samples/chip8 chip8 failed"
+[ -z "$(svleft)" ] && pass "sample-vm-files: a failed build still cleans the sample folders" || fail "sample-vm-files: after a failure left $(svleft)"
+# the one place that builds them is the one the queue names
+grep -q 'trap clean EXIT' "$here/sample-vm-files.sh" && grep -q 'output/sample-vm' "$here/sample-vm-files.sh" && pass "sample-vm-files.sh cleans up on exit and writes output/sample-vm" || fail "sample-vm-files.sh: no clean-up trap or wrong folder"
+
 #@@ section runner-play
 echo "== vm-runner-check.sh: the Play platform on /usr (RUY-34) =="
 # A fake image under $rr: the real tmpfiles file, a launcher, one Proton and one Wine runner, ruya-pack and
