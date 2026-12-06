@@ -144,6 +144,8 @@ static void test_registers_and_alu(void)
     CHECK(m.v[1] == 6 && m.v[0xF] == 1);
     RUN(m, 0x6109, 0x6203, 0x8127);
     CHECK(m.v[1] == 0xFA && m.v[0xF] == 0);
+    RUN(m, 0x6105, 0x6205, 0x8127); /* equal values: no borrow, VF is 1 */
+    CHECK(m.v[1] == 0 && m.v[0xF] == 1);
     /* 8XY6 and 8XYE shift VX in place; VY is not read (the quirk the README names). */
     RUN(m, 0x6107, 0x6220, 0x8126);
     CHECK(m.v[1] == 3 && m.v[0xF] == 1 && m.v[2] == 0x20);
@@ -179,6 +181,16 @@ static void test_index_random_and_memory(void)
     /* FX1E adds VX and leaves VF alone (the quirk). */
     RUN(a, 0xA0FF, 0x6F00, 0x6102, 0xF11E);
     CHECK(a.i == 0x101 && a.v[0xF] == 0);
+    /* I wraps round the 4096 bytes, so the machine always holds an I that a save restores (an I
+     * of 0x1001 was written and then refused by chip8_restore). */
+    {
+        uint8_t buf[CHIP8_SAVE_SIZE];
+        Chip8 back;
+        RUN(a, 0xAFFF, 0x6002, 0xF01E);
+        CHECK(a.i == 0x001);
+        CHECK(chip8_serialise(&a, buf, sizeof buf) == CHIP8_SAVE_SIZE && chip8_restore(&back, buf, sizeof buf) == 0 &&
+              back.i == 0x001);
+    }
     /* FX29: the glyph of the low nibble of VX. */
     RUN(a, 0x612A, 0xF129);
     CHECK(a.i == 0x0A * 5);

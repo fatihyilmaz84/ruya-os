@@ -47,6 +47,7 @@
 #define LIFECYCLE "org.ruyaos.Platform1.Lifecycle"
 
 #define SYSTEM_ID "chip8" /* the systems.toml id */
+#define HELD_TRIES 3      /* ListRoms("held") before a started app asks the player (get_rom) */
 #define SAFE_Y 54.0f      /* 5 % of the 1080 rows stay free at the top and bottom (docs/specs/04) */
 #define PIXEL 24.0f       /* one CHIP-8 pixel is 24 x 24 of the 1920 x 1080 canvas */
 #define FRAME_NS (1000000000ull / 60)
@@ -290,10 +291,28 @@ static int get_rom(struct app *a, enum mode mode, struct door_rom *rom, char *me
         return 1;
     }
     if (mode != MODE_PICK) {
-        if (door_held(a->bus, SYSTEM_ID, rom, message, cap) == 0)
+        int r = door_held(a->bus, SYSTEM_ID, rom, message, cap);
+        if (r == 0)
             return 0;
         if (mode == MODE_HELD)
             return 1;
+        /* The console may bind the ROM the player started us with a moment after we start
+         * (docs/developers/roms.md, "Started to play a ROM"): ask again a few times, 600 ms apart,
+         * before asking the player. That is 3 ListRoms calls in all, inside the burst of 10 that
+         * Register, ListRoms and OpenRom share. A HeldChanged signal will replace this (ADR-048 A15,
+         * RUY-1455). The mock cannot simulate a launch grant, so the retry is only tested as far as
+         * nothing being held. */
+        for (int attempt = 2; r == DOOR_NOTHING_HELD && attempt <= HELD_TRIES; attempt++) {
+            printf("chip8: %s (try %d of %d in 600 ms)\n", message, attempt, HELD_TRIES);
+            for (int slice = 0; slice < 6; slice++) {
+                if (!keep_waiting(a))
+                    return 1; /* stopped: `message` is the last answer */
+                usleep(100000);
+            }
+            r = door_held(a->bus, SYSTEM_ID, rom, message, cap);
+            if (r == 0)
+                return 0;
+        }
         printf("chip8: %s\n", message); /* nothing was given: ask */
     }
     return door_pick(a->bus, SYSTEM_ID, keep_waiting, a, rom, message, cap);
@@ -318,7 +337,9 @@ static unsigned pad_keys(SDL_Gamepad *pad)
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
         if (SDL_GetGamepadButton(pad, map[i].button))
             keys |= 1u << map[i].key;
-    /* The left stick works like the D-pad, past a dead zone of 0.5 (docs/developers/controller-input.md). */
+    /* The left stick acts as a button here (a key is down or up), so its threshold is half the
+     * travel; that is not the 20 % dead zone of controller-input.md rule 5, which is for a stick
+     * that moves something by how far it is pushed. The triggers use the same half-way point. */
     if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) < -16384)
         keys |= 1u << 4;
     if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) > 16384)

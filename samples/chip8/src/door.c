@@ -37,6 +37,17 @@ static void say(char *message, size_t cap, const char *text)
     snprintf(message, cap, "%s", text);
 }
 
+/* Says why a call answered something other than "ok". "rate-limited" and "busy" are the console
+ * asking the app to wait (the per-instance budget Register, ListRoms, OpenRom and SaveDone share, an
+ * open request): they say so, and `fallback` is for every other status. */
+static void refused(const char *status, const char *fallback, char *message, size_t cap)
+{
+    if (strcmp(status, "rate-limited") == 0 || strcmp(status, "busy") == 0)
+        say(message, cap, "The console is busy; try again shortly.");
+    else
+        say(message, cap, fallback);
+}
+
 /* Says why a call failed, telling "no service" apart. */
 static void call_failed(const sd_bus_error *error, char *message, size_t cap)
 {
@@ -80,7 +91,7 @@ static int open_rom(sd_bus *bus, const char *id, struct door_rom *rom, char *mes
         goto fail;
     }
     if (strcmp(status, "ok") != 0) {
-        say(message, cap, "The console did not give this app that game.");
+        refused(status, "The console did not give this app that game.", message, cap);
         goto fail;
     }
     r = sd_bus_message_enter_container(reply, 'a', "(sh)");
@@ -151,7 +162,7 @@ int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg
         goto out;
     }
     if (strcmp(status, "ok") != 0) { /* not-allowed: not the signed-in profile; busy; ... */
-        say(message, cap, "The console could not ask you for a game right now.");
+        refused(status, "The console could not ask you for a game right now.", message, cap);
         goto out;
     }
 
@@ -241,7 +252,7 @@ int door_held(sd_bus *bus, const char *system, struct door_rom *rom, char *messa
         goto out;
     }
     if (strcmp(status, "ok") != 0) {
-        say(message, cap, "The console did not say which game this app was given.");
+        refused(status, "The console did not say which game this app was given.", message, cap);
         goto out;
     }
     r = sd_bus_message_enter_container(reply, 'a', "a{sv}");
@@ -258,6 +269,7 @@ int door_held(sd_bus *bus, const char *system, struct door_rom *rom, char *messa
     }
     if (!wanted[0]) {
         say(message, cap, "No CHIP-8 game was given to this app.");
+        out = DOOR_NOTHING_HELD;
         goto out;
     }
     out = open_rom(bus, wanted, rom, message, cap);

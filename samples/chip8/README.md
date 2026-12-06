@@ -15,7 +15,8 @@ CHIP-8 is the system `chip8` of the console's `systems.toml` (the extension `.ch
 | What the guide asks | Where it is here |
 |---|---|
 | Ask for a ROM (`pick`), set up the `RomAccessResponse` match first, `cancelled` is every no | `door_pick` in `src/door.c` |
-| Take the ROM the app was started with: `ListRoms("held")`, then `OpenRom` | `door_held`, `open_rom` |
+| Take the ROM the app was started with: `ListRoms("held")`, then `OpenRom`. Started with nothing held, ask again twice, 600 ms apart, before asking the player (the grant may be bound a moment after start; `get_rom`; a `HeldChanged` signal will replace it, and the developer mock cannot simulate a launch grant, so the retry is only tested as far as "nothing held") | `door_held`, `open_rom`, `get_rom` |
+| `hash` requests (ask for a ROM you know by its SHA-1) | not demonstrated: the sample does `pick` and held; see [ROMs](../../docs/developers/roms.md) |
 | Read the member from its fd (never a path), refuse what does not fit | `open_rom` |
 | Say a plain sentence when there is no ROM, then leave with exit 0 | `show_message` in `src/main.c` |
 | Wait without freezing: the window keeps its events, the request is cancelled when the app is stopped | `keep_waiting`, `CancelRomAccess` in `door_pick` |

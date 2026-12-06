@@ -115,7 +115,9 @@ static int fx(Chip8 *m, unsigned x, unsigned nn)
         break;
     case 0x15: m->dt = m->v[x]; break;
     case 0x18: m->st = m->v[x]; break;
-    case 0x1E: m->i = (uint16_t)(m->i + m->v[x]); break; /* VF is not touched */
+    case 0x1E: /* VF is not touched; I wraps round the 4096 bytes, so a save always holds a valid I */
+        m->i = (uint16_t)((m->i + m->v[x]) & (CHIP8_MEM - 1));
+        break;
     case 0x29: m->i = (uint16_t)((m->v[x] & 0xFu) * 5u); break;
     case 0x33:
         m->mem[m->i & (CHIP8_MEM - 1)] = m->v[x] / 100;

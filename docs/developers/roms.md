@@ -76,7 +76,7 @@ Every status is a stable string ([`org.ruyaos.Platform1.xml`](../../api/dbus/org
 | `ListRoms` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `rate-limited`, `failed` |
 | `OpenRom` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `not-found`, `busy`, `rate-limited`, `failed`; `unavailable` (a held entry whose drive is absent) is declared and not returned yet |
 
-Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing.
+Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing. The Roms calls and Lifecycle's `Register` and `SaveDone` draw on the same per-instance budget, so an app that starts, reads and stops quickly spends it on all of them. An entry id is not promised to stay the same when the player deletes an entry and imports it again; a save keyed on it (as [`samples/chip8`](../../samples/chip8/README.md) does) is then not found, and the app starts a new game.
 
 ## Sets: multi-disc and multi-track games
 

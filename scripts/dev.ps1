@@ -1464,7 +1464,7 @@ Checked 2026-11-06.
            files = @{ "samples/chip8/tests/test.ch8" = "x"; "image/rootfs/usr/share/ruyaos/systems.toml" = "x" }; expect = 0; text = "" }
     )
     # RUY-656: apis.json carries the normalised argument signature of each element.
-    $sigXml =$xmlHead + "<method name=`"Do`"><arg name=`"a`" type=`"s`" direction=`"in`"/><arg name=`"b`" type=`"i`"/><arg name=`"r`" type=`"b`" direction=`"out`"/>$stabOk$sinceOk</method>" +
+    $sigXml = $xmlHead + "<method name=`"Do`"><arg name=`"a`" type=`"s`" direction=`"in`"/><arg name=`"b`" type=`"i`"/><arg name=`"r`" type=`"b`" direction=`"out`"/>$stabOk$sinceOk</method>" +
         "<signal name=`"Sig`"><arg name=`"x`" type=`"s`"/><arg name=`"y`" type=`"u`"/>$stabOk$sinceOk</signal>" +
         "<property name=`"Prop`" type=`"as`" access=`"read`">$stabOk$sinceOk</property>" + $xmlTail
     $cases += @(

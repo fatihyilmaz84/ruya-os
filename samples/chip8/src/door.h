@@ -35,7 +35,13 @@ typedef int (*door_keep_waiting)(void *arg);
 int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg, struct door_rom *rom,
               char *message, size_t cap);
 
-/* Reads the ROM of `system` this instance holds already (the one a player started it with). */
+/* door_held's answer when the console lists no ROM of the system: `message` says so. The grant of a
+ * ROM the player started the app with may be bound shortly after the app starts, so a caller that
+ * was launched asks again a few times before it asks the player (src/main.c). */
+#define DOOR_NOTHING_HELD 2
+
+/* Reads the ROM of `system` this instance holds already (the one a player started it with). 0,
+ * DOOR_NOTHING_HELD, or 1 for every other failure. */
 int door_held(sd_bus *bus, const char *system, struct door_rom *rom, char *message, size_t cap);
 
 #endif
