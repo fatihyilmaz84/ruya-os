@@ -280,6 +280,7 @@ Shell icons come from Google's **Material Symbols Rounded** (Apache-2.0), bundle
 9. **A seat outlives a lost pad for 60 s** (owner 2026-11-13 for player 1, 2026-11-14 for every player).
    - The same pad coming back within the minute is the same player, with the same pad number.
    - Player 1's loss pauses the app as if the Hub had opened. After the minute, player 1 is put on another pad through the prompt's Move.
+   - **Player 1's own pad returns silently (owner 2026-12-06, RUY-1542).** Seat 1 remembers its last pad id after the minute: the same stable id coming back while the same profile is still signed in is seated as player 1 again with no prompt (the game's virtual pad rebinds; no new device). A different pad still goes through the prompt's Move. Players 2 to 4 are not remembered. Found on the Dell: after a suspend the pad came back at 14:33, drove the Hub as the navigator, and the game stayed without input for hours. Built by RUY-1547.
    - The other players leave after the minute.
 10. **Joins last the session.** A player leaves through sign-out, the end of their seat or (once designed) Leave in the Hub.
 11. **What a player's profile means** (owner 2026-11-07, unchanged):
