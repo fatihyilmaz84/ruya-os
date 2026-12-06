@@ -75,7 +75,7 @@ def save_atomic(path: str, data: bytes) -> None:
         os.close(dfd)
 ```
 
-On load: if the save is missing or fails its checksum, fall back to the `.bak`. A checksum or version field at the start of your save makes that easy.
+On load: if the save is missing or fails its checksum, fall back to the `.bak`. A checksum or version field at the start of your save makes that easy. An emulator keeps one save per ROM: [`samples/chip8`](../../samples/chip8/README.md) names it by the door's entry id (`$XDG_DATA_HOME/saves/<entry id>.state`, never by the ROM's file name), holds the whole machine and a CRC-32 in it, and does not use a save made by another program.
 
 The same in C, which is **the sample game's own code** (`samples/hello-game/src/save.c`; the tests in `samples/hello-game/tests/test_game.c` cover it: a first save has no `.bak`, the second keeps the first as the `.bak`, a torn newest file falls back to the `.bak`, no temporary file is left):
 

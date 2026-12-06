@@ -1453,8 +1453,18 @@ Checked 2026-11-06.
         @{ name = "a sample manifest that only names the console's id in its app-id"; a = $chapter; other = $other;
            files = (& $runnerFiles "{`"app-id`":`"org.ruyaos.Play.Runner.Tool`",`"command`":`"x`"}`n"); expect = 0; text = "" }
     )
+    # RUY-1315: samples/chip8's test ROM is never shipped: a .ch8 anywhere under image/ is a finding
+    # (any case), a .ch8 elsewhere (the sample's own folder) is not.
+    $cases += @(
+        @{ name = "a .ch8 file under image/"; a = $chapter; other = $other;
+           files = @{ "image/rootfs/usr/share/ruyaos/roms/test.ch8" = "x" }; expect = 1; text = "image/rootfs/usr/share/ruyaos/roms/test.ch8: is a CHIP-8 ROM under image/" },
+        @{ name = "a .CH8 file under image/ in any case"; a = $chapter; other = $other;
+           files = @{ "image/play/Game.CH8" = "x" }; expect = 1; text = "image/play/Game.CH8: is a CHIP-8 ROM under image/" },
+        @{ name = "a .ch8 file in the sample's folder and other files under image/"; a = $chapter; other = $other;
+           files = @{ "samples/chip8/tests/test.ch8" = "x"; "image/rootfs/usr/share/ruyaos/systems.toml" = "x" }; expect = 0; text = "" }
+    )
     # RUY-656: apis.json carries the normalised argument signature of each element.
-    $sigXml = $xmlHead + "<method name=`"Do`"><arg name=`"a`" type=`"s`" direction=`"in`"/><arg name=`"b`" type=`"i`"/><arg name=`"r`" type=`"b`" direction=`"out`"/>$stabOk$sinceOk</method>" +
+    $sigXml =$xmlHead + "<method name=`"Do`"><arg name=`"a`" type=`"s`" direction=`"in`"/><arg name=`"b`" type=`"i`"/><arg name=`"r`" type=`"b`" direction=`"out`"/>$stabOk$sinceOk</method>" +
         "<signal name=`"Sig`"><arg name=`"x`" type=`"s`"/><arg name=`"y`" type=`"u`"/>$stabOk$sinceOk</signal>" +
         "<property name=`"Prop`" type=`"as`" access=`"read`">$stabOk$sinceOk</property>" + $xmlTail
     $cases += @(

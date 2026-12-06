@@ -21,6 +21,7 @@
 #     untagged element is private). Stability must be experimental, stable or deprecated;
 #     org.ruyaos.Since must be an integer; and "<Interface>.<Member>" must appear in a code span
 #     in a chapter other than api-surface.md;
+#   - no .ch8 file under <Repo>/image (RUY-1315: samples/chip8's test ROM is never shipped);
 #   - samples (-Samples only): `make -C samples/<name> test` for every sample with a Makefile; a
 #     failing test or a missing make is a finding. Without -Samples the lint prints
 #     "samples not built (use -Samples)" and stays green. -SkipSample <name>,... leaves out samples
@@ -547,6 +548,17 @@ if ($runnerManifests.Count -gt 0) {
             if ($ext.'no-autodownload' -ne $true) { Fail $rel "$id must set no-autodownload to true" }
             if (-not $ext.directory) { Fail $rel "$id has no directory" }
         }
+    }
+}
+
+# --- no CHIP-8 test ROM in the image (RUY-1315) ------------------------------------------------
+# samples/chip8 ships a test ROM of its own (CC0) for its tests and for nothing else: no .ch8 file may
+# sit under image/ (the image holds no ROM: the player brings theirs, ADR-048).
+$imageRoot = Join-Path $Repo "image"
+if (Test-Path $imageRoot) {
+    foreach ($f in (Get-ChildItem $imageRoot -Recurse -File -Force | Where-Object { $_.Extension -ieq ".ch8" })) {
+        $rel = "image/" + $f.FullName.Substring((Resolve-Path $imageRoot).Path.Length).TrimStart('\', '/').Replace('\', '/')
+        Fail $rel "is a CHIP-8 ROM under image/: the sample's test ROM is never shipped (samples/chip8/README.md)"
     }
 }
 

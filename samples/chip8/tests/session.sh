@@ -1,0 +1,226 @@
+#!/bin/sh
+# SPDX-License-Identifier: CC0-1.0
+#
+# The steps of `make test`, inside the private bus of tests/run.sh: session.sh <sample> <mock>.
+# The player runs headless (--headless <frames>: no window, no SDL) and uses the system bus as on
+# a console; here that is the private bus. The scenario's collection (tests/scenario.json) holds
+# the test ROM and four files that are not CHIP-8 programs (too big, empty, a two-file set, a
+# program of exactly the largest size).
+set -eu
+
+here=$1
+mock=$2
+player="$here/chip8"
+work=$(mktemp -d)
+mock_pid=
+player_pid=
+cleanup() {
+    [ -z "$player_pid" ] || kill "$player_pid" 2>/dev/null || true
+    [ -z "$mock_pid" ] || kill "$mock_pid" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+export XDG_DATA_HOME="$work/data"
+mkdir -p "$XDG_DATA_HOME"
+test_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c1
+big_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c2
+empty_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c3
+pair_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c4
+exact_id=c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c5
+state="$XDG_DATA_HOME/saves/$test_id.state"
+# The display of the test ROM after 60 frames: the same hash tests/test-core.c holds, from a machine
+# that has no save and the seed 1 (what --headless starts with).
+hash60=c22c935b
+
+fail() {
+    echo "chip8 test: FAILED: $*" >&2
+    for log in "$work"/*.log; do
+        [ -f "$log" ] || continue
+        echo "--- $(basename "$log")" >&2
+        cat "$log" >&2
+    done
+    exit 1
+}
+
+# wait_for <log> <text>: until the text is in the log, at most 10 s.
+wait_for() {
+    i=0
+    while ! grep -qF -- "$2" "$work/$1" 2>/dev/null; do
+        i=$((i + 1))
+        [ "$i" -le 100 ] || fail "'$2' did not appear in $1 within 10 s"
+        sleep 0.1
+    done
+}
+
+# has <log> <text>: the text is in the finished log.
+has() {
+    grep -qF -- "$2" "$work/$1" || fail "'$2' is not in $1"
+}
+
+# lacks <log> <text>: it is not.
+lacks() {
+    if grep -qF -- "$2" "$work/$1"; then fail "'$2' is in $1"; fi
+}
+
+# finish <log>: waits for the player and wants exit status 0.
+finish() {
+    code=0
+    wait "$player_pid" || code=$?
+    player_pid=
+    [ "$code" -eq 0 ] || fail "the player exited $code ($1)"
+}
+
+# settle: the console answers one app instance a burst of 10 calls, then 2 a second (rate-limited
+# after that, as a flood would be). A run of the player makes 3 or 4 calls (Register, ListRoms or
+# RequestRomAccess, OpenRom, SaveDone), so each waits 2 seconds for the calls it spent.
+settle() {
+    sleep 2
+}
+
+# answer <choice> [<id>|--app <app>]: the player's answer to the one request waiting.
+answer() {
+    got=$("$mock" answer "$@" 2>> "$work/mock.log") || fail "the mock could not answer ($*)"
+    [ "$got" = ok ] || fail "AnswerAccess $* answered '$got', not 'ok'"
+}
+
+# The collection's files: the test ROM (made from text by the Makefile), and the others.
+cp "$here/tests/test.ch8" "$work/test.ch8"
+head -c 3585 /dev/zero > "$work/big.ch8"
+head -c 3584 /dev/zero > "$work/exact.ch8"
+cp "$here/tests/scenario.json" "$work/scenario.json"
+
+# 1. No service on the bus: it says so and leaves, exit 0, with nothing saved.
+"$player" --headless 5 > "$work/alone.log" 2>&1 || fail "the player failed with no service"
+has alone.log "no Platform service: running without lifecycle events"
+has alone.log "chip8: The console's game service is not running, so there is no game to play."
+[ ! -e "$XDG_DATA_HOME/saves" ] || [ -z "$(ls "$XDG_DATA_HOME/saves")" ] || fail "it saved with no ROM"
+
+# 2. The mock on the bus. A pick the player answers "only this time": the ROM runs 60 frames and the
+# display is the test ROM's, byte for byte.
+"$mock" --scenario "$work/scenario.json" --state "$work/state" 2> "$work/mock.log" &
+mock_pid=$!
+"$mock" wait 10 2>> "$work/mock.log" || fail "the mock did not start"
+settle
+"$player" --pick --headless 60 > "$work/pick.log" 2>&1 &
+player_pid=$!
+answer once "$test_id"
+finish pick.log
+has pick.log "Register: ok"
+has pick.log "ROM $test_id: 418 bytes"
+has pick.log "save: none, a new game"
+has pick.log "display hash: $hash60 after 60 frames"
+has pick.log "saved $state"
+[ -s "$state" ] || fail "no save was written"
+
+# 3. The instance holds that ROM now (the one a player starts it with): --held needs no asking. It
+# restores the save, and goes on from it.
+settle
+"$player" --held --headless 0 > "$work/held.log" 2>&1 || fail "the player failed reading what it holds"
+has held.log "ROM $test_id: 418 bytes"
+has held.log "save: restored $state"
+has held.log "display hash: $hash60 after 0 frames"
+lacks held.log "RequestRomAccess"
+
+# 4. Stop and start: 30 frames, a save, 30 more frames after the restore: the same display as 60
+# frames in one go. The save before it is kept as the .bak.
+rm -f "$state" "$state.bak"
+settle
+"$player" --held --headless 30 > "$work/half.log" 2>&1 || fail "the player failed (first half)"
+has half.log "save: none, a new game"
+lacks half.log "display hash: $hash60"
+settle
+"$player" --held --headless 30 > "$work/rest.log" 2>&1 || fail "the player failed (second half)"
+has rest.log "save: restored $state"
+has rest.log "display hash: $hash60 after 30 frames"
+[ -s "$state.bak" ] || fail "the first save was not kept as the .bak"
+
+# 5. A damaged save: the .bak is restored, and a save that is not a machine's at all starts anew.
+printf 'not a save' > "$state"
+settle
+"$player" --held --headless 0 > "$work/bak.log" 2>&1 || fail "the player failed with a damaged save"
+has bak.log "is missing or damaged, restored the backup"
+lacks bak.log "display hash: $hash60"
+rm -f "$state" "$state.bak"
+settle
+"$player" --held --headless 0 > "$work/fresh.log" 2>&1 || fail "the player failed with no save"
+has fresh.log "save: none, a new game"
+
+# 6. SIGTERM (what the console sends to stop a game) saves too.
+settle
+"$player" --held --headless -1 > "$work/term.log" 2>&1 &
+player_pid=$!
+wait_for term.log "save: restored"
+rm -f "$state"
+kill -TERM "$player_pid"
+finish term.log
+has term.log "saved $state (sigterm)"
+[ -s "$state" ] || fail "SIGTERM saved nothing"
+
+# 7. Stopping: the console asks it to save, it saves, answers SaveDone and leaves with exit 0. The
+# console ends the instance after it, so the ROM it held is not held any more: this comes after the
+# steps that read it with --held.
+rm -f "$state" "$state.bak"
+settle
+"$player" --held --headless -1 > "$work/stop.log" 2>&1 &
+player_pid=$!
+wait_for stop.log "save: none, a new game"
+got=$("$mock" fire stopping 5000 2>> "$work/mock.log") || fail "Fire stopping failed"
+[ "$got" = saved ] || fail "Fire stopping answered '$got', not 'saved'"
+finish stop.log
+has stop.log "Stopping: saving"
+has stop.log "saved $state (stopping)"
+has stop.log "SaveDone: ok"
+[ -s "$state" ] || fail "Stopping saved nothing"
+
+# 8. The player says no: it shows a plain message and leaves with exit 0, having opened nothing.
+settle
+RUYA_MOCK_APP=other "$player" --pick --headless 5 > "$work/deny.log" 2>&1 &
+player_pid=$!
+answer deny --app org.example.Other
+finish deny.log
+has deny.log "chip8: No game was chosen, so there is nothing to play."
+lacks deny.log "ROM c8"
+lacks deny.log "saved "
+
+# 9. It is stopped before the player answered: it withdraws the request and leaves, exit 0.
+settle
+"$player" --pick --headless 5 > "$work/early.log" 2>&1 &
+player_pid=$!
+wait_for early.log "Register: ok"
+kill -TERM "$player_pid"
+finish early.log
+has early.log "chip8: Stopped before a game was chosen."
+lacks early.log "ROM c8"
+
+# 10. Nothing was given to this app: --held says so and leaves, exit 0.
+settle
+RUYA_MOCK_APP=other "$player" --held --headless 5 > "$work/none.log" 2>&1 || fail "the player failed holding nothing"
+has none.log "chip8: No CHIP-8 game was given to this app."
+
+# 11. Files that are not CHIP-8 programs: said in plain words, exit 0, nothing run.
+for case in "$big_id|That game is too big for CHIP-8 (3584 bytes at most)." \
+            "$empty_id|That game is empty." \
+            "$pair_id|That is not a single CHIP-8 file, so it cannot be played."; do
+    id=${case%%|*}
+    say=${case#*|}
+    settle
+    "$player" --pick --headless 5 > "$work/refused.log" 2>&1 &
+    player_pid=$!
+    answer once "$id"
+    finish refused.log
+    has refused.log "chip8: $say"
+    lacks refused.log "ROM c8"
+done
+
+# 12. The largest program there is (3584 bytes) is accepted and runs.
+settle
+"$player" --pick --headless 3 > "$work/exact.log" 2>&1 &
+player_pid=$!
+answer once "$exact_id"
+finish exact.log
+has exact.log "ROM $exact_id: 3584 bytes"
+has exact.log "after 3 frames"
+
+echo "chip8 test: ok"

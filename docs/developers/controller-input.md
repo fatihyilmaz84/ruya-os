@@ -16,6 +16,8 @@ A console game is played with a controller from the sofa. This chapter says what
 
 ## Example: SDL 3
 
+An emulator maps the pad to its machine's own keys the same way: [`samples/chip8`](../../samples/chip8/README.md) turns the D-pad, the left stick, the face buttons, the shoulders, the triggers and the stick clicks into CHIP-8's 16 keys (`pad_keys` in `src/main.c`, the table in its README), and reads the keyboard only when no pad is connected.
+
 Open and close pads as they come and go (from `samples/hello-game/src/main.c`):
 
 ```c
