@@ -3,7 +3,7 @@ import QtQuick
 import RuyaShell
 
 // "Uninstall <app>?" (04 §5 Dialog card and Dialog buttons, 02 §1.7, RUY-499): the one dialog of the
-// Options menu's Uninstall… row and of the app page's Uninstall button. A scrim and a `panel` card with
+// Options menu's Uninstall… row and of the app page's Uninstall button. RuyaKit's Dialog card with
 // the question, one line about the saved data (the warning while "Also delete saved data" is on), the
 // toggle, and Cancel (where the focus starts) next to the danger pill, or above it when the two do not
 // fit one row (Turkish at a big UI size). A profile that is not an admin then enters an admin's PIN (the
@@ -33,14 +33,12 @@ import RuyaShell
 //   rollbackFinished(appId, status)   the same for a Rollback: its job ended, or Play refused it
 //
 // Modal: it accepts every key. Back is Cancel, on the PIN pad too (which cancels everything).
-FocusScope {
+DialogCard {
     id: dialog
 
-    property real u: 1
     property string appId: ""
     property string appName: ""
     property var context: null
-    property bool shown: false
     property Item returnTo: null
     // "confirm" | "pin": the PIN pad is up (the card is hidden behind its own scrim).
     property string step: "confirm"
@@ -102,7 +100,7 @@ FocusScope {
 
     // ---- geometry (pixels). The card is the widest child (the 900 u toggle row) plus 120 u, and
     // never wider than the screen minus `spaceXl` each side, so at a big UI size the texts wrap. ----
-    readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - (120 + 2 * Theme.spaceXl) * u))
+    readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
     readonly property real cancelWidth: 300 * u
     readonly property real buttonPad: Theme.spaceL * u
     readonly property string goLabel: rollingBack ? qsTr("Roll back") : deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
@@ -117,7 +115,7 @@ FocusScope {
     // fits (1 whenever it already does), so it never overlaps the hint bar.
     readonly property real bandTop: height * Theme.safeArea
     readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
-    readonly property real fit: Math.min(1, (bandBottom - bandTop) / (card.height + 96 * u))
+    readonly property real fit: Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY))
     readonly property real bandShift: (bandTop + bandBottom) / 2 - height / 2
 
     // The question the card asks, with the app's (cut) name in it.
@@ -207,28 +205,12 @@ FocusScope {
         started(id, play ? false : wipe, context)
     }
 
-    visible: opacity > 0
-    opacity: shown ? 1 : 0
-    enabled: shown
-    Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
-
-    Rectangle {
-        anchors.fill: parent
-        visible: dialog.step === "confirm"
-        color: Theme.scrim
-    }
-
-    Rectangle {
-        objectName: "uninstallPanel"
-        anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: dialog.bandShift }
-        scale: dialog.fit
-        visible: dialog.step === "confirm"
-        width: dialog.contentWidth + 120 * dialog.u
-        height: card.height + 96 * dialog.u
-        radius: Theme.radiusL * dialog.u
-        color: Theme.panel
-        border.color: Theme.glassBorder
-    }
+    panel.objectName: "uninstallPanel"
+    column.objectName: "uninstallCard"
+    column.width: dialog.contentWidth
+    cardShown: dialog.step === "confirm"
+    cardScale: dialog.fit
+    cardShift: dialog.bandShift
 
     // The label of the danger pill, measured: the pill grows with it.
     TextMetrics {
@@ -251,121 +233,112 @@ FocusScope {
         text: dialog.appName
     }
 
-    Column {
-        id: card
-        objectName: "uninstallCard"
-        anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: dialog.bandShift }
-        scale: dialog.fit
-        visible: dialog.step === "confirm"
-        width: dialog.contentWidth
-        spacing: Theme.spaceL * dialog.u
+    Text {
+        id: title
+        objectName: "uninstallTitle"
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
+        text: dialog.titleText(nameMetrics.elidedText)
+        color: Theme.text
+        font.pixelSize: Theme.typeTitle * dialog.u
+        font.weight: Theme.weightDemiBold
+        Accessible.role: Accessible.StaticText
+        Accessible.name: dialog.titleText(dialog.appName)
+    }
+
+    // The data line; with the toggle on, the warning takes its place.
+    Item {
+        width: parent.width
+        height: deleteData.checked ? warning.height : dataLine.height
 
         Text {
-            id: title
-            objectName: "uninstallTitle"
+            id: dataLine
+            objectName: "uninstallLine"
+            visible: !deleteData.checked
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: dialog.titleText(nameMetrics.elidedText)
-            color: Theme.text
-            font.pixelSize: Theme.typeTitle * dialog.u
-            font.weight: Theme.weightDemiBold
-            Accessible.role: Accessible.StaticText
-            Accessible.name: dialog.titleText(dialog.appName)
+            text: dialog.rollingBack ? qsTr("Goes back to version %1. Saved games and settings stay on this console.").arg(Notifications.named(dialog.version))
+                                     : qsTr("Saved data stays on this console.")
+            color: Theme.textDim
+            font.pixelSize: Theme.typeBody * dialog.u
         }
 
-        // The data line; with the toggle on, the warning takes its place.
-        Item {
-            width: parent.width
-            height: deleteData.checked ? warning.height : dataLine.height
-
-            Text {
-                id: dataLine
-                objectName: "uninstallLine"
-                visible: !deleteData.checked
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                text: dialog.rollingBack ? qsTr("Goes back to version %1. Saved games and settings stay on this console.").arg(Notifications.named(dialog.version))
-                                         : qsTr("Saved data stays on this console.")
-                color: Theme.textDim
-                font.pixelSize: Theme.typeBody * dialog.u
-            }
-
-            Row {
-                id: warning
-                objectName: "uninstallWarning"
-                visible: deleteData.checked
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: Theme.spaceS * dialog.u
-
-                Icon {
-                    id: warningIcon
-                    anchors.verticalCenter: parent.verticalCenter
-                    u: dialog.u
-                    name: "warning"
-                    color: Theme.warningText
-                }
-                Text {
-                    objectName: "uninstallWarningText"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, dialog.contentWidth - warningIcon.width - Theme.spaceS * dialog.u)
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    text: qsTr("Saved data of every profile is deleted too. This can't be undone.")
-                    color: Theme.warningText
-                    font.pixelSize: Theme.typeBody * dialog.u
-                }
-            }
-        }
-
-        ToggleRow {
-            id: deleteData
-            objectName: "uninstallDeleteData"
-            visible: !dialog.keepsData
-            width: parent.width
-            u: dialog.u
-            label: qsTr("Also delete saved data")
-            Keys.onDownPressed: { Sfx.navigate(); cancelButton.forceActiveFocus() }
-        }
-
-        Grid {
-            id: buttons
-            objectName: "uninstallButtons"
+        Row {
+            id: warning
+            objectName: "uninstallWarning"
+            visible: deleteData.checked
             anchors.horizontalCenter: parent.horizontalCenter
-            columns: dialog.stacked ? 1 : 2
-            columnSpacing: Theme.spaceM * dialog.u
-            rowSpacing: Theme.spaceS * dialog.u
+            spacing: Theme.spaceS * dialog.u
 
-            DialogButton {
-                id: cancelButton
-                objectName: "uninstallCancel"
-                width: dialog.stacked ? dialog.contentWidth : dialog.cancelWidth
-                text: qsTr("Cancel")
-                onActivated: dialog.cancel()
-                Keys.onUpPressed: if (!dialog.keepsData) { Sfx.navigate(); deleteData.forceActiveFocus() }
-                Keys.onRightPressed: if (!dialog.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
-                Keys.onDownPressed: if (dialog.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
+            Icon {
+                id: warningIcon
+                anchors.verticalCenter: parent.verticalCenter
+                u: dialog.u
+                name: "warning"
+                color: Theme.warningText
             }
-
-            DialogButton {
-                id: goButton
-                objectName: "uninstallGo"
-                width: dialog.stacked ? dialog.contentWidth : Math.min(dialog.goWidth, dialog.contentWidth - dialog.cancelWidth - Theme.spaceM * dialog.u)
-                // dangerFill only for a confirm that destroys data (04 §5 Dialog buttons): a rollback keeps it.
-                danger: !dialog.rollingBack
-                text: dialog.goLabel
-                onActivated: dialog.confirm()
-                Keys.onUpPressed: if (dialog.stacked || !dialog.keepsData) { Sfx.navigate(); (dialog.stacked ? cancelButton : deleteData).forceActiveFocus() }
-                Keys.onLeftPressed: if (!dialog.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
+            Text {
+                objectName: "uninstallWarningText"
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, dialog.contentWidth - warningIcon.width - Theme.spaceS * dialog.u)
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: qsTr("Saved data of every profile is deleted too. This can't be undone.")
+                color: Theme.warningText
+                font.pixelSize: Theme.typeBody * dialog.u
             }
         }
     }
 
-    PinPad {
+    ToggleRow {
+        id: deleteData
+        objectName: "uninstallDeleteData"
+        visible: !dialog.keepsData
+        width: parent.width
+        u: dialog.u
+        label: qsTr("Also delete saved data")
+        Keys.onDownPressed: { Sfx.navigate(); cancelButton.forceActiveFocus() }
+    }
+
+    Grid {
+        id: buttons
+        objectName: "uninstallButtons"
+        anchors.horizontalCenter: parent.horizontalCenter
+        columns: dialog.stacked ? 1 : 2
+        columnSpacing: Theme.spaceM * dialog.u
+        rowSpacing: Theme.spaceS * dialog.u
+
+        DialogButton {
+            id: cancelButton
+            objectName: "uninstallCancel"
+            width: dialog.stacked ? dialog.contentWidth : dialog.cancelWidth
+            text: qsTr("Cancel")
+            onActivated: dialog.cancel()
+            Keys.onUpPressed: if (!dialog.keepsData) { Sfx.navigate(); deleteData.forceActiveFocus() }
+            Keys.onRightPressed: if (!dialog.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
+            Keys.onDownPressed: if (dialog.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
+        }
+
+        DialogButton {
+            id: goButton
+            objectName: "uninstallGo"
+            width: dialog.stacked ? dialog.contentWidth : Math.min(dialog.goWidth, dialog.contentWidth - dialog.cancelWidth - Theme.spaceM * dialog.u)
+            // dangerFill only for a confirm that destroys data (04 §5 Dialog buttons): a rollback keeps it.
+            danger: !dialog.rollingBack
+            text: dialog.goLabel
+            onActivated: dialog.confirm()
+            Keys.onUpPressed: if (dialog.stacked || !dialog.keepsData) { Sfx.navigate(); (dialog.stacked ? cancelButton : deleteData).forceActiveFocus() }
+            Keys.onLeftPressed: if (!dialog.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
+        }
+    }
+
+    // The PIN step: over the card, which hides (`cardShown`).
+    above: PinPad {
         id: pad
         objectName: "uninstallPinPad"
         anchors.fill: parent
@@ -413,6 +386,5 @@ FocusScope {
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key))
             dialog.cancel()
-        event.accepted = true      // modal: nothing leaks to the page or the overlay underneath
     }
 }

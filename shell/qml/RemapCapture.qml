@@ -14,16 +14,15 @@ import RuyaShell
 // also says "Controllers can't be read right now.". A pad's B sends Esc as well as its press on the
 // stream: Esc waits `escGraceMs` for a press before it cancels. After a capture the dialog keeps the
 // keys until that input is released (at least `guardMs`, at most `guardMaxMs`), so the key the same
-// press sent (Enter for A) never reaches the row and opens the capture again.
-FocusScope {
+// press sent (Enter for A) never reaches the row and opens the capture again. RuyaKit's Dialog card, at least
+// 880 u wide.
+DialogCard {
     id: dialog
 
-    property real u: 1
     property string padId: ""
     property string padName: ""         // the short name: "DualSense"
     property string family: ""
     property string source: ""          // the input being remapped
-    property bool shown: false
     property Item returnTo: null
 
     readonly property int timeoutMs: 5000   // the capture's window (not a Theme duration: a time limit)
@@ -172,106 +171,87 @@ FocusScope {
         }
     }
 
-    // Still there (transparent) while it holds the keys after a capture.
+    // Still there (transparent) and taking the keys while it holds them after a capture.
     visible: opacity > 0 || closing
-    opacity: shown ? 1 : 0
-    Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
+    enabled: shown || closing
 
-    Rectangle {
-        anchors.fill: parent
-        color: Theme.scrim
+    panel.objectName: "remapCapturePanel"
+    column.width: Math.max(column.implicitWidth, 880 * dialog.u - 2 * dialog.paddingX)
+
+    Text {
+        objectName: "remapCaptureTitle"
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, dialog.textMax)
+        textFormat: Text.PlainText
+        text: qsTr("Press the new button for %1").arg(GameControls.buttonName(dialog.source, dialog.family))
+        color: Theme.text
+        font.pixelSize: Theme.typeTitle * dialog.u
+        font.weight: Theme.weightDemiBold
+        elide: Text.ElideRight
     }
 
-    Rectangle {
-        objectName: "remapCapturePanel"
-        anchors.centerIn: parent
-        width: Math.max(880 * dialog.u, card.width + 120 * dialog.u)
-        height: card.height + 96 * dialog.u
-        radius: Theme.radiusL * dialog.u
-        color: Theme.panel
-        border.color: Theme.glassBorder
-    }
-
-    Column {
-        id: card
-        anchors.centerIn: parent
+    Row {
+        anchors.horizontalCenter: parent.horizontalCenter
         spacing: Theme.spaceL * dialog.u
 
+        ButtonGlyph {
+            objectName: "remapCaptureSource"
+            anchors.verticalCenter: parent.verticalCenter
+            u: 2 * dialog.u                    // 80 u: glyphSize × 2, this dialog's literal (04 §5)
+            position: dialog.source
+            family: dialog.family
+        }
         Text {
-            objectName: "remapCaptureTitle"
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, 1100 * dialog.u)
-            textFormat: Text.PlainText
-            text: qsTr("Press the new button for %1").arg(GameControls.buttonName(dialog.source, dialog.family))
+            anchors.verticalCenter: parent.verticalCenter
+            text: "→"
             color: Theme.text
             font.pixelSize: Theme.typeTitle * dialog.u
-            font.weight: Theme.weightDemiBold
-            elide: Text.ElideRight
+            font.weight: Theme.weightLight
         }
-
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Theme.spaceL * dialog.u
-
-            ButtonGlyph {
-                objectName: "remapCaptureSource"
-                anchors.verticalCenter: parent.verticalCenter
-                u: 2 * dialog.u                    // 80 u: glyphSize × 2, this dialog's literal (04 §5)
-                position: dialog.source
-                family: dialog.family
-            }
+        Rectangle {
+            objectName: "remapCaptureSlot"
+            anchors.verticalCenter: parent.verticalCenter
+            width: 2 * Theme.glyphSize * dialog.u          // 80 u, as the source glyph
+            height: width
+            radius: width / 2
+            color: "transparent"
+            border.width: Theme.focusRingWidth * dialog.u
+            border.color: Theme.focusRing
             Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "→"
+                anchors.centerIn: parent
+                text: "?"
                 color: Theme.text
                 font.pixelSize: Theme.typeTitle * dialog.u
                 font.weight: Theme.weightLight
             }
-            Rectangle {
-                objectName: "remapCaptureSlot"
-                anchors.verticalCenter: parent.verticalCenter
-                width: 2 * Theme.glyphSize * dialog.u          // 80 u, as the source glyph
-                height: width
-                radius: width / 2
-                color: "transparent"
-                border.width: Theme.focusRingWidth * dialog.u
-                border.color: Theme.focusRing
-                Text {
-                    anchors.centerIn: parent
-                    text: "?"
-                    color: Theme.text
-                    font.pixelSize: Theme.typeTitle * dialog.u
-                    font.weight: Theme.weightLight
-                }
-            }
-        }
-
-        ProgressBar {
-            objectName: "remapCaptureTimer"
-            fillName: "remapCaptureTimerFill"
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 480 * dialog.u
-            u: dialog.u
-            animated: false                  // drained by `remaining`, frame by frame
-            value: dialog.remaining
-        }
-
-        Text {
-            objectName: "remapCaptureDetail"
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, 1100 * dialog.u)
-            textFormat: Text.PlainText          // a pad's own name
-            text: qsTr("Any button on the %1.").arg(dialog.padName)
-            color: Theme.textDim
-            font.pixelSize: Theme.typeBody * dialog.u
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
         }
     }
 
-    // Modal: every key stops here. Esc or Backspace (a keyboard) cancels after the grace period.
+    ProgressBar {
+        objectName: "remapCaptureTimer"
+        fillName: "remapCaptureTimerFill"
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: 480 * dialog.u
+        u: dialog.u
+        animated: false                  // drained by `remaining`, frame by frame
+        value: dialog.remaining
+    }
+
+    Text {
+        objectName: "remapCaptureDetail"
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, dialog.textMax)
+        textFormat: Text.PlainText          // a pad's own name
+        text: qsTr("Any button on the %1.").arg(dialog.padName)
+        color: Theme.textDim
+        font.pixelSize: Theme.typeBody * dialog.u
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
+    }
+
+    // Modal: every key stops here (DialogCard takes the presses, the releases are taken here). Esc or Backspace
+    // (a keyboard) cancels after the grace period.
     Keys.onPressed: event => {
-        event.accepted = true
         if (BackKey.isBackOrBackspace(event.key) && !event.isAutoRepeat && dialog.shown && !dialog.closing
                 && !escTimer.running)
             escTimer.start()
