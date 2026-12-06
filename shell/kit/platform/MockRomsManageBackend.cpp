@@ -1,0 +1,595 @@
+#include "MockRomsManageBackend.h"
+#include "MockDoorConnection.h"
+
+#include <QRegularExpression>
+#include <QTimer>
+
+#include <algorithm>
+#include <tuple>
+
+using namespace ruya::platform1;
+
+namespace {
+
+// The service's limits (services/ruya-platform/src/limits.rs) that its answers depend on.
+constexpr int MaxPage = 500;       // a page, a filter's ids, Delete's ids, EntriesChanged's ids
+constexpr int MaxCandidates = 50;
+constexpr int MaxQuery = 256;      // Candidates' query, FixMatch's title (bytes)
+constexpr int MaxJobId = 64;
+constexpr int MaxSetting = 64;
+
+const QString Ok = QStringLiteral("ok");
+const QString NotAllowed = QStringLiteral("not-allowed");
+const QString InvalidArgument = QStringLiteral("invalid-argument");
+const QString NotFound = QStringLiteral("not-found");
+const QString Busy = QStringLiteral("busy");
+const QString Internal = QStringLiteral("internal");
+
+// What ManageResponse may carry (the shell's answers; never the door's own not-an-app, rate-limited).
+const QStringList Answers = {Ok, QStringLiteral("cancelled"), NotAllowed, InvalidArgument, NotFound, Busy,
+                             QStringLiteral("unavailable"), QStringLiteral("failed")};
+
+bool isEntryId(const QVariant &v)
+{
+    static const QRegularExpression re(QStringLiteral("^[0-9a-f]{32}$"));
+    return v.metaType().id() == QMetaType::QString && re.match(v.toString()).hasMatch();
+}
+
+// A string argument within `maxBytes` and without control characters (the door's arg()).
+bool isPlainText(const QVariant &v, int maxBytes)
+{
+    if (v.metaType().id() != QMetaType::QString)
+        return false;
+    const QString s = v.toString();
+    if (s.toUtf8().size() > maxBytes)
+        return false;
+    return std::none_of(s.cbegin(), s.cend(), [](QChar c) { return c.category() == QChar::Other_Control; });
+}
+
+// 1 to 500 distinct entry ids (a set is one id).
+bool isEntryIds(const QVariant &v)
+{
+    if (v.metaType().id() != QMetaType::QStringList)
+        return false;
+    const QStringList ids = v.toStringList();
+    if (ids.isEmpty() || ids.size() > MaxPage || QSet<QString>(ids.cbegin(), ids.cend()).size() != ids.size())
+        return false;
+    return std::all_of(ids.cbegin(), ids.cend(), [](const QString &id) { return isEntryId(id); });
+}
+
+bool isLocation(const QVariant &v)
+{
+    return (v.metaType().id() == QMetaType::QString && v.toString() == Internal) || isEntryId(v);
+}
+
+QString hexId(quint64 n)
+{
+    return QStringLiteral("%1").arg(n, 32, 16, QLatin1Char('0'));
+}
+
+QVariantMap fileMember(const QString &name, qulonglong size, const QString &sha1)
+{
+    return {{QStringLiteral("name"), name}, {QStringLiteral("size"), size},
+            {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("sha1"), sha1}}}};
+}
+
+QVariantMap romEntry(const QString &id, const QString &title, const QString &system, const QString &region,
+                     const QVariantList &members, const QString &sha1, const QString &match)
+{
+    QVariantMap e{{QStringLiteral("id"), id},
+                  {QStringLiteral("title"), title},
+                  {QStringLiteral("system"), system},
+                  {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("sha1"), sha1}}},
+                  {QStringLiteral("members"), members},
+                  {QStringLiteral("available"), true},
+                  {QStringLiteral("location"), Internal},
+                  {QStringLiteral("identified"), !match.isEmpty()},
+                  {QStringLiteral("match"), match},
+                  {QStringLiteral("added"), qulonglong(1764547200)},
+                  {QStringLiteral("missing"), QStringList()}};
+    if (!region.isEmpty())
+        e.insert(QStringLiteral("region"), region);
+    return e;
+}
+
+QVariantMap row(const QString &match, const QString &title, const QString &system, const QString &region)
+{
+    return {{QStringLiteral("match"), match}, {QStringLiteral("title"), title}, {QStringLiteral("system"), system},
+            {QStringLiteral("region"), region}};
+}
+
+QString sha(char c)
+{
+    return QString(40, QLatin1Char(c));
+}
+
+// The collection's order: system, then title, then id.
+bool collectionOrder(const QVariantMap &a, const QVariantMap &b)
+{
+    const auto key = [](const QVariantMap &e) {
+        return std::make_tuple(e.value(QStringLiteral("system")).toString(), e.value(QStringLiteral("title")).toString(),
+                               e.value(QStringLiteral("id")).toString());
+    };
+    return key(a) < key(b);
+}
+
+bool isAdminOnly(const QString &member)
+{
+    return member == QLatin1String("FixMatch") || member == QLatin1String("Delete") || member == QLatin1String("SetSetting");
+}
+
+} // namespace
+
+MockRomsManageBackend::MockRomsManageBackend(MockDoorConnection *connection, QObject *parent)
+    : DoorBackend(parent)
+    , m_connection(connection)
+{
+    reset();
+}
+
+void MockRomsManageBackend::reset()
+{
+    m_role = QStringLiteral("admin");
+    m_admitted = true;
+    m_failures.clear();
+    m_systems = {{QStringLiteral("nes"), QStringLiteral("Nintendo Entertainment System")},
+                 {QStringLiteral("megadrive"), QStringLiteral("Mega Drive")},
+                 {QStringLiteral("psx"), QStringLiteral("PlayStation")}};
+    // A single file, a three-file one, a multi-disc m3u set (one entry: its descriptor first, the
+    // primary is the first disc's data track), an unidentified dump and one that needs a system.
+    m_entries = {
+        romEntry(QStringLiteral("a1000000000000000000000000000001"), QStringLiteral("Alpha Quest"), QStringLiteral("nes"),
+                 QStringLiteral("Europe"), {fileMember(QStringLiteral("Alpha Quest (Europe).nes"), 40976, sha('a'))}, sha('a'), sha('a')),
+        romEntry(QStringLiteral("b2000000000000000000000000000002"), QStringLiteral("Beta Racer"), QStringLiteral("megadrive"),
+                 QStringLiteral("USA"), {fileMember(QStringLiteral("Beta Racer (USA).md"), 1048576, sha('b'))}, sha('b'), sha('b')),
+        romEntry(QStringLiteral("c3000000000000000000000000000003"), QStringLiteral("Gamma Saga"), QStringLiteral("psx"),
+                 QStringLiteral("Japan"),
+                 {fileMember(QStringLiteral("Gamma Saga.m3u"), 64, sha('1')), fileMember(QStringLiteral("Gamma Saga (Disc 1).cue"), 120, sha('2')),
+                  fileMember(QStringLiteral("Gamma Saga (Disc 1).bin"), 700000000, sha('c')),
+                  fileMember(QStringLiteral("Gamma Saga (Disc 2).cue"), 120, sha('3')),
+                  fileMember(QStringLiteral("Gamma Saga (Disc 2).bin"), 690000000, sha('4'))},
+                 sha('c'), sha('c')),
+        romEntry(QStringLiteral("d4000000000000000000000000000004"), QStringLiteral("unknown-dump"), QStringLiteral("nes"), QString(),
+                 {fileMember(QStringLiteral("unknown-dump.nes"), 24592, sha('d'))}, sha('d'), QString()),
+        romEntry(QStringLiteral("e5000000000000000000000000000005"), QStringLiteral("mystery"), QString(), QString(),
+                 {fileMember(QStringLiteral("mystery.bin"), 2048, sha('e'))}, sha('e'), QString()),
+    };
+    m_ownTitles.clear();
+    m_rows = {row(sha('a'), QStringLiteral("Alpha Quest"), QStringLiteral("nes"), QStringLiteral("Europe")),
+              row(sha('f'), QStringLiteral("Alpha Quest II"), QStringLiteral("nes"), QStringLiteral("Europe")),
+              row(sha('9'), QStringLiteral("Delta Dungeon"), QStringLiteral("nes"), QStringLiteral("USA")),
+              row(sha('b'), QStringLiteral("Beta Racer"), QStringLiteral("megadrive"), QStringLiteral("USA")),
+              row(sha('c'), QStringLiteral("Gamma Saga"), QStringLiteral("psx"), QStringLiteral("Japan"))};
+    m_settings = {{QStringLiteral("artwork"), true}};
+    m_jobs.clear();
+    m_importAvailable = false;
+    m_open = Request();
+    m_replied.clear();
+    m_outbox.clear();
+    m_nextId = 0;
+}
+
+bool MockRomsManageBackend::setRole(const QString &role)
+{
+    if (role != QLatin1String("admin") && role != QLatin1String("standard") && role != QLatin1String("guest"))
+        return false;
+    m_role = role;
+    return true;
+}
+
+void MockRomsManageBackend::setFailure(const QString &member, const QString &status)
+{
+    if (status.isEmpty())
+        m_failures.remove(member);
+    else
+        m_failures.insert(member, status);
+}
+
+// The door's gate (roms_manage.rs admits()), in its order; "" when the caller is let in.
+QString MockRomsManageBackend::gate(const Member &member) const
+{
+    if (!m_admitted)   // the active profile, the admission list and installation, "roms.manage"
+        return NotAllowed;
+    if (m_role == QLatin1String("guest"))
+        return NotAllowed;
+    if (isAdminOnly(QString::fromLatin1(member.name)) && m_role != QLatin1String("admin"))
+        return NotAllowed;
+    return QString();
+}
+
+void MockRomsManageBackend::call(int call, const Member &member, const QVariantList &args)
+{
+    const QString name = QString::fromLatin1(member.name);
+    const QString scripted = m_failures.value(name);
+    QVariantList values;
+    QString status;
+    if (scripted == QLatin1String("not-an-app") || scripted == QLatin1String("rate-limited"))
+        status = scripted;   // the caller's identity and rate come before the gate
+    else
+        status = gate(member);
+    if (status.isEmpty())
+        status = handle(name, args, values);
+    // A request (Delete, StartImport) that opened: its response waits for this reply.
+    const bool opened = status == Ok && (name == QLatin1String("Delete") || name == QLatin1String("StartImport"));
+    const QString request = opened ? values.value(0).toString() : QString();
+    if (status != Ok)
+        values.clear();
+    const Member *m = &member;
+    QTimer::singleShot(0, this, [this, call, m, status, values, opened, request] {
+        reply(call, *m, status, values);
+        if (opened) {
+            m_replied.insert(request);
+            flushResponses();
+        }
+    });
+}
+
+// One member after the gate: the arguments, then a scripted word in GameData1's place, then the
+// collection. `values` receives the out-arguments after status.
+QString MockRomsManageBackend::handle(const QString &name, const QVariantList &args, QVariantList &values)
+{
+    const QString scripted = m_failures.value(name);
+    if (name == QLatin1String("ListEntries")) {
+        const QVariantMap filter = args.value(0).toMap();
+        for (auto it = filter.cbegin(); it != filter.cend(); ++it) {
+            const QString &key = it.key();
+            const QVariant &v = it.value();
+            const bool ok = (key == QLatin1String("system")
+                             && std::any_of(m_systems.cbegin(), m_systems.cend(), [&v](const auto &s) { return v.toString() == s.first && v.metaType().id() == QMetaType::QString; }))
+                            || (key == QLatin1String("ids") && isEntryIds(v)) || (key == QLatin1String("location") && isLocation(v))
+                            || (key == QLatin1String("state") && v.metaType().id() == QMetaType::QString
+                                && QStringList{QStringLiteral("unidentified"), QStringLiteral("needs-system"), QStringLiteral("unavailable")}.contains(v.toString()));
+            if (!ok)
+                return InvalidArgument;
+        }
+        if (!scripted.isEmpty())
+            return scripted;
+        QList<QVariantMap> page;
+        for (const QVariantMap &e : m_entries) {
+            const QString state = filter.value(QStringLiteral("state")).toString();
+            if (filter.contains(QStringLiteral("system")) && e.value(QStringLiteral("system")) != filter.value(QStringLiteral("system")))
+                continue;
+            if (filter.contains(QStringLiteral("ids")) && !filter.value(QStringLiteral("ids")).toStringList().contains(e.value(QStringLiteral("id")).toString()))
+                continue;
+            if (filter.contains(QStringLiteral("location")) && e.value(QStringLiteral("location")) != filter.value(QStringLiteral("location")))
+                continue;
+            if (state == QLatin1String("unidentified") && e.value(QStringLiteral("identified")).toBool())
+                continue;
+            if (state == QLatin1String("needs-system") && !e.value(QStringLiteral("system")).toString().isEmpty())
+                continue;
+            if (state == QLatin1String("unavailable") && e.value(QStringLiteral("available")).toBool())
+                continue;
+            page.append(e);
+        }
+        std::sort(page.begin(), page.end(), collectionOrder);
+        const qsizetype offset = qsizetype(args.value(1).toUInt());
+        const qsizetype limit = qMin<qsizetype>(args.value(2).toUInt(), MaxPage);
+        QVariantList out;
+        for (qsizetype i = offset; i < page.size() && out.size() < limit; ++i)
+            out.append(page.at(i));
+        values = {QVariant(out)};
+        return Ok;
+    }
+    if (name == QLatin1String("ListSystems")) {
+        if (!scripted.isEmpty())
+            return scripted;
+        QVariantList out;
+        for (const auto &s : m_systems) {
+            uint entries = 0;
+            qulonglong bytes = 0;
+            for (const QVariantMap &e : m_entries) {
+                if (e.value(QStringLiteral("system")).toString() != s.first)
+                    continue;
+                ++entries;
+                for (const QVariant &m : e.value(QStringLiteral("members")).toList())
+                    bytes += m.toMap().value(QStringLiteral("size")).toULongLong();
+            }
+            out.append(QVariantMap{{QStringLiteral("id"), s.first}, {QStringLiteral("name"), s.second},
+                                   {QStringLiteral("entries"), entries}, {QStringLiteral("bytes"), bytes}});
+        }
+        values = {QVariant(out)};
+        return Ok;
+    }
+    if (name == QLatin1String("Candidates")) {
+        const QString query = args.value(1).toString();
+        if (!isEntryId(args.value(0)) || (!query.isEmpty() && !isPlainText(args.value(1), MaxQuery)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        const QVariantMap *e = entry(args.value(0).toString());
+        if (!e)
+            return NotFound;
+        values = {QVariant(candidatesFor(*e, query))};
+        return Ok;
+    }
+    if (name == QLatin1String("FixMatch")) {
+        const QVariantMap fix = args.value(1).toMap();
+        if (!isEntryId(args.value(0)) || fix.size() != 1 || fix.first().metaType().id() != QMetaType::QString)
+            return InvalidArgument;
+        const QString key = fix.firstKey();
+        const QString value = fix.first().toString();
+        const bool knownSystem = std::any_of(m_systems.cbegin(), m_systems.cend(), [&value](const auto &s) { return s.first == value; });
+        if ((key == QLatin1String("match") && (value.isEmpty() || !isPlainText(value, 64)))
+            || (key == QLatin1String("system") && !knownSystem) || (key == QLatin1String("title") && !isPlainText(value, MaxQuery))
+            || (key != QLatin1String("match") && key != QLatin1String("system") && key != QLatin1String("title")))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        const QString id = args.value(0).toString();
+        QVariantMap *e = entry(id);
+        if (!e)
+            return NotFound;
+        if (key == QLatin1String("match")) {
+            const QString system = e->value(QStringLiteral("system")).toString();
+            const auto found = std::find_if(m_rows.cbegin(), m_rows.cend(), [&](const QVariantMap &r) {
+                return r.value(QStringLiteral("match")).toString() == value && r.value(QStringLiteral("system")).toString() == system;
+            });
+            if (found == m_rows.cend())
+                return NotFound;
+            e->insert(QStringLiteral("match"), value);
+            e->insert(QStringLiteral("identified"), true);
+            e->insert(QStringLiteral("region"), found->value(QStringLiteral("region")));
+            if (!m_ownTitles.contains(id))
+                e->insert(QStringLiteral("title"), found->value(QStringLiteral("title")));
+        } else if (key == QLatin1String("system")) {
+            e->insert(QStringLiteral("system"), value);
+            e->insert(QStringLiteral("match"), QString());
+            e->insert(QStringLiteral("identified"), false);
+            e->remove(QStringLiteral("region"));
+        } else {
+            e->insert(QStringLiteral("title"), value);
+            m_ownTitles.insert(id);
+        }
+        send("EntriesChanged", {QStringList(), QStringList(), QStringList{id}});
+        return Ok;
+    }
+    if (name == QLatin1String("Delete")) {
+        if (!isEntryIds(args.value(0)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor(QStringLiteral("delete"), args.value(0).toStringList(), values);
+    }
+    if (name == QLatin1String("StartImport")) {
+        const QVariantMap a = args.value(0).toMap();
+        if (a.size() > 1 || (a.size() == 1 && (a.firstKey() != QLatin1String("location") || !isLocation(a.first()))))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor(QStringLiteral("start-import"), {}, values);
+    }
+    if (name == QLatin1String("ListLocations")) {
+        if (!scripted.isEmpty())
+            return scripted;
+        qulonglong bytes = 0;
+        for (const QVariantMap &e : m_entries) {
+            for (const QVariant &m : e.value(QStringLiteral("members")).toList())
+                bytes += m.toMap().value(QStringLiteral("size")).toULongLong();
+        }
+        values = {QVariant(QVariantList{QVariantMap{{QStringLiteral("id"), Internal},
+                                           {QStringLiteral("name"), QString()},
+                                           {QStringLiteral("kind"), Internal},
+                                           {QStringLiteral("present"), true},
+                                           {QStringLiteral("entries"), uint(m_entries.size())},
+                                           {QStringLiteral("bytes"), bytes},
+                                           {QStringLiteral("free"), qulonglong(64) * 1024 * 1024 * 1024}}})};
+        return Ok;
+    }
+    if (name == QLatin1String("GetSettings")) {
+        if (!scripted.isEmpty())
+            return scripted;
+        values = {m_settings};
+        return Ok;
+    }
+    if (name == QLatin1String("SetSetting")) {
+        const QVariant value = args.value(1);
+        if (!isPlainText(args.value(0), MaxSetting) || args.value(0).toString() != QLatin1String("artwork")
+            || value.metaType().id() != QMetaType::Bool)
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        m_settings.insert(QStringLiteral("artwork"), value.toBool());
+        return Ok;
+    }
+    if (name == QLatin1String("ListJobs")) {
+        if (!scripted.isEmpty())
+            return scripted;
+        QVariantList out;
+        for (const QVariantMap &j : m_jobs)
+            out.append(j);
+        values = {QVariant(out)};
+        return Ok;
+    }
+    if (name == QLatin1String("CancelJob")) {
+        if (!isPlainText(args.value(0), MaxJobId) || args.value(0).toString().isEmpty())
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        QVariantMap *j = job(args.value(0).toString());
+        if (!j)
+            return NotFound;
+        // GameData1's rule: an admin any job, any other profile only the jobs it started.
+        if (!j->value(QStringLiteral("mine")).toBool() && m_role != QLatin1String("admin"))
+            return NotAllowed;
+        if (j->value(QStringLiteral("state")).toString() != QLatin1String("finished")) {
+            j->insert(QStringLiteral("state"), QStringLiteral("finished"));
+            j->insert(QStringLiteral("status"), QStringLiteral("cancelled"));
+            send("JobChanged", {*j});
+        }
+        return Ok;
+    }
+    if (name == QLatin1String("ImportAvailable")) {
+        if (!scripted.isEmpty())
+            return scripted;
+        values = {m_importAvailable};
+        return Ok;
+    }
+    return QStringLiteral("failed");
+}
+
+QString MockRomsManageBackend::openRequestFor(const QString &action, const QStringList &ids, QVariantList &values)
+{
+    if (!m_open.id.isEmpty())
+        return Busy;   // one request per instance, across both ROM doors
+    m_open = Request{hexId(++m_nextId), action, ids};
+    values = {m_open.id};
+    return Ok;
+}
+
+bool MockRomsManageBackend::answer(const QString &status)
+{
+    if (m_open.id.isEmpty() || !Answers.contains(status))
+        return false;
+    const Request request = m_open;
+    m_open = Request();
+    QString jobId;
+    if (status == Ok && request.action == QLatin1String("delete")) {
+        QStringList removed;
+        for (const QString &id : request.ids) {
+            const auto it = std::find_if(m_entries.begin(), m_entries.end(),
+                                         [&id](const QVariantMap &e) { return e.value(QStringLiteral("id")).toString() == id; });
+            if (it != m_entries.end()) {
+                m_entries.erase(it);
+                removed.append(id);
+            }
+        }
+        if (!removed.isEmpty())
+            send("EntriesChanged", {QStringList(), removed, QStringList()});
+    } else if (status == Ok && request.action == QLatin1String("start-import")) {
+        jobId = hexId(++m_nextId);
+        const QVariantMap j{{QStringLiteral("id"), jobId},
+                            {QStringLiteral("kind"), QStringLiteral("rom-import")},
+                            {QStringLiteral("title"), QStringLiteral("USB drive")},
+                            {QStringLiteral("state"), QStringLiteral("running")},
+                            {QStringLiteral("status"), QString()},
+                            {QStringLiteral("reason"), QString()},
+                            {QStringLiteral("phase"), QStringLiteral("copying")},
+                            {QStringLiteral("percent"), 0u},
+                            {QStringLiteral("bytes_done"), qulonglong(0)},
+                            {QStringLiteral("bytes_total"), qulonglong(41024)},
+                            {QStringLiteral("rate_bps"), qulonglong(0)},
+                            {QStringLiteral("eta_s"), 0u},
+                            {QStringLiteral("started"), qlonglong(1764547200)},
+                            {QStringLiteral("finished"), qlonglong(0)},
+                            {QStringLiteral("mine"), true}};
+        m_jobs.append(j);
+        send("JobChanged", {j});
+    }
+    m_outbox.append({request.id, status, jobId});
+    flushResponses();
+    return true;
+}
+
+// ManageResponse goes to the instance's connections, registered or not, but never before the request's
+// call replied its id (Platform1.xml; roms_manage.rs replied()).
+void MockRomsManageBackend::flushResponses()
+{
+    for (qsizetype i = 0; i < m_outbox.size();) {
+        const Response r = m_outbox.at(i);
+        if (!m_replied.contains(r.request)) {
+            ++i;
+            continue;
+        }
+        m_outbox.removeAt(i);
+        m_replied.remove(r.request);
+        const Member *m = member(RomsManageInterface, "ManageResponse");
+        QTimer::singleShot(0, this, [this, m, r] { notify(*m, {r.request, r.status, r.job}); });
+    }
+}
+
+void MockRomsManageBackend::send(const char *name, const QVariantList &values)
+{
+    // Lifecycle.Register first, and the gate again at send time (roms_manage.rs recipients()).
+    if (!m_connection || !m_connection->registered || !m_admitted || m_role == QLatin1String("guest"))
+        return;
+    const Member *m = member(RomsManageInterface, name);
+    QTimer::singleShot(0, this, [this, m, values] { notify(*m, values); });
+}
+
+bool MockRomsManageBackend::fire(const QString &event, const QVariant &value)
+{
+    if (event == QLatin1String("entries-changed")) {
+        const QVariantMap v = contractValue(value).toMap();
+        QList<QStringList> lists;
+        qsizetype total = 0;
+        for (const char *key : {"added", "removed", "changed"}) {
+            QStringList ids;
+            for (const QString &id : v.value(QLatin1String(key)).toStringList()) {
+                if (isEntryId(id))
+                    ids.append(id);
+            }
+            total += ids.size();
+            lists.append(ids);
+        }
+        if (total > MaxPage)   // more changed: all three empty, "list again"
+            lists = {QStringList(), QStringList(), QStringList()};
+        send("EntriesChanged", {lists.at(0), lists.at(1), lists.at(2)});
+        return true;
+    }
+    if (event == QLatin1String("job-changed")) {
+        const QVariantMap j = servedRecord(*record("ManageJob"), value.toMap());
+        if (QVariantMap *known = job(j.value(QStringLiteral("id")).toString()))
+            *known = j;
+        else
+            m_jobs.append(j);
+        send("JobChanged", {j});
+        return true;
+    }
+    if (event == QLatin1String("locations-changed")) {
+        send("LocationsChanged", {});
+        return true;
+    }
+    if (event == QLatin1String("import-available")) {
+        m_importAvailable = value.toBool();
+        send("ImportAvailableChanged", {m_importAvailable});
+        return true;
+    }
+    qWarning("ruya-platform-binding: mockFire: no RomsManage event \"%s\"", qPrintable(event));
+    return false;
+}
+
+QVariantMap *MockRomsManageBackend::entry(const QString &id)
+{
+    for (QVariantMap &e : m_entries) {
+        if (e.value(QStringLiteral("id")).toString() == id)
+            return &e;
+    }
+    return nullptr;
+}
+
+QVariantMap *MockRomsManageBackend::job(const QString &id)
+{
+    for (QVariantMap &j : m_jobs) {
+        if (j.value(QStringLiteral("id")).toString() == id)
+            return &j;
+    }
+    return nullptr;
+}
+
+// Candidates: the rows of the entry's system (none for an entry that needs one). A query keeps the rows
+// whose title holds every word of it, case ignored; "" gives the best guesses: the row of the entry's
+// own sha1 first, then rows that share a word with its title.
+QVariantList MockRomsManageBackend::candidatesFor(const QVariantMap &e, const QString &query) const
+{
+    const QString system = e.value(QStringLiteral("system")).toString();
+    const QString own = e.value(QStringLiteral("hashes")).toMap().value(QStringLiteral("sha1")).toString();
+    const QStringList titleWords = e.value(QStringLiteral("title")).toString().toLower().split(QRegularExpression(QStringLiteral("\\W+")), Qt::SkipEmptyParts);
+    const QStringList queryWords = query.toLower().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    QVariantList first;
+    QVariantList rest;
+    for (const QVariantMap &r : m_rows) {
+        if (system.isEmpty() || r.value(QStringLiteral("system")).toString() != system)
+            continue;
+        const QString title = r.value(QStringLiteral("title")).toString().toLower();
+        if (!query.isEmpty()) {
+            if (std::all_of(queryWords.cbegin(), queryWords.cend(), [&title](const QString &w) { return title.contains(w); }))
+                rest.append(r);
+        } else if (r.value(QStringLiteral("match")).toString() == own) {
+            first.append(r);
+        } else if (std::any_of(titleWords.cbegin(), titleWords.cend(), [&title](const QString &w) { return title.contains(w); })) {
+            rest.append(r);
+        }
+    }
+    QVariantList out = first + rest;
+    return out.mid(0, MaxCandidates);
+}

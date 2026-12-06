@@ -1,0 +1,95 @@
+#pragma once
+
+#include "DoorBackend.h"
+
+#include <QHash>
+#include <QList>
+#include <QPointer>
+#include <QSet>
+#include <QStringList>
+#include <QVariantMap>
+
+class MockDoorConnection;
+
+// org.ruyaos.Platform1.RomsManage as ruya-platform serves it (services/ruya-platform/src/roms_manage.rs),
+// over an in-memory collection of five entries in three systems (a three-file single ROM, a multi-disc
+// m3u set, an unidentified dump and an entry that needs a system). What the service does, the mock does:
+// - the gate on every member, before any argument is read: an admitted caller (mockAdmit) that is no
+//   guest (mockRole), then an admin for FixMatch, Delete and SetSetting; anything else "not-allowed";
+// - the arguments' forms ("invalid-argument"), "not-found" for an unknown entry or job;
+// - requests (StartImport, Delete) answer (status, request) at once, one open per instance ("busy");
+//   the shell's answer is the test's (answer()), and ManageResponse goes out only after the call
+//   replied its id;
+// - the signals reach only a connection that called Lifecycle.Register (MockDoorConnection) and still
+//   passes the gate when they are sent; EntriesChanged carries at most 500 ids, else all three empty.
+// A status word set with setFailure() stands for what the service or GameData1 would answer: "not-an-app"
+// and "rate-limited" before the gate (the caller's identity and rate come first), any other word after
+// the door's own checks.
+class MockRomsManageBackend final : public DoorBackend
+{
+    Q_OBJECT
+
+public:
+    explicit MockRomsManageBackend(MockDoorConnection *connection, QObject *parent = nullptr);
+
+    bool isMock() const override { return true; }
+    void call(int call, const ruya::platform1::Member &member, const QVariantList &args) override;
+
+    // Tests only.
+    // "entries-changed" (value: {added, removed, changed}), "job-changed" (value: a ManageJob record,
+    // kept by its id), "locations-changed", "import-available" (value: whether a drive is mounted).
+    // False for an unknown event.
+    bool fire(const QString &event, const QVariant &value);
+    // The caller's profile role: "admin" (the default), "standard" or "guest". False for another word.
+    bool setRole(const QString &role);
+    // Whether the rest of the gate lets the caller in (its profile is the active one, its app is a
+    // listed manager app in the image's installation, "roms.manage" is allowed). True by default.
+    void setAdmitted(bool admitted) { m_admitted = admitted; }
+    void setFailure(const QString &member, const QString &status);
+    // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
+    // "ok" carries it out (Delete removes the entries; StartImport starts an import job). False when no
+    // request is open or the status is no answer.
+    bool answer(const QString &status);
+    QString openRequest() const { return m_open.id; }
+    void reset();
+
+private:
+    struct Request
+    {
+        QString id;
+        QString action;   // "start-import" | "delete"
+        QStringList ids;
+    };
+    struct Response
+    {
+        QString request;
+        QString status;
+        QString job;
+    };
+
+    QString gate(const ruya::platform1::Member &member) const;
+    QString handle(const QString &name, const QVariantList &args, QVariantList &values);
+    QString openRequestFor(const QString &action, const QStringList &ids, QVariantList &values);
+    // A signal of the interface to this connection, if it registered and passes the gate now.
+    void send(const char *name, const QVariantList &values);
+    void flushResponses();
+    QVariantMap *entry(const QString &id);
+    QVariantMap *job(const QString &id);
+    QVariantList candidatesFor(const QVariantMap &entry, const QString &query) const;
+
+    QPointer<MockDoorConnection> m_connection;
+    QString m_role = QStringLiteral("admin");
+    bool m_admitted = true;
+    QHash<QString, QString> m_failures;
+    QList<QPair<QString, QString>> m_systems;   // (id, name), the systems file's order
+    QList<QVariantMap> m_entries;
+    QSet<QString> m_ownTitles;
+    QList<QVariantMap> m_rows;                  // the identification tables' rows (Candidate records)
+    QVariantMap m_settings;
+    QList<QVariantMap> m_jobs;
+    bool m_importAvailable = false;
+    Request m_open;
+    QSet<QString> m_replied;                    // requests whose call replied its id
+    QList<Response> m_outbox;                   // responses waiting for that reply
+    quint64 m_nextId = 0;
+};

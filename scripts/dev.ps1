@@ -1873,8 +1873,11 @@ function Do-Shell {
 # module from that folder offscreen, instantiates every type of the generated qmldir and checks that
 # ThemeSource and the kit's other singletons resolve. RUY-1469: tst_ruyakit_hooks links the shared
 # library and registers test providers (ThemeSource, Sfx, InputSource): the host hooks' own tests.
+# RUY-1407 (ADR-015 A3.1): the same build makes RuyaPlatform (shell\kit\platform), the Platform1 bindings;
+# tst_ruyaplatform runs its QML tests on the mock backends, tst_platform_contract checks its member table
+# against api\dbus\org.ruyaos.Platform1.xml and the facades against the table.
 function Test-RuyaKitModule {
-    Step "RuyaKit dynamic module (shell\kit alone, SHARED; tst_ruyakit and tst_ruyakit_hooks offscreen)"
+    Step "RuyaKit and RuyaPlatform dynamic modules (shell\kit alone, SHARED; their tests offscreen)"
     $kitBuild = Join-Path $Repo "shell\build-kit-win"
     Initialize-CMakeBuild "cmake configure (RuyaKit alone)" (Join-Path $Repo "shell\kit") $kitBuild
     Invoke-Native "cmake build (RuyaKit alone)" { & $script:CMake --build $kitBuild --config Release -- -m '-v:minimal' -nologo }
@@ -1882,6 +1885,8 @@ function Test-RuyaKitModule {
     $tests = [ordered]@{
         "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
         "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
+        "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
+        "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
     }
     foreach ($exe in $tests.Keys) {
         $log = Join-Path $kitBuild "ruya-$exe.txt"

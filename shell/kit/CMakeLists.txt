@@ -16,6 +16,9 @@ else()
 endif()
 option(RUYAKIT_SHARED "Build RuyaKit as a shared QML module (the runtime extension) instead of a static one" ${_ruyakit_shared_default})
 option(RUYAKIT_BUILD_TESTS "Build the kit tests (tst_ruyakit, tst_ruyakit_hooks) with the shared module" ${PROJECT_IS_TOP_LEVEL})
+# RuyaPlatform (platform/, ADR-015 A3.1): the extension's second module, the Platform1 bindings. The shell
+# uses neither binding, so it is built only when the kit is built alone.
+option(RUYAKIT_PLATFORM "Build the RuyaPlatform module (shell/kit/platform) beside RuyaKit" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Quick LinguistTools)
 # ShaderTools builds the liquid pill's shader (T-205); optional, as in the shell (the pill falls back to the plain one).
@@ -47,6 +50,9 @@ qt_add_qml_module(ruyakit
         src/Sfx.h src/Sfx.cpp
         src/InputSource.h src/InputSource.cpp
         src/ArtPalette.h src/ArtPalette.cpp src/Luminance.h
+        # The backend pattern's shared headers (header-only, RUY-1407): which transport a facade picks
+        # (RUYA_SERVICES) and the late-reply guard. The shell's facades and RuyaPlatform include them.
+        src/ServicesChoice.h src/RequestSequence.h
     QML_FILES
         qml/Theme.qml
         qml/themes/ThemeSet.qml
@@ -182,4 +188,8 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
         RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
     add_dependencies(tst_ruyakit_hooks ruyakitplugin)
     add_test(NAME ruyakit_hooks COMMAND tst_ruyakit_hooks)
+endif()
+
+if(RUYAKIT_PLATFORM)
+    add_subdirectory(platform)
 endif()

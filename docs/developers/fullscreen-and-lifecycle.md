@@ -196,6 +196,20 @@ The signal handler only notes a `Stopping`; the main loop keeps the clock check 
         lifecycle_save_done(bus);
 ```
 
+**From QML (planned: not available to apps yet).** The `RuyaPlatform` QML module (`shell/kit/platform`, ADR-015 A3.1; RUY-1407) binds the same interface one to one: the singleton `Lifecycle` has `registerInstance()` (`Register`; `register` is a reserved word in C++) and `saveDone()`, each returning a call number and answered by `registerInstanceFinished(call, status)` and `saveDoneFinished(call, status)` with the status word above, unchanged (`failed` also when the call never reached the service), and the signals `background()`, `resume(frozenMs)` and `stopping(deadlineMs)`. With `RUYA_SERVICES=mock` (the default off Linux) it answers from an in-memory mock that behaves as the service does, so your QML tests run offscreen ([Testing and debugging](testing-and-debugging.md#testing-the-platform-api-off-the-console)). The module reaches an app only with the `org.ruyaos.Platform` runtime extension (Kit-3), which is not built yet: do not build against it yet.
+
+```qml
+import RuyaPlatform
+
+Connections {
+    target: Lifecycle
+    function onStopping(deadlineMs) { game.save(); Lifecycle.saveDone() }
+    function onResume(frozenMs) { if (frozenMs > 0) game.pause() }
+}
+```
+
+Call `Lifecycle.registerInstance()` once, after start (in `Component.onCompleted`).
+
 ## Suspend, profile switch and sleep
 
 - **Suspend/resume:** the console does not stop apps when it goes to sleep, so you resume where you were. **You sleep frozen** *(experimental, ADR-051, RUY-1548; built, not yet checked on a booted console)*: right before the console sleeps, whatever started the sleep, your game is frozen the same way the Hub freezes it (the table above), and the wake does not thaw it: the console wakes with Ruya Hub over your paused game, and you run again when the player chooses Resume (or B, Guide, your Running card). You are not told; expect the gap of a Hub pause plus the time asleep. Do not rely on wall-clock time being continuous across a resume (clamp your frame time, as the sample does). Suspending with the shell on the real display is **not working yet** (T-166). **Right after a resume the console may freeze you** until the player continues *(experimental, RUY-707)*: when player 1's controller is not connected after the wake, "Who's playing?" opens over your game (see [the sleep case above](#what-the-player-sees)). Detect the gap from the clock (rule 1 of [What to do](#what-to-do)), as after the Hub. If the player switches profile there, you stay frozen and kept under the previous profile and are thawed when that profile signs in again.
