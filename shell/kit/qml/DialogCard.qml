@@ -1,0 +1,89 @@
+import QtQuick
+import RuyaKit
+
+// Dialog card (04 §5 "Dialog card", RUY-1405): the modal dialog of the console and of an app. Fill the screen with it
+// (or make it the root of a dialog); it draws the `scrim`, then a `panel` card, `radiusL`, with a `glassBorder`
+// outline, centred, that is the content plus 60 u each side and `spaceXl` (48 u) above and below. The content (the
+// default property) is a centred column `spaceL` apart: a title `typeTitle` DemiBold, an optional detail `typeBody`
+// `textDim` at most `textMax` wide and wrapped, then the button row `spaceM` apart. It is not a `GlassSheet`.
+//
+//   shown        the dialog's open state: it fades over `pageMs`, and is enabled only while shown
+//   maxWidth     the card's widest, in design units (1300): the content keeps within `contentMax`, a detail within
+//                `textMax` (1100 u)
+//   fitToScreen  also caps the card, `contentMax` and `textMax` to the screen width minus `spaceXl` each side, so the
+//                texts wrap at a big UI size
+//   modal        takes every key (shell/CLAUDE.md, modals); the owner still sees each press first in its own
+//                `Keys.onPressed` (Back). false: a card inside a modal that takes the keys itself ("Who's playing?")
+//   scrimShown, cardShown   hide the scrim, or the scrim and the card (a step of the dialog that shows something else,
+//                such as a PIN pad in `above`)
+//   cardScale, cardShift    scale the card about its centre and move it down, for a dialog that fits it into a band
+//   above        items over the card, filling the dialog (a PIN pad that replaces it)
+//   panel, column           the card and the content's column, for an owner that names or measures them
+FocusScope {
+    id: dialog
+
+    property real u: 1
+    property bool shown: false
+    property real maxWidth: 1300 // token-ok: component-local, 04 §5 "Dialog card"
+    property bool fitToScreen: false
+    property bool modal: true
+    property bool scrimShown: true
+    property bool cardShown: true
+    property real cardScale: 1
+    property real cardShift: 0
+
+    default property alias content: column.data
+    property alias above: aboveLayer.data
+    readonly property alias panel: panel
+    readonly property alias column: column
+
+    readonly property real paddingX: 60 * u // token-ok: component-local, 04 §5 "Dialog card"
+    readonly property real paddingY: Theme.spaceXl * u
+    // The screen's width the card may take: all of it, or (fitToScreen) the width minus `spaceXl` each side.
+    readonly property real room: fitToScreen ? width - 2 * Theme.spaceXl * u : Infinity
+    // The widest the content may be, and a wrapped text in it (never under 200 u: a tiny window still shows a word).
+    readonly property real contentMax: Math.max(200 * u, Math.min(maxWidth * u, room) - 2 * paddingX) // token-ok: component-local, 04 §5
+    readonly property real textMax: Math.min(1100 * u, contentMax) // token-ok: component-local, 04 §5 "Dialog card"
+
+    visible: opacity > 0
+    opacity: shown ? 1 : 0
+    enabled: shown
+    Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
+
+    Rectangle {
+        objectName: "dialogScrim"
+        anchors.fill: parent
+        visible: dialog.scrimShown && dialog.cardShown
+        color: Theme.scrim
+    }
+
+    Rectangle {
+        id: panel
+        anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: dialog.cardShift }
+        scale: dialog.cardScale
+        visible: dialog.cardShown
+        width: Math.min(column.width + 2 * dialog.paddingX, dialog.room)
+        height: column.height + 2 * dialog.paddingY
+        radius: Theme.radiusL * dialog.u
+        color: Theme.panel
+        border.color: Theme.glassBorder
+    }
+
+    Column {
+        id: column
+        anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: dialog.cardShift }
+        scale: dialog.cardScale
+        visible: dialog.cardShown
+        spacing: Theme.spaceL * dialog.u
+    }
+
+    Item {
+        id: aboveLayer
+        anchors.fill: parent
+    }
+
+    Keys.onPressed: event => {
+        if (dialog.modal)
+            event.accepted = true      // modal: nothing leaks to the page or the overlay underneath
+    }
+}

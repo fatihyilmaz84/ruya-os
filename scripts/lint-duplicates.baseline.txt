@@ -34,7 +34,6 @@ shell/kit/qml/PrimaryButton.qml | shell/kit/qml/SecondaryButton.qml | 98  # debt
 shell/qml/AppDetailPage.qml | shell/qml/InstallPackagePage.qml | 549  # debt
 shell/qml/BatteryListModal.qml | shell/qml/ThermalNotice.qml | 84  # debt
 shell/qml/InstallConfirmSheet.qml | shell/qml/InstallPackagePage.qml | 81  # debt
-shell/qml/InstallResultDialog.qml | shell/qml/ZonePicker.qml | 84  # debt
 shell/qml/LaunchSplash.qml | shell/qml/Shell.qml | 136  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/audio/DBusAudioBackend.cpp | 267  # debt
 shell/src/audio/DBusAudioBackend.cpp | shell/src/battery/DBusBatteryBackend.cpp | 171  # debt

@@ -1117,126 +1117,120 @@ FocusScope {
         }
     }
 
-    // ---- steps "confirm" (Join or Switch) and "move": the Dialog card of PowerConfirm --------------
-    Rectangle {
-        objectName: "whosPlayingConfirmPanel"
-        anchors.centerIn: parent
-        visible: prompt.step === "confirm" || prompt.step === "move"
-        width: confirmColumn.width + 2 * 60 * prompt.u
-        height: confirmColumn.height + 2 * Theme.spaceXl * prompt.u
-        radius: Theme.radiusL * prompt.u
-        color: Theme.panel
-        border.color: Theme.glassBorder
+    // ---- steps "confirm" (Join or Switch) and "move": RuyaKit's Dialog card, on the prompt's own scrim; the prompt
+    // takes the keys (on their release), so the card is not modal itself --------------------------------------
+    DialogCard {
+        id: confirmCard
+        anchors.fill: parent
+        u: prompt.u
+        shown: true
+        modal: false
+        scrimShown: false
+        cardShown: prompt.step === "confirm" || prompt.step === "move"
+        panel.objectName: "whosPlayingConfirmPanel"
 
-        Column {
-            id: confirmColumn
-            anchors.centerIn: parent
-            spacing: Theme.spaceL * prompt.u
-            readonly property real maxWidth: 1300 * prompt.u - 2 * 60 * prompt.u
-
-            PadLine {
-                anchors.horizontalCenter: parent.horizontalCenter
-                u: prompt.u
-                icon: prompt.padIcon
-                label: prompt.padLineText
-            }
-            Rectangle {
-                objectName: "whosPlayingConfirmAvatar"
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 120 * prompt.u
-                height: width
-                radius: width / 2
-                color: prompt.chosen ? prompt.chosen.avatar : Theme.glass
-                Text {
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: prompt.chosen ? CapsText.initial(prompt.chosen.name) : ""
-                    color: Theme.text
-                    font.pixelSize: Theme.typeDisplay * prompt.u
-                    font.weight: Theme.weightLight
-                }
-            }
+        PadLine {
+            anchors.horizontalCenter: parent.horizontalCenter
+            u: prompt.u
+            icon: prompt.padIcon
+            label: prompt.padLineText
+        }
+        Rectangle {
+            objectName: "whosPlayingConfirmAvatar"
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 120 * prompt.u
+            height: width
+            radius: width / 2
+            color: prompt.chosen ? prompt.chosen.avatar : Theme.glass
             Text {
-                objectName: "whosPlayingConfirmTitle"
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(implicitWidth, confirmColumn.maxWidth)
-                elide: Text.ElideRight
+                anchors.centerIn: parent
                 textFormat: Text.PlainText
-                text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
-                    .arg(prompt.chosen ? Notifications.named(prompt.chosen.name) : "")
+                text: prompt.chosen ? CapsText.initial(prompt.chosen.name) : ""
                 color: Theme.text
-                font.pixelSize: Theme.typeTitle * prompt.u
-                font.weight: Theme.weightDemiBold
+                font.pixelSize: Theme.typeDisplay * prompt.u
+                font.weight: Theme.weightLight
             }
-            Text {
-                objectName: "whosPlayingConfirmDetail"
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(implicitWidth, 1100 * prompt.u)
-                wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignHCenter
-                textFormat: Text.PlainText
-                text: prompt.step === "move"
-                      ? prompt.fill(qsTr("%2 stops playing as %1."),
-                                    prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
-                                    prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
-                      : prompt.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
-                                    prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
-                                    Notifications.named(prompt.player1Name))
-                color: Theme.textDim
-                font.pixelSize: Theme.typeBody * prompt.u
-            }
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: prompt.step === "confirm"
-                spacing: Theme.spaceM * prompt.u
+        }
+        Text {
+            objectName: "whosPlayingConfirmTitle"
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(implicitWidth, confirmCard.contentMax)
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
+                .arg(prompt.chosen ? Notifications.named(prompt.chosen.name) : "")
+            color: Theme.text
+            font.pixelSize: Theme.typeTitle * prompt.u
+            font.weight: Theme.weightDemiBold
+        }
+        Text {
+            objectName: "whosPlayingConfirmDetail"
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(implicitWidth, confirmCard.textMax)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: prompt.step === "move"
+                  ? prompt.fill(qsTr("%2 stops playing as %1."),
+                                prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
+                                prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
+                  : prompt.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
+                                prompt.chosen ? Notifications.named(prompt.chosen.name) : "",
+                                Notifications.named(prompt.player1Name))
+            color: Theme.textDim
+            font.pixelSize: Theme.typeBody * prompt.u
+        }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: prompt.step === "confirm"
+            spacing: Theme.spaceM * prompt.u
 
-                PrimaryButton {
-                    id: joinButton
-                    objectName: "whosPlayingJoin"
-                    u: prompt.u
-                    height: Theme.buttonHeight * prompt.u
-                    width: Math.max(300 * prompt.u, implicitWidth)
-                    text: qsTr("Join")
-                    acceptOnRelease: true
-                    Keys.onRightPressed: { Sfx.navigate(); switchButton.forceActiveFocus() }
-                }
-                SecondaryButton {
-                    id: switchButton
-                    objectName: "whosPlayingSwitch"
-                    u: prompt.u
-                    height: Theme.buttonHeight * prompt.u
-                    width: Math.max(300 * prompt.u, implicitWidth)
-                    text: qsTr("Switch")
-                    acceptOnRelease: true
-                    Keys.onLeftPressed: { Sfx.navigate(); joinButton.forceActiveFocus() }
-                }
+            PrimaryButton {
+                id: joinButton
+                objectName: "whosPlayingJoin"
+                u: prompt.u
+                height: Theme.buttonHeight * prompt.u
+                width: Math.max(300 * prompt.u, implicitWidth)
+                text: qsTr("Join")
+                acceptOnRelease: true
+                Keys.onRightPressed: { Sfx.navigate(); switchButton.forceActiveFocus() }
             }
-            // Move: Cancel first (focused), then Move.
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: prompt.step === "move"
-                spacing: Theme.spaceM * prompt.u
+            SecondaryButton {
+                id: switchButton
+                objectName: "whosPlayingSwitch"
+                u: prompt.u
+                height: Theme.buttonHeight * prompt.u
+                width: Math.max(300 * prompt.u, implicitWidth)
+                text: qsTr("Switch")
+                acceptOnRelease: true
+                Keys.onLeftPressed: { Sfx.navigate(); joinButton.forceActiveFocus() }
+            }
+        }
+        // Move: Cancel first (focused), then Move.
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: prompt.step === "move"
+            spacing: Theme.spaceM * prompt.u
 
-                SecondaryButton {
-                    id: moveCancelButton
-                    objectName: "whosPlayingMoveCancel"
-                    u: prompt.u
-                    height: Theme.buttonHeight * prompt.u
-                    width: Math.max(300 * prompt.u, implicitWidth)
-                    text: qsTr("Cancel")
-                    acceptOnRelease: true
-                    Keys.onRightPressed: { Sfx.navigate(); moveButton.forceActiveFocus() }
-                }
-                PrimaryButton {
-                    id: moveButton
-                    objectName: "whosPlayingMove"
-                    u: prompt.u
-                    height: Theme.buttonHeight * prompt.u
-                    width: Math.max(300 * prompt.u, implicitWidth)
-                    text: qsTr("Move")
-                    acceptOnRelease: true
-                    Keys.onLeftPressed: { Sfx.navigate(); moveCancelButton.forceActiveFocus() }
-                }
+            SecondaryButton {
+                id: moveCancelButton
+                objectName: "whosPlayingMoveCancel"
+                u: prompt.u
+                height: Theme.buttonHeight * prompt.u
+                width: Math.max(300 * prompt.u, implicitWidth)
+                text: qsTr("Cancel")
+                acceptOnRelease: true
+                Keys.onRightPressed: { Sfx.navigate(); moveButton.forceActiveFocus() }
+            }
+            PrimaryButton {
+                id: moveButton
+                objectName: "whosPlayingMove"
+                u: prompt.u
+                height: Theme.buttonHeight * prompt.u
+                width: Math.max(300 * prompt.u, implicitWidth)
+                text: qsTr("Move")
+                acceptOnRelease: true
+                Keys.onLeftPressed: { Sfx.navigate(); moveCancelButton.forceActiveFocus() }
             }
         }
     }
