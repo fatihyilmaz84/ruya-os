@@ -12,6 +12,7 @@ pub mod apps;
 #[cfg(any(target_os = "linux", test))]
 pub mod bounded;
 pub mod dbus;
+pub mod delay_lock;
 pub mod directory;
 #[cfg(test)]
 mod fake_os;

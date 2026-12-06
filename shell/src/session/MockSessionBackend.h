@@ -25,6 +25,8 @@
 // profile that was signed in before is frozen (logged "freeze <instance>", FrozenChanged follows; no
 // freezeFinished, nobody called Freeze). An app frozen already is not asked again; with setFailFreeze the
 // freeze fails and the app keeps running. Nothing is thawed at a sign-in: the shell's HubPause sweep does that.
+// Every record carries `frozenBy` as ruya-session's `frozen_by` (ADR-051): "pause" (Freeze), "profile" (a
+// profile that left) or "sleep" (sleep()), "" while not frozen; FrozenChanged carries it too.
 //
 // Stop (T-458): the app exits after a third of the start time unless setStopDelay says otherwise;
 // setStubbornStop makes it report AppExited "killed" after that delay while the record stays listed.
@@ -94,6 +96,12 @@ public:
     void listRunningLate(int ms);
     // The signed-in profile changed (T-165): the apps of the one before are frozen.
     void activeProfileChanged();
+    // logind's PrepareForSleep(true) / (false) as ruya-session follows them (ADR-051): sleep() freezes every
+    // running record not frozen yet, children before their parent ("freeze <instance>", frozenBy "sleep";
+    // setFailFreeze leaves them running), and until wake() Thaw, Launch and LaunchItem answer "sleeping"
+    // and do nothing. wake() thaws nothing.
+    void sleep();
+    void wake();
     void setFailFreeze(bool fail) { m_failFreeze = fail; }
     void setFailThaw(bool fail) { m_failThaw = fail; }
     // InstanceOfPid answers after `ms` instead of at once (T-459).
@@ -152,8 +160,10 @@ private:
     void exitApp(const QString &instance, int code, const QString &reason);
     // The status of a freeze or thaw of `instance` before anything is done.
     QString freezable(const QString &instance) const;
-    void setFrozen(int index, bool frozen);
-    // Freezes or thaws the running children of `parentInstance`, each logged ("freeze <child>").
+    // Sets the record's `frozen`, and its `frozenBy` to `by` ("pause" | "profile" | "sleep"; "" when thawed),
+    // with FrozenChanged; a record frozen already keeps its reason.
+    void setFrozen(int index, bool frozen, const QString &by);
+    // Freezes (for "pause") or thaws the running children of `parentInstance`, each logged ("freeze <child>").
     void setChildrenFrozen(const QString &parentInstance, bool frozen);
 
     ProfileCheck m_knownProfile;
@@ -163,6 +173,8 @@ private:
     QStringList m_calls;
     bool m_failFreeze = false;
     bool m_failThaw = false;
+    // Between sleep() and wake() (ADR-051).
+    bool m_sleeping = false;
     QList<RunningApp> m_running;
     int m_next = 1;
     int m_startMs = 300;

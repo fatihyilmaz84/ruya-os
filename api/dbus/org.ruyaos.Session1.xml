@@ -39,13 +39,33 @@
   ActiveProfile (PropertiesChanged, and a restart of Profiles1). When it changes from a profile P
   to anything else (another profile, or "" when the console locks: a switch from the Ruya Hub or
   the picker, a sign-out, the idle lock), every running app of P (its unit and every scope, as
-  Freeze) is frozen, and FrozenChanged(instance, true) follows each. An app frozen already is left
+  Freeze) is frozen, and FrozenChanged(instance, true, "profile") follows each. An app frozen already is left
   as it is; an app still starting or stopping is not frozen. The first value the service reads
   after its own start freezes the running apps of every profile but the signed-in one. The value
   is read in the freezer's turn (after the Freeze and Thaw calls that came before), so a Thaw sent
   just before the change still ends frozen. Nothing is thawed by a sign-in: the shell sends Thaw
   for the signed-in profile's frozen apps (Thaw refuses another profile's app, "not-allowed"); Stop
   works on any frozen app. There is no extra method: the frozen state is the running record's.
+
+  Sleep (ADR-051, RUY-1548): an app is never running when the machine sleeps. The service holds a
+  logind "sleep" delay inhibitor lock ("RuyaOS session", the same mechanism as the shutdown lock
+  below; systemd-inhibit lists it), so every way into sleep is covered without the shell:
+  the Hub, the Power page, the idle stage, logind's keys, the lid and `systemctl suspend`. At
+  logind's PrepareForSleep(true), in the freezer's turn (after the Freeze and Thaw calls already
+  queued), every running app of every profile that is not frozen yet is frozen by Freeze's own
+  path (its unit and scopes, a parent's children first, its sound parked), and
+  FrozenChanged(instance, true, "sleep") follows each, still inside the turn; the journal says
+  `froze <unit> (sleep)`. An app whose freeze rule is "never" (ADR-042: Steam) keeps running, its
+  running children are frozen; it is not held either. An app still starting or stopping is not
+  frozen. A failed freeze is undone and logged and does not hold the sleep back beyond the
+  freezer's own bounds (5 s per systemctl call; logind waits at most InhibitDelayMaxSec). Then the
+  lock is released and the system sleeps. Between PrepareForSleep(true) and PrepareForSleep(false)
+  Thaw, Launch and LaunchItem answer "sleeping" and do nothing. PrepareForSleep(false) (the wake)
+  thaws nothing: an app frozen by the sleep stays frozen (`frozen_by` "sleep") until the player
+  resumes it (the shell's Hub Resume, B or Guide, the Running card, Switch to, which send Thaw);
+  then the lock is taken again. Statuses:
+    "sleeping"          Thaw, Launch, LaunchItem: the system is going to sleep or asleep; nothing
+                        was done (the app stays frozen; send Thaw again after the wake)
 
   Kill (RUY-736) has this extra status:
     "not-allowed"       the app is not the signed-in profile's (or nobody is signed in)
@@ -112,9 +132,13 @@
     profile    s    profile id the app runs as
     started    x    unix seconds
     state      s    "starting" | "running" | "stopping" (AppStopping announces the change to "stopping")
-    frozen     b    true while the app is frozen by Freeze (T-457) or because its profile left (T-165);
-               FrozenChanged follows each change
+    frozen     b    true while the app is frozen by Freeze (T-457), because its profile left (T-165)
+               or because the system sleeps (ADR-051); FrozenChanged follows each change
                (an app taken over after a restart of the service reads its unit's FreezerState)
+    frozen_by  s    why it is frozen (ADR-051): "pause" (Freeze, or frozen when the service took it
+               over after a restart), "profile" (its profile left, T-165) or "sleep" (the system
+               slept); "" while it is not frozen. The first freeze names it: an app frozen already
+               keeps its reason. FrozenChanged carries the same value
 
   Usage ledger (T-247). ruya-session keeps, per profile, a ledger of play sessions under
   /var/lib/ruya-session/usage/<profile>/ (root only, 0600). A session is one run of one app; only
@@ -159,7 +183,8 @@
     <!-- Starts the app as the profile. The answer comes as soon as it is queued; the app is
          running when AppStarted arrives. If it never gets there, AppExited with reason
          "launch-failed" is sent instead. `instance` is "" unless the status is "ok". The
-         Flatpak-only form: LaunchItem("flatpak:<app_id>", profile) is the same call. -->
+         Flatpak-only form: LaunchItem("flatpak:<app_id>", profile) is the same call. While the
+         system sleeps (ADR-051) it answers "sleeping" and starts nothing. -->
     <method name="Launch">
       <arg name="app_id" type="s" direction="in"/>
       <arg name="profile" type="s" direction="in"/>
@@ -194,7 +219,8 @@
          Steam is not; a ROM: the chosen app), unknown-profile, already-running (a Steam game also
          while Steam's own run is still ending, then with ""), no-app (a ROM), failed (as Launch's;
          a running Steam: the forwarder could not be started; a ROM: Library1 or Platform1 failed or
-         did not answer). `instance` is "" unless the status is "ok", or "already-running" for a
+         did not answer), sleeping (ADR-051; a ROM: found by the app's checks, before GrantLaunch).
+         `instance` is "" unless the status is "ok", or "already-running" for a
          Steam game's child. -->
     <method name="LaunchItem">
       <arg name="item" type="s" direction="in"/>
@@ -246,7 +272,7 @@
          freezer fails or does not answer in time, what was frozen is thawed again and the status is
          "failed": the app keeps running. Synchronous: the answer comes when the freeze is done (each
          systemctl is bounded to 5 s). Freeze and Thaw calls are served one at a time, in the order
-         they arrive. FrozenChanged(instance, true) follows a change. A child instance (ADR-041) is
+         they arrive. FrozenChanged(instance, true, "pause") follows a change. A child instance (ADR-041) is
          only its own scopes; on a parent the freeze applies to every child, and to the parent's own
          unit and scopes only as its app's freeze rule allows (ADR-042; Steam's table says "always"
          until RUY-815's B5 makes it "never"); each record's `frozen` is its own. A failure undoes
@@ -258,10 +284,11 @@
 
     <!-- Thaws the app again (the same unit and scopes as Freeze); "ok" also when it was not frozen
          (the freezer is asked anyway, so a state the service did not see is repaired). Stop thaws a frozen app before it asks it to quit, so it can handle the SIGTERM.
-         FrozenChanged(instance, false) follows a change. Statuses as Freeze. The Thaw puts a parked
+         FrozenChanged(instance, false, "") follows a change. Statuses as Freeze. The Thaw puts a parked
          sound stream back where it was (T-466); an app that stayed frozen for 30 s, with swap active,
          had part of its memory moved to swap, so it may fault some of it back in. Neither changes
-         this interface. On a child or a parent the Thaw covers what the Freeze did (ADR-041). -->
+         this interface. On a child or a parent the Thaw covers what the Freeze did (ADR-041).
+         While the system sleeps (ADR-051) it answers "sleeping" and thaws nothing. -->
     <method name="Thaw">
       <arg name="instance" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -347,11 +374,15 @@
       <arg name="profile" type="s"/>
     </signal>
 
-    <!-- The `frozen` of a running app changed (Freeze, Thaw, or the thaw before a Stop; that one
-         comes after the stop's AppStopping). -->
+    <!-- The `frozen` of a running app changed (Freeze, Thaw, the thaw before a Stop, a profile
+         that left, the system going to sleep; the thaw before a Stop comes after the stop's
+         AppStopping). `frozen_by` is the record's new `frozen_by` (ADR-051, RUY-1548): "pause",
+         "profile" or "sleep" with frozen true, "" with false. It is in the signal so that a
+         client knows why at once: the shell must not thaw an app the sleep froze. -->
     <signal name="FrozenChanged">
       <arg name="instance" type="s"/>
       <arg name="frozen" type="b"/>
+      <arg name="frozen_by" type="s"/>
     </signal>
 
     <signal name="AppStarted">

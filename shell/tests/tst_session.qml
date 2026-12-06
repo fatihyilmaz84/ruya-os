@@ -415,6 +415,43 @@ Item {
             tryCompare(Profiles, "activeProfile", "")
         }
 
+        // ADR-051 (RUY-1548): the record's frozenBy follows FrozenChanged in the same change as `frozen`; the
+        // sleep freezes every running app ("sleep"), a paused one keeps "pause", Thaw and Launch answer
+        // "sleeping" until the wake, and the wake thaws nothing.
+        function test_the_sleep_freezes_every_app_and_names_why() {
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            const paused = launchOk("org.example.Racer", "p2")
+            const running = launchOk("org.example.Chess", "p2")
+            tryVerify(() => Session.instanceOf("org.example.Racer", "p2").state === "running")
+            tryVerify(() => Session.instanceOf("org.example.Chess", "p2").state === "running")
+            compare(freezeStatus(paused), "ok")
+            tryVerify(() => Session.instanceOf("org.example.Racer", "p2").frozenBy === "pause")
+            verify(Session.instanceOf("org.example.Racer", "p2").frozen)
+            compare(Session.instanceOf("org.example.Chess", "p2").frozenBy, "")
+
+            Session.mockSleep()
+            tryVerify(() => Session.instanceOf("org.example.Chess", "p2").frozen === true)
+            compare(Session.instanceOf("org.example.Chess", "p2").frozenBy, "sleep", "with its reason, at once")
+            compare(Session.instanceOf("org.example.Racer", "p2").frozenBy, "pause", "a frozen app keeps its reason")
+            compare(Session.mockCalls(), ["freeze " + paused, "freeze " + running])
+            Session.thaw(running)
+            tryCompare(thawSpy, "count", 1)
+            compare(thawSpy.signalArguments[0][1], "sleeping")
+            compare(launchStatus("org.example.Puzzle", "p2"), "sleeping")
+
+            Session.mockWake()
+            wait(50)
+            verify(Session.instanceOf("org.example.Chess", "p2").frozen, "the wake thaws nothing")
+            Session.thaw(running)
+            tryCompare(thawSpy, "count", 2)
+            compare(thawSpy.signalArguments[1][1], "ok")
+            tryVerify(() => Session.instanceOf("org.example.Chess", "p2").frozen === false)
+            compare(Session.instanceOf("org.example.Chess", "p2").frozenBy, "")
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+        }
+
         // RUY-1235: the system goes down (StopAll replayed in ruya-session's order). AppStopping makes each
         // record "stopping" in place, before the thaw of the frozen game arrives and long before any exit,
         // though the shell asked for no stop.

@@ -9,7 +9,7 @@ use ruya_session::dbus::{
     row_dict, running_dict, session_dict, DynSpawner, SessionIface, Shared, SharedUsage,
 };
 use ruya_session::directory::ProfileSnapshot;
-use ruya_session::session::{RunningApp, Session, State};
+use ruya_session::session::{FrozenBy, RunningApp, Session, State};
 use ruya_session::spawner::FakeSpawner;
 use ruya_session::usage::{DayRow, EndReason, SessionRecord, SystemZone};
 use ruya_session::usage_store::FileStore;
@@ -48,6 +48,13 @@ fn session1_records_have_the_documented_keys() {
         started: 1_794_873_600,
         state: State::Running,
         frozen: false,
+        frozen_by: "",
+    };
+    // ADR-051: a record the sleep froze names why.
+    let slept = RunningApp {
+        frozen: true,
+        frozen_by: FrozenBy::Sleep.as_str(),
+        ..app.clone()
     };
     let child = RunningApp {
         instance: "ruya-app-p1-com.valvesoftware.Steam-70".into(),
@@ -58,12 +65,17 @@ fn session1_records_have_the_documented_keys() {
         started: 1_794_873_600,
         state: State::Starting,
         frozen: false,
+        frozen_by: "",
     };
     assert_record_served(
         "org.ruyaos.Session1.xml",
         "Running",
         &[
             ("a running app", record_signatures(&running_dict(app))),
+            (
+                "an app frozen by the sleep",
+                record_signatures(&running_dict(slept)),
+            ),
             ("a Steam child", record_signatures(&running_dict(child))),
         ],
     );

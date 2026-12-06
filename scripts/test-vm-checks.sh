@@ -805,6 +805,83 @@ out="$(cat "$SESS_LOG")"
 expect_contains "closed stdout: the compositor is still started" "$out" "systemctl start ruya-compositor@tty1"
 expect_contains "closed stdout: the linger is still taken back" "$out" "loginctl disable-linger ruya-shell"
 
+# --- vm-session-check.sh sleep: the staged suspend and its verdict (ADR-051, RUY-1548) --------------
+# stage_sleep moves the VM's no-suspend file aside and gives systemd-suspend.service a stub; an aborted
+# run puts everything back. Paths under $tmp stand in for /run.
+sleepsrc="$tmp/sleep-stage.sh"
+{ cat "$trapsrc"; sed -n '/^# --- sleep_stage begin/,/^# --- sleep_stage end/p' "$here/vm-session-check.sh"; } > "$sleepsrc"
+grep -q '^stage_sleep()' "$sleepsrc" && grep -q '^judge_sleep()' "$sleepsrc" \
+    && pass "vm-session-check.sh has the sleep_stage block" || fail "no sleep_stage block in vm-session-check.sh"
+sl="$tmp/sleep-run"
+runsleep() { # <script text>: runs it with the trap and sleep blocks sourced and the paths under $sl; prints output and the call log
+    rm -rf "$sl"; mkdir -p "$sl/conf.d" "$sl/cg"; echo "[Sleep] AllowSuspend=no" > "$sl/conf.d/ruya-vm.conf"
+    SESS_LOG="$tmp/sess.log"; : > "$SESS_LOG"
+    SESS_LOG="$SESS_LOG" PATH="$tmp/sess-bin:$PATH" VM_SLEEP_CONF="$sl/conf.d/ruya-vm.conf" VM_SLEEP_SAVED="$sl/saved.conf" \
+        SLEEP_DROPIN="$sl/suspend.d/zz.conf" SLEEP_STUB="$sl/stub.sh" \
+        bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$sleepsrc'; $1" 2>&1
+    cat "$SESS_LOG"
+}
+out="$(runsleep 'stage_sleep /cg/app.scope yes; echo "rc=$?"; [ -f "$vm_sleep_conf" ] && echo conf-there || echo conf-aside; cat "$sleep_dropin"')"
+expect_contains "stage_sleep: it succeeds" "$out" "rc=0"
+expect_contains "stage_sleep: the no-suspend file is moved aside" "$out" "conf-aside"
+expect_contains "stage_sleep: the drop-in clears systemd-sleep's ExecStart" "$out" "ExecStart=
+ExecStart=/usr/bin/sh $sl/stub.sh /cg/app.scope"
+expect_contains "stage_sleep: yes gives the unit the user-session freeze" "$out" "Environment=SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true"
+expect_contains "stage_sleep: systemd reads the drop-in" "$out" "systemctl daemon-reload"
+out="$(runsleep 'stage_sleep /cg/app.scope no; cat "$sleep_dropin"')"
+expect_lacks "stage_sleep: no keeps the image's user-session setting" "$out" "SYSTEMD_SLEEP_FREEZE_USER_SESSIONS"
+out="$(runsleep 'stage_sleep /cg/app.scope yes; exit 1'; ls "$sl" "$sl/conf.d" 2>&1)"
+expect_contains "an aborted sleep run reloads systemd after the restore" "$out" "systemctl daemon-reload
+systemctl daemon-reload"
+expect_contains "an aborted sleep run puts the no-suspend file back" "$out" "ruya-vm.conf"
+expect_lacks "an aborted sleep run removes the stub's drop-in" "$(ls "$sl/suspend.d" 2>&1)" "zz.conf"
+expect_lacks "an aborted sleep run removes the stub" "$(ls "$sl" 2>&1)" "stub.sh"
+out="$(runsleep 'stage_sleep /cg/app.scope yes; unstage_sleep; exit 1')"
+[ "$(printf '%s\n' "$out" | grep -c 'daemon-reload')" = 2 ] \
+    && pass "a run that restored the sleep itself leaves the trap nothing to do" || fail "the trap restored the sleep twice: $out"
+# The stub, run as systemd-suspend.service would run it: what it finds of the app, and user.slice frozen
+# and thawed around it with the override.
+out="$(runsleep 'stage_sleep "$PWD/cg" no >/dev/null; cd "'"$sl"'"; echo 1 > cg/cgroup.freeze; printf "populated 1\nfrozen 1\n" > cg/cgroup.events; sh "$sleep_stub" "$PWD/cg"; SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true sh "$sleep_stub" "$PWD/cg"')"
+expect_contains "the stub logs the app's freeze" "$out" "ruya-sleep-check: stub freeze=1 frozen=1 users=running"
+expect_contains "the stub with the override freezes the user sessions" "$out" "ruya-sleep-check: stub freeze=1 frozen=1 users=frozen"
+expect_contains "the stub freezes user.slice, then thaws it" "$out" "systemctl freeze user.slice
+systemctl thaw user.slice"
+judge() { printf '%s\n' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$sleepsrc'; judge_sleep 'a sleep' ruya-app-1 '$2'; echo \"rc=\$?\"" 2>&1; }
+good='ruya-session: the system sleeps, every app is frozen first: 1 running
+ruya-session: froze ruya-app-1 (sleep)
+ruya-sleep-check: stub freeze=1 frozen=1 users=running
+ruya-session: the system woke up, what the sleep froze stays frozen until it is resumed'
+out="$(judge "$good" running)"
+expect_contains "judge_sleep: the freeze before the stub passes" "$out" "PASS: a sleep: ruya-session froze the app before the sleep began"
+expect_contains "judge_sleep: the stub's frozen app passes" "$out" "PASS: a sleep: the sleep found the app frozen"
+expect_contains "judge_sleep: the wake after the stub passes" "$out" "PASS: a sleep: ruya-session saw the wake"
+expect_lacks "judge_sleep: a good sleep has no FAIL" "$out" "FAIL"
+out="$(judge "$good" frozen)"
+expect_contains "judge_sleep: the user sessions not as expected fail" "$out" "FAIL: a sleep: the sleep did not find the app frozen with user sessions frozen"
+out="$(judge 'ruya-sleep-check: stub freeze=1 frozen=1 users=running
+ruya-session: froze ruya-app-1 (sleep)
+ruya-session: the system woke up' running)"
+expect_contains "judge_sleep: a freeze after the sleep began fails" "$out" "FAIL: a sleep: the app was frozen only after the sleep began"
+out="$(judge 'ruya-session: froze ruya-app-1 (sleep)
+ruya-sleep-check: stub freeze=0 frozen=0 users=running
+ruya-session: the system woke up' running)"
+expect_contains "judge_sleep: an app the sleep found running fails" "$out" "FAIL: a sleep: the sleep did not find the app frozen"
+out="$(judge 'ruya-session: froze ruya-app-2 (sleep)
+ruya-session: froze ruya-app-1 (Freeze)
+ruya-sleep-check: stub freeze=1 frozen=1 users=running
+ruya-session: the system woke up' running)"
+expect_contains "judge_sleep: another app's or the Hub's freeze does not count" "$out" "FAIL: a sleep: no 'froze ruya-app-1 (sleep)' line"
+out="$(judge 'ruya-session: froze ruya-app-1 (sleep)
+ruya-sleep-check: stub freeze=1 frozen=1 users=running' running)"
+expect_contains "judge_sleep: no wake line fails" "$out" "FAIL: a sleep: no 'the system woke up' line after the stub"
+# The mode runs both passes, with the shell up, and thaws through Session1 after each wake.
+grep -q '^sleep)' "$here/vm-session-check.sh" && grep -q '^# modes:.* sleep ' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh has the sleep mode" || fail "vm-session-check.sh: no sleep mode"
+[ "$(grep -c '^    sleep_pass "' "$here/vm-session-check.sh")" = 2 ] && grep -q '^    sleep_pass ".*" yes frozen$' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh sleep: a plain pass and one with the user-session freeze" || fail "vm-session-check.sh sleep: the two passes are not both there"
+grep -q 'org.freedesktop.login1.Manager Suspend b false' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh sleep: the suspend goes through logind" || fail "vm-session-check.sh sleep: not logind's Suspend"
+
 # --- vm-session-check.sh: drop_test_apps (RUY-679) -------------------------------------------------
 # The cleanup removes what is installed with its output visible; a failed uninstall is a FAIL line and
 # returns 1, so `drop_test_apps ... && flatpak remote-delete` keeps the remote (RUY-679: a number in
@@ -867,6 +944,12 @@ out="$(printf '%s' "$listed" | bash -c ". '$itemsrc'; running_item u2" 2>&1)"
 expect_contains "a record without item and parent is missing" "$out" "missing"
 out="$(printf '%s' "$listed" | bash -c ". '$itemsrc'; running_item u9" 2>&1)"
 expect_contains "an instance not listed is missing" "$out" "missing"
+# ADR-051 (RUY-1548): running_key reads one key of the record (frozen_by).
+listed='{"type":"aa{sv}","data":[[{"instance":{"type":"s","data":"u1"},"frozen":{"type":"b","data":true},"frozen_by":{"type":"s","data":"sleep"}},{"instance":{"type":"s","data":"u2"}}]]}'
+out="$(printf '%s' "$listed" | bash -c ". '$itemsrc'; running_key u1 frozen_by" 2>&1)"
+expect_contains "running_key: the record's frozen_by" "$out" "sleep"
+out="$(printf '%s' "$listed" | bash -c ". '$itemsrc'; running_key u2 frozen_by" 2>&1)"
+expect_contains "running_key: a record without the key is missing" "$out" "missing"
 
 # --- vm-session-check.sh: app_unit_problem, the launch unit of app-run (RUY-1481) --------------------
 unitsrc="$tmp/app-unit.sh"

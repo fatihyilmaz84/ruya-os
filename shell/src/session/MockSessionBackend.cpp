@@ -7,6 +7,12 @@ namespace {
 const QString Crashy = QStringLiteral("crashy");
 const QString NoLaunch = QStringLiteral("nolaunch");
 
+// A record's frozenBy (Session1's frozen_by, ADR-051).
+const QString Pause = QStringLiteral("pause");
+const QString Profile = QStringLiteral("profile");
+const QString Sleep = QStringLiteral("sleep");
+const QString Sleeping = QStringLiteral("sleeping");
+
 const QString FlatpakItem = QStringLiteral("flatpak:");
 const QString SteamItem = QStringLiteral("steam:");
 const QString RomItem = QStringLiteral("rom:");
@@ -72,7 +78,7 @@ void MockSessionBackend::activeProfileChanged()
             continue;
         m_calls.append(QStringLiteral("freeze ") + r.instance);
         if (!m_failFreeze)                  // a failed freeze is undone: the app keeps running
-            setFrozen(i, true);
+            setFrozen(i, true, Profile);
     }
 }
 
@@ -100,6 +106,7 @@ void MockSessionBackend::reset()
     m_childWaitMs = ChildLaunchWaitMs;
     m_endingAs.clear();
     m_romApps.clear();
+    m_sleeping = false;
     m_lastActive = m_activeProfile ? m_activeProfile().value_or(QString()) : QString();
     emit runningListed(m_running);
 }
@@ -128,7 +135,9 @@ void MockSessionBackend::launchItem(const QString &item, const QString &profile)
 {
     QString status = QStringLiteral("invalid");
     QString instance;
-    if (item.startsWith(FlatpakItem) && item.size() > FlatpakItem.size())
+    if (m_sleeping)
+        status = Sleeping;                      // ADR-051: nothing starts while the system sleeps
+    else if (item.startsWith(FlatpakItem) && item.size() > FlatpakItem.size())
         status = start(item.mid(FlatpakItem.size()), profile, &instance);
     else if (isSteamItem(item))
         status = launchSteamGame(item, profile, &instance);
@@ -164,6 +173,8 @@ QString MockSessionBackend::start(const QString &appId, const QString &profile, 
     QString status = QStringLiteral("ok");
     if (appId.isEmpty() || profile.isEmpty())
         status = QStringLiteral("invalid");
+    else if (m_sleeping)
+        status = Sleeping;
     else if (!installed(appId))
         status = QStringLiteral("unknown-app");
     else if (m_knownProfile && !m_knownProfile(profile))
@@ -387,7 +398,7 @@ void MockSessionBackend::stopRuns(const QStringList &instances)
         if (m_running.at(i).frozen) {
             // Like ruya-session: a frozen app is thawed before it is asked to quit.
             m_calls.append(QStringLiteral("thaw ") + instance);
-            setFrozen(i, false);
+            setFrozen(i, false, {});
         }
         m_calls.append(QStringLiteral("stop ") + instance);
         if (children.contains(instance)) {
@@ -498,17 +509,45 @@ void MockSessionBackend::setChildrenFrozen(const QString &parentInstance, bool f
         if (m_running.at(c).parent != parentInstance || m_running.at(c).state != QLatin1String("running"))
             continue;
         m_calls.append(QLatin1String(frozen ? "freeze " : "thaw ") + m_running.at(c).instance);
-        setFrozen(c, frozen);
+        setFrozen(c, frozen, Pause);
     }
 }
 
-void MockSessionBackend::setFrozen(int index, bool frozen)
+void MockSessionBackend::setFrozen(int index, bool frozen, const QString &by)
 {
     if (m_running.at(index).frozen == frozen)
-        return;
+        return;                                 // a frozen app keeps its reason (ADR-051)
     m_running[index].frozen = frozen;
+    const QString frozenBy = frozen ? by : QString();
+    m_running[index].frozenBy = frozenBy;
     const QString instance = m_running.at(index).instance;
-    QTimer::singleShot(0, this, [this, instance, frozen] { emit frozenChanged(instance, frozen); });
+    QTimer::singleShot(0, this, [this, instance, frozen, frozenBy] { emit frozenChanged(instance, frozen, frozenBy); });
+}
+
+void MockSessionBackend::sleep()
+{
+    // As ruya-session at PrepareForSleep(true) (ADR-051): every running record that is not frozen yet,
+    // children with their parent's, is frozen for "sleep"; the mock has no freeze rule ("never").
+    m_sleeping = true;
+    const auto freezeOne = [this](int i) {
+        if (m_running.at(i).frozen || m_running.at(i).state != QLatin1String("running"))
+            return;
+        m_calls.append(QStringLiteral("freeze ") + m_running.at(i).instance);
+        if (!m_failFreeze)                      // a failed freeze is undone: the app runs on
+            setFrozen(i, true, Sleep);
+    };
+    for (int i = 0; i < m_running.size(); ++i) {
+        if (!m_running.at(i).parent.isEmpty() || m_running.at(i).state != QLatin1String("running"))
+            continue;
+        for (const QString &child : childrenOf(m_running.at(i).instance))   // ADR-041 point 7: children first
+            freezeOne(indexOf(child));
+        freezeOne(i);
+    }
+}
+
+void MockSessionBackend::wake()
+{
+    m_sleeping = false;                         // nothing is thawed: the player resumes
 }
 
 void MockSessionBackend::freeze(const QString &instance)
@@ -523,7 +562,7 @@ void MockSessionBackend::freeze(const QString &instance)
             } else {
                 setChildrenFrozen(instance, true);     // ADR-041 point 7: the children first
                 m_calls.append(QStringLiteral("freeze ") + instance);
-                setFrozen(i, true);
+                setFrozen(i, true, Pause);
             }
         }
     }
@@ -533,6 +572,8 @@ void MockSessionBackend::freeze(const QString &instance)
 void MockSessionBackend::thaw(const QString &instance)
 {
     QString status = freezable(instance);
+    if (status == QLatin1String("ok") && m_sleeping)
+        status = Sleeping;                         // ADR-051: still frozen, nothing is asked
     if (status == QLatin1String("ok")) {
         if (m_failThaw) {
             m_calls.append(QStringLiteral("thaw ") + instance);
@@ -540,7 +581,7 @@ void MockSessionBackend::thaw(const QString &instance)
         } else {
             setChildrenFrozen(instance, false);
             m_calls.append(QStringLiteral("thaw ") + instance);
-            setFrozen(indexOf(instance), false);
+            setFrozen(indexOf(instance), false, {});
         }
     }
     QTimer::singleShot(0, this, [this, instance, status] { emit thawFinished(instance, status); });

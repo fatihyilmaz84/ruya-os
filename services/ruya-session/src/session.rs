@@ -98,6 +98,8 @@ pub enum Status {
     NotFound,
     /// LaunchItem of a ROM: no app plays it that the player chose (ADR-048 A13.3, RUY-1414).
     NoApp,
+    /// Thaw, Launch, LaunchItem: the system is going to sleep or asleep (ADR-051, RUY-1548).
+    Sleeping,
 }
 
 impl Status {
@@ -114,6 +116,29 @@ impl Status {
             Status::NotAllowed => "not-allowed",
             Status::NotFound => "not-found",
             Status::NoApp => "no-app",
+            Status::Sleeping => "sleeping",
+        }
+    }
+}
+
+/// Why a record is frozen (ADR-051 point 5): the running record's `frozen_by`, also in
+/// `FrozenChanged`. The first freeze names it; an app frozen already keeps its reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrozenBy {
+    /// `Freeze` (the Hub's pause), or frozen when this service took it over after a restart.
+    Pause,
+    /// Its profile left (T-165, RUY-568).
+    Profile,
+    /// The system went to sleep (ADR-051).
+    Sleep,
+}
+
+impl FrozenBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FrozenBy::Pause => "pause",
+            FrozenBy::Profile => "profile",
+            FrozenBy::Sleep => "sleep",
         }
     }
 }
@@ -186,8 +211,10 @@ pub struct RunningApp {
     pub profile: String,
     pub started: i64,
     pub state: State,
-    /// Frozen by `freeze` (T-457).
+    /// Frozen by `freeze` (T-457), a profile that left (T-165) or the sleep (ADR-051).
     pub frozen: bool,
+    /// Why (`FrozenBy::as_str`), "" while it is not frozen (ADR-051 point 5).
+    pub frozen_by: &'static str,
 }
 
 /// A Platform1 lifecycle event (RUY-1099, ADR-022) for the adapter to send to one instance's own
@@ -267,11 +294,33 @@ enum StopKind {
     PowerOff,
 }
 
-/// A change of an app's `frozen` for the adapter to announce (`FrozenChanged`).
+/// A change of an app's `frozen` for the adapter to announce (`FrozenChanged`), with the record's
+/// new `frozen_by` ("" for a thaw, ADR-051).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrozenChange {
     pub instance: String,
     pub frozen: bool,
+    pub frozen_by: &'static str,
+}
+
+impl FrozenChange {
+    /// The freeze of `instance`, for `by`.
+    pub fn froze(instance: &str, by: FrozenBy) -> Self {
+        FrozenChange {
+            instance: instance.to_owned(),
+            frozen: true,
+            frozen_by: by.as_str(),
+        }
+    }
+
+    /// The thaw of `instance`.
+    pub fn thawed(instance: &str) -> Self {
+        FrozenChange {
+            instance: instance.to_owned(),
+            frozen: false,
+            frozen_by: "",
+        }
+    }
 }
 
 /// An instance that entered `stopping`, for the adapter to announce (`AppStopping`, RUY-1235):
@@ -309,6 +358,8 @@ struct Instance {
     hidden: bool,
     /// Frozen by `freeze` and not thawed since (T-457).
     frozen: bool,
+    /// Why, while `frozen` (ADR-051 point 5); read only then.
+    frozen_by: FrozenBy,
     /// When this freeze began (T-466; an adopted frozen app: when it was adopted).
     frozen_at: Option<Instant>,
     /// Paused without being frozen, since then: a Freeze reached this instance but its app may not
@@ -328,11 +379,24 @@ struct Instance {
     cancelled: Option<ExitReason>,
 }
 
-/// Why `freeze_at` freezes: the Hub's pause of the signed-in profile's app, or a profile that left.
+/// Why `freeze_at` freezes: the Hub's pause of the signed-in profile's app, a profile that left, or
+/// the system going to sleep (ADR-051).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pause {
     Hub,
     Away,
+    Sleep,
+}
+
+impl Pause {
+    /// The record's `frozen_by` for a freeze of this kind.
+    fn frozen_by(self) -> FrozenBy {
+        match self {
+            Pause::Hub => FrozenBy::Pause,
+            Pause::Away => FrozenBy::Profile,
+            Pause::Sleep => FrozenBy::Sleep,
+        }
+    }
 }
 
 pub struct Session<S, D> {
@@ -354,6 +418,9 @@ pub struct Session<S, D> {
     last_active: Option<String>,
     /// Did the listing `adopt` merged last see everything (RUY-23)?
     adopted_all: bool,
+    /// Between `sleep_started` and `sleep_ended` (ADR-051): Thaw and every launch answer
+    /// `Sleeping`.
+    sleeping: bool,
     /// Platform1 is told (RUY-1099, `with_lifecycle`): the notices go here, and the deadline of a
     /// `Stop`'s save wait. `None`: nothing is told, and a `Stop` sends its SIGTERM at once.
     lifecycle: Option<(Sender<LifecycleNotice>, Duration)>,
@@ -379,6 +446,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             audio_sent: HashMap::new(),
             last_active: None,
             adopted_all: true,
+            sleeping: false,
             lifecycle: None,
         }
     }
@@ -476,11 +544,15 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
 
     /// Everything `launch_item` checks before it starts anything (RUY-1414): the profile's Unix
     /// user, or the refusal (`invalid`, `unknown-profile`, `already-running` for a run of the app
-    /// in the profile, also one still ending, `unknown-app`). Pure: the adapter asks it before a
-    /// ROM's `GrantLaunch`, so a launch that would be refused never grants anything.
+    /// in the profile, also one still ending, `unknown-app`, `sleeping` while the system sleeps,
+    /// ADR-051). Pure: the adapter asks it before a ROM's `GrantLaunch`, so a launch that would be
+    /// refused never grants anything.
     pub fn check_launch(&self, app_id: &str, profile: &str) -> Result<String, Status> {
         if !valid_session_app_id(app_id) || !valid_profile_id(profile) {
             return Err(Status::Invalid);
+        }
+        if self.sleeping {
+            return Err(Status::Sleeping);
         }
         let Some(user) = self.directory.unix_user(profile) else {
             return Err(Status::UnknownProfile);
@@ -555,6 +627,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     kill_asked: false,
                     hidden: false,
                     frozen: false,
+                    frozen_by: FrozenBy::Pause,
                     frozen_at: None,
                     held: None,
                     save: SaveWait::Off,
@@ -596,6 +669,9 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         };
         if !valid_profile_id(profile) {
             return (Status::Invalid, String::new());
+        }
+        if self.sleeping {
+            return (Status::Sleeping, String::new());
         }
         let Some(user) = self.directory.unix_user(profile) else {
             return (Status::UnknownProfile, String::new());
@@ -680,6 +756,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             kill_asked: false,
             hidden: p.hidden,
             frozen: false,
+            frozen_by: FrozenBy::Pause,
             frozen_at: None,
             held: None,
             save: SaveWait::Off,
@@ -833,10 +910,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 }
             }
             inst.frozen = false;
-            self.frozen_changes.push(FrozenChange {
-                instance: inst.unit.clone(),
-                frozen: false,
-            });
+            self.frozen_changes.push(FrozenChange::thawed(&inst.unit));
         }
         // Read after the thaw, as the grace's start is.
         let now = clock.now();
@@ -1064,19 +1138,25 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// be frozen (`freeze_own`, ADR-042 point 3: a `never` app is held); a profile that leaves
     /// (`Pause::Away`) freezes it whatever `freeze_own` says (ADR-046 point 2, RUY-1063: a
     /// running Steam of a profile that left keeps its `/dev/uinput` descriptor, and a device it
-    /// made later would be credited to the next profile).
+    /// made later would be credited to the next profile). The sleep (`Pause::Sleep`, ADR-051)
+    /// follows `freeze_own` like the Hub, but does not hold a `never` app: nothing would ever
+    /// end that hold, since the shell resumes only what is frozen (ADR-051 point 6).
     fn freeze_at(&mut self, at: usize, now: Instant, pause: Pause) -> Status {
+        let by = pause.frozen_by();
         let mut froze = Vec::new();
         for child in self.children_of(&self.instances[at].unit.clone()) {
             let c = &self.instances[child];
             if c.frozen || c.hidden || c.state != State::Running {
                 continue;
             }
-            if self.freeze_one(child, now) != Status::Ok {
+            if self.freeze_one(child, now, by) != Status::Ok {
                 self.undo_freezes(&froze, now);
                 return Status::Failed;
             }
             froze.push(child);
+        }
+        if pause == Pause::Sleep && !self.instances[at].freeze_own {
+            return Status::Ok;
         }
         if pause == Pause::Hub && !self.instances[at].freeze_own {
             // ADR-042: the unit keeps running; only its sound is parked, with its children's. It
@@ -1091,7 +1171,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             }
             return Status::Ok;
         }
-        let status = self.freeze_one(at, now);
+        let status = self.freeze_one(at, now, by);
         if status != Status::Ok {
             self.undo_freezes(&froze, now);
         }
@@ -1105,22 +1185,26 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         }
     }
 
-    /// The freeze of the one instance at `at`.
-    fn freeze_one(&mut self, at: usize, now: Instant) -> Status {
+    /// The freeze of the one instance at `at`, for `by` (a frozen one keeps its own reason).
+    fn freeze_one(&mut self, at: usize, now: Instant, by: FrozenBy) -> Status {
         let inst = &mut self.instances[at];
         if inst.frozen {
             return Status::Ok;
         }
         match self.spawner.freeze(&inst.unit) {
             Ok(()) => {
-                eprintln!("{}", freezer_line(&inst.unit, "Freeze"));
+                let why = if by == FrozenBy::Sleep {
+                    "sleep"
+                } else {
+                    "Freeze"
+                };
+                eprintln!("{}", freezer_line(&inst.unit, true, why));
                 inst.frozen = true;
+                inst.frozen_by = by;
                 inst.frozen_at = Some(now);
                 inst.reclaim = Reclaim::Waiting;
-                self.frozen_changes.push(FrozenChange {
-                    instance: inst.unit.clone(),
-                    frozen: true,
-                });
+                self.frozen_changes
+                    .push(FrozenChange::froze(&inst.unit, by));
                 let user = inst.user.clone();
                 self.sync_audio(&user, false);
                 Status::Ok
@@ -1199,18 +1283,60 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         Some(self.freeze_at(at, now, Pause::Away))
     }
 
+    /// The system is going to sleep (ADR-051, logind's `PrepareForSleep(true)`; the adapter calls
+    /// this in the freezer's turn): from now until `sleep_ended`, Thaw and every launch answer
+    /// `Sleeping`, and every running app of every profile is frozen now through the freezer path of
+    /// `freeze` (`Pause::Sleep`: a parent's running children first, its own unit as its freeze
+    /// rule allows, a `never` app not held). An app frozen already keeps its reason (a parent's
+    /// children that still run are frozen); a starting, stopping or hidden one is left alone; a
+    /// failed freeze is undone like `freeze`'s and the app keeps running. Returns each top-level
+    /// app asked, with the outcome, for the journal.
+    pub fn sleep_started(&mut self, now: Instant) -> Vec<(String, Status)> {
+        self.sleeping = true;
+        let asked: Vec<usize> = self
+            .instances
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| !i.hidden && i.parent.is_empty() && i.state == State::Running)
+            .map(|(at, _)| at)
+            .collect();
+        // `freeze_at` never removes an instance, so the positions stay valid.
+        asked
+            .into_iter()
+            .map(|at| {
+                let status = self.freeze_at(at, now, Pause::Sleep);
+                (self.instances[at].unit.clone(), status)
+            })
+            .collect()
+    }
+
+    /// The system woke up (ADR-051, `PrepareForSleep(false)`): Thaw and launches are served again.
+    /// Nothing is thawed: an app the sleep froze waits for the player's Resume (the shell's Thaw).
+    pub fn sleep_ended(&mut self) {
+        self.sleeping = false;
+    }
+
+    /// Between `sleep_started` and `sleep_ended`?
+    pub fn is_sleeping(&self) -> bool {
+        self.sleeping
+    }
+
     /// Thaws a running app of the signed-in profile (T-457). The OS is asked even when the app is
     /// not known to be frozen (a restart of this service forgets it); thawing a running app is a
     /// no-op there. A failed thaw keeps `frozen`, so a later Thaw or Stop tries again. ADR-041
     /// point 7: a parent's running children are thawed first, then its own unit and scopes when
     /// its app may be frozen (what `freeze_at` froze); any failure is `Failed`, after every thaw
     /// was tried. Every record that was frozen or held and runs again is told `Resume`, with how
-    /// long that lasted (RUY-1099); `now` is when the thaw happens.
+    /// long that lasted (RUY-1099); `now` is when the thaw happens. While the system sleeps
+    /// (ADR-051) nothing is thawed: `Sleeping`.
     pub fn thaw(&mut self, instance: &str, active: Option<&str>, now: Instant) -> Status {
         let at = match self.freezable(instance, active) {
             Ok(at) => at,
             Err(status) => return status,
         };
+        if self.sleeping {
+            return Status::Sleeping;
+        }
         let mut status = Status::Ok;
         let held_since = self.instances[at].held.take();
         for child in self.children_of(instance) {
@@ -1250,7 +1376,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         }
         match self.spawner.thaw(&inst.unit) {
             Ok(()) => {
-                eprintln!("{}", freezer_line(&inst.unit, "Thaw"));
+                eprintln!("{}", freezer_line(&inst.unit, false, "Thaw"));
                 let frozen_since = inst.frozen.then_some(inst.frozen_at).flatten();
                 if let Some(since) = earlier(held_since, frozen_since) {
                     self.tell_resume(at, since, now);
@@ -1260,10 +1386,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     inst.frozen = false;
                     inst.frozen_at = None;
                     inst.reclaim = Reclaim::Waiting;
-                    self.frozen_changes.push(FrozenChange {
-                        instance: inst.unit.clone(),
-                        frozen: false,
-                    });
+                    self.frozen_changes.push(FrozenChange::thawed(&inst.unit));
                     let user = inst.user.clone();
                     self.sync_audio(&user, false);
                 }
@@ -1355,6 +1478,8 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 // Left frozen by a Freeze before the restart: listed as frozen, so a Stop thaws it
                 // first and a Thaw announces the change (T-457).
                 frozen: found.frozen,
+                // ADR-051 point 5: the reason did not survive the restart.
+                frozen_by: FrozenBy::Pause,
                 frozen_at: found.frozen.then_some(now),
                 held: None,
                 save: SaveWait::Off,
@@ -1449,6 +1574,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 started: i.started,
                 state: i.state,
                 frozen: i.frozen,
+                frozen_by: if i.frozen { i.frozen_by.as_str() } else { "" },
             })
             .collect()
     }
@@ -1780,11 +1906,11 @@ fn earlier(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
     }
 }
 
-/// The journal line of a freezer call the OS accepted (RUY-547): `froze <unit> (Freeze)` or
-/// `thawed <unit> (Thaw)`. Failures have their own lines.
-fn freezer_line(unit: &str, verb: &str) -> String {
-    let done = if verb == "Freeze" { "froze" } else { "thawed" };
-    format!("ruya-session: {done} {unit} ({verb})")
+/// The journal line of a freezer call the OS accepted (RUY-547): `froze <unit> (Freeze)`,
+/// `froze <unit> (sleep)` (ADR-051) or `thawed <unit> (Thaw)`. Failures have their own lines.
+fn freezer_line(unit: &str, froze: bool, why: &str) -> String {
+    let done = if froze { "froze" } else { "thawed" };
+    format!("ruya-session: {done} {unit} ({why})")
 }
 
 #[cfg(test)]
@@ -1943,12 +2069,17 @@ mod tests {
     #[test]
     fn freezer_lines_name_the_unit_and_the_verb() {
         assert_eq!(
-            freezer_line("ruya-p1-app.service", "Freeze"),
+            freezer_line("ruya-p1-app.service", true, "Freeze"),
             "ruya-session: froze ruya-p1-app.service (Freeze)"
         );
         assert_eq!(
-            freezer_line("ruya-p1-app.service", "Thaw"),
+            freezer_line("ruya-p1-app.service", false, "Thaw"),
             "ruya-session: thawed ruya-p1-app.service (Thaw)"
+        );
+        // ADR-051: the sleep's freeze names its cause (`vm-session-check.sh sleep` reads it).
+        assert_eq!(
+            freezer_line("ruya-p1-app.service", true, "sleep"),
+            "ruya-session: froze ruya-p1-app.service (sleep)"
         );
     }
 
@@ -1961,23 +2092,14 @@ mod tests {
         assert!(frozen_of(&s, &unit));
         assert_eq!(
             s.take_frozen_changes(),
-            [FrozenChange {
-                instance: unit.clone(),
-                frozen: true
-            }]
+            [FrozenChange::froze(&unit, FrozenBy::Pause)]
         );
         // A second freeze is a no-op: the OS is not asked again, nothing is announced.
         assert_eq!(s.freeze(&unit, Some("p1"), Instant::now()), Status::Ok);
         assert!(s.take_frozen_changes().is_empty());
         assert_eq!(s.thaw(&unit, Some("p1"), Instant::now()), Status::Ok);
         assert!(!frozen_of(&s, &unit));
-        assert_eq!(
-            s.take_frozen_changes(),
-            [FrozenChange {
-                instance: unit.clone(),
-                frozen: false
-            }]
-        );
+        assert_eq!(s.take_frozen_changes(), [FrozenChange::thawed(&unit)]);
         assert_eq!(
             s.spawner.calls(),
             [
@@ -2072,13 +2194,7 @@ mod tests {
             ]
         );
         assert!(!frozen_of(&s, &unit));
-        assert_eq!(
-            s.take_frozen_changes(),
-            [FrozenChange {
-                instance: unit.clone(),
-                frozen: false
-            }]
-        );
+        assert_eq!(s.take_frozen_changes(), [FrozenChange::thawed(&unit)]);
         // An app that is not frozen is stopped without a thaw.
         let (_, other) = s.launch("org.ruyaos.Puzzle", "p1", 0, &[]);
         s.on_event(UnitEvent::Started {
@@ -2156,14 +2272,8 @@ mod tests {
         assert_eq!(
             s.take_frozen_changes(),
             [
-                FrozenChange {
-                    instance: racer.clone(),
-                    frozen: true
-                },
-                FrozenChange {
-                    instance: puzzle.clone(),
-                    frozen: true
-                }
+                FrozenChange::froze(&racer, FrozenBy::Profile),
+                FrozenChange::froze(&puzzle, FrozenBy::Profile)
             ]
         );
         // p2 locks in turn: its app is frozen; p1's stay frozen and are not asked again.
@@ -2189,10 +2299,7 @@ mod tests {
         );
         assert_eq!(
             s.take_frozen_changes(),
-            [FrozenChange {
-                instance: puzzle,
-                frozen: true
-            }]
+            [FrozenChange::froze(&puzzle, FrozenBy::Profile)]
         );
     }
 
@@ -2358,10 +2465,7 @@ mod tests {
         assert_eq!(freezes(&s), [format!("freeze {unit}")]);
         assert_eq!(
             s.take_frozen_changes(),
-            [FrozenChange {
-                instance: unit.clone(),
-                frozen: true
-            }]
+            [FrozenChange::froze(&unit, FrozenBy::Profile)]
         );
         // A second check leaves it alone.
         assert_eq!(s.freeze_if_away(&unit, "p2", Instant::now()), None);
@@ -3570,10 +3674,7 @@ mod tests {
             .all(|a| !a.frozen && a.state == State::Stopping));
         let thawed: Vec<FrozenChange> = [&racer, &puzzle, &theirs]
             .into_iter()
-            .map(|u| FrozenChange {
-                instance: u.clone(),
-                frozen: false,
-            })
+            .map(|u| FrozenChange::thawed(u))
             .collect();
         assert_eq!(s.take_frozen_changes(), thawed);
 
@@ -3782,6 +3883,7 @@ mod tests {
                 started: 1_500,
                 state: State::Running,
                 frozen: false,
+                frozen_by: "",
             }
         );
         let parent = list.iter().find(|a| a.instance == steam).expect("listed");
@@ -3819,10 +3921,7 @@ mod tests {
         assert!(!frozen_of(&s, &steam), "each record's frozen is its own");
         assert_eq!(
             s.take_frozen_changes(),
-            [FrozenChange {
-                instance: child.clone(),
-                frozen: true
-            }]
+            [FrozenChange::froze(&child, FrozenBy::Pause)]
         );
         let before = s.spawner.calls().len();
         assert_eq!(s.thaw(&child, Some("p1"), Instant::now()), Status::Ok);
@@ -3983,10 +4082,7 @@ mod tests {
         // Only the game's record changed: `FrozenChanged` is never sent for the held parent.
         assert_eq!(
             s.take_frozen_changes(),
-            [FrozenChange {
-                instance: child.clone(),
-                frozen: true
-            }]
+            [FrozenChange::froze(&child, FrozenBy::Pause)]
         );
         assert!(!frozen_of(&s, &steam));
         assert_eq!(s.thaw(&steam, Some("p1"), Instant::now()), Status::Ok);
@@ -4218,6 +4314,7 @@ mod tests {
                 started: 100,
                 state: State::Starting,
                 frozen: false,
+                frozen_by: "",
             })
         );
         // Starting is no frozen-able state: Freeze of the game is "not-running".
@@ -4800,5 +4897,146 @@ mod tests {
             calls_since(&s, before),
             [format!("stop {child}"), format!("stop {steam}")]
         );
+    }
+
+    // ---- The sleep (ADR-051, RUY-1548) ---------------------------------------------------------
+
+    fn frozen_by_of(s: &Session<FakeSpawner, ProfileSnapshot>, unit: &str) -> &'static str {
+        record_of(s, unit).map_or("gone", |a| a.frozen_by)
+    }
+
+    #[test]
+    fn the_sleep_freezes_every_running_app_of_every_profile_and_names_why() {
+        let mut s = session();
+        let racer = running(&mut s);
+        let (_, puzzle) = s.launch("org.ruyaos.Puzzle", "p1", 100, &[]);
+        s.on_event(UnitEvent::Started {
+            unit: puzzle.clone(),
+        });
+        let (_, theirs) = s.launch(APP, "p2", 100, &[]);
+        s.on_event(UnitEvent::Started {
+            unit: theirs.clone(),
+        });
+        // The Hub paused the puzzle before the sleep: it keeps its reason.
+        assert_eq!(s.freeze(&puzzle, Some("p1"), Instant::now()), Status::Ok);
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        let asked = s.sleep_started(Instant::now());
+        assert_eq!(
+            asked,
+            [
+                (racer.clone(), Status::Ok),
+                (puzzle.clone(), Status::Ok),
+                (theirs.clone(), Status::Ok)
+            ]
+        );
+        // The OS is asked for the two that ran, in order, and the paused one is not asked again.
+        assert_eq!(
+            calls_since(&s, before),
+            [format!("freeze {racer}"), format!("freeze {theirs}")]
+        );
+        assert_eq!(
+            s.take_frozen_changes(),
+            [
+                FrozenChange::froze(&racer, FrozenBy::Sleep),
+                FrozenChange::froze(&theirs, FrozenBy::Sleep)
+            ]
+        );
+        assert_eq!(
+            [&racer, &puzzle, &theirs].map(|u| frozen_by_of(&s, u)),
+            ["sleep", "pause", "sleep"]
+        );
+        assert!(s.is_sleeping());
+    }
+
+    #[test]
+    fn asleep_thaw_and_every_launch_answer_sleeping_and_the_wake_thaws_nothing() {
+        let mut s = session();
+        let racer = running(&mut s);
+        s.sleep_started(Instant::now());
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        assert_eq!(s.thaw(&racer, Some("p1"), Instant::now()), Status::Sleeping);
+        assert_eq!(
+            s.launch("org.ruyaos.Puzzle", "p1", 1, &[]),
+            (Status::Sleeping, String::new())
+        );
+        assert_eq!(
+            s.check_launch("org.ruyaos.Puzzle", "p1"),
+            Err(Status::Sleeping)
+        );
+        assert_eq!(
+            s.launch_steam_game("70", "p1", 1, Instant::now()),
+            (Status::Sleeping, String::new())
+        );
+        assert!(calls_since(&s, before).is_empty(), "nothing reached the OS");
+        assert!(s.take_frozen_changes().is_empty());
+        // The wake thaws nothing: the game waits for the player's Resume.
+        s.sleep_ended();
+        assert!(!s.is_sleeping());
+        assert!(frozen_of(&s, &racer));
+        assert_eq!(frozen_by_of(&s, &racer), "sleep");
+        assert!(calls_since(&s, before).is_empty());
+        // The Resume's Thaw.
+        assert_eq!(s.thaw(&racer, Some("p1"), Instant::now()), Status::Ok);
+        assert_eq!(s.take_frozen_changes(), [FrozenChange::thawed(&racer)]);
+        assert_eq!(frozen_by_of(&s, &racer), "");
+        let (status, _) = s.launch("org.ruyaos.Puzzle", "p1", 1, &[]);
+        assert_eq!(status, Status::Ok, "launches are served again");
+    }
+
+    #[test]
+    fn an_app_starting_or_stopping_is_left_to_itself_by_the_sleep() {
+        let mut s = session();
+        let (_, starting) = s.launch(APP, "p1", 100, &[]);
+        let (_, stopping) = s.launch("org.ruyaos.Puzzle", "p1", 100, &[]);
+        s.on_event(UnitEvent::Started {
+            unit: stopping.clone(),
+        });
+        assert_eq!(s.stop(&stopping, Instant::now()), Status::Ok);
+        s.take_frozen_changes();
+        assert!(s.sleep_started(Instant::now()).is_empty());
+        assert!(freezes(&s).is_empty());
+        assert!(!frozen_of(&s, &starting) && !frozen_of(&s, &stopping));
+    }
+
+    #[test]
+    fn a_failed_freeze_at_the_sleep_is_undone_and_the_app_runs_on() {
+        let spawner = FakeSpawner::new().with_app(APP).failing_freeze();
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let mut s = Session::new(spawner, dir, vec![]);
+        let racer = running(&mut s);
+        assert_eq!(
+            s.sleep_started(Instant::now()),
+            [(racer.clone(), Status::Failed)]
+        );
+        assert!(!frozen_of(&s, &racer));
+        assert_eq!(frozen_by_of(&s, &racer), "");
+        assert!(s.take_frozen_changes().is_empty());
+        assert!(
+            s.spawner.calls().contains(&format!("thaw {racer}")),
+            "the partial freeze is undone"
+        );
+        // The sleep still counts: no Thaw or launch slips in before the wake.
+        assert!(s.is_sleeping());
+    }
+
+    #[test]
+    fn the_sleep_freezes_steams_games_and_leaves_a_never_steam_running_and_unheld() {
+        // ADR-042: Steam's own unit is `never` frozen; ADR-051 point 2 keeps that rule at the
+        // sleep, and nothing holds Steam (no Background), since nobody would ever end that hold.
+        let (mut s, rx, steam) = held_steam();
+        s.on_event(child_started(&steam, "70", false));
+        let child = crate::spawner::child_name(&steam, "70");
+        let before = s.spawner.calls().len();
+        assert_eq!(
+            s.sleep_started(Instant::now()),
+            [(steam.clone(), Status::Ok)]
+        );
+        assert_eq!(calls_since(&s, before), [format!("freeze {child}")]);
+        assert_eq!(frozen_by_of(&s, &child), "sleep");
+        assert!(!frozen_of(&s, &steam));
+        assert!(s.instances.iter().all(|i| i.held.is_none()));
+        assert!(notices(&rx).is_empty(), "no Background for Steam");
     }
 }

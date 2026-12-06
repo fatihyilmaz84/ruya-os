@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean kill restart security shutdown shutdown-verify steam-pause
+# modes: check clean display display-clean kill restart security shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
@@ -7,7 +7,15 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|shutdown|shutdown-verify|security|display|display-clean|clean|steam-pause]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|shutdown|shutdown-verify|sleep|security|display|display-clean|clean|steam-pause]
+# `sleep` (ADR-051, RUY-1548) checks ruya-session's sleep delay lock, then suspends twice through logind
+# (busctl Suspend) with the shell up and the saver running: stage_sleep moves the VM's no-suspend file
+# (vm-no-suspend.cred) aside and makes systemd-suspend.service run a stub in place of systemd-sleep; the
+# restore trap puts both back. PASS: the journal's "froze <instance> (sleep)" comes before the stub, the
+# stub found the game's cgroup.freeze 1, 5 s after the wake the game is still frozen with frozen_by
+# "sleep" and FrozenChanged(true, "sleep") sent, the sleep lock is held again, and Thaw answers ok. The
+# second pass gives the unit SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true and the stub freezes and thaws
+# user.slice the way systemd-sleep then does: the game stays frozen by its own freeze. Needs a profile.
 # `shutdown` and `shutdown-verify` (RUY-888) are the two halves of `vm-reboot-check.ps1 -Shutdown` (the queue
 # cannot reboot): `shutdown` checks ruya-session's shutdown delay lock (systemd-inhibit --list) and logind's
 # 40 s InhibitDelayMaxSec, then launches a test game that saves at quit (its SIGTERM trap writes a file),
@@ -83,8 +91,28 @@ bad() { echo "FAIL: $*"; fail=1; }
 # --- restore trap begin (test-vm-checks.sh sources these lines)
 stopped_compositor=no
 enabled_linger=no
+# ADR-051 (`sleep`): the VM may not suspend (vm-no-suspend.cred puts AllowSuspend=no in vm_sleep_conf, RUY-459),
+# so the check moves that file aside and gives systemd-suspend.service a stub (sleep_stub, through
+# sleep_dropin) in place of systemd-sleep; unstage_sleep puts all of it back. The paths are variables so
+# that test-vm-checks.sh can run it.
+staged_sleep=no
+vm_sleep_conf="${VM_SLEEP_CONF:-/run/systemd/sleep.conf.d/ruya-vm.conf}"
+vm_sleep_saved="${VM_SLEEP_SAVED:-/run/ruya-sleep-check.ruya-vm.conf}"
+sleep_dropin="${SLEEP_DROPIN:-/run/systemd/system/systemd-suspend.service.d/zz-ruya-sleep-check.conf}"
+sleep_stub="${SLEEP_STUB:-/run/ruya-sleep-check-stub.sh}"
+unstage_sleep() {
+    rm -f "$sleep_dropin" "$sleep_stub"
+    if [ -f "$vm_sleep_saved" ]; then
+        mkdir -p "$(dirname "$vm_sleep_conf")" && mv -f "$vm_sleep_saved" "$vm_sleep_conf"
+    fi
+    systemctl daemon-reload && staged_sleep=no
+}
 restore_vm() {
     trap '' PIPE HUP   # a closed stdout (ssh with piped output) must not kill the restore
+    if [ "$staged_sleep" = yes ]; then
+        echo "restore: the VM's no-suspend setting and systemd-suspend.service as they were"
+        unstage_sleep
+    fi
     if [ "$stopped_compositor" = yes ]; then
         echo "restore: starting ruya-compositor@tty1 again (the run ended with the shell stopped)"
         systemctl start ruya-compositor@tty1 && stopped_compositor=no
@@ -143,6 +171,18 @@ for rec in json.load(sys.stdin)["data"][0]:
             sys.exit(0)
 print("missing")
 ' "$1"
+}
+# running_key <instance> <key>: the same answer on stdin, prints that key's value of the record ("missing"
+# when the record or the key is; ADR-051's frozen_by).
+running_key() {
+    python3 -I -c '
+import json, sys
+for rec in json.load(sys.stdin)["data"][0]:
+    if rec.get("instance", {}).get("data") == sys.argv[1] and sys.argv[2] in rec:
+        print(rec[sys.argv[2]]["data"])
+        sys.exit(0)
+print("missing")
+' "$1" "$2"
 }
 # --- running_item end
 # --- app_unit begin
@@ -702,6 +742,66 @@ wait_shell() {
     wait_report bad "${4:-shell journal: $1}" "$n" "$3"
     return 1
 }
+# profile_and_test_apps (`kill`, `shutdown`, `sleep`): sets $pid and $user to the last profile and installs
+# the command-line test apps when the saver (the last of them) is missing; exits when either fails.
+profile_and_test_apps() {
+    pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
+    [ -n "$pid" ] && ok "profile $pid" || { bad "no profile: run 'check' on an empty store first"; exit 1; }
+    user="ruya-$pid"
+    if ! flatpak info --system "$saver" >/dev/null 2>&1; then
+        build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
+        flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
+        flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$sleeper" "$crasher" "$stubborn" "$saver" >/tmp/ruya-flatpak-install.log 2>&1 \
+            && ok "test apps installed" || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the test apps failed"; exit 1; }
+    fi
+}
+# --- sleep_stage begin (test-vm-checks.sh sources these lines)
+# stage_sleep <cgroup dir> <yes|no> (ADR-051): lets the VM suspend and makes systemd-suspend.service run a
+# stub instead of systemd-sleep. The stub logs what systemd-sleep would find of the app in <cgroup dir>
+# (its own cgroup.freeze and cgroup.events' frozen) and whether it froze the user sessions: with <yes> the
+# unit gets SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true (over the NVIDIA package's false, a later drop-in),
+# and the stub does what systemd-sleep then does, freezing user.slice around the sleep and thawing it after.
+stage_sleep() {
+    staged_sleep=yes
+    if [ -f "$vm_sleep_conf" ]; then mv -f "$vm_sleep_conf" "$vm_sleep_saved" || return 1; fi
+    cat > "$sleep_stub" <<'EOF' || return 1
+#!/bin/sh
+# vm-session-check.sh sleep: systemd-sleep's place, without the suspend.
+cg="$1"
+users=running
+if [ "${SYSTEMD_SLEEP_FREEZE_USER_SESSIONS:-}" = true ]; then
+    systemctl freeze user.slice && users=frozen
+fi
+echo "ruya-sleep-check: stub freeze=$(cat "$cg/cgroup.freeze" 2>&1) frozen=$(sed -n 's/^frozen //p' "$cg/cgroup.events" 2>&1) users=$users"
+[ "$users" = frozen ] && systemctl thaw user.slice
+exit 0
+EOF
+    mkdir -p "$(dirname "$sleep_dropin")" || return 1
+    printf '[Service]\nExecStart=\nExecStart=/usr/bin/sh %s %s\n' "$sleep_stub" "$1" > "$sleep_dropin" || return 1
+    if [ "$2" = yes ]; then printf 'Environment=SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true\n' >> "$sleep_dropin"; fi
+    systemctl daemon-reload
+}
+# judge_sleep <label> <instance> <running|frozen>: reads the journal of one sleep (-o cat) on stdin. PASS
+# when ruya-session froze the instance for the sleep before the stub ran, the stub found the app's cgroup
+# frozen by its own cgroup.freeze, the user sessions as expected, and the wake came after the stub.
+judge_sleep() {
+    local log froze stub woke line
+    log="$(cat)"
+    froze="$(printf '%s\n' "$log" | grep -a -n -F "ruya-session: froze $2 (sleep)" | head -1 | cut -d: -f1)"
+    stub="$(printf '%s\n' "$log" | grep -a -n "ruya-sleep-check: stub " | head -1 | cut -d: -f1)"
+    woke="$(printf '%s\n' "$log" | grep -a -n "ruya-session: the system woke up" | head -1 | cut -d: -f1)"
+    [ -n "$froze" ] || { bad "$1: no 'froze $2 (sleep)' line"; return 1; }
+    [ -n "$stub" ] || { bad "$1: systemd-suspend.service's stub never ran"; return 1; }
+    [ "$froze" -lt "$stub" ] && ok "$1: ruya-session froze the app before the sleep began" || bad "$1: the app was frozen only after the sleep began"
+    line="$(printf '%s\n' "$log" | sed -n "${stub}p")"
+    echo "    $line"
+    case "$line" in
+        *"stub freeze=1 frozen=1 users=$3") ok "$1: the sleep found the app frozen by its own cgroup.freeze (user sessions $3)";;
+        *) bad "$1: the sleep did not find the app frozen with user sessions $3: $line";;
+    esac
+    [ -n "$woke" ] && [ "$woke" -gt "$stub" ] && ok "$1: ruya-session saw the wake" || bad "$1: no 'the system woke up' line after the stub"
+}
+# --- sleep_stage end
 
 case "${1:-check}" in
 security)
@@ -1038,15 +1138,7 @@ for n in nodes:
     ;;
 kill)
     echo "--- a profile and the test apps (RUY-736)"
-    pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
-    [ -n "$pid" ] && ok "profile $pid" || { bad "no profile: run 'check' on an empty store first"; exit 1; }
-    user="ruya-$pid"
-    if ! flatpak info --system "$stubborn" >/dev/null 2>&1; then
-        build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-        flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
-        flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$sleeper" "$crasher" "$stubborn" >/tmp/ruya-flatpak-install.log 2>&1 \
-            && ok "test apps installed" || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the test apps failed"; exit 1; }
-    fi
+    profile_and_test_apps
     mkdir -p "$work"
     systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
     pkill -KILL -u "$user" -f "sleep 300[56]" 2>/dev/null
@@ -1130,15 +1222,7 @@ shutdown)
     # half sets it up and checks the lock; vm-reboot-check.ps1 -Shutdown then reboots the VM and runs
     # `shutdown-verify` on the next boot (the queue cannot reboot).
     echo "--- a profile and the test apps (RUY-888)"
-    pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
-    [ -n "$pid" ] && ok "profile $pid" || { bad "no profile: run 'check' on an empty store first"; exit 1; }
-    user="ruya-$pid"
-    if ! flatpak info --system "$saver" >/dev/null 2>&1; then
-        build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-        flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
-        flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$sleeper" "$crasher" "$stubborn" "$saver" >/tmp/ruya-flatpak-install.log 2>&1 \
-            && ok "test apps installed" || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the test apps failed"; exit 1; }
-    fi
+    profile_and_test_apps
     mkdir -p "$work"
     data="$(getent passwd "$user" | cut -d: -f6)/.var/app/$saver/data"
     rm -f "$data/saved" "$data/started"
@@ -1187,6 +1271,63 @@ shutdown-verify)
     rm -f "$data/saved" "$data/started"
     drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work"
+    ;;
+sleep)
+    # ADR-051 (RUY-1548): ruya-session freezes every app before the system sleeps, and the wake thaws nothing.
+    # The VM does not really suspend: stage_sleep lets logind start systemd-suspend.service with a stub.
+    echo "--- a profile and the test apps (ADR-051)"
+    profile_and_test_apps
+    mkdir -p "$work"
+    data="$(getent passwd "$user" | cut -d: -f6)/.var/app/$saver/data"
+    rm -f "$data/saved" "$data/started"
+    inh="$(systemd-inhibit --list --no-pager 2>&1)"
+    echo "$inh" | grep -a "RuyaOS session" | sed 's/^/    /'
+    echo "$inh" | grep -a "RuyaOS session" | grep "sleep" | grep -q "delay" \
+        && ok "ruya-session holds a sleep delay lock" || bad "no 'RuyaOS session' sleep delay lock in systemd-inhibit --list"
+
+    echo "--- a game running, its profile signed in, the shell up"
+    out="$(sign_in "$pid")"
+    case "$out" in 'suu "ok"'*) ok "$pid signed in";; *) bad "SwitchTo $pid: $out"; exit 1;; esac
+    start_monitor
+    out="$(launch "$saver" "$pid")"; inst="$(echo "$out" | unit_of)"
+    [ -n "$inst" ] && ok "Launch: $inst" || { bad "Launch of $saver: $out"; kill "$mon" 2>/dev/null; exit 1; }
+    wait_sig "\"member\":\"AppStarted\".*$saver" 30 && ok "AppStarted arrived" || bad "no AppStarted within 30 s"
+    n=0; until [ -f "$data/started" ] || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    gpid="$(pgrep -u "$user" -f "sleep 3007" | head -1)"
+    cg="/sys/fs/cgroup$(cut -d: -f3 "/proc/$gpid/cgroup" 2>/dev/null)"
+    [ -n "$gpid" ] && [ -f "$cg/cgroup.freeze" ] && ok "the game runs in $cg" || { bad "no cgroup of the game's 'sleep 3007'"; kill "$mon" 2>/dev/null; exit 1; }
+
+    # sleep_pass <label> <yes|no: user sessions frozen too> <running|frozen>: one Suspend through logind.
+    sleep_pass() {
+        local t0 n before
+        echo "--- $1"
+        before="$(grep -c -F "\"$inst\",true,\"sleep\"" "$work/signals.log")"
+        stage_sleep "$cg" "$2" && ok "$1: the VM may suspend, systemd-suspend.service runs the stub" || { bad "$1: cannot stage the sleep"; return 1; }
+        t0="$(date +%s)"
+        busctl --system call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager Suspend b false \
+            && ok "$1: Suspend asked of logind" || { bad "$1: logind refused the Suspend"; return 1; }
+        n=0; until journalctl -u ruya-session -b --no-pager -o cat --since "@$t0" 2>/dev/null | grep -a -q "the system woke up" || [ "$n" -ge 45 ]; do sleep 1; n=$((n + 1)); done
+        if [ "$n" -lt 45 ]; then wait_report ok "the wake" "$n" 45; else wait_report bad "the wake" "$n" 45; fi
+        journalctl -b --no-pager -o cat --since "@$t0" 2>/dev/null | judge_sleep "$1" "$inst" "$3"
+        sleep 5
+        [ "$(cat "$cg/cgroup.freeze" 2>&1)" = 1 ] && ok "$1: 5 s after the wake the game is still frozen" || bad "$1: the wake thawed the game"
+        [ "$(fstate "$user" "$inst")" = frozen ] && ok "$1: $inst is still frozen" || bad "$1: $inst is $(fstate "$user" "$inst") after the wake"
+        by="$(running | running_key "$inst" frozen_by)"
+        [ "$by" = sleep ] && ok "$1: ListRunning says frozen_by sleep" || bad "$1: frozen_by is '$by', not sleep"
+        [ "$(grep -c -F "\"$inst\",true,\"sleep\"" "$work/signals.log")" -gt "$before" ] \
+            && ok "$1: FrozenChanged(true, \"sleep\") was sent" || bad "$1: no FrozenChanged($inst, true, \"sleep\")"
+        n=0; until systemd-inhibit --list --no-pager 2>&1 | grep -a "RuyaOS session" | grep "sleep" | grep -q "delay" || [ "$n" -ge 5 ]; do sleep 1; n=$((n + 1)); done
+        [ "$n" -lt 5 ] && ok "$1: ruya-session holds the sleep delay lock again" || bad "$1: no sleep delay lock after the wake"
+        unstage_sleep && ok "$1: the VM's no-suspend setting is back" || bad "$1: cannot restore the no-suspend setting"
+        case "$(thaw_app "$inst")" in 's "ok"') ok "$1: Thaw answered ok";; *) bad "$1: Thaw after the wake";; esac
+        wait_fstate "$user" "$inst" running 5
+    }
+    sleep_pass "a sleep" no running
+    sleep_pass "a sleep that freezes the user sessions too (SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true)" yes frozen
+    kill "$mon" 2>/dev/null
+    stop_app "$inst" >/dev/null
+    gone "sleep 3007" && ok "the game ended at its Stop" || bad "the game still runs 15 s after its Stop"
+    rm -f "$data/saved" "$data/started"
     ;;
 display-clean)
     inst="$(cat /root/vm-display-instance 2>/dev/null)"
