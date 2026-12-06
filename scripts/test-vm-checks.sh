@@ -57,7 +57,11 @@
 #                          every deny of security-baseline.json; (RUY-1482) its per-app half: the Store1 install of
 #                          a second fixture, a class left unnegated, a kept entry negated, the talk wildcard not
 #                          none and a class granted in the sandbox each can FAIL; that fixture holds one entry of
-#                          each per-app class and the kept ones
+#                          each per-app class and the kept ones; (RUY-1512, amendment (i)) another Flatpak version,
+#                          an id Flatpak refuses, a token answered otherwise than flatpak_tokens records (refused,
+#                          stored in another form, its negation refused), a scratch override left behind, a changed
+#                          global file, /run/host/root or a baseline token in the fixture's sandbox, host-root
+#                          negated by the Store and a kept entry lost under the global each can FAIL
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -5790,7 +5794,7 @@ out="$(platrr "$rr/none"; echo "exit $?")"
 expect_contains "platform rom-reader: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no rom-reader at $rr/none: build it in FedoraLinux-44"
 expect_contains "platform rom-reader: without the built sample it exits 2" "$out" "exit 2"
 
-#@@ section platform-sandbox
+#@@ section platform-sandbox slow
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
 # with the override in place), the user override's re-grant and Steam's start. One fake over flatpak, systemd-run,
@@ -5817,7 +5821,9 @@ override = os.path.join(home, ".local/share/flatpak/overrides", APP)
 FLOOR = "org.ruyaos.TestSandboxFloor"
 KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro"]
 # One entry of each per-app class, by its start (the fake refuses a fixture that lacks one).
-CLASSES = ["xdg-run/", "/run/", "/var/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home", "host-root"]
+CLASSES = ["xdg-run/", "/run/", "/var/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home"]
+# What the fixture asks for that the global negates (RUY-1512): the Store writes no negation of its own for it.
+GLOBAL = ["host-root"]
 TALK = "org.freedesktop.*"
 try:
     st = json.load(open(state_file))
@@ -5826,7 +5832,7 @@ except OSError:
 def save():
     json.dump(st, open(state_file, "w"))
 def floor_entries():
-    return [e for e in st.get("floor_fs", []) if e not in KEPT]
+    return [e for e in st.get("floor_fs", []) if e not in KEPT and e not in GLOBAL]
 if tool == "gpg":
     if "--list-keys" in args:
         print("pub:u:255:22:0123456789ABCDEF:1700000000:::u:::scESC:")
@@ -5835,16 +5841,19 @@ if tool == "flatpak":
     if args[0] == "build-finish" and args[-1].endswith("/floor/app"):
         fs = [a.split("=", 1)[1] for a in args if a.startswith("--filesystem=")]
         has = lambda start: any(e.startswith(start) and e not in KEPT for e in fs)
-        if not all(has(c) for c in CLASSES) or not all(k in fs for k in KEPT) or "--talk-name=" + TALK not in args:
+        if not all(has(c) for c in CLASSES) or not all(k in fs for k in KEPT + GLOBAL) or "--talk-name=" + TALK not in args:
             sys.exit(1)
         st["floor_fs"] = fs
         save()
         sys.exit(0)
     if args[0] == "build-finish":
+        # Every deny of the global and every token Flatpak accepts; a refused token would fail the build.
         base = json.load(open(os.environ["FAKE_BASELINE"], encoding="utf-8"))
         grants = [d["token"].replace("--no-talk-name=", "--talk-name=").replace("--nosocket=", "--socket=").replace("--nofilesystem=", "--filesystem=")
                   for d in base["flatpak_global_denies"]]
-        sys.exit(0 if all(g in args for g in grants) else 1)
+        grants += ["--filesystem=" + t["token"] for t in base["flatpak_tokens"] if t["stored"]]
+        refused = ["--filesystem=" + t["token"] for t in base["flatpak_tokens"] if not t["stored"]]
+        sys.exit(0 if all(g in args for g in grants) and not any(r in args for r in refused) else 1)
     if args[0] == "info":
         if args[-1] == FLOOR:
             sys.exit(0 if st.get("floor") else 1)
@@ -5856,6 +5865,8 @@ if tool == "flatpak":
             negated = negated[1:]
         if "floor_kept" in bugs:
             negated.append("!/run/media")
+        if "floor_global" in bugs:
+            negated.append("!host-root")
         print("[Context]\nfilesystems=" + "".join(n + ";" for n in negated))
         if "floor_talk" not in bugs:
             print("\n[Session Bus Policy]\n" + TALK + "=none")
@@ -5867,8 +5878,10 @@ if tool == "flatpak":
     sys.exit(0)
 if tool == "systemd-run" and args[-3] == FLOOR:
     # The fixture's /.flatpak-info: the system override negates the classes, the user override is never read.
+    # The global's negations merge in; a kept entry survives them.
     regrant = "floor_regrant" in bugs
-    fs = [e if regrant else "!" + e for e in floor_entries()] + KEPT
+    fs = [e if regrant else "!" + e for e in floor_entries()] + ["!" + g for g in GLOBAL]
+    fs += [k for k in KEPT if not ("kept_lost" in bugs and k == "/run/udev:ro")]
     print("info filesystems=" + "".join(e + ";" for e in fs))
     print("info " + TALK + "=" + ("talk" if regrant else "none"))
     print("probe end")
@@ -5885,6 +5898,7 @@ if tool == "systemd-run":
     print("system org.freedesktop.systemd1 " + reach("system_bus"))
     print("proxy none" if "proxy" in bugs else "proxy ok")
     print("host-usr visible" if "host" in bugs else "host-usr hidden")
+    print("host-root visible" if "host_root" in bugs else "host-root hidden")
     print("xdg-run-systemd visible" if "xdg_run" in bugs else "xdg-run-systemd hidden")
     for f in FILES:
         if "write" in bugs and os.path.isdir(os.path.join(home, os.path.dirname(f))):
@@ -5892,7 +5906,7 @@ if tool == "systemd-run":
             print("write %s done" % f)
         else:
             print("write %s refused" % f)
-    print("info filesystems=")
+    print("info filesystems=!host;!host-root;" + ("xdg-run:ro;" if "granted" in bugs else "") + "/run/media:ro;")
     print("probe end")
     sys.exit(0)
 if tool == "systemctl":
@@ -5929,9 +5943,44 @@ elif method == "ListJobs":
     print('aa{sv} 0')
 PYEOF
 # MSYS2_ARG_CONV_EXCL: on a Windows host Git Bash would turn --filesystem=/run/... into a C: path for python.
-for t in flatpak ldd systemd-run busctl gpg; do
+for t in ldd systemd-run busctl gpg; do
     printf '#!/bin/sh\nMSYS2_ARG_CONV_EXCL="--filesystem=" exec "%s" "%s" %s "$@"\n' "$realpy" "$sb/fake.py" "$t" > "$sb/bin/$t"; chmod +x "$sb/bin/$t"
 done
+# flatpak: the version and the token measurement's scratch id (RUY-1512) are answered here in bash (a python start per
+# call made the 28 measurements of every run slow on a Windows host), the rest by fake.py. The scratch override lies
+# beside the global's link, as Flatpak's file does: a grant or negation writes it (a negation replaces the grant of the
+# same form), --show prints it, --reset removes it. Flatpak's answers: `/` refused, `~` stored as `home`.
+cat > "$sb/bin/flatpak" <<SHIMEOF
+#!/bin/bash
+bug() { case ",\${FAKE_BUG:-}," in *,"\$1",*) return 0 ;; esac; return 1; }
+if [ "\$1" = --version ]; then
+    if bug version; then echo "Flatpak 1.18.5"; else echo "Flatpak 1.18.4"; fi
+    exit 0
+fi
+if [ "\$1" = override ] && [ "\${*: -1}" = org.ruyaos.TestFlatpakTokens ]; then
+    f="\${PLAT_GLOBAL_LINK%/*}/org.ruyaos.TestFlatpakTokens"
+    case "\$3" in
+        --reset)
+            if bug tok_global; then echo 'filesystems=!xdg-cache;' >> "\$PLAT_GLOBAL_FILE"; fi
+            if ! bug tok_left; then rm -f "\$f"; fi
+            exit 0 ;;
+        --show) [ ! -f "\$f" ] || cat "\$f"; exit 0 ;;
+        --nosocket=x11) if bug tok_noid; then exit 1; fi; exit 0 ;;
+        --filesystem=*) neg=""; t="\${3#--filesystem=}" ;;
+        --nofilesystem=*) neg="!"; t="\${3#--nofilesystem=}" ;;
+        *) exit 1 ;;
+    esac
+    case "\$t" in /) form="" ;; "~") form=home ;; *) form="\$t" ;; esac
+    if bug tok_refused && [ "\$t" = host-root ]; then form=""; fi
+    if bug tok_stored && [ "\$t" = "~" ]; then form="~"; fi
+    if bug tok_noneg && [ -n "\$neg" ] && [ "\$t" = xdg-run ]; then form=""; fi
+    [ -n "\$form" ] || { echo "error: Unknown filesystem location \$t" >&2; exit 1; }
+    printf '[Context]\nfilesystems=%s;\n' "\$neg\$form" > "\$f"
+    exit 0
+fi
+MSYS2_ARG_CONV_EXCL="--filesystem=" exec "$realpy" "$sb/fake.py" flatpak "\$@"
+SHIMEOF
+chmod +x "$sb/bin/flatpak"
 # The paths the check compares are printed by sh (a Windows python would print them as C: paths).
 cat > "$sb/bin/systemctl" <<SHIMEOF
 #!/bin/sh
@@ -5947,9 +5996,9 @@ printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,nouser_mode,*) echo "ruya-p1 777"
 chmod +x "$sb/bin/systemctl" "$sb/bin/readlink" "$sb/bin/stat"
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$sb/bin/getent"; chmod +x "$sb/bin/getent"
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$sb/bin/runuser"; chmod +x "$sb/bin/runuser"
-printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
 sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
-    rm -rf "$sb/work" "$sb/home" "$sb/state.json" "$sb/no-user"; mkdir -p "$sb/home" "$sb/no-user"
+    rm -rf "$sb/work" "$sb/home" "$sb/state.json" "$sb/no-user" "$sb/org.ruyaos.TestFlatpakTokens"; mkdir -p "$sb/home" "$sb/no-user"
+    printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
     case ",${FAKE_BUG:-}," in *,nouser_file,*) : > "$sb/no-user/stray" ;; esac
     local gf="$sb/global-override"; case ",${FAKE_BUG:-}," in *,file,*) gf="$sb/no-such-file" ;; esac
     FAKE_STATE="$sb/state.json" FAKE_HOME="$sb/home" FAKE_BASELINE="$here/../image/security-baseline.json" PLAT_WORK="$sb/work" \
@@ -5974,6 +6023,18 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "PASS: as ruya-p1: a user override re-grants the per-app classes" \
     "PASS: the per-app fixture's sandbox is not granted xdg-config/ruya-floor" "PASS: the per-app fixture keeps /run/media:ro" \
     "PASS: the per-app fixture may not talk to org.freedesktop.*" \
+    "PASS: flatpak --version is 1.18.4, the version flatpak_tokens was measured on" \
+    "PASS: flatpak override accepts org.ruyaos.TestFlatpakTokens, which is not installed" \
+    "PASS: --filesystem=host-root: accepted, stored as host-root" "PASS: --nofilesystem=host-root: accepted, stored as !host-root" \
+    "PASS: --filesystem=~: accepted, stored as home" "PASS: --nofilesystem=~: accepted, stored as !home" \
+    "PASS: --filesystem=/: refused, as the baseline records" "PASS: --nofilesystem=/: refused, as the baseline records" \
+    "PASS: --filesystem=/var/run: accepted, stored as /var/run" "PASS: --nofilesystem=xdg-run: accepted, stored as !xdg-run" \
+    "PASS: the scratch override is removed again" "PASS: the global override is unchanged by the measurement" \
+    "PASS: the fixture: the fixture runs under the shipped global override" "PASS: the fixture: the sandbox is not granted xdg-run" \
+    "PASS: the fixture: the sandbox is not granted host-root" "PASS: the fixture: the host's root (/run/host/root) is not in the sandbox" \
+    "PASS: the Store leaves host-root to the global override" "PASS: the per-app fixture's sandbox is not granted host-root" \
+    "PASS: the per-app fixture keeps /run/udev:ro" "PASS: the per-app fixture keeps xdg-run/pipewire-0" \
+    "PASS: the per-app fixture keeps /run/ruya-ui:ro" \
     "Launch Steam: ok" "Steam's sandbox runs (app-flatpak-com.valvesoftware.Steam-77.scope" "Steam still runs" "ALL CHECKS PASSED"; do
     expect_contains "platform sandbox: $want" "$out" "$want"
 done
@@ -6005,6 +6066,27 @@ for case in "link:FAIL: $sb/global: '/etc/elsewhere'" "file:FAIL: $sb/no-such-fi
 done
 out="$(FAKE_STEAM=1 FAKE_BUG=regrant sandbox)"
 expect_contains "platform sandbox: regrant: the fixture alone still passes (only the override re-grants)" "$out" "PASS: the fixture: org.freedesktop.Flatpak is not reachable"
+# RUY-1512 (amendment (i)): several bugs per run, since the check goes on after a FAIL and each FAIL line names its own
+# token or entry (a run per bug made the section much slower on a Windows host). <bugs> <FAIL line>...
+sandbox_bugs() {
+    local bugs="$1" want
+    shift
+    out="$(FAKE_STEAM=1 FAKE_BUG="$bugs" sandbox)"
+    for want in "$@"; do expect_contains "platform sandbox: $bugs: ${want#FAIL: }" "$out" "$want"; done
+    expect_contains "platform sandbox: $bugs ends failed" "$out" "SOME CHECKS FAILED"
+}
+sandbox_bugs version,tok_refused,tok_stored,tok_noneg,tok_left,tok_global \
+    "FAIL: flatpak --version says 'Flatpak 1.18.5', flatpak_tokens was measured on 1.18.4" \
+    "FAIL: --filesystem=host-root: Flatpak refuses it; the baseline records it accepted as host-root" \
+    "FAIL: --filesystem=~: stored as '~', the baseline says home" \
+    "FAIL: --nofilesystem=xdg-run: Flatpak refuses it; the baseline records it accepted as xdg-run" \
+    "FAIL: $sb/org.ruyaos.TestFlatpakTokens is still there after --reset" \
+    "FAIL: $sb/global-override changed during the token measurement"
+sandbox_bugs host_root,granted,floor_global,kept_lost \
+    "FAIL: the fixture: /run/host/root is in the sandbox (host-root)" "FAIL: the fixture: the sandbox is granted xdg-run" \
+    "FAIL: the override of org.ruyaos.TestSandboxFloor names host-root, which the global negates" \
+    "FAIL: the per-app fixture lost /run/udev:ro"
+sandbox_bugs tok_noid "FAIL: flatpak override refuses org.ruyaos.TestFlatpakTokens, which is not installed"
 
 #@@ section play-fixes
 # --- RUY-1318: vm-play-check.sh fixes found by the 0.0.110 queue --------------------------------------------

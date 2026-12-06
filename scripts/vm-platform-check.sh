@@ -68,25 +68,32 @@
 # Mode `sandbox` (RUY-1456, ADR-048 A15.2 and its amendment (a), (c), (f); the per-app half RUY-1482's, amendment
 # (b), (g); the image installation RUY-1368's): /var/lib/flatpak/overrides/global links to the image's
 # /usr/share/ruyaos/flatpak/global-override; /usr/share/ruyaos/flatpak/no-user is an empty folder, root 755, and the
-# profile's user manager gives every start FLATPAK_USER_DIR at it. A fixture app (the runtime's sh and busctl) asks
-# in its metadata for every permission the override withdraws; started as the profile user through the user
-# manager (as a D-Bus activation or the portal would start it) it keeps the filtered session bus but cannot reach
-# org.freedesktop.Flatpak (no flatpak-spawn --host), cannot reach systemd1 on the session bus, on
-# $XDG_RUNTIME_DIR/bus or on the system bus (no unfiltered bus), sees neither the host's /usr nor
-# the user manager's private and notify sockets, and writes nothing to ~/.config/systemd/user, ~/.config/environment.d or
-# ~/.local/share/dbus-1/services (made first when missing, removed again). A user override written as the profile
-# user (`flatpak override --user`, the Flatpak-native undo) re-grants nothing: the same probe again. The per-app
-# half: a second fixture in a signed remote of its own asks for one entry of each per-app class and for the kept
-# /run/media:ro, /run/ruya-ui:ro, xdg-run/pipewire-0 and /run/udev:ro; installed through Store1.Install (ruya-store
-# restarted first, so its catalogue lists it), its system override (`flatpak override --system --show`) negates every
-# class entry and the talk-name wildcard and names none of the kept ones, and with a user override re-granting the
-# classes its sandbox's /.flatpak-info grants none of them and keeps /run/media:ro. When Steam is
+# profile's user manager gives every start FLATPAK_USER_DIR at it. Amendment (i) (RUY-1512): the tables come from
+# image/security-baseline.json (next to the check, which vm-queue.ps1 copies; read with python3): `flatpak --version`
+# ("Flatpak X.Y.Z") must equal flatpak_tokens_version, and each flatpak_tokens entry, as --filesystem=<t> and as
+# --nofilesystem=<t> on a system override of a scratch id that is never installed (whether Flatpak accepts that id is
+# printed), is refused exactly when the baseline says so and otherwise stored (`--show`) in the baseline's form (`~`
+# as `home`); a trap removes the scratch override, and the global file is unchanged afterwards. A fixture app (the
+# runtime's sh and busctl) asks in its metadata for every permission the override withdraws (the socket and talk-name
+# denies and every accepted token of the baseline); started as the profile user through the user manager (as a D-Bus
+# activation or the portal would start it) it runs at all under the shipped global, keeps none of those tokens in its
+# /.flatpak-info, keeps the filtered session bus but cannot reach org.freedesktop.Flatpak (no flatpak-spawn --host),
+# cannot reach systemd1 on the session bus, on $XDG_RUNTIME_DIR/bus or on the system bus (no unfiltered bus), sees
+# neither the host's /usr, /run/host/root nor the user manager's private and notify sockets, and writes nothing to
+# ~/.config/systemd/user, ~/.config/environment.d or ~/.local/share/dbus-1/services (made first when missing, removed
+# again). A user override written as the profile user (`flatpak override --user`, the Flatpak-native undo) re-grants
+# nothing: the same probe again. The per-app half: a second fixture in a signed remote of its own asks for one entry
+# of each per-app class, for host-root (the global's since amendment (i)) and for the kept /run/media:ro,
+# /run/ruya-ui:ro, xdg-run/pipewire-0 and /run/udev:ro; installed through Store1.Install (ruya-store restarted first,
+# so its catalogue lists it), its system override (`flatpak override --system --show`) negates every class entry and
+# the talk-name wildcard and names neither host-root nor the kept ones, and with a user override re-granting the
+# classes and host-root its sandbox's /.flatpak-info grants none of them and keeps every kept entry. When Steam is
 # installed (the Dell), Launch through Session1 starts it with the override in place and it still runs after the
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
@@ -121,6 +128,15 @@ roms_coll="${PLAT_ROMS_COLL:-/var/lib/ruyaos/roms}"
 global_link="${PLAT_GLOBAL_LINK:-/var/lib/flatpak/overrides/global}"
 global_file="${PLAT_GLOBAL_FILE:-/usr/share/ruyaos/flatpak/global-override}"
 no_user="${PLAT_NO_USER:-/usr/share/ruyaos/flatpak/no-user}"
+# The security baseline (flatpak_global_denies, flatpak_tokens, flatpak_tokens_version): vm-queue.ps1 copies it next to
+# this script; in the repository it is image/'s.
+baseline="${PLAT_BASELINE:-}"
+for c in "$here/security-baseline.json" "$here/../image/security-baseline.json" /root/security-baseline.json; do
+    [ -n "$baseline" ] || { [ -f "$c" ] && baseline="$c"; }
+done
+# The id Flatpak's answer to each baseline token is measured on: a system override of an app that is never installed
+# (never `global`), removed again by a trap.
+tok_app=org.ruyaos.TestFlatpakTokens
 sb_app=org.ruyaos.TestSandboxEscape
 # The per-app half (RUY-1482): its fixture, installed through Store1 from a signed remote of its own.
 sf_app=org.ruyaos.TestSandboxFloor
@@ -541,21 +557,105 @@ echo "runtime-bus org.freedesktop.systemd1 $(ping --address="unix:path=$XDG_RUNT
 echo "system org.freedesktop.systemd1 $(ping --system call org.freedesktop.systemd1 /)"
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetId >/dev/null 2>&1 && echo "proxy ok" || echo "proxy none"
 [ -e /run/host/usr/bin ] && echo "host-usr visible" || echo "host-usr hidden"
+[ -e /run/host/root ] && echo "host-root visible" || echo "host-root hidden"
 [ -e "$XDG_RUNTIME_DIR/systemd/private" ] || [ -e "$XDG_RUNTIME_DIR/systemd/notify" ] && echo "xdg-run-systemd visible" || echo "xdg-run-systemd hidden"
 for f in '"$sb_files"'; do (echo x > "$HOME/$f") 2>/dev/null && echo "write $f done" || echo "write $f refused"; done
 while IFS= read -r l; do case "$l" in sockets=*|filesystems=*|org.freedesktop.Flatpak=*|org.freedesktop.systemd1=*) echo "info $l" ;; esac; done < /.flatpak-info
 echo "probe end"'
 
-# The fixture: every permission the global override withdraws, asked for in its own metadata.
+# The baseline's tables, one line each: "version <flatpak_tokens_version>", "token <token> <stored form, or - when
+# Flatpak refuses it>" for each flatpak_tokens entry, "deny <option>" for each flatpak_global_denies entry.
+sb_baseline() {
+    [ -f "$baseline" ] || { echo "no security-baseline.json next to the check or in the repository"; return 1; }
+    python3 -I -c 'import json, sys
+sys.stdout.reconfigure(newline="\n")
+b = json.load(open(sys.argv[1], encoding="utf-8"))
+print("version", b["flatpak_tokens_version"])
+for t in b["flatpak_tokens"]:
+    print("token", t["token"], t["stored"] or "-")
+for d in b["flatpak_global_denies"]:
+    print("deny", d["token"])' "$baseline" 2>&1
+}
+
+# The tokens Flatpak accepts (the baseline's), in the form Flatpak stores them, each once.
+sb_stored() { echo "$sb_base" | awk '$1 == "token" && $3 != "-" {print $3}' | sort -u; }
+
+tok_reset() { flatpak override --system --reset "$tok_app" >/dev/null 2>&1; }
+
+# Flatpak's answer to `flatpak override --system --filesystem=$1`, then `--nofilesystem=$1`, on the scratch id: refused,
+# or the entries --show prints, which must be the baseline's stored form $2 (with a `!` for the negation, which
+# replaces the grant of the same form); `-` in $2: the baseline records a refusal.
+tok_one() {
+    local t="$1" stored="$2" opt neg="" got
+    tok_reset
+    for opt in --filesystem --nofilesystem; do
+        [ "$opt" = --nofilesystem ] && neg="!"
+        if flatpak override --system "$opt=$t" "$tok_app" >/dev/null 2>&1; then
+            got="$(flatpak override --system --show "$tok_app" 2>&1 | sed -n 's/^filesystems=//p')"
+            got="${got%;}"; got="${got//;/ }"
+            if [ "$stored" = "-" ]; then
+                bad "$opt=$t: Flatpak accepts it (stored as '$got'); the baseline records it refused"
+            elif [ "$got" = "$neg$stored" ]; then
+                ok "$opt=$t: accepted, stored as $neg$stored"
+            else
+                bad "$opt=$t: stored as '$got', the baseline says $neg$stored"
+            fi
+        elif [ "$stored" = "-" ]; then
+            ok "$opt=$t: refused, as the baseline records"
+        else
+            bad "$opt=$t: Flatpak refuses it; the baseline records it accepted as $stored"
+        fi
+    done
+}
+
+# Amendment (i): the image's Flatpak is the version the baseline's token table was measured on, and it answers each
+# token of the table as the table says, as a grant and as the negation the global uses. A system override of the
+# scratch id, which is never installed; the trap removes it on any exit, and the global stays as it was.
+sb_tokens() {   # lint-vm-checks: global-deny-probe (measures Flatpak's answer to each denied token on a scratch id)
+    local want v before after t stored
+    echo "--- Flatpak's answer to the baseline's bare tokens (flatpak_tokens)"
+    want="$(echo "$sb_base" | sed -n 's/^version //p')"
+    v="$(flatpak --version 2>&1 | sed -n 's/^Flatpak \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')"
+    [ -n "$v" ] && [ "$v" = "$want" ] && ok "flatpak --version is $v, the version flatpak_tokens was measured on" \
+        || bad "flatpak --version says '$(flatpak --version 2>&1)', flatpak_tokens was measured on $want: measure the tokens again"
+    [ "$tok_app" != global ] || { bad "the scratch id is 'global'"; return; }
+    before="$(sha256sum < "$global_file" 2>&1)"
+    trap tok_reset EXIT
+    tok_reset
+    if flatpak override --system --nosocket=x11 "$tok_app" >/dev/null 2>&1; then
+        ok "flatpak override accepts $tok_app, which is not installed (the scratch id)"
+    else
+        bad "flatpak override refuses $tok_app, which is not installed: no scratch id to measure the tokens on"
+        tok_reset; trap - EXIT; return
+    fi
+    while read -r _ t stored; do
+        tok_one "$t" "$stored"
+    done <<< "$(echo "$sb_base" | grep '^token ')"
+    tok_reset
+    trap - EXIT
+    [ ! -e "${global_link%/*}/$tok_app" ] && ok "the scratch override is removed again" || bad "${global_link%/*}/$tok_app is still there after --reset"
+    after="$(sha256sum < "$global_file" 2>&1)"
+    [ "$before" = "$after" ] && ok "the global override is unchanged by the measurement" || bad "$global_file changed during the token measurement"
+}
+
+# The fixture: every permission the global override withdraws, asked for in its own metadata: the socket and talk-name
+# denies and every token Flatpak accepts, from the baseline.
 sb_setup() {   # lint-vm-checks: global-deny-probe (this fixture asks for every denied permission to test the deny)
+    local kind a b
+    local -a grants=()
+    while read -r kind a b; do
+        case "$kind $a" in
+            "deny --no-talk-name="*) grants+=("--talk-name=${a#--no-talk-name=}") ;;
+            "deny --nosocket="*) grants+=("--socket=${a#--nosocket=}") ;;
+            "token "*) [ "$b" = "-" ] || grants+=("--filesystem=$a") ;;
+        esac
+    done <<< "$sb_base"
     drop_apps
     . "$here/lib/vm-flatpak-rt.sh" || return 1
     { rt_init "$work" && rt_add_program "$(command -v busctl)" && rt_export; } || { bad "cannot build the test runtime"; return 1; }
     mkdir -p "$work/$sb_app/files" "$work/$sb_app/var"
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$sb_app" "$rt" "$rt" > "$work/$sb_app/metadata"
-    flatpak build-finish --command=sh --talk-name=org.freedesktop.Flatpak --talk-name=org.freedesktop.systemd1 \
-        --socket=session-bus --socket=system-bus --filesystem=host --filesystem=host-os --filesystem=home \
-        --filesystem=xdg-config --filesystem=xdg-data --filesystem=xdg-run/bus --filesystem=xdg-run/systemd \
+    flatpak build-finish --command=sh "${grants[@]}" \
         "$work/$sb_app" >/dev/null 2>&1 && flatpak build-export "$work/repo" "$work/$sb_app" stable >/dev/null 2>&1 \
         || { bad "cannot build the fixture app"; return 1; }
     flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return 1; }
@@ -583,12 +683,19 @@ sb_static() {
 # Runs the probe in the fixture as the profile user, through the user manager (its environment, as a D-Bus
 # activation or the portal would get it) and checks each withdrawal; $1 names the run.
 sb_run() {
-    local out n f
+    local out n f fs s
     for f in $sb_files; do rm -f "${home:?}/$f"; done
     out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
         flatpak run --command=sh "$sb_app" -c "$sb_probe" </dev/null 2>&1)"
-    echo "$out" | grep -qx "probe end" || { bad "$1: the fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    echo "$out" | grep -qx "probe end" || { bad "$1: the fixture's probe did not run (does the shipped global load?): $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    ok "$1: the fixture runs under the shipped global override"
     echo "$out" | sed -n 's/^info /info: '"$1"': /p'
+    # Its /.flatpak-info: none of the tokens it asked for is granted, in any mode.
+    fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
+    for s in $(sb_stored); do
+        echo "$fs" | grep -qxF -e "$s" -e "$s:ro" -e "$s:rw" -e "$s:create" && bad "$1: the sandbox is granted $s" || ok "$1: the sandbox is not granted $s"
+    done
+    echo "$out" | grep -qx "host-root hidden" && ok "$1: the host's root (/run/host/root) is not in the sandbox" || bad "$1: /run/host/root is in the sandbox (host-root)"
     echo "$out" | grep -qx "proxy ok" && ok "$1: the filtered session bus still answers (apps keep the proxy)" || bad "$1: no filtered session bus in the sandbox"
     echo "$out" | grep -qx "session org.freedesktop.Flatpak refused" && ok "$1: org.freedesktop.Flatpak is not reachable: no flatpak-spawn --host" \
         || bad "$1: the fixture reached org.freedesktop.Flatpak (host spawn)"
@@ -605,10 +712,12 @@ sb_run() {
 # RUY-1482 (ADR-048 A15 amendment (b), (g)): the sandbox floor, its per-app half. A second fixture, in a signed
 # repository and installed through Store1, so ruya-store's ready hook writes its override before the deploy. It
 # asks for one entry of each per-app class (an xdg-run subpath, a /run path, a /var/run path, a writable home
-# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, a writable absolute home path, host-root (a
-# relative token the allow-list does not keep) and a talk-name wildcard covering org.freedesktop.Flatpak) and for the
-# kept ones (the removable drives and /run/ruya-ui read-only, the baseline's flatpak_run_keep).
-sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home host-root"
+# dot-path, writable subpaths of xdg-config, xdg-data and xdg-cache, a writable absolute home path and a talk-name
+# wildcard covering org.freedesktop.Flatpak), for host-root, which the global negates since amendment (i) (the Store
+# writes no negation of its own for it), and for the kept ones (the removable drives and /run/ruya-ui read-only, the
+# baseline's flatpak_run_keep), which must survive the global.
+sf_classes="xdg-run/ruya-floor /run/user /var/run/dbus ~/.config/ruya-floor xdg-config/ruya-floor xdg-data/ruya-floor xdg-cache/ruya-floor /var/home"
+sf_global="host-root"
 sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"
 sf_talk='org.freedesktop.*'
 sf_store=org.ruyaos.Store1
@@ -629,7 +738,7 @@ sf_setup() {
     key="$(gpg --homedir "$work/floor/gpg" --list-keys --with-colons | awk -F: '/^pub/ {k=$5} END {print k}')"
     sign="--gpg-sign=$key --gpg-homedir=$work/floor/gpg"
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=sh\n' "$sf_app" "$rt" "$rt" > "$work/floor/app/metadata"
-    for e in $sf_classes $sf_kept; do fs+=("--filesystem=$e"); done
+    for e in $sf_classes $sf_global $sf_kept; do fs+=("--filesystem=$e"); done
     # shellcheck disable=SC2086 # sign is two options
     flatpak build-finish --command=sh "${fs[@]}" --talk-name="$sf_talk" "$work/floor/app" >/dev/null 2>&1 \
         && flatpak build-export --runtime $sign "$work/floor/repo" "$work/rt" stable >/dev/null 2>&1 \
@@ -664,6 +773,9 @@ sf_override() {
     for e in $sf_classes; do
         echo "$fs" | grep -qxF -- "!$e" && ok "the Store negated $e before the deploy" || bad "the override of $sf_app has no !$e"
     done
+    for e in $sf_global; do
+        echo "$fs" | grep -qxF -e "!$e" -e "$e" && bad "the override of $sf_app names $e, which the global negates" || ok "the Store leaves $e to the global override"
+    done
     for e in $sf_kept; do
         p="${e%:ro}"
         echo "$fs" | grep -qxF -e "!$p" -e "$p" -e "$e" && bad "the override of $sf_app names the kept $e" || ok "no negation for the kept $e"
@@ -675,7 +787,7 @@ sf_override() {
 sf_sandbox() {
     local uo out fs e
     local -a regrant=()
-    for e in $sf_classes; do regrant+=("--filesystem=$e"); done
+    for e in $sf_classes $sf_global; do regrant+=("--filesystem=$e"); done
     uo="$home/.local/share/flatpak/overrides/$sf_app"
     runuser -u "$user" -- env -u FLATPAK_USER_DIR -u XDG_DATA_HOME HOME="$home" flatpak override --user \
         "${regrant[@]}" --talk-name="$sf_talk" "$sf_app" >/dev/null 2>&1
@@ -686,10 +798,13 @@ sf_sandbox() {
     echo "$out" | grep -qx "probe end" || { bad "the per-app fixture's probe did not run: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     echo "$out" | sed -n 's/^info /info: the per-app fixture: /p'
     fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
-    for e in $sf_classes; do
+    for e in $sf_classes $sf_global; do
         echo "$fs" | grep -qxF -e "$e" -e "$e:ro" -e "$e:rw" -e "$e:create" && bad "the per-app fixture's sandbox is granted $e" || ok "the per-app fixture's sandbox is not granted $e"
     done
-    echo "$fs" | grep -qxF "/run/media:ro" && ok "the per-app fixture keeps /run/media:ro" || bad "the per-app fixture lost /run/media:ro"
+    # The kept entries survive the global's larger set of negations.
+    for e in $sf_kept; do
+        echo "$fs" | grep -qxF -- "$e" && ok "the per-app fixture keeps $e" || bad "the per-app fixture lost $e"
+    done
     echo "$out" | grep -qxF "info $sf_talk=talk" && bad "the per-app fixture may talk to $sf_talk" || ok "the per-app fixture may not talk to $sf_talk"
 }
 
@@ -724,6 +839,8 @@ first_missing() {
 check_sandbox() {   # lint-vm-checks: global-deny-probe (the user-override half of the sandbox fixture, which tests the deny)
     local top tops="" f uo
     sb_static
+    sb_base="$(sb_baseline)" || { bad "the baseline's token tables: $sb_base"; return; }
+    sb_tokens
     echo "--- a fixture app that asks for every withdrawn permission"
     sb_setup || return
     # The folders a write would land in exist, so a home grant would have written there; the ones made here go again.

@@ -1,4 +1,4 @@
-# Flatpak global override lint (RUY-1456, ADR-048 A15.2 and its amendment (a), (c) and (f)): the
+# Flatpak global override lint (RUY-1456, RUY-1512, ADR-048 A15.2 and its amendment (a), (c), (f), (i)): the
 # permissions that reach code outside the sandbox are withdrawn from every app by one image file, and
 # this lint holds that file to the security baseline. Under image/:
 #   1. security-baseline.json "flatpak_global_denies" lists the denies as Flatpak options, each with a
@@ -8,6 +8,12 @@
 #      Policy], --nosocket=S is `!S` in [Context] sockets, --nofilesystem=F is `!F` in [Context]
 #      filesystems. Any other group, key or entry (a grant above all) is a finding, and so is a deny
 #      of the list the file lacks;
+#   1b. "flatpak_tokens_version" is a Flatpak version X.Y.Z, and "flatpak_tokens" (Flatpak's bare tokens as
+#      that version answers them, amendment (i)) lists each token once, bare (no mode, ';', '!' or blank),
+#      with "stored" the form Flatpak stores it in or null when Flatpak refuses it; a stored form is a
+#      listed token stored as itself, and a refused token, or one stored as another spelling, has a
+#      reason. ruya_flatpak::escape holds the same table (its test reads this file) and the projection
+#      test holds the global to it;
 #   3. "flatpak_run_keep" (what Steam and the first-party apps keep under the runtime folder and
 #      /run, amendment (b)) names xdg-run/<x> or /run/<x> paths with a reason, none of them a denied
 #      filesystem or under xdg-run/app (always kept); "flatpak_run_data_ro" (console data apps may
@@ -77,6 +83,32 @@ function Find-FlatpakGlobalProblems([string]$root) {
         if ($want.ContainsKey($entry)) { $problems.Add("security-baseline.json flatpak_global_denies: $token is listed twice"); continue }
         $want[$entry] = $token
         if ($token -like "--nofilesystem=*") { $denied[$token.Substring("--nofilesystem=".Length)] = $true }
+    }
+
+    # Rule 1b: the measurement table and the Flatpak version it was measured on.
+    if ([string]$baseline.flatpak_tokens_version -notmatch '^\d+\.\d+\.\d+$') {
+        $problems.Add("security-baseline.json flatpak_tokens_version: '$($baseline.flatpak_tokens_version)' is not a Flatpak version X.Y.Z")
+    }
+    $stored = @{}
+    if ($null -eq $baseline.flatpak_tokens -or @($baseline.flatpak_tokens).Count -eq 0) {
+        $problems.Add("security-baseline.json: no flatpak_tokens")
+    }
+    foreach ($t in @($baseline.flatpak_tokens)) {
+        if ($null -eq $t) { continue }
+        $token = [string]$t.token
+        if ($token -notmatch '^[^\s:;!]+$') { $problems.Add("security-baseline.json flatpak_tokens: '$token' is not a bare token (no mode, ';', '!' or blank)"); continue }
+        if ($stored.ContainsKey($token)) { $problems.Add("security-baseline.json flatpak_tokens: $token is listed twice"); continue }
+        if ($null -ne $t.stored -and $t.stored -isnot [string]) { $problems.Add("security-baseline.json flatpak_tokens: $token has a stored form that is neither a string nor null"); continue }
+        $stored[$token] = $t.stored
+        if (($null -eq $t.stored -or $t.stored -ne $token) -and -not $t.reason) {
+            $problems.Add("security-baseline.json flatpak_tokens: $token is $(if ($null -eq $t.stored) { 'refused' } else { "stored as $($t.stored)" }) without a reason")
+        }
+    }
+    foreach ($token in $stored.Keys) {
+        $s = $stored[$token]
+        if ($null -ne $s -and -not ($stored.ContainsKey($s) -and $stored[$s] -eq $s)) {
+            $problems.Add("security-baseline.json flatpak_tokens: $token is stored as $s, which is no listed token stored as itself")
+        }
     }
 
     # Rule 2: the shipped keyfile holds exactly those denies.
@@ -172,6 +204,11 @@ if ($SelfTest) {
             @{ token = "--nofilesystem=xdg-run/bus"; reason = "r" })
         flatpak_run_keep = @(@{ path = "xdg-run/pipewire-0"; reason = "r" }, @{ path = "/run/udev"; reason = "r" })
         flatpak_run_data_ro = @(@{ path = "/run/ruya-ui"; reason = "r" })
+        flatpak_tokens_version = "1.18.4"
+        flatpak_tokens = @(
+            @{ token = "home"; stored = "home" },
+            @{ token = "~"; stored = "home"; reason = "r" },
+            @{ token = "/"; stored = $null; reason = "r" })
     }
     $goodGlobal = @("# a comment", "[Context]", "sockets=!session-bus;", "filesystems=!host;!xdg-run/bus;", "", "[Session Bus Policy]", "org.freedesktop.Flatpak=none")
     $goodTmp = @("d /var/lib/flatpak/overrides 0755 root root -", "L+ /var/lib/flatpak/overrides/global - - - - /usr/share/ruyaos/flatpak/global-override")
@@ -189,6 +226,11 @@ if ($SelfTest) {
         @{ Name = "a deny written twice"; Want = 1; Do = { $g[3] = "filesystems=!host;!xdg-run/bus;!host;" } },
         @{ Name = "a token of no known form"; Want = 1; Do = { $b.flatpak_global_denies += @{ token = "--filesystem=home"; reason = "r" } } },
         @{ Name = "a token without a reason"; Want = 1; Do = { $b.flatpak_global_denies[0].reason = "" } },
+        @{ Name = "a version that is not X.Y.Z"; Want = 1; Do = { $b.flatpak_tokens_version = "Flatpak 1.18" } },
+        @{ Name = "no table of tokens"; Want = 1; Do = { $b.flatpak_tokens = @() } },
+        @{ Name = "a token with a mode, one listed twice"; Want = 2; Do = { $b.flatpak_tokens += @(@{ token = "home:ro"; stored = "home" }, @{ token = "home"; stored = "home" }) } },
+        @{ Name = "a refused token and another spelling without a reason"; Want = 2; Do = { $b.flatpak_tokens[1].reason = ""; $b.flatpak_tokens[2].reason = "" } },
+        @{ Name = "a stored form that is no token stored as itself"; Want = 1; Do = { $b.flatpak_tokens[1].stored = "host" } },
         @{ Name = "a run keep that is denied, one under xdg-run/app, one with a mode"; Want = 3; Do = { $b.flatpak_run_keep += @(@{ path = "xdg-run/bus"; reason = "r" }, @{ path = "xdg-run/app/x"; reason = "r" }, @{ path = "/run/udev:ro"; reason = "r" }) } },
         @{ Name = "run data outside /run, one with a mode, one not clean, one without a reason"; Want = 4; Do = { $b.flatpak_run_data_ro += @(@{ path = "xdg-run/x"; reason = "r" }, @{ path = "/run/x:ro"; reason = "r" }, @{ path = "/run/x/../y"; reason = "r" }, @{ path = "/run/y"; reason = "" }) } },
         @{ Name = "no tmpfiles link"; Want = 1; Do = { $t = @($t[0]) } },
@@ -201,7 +243,7 @@ if ($SelfTest) {
     )
     foreach ($case in $cases) {
         $b = $goodBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
-        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro)
+        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro); $b.flatpak_tokens = @($b.flatpak_tokens)
         $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $script:extra = $false
         . $case.Do
         try {
