@@ -9,6 +9,7 @@
 
 #include "ArtPalette.h"
 #include "RuyaKit.h"
+#include "ThemeHooks.h"
 #include "WindowGuard.h"
 
 #include <QBuffer>
@@ -28,21 +29,8 @@
 #include <QThreadPool>
 #include <QtQuickTest>
 
-// A provider's subclasses: the setters a host's provider calls, public here for the test.
-class TestThemeSource : public ThemeSource
-{
-    Q_OBJECT
-
-public:
-    TestThemeSource() = default;
-    using ThemeSource::setLanguage;
-    using ThemeSource::setReducedMotion;
-    using ThemeSource::setSafeArea;
-    using ThemeSource::setTheme;
-    using ThemeSource::setTier;
-    using ThemeSource::setUiScale;
-};
-
+// The other providers' subclasses: the setters a host's provider calls, public here for the test. The theme's
+// (TestThemeSource, with the `hooks` that set it) is RuyaKitTestSupport's, shared with the apps' runners.
 class TestInputSource : public InputSource
 {
     Q_OBJECT
@@ -67,33 +55,26 @@ protected:
 };
 
 // What the QML test reaches as `hooks`: the engine's adapter instances, each asked for (so created) on
-// first use, as the provider's subclass.
-class Hooks : public QObject
+// first use, as the provider's subclass. The theme's setters are ThemeHooks'.
+class Hooks : public ThemeHooks
 {
     Q_OBJECT
 
 public:
     explicit Hooks(QQmlEngine *engine)
-        : QObject(engine)
-        , m_engine(engine)
+        : ThemeHooks(engine)
     {
     }
     // The fetcher captures this object: it ends with it.
     ~Hooks() override { RuyaKit::setArtFetcher(QStringLiteral("ruyatest"), {}); }
 
     // Whether each adapter the engine resolves is this test's provider's (not the kit's default).
-    Q_INVOKABLE bool providersRan() const { return theme() && sfx() && input(); }
+    Q_INVOKABLE bool providersRan() const { return themeProviderRan() && sfx() && input(); }
 
     // The cues the sink received, oldest first.
     Q_INVOKABLE QStringList cues() const { return sfx()->cues; }
     Q_INVOKABLE void clearCues() { sfx()->cues.clear(); }
 
-    Q_INVOKABLE void setTheme(const QString &v) { theme()->setTheme(v); }
-    Q_INVOKABLE void setTier(const QString &v) { theme()->setTier(v); }
-    Q_INVOKABLE void setUiScale(qreal v) { theme()->setUiScale(v); }
-    Q_INVOKABLE void setReducedMotion(bool v) { theme()->setReducedMotion(v); }
-    Q_INVOKABLE void setSafeArea(qreal v) { theme()->setSafeArea(v); }
-    Q_INVOKABLE void setLanguage(const QString &v) { theme()->setLanguage(v); }
     Q_INVOKABLE void setActiveFamily(const QString &v) { input()->setActiveFamily(v); }
     Q_INVOKABLE void setConfirmButton(const QString &v) { input()->setConfirmButton(v); }
 
@@ -117,7 +98,7 @@ public:
                                               std::function<void(QByteArray)> done) {
             ++m_fetches;
             m_lastFetch = url.toString();
-            m_fetchContract = engine == m_engine && context && QThread::currentThread() == qApp->thread();
+            m_fetchContract = engine == this->engine() && context && QThread::currentThread() == qApp->thread();
             QPointer<Hooks> self(this);
             QThreadPool::globalInstance()->start([answer, done, self] {
                 if (answer == QLatin1String("twice")) {
@@ -188,17 +169,12 @@ private:
         return bytes;
     }
 
-    TestThemeSource *theme() const
-    {
-        return qobject_cast<TestThemeSource *>(m_engine->singletonInstance<ThemeSource *>("RuyaKit", "ThemeSource"));
-    }
     TestInputSource *input() const
     {
-        return qobject_cast<TestInputSource *>(m_engine->singletonInstance<InputSource *>("RuyaKit", "InputSource"));
+        return qobject_cast<TestInputSource *>(engine()->singletonInstance<InputSource *>("RuyaKit", "InputSource"));
     }
-    TestSfx *sfx() const { return qobject_cast<TestSfx *>(m_engine->singletonInstance<Sfx *>("RuyaKit", "Sfx")); }
+    TestSfx *sfx() const { return qobject_cast<TestSfx *>(engine()->singletonInstance<Sfx *>("RuyaKit", "Sfx")); }
 
-    QQmlEngine *m_engine;
     QTemporaryDir m_dir;
     int m_fetches = 0;
     int m_answersDelivered = 0;
@@ -217,7 +193,7 @@ public slots:
         static bool registered = false;
         if (!registered) {
             registered = true;
-            RuyaKit::setThemeProvider([](QQmlEngine *) -> ThemeSource * { return new TestThemeSource; });
+            RuyaKit::setThemeProvider(&ThemeHooks::provide);
             RuyaKit::setSoundProvider([](QQmlEngine *) -> Sfx * { return new TestSfx; });
             RuyaKit::setInputProvider([](QQmlEngine *) -> InputSource * { return new TestInputSource; });
         }
