@@ -48,10 +48,25 @@ RomPage {
         return qsTr("%1", "A storage figure, a count or a size, already written for the language").arg(written)
     }
 
+    // The notes and the caption come and go in the pane's column: lay it out again at once. A real window can keep a
+    // column filled late unlaid, with the view one row high (SettingsPane.reflow; offscreen it does not show).
+    // `reflows` counts the calls, for the test.
+    property int reflows: 0
+    function relayoutPane() {
+        reflows++
+        pane.reflow()
+    }
+    Connections {
+        target: page.settings
+        function onArtworkChanged() { Qt.callLater(page.relayoutPane) }
+        function onProblemChanged() { Qt.callLater(page.relayoutPane) }
+    }
+
     // The tab opens on what the door holds now, and the figures follow the collection while it is open.
     Component.onCompleted: {
         settings.shown = true
         settings.reload()
+        Qt.callLater(relayoutPane)
     }
     Component.onDestruction: {
         if (settings)           // the app's object may be gone first when the whole app is torn down

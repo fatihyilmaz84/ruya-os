@@ -354,6 +354,33 @@ Item {
             compare(tabs.currentIndex, 2)
         }
 
+        // The column is laid out again whenever the off note or the refusal caption shows or hides (a real window left
+        // the pane one row high without it; offscreen the layout always works, so the calls are counted), and the
+        // view holds every row up to the last one that fits.
+        function test_the_pane_is_laid_out_again_when_a_note_comes_or_goes() {
+            const app = openSettings()
+            const page = app.page
+            const pane = child(app, "settingsPane")
+            settled(app)
+            tryVerify(() => page.reflows >= 1, 2000, "laid out when the tab opened")
+            let seen = page.reflows
+            row_toggle(app)
+            tryVerify(() => !page.settings.pending)
+            tryVerify(() => page.reflows > seen, 2000, "the off note came: laid out again")
+            verify(child(app, "artworkOffNote").visible)
+            verify(pane.viewport.height > child(app, "artworkRow").height * 2, "the view holds more than the switch row")
+            seen = page.reflows
+            RomsManage.mockFail("SetSetting", "failed")
+            row_toggle(app)
+            tryVerify(() => page.reflows > seen, 2000, "the caption came: laid out again")
+            verify(child(app, "artworkProblem").visible)
+            verify(pane.viewport.height > child(app, "deleteArtworkRow").y, "the Delete row is in the view")
+        }
+
+        function row_toggle(app) {
+            child(app, "artworkRow").toggle()
+        }
+
         // The credits are owed to the player: with the focus on the last fact the whole note is inside the pane's view,
         // at 1080p and at 720p.
         function test_the_credits_note_scrolls_into_view() {
@@ -412,10 +439,14 @@ Item {
                 { name: "settings-on", prepare: () => {}, act: false },
                 { name: "settings-off", prepare: () => {}, act: true },
                 { name: "settings-standard", prepare: () => RomsManage.mockRole("standard"), act: true },
-                { name: "settings-refused", prepare: () => RomsManage.mockFail("SetSetting", "failed"), act: true }
+                { name: "settings-refused", prepare: () => RomsManage.mockFail("SetSetting", "failed"), act: true },
+                // The focus on the last fact: the pane has scrolled, the Credits group and its note are in view.
+                { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
+                    if (setup.only1080 && size.tag !== "1080")
+                        continue
                     init()
                     setup.prepare()
                     const app = openSettings(size.w, size.h)
@@ -425,6 +456,11 @@ Item {
                         keyClick(Qt.Key_Return)
                         tryVerify(() => !app.page.settings.pending)
                         tryVerify(() => getSpy.count >= 1)
+                    }
+                    if (setup.end) {
+                        for (let i = 0; i < 4; ++i)
+                            keyClick(Qt.Key_Down)
+                        verify(child(app, "storageFree").activeFocus)
                     }
                     for (const lang of ["en", "tr"]) {
                         hooks.setLanguage(lang)
