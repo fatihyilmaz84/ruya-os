@@ -49,21 +49,23 @@ FocusScope {
     // The item the focus left when Up went to the tab pill: where Down returns.
     property Item returnItem: null
 
-    // What the buttons do: the page's, Back when a page is pushed (never at a tab root), the tabs.
-    readonly property var hints: (page ? page.hints : []).concat(
+    // What the buttons do: the page's, Back when a page is pushed (never at a tab root), the tabs. A page with a
+    // dialog open (`modal`) says what the dialog's buttons do and nothing else: the dialog takes every key.
+    readonly property var hints: page && page.modal ? page.hints : (page ? page.hints : []).concat(
         pushed ? [{ action: "back", text: qsTr("Back") }] : [],
         [{ actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }])
 
     // Makes a page of `component` in the content area and wires it to the frame. The page is hidden until the
     // stack shows it.
     function createPage(component, properties) {
-        const item = component.createObject(pageHost, properties)
+        const item = component.createObject(pageHost, Object.assign({ overlay: dialogLayer, jobs: romJobs }, properties))
         if (!item) {
             console.warn("rom-manager: a page could not be made:", component.errorString())
             return null
         }
         item.visible = false
         item.pushRequested.connect(root.push)
+        item.leaveRequested.connect(root.leaveToTab)
         item.focusStopChanged.connect(() => root.settleFocus(item))
         return item
     }
@@ -169,6 +171,8 @@ FocusScope {
         color: Theme.background
     }
 
+    RomJobs { id: romJobs }
+
     RomLibrary {
         id: romLibrary
         onPhaseChanged: {
@@ -263,6 +267,14 @@ FocusScope {
         onStepRequested: direction => root.stepTab(direction)
         onBackRequested: root.back()
         onDownRequested: root.returnToPage()
+    }
+
+    // Over everything, the tab bar and the hint bar too: where a page puts its dialog (RomPage.overlay).
+    Item {
+        id: dialogLayer
+        objectName: "dialogLayer"
+        z: 40
+        anchors.fill: parent
     }
 
     Keys.onPressed: event => {

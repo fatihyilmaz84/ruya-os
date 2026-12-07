@@ -2,11 +2,229 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="en_US" sourcelanguage="en_US">
 <context>
+    <name>RomCancelDialog</name>
+    <message>
+        <location filename="../qml/RomCancelDialog.qml" line="+24"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+41"/>
+        <source>Cancel this import?</source>
+        <translation>Cancel this import?</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Copying from %1 stops.</source>
+        <translation>Copying from %1 stops.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Copying from the drive stops.</source>
+        <translation>Copying from the drive stops.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Keep importing</source>
+        <translation>Keep importing</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Cancel import</source>
+        <translation>Cancel import</translation>
+    </message>
+</context>
+<context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+6"/>
+        <location filename="../qml/RomImportPage.qml" line="+31"/>
+        <location line="+6"/>
         <source>Import</source>
         <translation>Import</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Cancel import</source>
+        <translation>Cancel import</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Plug in a USB drive with your game files. Every folder on it is searched, and nothing on it is run.</source>
+        <translation>Plug in a USB drive with your game files. Every folder on it is searched, and nothing on it is run.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Only the profile that started this import, or an admin, can cancel it.</source>
+        <translation>Only the profile that started this import, or an admin, can cancel it.</translation>
+    </message>
+    <message>
+        <location line="+135"/>
+        <source>Import from USB</source>
+        <translation>Import from USB</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A drive is plugged in. You choose what to copy.</source>
+        <translation>A drive is plugged in. You choose what to copy.</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Imports</source>
+        <translation>Imports</translation>
+    </message>
+</context>
+<context>
+    <name>RomJobRow</name>
+    <message>
+        <location filename="../qml/RomJobRow.qml" line="+35"/>
+        <source>USB drive</source>
+        <translation>USB drive</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+79"/>
+        <source>%1 %</source>
+        <comment>A job&apos;s progress in percent</comment>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <location line="-70"/>
+        <source>The import was interrupted. Start it again.</source>
+        <translation>The import was interrupted. Start it again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There is not enough space on this console.</source>
+        <translation>There is not enough space on this console.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A zip or 7z file on the drive is damaged.</source>
+        <translation>A zip or 7z file on the drive is damaged.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The drive could not be read. Check it and try again.</source>
+        <translation>The drive could not be read. Check it and try again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The game library had a problem. Try again.</source>
+        <translation>The game library had a problem. Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Some files could not be copied. Try again.</source>
+        <translation>Some files could not be copied. Try again.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+7"/>
+        <source>%n s left</source>
+        <comment>Time left of a job, seconds</comment>
+        <translation>
+            <numerusform>%n s left</numerusform>
+            <numerusform>%n s left</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n min left</source>
+        <comment>Time left of a job, minutes</comment>
+        <translation>
+            <numerusform>%n min left</numerusform>
+            <numerusform>%n min left</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n h left</source>
+        <comment>Time left of a job, hours</comment>
+        <translation>
+            <numerusform>%n h left</numerusform>
+            <numerusform>%n h left</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Looking at the drive…</source>
+        <translation>Looking at the drive…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Copying</source>
+        <translation>Copying</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 of %2</source>
+        <comment>Copy progress: the size copied, then the size of everything</comment>
+        <translation>%1 of %2</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1/s</source>
+        <comment>A copy rate: a size per second</comment>
+        <translation>%1/s</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>another profile started it</source>
+        <translation>another profile started it</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Done</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Cancelled</source>
+        <translation>Cancelled</translation>
+    </message>
+</context>
+<context>
+    <name>RomJobs</name>
+    <message>
+        <location filename="../qml/RomJobs.qml" line="+116"/>
+        <source>just now</source>
+        <translation>just now</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n min ago</source>
+        <comment>How long ago a job ended, minutes</comment>
+        <translation>
+            <numerusform>%n min ago</numerusform>
+            <numerusform>%n min ago</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+5"/>
+        <source>%n h ago</source>
+        <comment>How long ago a job ended, hours</comment>
+        <translation>
+            <numerusform>%n h ago</numerusform>
+            <numerusform>%n h ago</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>yesterday</source>
+        <translation>yesterday</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n days ago</source>
+        <comment>How long ago a job ended, days</comment>
+        <translation>
+            <numerusform>%n days ago</numerusform>
+            <numerusform>%n days ago</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -32,7 +250,7 @@
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+15"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -42,7 +260,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+170"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -60,13 +278,13 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+37"/>
+        <location filename="../qml/RomPage.qml" line="+52"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+40"/>
+        <location line="+54"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -101,17 +319,32 @@
         <translation>Import from USB</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>The game library is busy. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
+        <source>No drive is plugged in.</source>
+        <translation>No drive is plugged in.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait a moment before importing again.</source>
+        <translation>Wait a moment before importing again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This profile can&apos;t import games.</source>
+        <translation>This profile can&apos;t import games.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Something went wrong. Try again.</source>
         <translation>Something went wrong. Try again.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+19"/>
         <source>Plug in a USB drive first.</source>
         <translation>Plug in a USB drive first.</translation>
     </message>

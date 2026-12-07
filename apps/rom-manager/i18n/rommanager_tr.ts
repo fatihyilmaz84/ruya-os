@@ -2,11 +2,223 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="tr_TR" sourcelanguage="en_US">
 <context>
+    <name>RomCancelDialog</name>
+    <message>
+        <location filename="../qml/RomCancelDialog.qml" line="+24"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+41"/>
+        <source>Cancel this import?</source>
+        <translation>Bu içe aktarma iptal edilsin mi?</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Copying from %1 stops.</source>
+        <translation>%1 sürücüsünden kopyalama durur.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Copying from the drive stops.</source>
+        <translation>Sürücüden kopyalama durur.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Keep importing</source>
+        <translation>Devam et</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Cancel import</source>
+        <translation>İçe aktarmayı iptal et</translation>
+    </message>
+</context>
+<context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+6"/>
+        <location filename="../qml/RomImportPage.qml" line="+31"/>
+        <location line="+6"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Cancel import</source>
+        <translation>İçe aktarmayı iptal et</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Plug in a USB drive with your game files. Every folder on it is searched, and nothing on it is run.</source>
+        <translation>Oyun dosyalarınızın bulunduğu bir USB sürücü takın. İçindeki tüm klasörler aranır ve içindeki hiçbir şey çalıştırılmaz.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Only the profile that started this import, or an admin, can cancel it.</source>
+        <translation>Bu içe aktarmayı yalnızca başlatan profil ya da bir yönetici iptal edebilir.</translation>
+    </message>
+    <message>
+        <location line="+135"/>
+        <source>Import from USB</source>
+        <translation>USB’den içe aktar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A drive is plugged in. You choose what to copy.</source>
+        <translation>Bir sürücü takılı. Neyin kopyalanacağını siz seçersiniz.</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Imports</source>
+        <translation>İçe aktarmalar</translation>
+    </message>
+</context>
+<context>
+    <name>RomJobRow</name>
+    <message>
+        <location filename="../qml/RomJobRow.qml" line="+35"/>
+        <source>USB drive</source>
+        <translation>USB sürücü</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+79"/>
+        <source>%1 %</source>
+        <comment>A job&apos;s progress in percent</comment>
+        <translation>%%1</translation>
+    </message>
+    <message>
+        <location line="-70"/>
+        <source>The import was interrupted. Start it again.</source>
+        <translation>İçe aktarma yarıda kesildi. Yeniden başlatın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There is not enough space on this console.</source>
+        <translation>Bu konsolda yeterli alan yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A zip or 7z file on the drive is damaged.</source>
+        <translation>Sürücüdeki bir zip ya da 7z dosyası bozuk.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The drive could not be read. Check it and try again.</source>
+        <translation>Sürücü okunamadı. Kontrol edip yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The game library had a problem. Try again.</source>
+        <translation>Oyun kitaplığında bir sorun oluştu. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Some files could not be copied. Try again.</source>
+        <translation>Bazı dosyalar kopyalanamadı. Yeniden deneyin.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+7"/>
+        <source>%n s left</source>
+        <comment>Time left of a job, seconds</comment>
+        <translation>
+            <numerusform>%n sn kaldı</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n min left</source>
+        <comment>Time left of a job, minutes</comment>
+        <translation>
+            <numerusform>%n dk kaldı</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n h left</source>
+        <comment>Time left of a job, hours</comment>
+        <translation>
+            <numerusform>%n sa kaldı</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Looking at the drive…</source>
+        <translation>Sürücüye bakılıyor…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Copying</source>
+        <translation>Kopyalanıyor</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 of %2</source>
+        <comment>Copy progress: the size copied, then the size of everything</comment>
+        <translation>%2’ın %1’ı</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1/s</source>
+        <comment>A copy rate: a size per second</comment>
+        <translation>%1/sn</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>another profile started it</source>
+        <translation>başka bir profil başlattı</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Done</source>
+        <translation>Bitti</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Cancelled</source>
+        <translation>İptal edildi</translation>
+    </message>
+</context>
+<context>
+    <name>RomJobs</name>
+    <message>
+        <location filename="../qml/RomJobs.qml" line="+116"/>
+        <source>just now</source>
+        <translation>şimdi</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n min ago</source>
+        <comment>How long ago a job ended, minutes</comment>
+        <translation>
+            <numerusform>%n dk önce</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+5"/>
+        <source>%n h ago</source>
+        <comment>How long ago a job ended, hours</comment>
+        <translation>
+            <numerusform>%n sa önce</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>yesterday</source>
+        <translation>dün</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n days ago</source>
+        <comment>How long ago a job ended, days</comment>
+        <translation>
+            <numerusform>%n gün önce</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -32,7 +244,7 @@
         <translation>Ayarlar</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+15"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -42,7 +254,7 @@
         <translation>Sekmeler</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+170"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -59,13 +271,13 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+37"/>
+        <location filename="../qml/RomPage.qml" line="+52"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+40"/>
+        <location line="+54"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -100,17 +312,32 @@
         <translation>USB’den içe aktar</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
+        <source>No drive is plugged in.</source>
+        <translation>Takılı bir sürücü yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait a moment before importing again.</source>
+        <translation>Yeniden içe aktarmadan önce biraz bekleyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This profile can&apos;t import games.</source>
+        <translation>Bu profil oyun içe aktaramaz.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Something went wrong. Try again.</source>
         <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+19"/>
         <source>Plug in a USB drive first.</source>
         <translation>Önce bir USB sürücü takın.</translation>
     </message>

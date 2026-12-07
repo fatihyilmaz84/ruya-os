@@ -49,6 +49,9 @@ qt_add_qml_module(rommanager
         qml/RomSettingsPage.qml
         qml/RomSystemPage.qml
         qml/RomGamePage.qml
+        qml/RomJobs.qml
+        qml/RomJobRow.qml
+        qml/RomCancelDialog.qml
     IMPORT_PATH "${RUYAKIT_IMPORT_DIR}"
 )
 target_link_libraries(rommanager PRIVATE Qt6::Quick)

@@ -4,7 +4,7 @@ import RuyaPlatform
 // What the app knows of the game library (RUY-1569, RM-0b), one object every page of the frame reads: what
 // ListSystems says (the library size, whether there is any game, whether the door answers), whether a drive is
 // plugged in (ImportAvailable) and the one import door, `startImport()`, which the first run's button and the
-// Import tab (RM-3) share. The pages read it; they never call these two members themselves.
+// Import tab (RM-3, RUY-1411) share. The pages read it; they never call these two members themselves.
 //
 // Every answer is matched to the call that asked for it: a reply to an older call than the newest one is
 // dropped, so a slow answer never replaces a newer one (the late-reply guard of the shell's backends,
@@ -33,7 +33,11 @@ QtObject {
 
     // A drive is plugged in, so an import can start (ImportAvailable, and its signal).
     property bool importAvailable: false
-    // The status word of a refused StartImport, "" when there is none: the first run's caption.
+    // The status word of a refused StartImport, "" when there is none: the caption under the first run's button
+    // and under the Import tab's drive row. A refusal is the call's own answer or, once the shell's sheet had
+    // opened, the request's outcome on ManageResponse ("unavailable", "failed": the player cancelling is none).
+    // It is gone when a drive comes or goes and when the Import tab is entered again (RomImportPage), so a refusal on
+    // screen is always the last drive's, just now.
     property string importProblem: ""
 
     // Asks the door again; the answer replaces `phase`, `systems` and `status`. Called at start, by the failed
@@ -43,16 +47,25 @@ QtObject {
     }
 
     // Opens the shell's import sheet over the app (StartImport: the player chooses the drive and the systems
-    // there; the job follows on ManageResponse and JobChanged, RM-3). The location is the door's default.
+    // there; the job follows on ManageResponse and JobChanged, RomJobs). The location is the door's default.
     // A refusal is `importProblem`, a caption the page shows under the button; it never needs a toast.
     function startImport() {
         importProblem = ""
         importCall = RomsManage.startImport({})
     }
 
+    // A drive came or went: what is plugged in now. A refusal belongs to the drive that was there.
+    function setImportAvailable(available) {
+        if (available !== importAvailable)
+            importProblem = ""
+        importAvailable = available
+    }
+
     property int listCall: 0
     property int driveCall: 0
     property int importCall: 0
+    // The request the door opened for the last StartImport, until its ManageResponse comes.
+    property string importRequest: ""
 
     function ofSystem(record) {
         return { id: record.id, name: record.name, entries: record.entries, bytes: record.bytes }
@@ -90,19 +103,29 @@ QtObject {
 
         function onImportAvailableFinished(call, status, available) {
             if (call === library.driveCall && status === "ok")
-                library.importAvailable = available
+                library.setImportAvailable(available)
         }
 
         function onImportAvailableChanged(available) {
             library.driveCall = 0     // the answer of a call still on its way is older than this
-            library.importAvailable = available
+            library.setImportAvailable(available)
         }
 
         function onStartImportFinished(call, status, request) {
             if (call !== library.importCall)
                 return
             library.importCall = 0
-            if (status !== "ok")
+            if (status === "ok")
+                library.importRequest = request
+            else
+                library.importProblem = status
+        }
+
+        function onManageResponse(request, status, job) {
+            if (request !== library.importRequest)
+                return
+            library.importRequest = ""
+            if (status !== "ok" && status !== "cancelled")
                 library.importProblem = status
         }
 
