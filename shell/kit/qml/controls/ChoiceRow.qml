@@ -100,9 +100,9 @@ SettingControl {
         if (!row.acceptSteps)
             event.accepted = false
         else if (row.dimmed)
-            row.blocked()
+            ControlState.once(event, row.blocked)
         else
-            row.step(1)
+            ControlState.once(event, () => row.step(1))     // Accept steps once per press (RUY-1592)
     }
     Keys.onReturnPressed: event => row.accept(event)
     Keys.onEnterPressed: event => row.accept(event)

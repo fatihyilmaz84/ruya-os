@@ -58,6 +58,56 @@ Item {
         }
     }
 
+    // RUY-1592: the controls a held Accept must act on once (keySender sends the auto-repeats).
+    DialogButton {
+        id: dialogButton
+        text: "Delete"
+    }
+    SettingRow {
+        id: plainRow
+        label: "Plain"
+        kind: "item"
+    }
+    SettingRow {
+        id: holdRow         // holds Accept: a tap on release
+        label: "Holds"
+        kind: "item"
+        hasOptions: true
+    }
+    SettingRow {
+        id: optionsRow      // A opens the menu
+        label: "Options"
+        kind: "item"
+        hasOptions: true
+        acceptOpensOptions: true
+    }
+    ChoiceRow {
+        id: choiceRow
+        label: "Choice"
+        options: [{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" }]
+        value: "a"
+    }
+    ChoiceRow {
+        id: dimmedChoice
+        label: "Dimmed"
+        dimmed: true
+        options: [{ value: "a", label: "A" }, { value: "b", label: "B" }]
+        value: "a"
+    }
+    ToggleRow {
+        id: toggleRow
+        label: "Toggle"
+    }
+    SignalSpy { id: toggleSpy; target: toggleRow; signalName: "toggled" }
+    SignalSpy { id: dialogSpy; target: dialogButton; signalName: "activated" }
+    SignalSpy { id: plainSpy; target: plainRow; signalName: "activated" }
+    SignalSpy { id: holdSpy; target: holdRow; signalName: "activated" }
+    SignalSpy { id: holdOptionsSpy; target: holdRow; signalName: "optionsRequested" }
+    SignalSpy { id: optionsSpy; target: optionsRow; signalName: "optionsRequested" }
+    SignalSpy { id: optionsActivatedSpy; target: optionsRow; signalName: "activated" }
+    SignalSpy { id: choiceSpy; target: choiceRow; signalName: "edited" }
+    SignalSpy { id: blockedSpy; target: dimmedChoice; signalName: "blocked" }
+
     SignalSpy {
         id: sampledSpy
         target: ArtPalette
@@ -160,6 +210,105 @@ Item {
             Sfx.toggled(false)
             Sfx.navigate()
             compare(hooks.cues(), ["Select", "ToggleOn", "ToggleOff", "Navigate"], "each verb is its cue")
+        }
+
+        // --- A held Accept acts once per press (RUY-1592, ControlState.once). keySender sends what a held key
+        // sends: a press, auto-repeat presses, a release (QtTest's keyClick cannot set isAutoRepeat).
+
+        // A control that has the focus, with its spy cleared; `keyWindow()` is the window the key goes to.
+        function keyWindow() {
+            return root.Window.window
+        }
+        function focused(item, ...spies) {
+            item.forceActiveFocus()
+            verify(item.activeFocus, "the control has the focus")
+            for (const spy of spies)
+                spy.clear()
+        }
+
+        function test_a_held_accept_activates_a_dialog_button_once() {
+            for (const key of [Qt.Key_Return, Qt.Key_Enter]) {
+                focused(dialogButton, dialogSpy)
+                hooks.clearCues()
+                keySender.hold(keyWindow(), key, 5)
+                compare(dialogSpy.count, 1, "five repeats of a held key add nothing")
+                compare(hooks.cues(), ["Select"], "one select cue")
+                keySender.hold(keyWindow(), key, 3)
+                compare(dialogSpy.count, 2, "a second, distinct press activates again")
+            }
+        }
+
+        // The repeats alone (a held A that opened the dialog: the press went to the page before) do nothing.
+        function test_auto_repeats_alone_do_not_activate_a_dialog_button() {
+            focused(dialogButton, dialogSpy)
+            keySender.press(keyWindow(), Qt.Key_Return, true)
+            keySender.press(keyWindow(), Qt.Key_Return, true)
+            keySender.release(keyWindow(), Qt.Key_Return)
+            compare(dialogSpy.count, 0)
+            keySender.press(keyWindow(), Qt.Key_Return)
+            keySender.release(keyWindow(), Qt.Key_Return)
+            compare(dialogSpy.count, 1, "the real press does")
+        }
+
+        function test_a_held_accept_activates_a_plain_row_once() {
+            focused(plainRow, plainSpy)
+            keySender.hold(keyWindow(), Qt.Key_Return, 5)
+            compare(plainSpy.count, 1)
+            keySender.hold(keyWindow(), Qt.Key_Enter, 2)
+            compare(plainSpy.count, 2, "a second, distinct press activates again")
+        }
+
+        // A row that holds Accept acts on release: a tap once (the repeats are the hold's), never the options.
+        function test_a_row_that_holds_accept_is_unchanged() {
+            focused(holdRow, holdSpy, holdOptionsSpy)
+            keySender.press(keyWindow(), Qt.Key_Return)
+            compare(holdSpy.count, 0, "nothing on the press")
+            keySender.press(keyWindow(), Qt.Key_Return, true)
+            keySender.press(keyWindow(), Qt.Key_Return, true)
+            compare(holdSpy.count, 0, "nothing on the repeats")
+            keySender.release(keyWindow(), Qt.Key_Return)
+            compare(holdSpy.count, 1, "the tap on release")
+            compare(holdOptionsSpy.count, 0)
+        }
+
+        // A row whose A opens the menu: once on the press, none of the repeats.
+        function test_a_held_accept_opens_the_options_once() {
+            focused(optionsRow, optionsSpy, optionsActivatedSpy)
+            keySender.hold(keyWindow(), Qt.Key_Return, 5)
+            compare(optionsSpy.count, 1)
+            compare(optionsActivatedSpy.count, 0)
+            keySender.hold(keyWindow(), Qt.Key_Return, 1)
+            compare(optionsSpy.count, 2, "a second, distinct press opens it again")
+        }
+
+        // ChoiceRow shares the rule (RUY-1584 asks for the same function): one step per press, one blocked() per
+        // press on a dimmed row.
+        function test_a_held_accept_steps_a_choice_row_once() {
+            focused(choiceRow, choiceSpy)
+            keySender.hold(keyWindow(), Qt.Key_Return, 5)
+            compare(choiceSpy.count, 1)
+            compare(choiceRow.value, "b")
+            keySender.hold(keyWindow(), Qt.Key_Return, 1)
+            compare(choiceRow.value, "c", "a second, distinct press steps again")
+            choiceRow.value = "a"
+        }
+
+        // A held Return flips a switch once (it used to flip it back and forth for as long as it was held).
+        function test_a_held_accept_flips_a_toggle_row_once() {
+            focused(toggleRow, toggleSpy)
+            keySender.hold(keyWindow(), Qt.Key_Return, 5)
+            compare(toggleSpy.count, 1)
+            compare(toggleRow.checked, true)
+            keySender.hold(keyWindow(), Qt.Key_Return, 4)
+            compare(toggleSpy.count, 2, "a second, distinct press flips it again")
+            compare(toggleRow.checked, false)
+        }
+
+        function test_a_held_accept_blocks_a_dimmed_choice_row_once() {
+            focused(dimmedChoice, blockedSpy)
+            keySender.hold(keyWindow(), Qt.Key_Return, 5)
+            compare(blockedSpy.count, 1)
+            compare(dimmedChoice.value, "a")
         }
 
         // The glyphs follow the host's input: ButtonGlyph takes the family and the Confirm button from

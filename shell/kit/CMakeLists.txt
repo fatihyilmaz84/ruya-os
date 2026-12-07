@@ -173,7 +173,8 @@ include(GNUInstallDirs)
 install(FILES fonts/LICENSE-MaterialSymbols.txt fonts/OFL-Inter.txt DESTINATION share/licenses/ruyaos)
 
 # RuyaKitTestSupport (RUY-1568): what a Qt Quick test runner of the shell or of an app links: the
-# `windowGuard` every test's init() asks (testsupport/WindowGuard.h) and the theme provider with the `hooks`
+# `windowGuard` every test's init() asks (testsupport/WindowGuard.h), the `keySender` that sends a held key's
+# auto-repeats (testsupport/KeySender.h, RUY-1592) and the theme provider with the `hooks`
 # that set the UI language and the tokens (testsupport/ThemeHooks.h, RUY-1585). Built where tests are (the
 # shell sets RUYAKIT_TEST_SUPPORT from RUYA_BUILD_TESTS before it includes this folder), so the image needs
 # no QtTest.
@@ -181,6 +182,7 @@ if(RUYAKIT_TEST_SUPPORT)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_library(RuyaKitTestSupport STATIC
         testsupport/WindowGuard.h testsupport/WindowGuard.cpp
+        testsupport/KeySender.h testsupport/KeySender.cpp
         testsupport/ThemeHooks.h testsupport/ThemeHooks.cpp)
     set_target_properties(RuyaKitTestSupport PROPERTIES AUTOMOC ON)
     target_include_directories(RuyaKitTestSupport PUBLIC testsupport)

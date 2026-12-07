@@ -18,13 +18,24 @@ QtObject {
         }
     }
 
+    // The one press-once rule of every control that acts on a key press (RUY-1592): the press is taken (it does not
+    // bubble to the owner) and `action()` runs once per press; a key held down sends auto-repeats, which are taken
+    // and do nothing. A control that is not a button (DialogButton, SettingRow, ChoiceRow) calls this from its
+    // Keys handler; a button goes through `press()`. A control with a hold on Accept (AcceptHold) has its own path.
+    function once(event, action) {
+        event.accepted = true
+        if (!event.isAutoRepeat)
+            action()
+    }
+
     // A Return or Enter press on a button. An `acceptOnRelease` button leaves the key to its owner (AcceptHold: a tap
     // on release, a long press for the Options menu, auto-repeat swallowed), dimmed or not; the owner's tap calls
     // `activate()`. Any other button activates on the press, once per press: a key held down repeats nothing.
     function press(button, event) {
-        event.accepted = !button.acceptOnRelease
-        if (event.accepted && !event.isAutoRepeat)
-            activate(button)
+        if (button.acceptOnRelease)
+            event.accepted = false
+        else
+            once(event, () => activate(button))
     }
 
     // The accessible name: the label, then "unavailable" while `dimmed`.

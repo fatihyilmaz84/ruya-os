@@ -49,6 +49,7 @@ SettingControl {
         Sfx.toggled(checked)          // the cue says which way the switch went
         toggled(checked)
     }
-    Keys.onReturnPressed: toggle()
-    Keys.onEnterPressed: toggle()
+    // Once per press: a held key flips the switch once, not back and forth (ControlState.once, RUY-1592).
+    Keys.onReturnPressed: event => ControlState.once(event, row.toggle)
+    Keys.onEnterPressed: event => ControlState.once(event, row.toggle)
 }

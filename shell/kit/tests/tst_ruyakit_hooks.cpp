@@ -8,6 +8,7 @@
 // the test's own host catalogue (tests/i18n/kittest_<lang>.ts) beside the kit's.
 
 #include "ArtPalette.h"
+#include "KeySender.h"
 #include "RuyaKit.h"
 #include "ThemeHooks.h"
 #include "WindowGuard.h"
@@ -200,6 +201,7 @@ public slots:
         engine->addImportPath(QStringLiteral(RUYAKIT_IMPORT_DIR));
         engine->rootContext()->setContextProperty(QStringLiteral("hooks"), new Hooks(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("keySender"), new KeySender(engine));
         // The UI language follows the engine's ThemeSource (the test provider's, set through `hooks`).
         auto *language = new LanguageLoader(QStringLiteral("kittest"), engine);
         language->follow(engine);
