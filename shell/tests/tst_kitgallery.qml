@@ -2,8 +2,8 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// RuyaKit's gallery (RUY-1405): the kit's TabBar and DialogCard on their own, outside the shell, at the sizes an app
-// gives them (04 §5 "Tab bar", "Dialog card"; DS-1 numbers on RUY-1405): their behaviour, and the screenshots (EN and
+// RuyaKit's gallery (RUY-1405, RUY-1564): the kit's TabBar, DialogCard and DialogButton on their own, outside the shell, at the sizes an app
+// gives them (04 §5 "Tab bar", "Dialog card", "Dialog buttons"; DS-1 numbers on RUY-1405): their behaviour, and the screenshots (EN and
 // TR, 720p and 1080p) that `dev.ps1 shots` saves for review.
 Item {
     id: host
@@ -38,10 +38,19 @@ Item {
     }
 
     Component {
+        id: buttonComponent
+        DialogButton {
+            objectName: "galleryPill"
+            text: "Keep importing"
+        }
+    }
+
+    Component {
         id: dialogComponent
         DialogCard {
             id: dialog
             property int backs: 0
+            property string otherKind: "neutral"
             property alias safe: safeButton
             property alias other: otherButton
             width: stage.width
@@ -70,17 +79,18 @@ Item {
                 objectName: "galleryButtons"
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Theme.spaceM * dialog.u
-                SecondaryButton {
+                DialogButton {
                     id: safeButton
+                    objectName: "gallerySafe"
                     u: dialog.u
-                    width: Math.max(300 * dialog.u, implicitWidth)
                     text: "Keep importing"
                     Keys.onRightPressed: otherButton.forceActiveFocus()
                 }
-                SecondaryButton {
+                DialogButton {
                     id: otherButton
+                    objectName: "galleryOther"
                     u: dialog.u
-                    width: Math.max(300 * dialog.u, implicitWidth)
+                    kind: dialog.otherKind
                     text: "Cancel import"
                     Keys.onLeftPressed: safeButton.forceActiveFocus()
                 }
@@ -132,6 +142,7 @@ Item {
         SystemTile { }          // no `name:` line here: dev.ps1 shots reads the first one as the TestCase's name
     }
 
+    SignalSpy { id: pillSpy; signalName: "activated" }
     SignalSpy { id: activatedSpy; signalName: "activated" }
     SignalSpy { id: stepSpy; signalName: "stepRequested" }
     SignalSpy { id: downSpy; signalName: "downRequested" }
@@ -652,6 +663,118 @@ Item {
             fuzzyCompare(letter.y + letter.h / 2, card.height / 2, 1, "the letter stays centred")
         }
 
+        // ---- DialogButton -----------------------------------------------------------------------
+
+        function makePill(props) {
+            const pill = createTemporaryObject(buttonComponent, stage, props ?? {})
+            verify(pill)
+            pillSpy.target = pill
+            pillSpy.clear()
+            return pill
+        }
+
+        function test_pill_neutral_is_glass_and_fills_and_rings_when_focused() {
+            const pill = makePill({ u: 2 })
+            compare(pill.kind, "neutral")
+            compare(pill.color, Theme.glass)
+            compare(pill.face.border.color, Theme.glassBorder)
+            compare(pill.face.border.width, Theme.hairlineAt(2))
+            fuzzyCompare(pill.height, Theme.buttonHeight * 2, 0.01)
+            pill.forceActiveFocus()
+            tryVerify(() => pill.activeFocus)
+            compare(pill.color, Theme.focusFill)
+            compare(pill.face.border.color, Theme.focusRing)
+            compare(pill.face.border.width, Theme.focusRingWidth * 2)
+        }
+
+        function test_pill_danger_keeps_its_fill_and_rings_when_focused() {
+            const pill = makePill({ kind: "danger" })
+            compare(pill.color, Theme.dangerFill)
+            compare(pill.face.border.color, Theme.glassBorder)
+            pill.forceActiveFocus()
+            tryVerify(() => pill.activeFocus)
+            compare(pill.color, Theme.dangerFill, "danger-red whether focused or not")
+            compare(pill.face.border.color, Theme.focusRing)
+            compare(pill.face.border.width, Theme.focusRingWidth)
+        }
+
+        function test_pill_cancel_is_300_u_whatever_the_label() {
+            const pill = makePill({ u: 1.5, fixedWidth: true })
+            fuzzyCompare(pill.width, 450, 0.01)
+            pill.text = "A very long label that is far wider than a Cancel button ever is"
+            fuzzyCompare(pill.width, 450, 0.01, "a long label does not widen it")
+            const label = findChild(pill, "galleryPillLabel")
+            verify(label.truncated, "it elides instead")
+        }
+
+        function test_pill_action_is_label_plus_space_l_each_side_and_never_under_300_u() {
+            const pill = makePill({ u: 2, text: "OK" })
+            const label = findChild(pill, "galleryPillLabel")
+            fuzzyCompare(pill.width, 600, 0.01, "a short label: the 300 u floor")
+            pill.text = "Delete Player One's saved data and settings"
+            fuzzyCompare(pill.width, label.implicitWidth + 2 * Theme.spaceL * 2, 0.01, "a long label: the label plus spaceL each side")
+            verify(pill.width > 600)
+            compare(pill.naturalWidth, pill.width)
+        }
+
+        function test_pill_label_elides_at_max_width_and_the_name_stays_whole() {
+            const text = "Delete Player One's saved data and settings"
+            const pill = makePill({ text: text, maxWidth: 420 })
+            const label = findChild(pill, "galleryPillLabel")
+            fuzzyCompare(pill.width, 420, 0.01)
+            fuzzyCompare(label.width, 420 - 2 * Theme.spaceL, 0.01)
+            verify(label.truncated)
+            compare(label.text, text)
+            compare(pill.Accessible.name, text, "the full text is the accessible name")
+            verify(pill.naturalWidth > 420, "what the label asked for")
+            pill.maxWidth = 5000
+            verify(!label.truncated)
+            compare(pill.width, pill.naturalWidth)
+        }
+
+        function test_pill_label_is_plain_text() {
+            const pill = makePill({ text: "Forget <b>Ada</b>" })
+            const label = findChild(pill, "galleryPillLabel")
+            compare(label.textFormat, Text.PlainText)
+            compare(pill.Accessible.role, Accessible.Button)
+        }
+
+        function test_pill_accept_emits_once_per_press_and_other_keys_do_not() {
+            const pill = makePill()
+            pill.forceActiveFocus()
+            tryVerify(() => pill.activeFocus)
+            keyClick(Qt.Key_Return)
+            compare(pillSpy.count, 1)
+            keyClick(Qt.Key_Enter)
+            compare(pillSpy.count, 2)
+            keyClick(Qt.Key_Space)
+            keyClick(Qt.Key_Left)
+            compare(pillSpy.count, 2, "only Accept")
+            verify(pill.activeFocus, "the pill keeps its focus; moving is the owner's")
+        }
+
+        function test_pill_in_a_row_the_owner_moves_the_focus() {
+            const dialog = makeDialog({ shown: true, otherKind: "danger" })
+            dialog.safe.forceActiveFocus()
+            tryVerify(() => dialog.safe.activeFocus)
+            compare(dialog.safe.color, Theme.focusFill)
+            compare(dialog.other.color, Theme.dangerFill)
+            keyClick(Qt.Key_Right)
+            verify(dialog.other.activeFocus)
+            verify(!dialog.safe.activeFocus)
+            compare(dialog.safe.color, Theme.glass, "the one that lost the focus is at rest")
+            compare(dialog.other.face.border.color, Theme.focusRing)
+            keyClick(Qt.Key_Left)
+            verify(dialog.safe.activeFocus)
+            compare(outer.leaked, [])
+        }
+
+        function test_dialog_card_border_is_a_hairline_at_its_size() {
+            const dialog = makeDialog({ shown: true, u: 2, width: 1280, height: 720 })
+            compare(dialog.panel.border.width, Theme.hairlineAt(2))
+            compare(dialog.panel.border.color, Theme.glassBorder)
+        }
+
         // ---- screenshots ------------------------------------------------------------------------
 
         // The two components at 1080p and 720p, in English and Turkish: the tab bar where the ROM Manager puts it
@@ -695,6 +818,19 @@ Item {
                     wait(Theme.focusMs + 50)
                     grabImage(stage).save(shotsDir + "/kit-dialog-" + tag + ".png")
                     dialog.destroy()
+
+                    // The confirm that destroys data: the `danger` pill, focused (its ring on the danger fill).
+                    const danger = makeDialog({ shown: true, u: u, width: size[0], height: size[1], otherKind: "danger" })
+                    findChild(danger, "galleryTitle").text = texts.title
+                    findChild(danger, "galleryDetail").text = texts.detail
+                    danger.safe.text = texts.safe
+                    danger.other.text = texts.other
+                    danger.other.forceActiveFocus()
+                    tryVerify(() => danger.other.activeFocus)
+                    tryCompare(danger, "opacity", 1)
+                    wait(Theme.focusMs + 50)
+                    grabImage(stage).save(shotsDir + "/kit-dialog-danger-" + tag + ".png")
+                    danger.destroy()
                 }
             }
             stage.width = host.width

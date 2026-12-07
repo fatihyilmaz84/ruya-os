@@ -5,7 +5,8 @@ import RuyaShell
 // "Restart now?" with Cancel and a button that names the action ("Restart now"). Shared by the Power page and the Guide overlay.
 // Cancel has focus when it opens, so a stray Accept never powers the machine off. Confirm
 // calls the Power singleton; Cancel and Back call nothing. Modal: it accepts every key.
-// Focus returns to the item that had it before open() (checked for still being usable). RuyaKit's Dialog card.
+// Focus returns to the item that had it before open() (checked for still being usable). RuyaKit's Dialog card and
+// Dialog buttons (the Confirm pill plays the select sound).
 DialogCard {
     id: dialog
 
@@ -48,14 +49,6 @@ DialogCard {
         return qsTr("Confirm")
     }
 
-    // Widths (design px times u): Cancel is fixed; the action button grows with its label and
-    // stops where the dialog (90 % of the window, minus the card padding) stops; beyond that
-    // the label elides on the right, the full text stays in the accessible name.
-    readonly property real cancelWidth: 300 * u
-    readonly property real buttonPad: Theme.spaceL * u
-    readonly property real confirmMaxWidth: Math.max(cancelWidth, 0.9 * width - 2 * paddingX - cancelWidth - Theme.spaceM * u)
-    readonly property real confirmWidth: Math.min(confirmMaxWidth, Math.max(cancelWidth, confirmLabel.implicitWidth + 2 * buttonPad))
-
     function open(which) {
         returnTo = Window.activeFocusItem
         action = which
@@ -73,7 +66,6 @@ DialogCard {
     }
 
     function confirm() {
-        Sfx.select()
         const done = action
         if (done === "suspend")
             Power.suspend()
@@ -121,57 +113,26 @@ DialogCard {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Theme.spaceM * dialog.u
 
-        Rectangle {
+        DialogButton {
             id: cancelButton
             objectName: "powerCancel"
-            Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Cancel")
-            Accessible.focusable: true
-            width: dialog.cancelWidth
-            height: Theme.buttonHeight * dialog.u
-            radius: height / 2
-            color: activeFocus ? Theme.focusFill : Theme.glass
-            border.width: activeFocus ? Theme.focusRingWidth * dialog.u : Theme.hairlineAt(dialog.u)
-            border.color: activeFocus ? Theme.focusRing : Theme.glassBorder
-            Text {
-                anchors.centerIn: parent
-                text: qsTr("Cancel")
-                color: Theme.text
-                font.pixelSize: Theme.typeHeadline * dialog.u
-                font.weight: Theme.weightDemiBold
-            }
-            Keys.onReturnPressed: dialog.cancel()
-            Keys.onEnterPressed: dialog.cancel()
+            u: dialog.u
+            fixedWidth: true
+            text: qsTr("Cancel")
+            onActivated: dialog.cancel()
             Keys.onRightPressed: { Sfx.navigate(); confirmButton.forceActiveFocus() }
         }
 
-        Rectangle {
+        // The action pill grows with its label and stops where the dialog (90 % of the window, minus the card
+        // padding) stops; beyond that the label elides on the right, the full text stays in the accessible name.
+        DialogButton {
             id: confirmButton
             objectName: "powerConfirm"
-            Accessible.role: Accessible.Button
-            Accessible.name: dialog.confirmName
-            Accessible.focusable: true
-            width: dialog.confirmWidth
-            height: Theme.buttonHeight * dialog.u
-            radius: height / 2
-            color: (dialog.action === "suspend" || (dialog.action === "custom" && !dialog.customDestructive)) ? (activeFocus ? Theme.focusFill : Theme.glass) : Theme.dangerFill
-            border.width: activeFocus ? Theme.focusRingWidth * dialog.u : Theme.hairlineAt(dialog.u)
-            border.color: activeFocus ? Theme.focusRing : Theme.glassBorder
-            Text {
-                id: confirmLabel
-                objectName: "powerConfirmLabel"
-                anchors.centerIn: parent
-                width: Math.min(implicitWidth, parent.width - 2 * dialog.buttonPad)
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                textFormat: Text.PlainText      // "Forget %1" / "Delete %1": a device's or profile's own name
-                text: dialog.confirmName
-                color: Theme.text
-                font.pixelSize: Theme.typeHeadline * dialog.u
-                font.weight: Theme.weightDemiBold
-            }
-            Keys.onReturnPressed: dialog.confirm()
-            Keys.onEnterPressed: dialog.confirm()
+            u: dialog.u
+            kind: dialog.action === "suspend" || (dialog.action === "custom" && !dialog.customDestructive) ? "neutral" : "danger"
+            maxWidth: Math.max(cancelButton.cancelWidth, 0.9 * dialog.width - 2 * dialog.paddingX - cancelButton.cancelWidth - Theme.spaceM * dialog.u)
+            text: dialog.confirmName
+            onActivated: dialog.confirm()
             Keys.onLeftPressed: { Sfx.navigate(); cancelButton.forceActiveFocus() }
         }
     }

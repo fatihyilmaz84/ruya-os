@@ -101,12 +101,11 @@ DialogCard {
     // ---- geometry (pixels). The card is the widest child (the 900 u toggle row) plus 120 u, and
     // never wider than the screen minus `spaceXl` each side, so at a big UI size the texts wrap. ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
-    readonly property real cancelWidth: 300 * u
-    readonly property real buttonPad: Theme.spaceL * u
+    readonly property real cancelWidth: cancelButton.naturalWidth
     readonly property string goLabel: rollingBack ? qsTr("Roll back") : deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
-    // The danger pill grows with its label (never narrower than Cancel, as in PowerConfirm); Cancel, `spaceM`
+    // The action pill grows with its label (never narrower than Cancel, as in PowerConfirm); Cancel, `spaceM`
     // and the pill on one row, else stacked.
-    readonly property real goWidth: Math.max(cancelWidth, goMetrics.advanceWidth + 2 * buttonPad)
+    readonly property real goWidth: goButton.naturalWidth
     readonly property bool stacked: cancelWidth + Theme.spaceM * u + goWidth > contentWidth
 
     // The band the card lives in: from the top safe-area edge down to the hint bar's band (the same bound the
@@ -212,13 +211,6 @@ DialogCard {
     cardScale: dialog.fit
     cardShift: dialog.bandShift
 
-    // The label of the danger pill, measured: the pill grows with it.
-    TextMetrics {
-        id: goMetrics
-        font.pixelSize: Theme.typeHeadline * dialog.u
-        font.weight: Theme.weightDemiBold
-        text: dialog.goLabel
-    }
     // Only the app's name is cut, so the question always survives ("%1 kaldırılsın mı?").
     TextMetrics {
         id: frameMetrics
@@ -316,7 +308,9 @@ DialogCard {
         DialogButton {
             id: cancelButton
             objectName: "uninstallCancel"
-            width: dialog.stacked ? dialog.contentWidth : dialog.cancelWidth
+            u: dialog.u
+            fixedWidth: true
+            width: dialog.stacked ? dialog.contentWidth : implicitWidth
             text: qsTr("Cancel")
             onActivated: dialog.cancel()
             Keys.onUpPressed: if (!dialog.keepsData) { Sfx.navigate(); deleteData.forceActiveFocus() }
@@ -327,9 +321,11 @@ DialogCard {
         DialogButton {
             id: goButton
             objectName: "uninstallGo"
-            width: dialog.stacked ? dialog.contentWidth : Math.min(dialog.goWidth, dialog.contentWidth - dialog.cancelWidth - Theme.spaceM * dialog.u)
+            u: dialog.u
+            maxWidth: dialog.contentWidth - dialog.cancelWidth - Theme.spaceM * dialog.u
+            width: dialog.stacked ? dialog.contentWidth : implicitWidth
             // dangerFill only for a confirm that destroys data (04 §5 Dialog buttons): a rollback keeps it.
-            danger: !dialog.rollingBack
+            kind: dialog.rollingBack ? "neutral" : "danger"
             text: dialog.goLabel
             onActivated: dialog.confirm()
             Keys.onUpPressed: if (dialog.stacked || !dialog.keepsData) { Sfx.navigate(); (dialog.stacked ? cancelButton : deleteData).forceActiveFocus() }
@@ -345,42 +341,6 @@ DialogCard {
         u: dialog.u
         onVerified: dialog.start(dialog.pendingWipe)
         onCancelled: dialog.close()        // Back on the PIN pad cancels everything
-    }
-
-    component DialogButton: Rectangle {
-        id: button
-
-        property string text
-        property bool danger: false
-        signal activated()
-
-        height: Theme.buttonHeight * dialog.u
-        radius: height / 2
-        color: danger ? Theme.dangerFill : (activeFocus ? Theme.focusFill : Theme.glass)
-        border.width: activeFocus ? Theme.focusRingWidth * dialog.u : Theme.hairlineAt(dialog.u)
-        border.color: activeFocus ? Theme.focusRing : Theme.glassBorder
-        Accessible.role: Accessible.Button
-        Accessible.name: text
-        Accessible.focusable: true
-
-        Text {
-            anchors.centerIn: parent
-            width: Math.min(implicitWidth, parent.width - 2 * dialog.buttonPad)
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            text: button.text
-            color: Theme.text
-            font.pixelSize: Theme.typeHeadline * dialog.u
-            font.weight: Theme.weightDemiBold
-        }
-
-        function accept() {
-            Sfx.select()
-            activated()
-        }
-        Keys.onReturnPressed: accept()
-        Keys.onEnterPressed: accept()
     }
 
     Keys.onPressed: event => {
