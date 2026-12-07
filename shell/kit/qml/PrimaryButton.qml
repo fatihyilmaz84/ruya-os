@@ -14,7 +14,8 @@ FocusScope {
     // SecondaryButton does): the screen says why.
     property bool dimmed: false
     // Accept is handled by the owner (AcceptHold: on release, with a long press): the button then lets the
-    // key through instead of acting on the press (HeroBlock, RUY-16), unless it is dimmed (`blocked()`, above).
+    // key through instead of acting on the press, dimmed or not (HeroBlock, RUY-16); the owner's tap calls
+    // `ControlState.activate(button)`, which emits `accepted()`, or `blocked()` while dimmed.
     property bool acceptOnRelease: false
     // Its Options menu is open (04 §5): the button keeps its look and loses only the focus ring.
     property bool anchored: false
@@ -73,7 +74,7 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    // The one accept path of both button kinds (ControlState.accept): a dimmed button emits `blocked()`.
-    Keys.onReturnPressed: event => ControlState.accept(button, event)
-    Keys.onEnterPressed: event => ControlState.accept(button, event)
+    // The one accept path of both button kinds (ControlState.press, then activate): a dimmed button emits `blocked()`.
+    Keys.onReturnPressed: event => ControlState.press(button, event)
+    Keys.onEnterPressed: event => ControlState.press(button, event)
 }

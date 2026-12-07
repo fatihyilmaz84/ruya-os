@@ -12,7 +12,7 @@ FocusScope {
     // disabledOpacity, the focus keeps its fill and ring, the accessible name says so, and Accept emits `blocked()`
     // in place of `accepted()` (as a dimmed row does): the screen's status line gives the reason.
     property bool dimmed: false
-    // As PrimaryButton: Accept is the owner's (on release, with a long press) unless dimmed (`blocked()`); `anchored` keeps the
+    // As PrimaryButton: Accept is the owner's (on release, with a long press), dimmed or not; `anchored` keeps the
     // focused fill while the Options menu is open and drops only the ring; the Hold ring replaces the label.
     property bool acceptOnRelease: false
     property bool anchored: false
@@ -66,7 +66,7 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    // The one accept path of both button kinds (ControlState.accept): a dimmed button emits `blocked()`.
-    Keys.onReturnPressed: event => ControlState.accept(button, event)
-    Keys.onEnterPressed: event => ControlState.accept(button, event)
+    // The one accept path of both button kinds (ControlState.press, then activate): a dimmed button emits `blocked()`.
+    Keys.onReturnPressed: event => ControlState.press(button, event)
+    Keys.onEnterPressed: event => ControlState.press(button, event)
 }

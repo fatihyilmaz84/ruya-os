@@ -6,19 +6,25 @@ import QtQuick
 // `Theme.disabledOpacity` on the label, the fill and the border, never on the focus ring; the reason is the owner's
 // status line (or toast): the control emits `blocked()` in place of `accepted()` (RUY-1581).
 QtObject {
-    // Accept (a Return or Enter press) on a button with `dimmed`, `acceptOnRelease` and the signals `accepted()` and
-    // `blocked()`: the one rule of both button kinds. Dimmed: `blocked()` on the press, also when the owner acts on the
-    // release, so the key never reaches the owner's hold; else an `acceptOnRelease` button leaves the key to its owner;
-    // else the select cue and `accepted()`.
-    function accept(button, event) {
+    // The one rule of Accept on a button (PrimaryButton, SecondaryButton: `dimmed` and the signals `accepted()` and
+    // `blocked()`): dimmed, the button says so with `blocked()` (the owner gives the reason); else the select cue and
+    // `accepted()`. `blocked()` itself plays no sound: an owner whose reason is a refusal plays Sfx.error().
+    function activate(button) {
         if (button.dimmed) {
             button.blocked()
-        } else if (button.acceptOnRelease) {
-            event.accepted = false
         } else {
             Sfx.select()
             button.accepted()
         }
+    }
+
+    // A Return or Enter press on a button. An `acceptOnRelease` button leaves the key to its owner (AcceptHold: a tap
+    // on release, a long press for the Options menu, auto-repeat swallowed), dimmed or not; the owner's tap calls
+    // `activate()`. Any other button activates on the press, once per press: a key held down repeats nothing.
+    function press(button, event) {
+        event.accepted = !button.acceptOnRelease
+        if (event.accepted && !event.isAutoRepeat)
+            activate(button)
     }
 
     // The accessible name: the label, then "unavailable" while `dimmed`.

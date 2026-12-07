@@ -17,7 +17,8 @@ import RuyaKit
 //   actions   [{ key, text, primary, dimmed, name }]: the buttons. The primary ones (`PrimaryButton`) come first, then
 //             the others (`SecondaryButton`), each group in its order. `dimmed` dims either and keeps its focus; one
 //             rule: Accept on a dimmed action of either kind fires `actionBlocked(key)`, never `actionAccepted` (the
-//             owner says why in a status line or a toast).
+//             owner says why in a status line or a toast), once per press. Wire `actionBlocked` too, or a dimmed
+//             button does nothing. It plays no sound: an owner whose reason is a refusal plays Sfx.error().
 //             The buttons are keyed: a new text or dimmed state keeps the button (and its focus); a primary button
 //             stays while there are as many primary actions, a secondary one while its key stays.
 //   status    [{ text, name, tone, bold, shown }]: the status lines; `tone` "" (`text`), "warning" (`warningText`)
