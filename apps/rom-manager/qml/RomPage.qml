@@ -71,6 +71,13 @@ FocusScope {
         return true
     }
 
+    // The failed state's Try again: the door is asked again for what the pages show, the library and the jobs.
+    function retry() {
+        library.reload()
+        if (jobs)
+            jobs.refresh()
+    }
+
     // What the page says in `state` for `field` of `stateTexts`, else `fallback`.
     function textOf(state, field, fallback) {
         const own = stateTexts[state]
@@ -89,7 +96,7 @@ FocusScope {
     }
     function detailOf(state) {
         switch (state) {
-        case "failed": return qsTr("Details: %1").arg(library.status)
+        case "failed": return qsTr("Details: %1").arg(failure)
         case "not-allowed": return qsTr("Switch to another profile, or ask an admin to allow it.")
         default: return ""
         }
@@ -101,12 +108,20 @@ FocusScope {
         default: return ""
         }
     }
-    // The caption under the first run's button when StartImport was refused: busy, or any other word (a status the
-    // player cannot act on is "Something went wrong", 04 §5.6 "Game page").
+    // The status word the failed state's details line carries: the library's, or (the library answered, the jobs did
+    // not: the Import tab) the jobs'.
+    readonly property string failure: library.problem !== "" || !jobs || !jobs.failed ? library.status : jobs.status
+    // The caption under the first run's button and the Import tab's drive row when StartImport was refused: a word
+    // for each status the player can act on or understand (04 §5.6 "Import"), else "Something went wrong".
     function importCaption(problem) {
-        if (problem === "")
-            return ""
-        return problem === "busy" ? qsTr("The game library is busy. Try again in a moment.") : wentWrong
+        switch (problem) {
+        case "": return ""
+        case "busy": return qsTr("The game library is busy. Try again in a moment.")
+        case "unavailable": return qsTr("No drive is plugged in.")
+        case "rate-limited": return qsTr("Wait a moment before importing again.")
+        case "not-allowed": return qsTr("This profile can't import games.")
+        default: return wentWrong
+        }
     }
     // The words of a refusal the player cannot act on (04 §5.6 "Game page").
     readonly property string wentWrong: qsTr("Something went wrong. Try again.")
@@ -131,7 +146,7 @@ FocusScope {
             reason: page.textOf(page.condition, "reason", buttonDimmed ? qsTr("Plug in a USB drive first.") : "")
             note: page.textOf(page.condition, "note", page.condition === "empty" ? qsTr("Artwork and game info are looked up online by game name. You can turn this off in Settings.") : "")
             caption: page.textOf(page.condition, "caption", page.condition === "empty" ? page.importCaption(page.library.importProblem) : "")
-            onAccepted: page.condition === "empty" ? page.library.startImport() : page.library.reload()
+            onAccepted: page.condition === "empty" ? page.library.startImport() : page.retry()
             onBlocked: Sfx.error()      // dimmed: no drive; the reason is the line above the button
         }
     }

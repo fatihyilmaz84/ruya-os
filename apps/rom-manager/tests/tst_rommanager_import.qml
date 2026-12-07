@@ -162,6 +162,14 @@ Item {
             compare(hintTexts(app).join("|"), "Import|Tabs")
         }
 
+        // What a refused StartImport says, by the word the door sent (04 §5.6 "Import").
+        readonly property var refusals: [
+            { status: "unavailable", en: "No drive is plugged in.", tr: "Takılı bir sürücü yok." },
+            { status: "rate-limited", en: "Wait a moment before importing again.", tr: "Yeniden içe aktarmadan önce biraz bekleyin." },
+            { status: "not-allowed", en: "This profile can't import games.", tr: "Bu profil oyun içe aktaramaz." },
+            { status: "failed", en: "Something went wrong. Try again.", tr: "Bir şeyler ters gitti. Yeniden deneyin." }
+        ]
+
         // A tap asks the door once; a second tap while the sheet is open is the door's "busy", a caption under the row;
         // a held A is taken by the guard before the row sees it.
         function test_a_tap_starts_the_import_once_and_a_held_a_does_not_repeat_it() {
@@ -205,13 +213,17 @@ Item {
             const row = child(app, "driveRow")
             const caption = child(app, "driveCaption")
             tryVerify(() => row.activeFocus)
-            for (const status of ["not-allowed", "rate-limited", "failed"]) {
+            for (const refusal of refusals) {
+                const status = refusal.status
                 startSpy.clear()
                 RomsManage.mockFail("StartImport", status)
                 keyClick(Qt.Key_Return)
                 tryCompare(startSpy, "count", 1)
                 tryVerify(() => caption.visible, 2000, status)
-                compare(caption.text, "Something went wrong. Try again.", status)
+                compare(caption.text, refusal.en, status)
+                hooks.setLanguage("tr")
+                tryCompare(caption, "text", refusal.tr, 2000, status + " in Turkish")
+                hooks.setLanguage("en")
                 verify(row.activeFocus, status + ": the focus stays")
             }
             RomsManage.mockFail("StartImport", "")
@@ -229,7 +241,45 @@ Item {
             tryCompare(startSpy, "count", 2)
             verify(RomsManage.mockAnswer("unavailable"))
             tryVerify(() => caption.visible, 2000, "unavailable after the sheet")
-            compare(caption.text, "Something went wrong. Try again.")
+            compare(caption.text, "No drive is plugged in.")
+            hooks.setLanguage("tr")
+            tryCompare(caption, "text", "Takılı bir sürücü yok.")
+        }
+
+        // A red caption means this drive just refused: it goes with the drive (and a new one starts clean), and the
+        // tab entered again does not show the last visit's.
+        function test_a_refusal_does_not_outlive_its_drive_or_its_visit() {
+            verify(RomsManage.mockFire("import-available", true))
+            const app = makeApp()
+            openImport(app)
+            const row = child(app, "driveRow")
+            const caption = child(app, "driveCaption")
+            const library = app.page.library
+            tryVerify(() => row.activeFocus)
+            RomsManage.mockFail("StartImport", "failed")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => caption.visible)
+
+            verify(RomsManage.mockFire("import-available", false))
+            tryCompare(library, "importProblem", "", 2000, "the drive went: the refusal went")
+            verify(!caption.visible)
+            verify(RomsManage.mockFire("import-available", true))
+            tryVerify(() => row.visible)
+            verify(!caption.visible, "the next drive starts clean")
+
+            keyClick(Qt.Key_Down)       // the focus had gone to the pill with the row
+            tryVerify(() => row.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => caption.visible)
+            keyClick(Qt.Key_Up)
+            verify(child(app, "tabBar").activeFocus)
+            keyClick(Qt.Key_PageUp)
+            verify(app.page.title !== "Import", "left the tab")
+            compare(library.importProblem, "failed", "leaving keeps it")
+            keyClick(Qt.Key_PageDown)
+            compare(app.page.title, "Import")
+            compare(library.importProblem, "", "the tab entered again starts clean")
+            verify(!child(app, "driveCaption").visible)
         }
 
         // ---- the jobs ------------------------------------------------------------------------------
@@ -722,6 +772,108 @@ Item {
             verify(!child(app, "cancelDialog").shown)
         }
 
+        // ---- other kinds of job, the list that is not known, the card without a label ----------------
+
+        // The door's jobs include the collection's moves (kind "rom-move"): they are no import. Not a row, not the drive
+        // row's company, not the end of the empty state; the imports beside them are as they were.
+        function test_a_move_job_is_no_import() {
+            put({ id: "m1", kind: "rom-move", title: "Move to the big disk" })
+            const app = makeApp()
+            tryCompare(app.page.jobs, "loaded", true)
+            openImport(app)
+            compare(app.page.condition, "empty", "a move on the door's list is no import: the empty state stays")
+            compare(entries(app).length, 0)
+            compare(app.page.jobs.list.length, 0)
+
+            put({ id: "m2", kind: "rom-move", title: "Move again", started: now - 10 })
+            put({ id: "j1" })
+            put({ id: "m1", kind: "rom-move", state: "finished", status: "ok", percent: 100, finished: now - 60 })
+            tryVerify(() => app.page.jobs.list.length === 1)
+            tryCompare(app.page, "condition", "ready")
+            const rows = jobRows(app)
+            compare(rows.length, 1)
+            compare(rows[0].model.jobId, "j1")
+            compare(rows[0].model.kind, "rom-import", "the record keeps its kind")
+            compare(entries(app).length, 1, "no row, no caption for a move")
+        }
+
+        // The list is not known before ListJobs answered: no empty state (the tab does not flash a sentence that is
+        // not true yet), then the answer says which.
+        function test_nothing_is_said_before_the_list_is_known() {
+            const app = makeApp()
+            openImport(app)
+            const jobs = app.page.jobs
+            tryCompare(jobs, "loaded", true)
+            compare(app.page.condition, "empty")
+            jobs.loaded = false
+            compare(app.page.condition, "ready", "the list is not known: no empty state")
+            verify(!child(app, "stateSentence").visible)
+            jobs.loaded = true
+            compare(app.page.condition, "empty")
+            verify(child(app, "stateSentence").visible)
+        }
+
+        // A ListJobs that failed is the frame's failed state: its sentence, the status word, Try again, which asks the
+        // jobs again (and the library); a good answer brings the tab back.
+        function test_a_failed_list_is_the_failed_state_and_try_again_asks_again() {
+            RomsManage.mockFail("ListJobs", "failed")
+            put({})
+            const app = makeApp()
+            openImport(app)
+            tryCompare(app.page, "condition", "failed")
+            compare(child(app, "stateSentence").text, "ROM Manager can't reach your game library.")
+            compare(child(app, "stateDetail").text, "Details: failed")
+            compare(hintTexts(app).join("|"), "Try again|Tabs")
+            const button = child(app, "stateButton")
+            tryVerify(() => button.activeFocus)
+            compare(app.page.jobs.list.length, 0)
+
+            RomsManage.mockFail("ListJobs", "")
+            const asked = listSpy.count
+            keyClick(Qt.Key_Return)
+            tryCompare(app.page, "condition", "ready")
+            verify(listSpy.count > asked, "Try again asked ListJobs")
+            compare(jobRows(app).length, 1)
+            tryVerify(() => jobRows(app)[0].activeFocus, 2000, "the focus is on the first row")
+        }
+
+        // A reply to a ListJobs that is not the newest call's is dropped: a stale failure blanks nothing.
+        function test_a_reply_to_an_older_list_call_is_dropped() {
+            put({})
+            const app = makeApp()
+            openImport(app)
+            const jobs = app.page.jobs
+            tryCompare(jobs, "loaded", true)
+            compare(jobs.list.length, 1)
+            listSpy.clear()
+            RomsManage.mockFail("ListJobs", "failed")
+            const stale = RomsManage.listJobs()
+            verify(stale !== jobs.listCall, "a call the jobs did not make")
+            tryCompare(listSpy, "count", 1)
+            compare(listSpy.signalArguments[0][1], "failed")
+            wait(50)
+            compare(jobs.list.length, 1, "the stale failure left the list")
+            verify(!jobs.failed)
+            compare(app.page.condition, "ready")
+        }
+
+        // A drive with no label: the card says "the drive", in both languages (no "USB sürücü sürücüsünden").
+        function test_the_card_for_a_drive_without_a_label_says_the_drive() {
+            put({ title: "" })
+            const app = makeApp()
+            openImport(app)
+            const row = jobRows(app)[0]
+            tryVerify(() => row.activeFocus)
+            compare(findChild(row, "jobTitle").text, "USB drive", "the row names it anyway")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => child(app, "cancelDialog").shown)
+            compare(child(app, "cancelDetail").text, "Copying from the drive stops.")
+            hooks.setLanguage("tr")
+            tryCompare(child(app, "cancelDetail"), "text", "Sürücüden kopyalama durur.")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !child(app, "cancelDialog").shown)
+        }
+
         // ---- the frame's states and Turkish -----------------------------------------------------------
 
         function test_the_failed_state_covers_the_tab() {
@@ -758,7 +910,7 @@ Item {
             tryCompare(child(app, "importsLabel"), "text", "İçe aktarmalar")
             const rows = jobRows(app)
             compare(lineOf(rows[0]), "Kopyalanıyor · 3,2 GB’ın 1,2 GB’ı · 38 MB/sn · 1 dk kaldı")
-            compare(findChild(rows[0], "jobPercent").text, "38 %")
+            compare(findChild(rows[0], "jobPercent").text, "%38")
             compare(lineOf(rows[1]), "Sürücüye bakılıyor… · başka bir profil başlattı")
             compare(lineOf(rows[2]), "Bitti · 3,2 GB · 5 dk önce")
             compare(lineOf(rows[3]), "İptal edildi · 10 dk önce")
@@ -813,7 +965,8 @@ Item {
             }
             const label = child(app, "importsLabel")
             fuzzyCompare(at(label).y - (at(drive).y + drive.height), Theme.spaceS * u, 0.5, "spaceS under the drive row")
-            fuzzyCompare(label.height, 36 * u, 0.5)
+            fuzzyCompare(label.height, Theme.spaceXl * u + findChild(label, "groupLabelText").implicitHeight + (Theme.spaceXs - Theme.spaceS) * u, 0.5, "the kit's group label")
+            fuzzyCompare(findChild(label, "groupLabelText").font.pixelSize, Theme.typeHeadline * u, 1, "typeHeadline")
             fuzzyCompare(at(rows[0]).y - (at(label).y + label.height), Theme.spaceS * u, 0.5)
             fuzzyCompare(at(rows[1]).y - (at(rows[0]).y + rows[0].height), Theme.spaceS * u, 0.5, "spaceS between the job rows")
             const bar = findChild(rows[0], "jobBar")

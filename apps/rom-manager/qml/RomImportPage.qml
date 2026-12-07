@@ -14,6 +14,8 @@ import RuyaKit
 //               only Cancel import asks the door (`jobs.cancel`). A on a job that ended does nothing, and the hint
 //               bar says nothing of it. A refused CancelJob is the caption under that job's row
 //   no drive, no job   the state panel with its own sentence (`stateTexts`), no button: the focus rests on the tab pill
+//   ListJobs failed    the frame's failed state (sentence, the status word, Try again); until ListJobs has answered
+//                      the list is not known and the tab shows no empty state
 //
 // Focus starts on the drive row, else the first job (what runs comes first). A drive plugged in or out while the
 // tab is open adds or takes away its row without moving the focus off a job; when the focused drive row goes, the
@@ -41,7 +43,7 @@ RomPage {
     // Nothing to show only when no drive is plugged in and no job is listed (the list is not known before ListJobs
     // answered: the tab does not flash its empty state).
     readonly property bool hasContent: library.importAvailable || rowModel.count > 0 || !jobs.loaded
-    condition: library.problem !== "" ? library.problem : (hasContent ? "ready" : "empty")
+    condition: library.problem !== "" ? library.problem : jobs.failed ? "failed" : (hasContent ? "ready" : "empty")
     stateTexts: ({
         empty: {
             sentence: qsTr("Plug in a USB drive with your game files. Every folder on it is searched, and nothing on it is run."),
@@ -60,7 +62,7 @@ RomPage {
     // One entry of the row model: every role every time (a ListModel takes its roles from what it is given); a
     // caption carries the job's record too, and the word of the refusal.
     function entry(kind, job, problem) {
-        return Object.assign({ kind: kind, problem: problem }, job)
+        return Object.assign({}, job, { entry: kind, problem: problem })
     }
 
     // The entries the list asks for, in order: a job, and under a job that runs its refusal.
@@ -83,7 +85,7 @@ RomPage {
             let at = -1
             for (let k = i; k < rowModel.count; ++k) {
                 const have = rowModel.get(k)
-                if (have.kind === want.kind && have.jobId === want.jobId) {
+                if (have.entry === want.entry && have.jobId === want.jobId) {
                     at = k
                     break
                 }
@@ -93,7 +95,7 @@ RomPage {
             } else {
                 if (at !== i)
                     rowModel.move(at, i, 1)
-                // Only what changed: a role the chooser reads (`kind`) written again would make a new delegate.
+                // Only what changed: a role the chooser reads (`entry`) written again would make a new delegate.
                 const have = rowModel.get(i)
                 for (const role of Object.keys(want)) {
                     if (have[role] !== want[role])
@@ -117,7 +119,7 @@ RomPage {
         if (!row.running)
             return
         Sfx.select()
-        cancelDialog.open(row.model.jobId, row.driveName, row)
+        cancelDialog.open(row.model.jobId, row.model.title, row)
     }
 
     // Cancel import was chosen: ask the door; the answer is `cancelAnswered`.
@@ -142,7 +144,10 @@ RomPage {
     }
 
     onFirstStopChanged: focusStopChanged()
-    Component.onCompleted: sync()
+    Component.onCompleted: {
+        library.importProblem = ""      // a refusal of an earlier visit is not this one's
+        sync()
+    }
 
     Connections {
         target: page.jobs
@@ -200,7 +205,7 @@ RomPage {
             height: 36 * page.u       // token-ok: component-local, 04 §5.6 "Import"
             leftPadding: Theme.spaceL * page.u
             rightPadding: Theme.spaceL * page.u
-            visible: page.library.importProblem !== ""
+            visible: driveRow.visible && page.library.importProblem !== ""
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
@@ -209,18 +214,10 @@ RomPage {
             text: page.importCaption(page.library.importProblem)
         }
 
-        Text {
+        GroupLabel {
             objectName: "importsLabel"
-            width: parent.width
-            height: 36 * page.u       // token-ok: component-local, 04 §5.6 "Import"
-            leftPadding: Theme.spaceL * page.u
+            u: page.u
             visible: rowModel.count > 0
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * page.u
-            font.weight: Theme.weightDemiBold
             text: qsTr("Imports")
         }
 
@@ -229,7 +226,7 @@ RomPage {
             objectName: "jobRepeater"
             model: rowModel
             delegate: DelegateChooser {
-                role: "kind"
+                role: "entry"
 
                 DelegateChoice {
                     roleValue: "job"

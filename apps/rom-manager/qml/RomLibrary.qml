@@ -36,6 +36,8 @@ QtObject {
     // The status word of a refused StartImport, "" when there is none: the caption under the first run's button
     // and under the Import tab's drive row. A refusal is the call's own answer or, once the shell's sheet had
     // opened, the request's outcome on ManageResponse ("unavailable", "failed": the player cancelling is none).
+    // It is gone when a drive comes or goes and when the Import tab is entered again (RomImportPage), so a refusal on
+    // screen is always the last drive's, just now.
     property string importProblem: ""
 
     // Asks the door again; the answer replaces `phase`, `systems` and `status`. Called at start, by the failed
@@ -50,6 +52,13 @@ QtObject {
     function startImport() {
         importProblem = ""
         importCall = RomsManage.startImport({})
+    }
+
+    // A drive came or went: what is plugged in now. A refusal belongs to the drive that was there.
+    function setImportAvailable(available) {
+        if (available !== importAvailable)
+            importProblem = ""
+        importAvailable = available
     }
 
     property int listCall: 0
@@ -94,12 +103,12 @@ QtObject {
 
         function onImportAvailableFinished(call, status, available) {
             if (call === library.driveCall && status === "ok")
-                library.importAvailable = available
+                library.setImportAvailable(available)
         }
 
         function onImportAvailableChanged(available) {
             library.driveCall = 0     // the answer of a call still on its way is older than this
-            library.importAvailable = available
+            library.setImportAvailable(available)
         }
 
         function onStartImportFinished(call, status, request) {

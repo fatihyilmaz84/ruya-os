@@ -6,8 +6,9 @@ import RuyaPlatform
 // started shows on the Import tab the moment the shell's sheet has started it. The Import tab reads `list` and
 // asks `cancel()`; it never calls ListJobs or CancelJob itself.
 //
-// `list` is what the tab shows, in its order: the jobs that run (queued, running, paused: they are one to the
-// player), newest first, then the last `keptFinished` finished jobs, newest first. A record is the door's
+// `list` is what the tab shows, in its order: the import jobs that run (queued, running, paused: they are one to
+// the player), newest first, then the last `keptFinished` finished ones, newest first. The door also reports the
+// collection's move jobs (kind "rom-move"): they are in no list of this tab. A record is the door's
 // ManageJob in the names of QML, with the figures as numbers and `percent` worked out when the service does not
 // know it (GameData1 sends 0 until a job ends; the bytes say how far it is).
 //
@@ -21,9 +22,12 @@ QtObject {
     // The finished jobs the list keeps (04 §5.6 "Import").
     readonly property int keptFinished: 5
 
-    // False until the first ListJobs answered; any answer ends it, a refusal leaves the list empty (the library's
-    // own problem is what the pages show then).
+    // False until the first ListJobs answered: the tab says nothing before that (no empty state for a list that is
+    // not known yet). Any answer ends it; a refusal leaves the list empty and `failed` true.
     property bool loaded: false
+    // The status word of the last ListJobs, as the service sent it (the details line of the failed state).
+    property string status: ""
+    readonly property bool failed: loaded && status !== "ok"
     // The jobs, running first, then the finished ones; see above.
     property var list: []
     // The clock the finished jobs' ages are read against (seconds since the epoch), ticked once a minute.
@@ -69,6 +73,7 @@ QtObject {
             percent = Math.min(99, Math.floor(done * 100 / total))       // 100 is the service's word for ended ok
         return {
             jobId: String(record.id),
+            kind: String(record.kind ?? ""),
             title: String(record.title ?? ""),
             state: record.state === "finished" ? "finished" : "running",
             status: String(record.status ?? ""),
@@ -85,8 +90,10 @@ QtObject {
         }
     }
 
-    // The order of the list: what runs, newest first, then the last finished ones, newest first.
-    function order(records) {
+    // The order of the list: the imports that run, newest first, then the last finished ones, newest first. A job of
+    // another kind (a move) is not an import: it has no place here.
+    function order(all) {
+        const records = all.filter(j => j.kind === "rom-import")
         const running = records.filter(j => j.state === "running").sort((a, b) => b.started - a.started)
         const ended = records.filter(j => j.state === "finished")
             .sort((a, b) => b.finished - a.finished || b.started - a.started)
@@ -127,6 +134,7 @@ QtObject {
             if (call !== jobs.listCall)
                 return
             jobs.list = status === "ok" ? jobs.order(records.map(jobs.ofJob)) : []
+            jobs.status = status
             jobs.loaded = true
         }
 

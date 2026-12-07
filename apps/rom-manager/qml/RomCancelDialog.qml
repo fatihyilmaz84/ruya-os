@@ -7,7 +7,9 @@ import RuyaKit
 // frame's layer over everything, and takes every key (a modal), so the tabs and the page under it do not move; a held
 // A is taken before a button sees it, so the card never answers itself.
 //
-//   open(jobId, driveName, returnTo)   opens it for the job; the focus goes back to `returnTo` when it closes
+//   open(jobId, driveName, returnTo)   opens it for the job (`driveName` is the drive's own label, "" when it has
+//                                      none: the sentence then says "the drive"); the focus goes back to `returnTo`
+//                                      when it closes
 //   close()                            closes it with nothing asked (the job ended while it was open, or Back); says
 //                                      whether the focus went back to `returnTo`
 //   shown, jobId                       from DialogCard / this: whether it is open and for which job
@@ -73,7 +75,7 @@ DialogCard {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         textFormat: Text.PlainText      // the drive's own label
-        text: qsTr("Copying from %1 stops.").arg(dialog.driveName)
+        text: dialog.driveName !== "" ? qsTr("Copying from %1 stops.").arg(dialog.driveName) : qsTr("Copying from the drive stops.")
         color: Theme.textDim
         font.pixelSize: Theme.typeBody * dialog.u
     }

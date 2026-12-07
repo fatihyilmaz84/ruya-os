@@ -4,7 +4,7 @@
 <context>
     <name>RomCancelDialog</name>
     <message>
-        <location filename="../qml/RomCancelDialog.qml" line="+22"/>
+        <location filename="../qml/RomCancelDialog.qml" line="+24"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -24,6 +24,11 @@
         <translation>%1 sürücüsünden kopyalama durur.</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Copying from the drive stops.</source>
+        <translation>Sürücüden kopyalama durur.</translation>
+    </message>
+    <message>
         <location line="+20"/>
         <source>Keep importing</source>
         <translation>Devam et</translation>
@@ -37,7 +42,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+29"/>
+        <location filename="../qml/RomImportPage.qml" line="+31"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
@@ -58,7 +63,7 @@
         <translation>Bu içe aktarmayı yalnızca başlatan profil ya da bir yönetici iptal edebilir.</translation>
     </message>
     <message>
-        <location line="+132"/>
+        <location line="+135"/>
         <source>Import from USB</source>
         <translation>USB’den içe aktar</translation>
     </message>
@@ -68,7 +73,7 @@
         <translation>Bir sürücü takılı. Neyin kopyalanacağını siz seçersiniz.</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+26"/>
         <source>Imports</source>
         <translation>İçe aktarmalar</translation>
     </message>
@@ -85,7 +90,7 @@
         <location line="+79"/>
         <source>%1 %</source>
         <comment>A job&apos;s progress in percent</comment>
-        <translation>%1 %</translation>
+        <translation>%%1</translation>
     </message>
     <message>
         <location line="-70"/>
@@ -182,7 +187,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+109"/>
+        <location filename="../qml/RomJobs.qml" line="+116"/>
         <source>just now</source>
         <translation>şimdi</translation>
     </message>
@@ -272,7 +277,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+47"/>
+        <location line="+54"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -307,12 +312,27 @@
         <translation>USB’den içe aktar</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+1"/>
+        <source>No drive is plugged in.</source>
+        <translation>Takılı bir sürücü yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait a moment before importing again.</source>
+        <translation>Yeniden içe aktarmadan önce biraz bekleyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This profile can&apos;t import games.</source>
+        <translation>Bu profil oyun içe aktaramaz.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Something went wrong. Try again.</source>
         <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
     </message>

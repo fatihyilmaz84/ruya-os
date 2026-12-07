@@ -4,7 +4,7 @@
 <context>
     <name>RomCancelDialog</name>
     <message>
-        <location filename="../qml/RomCancelDialog.qml" line="+22"/>
+        <location filename="../qml/RomCancelDialog.qml" line="+24"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -24,6 +24,11 @@
         <translation>Copying from %1 stops.</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Copying from the drive stops.</source>
+        <translation>Copying from the drive stops.</translation>
+    </message>
+    <message>
         <location line="+20"/>
         <source>Keep importing</source>
         <translation>Keep importing</translation>
@@ -37,7 +42,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+29"/>
+        <location filename="../qml/RomImportPage.qml" line="+31"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>Import</translation>
@@ -58,7 +63,7 @@
         <translation>Only the profile that started this import, or an admin, can cancel it.</translation>
     </message>
     <message>
-        <location line="+132"/>
+        <location line="+135"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -68,7 +73,7 @@
         <translation>A drive is plugged in. You choose what to copy.</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+26"/>
         <source>Imports</source>
         <translation>Imports</translation>
     </message>
@@ -185,7 +190,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+109"/>
+        <location filename="../qml/RomJobs.qml" line="+116"/>
         <source>just now</source>
         <translation>just now</translation>
     </message>
@@ -279,7 +284,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+47"/>
+        <location line="+54"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -314,12 +319,27 @@
         <translation>Import from USB</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>The game library is busy. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+1"/>
+        <source>No drive is plugged in.</source>
+        <translation>No drive is plugged in.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait a moment before importing again.</source>
+        <translation>Wait a moment before importing again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This profile can&apos;t import games.</source>
+        <translation>This profile can&apos;t import games.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Something went wrong. Try again.</source>
         <translation>Something went wrong. Try again.</translation>
     </message>
