@@ -66,16 +66,7 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    function accept(event) {
-        if (button.dimmed) {
-            button.blocked()
-        } else if (button.acceptOnRelease) {
-            event.accepted = false
-        } else {
-            Sfx.select()
-            button.accepted()
-        }
-    }
-    Keys.onReturnPressed: event => button.accept(event)
-    Keys.onEnterPressed: event => button.accept(event)
+    // The one accept path of both button kinds (ControlState.accept): a dimmed button emits `blocked()`.
+    Keys.onReturnPressed: event => ControlState.accept(button, event)
+    Keys.onEnterPressed: event => ControlState.accept(button, event)
 }
