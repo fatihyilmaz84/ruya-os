@@ -64,6 +64,7 @@ FocusScope {
         }
         item.visible = false
         item.pushRequested.connect(root.push)
+        item.leaveRequested.connect(root.leaveToTab)
         item.focusStopChanged.connect(() => root.settleFocus(item))
         return item
     }
@@ -177,9 +178,11 @@ FocusScope {
         }
     }
 
+    RomSettings { id: romSettings }
+
     Component { id: systemsTab; RomSystemsPage { library: romLibrary; u: root.u } }
     Component { id: importTab; RomImportPage { library: romLibrary; u: root.u } }
-    Component { id: settingsTab; RomSettingsPage { library: romLibrary; u: root.u } }
+    Component { id: settingsTab; RomSettingsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: systemPage; RomSystemPage { library: romLibrary; u: root.u } }
     Component { id: gamePage; RomGamePage { library: romLibrary; u: root.u } }
 

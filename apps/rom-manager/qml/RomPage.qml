@@ -12,6 +12,8 @@ import RuyaKit
 //   focusFirst()  puts the focus where the page takes it when it comes to the front, and says whether it did: a
 //               page with no focus stop answers false and the frame rests the focus on the tab pill (04 §5.6)
 //   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system" or "game"
+//   leaveRequested()  Up from the page's first row, for a page whose content takes every Up itself (a SettingsPane):
+//               the frame goes to the tab pill
 //
 // The page's content is what its subclass declares inside; it shows while the page is `ready`. Otherwise one
 // RomStatePanel stands in for it (every page has the three states): the first run (`empty`), the door failing
@@ -46,6 +48,7 @@ FocusScope {
     // the focus back to the page when it was in it and has lost its item.
     signal focusStopChanged()
     signal pushRequested(string kind, var properties)
+    signal leaveRequested()
 
     function focusFirst() {
         const stop = ready ? firstStop : panel.stop

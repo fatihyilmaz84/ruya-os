@@ -42,7 +42,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+170"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -60,13 +60,13 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+37"/>
+        <location filename="../qml/RomPage.qml" line="+39"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+40"/>
+        <location line="+41"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -124,9 +124,85 @@
 <context>
     <name>RomSettingsPage</name>
     <message>
-        <location filename="../qml/RomSettingsPage.qml" line="+6"/>
+        <location filename="../qml/RomSettingsPage.qml" line="+24"/>
         <source>Settings</source>
         <translation>Settings</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Change</source>
+        <translation>Change</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Could not change this. Try again.</source>
+        <translation>Could not change this. Try again.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>%1</source>
+        <comment>A storage figure, a count or a size, already written for the language</comment>
+        <translation>%1</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>Download artwork and game info</source>
+        <translation>Download artwork and game info</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Artwork is looked up online by game name. Your files never leave the console.</source>
+        <translation>Artwork is looked up online by game name. Your files never leave the console.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>With this off, games are not matched to names, regions or art.</source>
+        <translation>With this off, games are not matched to names, regions or art.</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Delete downloaded artwork</source>
+        <translation>Delete downloaded artwork</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Admin only</source>
+        <translation>Admin only</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Not available yet</source>
+        <translation>Not available yet</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Storage</source>
+        <translation>Storage</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Games</source>
+        <translation>Games</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Space used</source>
+        <translation>Space used</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Free space</source>
+        <translation>Free space</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Credits</source>
+        <translation>Credits</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Game names and regions come from the libretro database (CC BY-SA 4.0).</source>
+        <translation>Game names and regions come from the libretro database (CC BY-SA 4.0).</translation>
     </message>
 </context>
 <context>
