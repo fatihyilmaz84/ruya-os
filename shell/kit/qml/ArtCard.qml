@@ -30,6 +30,12 @@ Item {
     property bool unavailable: false
     // One caption line under the title (a ROM game's system and disc count, 04 §5.6); "" for none.
     property string detail
+    // The tile caption (SystemTile, 04 §5.6): the title as a `typeHeadline` name over a 150 u fade, `spaceM` from the
+    // sides and 20 u above the foot, the `detail` line under it, and the letter of a card with no art `monogramTop` from
+    // the top. The card, its focus layers, shadow, ring and pulse are the same ones: one card-focus implementation.
+    property bool headlineCaption: false
+    readonly property real captionSide: (headlineCaption ? Theme.spaceM : Theme.spaceS) * u
+    readonly property real captionFoot: (headlineCaption ? 20 : Theme.spaceS) * u // token-ok: component-local, DS-1 (04 §5.6)
 
     readonly property string stateText: closing ? qsTr("Closing")
                                       : running ? qsTr("Running")
@@ -82,6 +88,7 @@ Item {
         picture: card.picture
         icon: card.icon
         glowing: true
+        monogramTop: card.headlineCaption ? 34 : -1 // token-ok: component-local, DS-1 (04 §5.6)
 
         CardFocusLayers {
             id: focusLayers
@@ -95,7 +102,7 @@ Item {
         Rectangle {
             objectName: "artCaptionFade"
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: parent.height * 0.5
+            height: card.headlineCaption ? 150 * card.u : parent.height * 0.5 // token-ok: component-local, 04 §5.6
             radius: parent.radius
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Theme.artCaptionFadeClear }
@@ -105,13 +112,13 @@ Item {
 
         Text {
             objectName: "artCardTitle"
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.spaceS * card.u }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionSide }
             // Above the detail line when there is one.
-            anchors.bottomMargin: Theme.spaceS * card.u + (detailLine.visible ? detailLine.height : 0)
+            anchors.bottomMargin: card.captionFoot + (detailLine.visible ? detailLine.height : 0)
             textFormat: Text.PlainText
             text: card.title
             color: Theme.text
-            font.pixelSize: Theme.typeCaption * card.u
+            font.pixelSize: (card.headlineCaption ? Theme.typeHeadline : Theme.typeCaption) * card.u
             font.weight: Theme.weightDemiBold
             elide: Text.ElideRight
         }
@@ -120,7 +127,7 @@ Item {
             id: detailLine
             objectName: "artCardDetail"
             visible: card.detail.length > 0
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.spaceS * card.u }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionSide; bottomMargin: card.captionFoot }
             textFormat: Text.PlainText
             text: card.detail
             color: Theme.text

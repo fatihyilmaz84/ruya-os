@@ -122,6 +122,16 @@ Item {
         PageTitle { text: "Lanternfall" }
     }
 
+    Component {
+        id: artCardComponent
+        ArtCard { }
+    }
+
+    Component {
+        id: tileComponent
+        SystemTile { }          // no `name:` line here: dev.ps1 shots reads the first one as the TestCase's name
+    }
+
     SignalSpy { id: activatedSpy; signalName: "activated" }
     SignalSpy { id: stepSpy; signalName: "stepRequested" }
     SignalSpy { id: downSpy; signalName: "downRequested" }
@@ -499,6 +509,149 @@ Item {
             compare(title.textFormat, Text.PlainText, "a name is shown as written")
         }
 
+        // ---- SystemTile (RUY-1553) --------------------------------------------------------------
+
+        function makeTile(props) {
+            const tile = createTemporaryObject(tileComponent, stage, Object.assign({ systemId: "ps2", name: "PlayStation", count: 214 }, props ?? {}))
+            verify(tile)
+            return tile
+        }
+
+        // A child's box in the tile's own coordinates (the art fills the tile and an unfocused tile is not scaled).
+        function inTile(tile, name) {
+            const item = findChild(tile, name)
+            verify(item, name)
+            const at = item.mapToItem(tile, 0, 0)
+            return { x: at.x, y: at.y, w: item.width, h: item.height, item: item }
+        }
+
+        function test_systemtile_geometry_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_systemtile_geometry(data) {
+            const tile = makeTile({ u: data.u })
+            fuzzyCompare(tile.width, 400 * data.u, 0.01)               // DS-1: tileWidth x tileHeight
+            fuzzyCompare(tile.height, 260 * data.u, 0.01)
+            fuzzyCompare(findChild(tile, "artCaptionFade").height, 150 * data.u, 0.01)
+            const fade = inTile(tile, "artCaptionFade")
+            fuzzyCompare(fade.y + fade.h, tile.height, 0.01, "the fade sits on the foot")
+            const name = inTile(tile, "artCardTitle")
+            const count = inTile(tile, "artCardDetail")
+            fuzzyCompare(name.x, Theme.spaceM * data.u, 0.01)           // spaceM from the sides
+            fuzzyCompare(name.w, tile.width - 2 * Theme.spaceM * data.u, 0.01)
+            fuzzyCompare(count.x, Theme.spaceM * data.u, 0.01)
+            fuzzyCompare(count.w, name.w, 0.01)
+            fuzzyCompare(count.y + count.h, tile.height - 20 * data.u, 0.01, "the count sits 20 u above the foot")
+            fuzzyCompare(name.y + name.h, count.y, 0.01, "the name sits right over the count")
+            fuzzyCompare(name.item.font.pixelSize, Theme.typeHeadline * data.u, 1, "a font's pixel size is a whole number")
+            compare(name.item.font.weight, Theme.weightDemiBold)
+            fuzzyCompare(count.item.font.pixelSize, Theme.typeCaption * data.u, 1)
+            compare(count.item.font.weight, Theme.weightRegular)
+            compare(findChild(tile, "artCardPill").visible, false, "a tile has no state pill (A12.1.7)")
+            fuzzyCompare(findChild(tile, "cardRing").radius, Theme.radiusM * data.u, 0.01)
+        }
+
+        function test_systemtile_caption_says_name_and_count() {
+            const tile = makeTile()
+            compare(findChild(tile, "artCardTitle").text, "PlayStation")
+            compare(findChild(tile, "artCardDetail").text, "214 games")
+            compare(tile.Accessible.name, "PlayStation, 214 games")
+            tile.count = 1
+            compare(findChild(tile, "artCardDetail").text, "1 game")
+            tile.count = 0
+            compare(findChild(tile, "artCardDetail").text, "0 games")
+            DeviceSettings.language = "tr"
+            tile.count = 214
+            tryCompare(findChild(tile, "artCardDetail"), "text", "214 oyun")
+            tile.count = 1
+            tryCompare(findChild(tile, "artCardDetail"), "text", "1 oyun", 2000, "Turkish has one form")
+        }
+
+        function test_systemtile_elides_a_long_name_inside_the_tile() {
+            const tile = makeTile({ name: "Sega Genesis and Mega Drive Collection, Special Edition" })
+            const name = findChild(tile, "artCardTitle")
+            verify(name.implicitWidth > name.width, "the name is wider than the tile's caption")
+            compare(name.elide, Text.ElideRight)
+            verify(name.truncated)
+            const count = findChild(tile, "artCardDetail")
+            compare(count.elide, Text.ElideRight)
+        }
+
+        function test_systemtile_without_art_shows_the_tint_and_the_first_letter() {
+            const tile = makeTile({ u: 1 })
+            const letter = inTile(tile, "artMonogram")
+            compare(letter.item.visible, true)
+            compare(letter.item.text, "P", "the system name's first letter")
+            compare(letter.item.font.pixelSize, Theme.typeHero)
+            compare(letter.item.font.weight, Theme.weightLight)
+            fuzzyCompare(letter.y, 34, 0.5, "its top is 34 u from the tile's top, not centred")
+            fuzzyCompare(letter.x + letter.w / 2, tile.width / 2, 0.5, "centred across")
+            // The tint follows the id hash: another system, another hue; the same id the same one.
+            const other = makeTile({ systemId: "snes", name: "Super Nintendo" })
+            const same = makeTile({ systemId: "ps2" })
+            const art = findChild(tile, "artCardTitle").parent
+            verify(Math.abs(art.hue - findChild(other, "artCardTitle").parent.hue) > 0.001)
+            compare(findChild(same, "artCardTitle").parent.hue, art.hue)
+            compare(findChild(other, "artMonogram").text, "S")
+        }
+
+        function test_systemtile_art_gets_its_top_in_scaled_units() {
+            const tile = makeTile({ u: 2 / 3 })
+            fuzzyCompare(inTile(tile, "artMonogram").y, 34 * 2 / 3, 0.5)
+        }
+
+        function test_systemtile_focus_lifts_the_tile_and_rings_it() {
+            const tile = makeTile()
+            const ring = findChild(tile, "cardRing")
+            const shadow = findChild(tile, "cardLiftShadow")
+            const layers = findChild(tile, "cardFocusLayers")
+            compare(tile.scale, 1)
+            compare(ring.border.width, 0, "no ring unfocused")
+            compare(shadow.active, false)
+            compare(layers.focused, false)
+            tile.focused = true
+            tryCompare(tile, "scale", Theme.focusScale)
+            compare(ring.border.width, Theme.focusRingWidth)
+            compare(ring.border.color, Theme.focusRing)
+            compare(shadow.active, true)
+            compare(layers.focused, true)
+            compare(tile.z, 1, "above its neighbours")
+            tile.focused = false
+            tryCompare(tile, "scale", 1)
+            compare(ring.border.width, 0)
+            compare(shadow.active, false)
+            // An Options menu open on it keeps the lift and drops the ring (the card's rule, unchanged).
+            tile.anchored = true
+            tryCompare(tile, "scale", Theme.focusScale)
+            compare(ring.border.width, 0)
+        }
+
+        function test_systemtile_accept_pulse_shrinks_the_art_not_the_tile() {
+            const tile = makeTile()
+            tile.focused = true
+            tryCompare(tile, "scale", Theme.focusScale)
+            tile.pulse()
+            const pulse = findChild(tile, "pulseAnimation")
+            if (!Theme.reducedMotion)
+                verify(pulse.running)
+            compare(tile.scale, Theme.focusScale)
+            tryVerify(() => !pulse.running)
+        }
+
+        function test_artcard_keeps_its_own_caption() {
+            // The tile's variant is opt-in: a plain card keeps its caption, margins and fade (their users' tests stay as they were).
+            const card = createTemporaryObject(artCardComponent, stage, { itemId: "steam:620", title: "Portal 2", detail: "PC" })
+            verify(card)
+            compare(card.headlineCaption, false)
+            const title = inTile(card, "artCardTitle")
+            compare(title.item.font.pixelSize, Theme.typeCaption)
+            fuzzyCompare(title.x, Theme.spaceS, 0.01)
+            fuzzyCompare(inTile(card, "artCardDetail").y + inTile(card, "artCardDetail").h, card.height - Theme.spaceS, 0.01)
+            fuzzyCompare(findChild(card, "artCaptionFade").height, card.height / 2, 0.01)
+            const letter = inTile(card, "artMonogram")
+            fuzzyCompare(letter.y + letter.h / 2, card.height / 2, 1, "the letter stays centred")
+        }
+
         // ---- screenshots ------------------------------------------------------------------------
 
         // The two components at 1080p and 720p, in English and Turkish: the tab bar where the ROM Manager puts it
@@ -581,6 +734,48 @@ Item {
                     grabImage(stage).save(shotsDir + "/kit-gameheader-" + lang + "-" + size[1] + ".png")
                     header.destroy()
                     title.destroy()
+                }
+            }
+            stage.width = host.width
+            stage.height = host.height
+        }
+
+        // The Systems tab's first row where the ROM Manager puts it (x 96, y 258, `spaceL` apart; DS-1): the first tile
+        // focused, a one-game system, a long name, and the second row below at rest; EN and TR, 1080p and 720p.
+        function test_zz_systemtile_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const systems = [
+                { id: "ps2", names: { en: "PlayStation", tr: "PlayStation" }, count: 214 },
+                { id: "snes", names: { en: "Super Nintendo", tr: "Super Nintendo" }, count: 96 },
+                { id: "gba", names: { en: "Game Boy Advance", tr: "Game Boy Advance" }, count: 1 },
+                { id: "md", names: { en: "Sega Genesis and Mega Drive Collection", tr: "Sega Genesis ve Mega Drive Koleksiyonu" }, count: 38 },
+                { id: "n64", names: { en: "Nintendo 64", tr: "Nintendo 64" }, count: 22 },
+                { id: "dc", names: { en: "Dreamcast", tr: "Dreamcast" }, count: 17 },
+                { id: "psx", names: { en: "Saturn", tr: "Saturn" }, count: 9 },
+                { id: "nes", names: { en: "NES", tr: "NES" }, count: 4 }
+            ]
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                for (const size of [[1920, 1080], [1280, 720]]) {
+                    const u = size[1] / 1080
+                    stage.width = size[0]
+                    stage.height = size[1]
+                    const tiles = []
+                    for (let i = 0; i < systems.length; ++i) {
+                        const col = i % 4
+                        const row = Math.floor(i / 4)
+                        tiles.push(createTemporaryObject(tileComponent, stage, {
+                            u: u, systemId: systems[i].id, name: systems[i].names[lang], count: systems[i].count,
+                            x: (96 + col * (Theme.tileWidth + Theme.spaceL)) * u, y: (258 + row * (Theme.tileHeight + Theme.spaceL)) * u,
+                            focused: i === 0, opacity: row === 1 ? Theme.peekOpacity : 1
+                        }))
+                    }
+                    tryCompare(tiles[0], "scale", Theme.focusScale)
+                    wait(Theme.focusMs + 50)
+                    grabImage(stage).save(shotsDir + "/kit-systemtile-" + lang + "-" + size[1] + ".png")
+                    for (const tile of tiles)
+                        tile.destroy()
                 }
             }
             stage.width = host.width
