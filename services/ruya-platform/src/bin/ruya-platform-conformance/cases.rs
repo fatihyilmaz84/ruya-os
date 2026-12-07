@@ -1046,6 +1046,12 @@ pub const CASES: &[Case] = &[
             if held != SET3 {
                 return Err(format!("ListRoms held: {held}"));
             }
+            // The record says how many discs the set is (RUY-1590): the scenario's 2.
+            let discs = ctx.roms(&mut app, "discs 0 held", LIST_ROMS, Status::Ok)?;
+            let want = format!("{SET3}:{}", rom(SET3)?.discs);
+            if discs != want {
+                return Err(format!("ListRoms held discs: {discs}, expected {want}"));
+            }
             // A set opens whole: every member, in the entry's order, each a regular file opened
             // read-only that does not reopen for writing, with the scenario's bytes.
             ctx.opens_whole(&mut app, SET3)
@@ -1260,6 +1266,11 @@ pub const CASES: &[Case] = &[
             if !listed.split('|').any(|id| id == ONE) {
                 return Err(format!("ListRoms nes this time: {listed}"));
             }
+            // A single file is one disc (RUY-1590).
+            let discs = ctx.roms(&mut once, "discs 0 nes", LIST_ROMS, Status::Ok)?;
+            if !discs.split('|').any(|word| word == format!("{ONE}:1")) {
+                return Err(format!("ListRoms nes discs: {discs}, expected {ONE}:1"));
+            }
             ctx.expect(NOTIFY, &ctx.fire(&once, "ended", 0)?, Status::Ok)?;
             ctx.roms(&mut once, "list 0 nes", LIST_ROMS, Status::NotAllowed)?;
             ctx.roms(&mut once, &open, OPEN_ROM, Status::NotAllowed)?;
@@ -1390,6 +1401,12 @@ mod tests {
             primary_sha1(SET3).expect("there"),
             sha1_hex(b"disc one"),
             "an m3u's record hash is its first disc's"
+        );
+        // The discs the ListRoms cases expect served (RUY-1590): the set's two, one elsewhere.
+        let discs = |id: &str| rom(id).expect("there").discs;
+        assert_eq!(
+            [discs(SET3), discs(ONE), discs(BIG), discs(GONE)],
+            [2, 1, 1, 1]
         );
         assert_eq!(rom(BIG).expect("there").system, SET3_SYSTEM);
         assert!(rom(MISSING).is_err());

@@ -541,6 +541,8 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
         .expect("the mock's collection");
     assert_eq!(page.len(), 1);
     assert_eq!(page[0].record["members"].value_signature(), "a(sta{ss})");
+    // A cue set is one disc (RUY-1590; the scenario's absent `discs`).
+    assert_eq!(u32::try_from(&*page[0].record["discs"]), Ok(1));
     assert_record_served(
         "org.ruyaos.GameData1.xml",
         "Entry",

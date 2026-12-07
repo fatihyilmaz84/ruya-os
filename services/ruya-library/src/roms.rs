@@ -29,7 +29,7 @@ pub struct RomInfo {
     pub region: Option<String>,
     /// Its files (a cue and its bins, an m3u and its discs).
     pub members: u32,
-    /// How many discs the set is (`discs`), at least 1.
+    /// How many discs the set is: the record's `discs`, 1 to `members`.
     pub discs: u32,
     /// GameData1's `available`: every member is there now.
     pub available: bool,
@@ -77,30 +77,6 @@ pub fn read_all<E>(mut page: impl FnMut(u32, u32) -> Result<Vec<Dict>, E>) -> Re
     }
 }
 
-/// How many discs a set of these member names is: one per cue or gdi member (each describes one
-/// disc and its tracks); without any, with an m3u member every other member is a disc image; else
-/// one (a single file). At least 1.
-pub fn discs(members: &[String]) -> u32 {
-    let ext = |name: &str| {
-        name.rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default()
-    };
-    let heads = members
-        .iter()
-        .filter(|n| matches!(ext(n).as_str(), "cue" | "gdi"))
-        .count();
-    let lists = members.iter().filter(|n| ext(n) == "m3u").count();
-    let n = if heads > 0 {
-        heads
-    } else if lists > 0 {
-        members.len() - lists
-    } else {
-        1
-    };
-    u32::try_from(n.max(1)).unwrap_or(u32::MAX)
-}
-
 fn text<'a>(record: &'a Dict, key: &str) -> Option<&'a str> {
     let value: &Value = record.get(key)?;
     <&str>::try_from(value).ok()
@@ -108,7 +84,8 @@ fn text<'a>(record: &'a Dict, key: &str) -> Option<&'a str> {
 
 /// The Library item of one `ListEntries` record (the GameData1 Entry record), or `None` when it is
 /// not an entry: an id that is not an entry id, a system id outside the grammar, a title that is
-/// empty once cleaned, no members.
+/// empty once cleaned, no members, no `discs` (u32) of 1 to its members. The disc count is the
+/// record's, the import's (RUY-1590): never derived here from the member names.
 pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
     let id = text(record, "id").filter(|id| ruya_ids::valid_entry_id(id))?;
     let system = text(record, "system").filter(|s| ruya_ids::valid_system_id(s))?;
@@ -116,10 +93,11 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
     let region = text(record, "region").and_then(catalog::clip);
     let members: Vec<(String, u64, HashMap<String, String>)> =
         Vec::try_from(record.get("members")?.try_clone().ok()?).ok()?;
-    if members.is_empty() {
-        return None;
-    }
-    let names_of: Vec<String> = members.into_iter().map(|(name, _, _)| name).collect();
+    let members = u32::try_from(members.len()).ok().filter(|n| *n > 0)?;
+    let discs = record
+        .get("discs")
+        .and_then(|v| u32::try_from(&**v).ok())
+        .filter(|d| (1..=members).contains(d))?;
     let sha1 = record
         .get("hashes")
         .and_then(|v| v.try_clone().ok())
@@ -148,8 +126,8 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
             system: system.to_owned(),
             system_name: names.name_of(system).to_owned(),
             region,
-            members: u32::try_from(names_of.len()).unwrap_or(u32::MAX),
-            discs: discs(&names_of),
+            members,
+            discs,
             available,
             sha1,
         }),
@@ -177,7 +155,8 @@ mod tests {
         OwnedValue::try_from(v).unwrap()
     }
 
-    /// A GameData1 Entry record of entry `n`, with these member names.
+    /// A GameData1 Entry record of entry `n`, with these member names and one disc (a set's test
+    /// sets its own `discs`).
     fn record(n: u8, title: &str, members: &[&str], available: bool) -> Dict {
         let hashes = || HashMap::from([("sha1".to_owned(), "a".repeat(40))]);
         let members: Vec<(String, u64, HashMap<String, String>)> = members
@@ -190,6 +169,7 @@ mod tests {
             ("system".to_owned(), owned(Value::from("psx"))),
             ("hashes".to_owned(), owned(Value::from(hashes()))),
             ("members".to_owned(), owned(Value::from(members))),
+            ("discs".to_owned(), owned(Value::from(1u32))),
             ("available".to_owned(), owned(Value::from(available))),
         ])
     }
@@ -200,7 +180,7 @@ mod tests {
 
     #[test]
     fn an_entry_is_one_game_and_a_set_is_one_item() {
-        let set = record(
+        let mut set = record(
             1,
             "Ashen Odyssey",
             &[
@@ -212,6 +192,7 @@ mod tests {
             ],
             true,
         );
+        set.insert("discs".into(), owned(Value::from(2u32)));
         let (items, left_out) = items(&[set, record(2, "Plain", &["Plain.bin"], true)], &names());
         assert_eq!(left_out, 0);
         assert_eq!(
@@ -297,28 +278,41 @@ mod tests {
         assert_eq!(rom.discs, 1);
     }
 
+    /// RUY-1590: the disc count is the record's `discs` (the import's), whatever the member names
+    /// say; a record whose `discs` is absent, of another type, 0 or more than its members is left
+    /// out alone, like one with bad members.
     #[test]
-    fn discs_count_the_disc_descriptors_else_the_list_else_one() {
-        let n = |names: &[&str]| discs(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(n(&["game.sfc"]), 1);
-        assert_eq!(
-            n(&["Game.cue", "Game (Track 1).bin", "Game (Track 2).bin"]),
-            1
-        );
-        assert_eq!(n(&["Game.gdi", "track01.bin", "track02.raw"]), 1);
-        assert_eq!(
-            n(&[
-                "g.m3u",
-                "g (Disc 1).chd",
-                "g (Disc 2).chd",
-                "g (Disc 3).chd"
-            ]),
-            3
-        );
-        assert_eq!(n(&["G.M3U", "d1.CUE", "d1.bin", "d2.cue", "d2.bin"]), 2);
-        assert_eq!(n(&["only.m3u"]), 1);
-        assert_eq!(n(&[]), 1);
-        assert_eq!(n(&["noextension"]), 1);
+    fn discs_are_the_records_and_a_bad_count_leaves_the_record_out() {
+        let three = [
+            "g.m3u",
+            "g (Disc 1).chd",
+            "g (Disc 2).chd",
+            "g (Disc 3).chd",
+        ];
+        let with = |discs: Option<Value<'static>>| {
+            let mut r = record(14, "Saga", &three, true);
+            match discs {
+                Some(v) => r.insert("discs".into(), owned(v)),
+                None => r.remove("discs"),
+            };
+            item_of(&r, &names())
+        };
+        let discs_of = |v: Value<'static>| with(Some(v)).map(|i| i.rom.unwrap().discs);
+        assert_eq!(discs_of(Value::from(3u32)), Some(3));
+        // Not counted from the names: the m3u's four members serve what the record says.
+        assert_eq!(discs_of(Value::from(1u32)), Some(1));
+        assert_eq!(discs_of(Value::from(4u32)), Some(4), "at most its members");
+        assert!(with(None).is_none(), "no disc count");
+        assert_eq!(discs_of(Value::from(0u32)), None);
+        assert_eq!(discs_of(Value::from(5u32)), None, "more discs than members");
+        assert_eq!(discs_of(Value::from(u32::MAX)), None);
+        assert_eq!(discs_of(Value::from("3")), None, "another type");
+        assert_eq!(discs_of(Value::from(3i32)), None, "another type");
+        // Left out alone: the other records are still items.
+        let mut bad = record(15, "Bad", &["b.bin"], true);
+        bad.insert("discs".into(), owned(Value::from(2u32)));
+        let (items, left_out) = items(&[bad, record(16, "Good", &["g.bin"], true)], &names());
+        assert_eq!((items.len(), left_out), (1, 1));
     }
 
     /// Paging past 500: a collection of 1201 entries is three calls (500, 500, 201), each asked

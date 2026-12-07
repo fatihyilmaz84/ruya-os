@@ -47,6 +47,7 @@ The door tells your app nothing about the player's collection that the player di
   | `region` | s | the region, as the identification database names it; absent when unknown |
   | `hashes` | a{ss} | the **primary** member's hashes: `sha1` always, `crc32` and `md5` when known, lowercase hex. The primary is the file itself; for a cue or gdi set its first data track; for an m3u set its first disc's primary. This is the hash `hash` requests and the `rom.<sha1>` permission match. |
   | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes as above) |
+  | `discs` | u | how many discs the entry is: an m3u set's discs, 1 for anything else (see [Sets](#sets-multi-disc-and-multi-track-games)) |
   | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
 
 - `org.ruyaos.Platform1.Roms.OpenRom` `(id s) -> (status s, members a(sh))` gives one read-only fd per member, each with its file name, in the record's `members` order. A multi-disc or multi-track set is one entry and always comes whole, in one reply: at most **128 members** (a 99-track disc and its cue fit). The console keeps no fd after its reply. **Your fds stay valid until you close them**, also when the player takes the permission back while you play; the next `OpenRom` of that entry is then `not-allowed`. One `OpenRom` per instance at a time (`busy`), and the console holds at most 512 fds in flight for every app together (`rate-limited`: try again shortly).
@@ -86,6 +87,8 @@ A game on several discs (an m3u playlist), or a disc image of several tracks (a 
 2. then the files it names, in its order; for an m3u, each disc followed by its own tracks.
 
 A single file is its only member. **The first member is the one to open**: give your core the descriptor, never the primary. The primary (whose hashes are the record's, the one a `hash` request matches) is a data track or a disc, and is never first in a set.
+
+The record's `discs` says how many discs the entry is, so you can show "2 discs" without reading a file: the count the console's import made of the m3u's discs, at least 1 and at most one per member after the playlist. A single file, a cue set and a gdi set are 1 disc, however many tracks they hold; only an entry whose first member is a `.m3u` is more. Take the number from the record; do not count it from the member names (a disc's cue and its tracks are several members of one disc).
 
 How a game changes discs is your app's job (owner, 2026-11-29): the console hands over every member of the set, and your emulator or recomp decides when it needs disc 2 and switches to it, by the m3u's list or by its own menu.
 

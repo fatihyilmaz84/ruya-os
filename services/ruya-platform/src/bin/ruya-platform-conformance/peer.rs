@@ -9,6 +9,8 @@
 //!                                  args object, strings, booleans and string arrays)
 //!     cancel <n> <request>      -> reply <n> <status>              (CancelRomAccess)
 //!     list <n> <scope>          -> reply <n> <status> <ids>        (ListRoms, the first page)
+//!     discs <n> <scope>         -> reply <n> <status> <id>:<discs>|...  (as list, each id with its
+//!                                  record's `discs`, `?` when it has none of signature u)
 //!     open-rom <n> <id>         -> reply <n> <status> <names>      (OpenRom; every fd must be a
 //!                                  regular file opened read-only, else error <n> not-read-only,
 //!                                  that does not reopen for writing through /proc/self/fd, else
@@ -40,7 +42,7 @@ use zbus::zvariant::Value;
 use zbus::{Connection, MatchRule, MessageStream};
 
 /// The peer's commands that call Roms.
-const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "art"];
+const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "discs", "art"];
 
 /// The fds an `open-rom-keep` kept, by entry id: (member name, file).
 type Kept = HashMap<String, Vec<(String, std::fs::File)>>;
@@ -304,19 +306,27 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
         ["cancel", _, request] => {
             roms_call(conn, "CancelRomAccess", &(*request,), body::<String>).await
         }
-        ["list", _, scope] => {
+        [command @ ("list" | "discs"), _, scope] => {
+            let with_discs = *command == "discs";
             roms_call(conn, "ListRoms", &(*scope, 0u32, 500u32), |m| {
                 let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
                     body(m)?;
-                let ids: Vec<String> = roms
+                let words: Vec<String> = roms
                     .iter()
                     .filter_map(|r| {
-                        r.get("id")
-                            .and_then(|v| <&str>::try_from(&**v).ok())
-                            .map(str::to_owned)
+                        let id = r.get("id").and_then(|v| <&str>::try_from(&**v).ok())?;
+                        if !with_discs {
+                            return Some(id.to_owned());
+                        }
+                        // `?` for a record without a `discs` of its signature.
+                        let discs = r
+                            .get("discs")
+                            .and_then(|v| u32::try_from(&**v).ok())
+                            .map_or_else(|| "?".to_owned(), |d| d.to_string());
+                        Some(format!("{id}:{discs}"))
                     })
                     .collect();
-                Ok(format!("{status} {}", joined(&ids)))
+                Ok(format!("{status} {}", joined(&words)))
             })
             .await
         }

@@ -551,7 +551,7 @@ mod tests {
                 ("Game (Track 2).bin", b"psx audio track"),
             ],
         );
-        let m3u = t.w.stage.entry(
+        let mut m3u = t.w.stage.entry(
             2,
             &[
                 ("Saga.m3u", b"Saga (Disc 1).cue\nSaga (Disc 2).cue\n"),
@@ -561,6 +561,8 @@ mod tests {
                 ("Saga (Disc 2).bin", b"saga disc two"),
             ],
         );
+        // The helper's count (RUY-1590: the title drops "(Disc 1)" because the set holds two).
+        m3u.discs = 2;
         // The table knows only a non-primary member of this one: it stays unidentified.
         let other = t.w.stage.entry(
             1,
