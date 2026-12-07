@@ -131,7 +131,7 @@ Item {
         function test_a_checker_that_does_not_return_fails_at_the_hang_guard() {
             // The first case blocks for good: the run ends at the (short, injected) guard, names the case and
             // stops there instead of waiting for the whole set.
-            const r = SoundThemes.fuzz(300, 600000, true)
+            const r = SoundThemes.fuzz(300, 20000, true)
             verify(!r.ok, "a hung case must fail the run")
             verify(r.problem.includes("wav file, case 0 took more than 300 ms: the checker does not return"), r.problem)
             compare(r.cases, 0, "the run stopped at the hung case")
