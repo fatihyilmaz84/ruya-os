@@ -26,7 +26,7 @@ import RuyaKit
 // A page with a dialog puts it on `overlay` (the frame's layer over the bar, the title and the hint bar) and sets
 // `modal` while it is open, so the hint bar names the dialog's buttons and not the tabs. A page with its own words
 // for a state (the Import tab's empty state is no first run) lists them in `stateTexts`: { <state>: { sentence,
-// detail, button, reason, note, caption } }, each key optional ("" is a word: no button, no note); what a state
+// detail, buttonText, reason, note, caption } }, each key optional ("" is a word: no button, no note); what a state
 // leaves out is the frame's own.
 FocusScope {
     id: page
@@ -49,7 +49,7 @@ FocusScope {
     readonly property var hints: {
         switch (condition) {
         case "ready": return readyHints
-        case "empty": return textOf("empty", "button", buttonOf("empty")) !== "" ? [{ action: "accept", text: qsTr("Import") }] : []
+        case "empty": return textOf("empty", "buttonText", buttonOf("empty")) !== "" ? [{ action: "accept", text: qsTr("Import") }] : []
         case "failed": return [{ action: "accept", text: qsTr("Try again") }]
         default: return []
         }
@@ -126,7 +126,7 @@ FocusScope {
             iconColor: page.condition === "empty" ? Theme.text : Theme.warningText
             sentence: page.textOf(page.condition, "sentence", page.sentenceOf(page.condition))
             detail: page.textOf(page.condition, "detail", page.detailOf(page.condition))
-            buttonText: page.textOf(page.condition, "button", page.buttonOf(page.condition))
+            buttonText: page.textOf(page.condition, "buttonText", page.buttonOf(page.condition))
             buttonDimmed: page.condition === "empty" && !page.library.importAvailable
             reason: page.textOf(page.condition, "reason", buttonDimmed ? qsTr("Plug in a USB drive first.") : "")
             note: page.textOf(page.condition, "note", page.condition === "empty" ? qsTr("Artwork and game info are looked up online by game name. You can turn this off in Settings.") : "")

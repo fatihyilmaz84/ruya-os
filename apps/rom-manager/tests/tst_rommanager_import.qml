@@ -825,6 +825,12 @@ Item {
 
         // ---- the shots ------------------------------------------------------------------------------
 
+        // Whether the item called `name` under `app` has the active focus.
+        function hasFocus(app, name) {
+            const target = findChild(app, name)
+            return target !== null && target.activeFocus
+        }
+
         // The tab's states, EN and TR, at 1080p and 720p (the boards `Rm-imp-*`): no drive, one drive, a scan, a running
         // import beside a finished one, a refused cancel, the card, and the finished jobs with a named problem.
         function test_zz_screenshots() {
@@ -874,10 +880,7 @@ Item {
                     openImport(app)
                     if (setup.act)
                         setup.act(app)
-                    tryVerify(() => {
-                        const target = findChild(app, setup.focus)
-                        return target && target.activeFocus
-                    }, 2000, setup.name + ": the focus rests on " + setup.focus)
+                    tryVerify(() => hasFocus(app, setup.focus), 2000, setup.name + ": the focus rests on " + setup.focus)
                     for (const lang of ["en", "tr"]) {
                         hooks.setLanguage(lang)
                         tryCompare(app.page, "title", lang === "en" ? "Import" : "İçe aktar")

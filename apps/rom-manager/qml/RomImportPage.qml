@@ -45,7 +45,7 @@ RomPage {
     stateTexts: ({
         empty: {
             sentence: qsTr("Plug in a USB drive with your game files. Every folder on it is searched, and nothing on it is run."),
-            detail: "", button: "", reason: "", note: "", caption: ""
+            detail: "", buttonText: "", reason: "", note: "", caption: ""
         }
     })
 
