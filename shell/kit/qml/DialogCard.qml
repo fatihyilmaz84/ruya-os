@@ -66,6 +66,7 @@ FocusScope {
         height: column.height + 2 * dialog.paddingY
         radius: Theme.radiusL * dialog.u
         color: Theme.panel
+        border.width: Theme.hairlineAt(dialog.u)
         border.color: Theme.glassBorder
     }
 
