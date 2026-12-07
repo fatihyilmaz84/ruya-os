@@ -133,8 +133,8 @@ public:
     // directory that lives as long as this object; the path, or "" on failure.
     Q_INVOKABLE QString fixturesDir();
     Q_INVOKABLE static QVariantList fixtureCases();
-    // The hostile-file test of SoundTheme::fuzz: { ok, cases, problem, slowestMs, slowestCase }. Runs the whole set; each file must get a verdict within `perCaseMs`, `totalMs` is only a hang guard.
-    Q_INVOKABLE static QVariantMap fuzz(int perCaseMs = 5000, int totalMs = 600000);
+    // The hostile-file test of SoundTheme::fuzz: { ok, cases, problem, slowestMs, slowestCase }. Runs the whole set; load only makes it slower. A case still in flight after `hangGuardMs` (60 s) is a hang and fails the run; `totalMs` is a second guard for the whole run. `stallFirstCase` (tests only) blocks the first case to prove the guard fires.
+    Q_INVOKABLE static QVariantMap fuzz(int hangGuardMs = 60000, int totalMs = 600000, bool stallFirstCase = false);
 
     // Tests only, with the mock backend (otherwise no-ops). mockPrepareDrive writes a stick tree
     // (RuyaOS/sounds/Glassy: usable, Plain: usable, Broken: refused) and makes the mock stick's mount

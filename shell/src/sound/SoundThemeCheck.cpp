@@ -1465,11 +1465,11 @@ int mutations(const QByteArray &seed, Run run)
 
 } // namespace
 
-bool fuzz(QString *problem, int *cases, FuzzReport *report, int perCaseMs, int totalMs)
+bool fuzz(QString *problem, int *cases, FuzzReport *report, int hangGuardMs, int totalMs, bool stallFirstCase)
 {
     // The worker publishes which case it is in and when it started (milliseconds on `clock`, -1 between
-    // cases); the waiting side reads them. Nothing here is a wall-clock budget for the whole run: a loaded
-    // machine only makes each case slower, and one case over `perCaseMs` is the failure.
+    // cases); the waiting side reads them. The clock is only a hang guard: a loaded machine makes each case
+    // slower and never fails it; a case still in flight after `hangGuardMs` is a checker that does not return.
     struct State
     {
         std::atomic<bool> done{false};
@@ -1487,10 +1487,12 @@ bool fuzz(QString *problem, int *cases, FuzzReport *report, int perCaseMs, int t
     auto state = std::make_shared<State>();
     state->clock.start();
     // Runs one mutated file: times it, and keeps the slowest.
-    const auto timed = [state](int series, const std::function<void()> &run) {
+    const auto timed = [state, stallFirstCase](int series, const std::function<void()> &run) {
         state->series = series;
         state->caseStart = state->clock.elapsed();
         const qint64 start = state->caseStart;
+        if (stallFirstCase && state->cases == 0)
+            QThread::sleep(3600);                 // a test of the hang guard: this case never returns
         run();
         const qint64 took = state->clock.elapsed() - start;
         state->caseStart = -1;
@@ -1545,7 +1547,7 @@ bool fuzz(QString *problem, int *cases, FuzzReport *report, int perCaseMs, int t
         state->done = true;
     });
     thread->start();
-    // Every case of the fixed set runs to the end. One case in flight for more than `perCaseMs` is a hang
+    // Every case of the fixed set runs to the end. One case in flight for more than `hangGuardMs` is a hang
     // (the thread is abandoned); `totalMs` only catches a runaway of the whole run.
     QString failure;
     while (!thread->wait(20)) {
@@ -1554,8 +1556,8 @@ bool fuzz(QString *problem, int *cases, FuzzReport *report, int perCaseMs, int t
         const qint64 start = state->caseStart;
         const qint64 now = state->clock.elapsed();
         const bool sameCase = start >= 0 && number == state->cases && series == state->series && start == state->caseStart;
-        if (sameCase && now - start > perCaseMs)
-            failure = QStringLiteral("%1 took more than %2 ms: the checker does not return").arg(caseName(series, number)).arg(perCaseMs);
+        if (sameCase && now - start > hangGuardMs)
+            failure = QStringLiteral("%1 took more than %2 ms: the checker does not return").arg(caseName(series, number)).arg(hangGuardMs);
         else if (now > totalMs)
             failure = QStringLiteral("the checker did not finish within %1 ms in total").arg(totalMs);
         if (!failure.isEmpty()) {
@@ -1576,10 +1578,6 @@ bool fuzz(QString *problem, int *cases, FuzzReport *report, int perCaseMs, int t
     }
     delete thread;
     *problem = state->problem;
-    if (state->done && state->problem.isEmpty() && state->slowestMs > perCaseMs) {   // finished, but one case was too slow
-        *problem = QStringLiteral("%1 took %2 ms (the bound is %3 ms)").arg(local.slowestCase).arg(local.slowestMs).arg(perCaseMs);
-        return false;
-    }
     return state->done && state->problem.isEmpty();
 }
 

@@ -463,12 +463,12 @@ QVariantList SoundThemes::fixtureCases()
     return list;
 }
 
-QVariantMap SoundThemes::fuzz(int perCaseMs, int totalMs)
+QVariantMap SoundThemes::fuzz(int hangGuardMs, int totalMs, bool stallFirstCase)
 {
     QString problem;
     int cases = 0;
     SoundTheme::FuzzReport report;
-    const bool ok = SoundTheme::fuzz(&problem, &cases, &report, perCaseMs, totalMs);
+    const bool ok = SoundTheme::fuzz(&problem, &cases, &report, hangGuardMs, totalMs, stallFirstCase);
     return {{QStringLiteral("ok"), ok}, {QStringLiteral("cases"), cases}, {QStringLiteral("problem"), problem},
             {QStringLiteral("slowestMs"), report.slowestMs}, {QStringLiteral("slowestCase"), report.slowestCase}};
 }
