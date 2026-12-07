@@ -657,7 +657,17 @@ mod tests {
             size: 1,
             sha1: crate::index::tests::sha(n),
         };
-        Entry::new(id(n), "nes".into(), "New".into(), 0, vec![m], 7, &systems()).unwrap()
+        let one = crate::index::Shape::SINGLE;
+        Entry::new(
+            id(n),
+            "nes".into(),
+            "New".into(),
+            one,
+            vec![m],
+            7,
+            &systems(),
+        )
+        .unwrap()
     }
 
     fn added(entries: Vec<Entry>) -> Change {

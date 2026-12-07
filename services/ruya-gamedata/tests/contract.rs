@@ -35,12 +35,12 @@ fn index_text() -> String {
     format!(
         r#"{{"version": 1, "entries": [
             {{"id": "{ENTRY_A}", "system": "psx", "title": "Disc", "region": "Europe", "primary": 1,
-              "added": 1764460800,
+              "discs": 1, "added": 1764460800,
               "members": [{{"name": "Disc.cue", "size": 120, "sha1": "{}"}},
                           {{"name": "Disc (Track 1).bin", "size": 4096, "sha1": "{}"}}]}},
-            {{"id": "{ENTRY_B}", "system": "psx", "title": "Plain", "added": 1764460801,
+            {{"id": "{ENTRY_B}", "system": "psx", "title": "Plain", "discs": 1, "added": 1764460801,
               "members": [{{"name": "Plain.bin", "size": 1, "sha1": "{}"}}]}},
-            {{"id": "{ENTRY_C}", "system": "", "title": "Mystery", "added": 1764460802,
+            {{"id": "{ENTRY_C}", "system": "", "title": "Mystery", "discs": 1, "added": 1764460802,
               "members": [{{"name": "Mystery.iso", "size": 7, "sha1": "{}"}}]}}]}}"#,
         sha('a'),
         sha('b'),

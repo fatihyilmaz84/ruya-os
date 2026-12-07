@@ -620,7 +620,7 @@ def romimport_line(msg):
     if kind == 4:
         ek = ENTRY_KINDS.get(w.u8(), "?")
         path, inner = w.str(), w.str()
-        primary, count = w.num("H", 2), w.num("H", 2)
+        primary, discs, count = w.num("H", 2), w.num("H", 2), w.num("H", 2)
         members = []
         for _ in range(count):
             staged, name, size = w.num("I", 4), w.str(), w.num("Q", 8)
@@ -629,7 +629,7 @@ def romimport_line(msg):
             members.append((staged, name, size, sha1))
         names = ",".join(m[1] for m in members)
         staged = ",".join(str(m[0]) for m in members)
-        return f"ENTRY {ek} path={path} inner={inner} members={count} primary={members[primary][3]} names={names} staged={staged}", False
+        return f"ENTRY {ek} path={path} inner={inner} members={count} discs={discs} primary={members[primary][3]} names={names} staged={staged}", False
     if kind == 5:
         walked, entries, problems, size = w.num("I", 4), w.num("I", 4), w.num("I", 4), w.num("Q", 8)
         return f"DONE walked={walked} entries={entries} problems={problems} bytes={size}", True

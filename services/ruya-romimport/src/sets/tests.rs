@@ -216,6 +216,93 @@ fn an_m3u_of_plain_images_has_the_first_image_as_primary() {
 }
 
 #[test]
+fn an_m3u_counts_its_discs_and_a_cue_or_gdi_is_one() {
+    // An m3u of two cue discs: 2.
+    let f = Folder::new()
+        .text("g.m3u", "d1.cue\nd2.cue\n")
+        .text("d1.cue", &cue(&[("d1.bin", "MODE2/2352")]))
+        .text("d2.cue", &cue(&[("d2.bin", "MODE2/2352")]))
+        .file("d1.bin")
+        .file("d2.bin");
+    let r = f.recognise();
+    assert!(r.problems.is_empty());
+    assert_eq!(r.sets[0].discs, 2);
+    // A cue with two bins: 1.
+    let f = Folder::new()
+        .text(
+            "a.cue",
+            &cue(&[("a1.bin", "MODE1/2352"), ("a2.bin", "AUDIO")]),
+        )
+        .file("a1.bin")
+        .file("a2.bin");
+    assert_eq!(f.recognise().sets[0].discs, 1);
+    // A gdi of three tracks: 1.
+    let f = Folder::new()
+        .text(
+            "g.gdi",
+            "3\n1 0 4 2352 t1.bin 0\n2 756 0 2352 t2.raw 0\n3 45000 4 2352 t3.bin 0\n",
+        )
+        .file("t1.bin")
+        .file("t2.raw")
+        .file("t3.bin");
+    assert_eq!(f.recognise().sets[0].discs, 1);
+    // An m3u of plain images: one disc each.
+    let f = Folder::new()
+        .text("p.m3u", "p1.chd\np2.chd\np3.chd\n")
+        .file("p1.chd")
+        .file("p2.chd")
+        .file("p3.chd");
+    assert_eq!(f.recognise().sets[0].discs, 3);
+    assert_eq!(LOOSE_DISCS, 1);
+}
+
+#[test]
+fn a_mixed_m3u_of_a_cue_disc_and_a_plain_image_is_two_discs() {
+    // From names alone d1.bin and d2.chd look alike (RUY-1590: Library1 counted 1); the m3u
+    // resolves d1.cue with its track and d2.chd as two discs.
+    let f = Folder::new()
+        .text("Mixed.m3u", "d1.cue\nd2.chd\n")
+        .text("d1.cue", &cue(&[("d1.bin", "MODE2/2352")]))
+        .file("d1.bin")
+        .file("d2.chd");
+    let r = f.recognise();
+    assert!(r.problems.is_empty());
+    let set = &r.sets[0];
+    assert_eq!(
+        f.names(&set.members),
+        ["Mixed.m3u", "d1.cue", "d1.bin", "d2.chd"]
+    );
+    assert_eq!(set.discs, 2);
+    assert_eq!(
+        ruya_ids::check_disc_count(f.name(set.members[0]), set.members.len(), set.discs),
+        Ok(())
+    );
+}
+
+#[test]
+fn an_m3u_with_a_nested_or_missing_disc_has_no_count() {
+    // A disc that is not accepted refuses the whole m3u, so no set (and no count) is made: only
+    // accepted discs are ever counted.
+    for (playlist, problem) in [
+        ("d1.chd\nother.m3u\n", Problem::SetNested),
+        ("d1.chd\nd2.chd\n", Problem::MemberMissing),
+        ("d1.chd\nd1.chd\n", Problem::MemberDuplicate),
+    ] {
+        let f = Folder::new()
+            .text("g.m3u", playlist)
+            .text("other.m3u", "x.chd\n")
+            .file("d1.chd")
+            .file("x.chd");
+        let r = f.recognise();
+        assert!(
+            r.sets.iter().all(|s| f.name(s.members[0]) != "g.m3u"),
+            "{playlist:?}"
+        );
+        assert_eq!(r.problems[0], (0, problem), "{playlist:?}");
+    }
+}
+
+#[test]
 fn names_match_with_case_ignored_but_an_exact_name_wins() {
     let f = Folder::new()
         .text("g.cue", &cue(&[("GAME.BIN", "MODE1/2352")]))

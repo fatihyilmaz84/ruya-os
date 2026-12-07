@@ -91,6 +91,7 @@ fn rom_entry(
     id: &str,
     system: &str,
     primary: usize,
+    discs: usize,
     members: Vec<ScenarioMember>,
 ) -> ScenarioEntry {
     ScenarioEntry {
@@ -99,6 +100,7 @@ fn rom_entry(
         title: None,
         region: None,
         primary,
+        discs,
         members,
     }
 }
@@ -121,10 +123,10 @@ fn entries() -> Vec<ScenarioEntry> {
         )
         .collect();
     vec![
-        rom_entry(SET3, SET3_SYSTEM, 1, set),
-        rom_entry(ONE, "nes", 0, vec![member("Mock Cart.nes", "cart")]),
-        rom_entry(BIG, "psx", 1, big),
-        rom_entry(GONE, "nes", 0, vec![member("Gone.nes", "gone")]),
+        rom_entry(SET3, SET3_SYSTEM, 1, 2, set),
+        rom_entry(ONE, "nes", 0, 1, vec![member("Mock Cart.nes", "cart")]),
+        rom_entry(BIG, "psx", 1, 1, big),
+        rom_entry(GONE, "nes", 0, 1, vec![member("Gone.nes", "gone")]),
     ]
 }
 

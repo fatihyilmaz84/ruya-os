@@ -1,12 +1,13 @@
 //! The shape rules of one entry's members, held once (RUY-1532). The index (`index.rs`, an entry
 //! read from the file) and the mover (`mover.rs`, an entry about to be written) both ask whether
 //! a set of members is a thing the collection may hold: 1 to `MAX_ENTRY_MEMBERS` of them, in the
-//! order OpenRom serves (ADR-048 A11 point 7), each with a plain file name and a sha1, no name
+//! order OpenRom serves (ADR-048 A11 point 7), with a disc count they can hold
+//! (`ruya_ids::check_disc_count`, RUY-1591), each with a plain file name and a sha1, no name
 //! twice. Each caller maps a [`EntryFault`] to its own answer: the index to the sentence in its
 //! left-out list, the mover to a [`crate::mover::Problem`]. What only one side knows (the index's
 //! title, region and system; the mover's staged files) stays with that side.
 
-use ruya_ids::MemberOrderError;
+use ruya_ids::{DiscCountError, MemberOrderError};
 
 /// One member as the rules see it: its file name and its sha1.
 pub type MemberRef<'a> = (&'a str, &'a str);
@@ -18,6 +19,8 @@ pub enum EntryFault {
     Count(usize),
     /// The primary and the descriptor are in the wrong places.
     Order(MemberOrderError),
+    /// The disc count does not fit the members.
+    Discs(DiscCountError),
     /// The member's name is no plain file name (`ruya_fs::valid_file_name`).
     NotFileName(usize),
     /// The member's name carries a control or a direction-override character.
@@ -28,15 +31,21 @@ pub enum EntryFault {
     BadSha1(usize),
 }
 
-/// The count and the order of `members`, the first rules (before anything about one member).
-pub fn check_shape(members: &[MemberRef<'_>], primary: usize) -> Result<(), EntryFault> {
+/// The count, the order and the disc count of `members`, the first rules (before anything about
+/// one member).
+pub fn check_shape(
+    members: &[MemberRef<'_>],
+    primary: usize,
+    discs: usize,
+) -> Result<(), EntryFault> {
     let Some(&(first, _)) = members.first() else {
         return Err(EntryFault::Count(0));
     };
     if members.len() > ruya_ids::MAX_ENTRY_MEMBERS {
         return Err(EntryFault::Count(members.len()));
     }
-    ruya_ids::check_member_order(first, members.len(), primary).map_err(EntryFault::Order)
+    ruya_ids::check_member_order(first, members.len(), primary).map_err(EntryFault::Order)?;
+    ruya_ids::check_disc_count(first, members.len(), discs).map_err(EntryFault::Discs)
 }
 
 /// What each member must be, in member order: a plain file name, its name once, a sha1.
@@ -71,24 +80,24 @@ mod tests {
     #[test]
     fn a_single_file_passes_both_rules() {
         let m = one("a.nes");
-        assert_eq!(check_shape(&m, 0), Ok(()));
+        assert_eq!(check_shape(&m, 0, 1), Ok(()));
         assert_eq!(check_members(&m), Ok(()));
     }
 
     #[test]
     fn no_member_and_too_many_are_a_count_fault() {
-        assert_eq!(check_shape(&[], 0), Err(EntryFault::Count(0)));
+        assert_eq!(check_shape(&[], 0, 1), Err(EntryFault::Count(0)));
         let names: Vec<String> = (0..=ruya_ids::MAX_ENTRY_MEMBERS)
             .map(|i| format!("m{i}.bin"))
             .collect();
         let many: Vec<MemberRef<'_>> = names.iter().map(|n| (n.as_str(), SHA)).collect();
         assert_eq!(
-            check_shape(&many, 1),
+            check_shape(&many, 1, 1),
             Err(EntryFault::Count(ruya_ids::MAX_ENTRY_MEMBERS + 1))
         );
         // The cap itself is not a count fault (the order rule decides from there).
         assert!(!matches!(
-            check_shape(&many[..ruya_ids::MAX_ENTRY_MEMBERS], 1),
+            check_shape(&many[..ruya_ids::MAX_ENTRY_MEMBERS], 1, 1),
             Err(EntryFault::Count(_))
         ));
     }
@@ -97,20 +106,40 @@ mod tests {
     fn the_order_rule_is_the_one_in_ruya_ids() {
         let m = one("a.nes");
         assert_eq!(
-            check_shape(&m, 1),
+            check_shape(&m, 1, 1),
             Err(EntryFault::Order(MemberOrderError::PrimaryNamesNoMember(1)))
         );
         let set: Vec<MemberRef<'_>> = vec![("a.bin", SHA), ("b.bin", SHA)];
         assert_eq!(
-            check_shape(&set, 1),
+            check_shape(&set, 1, 1),
             Err(EntryFault::Order(MemberOrderError::FirstIsNoDescriptor))
         );
         let set: Vec<MemberRef<'_>> = vec![("a.cue", SHA), ("b.bin", SHA)];
         assert_eq!(
-            check_shape(&set, 0),
+            check_shape(&set, 0, 1),
             Err(EntryFault::Order(MemberOrderError::PrimaryIsDescriptor))
         );
-        assert_eq!(check_shape(&set, 1), Ok(()));
+        assert_eq!(check_shape(&set, 1, 1), Ok(()));
+    }
+
+    #[test]
+    fn the_disc_rule_is_the_one_in_ruya_ids() {
+        let m3u: Vec<MemberRef<'_>> = vec![("g.m3u", SHA), ("d1.chd", SHA), ("d2.chd", SHA)];
+        assert_eq!(check_shape(&m3u, 1, 2), Ok(()));
+        assert_eq!(
+            check_shape(&m3u, 1, 0),
+            Err(EntryFault::Discs(DiscCountError::OutOfRange(0)))
+        );
+        let cue: Vec<MemberRef<'_>> = vec![("g.cue", SHA), ("g.bin", SHA)];
+        assert_eq!(
+            check_shape(&cue, 1, 2),
+            Err(EntryFault::Discs(DiscCountError::ManyWithoutM3u(2)))
+        );
+        // The order rule answers first.
+        assert_eq!(
+            check_shape(&cue, 0, 0),
+            Err(EntryFault::Order(MemberOrderError::PrimaryIsDescriptor))
+        );
     }
 
     #[test]

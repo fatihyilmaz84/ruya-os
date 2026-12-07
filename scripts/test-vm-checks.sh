@@ -4753,10 +4753,14 @@ if tool == "busctl":
         # The index's entries (the seed's two; none for the other modes' calls before a plant).
         import json
         # An entry not in the order ruya_ids::check_member_order accepts (ADR-048 A11 point 7: a single file is
-        # its own primary, a set has its descriptor first and a primary after it) is left out, as the real index does.
+        # its own primary, a set has its descriptor first and a primary after it) is left out, as the real index does;
+        # so is one without a disc count ruya_ids::check_disc_count accepts (RUY-1591: 1, or 2 up to the members after
+        # an m3u first).
         def ordered(e):
-            m, p = e["members"], e.get("primary", 0)
-            return p < len(m) and (len(m) == 1 or (m[0]["name"].rsplit(".", 1)[-1].lower() in ("cue", "gdi", "m3u") and p > 0))
+            m, p, d = e["members"], e.get("primary", 0), e.get("discs", 0)
+            m3u = bool(m) and m[0]["name"].rsplit(".", 1)[-1].lower() == "m3u"
+            counted = d == 1 or (m3u and 1 < d < len(m))
+            return counted and p < len(m) and (len(m) == 1 or (m[0]["name"].rsplit(".", 1)[-1].lower() in ("cue", "gdi", "m3u") and p > 0))
         try:
             n = len([e for e in json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["entries"] if ordered(e)])
         except (OSError, ValueError, KeyError):
@@ -4936,13 +4940,13 @@ if tool == "probe" and args[0] == "romimport":
     tracks = ["Game (Track %d).bin" % n for n in (1, 2, 3)]
     if "set_split" in bugs:
         for n, t in enumerate(tracks):
-            print("ENTRY file path=cue/%s inner= members=1 primary=%s names=%s staged=%d" % (t, sha("cue/" + t), t, n + 1))
+            print("ENTRY file path=cue/%s inner= members=1 discs=1 primary=%s names=%s staged=%d" % (t, sha("cue/" + t), t, n + 1))
     else:
-        print("ENTRY cue path=cue/Game.cue inner= members=4 primary=%s names=Game.cue,%s staged=1,2,3,4" % (sha("cue/" + tracks[0]), ",".join(tracks)))
+        print("ENTRY cue path=cue/Game.cue inner= members=4 discs=1 primary=%s names=Game.cue,%s staged=1,2,3,4" % (sha("cue/" + tracks[0]), ",".join(tracks)))
     discs = ["Game (Disc 1).cue", "Game (Disc 1).bin", "Game (Disc 2).cue", "Game (Disc 2).bin"]
-    print("ENTRY m3u path=m3u/Game.m3u inner= members=5 primary=%s names=Game.m3u,%s staged=5,6,7,8,9" % (sha("m3u/Game (Disc 2).bin" if "m3u_primary" in bugs else "m3u/Game (Disc 1).bin"), ",".join(discs)))
-    print("ENTRY cue path=zip/Set.zip inner=Set/Set.cue members=2 primary=%s names=Set.cue,Set.bin staged=10,11" % ("0" * 40))
-    print("ENTRY file path=good.nes inner= members=1 primary=%s names=good.nes staged=12" % sha("good.nes"))
+    print("ENTRY m3u path=m3u/Game.m3u inner= members=5 discs=%d primary=%s names=Game.m3u,%s staged=5,6,7,8,9" % (1 if "m3u_discs" in bugs else 2, sha("m3u/Game (Disc 2).bin" if "m3u_primary" in bugs else "m3u/Game (Disc 1).bin"), ",".join(discs)))
+    print("ENTRY cue path=zip/Set.zip inner=Set/Set.cue members=2 discs=1 primary=%s names=Set.cue,Set.bin staged=10,11" % ("0" * 40))
+    print("ENTRY file path=good.nes inner= members=1 discs=1 primary=%s names=good.nes staged=12" % sha("good.nes"))
     print("DONE walked=16 entries=%d problems=4 bytes=23176" % (6 if "set_split" in bugs else 4))
     for n in range(1, 13):
         print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
@@ -5020,12 +5024,16 @@ done
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rt/bin/setpriv"; chmod +x "$rt/bin/setpriv"
 # No chown on the host; mkfifo and ln -s make plain files; mount and umount mark the drive; the proxy exits.
 printf '#!/bin/sh\nexit 0\n' > "$rt/bin/mkfs.vfat"; chmod +x "$rt/bin/mkfs.vfat"
-# chown also marks the one bug a seeder can have here (RUY-1530): FAKE_BUG=seed_no_primary strips every entry's
-# "primary" from the index it was just asked to chown, the index a seeder wrote before A11 point 7 was enforced.
+# chown also marks the two bugs a seeder can have here: FAKE_BUG=seed_no_primary (RUY-1530) strips every entry's
+# "primary" from the index it was just asked to chown, the index a seeder wrote before A11 point 7 was enforced;
+# FAKE_BUG=seed_no_discs (RUY-1591) strips every "discs", the index a seeder wrote before the disc count.
 cat > "$rt/bin/chown" <<SHIMEOF
 #!/bin/sh
 case ",\$FAKE_BUG," in *,seed_no_primary,*)
     for a in "\$@"; do case "\$a" in */index.json) "$realpy" -c 'import json, sys; d = json.load(open(sys.argv[1])); [e.pop("primary", None) for e in d["entries"]]; json.dump(d, open(sys.argv[1], "w"))' "\$a" ;; esac; done ;;
+esac
+case ",\$FAKE_BUG," in *,seed_no_discs,*)
+    for a in "\$@"; do case "\$a" in */index.json) "$realpy" -c 'import json, sys; d = json.load(open(sys.argv[1])); [e.pop("discs", None) for e in d["entries"]]; json.dump(d, open(sys.argv[1], "w"))' "\$a" ;; esac; done ;;
 esac
 exit 0
 SHIMEOF
@@ -5228,6 +5236,11 @@ expect_contains "roms seed: an index that breaks the member order FAILs the list
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a seed that broke the order cleans up too" \
     || fail "roms seed: a seed that broke the order left '$(cat "$rt/state/index.json")'"
 rm -f "$rt/state/index.json"
+# RUY-1591: a seeded index without disc counts is left out by the service, so the seed's listing check fails.
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(FAKE_BUG=seed_no_discs roms seed)"
+expect_contains "roms seed: an index without disc counts FAILs the listing" "$out" "FAIL: the seeded entries are listed"
+rm -f "$rt/state/index.json"
 # RUY-144: vm-library-check.sh romsjudge reads ListItems (busctl --json=short): each seeded entry one game.
 rj_rec() { # <entry> <members> <discs> [source] [available] [launch]
     printf '{"id":{"type":"s","data":"rom:%s"},"kind":{"type":"s","data":"game"},"source":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"rom_system":{"type":"s","data":"nes"},"rom_system_name":{"type":"s","data":"Nintendo Entertainment System"},"rom_members":{"type":"u","data":%s},"rom_discs":{"type":"u","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"available":{"type":"b","data":%s},"preferred":{"type":"b","data":true}}]}}' \
@@ -5282,6 +5295,7 @@ for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_n
     "stage_open:FAIL: $rt/romstage is '2775 ruya-gamedata ruya-romstage'" "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
     "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
+    "m3u_discs:FAIL: the m3u of two discs is one entry, its hash the first disc's, its disc count 2" \
     "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket" \
     "journal_names:FAIL: the helper's journal names a file of the drive" "down:FAIL: ruya-romimport.socket is not active" \
     "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \

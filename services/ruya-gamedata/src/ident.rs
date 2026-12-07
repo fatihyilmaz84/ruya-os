@@ -730,7 +730,7 @@ mod tests {
             crate::index::tests::id(1),
             "nes".into(),
             title.into(),
-            0,
+            crate::index::Shape::SINGLE,
             vec![crate::index::Member {
                 name: "g.nes".into(),
                 size: 1,
@@ -809,7 +809,7 @@ mod tests {
                 crate::index::tests::id(n),
                 system.into(),
                 "T".into(),
-                0,
+                crate::index::Shape::SINGLE,
                 vec![crate::index::Member {
                     name: "m".into(),
                     size: 1,
