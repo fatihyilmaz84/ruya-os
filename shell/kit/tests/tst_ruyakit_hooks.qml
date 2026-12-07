@@ -6,6 +6,8 @@ import RuyaKit
 // ThemeSource, Sfx and InputSource, as a host does, and hands this file `hooks` to drive them. The
 // adapters are read-only for QML; the tokens, the cues and the glyphs follow the providers. RUY-1480: the
 // art fetchers by scheme (ADR-015 A3.4), through a test fetcher for `ruyatest`; no http fetcher here.
+// RUY-1568: the app-host helpers: LanguageLoader following ThemeSource.language (the host's and the kit's
+// catalogues), Format.bytes in the UI language, and HintShade under a HintBar at 720p and 1080p.
 Item {
     id: root
     width: 640
@@ -21,6 +23,41 @@ Item {
         action: "accept"
     }
 
+    // A string of the host's own catalogue (tests/i18n/kittest_<lang>.ts) and one of the kit's (a theme name).
+    Text {
+        id: hostString
+        text: qsTr("Library")
+    }
+    Text {
+        id: kitString
+        text: Themes.byKey("midnight").label
+    }
+
+    // A host's screen bottom as the shell lays it out: the hint bar in the safe area, the shade beside it.
+    Item {
+        id: screen
+        readonly property real u: height / 1080
+        readonly property real marginY: height * Theme.safeArea
+        width: 1920
+        height: 1080
+
+        HintShade {
+            id: shade
+            z: 1
+            u: screen.u
+            marginY: screen.marginY
+            hintBar: bar
+        }
+        HintBar {
+            id: bar
+            z: 2
+            x: screen.width * Theme.safeArea
+            y: screen.height - screen.marginY - height
+            u: screen.u
+            hints: [{ action: "accept", text: "Select" }, { action: "back", text: "Back" }]
+        }
+    }
+
     SignalSpy {
         id: sampledSpy
         target: ArtPalette
@@ -30,6 +67,10 @@ Item {
     TestCase {
         name: "RuyaKitHooks"
         when: windowShown
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+        }
 
         function cleanup() {
             hooks.useArtFetcher("")
@@ -43,6 +84,9 @@ Item {
             hooks.setActiveFamily("")
             hooks.setConfirmButton("family")
             hooks.clearCues()
+            bar.hints = [{ action: "accept", text: "Select" }, { action: "back", text: "Back" }]
+            screen.height = 1080
+            screen.width = 1920
         }
 
         function test_the_host_providers_run() {
@@ -251,6 +295,72 @@ Item {
             verify(isRed(ArtPalette.colorsOf(path).color), "the picture's own colour, not the fetcher's blue")
             verify(isRed(ArtPalette.colorsOf(fileUrl).color), "the file URL's too")
             compare(hooks.fetches(), fetches, "no fetcher ran for a local picture")
+        }
+
+        // --- The app-host helpers (RUY-1568).
+
+        // LanguageLoader follows the engine's ThemeSource (tst_ruyakit_hooks.cpp calls follow()): EN to TR
+        // installs the host's catalogue and the kit's and retranslates the engine; the default locale is the UI
+        // language's. Back to EN restores both.
+        function test_the_language_follows_theme_source_and_retranslates() {
+            compare(hostString.text, "Library")
+            compare(kitString.text, "Midnight")
+            compare(Qt.locale().name, "en_US")
+            hooks.setLanguage("tr")
+            compare(hostString.text, "Kitaplık", "the host's catalogue, retranslated live")
+            compare(kitString.text, "Gece yarısı", "the kit's catalogue")
+            compare(Qt.locale().name, "tr_TR", "the default locale follows the UI language")
+            hooks.setLanguage("en")
+            compare(hostString.text, "Library")
+            compare(kitString.text, "Midnight")
+            compare(Qt.locale().name, "en_US")
+        }
+
+        // Format.bytes: SI units, one decimal, a trailing zero decimal dropped, in the UI language.
+        function test_format_bytes_in_english_and_turkish() {
+            compare(Format.bytes(1500000000), "1.5 GB")
+            compare(Format.bytes(32000000000), "32 GB", "a trailing .0 is dropped")
+            compare(Format.bytes(18400000000), "18.4 GB")
+            compare(Format.bytes(0), "0 bytes")
+            compare(Format.bytes(-5), "0 bytes", "a negative size is shown as 0")
+            compare(Format.bytes(1023), "1 kB", "1023 B is 1.0 kB (SI)")
+            hooks.setLanguage("tr")
+            compare(Format.bytes(1500000000), "1,5 GB", "the UI language, not the system's")
+            compare(Format.bytes(18400000000), "18,4 GB")
+            compare(Format.bytes(32000000000), "32 GB", "a trailing ,0 is dropped")
+        }
+
+        // HintShade at 720p and 1080p: full width along the bottom, from spaceXxl above the content's bottom
+        // edge (safe area + glyphSize + spaceM), clear through hintShadeMid to the opaque background at the hint
+        // bar's top, opaque below; it shows while the bar has hints.
+        function test_the_hint_shade_from_the_tokens_at_720p_and_1080p() {
+            for (const h of [720, 1080]) {
+                screen.height = h
+                screen.width = h * 16 / 9
+                const u = h / 1080
+                const tag = h + "p: "
+                verify(shade.visible, tag + "shown with the hints")
+                compare(shade.width, screen.width, tag + "full width")
+                fuzzyCompare(shade.y + shade.height, screen.height, 0.5, tag + "down to the bottom edge")
+                const contentBottom = screen.height - screen.marginY - (Theme.glyphSize + Theme.spaceM) * u
+                fuzzyCompare(shade.y, contentBottom - Theme.spaceXxl * u, 0.5, tag + "starts spaceXxl above the content's bottom edge")
+                fuzzyCompare(shade.y + shade.solidAt * shade.height, bar.y, 0.5, tag + "solid from the hint bar's top")
+                verify(shade.solidAt > 0.2 && shade.solidAt < 1, tag + "with a fade above it: " + shade.solidAt)
+                const stops = shade.gradient.stops
+                compare(stops.length, 4)
+                compare(stops[0].position, 0)
+                verify(Qt.colorEqual(stops[0].color, Theme.heroScrimClear), tag + "clear at the top")
+                fuzzyCompare(stops[1].position, shade.solidAt * 0.5, 0.0001)
+                verify(Qt.colorEqual(stops[1].color, Theme.hintShadeMid), tag + "hintShadeMid halfway")
+                compare(stops[2].position, shade.solidAt)
+                verify(Qt.colorEqual(stops[2].color, Theme.background), tag + "the background at the bar's top")
+                compare(stops[3].position, 1)
+                verify(Qt.colorEqual(stops[3].color, Theme.background), tag + "and opaque below")
+                compare(Theme.background.a, 1, "the background token is opaque")
+                verify(shade.z < bar.z, tag + "under the hint bar")
+            }
+            bar.hints = []
+            verify(!shade.visible, "no hints, no shade")
         }
     }
 }

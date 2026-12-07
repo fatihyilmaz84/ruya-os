@@ -1,8 +1,5 @@
 #include "DeviceSettings.h"
 
-#include "RuyaKit.h"
-
-#include <QCoreApplication>
 #include <QLocale>
 #include <QMetaObject>
 #include <QRegularExpression>
@@ -91,12 +88,6 @@ void DeviceSettings::init()
     }
 }
 
-DeviceSettings::~DeviceSettings()
-{
-    QCoreApplication::removeTranslator(&m_translator);
-    QCoreApplication::removeTranslator(&m_kitTranslator);
-}
-
 DeviceSettings *DeviceSettings::create(QQmlEngine *qmlEngine, QJSEngine *)
 {
     auto *settings = new DeviceSettings(qEnvironmentVariableIntValue("RUYA_SETTINGS_EPHEMERAL") == 0);
@@ -108,24 +99,11 @@ DeviceSettings *DeviceSettings::create(QQmlEngine *qmlEngine, QJSEngine *)
     return settings;
 }
 
-// English is the source language; its .qm only adds the plural forms, so it is installed too.
-// Two catalogues: the shell's and RuyaKit's (the kit's own strings: theme and pad button names).
+// RuyaKit's language loader (RUY-1568): the default locale (numbers and sizes, Storage.formatBytes, follow
+// the shell language, not the system's), the shell's catalogue and the kit's.
 void DeviceSettings::applyLanguage(bool retranslate)
 {
-    // Numbers and sizes (Storage::formatBytes) follow the shell language, not the system's.
-    QLocale::setDefault(QLocale(m_language));
-    QCoreApplication::removeTranslator(&m_translator);
-    if (!m_translator.load(QStringLiteral("ruyashell_%1").arg(m_language), QStringLiteral(":/i18n")))
-        qWarning("ruya-shell: no translation for '%s'", qPrintable(m_language));
-    else
-        QCoreApplication::installTranslator(&m_translator);
-    QCoreApplication::removeTranslator(&m_kitTranslator);
-    if (!RuyaKit::loadTranslation(&m_kitTranslator, m_language))
-        qWarning("ruya-shell: no RuyaKit translation for '%s'", qPrintable(m_language));
-    else
-        QCoreApplication::installTranslator(&m_kitTranslator);
-    if (retranslate && m_engine)
-        m_engine->retranslate();
+    m_languageLoader.apply(m_language, retranslate ? m_engine.data() : nullptr);
 }
 
 bool DeviceSettings::isValidQuality(const QString &value)

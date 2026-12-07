@@ -2,12 +2,12 @@
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
+#include "WindowGuard.h"
 
 #include <cstdlib>
 
 #include <QBuffer>
 #include <QCoreApplication>
-#include <QEvent>
 #include <QEventLoop>
 #include <QFont>
 #include <QHash>
@@ -17,8 +17,6 @@
 #include <QPainter>
 #include <QPolygonF>
 #include <QGuiApplication>
-#include <QPointer>
-#include <QSet>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -33,176 +31,6 @@
 
 Q_IMPORT_QML_PLUGIN(RuyaShellPlugin)
 Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
-
-// Called from every test's init(): `shots` runs on real windows, and when the desktop takes
-// activation away, activeFocus goes false and every later focus assertion fails for a reason
-// that has nothing to do with the product. Re-activate, or say plainly that it did not work.
-class WindowGuard : public QObject
-{
-    Q_OBJECT
-
-public:
-    explicit WindowGuard(QObject *parent = nullptr)
-        : QObject(parent)
-    {
-        // Name the cause at the moment it happens, so an activeFocus failure that follows is
-        // not mistaken for a product bug, and take the activation back right away.
-        // A window that is not back within a second and a half fails the test that is running
-        // (T-429), in these words, instead of a random activeFocus line later.
-        m_lostTimer.setSingleShot(true);
-        m_lostTimer.setInterval(1500);
-        connect(&m_lostTimer, &QTimer::timeout, this, [this] {
-            if (!m_last || !m_last->isVisible())
-                return;                 // the window itself went away: not the desktop
-            if (!m_simulated && QGuiApplication::focusWindow())
-                return;
-            QTest::qFail("TEST WINDOW LOST ACTIVATION: the desktop took focus mid-test and the "
-                         "window did not get it back (lock screen or another window); this is "
-                         "not a product bug, re-run `shots`",
-                         __FILE__, __LINE__);
-        });
-        // Frame watchdog (RUY-474), `shots` only: see requestStalledFrames().
-        if (!qEnvironmentVariableIsEmpty("RUYA_SHOTS_DIR")) {
-            m_pump.setInterval(250);
-            connect(&m_pump, &QTimer::timeout, this, &WindowGuard::requestStalledFrames);
-            m_pump.start();
-        }
-        connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *now) {
-            if (now) {
-                m_last = qobject_cast<QQuickWindow *>(now);
-                if (!m_simulated)
-                    m_lostTimer.stop();
-                return;
-            }
-            handleLoss(true);
-        });
-    }
-
-    Q_PROPERTY(bool fixtureEnabled READ fixtureEnabled CONSTANT)
-    // The motion factor each test starts with (T-463): 0.1, RUYA_TEST_MOTION when it is a number above 0,
-    // 1 under `shots`. tst_test_motion.qml asserts that Theme.motionFactor is this at the start of a test.
-    Q_PROPERTY(qreal testMotion READ testMotion CONSTANT)
-public:
-    qreal testMotion() const
-    {
-        if (!qEnvironmentVariableIsEmpty("RUYA_SHOTS_DIR"))
-            return 1.0;
-        bool ok = false;
-        const qreal factor = qEnvironmentVariable("RUYA_TEST_MOTION", QStringLiteral("0.1")).toDouble(&ok);
-        return (ok && factor > 0) ? factor : 0.1;
-    }
-
-    bool fixtureEnabled() const { return qEnvironmentVariableIntValue("RUYA_ACTIVATION_FIXTURE") != 0; }
-
-    // For the fixture (tst_window_lost_fixture.qml): behave as if the desktop took the focus and
-    // never gave it back, without needing a real desktop.
-    Q_INVOKABLE void simulateLoss()
-    {
-        if (m_last)
-            m_simulated = true;
-        handleLoss(false);
-    }
-    Q_INVOKABLE void endSimulation()
-    {
-        m_simulated = false;
-        m_lostTimer.stop();
-    }
-
-    // Returns "" when the test window is active, else the failure message.
-    // Every call also sets the test motion scale (T-463): see applyTestMotion().
-    Q_INVOKABLE QString ensureActive()
-    {
-        applyTestMotion();
-        QQuickWindow *win = nullptr;
-        const auto windows = QGuiApplication::topLevelWindows();
-        for (QWindow *w : windows) {
-            if (auto *q = qobject_cast<QQuickWindow *>(w); q && q->isVisible()) {
-                win = q;
-                break;
-            }
-        }
-        if (!win)
-            return {};
-        if (QGuiApplication::focusWindow() == win)
-            return {};
-        win->requestActivate();
-        if (QTest::qWaitForWindowActive(win, 3000))
-            return {};
-        return QStringLiteral("test window is not active: the desktop took focus "
-                              "(lock screen or another window); re-run `shots`");
-    }
-
-private:
-    // A GPU test window can stop turning update requests into frames while expose events still draw
-    // (RUY-474): QWindow::requestUpdate() delivers nothing, no frame is swapped, no item is polished, a
-    // ListView makes no delegates and the sg animation driver stands still, so every wait on a layout
-    // or a fade times out for no code reason. Whenever no window has swapped a frame for a quarter of
-    // a second, deliver the update request ourselves (an idle scene then draws one frame per 250 ms,
-    // which costs nothing; a healthy scene that is changing never reaches the quarter second).
-    void requestStalledFrames()
-    {
-        const auto windows = QGuiApplication::topLevelWindows();
-        for (QWindow *w : windows) {
-            auto *q = qobject_cast<QQuickWindow *>(w);
-            if (!q || !q->isVisible())
-                continue;
-            if (!m_watched.contains(q)) {
-                m_watched.insert(q);
-                connect(q, &QQuickWindow::frameSwapped, this, [this] { ++m_frames; });
-                connect(q, &QObject::destroyed, this, [this, q] { m_watched.remove(q); });
-            }
-        }
-        if (m_frames == m_framesSeen) {
-            for (QWindow *w : m_watched)
-                QCoreApplication::postEvent(w, new QEvent(QEvent::UpdateRequest));
-        }
-        m_framesSeen = m_frames;
-    }
-
-    QTimer m_pump;
-    QSet<QWindow *> m_watched;
-    quint64 m_frames = 0;
-    quint64 m_framesSeen = 0;
-
-    // Offscreen tests do not look at the animation, only at its end: they would spend most of their
-    // time waiting for fades. Every test starts with a short motion scale (Theme.motionFactor 0.1
-    // instead of 1, so all duration tokens are a tenth): init() calls ensureActive(), so a test
-    // that changes the factor in its body (or a cleanup() that resets it) is put back for the next.
-    // A test whose subject is a duration sets Theme.motionFactor = 1.0 itself in init(), after the
-    // windowGuard line, with a comment saying so (tst_glide, tst_motion, tst_sound_ui, ...).
-    // `shots` (RUYA_SHOTS_DIR) renders the real thing and keeps motion at 1; RUYA_TEST_MOTION=<factor>
-    // overrides the scale (1 = as designed).
-    void applyTestMotion()
-    {
-        if (!qEnvironmentVariableIsEmpty("RUYA_SHOTS_DIR"))
-            return;
-        auto *engine = qobject_cast<QQmlEngine *>(parent());
-        if (!engine)
-            return;
-        if (QObject *theme = engine->singletonInstance<QObject *>("RuyaKit", "Theme"))
-            theme->setProperty("motionFactor", testMotion());
-    }
-
-    void handleLoss(bool reactivate)
-    {
-        if (!m_last || !m_last->isVisible())
-            return;
-        qWarning("ruya-shell test: TEST WINDOW LOST ACTIVATION (the desktop took focus); "
-                 "a focus failure right after this is not a product bug, re-run `shots`");
-        m_lostTimer.start();
-        if (!reactivate)
-            return;
-        QPointer<QQuickWindow> w = m_last;
-        QTimer::singleShot(0, this, [w] {
-            if (w)
-                w->requestActivate();
-        });
-    }
-
-    QPointer<QQuickWindow> m_last;
-    QTimer m_lostTimer;
-    bool m_simulated = false;
-};
 
 // Pictures for the art glow (T-281): solid-ish 160 x 90 pictures in a temporary directory, so no
 // binary is committed. red, blue, green, white and dark are a gentle diagonal gradient of one

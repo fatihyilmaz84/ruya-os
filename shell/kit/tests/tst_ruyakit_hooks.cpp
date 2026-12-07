@@ -3,10 +3,13 @@
 // first engine. The providers are test subclasses whose values the QML test sets through `hooks`;
 // QML itself cannot write the adapters (read-only for app code). RUY-1480: the art fetchers (ADR-015
 // A3.4): `hooks` registers a fetcher for the test scheme `ruyatest` that answers from a worker thread, and
-// writes the local pictures; no fetcher is registered for http here.
+// writes the local pictures; no fetcher is registered for http here. RUY-1568: it sets up as an app's test
+// runner does: RuyaKitTestSupport's `windowGuard`, and a LanguageLoader that follows ThemeSource.language with
+// the test's own host catalogue (tests/i18n/kittest_<lang>.ts) beside the kit's.
 
 #include "ArtPalette.h"
 #include "RuyaKit.h"
+#include "WindowGuard.h"
 
 #include <QBuffer>
 #include <QColor>
@@ -220,6 +223,10 @@ public slots:
         }
         engine->addImportPath(QStringLiteral(RUYAKIT_IMPORT_DIR));
         engine->rootContext()->setContextProperty(QStringLiteral("hooks"), new Hooks(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
+        // The UI language follows the engine's ThemeSource (the test provider's, set through `hooks`).
+        auto *language = new LanguageLoader(QStringLiteral("kittest"), engine);
+        language->follow(engine);
     }
 };
 

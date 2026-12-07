@@ -54,8 +54,9 @@ public:
     bool isMock() const { return m_backend->isMock(); }
     int groupWindowMs() const { return GroupWindowMs; }
 
-    // The one place sizes are formatted: "1.5 GB" in the user's locale (decimal sign, unit
-    // names), SI units (1 GB = 10^9 bytes) like disk makers and TVs.
+    // Sizes as the player reads them: "1.5 GB" in the UI language (decimal sign, unit names), SI
+    // units (1 GB = 10^9 bytes) like disk makers and TVs. RuyaKit's Format::bytes (RUY-1568), the
+    // one formatter, under the name shell QML has always called.
     Q_INVOKABLE static QString formatBytes(qint64 bytes);
 
     Q_INVOKABLE void eject(const QString &id);

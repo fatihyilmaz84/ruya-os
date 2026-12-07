@@ -1,10 +1,9 @@
 #include "Storage.h"
+#include "Format.h"
 #include "ServicesChoice.h"
 
 #include "DBusStorageBackend.h"
 #include "MockStorageBackend.h"
-
-#include <QLocale>
 
 #include <algorithm>
 #include <utility>
@@ -208,15 +207,7 @@ Storage *Storage::create(QQmlEngine *, QJSEngine *)
 
 QString Storage::formatBytes(qint64 bytes)
 {
-    // The shell language (QLocale::setDefault follows it), not the system's; a trailing zero
-    // decimal is dropped: "1.5 GB", "32 GB".
-    const QLocale locale;
-    QString text = locale.formattedDataSize(bytes < 0 ? 0 : bytes, 1, QLocale::DataSizeSIFormat);
-    const QString zero = locale.decimalPoint() + QLatin1Char('0');
-    const int at = text.indexOf(zero);
-    if (at >= 0 && (at + zero.size() == text.size() || !text.at(at + zero.size()).isDigit()))
-        text.remove(at, zero.size());
-    return text;
+    return Format::bytes(bytes);   // RuyaKit's one size formatter (RUY-1568)
 }
 
 void Storage::eject(const QString &id)

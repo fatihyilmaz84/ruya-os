@@ -2,6 +2,7 @@
 
 #include "RuyaKitGlobal.h"
 #include "InputSource.h"
+#include "LanguageLoader.h"
 #include "Sfx.h"
 #include "ThemeSource.h"
 
@@ -13,7 +14,6 @@
 
 class QObject;
 class QQmlEngine;
-class QTranslator;
 
 // The C++ side of the RuyaKit QML module (ADR-015 A1/A2), for a host: the shell, or an app.
 // Experimental (ADR-022): API level 0.x until the runtime extension ships (Kit-3).
@@ -24,10 +24,8 @@ namespace RuyaKit {
 // the first engine draws text. Returns false (and warns) if a font could not be registered.
 RUYAKIT_EXPORT bool loadFonts();
 
-// Loads the kit's own strings (the names of pad buttons, the theme names) for `language` ("en", "tr")
-// into `translator`; the caller installs it (QCoreApplication::installTranslator) and keeps it alive.
-// Returns false when the kit has no catalogue for that language.
-RUYAKIT_EXPORT bool loadTranslation(QTranslator *translator, const QString &language);
+// The UI language (the kit's strings with the host's, the default locale) is LanguageLoader's
+// (LanguageLoader.h, RUY-1568).
 
 // The host hooks (ADR-015 A2.3): each is the one door to its adapter singleton. Call them before the
 // first QML engine reads the adapter; without one every engine gets the kit's default.
