@@ -123,7 +123,7 @@ Item {
             // WAV, Ogg and FLAC with every length field of the first 128 bytes set to 0, 1, 0x7fffffff,
             // 0x80000000 and 0xfffffff8, cut and corrupted at every offset: each must come back. The whole set always runs;
             // the only clock is the 60 s hang guard (a case takes a few ms), so a loaded machine cannot fail it.
-            const r = SoundThemes.fuzz(60000, 600000)
+            const r = SoundThemes.fuzz()
             verify(r.ok, r.problem)
             verify(r.cases > 1500, "cases tried: " + r.cases)
         }
