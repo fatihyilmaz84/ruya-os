@@ -15,7 +15,7 @@ The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand 
 
 ## Concerns (ranked)
 1. Games hang across Hub Suspend until RUY-1548 is VM- and Dell-verified (no image yet).
-2. The app's Linux CI leg is new (`ci.yml`, `ci-shell-linux.sh`): does `tst_rommanager` find `libruyakit.so` through the imported target's RPATH? The first push shows it; fix in a ticket.
+2. The app's Linux CI leg (`ci.yml`, `ci-shell-linux.sh`): the lead-74 push ran the Linux shell job and it PASSED (2718 QML, 8 min, image cached) with the app leg included; GitHub Actions itself was not watched (`gh run list -L 3`).
 3. Kit D-Bus backend (RUY-1407) and the app host are untested on Linux (RUY-1562; Kit-3 RUY-1406 not built; the Flatpak manifest is a draft).
 4. Shots from parallel lanes collide (RUY-682, still biting); three lanes make gates flake (tst_wallpaper `copy_limit` red once under load, tst_whos_playing RUY-1576, tst_quickmenu hub RUY-1567).
 5. Root `CLAUDE.md` is about 10.9 KB (budget 10): prune one rule when next touched.
