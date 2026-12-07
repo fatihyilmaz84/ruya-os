@@ -230,7 +230,7 @@ Page {
         return ""
     }
 
-    // Dimmed (04 Buttons): unavailable now, but it keeps the focus and Accept still says why.
+    // Dimmed (04 Buttons): unavailable now, but it keeps the focus and Accept fires `actionBlocked` (say()).
     function primaryDimmed() {
         switch (primaryKind) {
         case "busy":
@@ -260,20 +260,25 @@ Page {
         return ""
     }
 
+    // Accept on a dimmed button (GameHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
+    // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page.
+    function say(key) {
+        if (key === "busy")
+            Notifications.show(describe("busy"), "info")
+        else if (key === "play" && isRom)
+            Notifications.show(InstallationText.romPlayReason(item), "info")
+    }
+
+    // Accept on a button that is not dimmed (`actionAccepted`).
     function press(key) {
         switch (key) {
-        case "busy":
-            Notifications.show(describe("busy"), "info")
-            break
         case "install":
         case "update":
             primaryAction()
             break
         case "play":
         case "resume":
-            if (isRom)
-                Notifications.show(InstallationText.romPlayReason(item), "info")
-            else if (hasItem && !noLaunch && !closing)
+            if (hasItem && !noLaunch && !closing)
                 Library.launch(item.id)
             break
         case "close":
@@ -782,6 +787,7 @@ Page {
                     return list
                 }
                 onActionAccepted: key => page.press(key)
+                onActionBlocked: key => page.say(key)
                 onActionFocused: page.stopFocused(header, false)
 
                 status: [

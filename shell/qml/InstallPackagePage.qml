@@ -86,12 +86,8 @@ Page {
     }
 
     function askInstall() {
-        if (working || !info)
+        if (working || !info || blocked !== "")
             return
-        if (blocked !== "") {
-            Sfx.error()         // the reason is on the page, under the buttons
-            return
-        }
         confirmSheet.open(info, installButton)
     }
 
@@ -509,6 +505,7 @@ Page {
                                 text: qsTr("Install")
                                 dimmed: page.blocked !== ""
                                 onAccepted: page.askInstall()
+                                onBlocked: Sfx.error()      // dimmed: the reason is on the page, under the buttons
                                 onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
                             }
                             PrimaryButton {

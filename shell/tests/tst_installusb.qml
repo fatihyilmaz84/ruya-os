@@ -297,9 +297,13 @@ Item {
             verify(find("installButton").dimmed, "Install is dimmed")
             verify(find("installBlocked").visible)
             compare(find("installBlocked").text, "This package is damaged or incomplete. Copy it to the USB drive again.")
+            const errors = SoundPlayer.errorCount
+            const selects = SoundPlayer.selectCount
             keyClick(Qt.Key_Return)
             verify(!find("installConfirm").shown, "Accept on a dimmed Install opens nothing")
             verify(find("installButton").activeFocus)
+            compare(SoundPlayer.errorCount, errors + 1, "the dimmed Install blocks: the error cue, the reason is the line above (RUY-1581)")
+            compare(SoundPlayer.selectCount, selects, "and not the select cue of an accepted press")
             closePackage()
             openPackage("tampered")
             compare(find("installBlocked").text, "It can't be installed. Get a fresh copy from the developer.")

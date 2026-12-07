@@ -27,6 +27,7 @@ FocusScope {
     property Item anchoredItem: null
 
     signal primaryAccepted()
+    signal primaryBlocked()            // Accept while the primary is dimmed (never primaryAccepted): the owner says why
     signal secondaryAccepted()
     signal optionsRequested(Item anchor)
     signal upRequested()
@@ -111,6 +112,7 @@ FocusScope {
                 holdProgress: hold.ringProgress
                 onActiveFocusChanged: hold.cancel()
                 onAccepted: hero.primaryAccepted()
+                onBlocked: hero.primaryBlocked()
             }
             SecondaryButton {
                 id: details

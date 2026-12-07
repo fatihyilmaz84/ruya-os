@@ -12,7 +12,7 @@ FocusScope {
     // disabledOpacity, the focus keeps its fill and ring, the accessible name says so, and Accept emits `blocked()`
     // in place of `accepted()` (as a dimmed row does): the screen's status line gives the reason.
     property bool dimmed: false
-    // As PrimaryButton: Accept is the owner's (on release, with a long press); `anchored` keeps the
+    // As PrimaryButton: Accept is the owner's (on release, with a long press) unless dimmed (`blocked()`); `anchored` keeps the
     // focused fill while the Options menu is open and drops only the ring; the Hold ring replaces the label.
     property bool acceptOnRelease: false
     property bool anchored: false
@@ -67,10 +67,10 @@ FocusScope {
     }
 
     function accept(event) {
-        if (button.acceptOnRelease) {
-            event.accepted = false
-        } else if (button.dimmed) {
+        if (button.dimmed) {
             button.blocked()
+        } else if (button.acceptOnRelease) {
+            event.accepted = false
         } else {
             Sfx.select()
             button.accepted()

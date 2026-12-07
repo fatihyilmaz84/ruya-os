@@ -10,10 +10,11 @@ FocusScope {
     property real u: 1
     property string text
     // Its action is unavailable for now (a game still closing, T-458): the fill and label dim to
-    // disabledOpacity, the focus ring does not, and Accept still fires so the screen can say why.
+    // disabledOpacity, the focus ring does not, and Accept emits `blocked()` in place of `accepted()` (as
+    // SecondaryButton does): the screen says why.
     property bool dimmed: false
     // Accept is handled by the owner (AcceptHold: on release, with a long press): the button then lets the
-    // key through instead of acting on the press (HeroBlock, RUY-16).
+    // key through instead of acting on the press (HeroBlock, RUY-16), unless it is dimmed (`blocked()`, above).
     property bool acceptOnRelease: false
     // Its Options menu is open (04 §5): the button keeps its look and loses only the focus ring.
     property bool anchored: false
@@ -22,6 +23,7 @@ FocusScope {
     property real holdProgress: 0
 
     signal accepted()
+    signal blocked()
 
     implicitWidth: label.implicitWidth + 2 * Theme.spaceXl * u
     implicitHeight: Theme.rowHeight * u
@@ -71,20 +73,18 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    Keys.onReturnPressed: event => {
-        if (button.acceptOnRelease) {
+    // The one accept path: a dimmed button emits `blocked()` (the owner says why) on the press, even when the owner
+    // would act on the release, so the key never reaches it; else the owner's key passes, else `accepted()`.
+    function accept(event) {
+        if (button.dimmed) {
+            button.blocked()
+        } else if (button.acceptOnRelease) {
             event.accepted = false
-            return
+        } else {
+            Sfx.select()
+            button.accepted()
         }
-        Sfx.select()
-        button.accepted()
     }
-    Keys.onEnterPressed: event => {
-        if (button.acceptOnRelease) {
-            event.accepted = false
-            return
-        }
-        Sfx.select()
-        button.accepted()
-    }
+    Keys.onReturnPressed: event => button.accept(event)
+    Keys.onEnterPressed: event => button.accept(event)
 }
