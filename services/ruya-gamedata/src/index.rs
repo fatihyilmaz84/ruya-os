@@ -8,9 +8,14 @@
 //! ```json
 //! {"version": 1, "entries": [
 //!   {"id": "<32 hex>", "system": "nes", "title": "Game", "region": "USA", "primary": 0,
-//!    "added": 1764460800, "match": "<40 hex>", "own_title": true,
+//!    "discs": 1, "added": 1764460800, "match": "<40 hex>", "own_title": true,
 //!    "members": [{"name": "Game (USA).nes", "size": 40976, "sha1": "<40 hex>"}]}]}
 //! ```
+//!
+//! `discs` is the entry's disc count as the import helper resolved it (RUY-1591,
+//! `ruya_romimport::sets::Set::discs`: an m3u's discs, else 1), held to its members by
+//! `ruya_ids::check_disc_count`; every entry has it (not in production: an entry without it is
+//! left out alone, below, owner 2026-11-27).
 //!
 //! `added` is when the mover copied the entry in, seconds since the epoch (the ROM Manager's
 //! `added`, RUY-1366); every entry has it (not in production: no index without it is read, owner
@@ -33,7 +38,8 @@
 //! twice, a system that is neither `""` nor in systems.toml, no member or more than `MAX_MEMBERS`,
 //! a member name the layout refuses, that is not plain text or is written twice, a primary that names no member, members not
 //! in the order `OpenRom` serves (a set's descriptor first and its primary a file the descriptor
-//! names, ADR-048 A11 point 7: `ruya_ids::check_member_order`), a sha1 that
+//! names, ADR-048 A11 point 7: `ruya_ids::check_member_order`), no `discs` or one its members
+//! cannot hold (`ruya_ids::check_disc_count`), a sha1 that
 //! is not 40 lowercase hex digits, a title or region that is not plain text, a `match` that is not
 //! a sha1) is left out alone, and the reason is logged; it is kept as the file wrote it and
 //! written back unchanged, so no write of the index drops it (RUY-1310 review: a system
@@ -89,6 +95,8 @@ pub struct Entry {
     pub members: Vec<Member>,
     /// The member whose hashes are the record's (A10 point 6); always an index into `members`.
     primary: usize,
+    /// Its discs (module docs), always one `ruya_ids::check_disc_count` accepts.
+    discs: usize,
     /// When the mover copied it in, seconds since the epoch.
     pub added: u64,
     /// The sha1 of the identification table's row it matched (module docs); `None`: unidentified.
@@ -155,13 +163,18 @@ impl Entry {
         self.primary
     }
 
+    /// Its discs, the import helper's count (module docs).
+    pub fn discs(&self) -> usize {
+        self.discs
+    }
+
     /// An entry from its parts, by the rules the index file is read with (`check_entry`), so the
     /// mover can only make an entry the index takes back. `Err` says which rule it breaks.
     pub fn new(
         id: String,
         system: String,
         title: String,
-        primary: usize,
+        shape: Shape,
         members: Vec<Member>,
         added: u64,
         systems: &Systems,
@@ -172,7 +185,8 @@ impl Entry {
                 system,
                 title,
                 region: None,
-                primary,
+                primary: shape.primary,
+                discs: Some(shape.discs),
                 added,
                 matched: None,
                 own_title: false,
@@ -198,6 +212,7 @@ impl Entry {
             title: self.title.clone(),
             region: self.region.clone(),
             primary: self.primary,
+            discs: Some(self.discs),
             added: self.added,
             matched: self.matched.clone(),
             own_title: self.own_title,
@@ -299,6 +314,22 @@ fn without_disc_group(title: &str) -> String {
     }
 }
 
+/// Where an entry's record is among its members (`Entry::new`): the primary member (A10 point 6)
+/// and the disc count (module docs), as the import helper gave them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub primary: usize,
+    pub discs: usize,
+}
+
+impl Shape {
+    /// A single file: its own primary, one disc.
+    pub const SINGLE: Shape = Shape {
+        primary: 0,
+        discs: 1,
+    };
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)] // the file: version and entries
 struct IndexDoc {
@@ -318,6 +349,10 @@ struct EntryDoc {
     region: Option<String>,
     #[serde(default)]
     primary: usize,
+    /// Required: `None` (absent) leaves the entry out alone (module docs), where a missing
+    /// field would make the whole file unusable.
+    #[serde(default)]
+    discs: Option<usize>,
     added: u64,
     #[serde(default, rename = "match")]
     matched: Option<String>,
@@ -357,6 +392,7 @@ struct EntryOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     region: Option<&'a str>,
     primary: usize,
+    discs: usize,
     added: u64,
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     matched: Option<&'a str>,
@@ -380,6 +416,7 @@ impl<'a> EntryOut<'a> {
             title: &e.title,
             region: e.region.as_deref(),
             primary: e.primary,
+            discs: e.discs,
             added: e.added,
             matched: e.matched.as_deref(),
             own_title: e.own_title,
@@ -424,6 +461,7 @@ fn fault_sentence(fault: &EntryFault, members: &[MemberRef<'_>]) -> String {
     match *fault {
         EntryFault::Count(n) => format!("{n} members, not 1 to {MAX_MEMBERS}"),
         EntryFault::Order(why) => why.to_string(),
+        EntryFault::Discs(why) => why.to_string(),
         EntryFault::NotFileName(at) | EntryFault::NotPlainText(at) => {
             format!(
                 "the member name {:?} is not a plain file name",
@@ -447,13 +485,15 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
             doc.system
         ));
     }
+    let discs = doc.discs.ok_or("it has no disc count")?;
     // The shape rules the mover writes an entry with (`entry_rules.rs`, RUY-1532).
     let refs: Vec<MemberRef<'_>> = doc
         .members
         .iter()
         .map(|m| (m.name.as_str(), m.sha1.as_str()))
         .collect();
-    entry_rules::check_shape(&refs, doc.primary).map_err(|fault| fault_sentence(&fault, &refs))?;
+    entry_rules::check_shape(&refs, doc.primary, discs)
+        .map_err(|fault| fault_sentence(&fault, &refs))?;
     if !display_text(&doc.title, MAX_TITLE) {
         return Err("its title is empty, too long or not plain text".into());
     }
@@ -486,6 +526,7 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         region: doc.region,
         members,
         primary: doc.primary,
+        discs,
         added: doc.added,
         matched: doc.matched,
         own_title: doc.own_title,
@@ -851,7 +892,8 @@ pub(crate) mod tests {
 
     /// The JSON of one entry with `members` members (sha1 of n + i each): one file m0.bin, or a
     /// set in the order `OpenRom` serves (ADR-048 A11 point 7): the descriptor m0.cue first, the
-    /// files m1.bin, m2.bin, ... after it, the first of them the primary (`"primary": 1`).
+    /// files m1.bin, m2.bin, ... after it, the first of them the primary (`"primary": 1`); one disc
+    /// (`"discs": 1`).
     pub(crate) fn entry_json(n: u8, system: &str, title: &str, members: usize) -> String {
         let members_json: Vec<String> = (0..members)
             .map(|i| {
@@ -869,7 +911,7 @@ pub(crate) mod tests {
             .collect();
         let primary = if members > 1 { r#""primary": 1, "# } else { "" };
         format!(
-            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "added": {}, {primary}"members": [{}]}}"#,
+            r#"{{"id": "{}", "system": "{system}", "title": "{title}", "added": {}, {primary}"discs": 1, "members": [{}]}}"#,
             id(n),
             added_at(n),
             members_json.join(", ")
@@ -995,6 +1037,28 @@ pub(crate) mod tests {
                 "its region",
             ),
             (entry_json(1, "nes", "Again", 1), "its id is written twice"),
+            // The disc count (RUY-1591, `ruya_ids::check_disc_count`): required, 1 to what the
+            // members hold, more than 1 only with an m3u first.
+            (
+                entry_json(2, "nes", "S", 1).replace(r#""discs": 1, "#, ""),
+                "it has no disc count",
+            ),
+            (
+                entry_json(2, "nes", "S", 1).replace(r#""discs": 1"#, r#""discs": 0"#),
+                "its 0 discs",
+            ),
+            (
+                entry_json(2, "nes", "S", 1).replace(r#""discs": 1"#, r#""discs": 2"#),
+                "its 2 discs",
+            ),
+            (
+                entry_json(2, "nes", "S", 3).replace(r#""discs": 1"#, r#""discs": 4"#),
+                "its 4 discs",
+            ),
+            (
+                entry_json(2, "nes", "S", 3).replace(r#""discs": 1"#, r#""discs": 2"#),
+                "need an m3u",
+            ),
         ] {
             let (index, left_out) = parse(&doc(&[good.clone(), bad.clone()]));
             assert_eq!(index.len(), 1, "{bad}");
@@ -1076,7 +1140,7 @@ pub(crate) mod tests {
             id(1),
             "nes".into(),
             "A".into(),
-            0,
+            Shape::SINGLE,
             vec![Member {
                 name: "a.nes".into(),
                 size: 7,
@@ -1156,6 +1220,33 @@ pub(crate) mod tests {
         assert_eq!(index.len(), 3, "the old index is untouched");
     }
 
+    /// RUY-1591: an m3u's disc count is read, kept through a change and written back; an entry
+    /// without one (an index written before the count) is left out alone and written back as the
+    /// file had it.
+    #[test]
+    fn the_disc_count_is_kept_and_an_entry_without_one_is_left_out_alone() {
+        let s = systems();
+        let m3u = entry_json(1, "nes", "Saga", 3)
+            .replace("m0.cue", "m0.m3u")
+            .replace(r#""discs": 1"#, r#""discs": 2"#);
+        let old = entry_json(2, "nes", "Old", 1).replace(r#""discs": 1, "#, "");
+        let (index, left_out) = parse(&doc(&[m3u, old.clone()]));
+        assert_eq!(index.len(), 1);
+        assert_eq!(left_out.len(), 1);
+        assert!(left_out[0].contains("it has no disc count"), "{left_out:?}");
+        let saga = index.get(&id(1)).unwrap();
+        assert_eq!(saga.discs(), 2);
+        assert_eq!(saga.titled("Saga!", &s).unwrap().discs(), 2);
+        let text = index.to_json();
+        assert!(
+            text.contains(&old),
+            "the entry without a count is written back as it was"
+        );
+        let (back, _) = Index::parse(&text, &s).unwrap();
+        assert_eq!(back.get(&id(1)).unwrap().discs(), 2);
+        assert!(back.get(&id(2)).is_none());
+    }
+
     /// A correction keeps every part but the title or the system, by the file's rules: a title
     /// that is not display text or a system that is not listed is refused. A title becomes the
     /// player's; a new system drops the match.
@@ -1163,9 +1254,9 @@ pub(crate) mod tests {
     fn a_correction_keeps_the_rules_of_the_file() {
         let s = systems();
         let (index, _) = parse(&doc(&[entry_json(1, "nes", "A", 3).replace(
-            r#""primary": 1, "members""#,
+            r#""primary": 1, "discs": 1, "members""#,
             &format!(
-                r#""region": "Europe", "primary": 2, "match": "{}", "members""#,
+                r#""region": "Europe", "primary": 2, "discs": 1, "match": "{}", "members""#,
                 sha(3)
             ),
         )]));
@@ -1176,6 +1267,7 @@ pub(crate) mod tests {
                 f.id.clone(),
                 f.region.clone(),
                 f.primary_index(),
+                f.discs(),
                 f.added,
                 f.members.clone(),
             )
@@ -1283,8 +1375,8 @@ pub(crate) mod tests {
             region: "Europe".into(),
             serial: String::new(),
         };
-        let new = |members: Vec<Member>, primary| {
-            Entry::new(id(1), "nes".into(), "Saga".into(), primary, members, 0, &s).unwrap()
+        let new = |members: Vec<Member>, shape| {
+            Entry::new(id(1), "nes".into(), "Saga".into(), shape, members, 0, &s).unwrap()
         };
         let set = new(
             vec![
@@ -1292,11 +1384,14 @@ pub(crate) mod tests {
                 m("Saga (Disc 1).bin", sha(7)),
                 m("Saga (Disc 2).bin", sha(8)),
             ],
-            1,
+            Shape {
+                primary: 1,
+                discs: 2,
+            },
         );
         assert!(set.is_multi_disc());
         assert_eq!(set.matched(&row, &s).unwrap().title, "Saga (Europe)");
-        let disc = new(vec![m("Saga (Disc 1).bin", sha(7))], 0);
+        let disc = new(vec![m("Saga (Disc 1).bin", sha(7))], Shape::SINGLE);
         assert!(!disc.is_multi_disc());
         assert_eq!(
             disc.matched(&row, &s).unwrap().title,
@@ -1312,30 +1407,28 @@ pub(crate) mod tests {
             size: 1,
             sha1: sha(1),
         };
-        assert!(Entry::new(id(1), "snes".into(), "T".into(), 0, vec![m("a")], 0, &s).is_err());
-        assert!(Entry::new(
-            id(1),
-            "nes".into(),
-            "a\u{202e}b".into(),
-            0,
-            vec![m("a")],
-            0,
-            &s
-        )
-        .is_err());
-        assert!(Entry::new(id(1), "nes".into(), "T".into(), 1, vec![m("a")], 0, &s).is_err());
-        assert!(Entry::new(
-            id(1),
-            "nes".into(),
-            "T".into(),
-            0,
-            vec![m("a"), m("a")],
-            0,
-            &s
-        )
-        .is_err());
-        assert!(Entry::new("x".into(), "nes".into(), "T".into(), 0, vec![m("a")], 0, &s).is_err());
-        assert!(Entry::new(id(1), "".into(), "T".into(), 0, vec![m("a")], 0, &s).is_ok());
+        let one = Shape::SINGLE;
+        let new = |id: String, system: &str, title: &str, shape, members| {
+            Entry::new(id, system.into(), title.into(), shape, members, 0, &s)
+        };
+        assert!(new(id(1), "snes", "T", one, vec![m("a")]).is_err());
+        assert!(new(id(1), "nes", "a\u{202e}b", one, vec![m("a")]).is_err());
+        let primary_1 = Shape {
+            primary: 1,
+            discs: 1,
+        };
+        assert!(new(id(1), "nes", "T", primary_1, vec![m("a")]).is_err());
+        // The disc rule (RUY-1591): one file with two discs.
+        let two_discs = Shape {
+            primary: 0,
+            discs: 2,
+        };
+        assert!(new(id(1), "nes", "T", two_discs, vec![m("a")])
+            .unwrap_err()
+            .contains("2 discs"));
+        assert!(new(id(1), "nes", "T", one, vec![m("a"), m("a")]).is_err());
+        assert!(new("x".into(), "nes", "T", one, vec![m("a")]).is_err());
+        assert!(new(id(1), "", "T", one, vec![m("a")]).is_ok());
     }
 
     fn sample() -> Index {

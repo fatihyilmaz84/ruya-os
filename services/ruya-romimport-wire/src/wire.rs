@@ -15,7 +15,9 @@
 //!   `MemoryMax` or the clock), and the client records it as `bad-archive`.
 //! - `3` progress: `files u32` (staged so far), `bytes u64`. At most once a second.
 //! - `4` entry: `kind u8` ([`EntryKind`]), `path`, `inner` (the descriptor's or the file's),
-//!   `primary u16` (an index into the members), `count u16` (1 to [`MAX_MEMBERS`]), then per
+//!   `primary u16` (an index into the members), `discs u16` (the entry's discs, RUY-1591: an
+//!   m3u's resolved discs, else 1; `ruya_ids::check_disc_count`), `count u16` (1 to
+//!   [`MAX_MEMBERS`]), then per
 //!   member `staged u32` (the file `<job>/<staged>`, decimal), `name` (the member's own file
 //!   name, `ruya_fs::valid_file_name` and `ruya_ids::plain_text`), `size u64`, `sha1` (20
 //!   bytes), `crc32 u32`, `md5` (16 bytes). Sent after the walk, the descriptor first.
@@ -25,8 +27,8 @@
 //! - `7` refused: `code u8` ([`Refusal`]). The only message of a connection that got no job.
 //!
 //! The decoder refuses an unknown version, kind or code, a string over its cap or not UTF-8, a
-//! member name that is not a plain file name, a primary out of range, a staged number twice in
-//! one entry and bytes after the end.
+//! member name that is not a plain file name, a primary out of range, a disc count the members
+//! cannot hold, a staged number twice in one entry and bytes after the end.
 
 use crate::hashes::Hashes;
 use crate::limits::{MAX_MEMBERS, MAX_NAME, MAX_PATH};
@@ -108,6 +110,8 @@ pub struct Entry {
     pub inner: String,
     /// The member whose SHA-1 is the entry's (A10 point 6).
     pub primary: u16,
+    /// Its discs (`ruya_romimport::sets::Set::discs`).
+    pub discs: u16,
     pub members: Vec<Member>,
 }
 
@@ -202,6 +206,7 @@ pub fn encode(msg: &Message) -> Vec<u8> {
             put_str(&mut out, &e.path, MAX_PATH);
             put_str(&mut out, &e.inner, MAX_PATH);
             out.extend(e.primary.to_le_bytes());
+            out.extend(e.discs.to_le_bytes());
             out.extend((e.members.len() as u16).to_le_bytes());
             for m in &e.members {
                 out.extend(m.staged.to_le_bytes());
@@ -270,6 +275,7 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
     let path = c.str(MAX_PATH)?;
     let inner = c.str(MAX_PATH)?;
     let primary = c.u16()?;
+    let discs = c.u16()?;
     let count = usize::from(c.u16()?);
     if count == 0 || count > MAX_MEMBERS {
         return Err(WireError("an entry has 1 to 128 members"));
@@ -298,11 +304,15 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
             hashes: Hashes { sha1, crc32, md5 },
         });
     }
+    if ruya_ids::check_disc_count(&members[0].name, count, usize::from(discs)).is_err() {
+        return Err(WireError("the disc count does not fit the members"));
+    }
     Ok(Entry {
         kind,
         path,
         inner,
         primary,
+        discs,
         members,
     })
 }
@@ -330,6 +340,7 @@ mod tests {
             path: "roms/Game.cue".into(),
             inner: String::new(),
             primary: 1,
+            discs: 1,
             members: (0..n)
                 .map(|i| {
                     member(
@@ -439,6 +450,54 @@ mod tests {
         assert!(decode(&utf8).is_err());
         utf8[4] = b'a';
         assert!(decode(&utf8).is_ok());
+    }
+
+    /// An m3u of `discs` plain images: the playlist, then one member per disc.
+    fn m3u(discs: u16) -> Entry {
+        let mut e = entry(usize::from(discs) + 1);
+        e.kind = EntryKind::M3u;
+        e.members[0].name = "Game.m3u".into();
+        e.discs = discs;
+        e
+    }
+
+    #[test]
+    fn the_disc_count_round_trips() {
+        for e in [entry(3), m3u(2), m3u(127)] {
+            let m = Message::Entry(e);
+            assert_eq!(decode(&encode(&m)), Ok(m));
+        }
+        let Ok(Message::Entry(back)) = decode(&encode(&Message::Entry(m3u(3)))) else {
+            panic!("an m3u entry decodes");
+        };
+        assert_eq!(back.discs, 3);
+    }
+
+    #[test]
+    fn a_disc_count_the_members_cannot_hold_is_refused() {
+        let refused = |e: Entry, why: &str| {
+            assert_eq!(
+                decode(&encode(&Message::Entry(e))),
+                Err(WireError("the disc count does not fit the members")),
+                "{why}"
+            );
+        };
+        let mut none = m3u(2);
+        none.discs = 0;
+        refused(none, "no disc");
+        let mut over = m3u(2);
+        over.discs = 4;
+        refused(over, "more discs than members");
+        let mut every = m3u(2);
+        every.discs = 3;
+        refused(every, "the playlist is no disc");
+        let mut cue = entry(3);
+        cue.discs = 2;
+        refused(cue, "two discs without an m3u first");
+        let mut single = entry(1);
+        single.primary = 0;
+        single.discs = 2;
+        refused(single, "one member with two discs");
     }
 
     #[test]

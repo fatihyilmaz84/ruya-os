@@ -498,6 +498,8 @@ impl Job<'_> {
                     path,
                     inner,
                     primary: primary as u16,
+                    // At most MAX_MEMBERS (a set has no more members, each disc one of them).
+                    discs: set.discs as u16,
                     members,
                 });
             }
@@ -510,6 +512,7 @@ impl Job<'_> {
                     path,
                     inner,
                     primary: 0,
+                    discs: sets::LOOSE_DISCS as u16,
                     members: vec![m],
                 });
             }

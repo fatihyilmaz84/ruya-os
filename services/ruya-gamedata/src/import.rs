@@ -79,6 +79,7 @@ pub struct Heard {
 pub fn staged(entry: wire::Entry) -> StagedEntry {
     StagedEntry {
         primary: usize::from(entry.primary),
+        discs: usize::from(entry.discs),
         members: entry
             .members
             .into_iter()
@@ -411,12 +412,13 @@ mod tests {
         Ok(wire::encode(m))
     }
 
-    fn entry(kind: EntryKind, names: &[&str], primary: u16) -> Entry {
+    fn entry(kind: EntryKind, names: &[&str], primary: u16, discs: u16) -> Entry {
         Entry {
             kind,
             path: "roms/x".into(),
             inner: String::new(),
             primary,
+            discs,
             members: names
                 .iter()
                 .enumerate()
@@ -465,6 +467,7 @@ mod tests {
                 EntryKind::Cue,
                 &["Set.cue", "Set.bin"],
                 1,
+                1,
             ))),
             msg(&Message::Entry(entry(
                 EntryKind::M3u,
@@ -476,6 +479,7 @@ mod tests {
                     "G (Disc 2).bin",
                 ],
                 2,
+                2,
             ))),
             msg(&Message::Entry(entry(
                 EntryKind::Cue,
@@ -485,6 +489,7 @@ mod tests {
                     "G (Track 2).bin",
                     "G (Track 3).bin",
                 ],
+                1,
                 1,
             ))),
             done(3),
@@ -500,6 +505,11 @@ mod tests {
         assert_eq!(heard.entries.len(), 3);
         assert_eq!(heard.entries[1].members.len(), 5);
         assert_eq!(heard.entries[1].primary, 2);
+        assert_eq!(
+            heard.entries[1].discs, 2,
+            "the helper's disc count reaches the mover"
+        );
+        assert_eq!(heard.entries[2].discs, 1);
         assert_eq!(heard.entries[1].members[2].sha1, "03".repeat(20));
     }
 
@@ -661,8 +671,8 @@ mod tests {
                 files: 1,
                 bytes: 10,
             }),
-            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0))),
-            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0))),
+            msg(&Message::Entry(entry(EntryKind::File, &["a.nes"], 0, 1))),
+            msg(&Message::Entry(entry(EntryKind::File, &["b.nes"], 0, 1))),
             done(2),
         ]);
         let (record, seen) = run_job(&mut fake);

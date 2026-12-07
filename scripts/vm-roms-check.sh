@@ -194,12 +194,13 @@ restart_unit() {
 view_mount() { nsenter -t "$(main_pid)" -m findmnt -n -o FSTYPE,OPTIONS --target "$view" 2>&1 | tr -d '\r' | tail -1; }
 
 # write_index <entry spec>...: the index the planted entries need; each spec is
-# <id>:<name>[,<name>...][:<system>[:<primary>]] for files below $coll/<system>/<id>/ (the system $sys when none is
+# <id>:<name>[,<name>...][:<system>[:<primary>[:<discs>]]] for files below $coll/<system>/<id>/ (the system $sys when none is
 # given; "-" is an entry that needs a system, below $coll/needs-system/<id>/; their sha1 is read from
 # <root>, the first argument, so a drive's files can be indexed before the drive is mounted). The members are
 # in the order the service enforces (ADR-048 A11 point 7): one file is its own primary (0); a set lists its
 # descriptor first and its <primary> is a file the descriptor names (1, the first member after it, when none is
-# given; give it with the system, "<id>:<names>:$sys:2").
+# given; give it with the system, "<id>:<names>:$sys:2"). <discs> is the entry's disc count (RUY-1591: 1 when
+# none is given; an m3u of two discs gives it after its primary, "<id>:<names>:$sys:2:2").
 write_index() {
     local root="$1"; shift
     python3 -I - "$root" "$sys" "$index" "$@" <<'PY'
@@ -213,6 +214,7 @@ for spec in specs:
     esys = "" if esys == "-" else esys
     members = []
     primary = int(parts[3]) if len(parts) > 3 else (1 if "," in names else 0)
+    discs = int(parts[4]) if len(parts) > 4 else 1
     for n in names.split(","):
         p = os.path.join(root, esys or "needs-system", eid, n)
         try:
@@ -221,8 +223,9 @@ for spec in specs:
             sha = "0" * 40
         size = os.path.getsize(p) if os.path.isfile(p) and not os.path.islink(p) else 16
         members.append({"name": n, "size": size, "sha1": sha})
-    # Every index entry has its import time, `added` (RUY-1366: an entry without it makes the index unusable).
-    entries.append({"id": eid, "system": esys, "title": "check " + eid[-2:], "added": int(time.time()), "primary": primary, "members": members})
+    # Every index entry has its import time, `added` (RUY-1366: an entry without it makes the index unusable),
+    # and its disc count, `discs` (RUY-1591: an entry without it is left out).
+    entries.append({"id": eid, "system": esys, "title": "check " + eid[-2:], "added": int(time.time()), "primary": primary, "discs": discs, "members": members})
 with open(out, "w", encoding="utf-8") as f:
     json.dump({"version": 1, "entries": entries}, f)
 PY
@@ -487,8 +490,8 @@ seed() {
     entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
     for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do file "$coll" "$seed_set" "$m"; done
     file "$coll" "$seed_one" one.nes
-    # The set's primary is the first disc's primary, d1.bin (index 2): what the import helper sets.
-    specs=("$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin:$sys:2" "$seed_one:one.nes")
+    # The set's primary is the first disc's primary, d1.bin (index 2), and its discs 2: what the import helper sets.
+    specs=("$seed_set:set.m3u,d1.cue,d1.bin,d2.cue,d2.bin:$sys:2:2" "$seed_one:one.nes")
     if [ "${1:-}" = big ]; then
         entry "$coll" "$seed_big" || { bad "cannot make the entry of 128"; return; }
         for m in $(big_members | tr ',' ' '); do file "$coll" "$seed_big" "$m"; done
@@ -722,14 +725,14 @@ check_import() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the loose file is one entry" "$out" '^ENTRY file path=good\.nes inner= members=1 '
+    expect "the loose file is one entry of one disc" "$out" '^ENTRY file path=good\.nes inner= members=1 discs=1 '
     sha="$(sha1sum "$drive/cue/Game (Track 1).bin" | cut -c1-40)"
-    expect "the cue and its three tracks are one entry, its hash the data track's" "$out" \
-        "^ENTRY cue path=cue/Game\.cue inner= members=4 primary=$sha names=Game\.cue,Game \(Track 1\)\.bin,Game \(Track 2\)\.bin,Game \(Track 3\)\.bin "
+    expect "the cue and its three tracks are one entry of one disc, its hash the data track's" "$out" \
+        "^ENTRY cue path=cue/Game\.cue inner= members=4 discs=1 primary=$sha names=Game\.cue,Game \(Track 1\)\.bin,Game \(Track 2\)\.bin,Game \(Track 3\)\.bin "
     sha="$(sha1sum "$drive/m3u/Game (Disc 1).bin" | cut -c1-40)"
-    expect "the m3u of two discs is one entry, its hash the first disc's" "$out" \
-        "^ENTRY m3u path=m3u/Game\.m3u inner= members=5 primary=$sha names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin "
-    expect "the zip's cue set is one entry" "$out" '^ENTRY cue path=zip/Set\.zip inner=Set/Set\.cue members=2 '
+    expect "the m3u of two discs is one entry, its hash the first disc's, its disc count 2 (RUY-1591)" "$out" \
+        "^ENTRY m3u path=m3u/Game\.m3u inner= members=5 discs=2 primary=$sha names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin "
+    expect "the zip's cue set is one entry of one disc" "$out" '^ENTRY cue path=zip/Set\.zip inner=Set/Set\.cue members=2 discs=1 '
     expect "the symlink is refused, never followed" "$out" '^PROBLEM link-or-device path=link\.nes inner=$'
     expect "the zip's ../ entry is refused" "$out" '^PROBLEM unsafe-path path=zip/Set\.zip inner=\.\./evil\.nes$'
     expect "the zip inside the zip is not unpacked" "$out" '^PROBLEM nested-archive path=zip/Set\.zip inner=inner\.zip$'

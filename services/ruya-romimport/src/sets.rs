@@ -20,6 +20,11 @@
 //! data track (a cue's first `TRACK` of a `FILE` that is not `AUDIO`, a gdi's track of type 4;
 //! the first track when all are audio), for an m3u its first disc's primary (a plain image is its
 //! own).
+//!
+//! The disc count (RUY-1591, [`Set::discs`]): a cue or a gdi is one disc, an m3u as many as it
+//! names, each disc once whether it is a cue or gdi with tracks or a plain image (a mixed m3u of
+//! `d1.cue` with `d1.bin` and `d2.chd` is 2). Only the descriptors tell a disc from a track, so
+//! this is the one place in services/ that counts discs; the index keeps the count.
 
 use std::collections::{HashMap, HashSet};
 
@@ -57,7 +62,15 @@ pub struct Set {
     pub kind: SetKind,
     pub members: Vec<usize>,
     pub primary: usize,
+    /// Its discs, the one disc count of services/ (the index keeps it, `ruya_ids::check_disc_count`
+    /// holds it to the members): a cue or a gdi is 1, an m3u the discs it resolved (a disc's cue
+    /// or gdi and its tracks count once; a refused set has no count). A loose file is 1 disc too
+    /// ([`LOOSE_DISCS`]).
+    pub discs: usize,
 }
+
+/// The discs of a file no set names.
+pub const LOOSE_DISCS: usize = 1;
 
 /// What one folder holds: its sets, the files that are no set's (indices), and why a descriptor
 /// was refused (its index).
@@ -103,15 +116,15 @@ pub fn recognise(items: &[Item]) -> Recognised {
             touched: Vec::new(),
             problem: None,
         };
-        let primary = build.set(d, kind);
+        let found = build.set(d, kind);
         let Build {
             members,
             touched,
             problem,
             ..
         } = build;
-        match (problem, primary) {
-            (None, Some(primary)) => {
+        match (problem, found) {
+            (None, Some((primary, discs))) => {
                 for &m in &members {
                     claimed[m] = true;
                 }
@@ -119,6 +132,7 @@ pub fn recognise(items: &[Item]) -> Recognised {
                     kind,
                     members,
                     primary,
+                    discs,
                 });
             }
             (problem, _) => {
@@ -157,8 +171,8 @@ impl Build<'_, '_> {
         self.problem.get_or_insert(p);
     }
 
-    /// The set of descriptor `d`; its primary member, `None` when nothing resolved.
-    fn set(&mut self, d: usize, kind: SetKind) -> Option<usize> {
+    /// The set of descriptor `d`; its primary member and its discs, `None` when nothing resolved.
+    fn set(&mut self, d: usize, kind: SetKind) -> Option<(usize, usize)> {
         let refs = match self.refs(d, kind) {
             Ok(refs) => refs,
             Err(p) => {
@@ -167,9 +181,12 @@ impl Build<'_, '_> {
             }
         };
         match kind {
-            SetKind::Cue | SetKind::Gdi => self.tracks(&refs),
+            SetKind::Cue | SetKind::Gdi => self.tracks(&refs).map(|primary| (primary, 1)),
             SetKind::M3u => {
                 let mut primary = None;
+                // Each disc added once, whatever it holds (a cue or gdi with its tracks, or a
+                // plain image); a disc refused here leaves the set refused.
+                let mut discs = 0;
                 for r in &refs {
                     let Some(disc) = self.resolve(&r.name) else {
                         continue;
@@ -181,6 +198,7 @@ impl Build<'_, '_> {
                     if !self.add(disc) {
                         continue;
                     }
+                    discs += 1;
                     let disc_primary = match set_kind(self.items[disc].name) {
                         Some(k @ (SetKind::Cue | SetKind::Gdi)) => match self.refs(disc, k) {
                             Ok(tracks) => self.tracks(&tracks),
@@ -193,7 +211,7 @@ impl Build<'_, '_> {
                     };
                     primary = primary.or(disc_primary);
                 }
-                primary
+                primary.map(|primary| (primary, discs))
             }
         }
     }

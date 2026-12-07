@@ -57,6 +57,7 @@ fn an_m3u_listing_two_discs_is_one_entry_whose_hash_is_the_first_discs_primary()
         digest::of(&d1).sha1_hex(),
         "A10.6: the first disc's primary"
     );
+    assert_eq!(e.discs, 2, "RUY-1591: the helper sends the m3u's two discs");
     for m in &e.members {
         assert_eq!(
             digest::of(&run.bytes(m.staged)),

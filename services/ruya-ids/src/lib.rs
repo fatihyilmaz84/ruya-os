@@ -216,6 +216,48 @@ pub fn check_member_order(
     Ok(())
 }
 
+/// Why an entry's disc count does not fit its members (`check_disc_count`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscCountError {
+    /// The count (carried) is 0, more than the members, or, for an m3u, every member: its
+    /// playlist is no disc.
+    OutOfRange(usize),
+    /// More than one disc (carried) in an entry whose first member is no m3u.
+    ManyWithoutM3u(usize),
+}
+
+impl std::fmt::Display for DiscCountError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutOfRange(n) => write!(f, "its {n} discs are not 1 to the discs it holds"),
+            Self::ManyWithoutM3u(n) => {
+                write!(f, "its {n} discs need an m3u as its first member")
+            }
+        }
+    }
+}
+
+/// The disc count of a ROM entry (`discs`), the one rule the import helper's wire, the index and
+/// Platform1's mock hold it to. The count itself is the import helper's (`ruya-romimport`'s
+/// `sets::Set::discs`: an m3u's resolved discs, a cue or gdi one, a loose file one); this checks
+/// it against the members (`first`, the first member's name; `members` counts them): a single
+/// file, a cue and a gdi are 1 disc, and only an m3u first member holds more, at most one per
+/// member after the playlist.
+pub fn check_disc_count(first: &str, members: usize, discs: usize) -> Result<(), DiscCountError> {
+    if discs == 0 || discs > members {
+        return Err(DiscCountError::OutOfRange(discs));
+    }
+    if discs > 1 {
+        if set_kind(first) != Some(SetKind::M3u) {
+            return Err(DiscCountError::ManyWithoutM3u(discs));
+        }
+        if discs == members {
+            return Err(DiscCountError::OutOfRange(discs));
+        }
+    }
+    Ok(())
+}
+
 /// The digits of a SHA-1 in hex.
 pub const SHA1_HEX: usize = 40;
 
@@ -348,6 +390,38 @@ mod tests {
         assert!(MemberOrderError::PrimaryIsDescriptor
             .to_string()
             .contains("never the descriptor"));
+    }
+
+    #[test]
+    fn disc_count_is_one_unless_an_m3u_comes_first() {
+        // A single file, a cue and a gdi are one disc.
+        assert_eq!(check_disc_count("Game.nes", 1, 1), Ok(()));
+        assert_eq!(check_disc_count("Game.cue", 3, 1), Ok(()));
+        assert_eq!(check_disc_count("Game.gdi", 4, 1), Ok(()));
+        // An m3u holds up to one disc per member after its playlist.
+        assert_eq!(check_disc_count("Game.m3u", 3, 2), Ok(()));
+        assert_eq!(check_disc_count("Game.M3U", 5, 2), Ok(()));
+        assert_eq!(check_disc_count("Game.m3u", 2, 1), Ok(()));
+        assert_eq!(check_disc_count("Big.m3u", 128, 127), Ok(()));
+    }
+
+    #[test]
+    fn disc_count_refuses_zero_too_many_and_many_without_an_m3u() {
+        use DiscCountError::*;
+        assert_eq!(check_disc_count("Game.nes", 1, 0), Err(OutOfRange(0)));
+        assert_eq!(check_disc_count("Game.m3u", 3, 0), Err(OutOfRange(0)));
+        // One member with two discs, and more discs than members.
+        assert_eq!(check_disc_count("Game.nes", 1, 2), Err(OutOfRange(2)));
+        assert_eq!(check_disc_count("Game.m3u", 1, 2), Err(OutOfRange(2)));
+        assert_eq!(check_disc_count("Game.m3u", 3, 4), Err(OutOfRange(4)));
+        // The playlist is no disc: an m3u of 3 members holds at most 2.
+        assert_eq!(check_disc_count("Game.m3u", 3, 3), Err(OutOfRange(3)));
+        // More than one disc without an m3u first.
+        assert_eq!(check_disc_count("Game.cue", 3, 2), Err(ManyWithoutM3u(2)));
+        assert_eq!(check_disc_count("Game.gdi", 4, 2), Err(ManyWithoutM3u(2)));
+        assert_eq!(check_disc_count("d1.bin", 3, 2), Err(ManyWithoutM3u(2)));
+        assert!(OutOfRange(4).to_string().contains("4 discs"));
+        assert!(ManyWithoutM3u(2).to_string().contains("m3u"));
     }
 
     #[test]

@@ -133,9 +133,10 @@ pub struct Run {
 }
 
 impl Run {
-    /// The entries sent; each one is held to the member order gamedata's index and mover accept
-    /// (`ruya_ids::check_member_order`, ADR-048 A11 point 7), so the importer and the index cannot
-    /// drift: every test that reads entries asserts it.
+    /// The entries sent; each one is held to the member order and the disc count gamedata's index
+    /// and mover accept (`ruya_ids::check_member_order`, ADR-048 A11 point 7;
+    /// `ruya_ids::check_disc_count`, RUY-1591), so the importer and the index cannot drift: every
+    /// test that reads entries asserts it.
     pub fn entries(&self) -> Vec<&Entry> {
         let entries: Vec<&Entry> = self
             .messages
@@ -151,6 +152,13 @@ impl Run {
                 ruya_ids::check_member_order(first, e.members.len(), usize::from(e.primary)),
                 Ok(()),
                 "{} {:?} is not sent in the order the index reads",
+                e.kind.as_str(),
+                e.path
+            );
+            assert_eq!(
+                ruya_ids::check_disc_count(first, e.members.len(), usize::from(e.discs)),
+                Ok(()),
+                "{} {:?} has a disc count the index refuses",
                 e.kind.as_str(),
                 e.path
             );

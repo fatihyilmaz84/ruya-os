@@ -117,6 +117,11 @@ pub struct ScenarioEntry {
     /// 0 for a single file, more than 0 in a set (never its descriptor).
     #[serde(default, skip_serializing_if = "is_first")]
     pub primary: usize,
+    /// Its discs (experimental, RUY-1591: not served yet, RUY-1590); absent: 1. More than 1 only
+    /// for an m3u set, at most one per member after the playlist (`ruya_ids::check_disc_count`,
+    /// the rule the real index holds).
+    #[serde(default = "one_disc", skip_serializing_if = "is_one_disc")]
+    pub discs: usize,
     /// 1 to 128 members, in OpenRom's order: a set's descriptor (m3u, cue or gdi) first, then the
     /// files it names (ADR-048 A11 point 7).
     pub members: Vec<ScenarioMember>,
@@ -124,6 +129,14 @@ pub struct ScenarioEntry {
 
 fn is_first(n: &usize) -> bool {
     *n == 0
+}
+
+fn one_disc() -> usize {
+    1
+}
+
+fn is_one_disc(n: &usize) -> bool {
+    *n == 1
 }
 
 impl ScenarioEntry {
@@ -199,9 +212,8 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
     // The order OpenRom serves (ADR-048 A11 point 7): the one rule the import helper writes, the
     // real index reads and the mover accepts (`ruya_ids::check_member_order`).
     // The error is `Copy` and shared by four callers, so it names no file; the mock says which one.
-    ruya_ids::check_member_order(&e.members[0].name, e.members.len(), e.primary)
-        .err()
-        .map(|why| match why {
+    if let Err(why) = ruya_ids::check_member_order(&e.members[0].name, e.members.len(), e.primary) {
+        return Some(match why {
             MemberOrderError::PrimaryNamesNoMember(_) => why.to_string(),
             MemberOrderError::FirstIsNoDescriptor => {
                 format!("member {:?}: {why}", e.members[0].name)
@@ -209,7 +221,12 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
             MemberOrderError::PrimaryIsDescriptor => {
                 format!("member {:?}: {why}", e.members[e.primary].name)
             }
-        })
+        });
+    }
+    // The disc count the real index holds its entries to (RUY-1591).
+    ruya_ids::check_disc_count(&e.members[0].name, e.members.len(), e.discs)
+        .err()
+        .map(|why| why.to_string())
 }
 
 impl Scenario {
@@ -1087,7 +1104,7 @@ mod tests {
     fn with_entries() -> serde_json::Value {
         let mut v: serde_json::Value = serde_json::from_str(SCENARIO).expect("json");
         v["entries"] = serde_json::json!([
-            {"id": SET, "system": "psx", "title": "Mock Disc", "region": "World", "primary": 1, "members": [
+            {"id": SET, "system": "psx", "title": "Mock Disc", "region": "World", "primary": 1, "discs": 2, "members": [
                 {"name": "Mock Disc.m3u", "text": "Mock Disc (Disc 1).bin\nMock Disc (Disc 2).bin\n"},
                 {"name": "Mock Disc (Disc 1).bin", "text": "disc one"},
                 {"name": "Mock Disc (Disc 2).bin", "text": "disc two"}
@@ -1284,6 +1301,7 @@ mod tests {
             .collect();
         let mut v = base.clone();
         v["entries"][0]["members"] = most.into();
+        v["entries"][0]["discs"] = 1.into();
         assert!(Scenario::parse(&v.to_string()).is_ok());
     }
 
@@ -1324,6 +1342,10 @@ mod tests {
         for name in ["Mock Disc.cue", "Mock Disc.GDI", "Mock Disc.m3u"] {
             let mut v = base.clone();
             v["entries"][0]["members"][0]["name"] = name.into();
+            // A cue or a gdi is one disc (RUY-1591); the m3u keeps its two.
+            if !name.ends_with(".m3u") {
+                v["entries"][0]["discs"] = 1.into();
+            }
             assert!(parse(&v).is_ok(), "{name}");
         }
         // A single file is its only member, whatever its name; its primary 1 names no member.
@@ -1340,6 +1362,31 @@ mod tests {
         let why = parse(&two_files).expect_err("refused");
         assert!(why.contains("first member is its descriptor"));
         assert!(why.contains("\"Cart.nes\""), "{why}");
+    }
+
+    /// RUY-1591: a scenario entry's `discs` (absent: 1) is held to the rule the real index holds
+    /// (`ruya_ids::check_disc_count`).
+    #[test]
+    fn a_scenario_disc_count_keeps_the_index_rule() {
+        let base = with_entries();
+        let parse = |v: &serde_json::Value| Scenario::parse(&v.to_string());
+        let s = parse(&base).expect("valid");
+        assert_eq!(s.entries[0].discs, 2);
+        assert_eq!(s.entries[1].discs, 1, "absent: one disc");
+        for (entry, discs, why) in [
+            (0, 0, "its 0 discs"),
+            (0, 3, "its 3 discs"),
+            (1, 2, "its 2 discs"),
+        ] {
+            let mut v = base.clone();
+            v["entries"][entry]["discs"] = discs.into();
+            let err = parse(&v).expect_err("refused");
+            assert!(err.contains(why), "{err}");
+        }
+        let mut cue = base;
+        cue["entries"][0]["members"][0]["name"] = "Mock Disc.cue".into();
+        let err = parse(&cue).expect_err("refused");
+        assert!(err.contains("need an m3u"), "{err}");
     }
 
     /// The mock knows the image's systems: one source with the console's `roms.<system>` keys.

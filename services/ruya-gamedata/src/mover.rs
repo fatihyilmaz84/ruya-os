@@ -6,7 +6,8 @@
 //! **Per entry** ([`import`]), in this order, each refusal a named [`Problem`] of that entry alone:
 //! 1. its form: 1 to 128 members in the order `OpenRom` serves (`ruya_ids::check_member_order`, A11
 //!    point 7: a single file is its own primary, a set has its descriptor first and a primary
-//!    that is a file the descriptor names), every name `ruya_fs::valid_file_name`
+//!    that is a file the descriptor names), a disc count the members hold
+//!    (`ruya_ids::check_disc_count`, RUY-1591), every name `ruya_fs::valid_file_name`
 //!    and `ruya_ids::plain_text`, written once, every sha1 40 lowercase hex, no staged number twice
 //!    (`bad-entry`, `member-name-twice`); its system is the one the primary member's extension names
 //!    and its title the first member's file stem (`Systems::unidentified`; the first member is the
@@ -55,7 +56,7 @@ use sha1::{Digest, Sha1};
 
 use crate::collection::{IndexWrite, Shared};
 use crate::entry_rules::{self, EntryFault, MemberRef};
-use crate::index::{Change, Entry, Index, Member, INDEX_FILE, MAX_TITLE};
+use crate::index::{Change, Entry, Index, Member, Shape, INDEX_FILE, MAX_TITLE};
 use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
@@ -138,6 +139,8 @@ pub struct StagedMember {
 pub struct StagedEntry {
     /// The member whose sha1 is the entry's (A10 point 6).
     pub primary: usize,
+    /// Its discs, the helper's count (`index.rs`, RUY-1591).
+    pub discs: usize,
     pub members: Vec<StagedMember>,
 }
 
@@ -381,7 +384,7 @@ fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Pr
         .iter()
         .map(|m| (m.name.as_str(), m.sha1.as_str()))
         .collect();
-    entry_rules::check_shape(&refs, e.primary).map_err(|_| Problem::BadEntry)?;
+    entry_rules::check_shape(&refs, e.primary, e.discs).map_err(|_| Problem::BadEntry)?;
     entry_rules::check_members(&refs).map_err(|fault| match fault {
         EntryFault::NameTwice(_) => Problem::MemberNameTwice,
         _ => Problem::BadEntry,
@@ -606,7 +609,11 @@ pub fn import<C: CollectionFs, S: Staging>(
             }
         };
         let id = new_id(job.random, &known)?;
-        let entry = match Entry::new(id, system, title, e.primary, members, job.added, &systems) {
+        let shape = Shape {
+            primary: e.primary,
+            discs: e.discs,
+        };
+        let entry = match Entry::new(id, system, title, shape, members, job.added, &systems) {
             Ok(entry) => entry,
             Err(why) => {
                 eprintln!("ruya-gamedata: import: entry {at}: {why}");
@@ -1146,9 +1153,11 @@ pub(crate) mod tests {
             }
         }
 
+        /// A staged entry of one disc (a test of an m3u sets its own count).
         pub(crate) fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
             StagedEntry {
                 primary,
+                discs: 1,
                 members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
             }
         }
@@ -1475,7 +1484,7 @@ pub(crate) mod tests {
     #[test]
     fn a_two_disc_m3u_a_three_member_cue_and_a_file_are_one_entry_each() {
         let mut w = World::new();
-        let m3u = w.stage.entry(
+        let mut m3u = w.stage.entry(
             2,
             &[
                 ("Game.m3u", b"Game (Disc 1).cue\nGame (Disc 2).cue\n"),
@@ -1485,6 +1494,7 @@ pub(crate) mod tests {
                 ("Game (Disc 2).bin", b"disc two"),
             ],
         );
+        m3u.discs = 2;
         let cue = w.stage.entry(
             1,
             &[
@@ -1506,6 +1516,7 @@ pub(crate) mod tests {
         assert_eq!(set.members.len(), 5);
         assert_eq!(set.primary().name, "Game (Disc 1).bin");
         assert_eq!(set.primary().sha1, sha1_of(b"disc one"));
+        assert_eq!(set.discs(), 2, "the helper's disc count is kept");
         let staged_bytes = |e: &StagedEntry| e.members.iter().map(|m| m.size).sum::<u64>();
         assert_eq!(set.bytes(), staged_bytes(&m3u_copy));
         let cue = index.get(&ids[1]).unwrap();
@@ -1927,6 +1938,9 @@ pub(crate) mod tests {
             // descriptor names (`ruya_ids::check_member_order`).
             ("bad-entry", spoil(|e| e.primary = 0)),
             ("bad-entry", spoil(|e| e.members.swap(0, 1))),
+            // RUY-1591: a disc count the members cannot hold (`ruya_ids::check_disc_count`).
+            ("bad-entry", spoil(|e| e.discs = 0)),
+            ("bad-entry", spoil(|e| e.discs = 2)),
             ("bad-entry", spoil(|e| e.members[0].name = "A.nes".into())),
             ("bad-entry", spoil(|e| e.members[0].sha1 = "A".repeat(40))),
             ("bad-entry", spoil(|e| e.members.clear())),
@@ -2020,7 +2034,7 @@ pub(crate) mod tests {
     fn a_left_out_entry_survives_an_import_byte_for_byte() {
         let mut w = World::new();
         let kept = format!(
-            r#"{{"id": "{}", "system": "snes", "title": "Kept", "added": 5, "members": [{{"name": "k.sfc", "size": 3, "sha1": "{}"}}]}}"#,
+            r#"{{"id": "{}", "system": "snes", "title": "Kept", "added": 5, "discs": 1, "members": [{{"name": "k.sfc", "size": 3, "sha1": "{}"}}]}}"#,
             id(1),
             "a".repeat(40)
         );
