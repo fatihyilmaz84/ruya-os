@@ -474,7 +474,7 @@ bool MockRomsManageBackend::answer(const QString &status)
                             {QStringLiteral("state"), QStringLiteral("running")},
                             {QStringLiteral("status"), QString()},
                             {QStringLiteral("reason"), QString()},
-                            {QStringLiteral("phase"), QStringLiteral("copying")},
+                            {QStringLiteral("phase"), QStringLiteral("copy")},
                             {QStringLiteral("percent"), 0u},
                             {QStringLiteral("bytes_done"), qulonglong(0)},
                             {QStringLiteral("bytes_total"), qulonglong(41024)},

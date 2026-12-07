@@ -12,12 +12,22 @@ import RuyaKit
 //   focusFirst()  puts the focus where the page takes it when it comes to the front, and says whether it did: a
 //               page with no focus stop answers false and the frame rests the focus on the tab pill (04 §5.6)
 //   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system" or "game"
+//   leaveRequested()  Up from the page's first row, for a page whose content takes every Up itself (a SettingsPane):
+//               the frame goes to the tab pill
 //
 // The page's content is what its subclass declares inside; it shows while the page is `ready`. Otherwise one
 // RomStatePanel stands in for it (every page has the three states): the first run (`empty`), the door failing
 // (`failed`) and a profile that may not use the app (`not-allowed`). `condition` is the library's problem by
 // default, a page that has an empty state of its own binds it. `firstStop` is the item of the content that
 // takes the focus first.
+//
+// `jobs` (RomJobs) is the app's import jobs, `library` its game library: the frame hands both to every page.
+//
+// A page with a dialog puts it on `overlay` (the frame's layer over the bar, the title and the hint bar) and sets
+// `modal` while it is open, so the hint bar names the dialog's buttons and not the tabs. A page with its own words
+// for a state (the Import tab's empty state is no first run) lists them in `stateTexts`: { <state>: { sentence,
+// detail, button, reason, note, caption } }, each key optional ("" is a word: no button, no note); what a state
+// leaves out is the frame's own.
 FocusScope {
     id: page
 
@@ -30,11 +40,16 @@ FocusScope {
     property string condition: library.problem !== "" ? library.problem : "ready"
     readonly property bool ready: condition === "ready"
     property Item firstStop: null
+    property Item overlay: null
+    // The app's import jobs (RomJobs), given by the frame to every page like `library`.
+    property RomJobs jobs: null
+    property bool modal: false
+    property var stateTexts: ({})
 
     readonly property var hints: {
         switch (condition) {
         case "ready": return readyHints
-        case "empty": return [{ action: "accept", text: qsTr("Import") }]
+        case "empty": return textOf("empty", "button", buttonOf("empty")) !== "" ? [{ action: "accept", text: qsTr("Import") }] : []
         case "failed": return [{ action: "accept", text: qsTr("Try again") }]
         default: return []
         }
@@ -46,6 +61,7 @@ FocusScope {
     // the focus back to the page when it was in it and has lost its item.
     signal focusStopChanged()
     signal pushRequested(string kind, var properties)
+    signal leaveRequested()
 
     function focusFirst() {
         const stop = ready ? firstStop : panel.stop
@@ -53,6 +69,12 @@ FocusScope {
             return false
         stop.forceActiveFocus()
         return true
+    }
+
+    // What the page says in `state` for `field` of `stateTexts`, else `fallback`.
+    function textOf(state, field, fallback) {
+        const own = stateTexts[state]
+        return own !== undefined && field in own ? own[field] : fallback
     }
 
     // The state panel's words (04 §5.6 "First run and errors"; the details line carries the status word as the
@@ -84,8 +106,10 @@ FocusScope {
     function importCaption(problem) {
         if (problem === "")
             return ""
-        return problem === "busy" ? qsTr("The game library is busy. Try again in a moment.") : qsTr("Something went wrong. Try again.")
+        return problem === "busy" ? qsTr("The game library is busy. Try again in a moment.") : wentWrong
     }
+    // The words of a refusal the player cannot act on (04 §5.6 "Game page").
+    readonly property string wentWrong: qsTr("Something went wrong. Try again.")
 
     anchors.fill: parent
 
@@ -100,13 +124,13 @@ FocusScope {
             u: page.u
             icon: page.condition === "empty" ? "usb" : "warning"
             iconColor: page.condition === "empty" ? Theme.text : Theme.warningText
-            sentence: page.sentenceOf(page.condition)
-            detail: page.detailOf(page.condition)
-            buttonText: page.buttonOf(page.condition)
+            sentence: page.textOf(page.condition, "sentence", page.sentenceOf(page.condition))
+            detail: page.textOf(page.condition, "detail", page.detailOf(page.condition))
+            buttonText: page.textOf(page.condition, "button", page.buttonOf(page.condition))
             buttonDimmed: page.condition === "empty" && !page.library.importAvailable
-            reason: buttonDimmed ? qsTr("Plug in a USB drive first.") : ""
-            note: page.condition === "empty" ? qsTr("Artwork and game info are looked up online by game name. You can turn this off in Settings.") : ""
-            caption: page.condition === "empty" ? page.importCaption(page.library.importProblem) : ""
+            reason: page.textOf(page.condition, "reason", buttonDimmed ? qsTr("Plug in a USB drive first.") : "")
+            note: page.textOf(page.condition, "note", page.condition === "empty" ? qsTr("Artwork and game info are looked up online by game name. You can turn this off in Settings.") : "")
+            caption: page.textOf(page.condition, "caption", page.condition === "empty" ? page.importCaption(page.library.importProblem) : "")
             onAccepted: page.condition === "empty" ? page.library.startImport() : page.library.reload()
             onBlocked: Sfx.error()      // dimmed: no drive; the reason is the line above the button
         }
