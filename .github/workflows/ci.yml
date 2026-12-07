@@ -139,6 +139,16 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit && shell/build-kit/tst_ruyakit_hooks && shell/build-kit/tst_ruyaplatform && shell/build-kit/tst_platform_contract
+      - name: ROM Manager app (apps/rom-manager on the kit's build, RUY-1408)
+        # The same checks as dev.ps1's "First-party apps" step: the app built against the kit's import folder, its
+        # tests offscreen on the mocks, qmllint in its module context, the test member lint over its tests.
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake -S apps/rom-manager -B apps/rom-manager/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYAKIT_IMPORT_DIR=$GITHUB_WORKSPACE/shell/build-kit && cmake --build apps/rom-manager/build
+          apps/rom-manager/build/tst_rommanager
+          /usr/lib64/qt6/bin/qmllint --max-warnings 0 @apps/rom-manager/build/.rcc/qmllint/rommanager.rsp
+          bash scripts/lint-test-members.sh apps/rom-manager/build/.rcc/qmllint/rommanager.rsp /usr/lib64/qt6/bin/qmllint apps/rom-manager/tests Theme
       - name: Qt Quick tests
         # offscreen uses the software renderer: effects are skipped, focus/flow logic is tested.
         env:

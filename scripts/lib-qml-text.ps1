@@ -1,4 +1,5 @@
-# Shared by the QML/C++ text lints (dot-source it): lint-tokens.ps1, lint-kit-boundary.ps1.
+# Shared by the QML/C++ text lints (dot-source it): lint-tokens.ps1, lint-kit-boundary.ps1, lint-glyph-actions.ps1,
+# lint-setting-notes.ps1, lint-qml-members.ps1, lint-tests.ps1, lint-translations.ps1.
 # Works on Windows PowerShell 5.1 and on pwsh (Linux).
 
 # The text with every // and /* */ comment turned into spaces (same offsets, newlines kept), so a rule
@@ -26,4 +27,24 @@ function ConvertTo-CodeOnly([string]$raw) {
         } else { [void]$sb.Append($c); $i++ }
     }
     return $sb.ToString()
+}
+
+# The first-party apps' folders (RUY-1408): apps/<app>/<Sub> under $Root for every app that has one, in name
+# order (apps/<app> itself without -Sub). The lints that read the console's QML and C++ add them to shell/ and
+# shell/kit/, so an app is held to the same rules.
+function Get-AppFolders([string]$Root, [string]$Sub = "") {
+    $apps = Join-Path $Root "apps"
+    if (-not (Test-Path -LiteralPath $apps)) { return @() }
+    $out = @()
+    foreach ($a in (Get-ChildItem -LiteralPath $apps -Directory | Sort-Object Name)) {
+        $p = if ($Sub) { Join-Path $a.FullName $Sub } else { $a.FullName }
+        if (Test-Path -LiteralPath $p -PathType Container) { $out += $p }
+    }
+    return $out
+}
+
+# The console's QML folders the QML lints read by default: shell/qml, RuyaKit's shell/kit/qml and every app's
+# apps/<app>/qml under $Root (RUY-1408).
+function Get-ConsoleQmlFolders([string]$Root) {
+    return @((Join-Path (Join-Path $Root "shell") "qml"), (Join-Path (Join-Path (Join-Path $Root "shell") "kit") "qml")) + @(Get-AppFolders $Root "qml")
 }

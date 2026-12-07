@@ -39,6 +39,14 @@ $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
 $QtDir = if ($env:RUYA_QT_DIR) { $env:RUYA_QT_DIR } else { "D:\dev\Qt\6.10.3\msvc2022_64" }
 $ShellBuild = Join-Path $Repo "shell\build-win"
+# RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
+$KitBuild = Join-Path $Repo "shell\build-kit-win"
+# The first-party apps (RUY-1408), each a CMake project of its own under apps\ built against $KitBuild into
+# <Dir>\build-win: Project is its CMake project (the lupdate project's name), Module its QML module's target
+# (qmllint's .rcc\qmllint\<Module>.rsp), Test its Qt Quick test runner. A new app is a new row.
+$Apps = @(
+    [pscustomobject]@{ Name = "ROM Manager"; Dir = "apps\rom-manager"; Project = "rom-manager"; Module = "rommanager"; Test = "tst_rommanager" }
+)
 $Services = Join-Path $Repo "services"
 $script:Failures = @()
 # Git for Windows: the `git` on PATH can be devkitPro's MSYS2 build, which cannot read worktree links.
@@ -153,9 +161,10 @@ function Do-Check {
 
 # Configures a CMake project into its build folder once: the shell's, or RuyaKit's alone (one generator,
 # one Qt, one configure line for both, RUY-1469).
-function Initialize-CMakeBuild([string]$Label, [string]$Source, [string]$Build) {
+# -Defines: the project's own -D options (an app's RUYAKIT_IMPORT_DIR).
+function Initialize-CMakeBuild([string]$Label, [string]$Source, [string]$Build, [string[]]$Defines = @()) {
     if (Test-Path (Join-Path $Build "CMakeCache.txt")) { return }
-    Invoke-Native $Label { & $script:CMake -S $Source -B $Build -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" }
+    Invoke-Native $Label { & $script:CMake -S $Source -B $Build -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" @Defines }
 }
 
 # -Target: one CMake target and what it needs (the `qml` fast mode builds only tst_ruyashell).
@@ -836,17 +845,22 @@ function Test-VmLintVerdict {
 
 
 # -InputFile: one test file (the `qml` fast mode), through the runner's -input, offscreen, with its own log.
-function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFiles = @()) {
+# -Exe and -TestDir (RUY-1408): an app's test runner and its tests (the screenshots of `shots`); the shell's by
+# default. Logs go to the runner's build folder.
+function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFiles = @(),
+                      [string]$Exe = (Join-Path $ShellBuild "Release\tst_ruyashell.exe"), [string]$TestDir = (Join-Path $Repo "shell\tests"),
+                      [string]$Label = "Qt Quick tests") {
     if (-not $ShotsDir -and -not $InputFile) { Run-QmlShards; return }
     # Per checkout: worktree lanes run `test` at the same time (a shared %TEMP% log collided, 2026-11-04).
-    $log = Join-Path $ShellBuild "ruya-qmltest.txt"
+    $logDir = Split-Path -Parent (Split-Path -Parent $Exe)
+    $log = Join-Path $logDir "ruya-qmltest.txt"
     $only = @()
-    $label = "Qt Quick tests"
+    $label = $Label
     if ($InputFile) {
         $base = [IO.Path]::GetFileNameWithoutExtension($InputFile)
-        $log = Join-Path $ShellBuild "ruya-qmltest-$base.txt"
+        $log = Join-Path $logDir "ruya-qmltest-$base.txt"
         $only = @("-input", $InputFile)
-        $label = "Qt Quick tests ($base only)"
+        $label = "$Label ($base only)"
     }
     if ($ShotsDir) {
         # Screenshots need a real GPU window (offscreen = software renderer, no MultiEffect).
@@ -854,8 +868,8 @@ function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFile
         # A locked session (LogonUI running) renders nothing and stalls timers: stop at once.
         if (Test-SessionLocked) { Stop-SessionLocked; return }
         # Behaviour is gated offscreen by `test`; here only the screenshot functions run.
-        $only = @(Get-ScreenshotFunctions -Only $ShotFiles)
-        if ($ShotFiles.Count -gt 0) { $label = "Qt Quick tests with screenshots ($($ShotFiles -join ', ') only)" }
+        $only = @(Get-ScreenshotFunctions -Dir $TestDir -Only $ShotFiles)
+        if ($ShotFiles.Count -gt 0) { $label = "$Label with screenshots ($($ShotFiles -join ', ') only)" }
         New-Item -ItemType Directory -Force $ShotsDir | Out-Null
         $env:RUYA_SHOTS_DIR = $ShotsDir
         # The threaded render loop stalls animations and layout in these test windows on the dev
@@ -868,7 +882,7 @@ function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFile
         $env:QT_QPA_PLATFORM = "offscreen"
     }
     # -o <file>,txt: the runner's stdout is unreliable under PowerShell.
-    & (Join-Path $ShellBuild "Release\tst_ruyashell.exe") -o "$log,txt" @only | Out-Null
+    & $Exe -o "$log,txt" @only | Out-Null
     $code = $LASTEXITCODE
     Get-Content $log | Where-Object { $_ -match '^(FAIL|XPASS|SKIP|Totals)|failure location|QWARN|QCRITICAL' } | ForEach-Object { Write-Host "    $_" }
     # RUY-511: a screenshot function that failed with TEST WINDOW LOST ACTIVATION runs once more, alone (the
@@ -881,8 +895,8 @@ function Run-QmlTests([string]$ShotsDir, [string]$InputFile, [string[]]$ShotFile
         if ($lostFns.Count -gt 0 -and -not (Test-SessionLocked)) {
             $notes = @(); $allPassed = $true
             foreach ($fn in $lostFns) {
-                $retryLog = Join-Path $ShellBuild "ruya-qmltest-retry.txt"
-                & (Join-Path $ShellBuild "Release\tst_ruyashell.exe") -o "$retryLog,txt" $fn | Out-Null
+                $retryLog = Join-Path $logDir "ruya-qmltest-retry.txt"
+                & $Exe -o "$retryLog,txt" $fn | Out-Null
                 $passed = ($LASTEXITCODE -eq 0)
                 if (-not $passed) {
                     $allPassed = $false
@@ -1122,17 +1136,19 @@ function Test-Tokens {
 # source file). The configure that
 # refreshes the Release.cmake happens first, explicitly, in the same case.
 # RuyaKit's catalogue (RUY-1404) has its own project in the shell build's kit folder:
-# -SubDir kit -Name ruyakit -CMakeLists shell\kit\CMakeLists.txt.
-function Update-LUpdateProject([string]$SubDir = "", [string]$Name = "ruya-shell", [string]$CMakeLists = "shell\CMakeLists.txt") {
-    $dir = Join-Path (Join-Path $ShellBuild $SubDir) ".lupdate"
+# -SubDir kit -Name ruyakit -CMakeLists shell\kit\CMakeLists.txt. An app's (RUY-1408) is in its own build:
+# -Name <project> -CMakeLists <app>\CMakeLists.txt -Build <app>\build-win -Source <app>.
+function Update-LUpdateProject([string]$SubDir = "", [string]$Name = "ruya-shell", [string]$CMakeLists = "shell\CMakeLists.txt",
+                               [string]$Build = $ShellBuild, [string]$Source = "shell") {
+    $dir = Join-Path (Join-Path $Build $SubDir) ".lupdate"
     $json = Join-Path $dir "${Name}_lupdate_project.json"
     $in = Join-Path $dir "${Name}_lupdate_project.Release.cmake"
     $cml = Join-Path $Repo $CMakeLists
     # RUY-994: a build that ran out of disk leaves a 0-byte json or .Release.cmake with a fresh time: empty is stale.
     $stale = (-not (Test-Path $json)) -or (-not (Test-Path $in)) -or ((Get-Item $json).Length -eq 0) -or ((Get-Item $in).Length -eq 0) -or ((Get-Item $cml).LastWriteTime -gt (Get-Item $json).LastWriteTime)
     if (-not $stale) { return $json }
-    if ((Test-Path (Join-Path $ShellBuild "CMakeCache.txt")) -and ((-not (Test-Path $in)) -or (Get-Item $in).Length -eq 0 -or (Get-Item $cml).LastWriteTime -gt (Get-Item $in).LastWriteTime)) {
-        & $script:CMake -S (Join-Path $Repo "shell") -B $ShellBuild | Out-Null
+    if ((Test-Path (Join-Path $Build "CMakeCache.txt")) -and ((-not (Test-Path $in)) -or (Get-Item $in).Length -eq 0 -or (Get-Item $cml).LastWriteTime -gt (Get-Item $in).LastWriteTime)) {
+        & $script:CMake -S (Join-Path $Repo $Source) -B $Build | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Host "    CMake reconfigure failed (exit $LASTEXITCODE)" -ForegroundColor Red; return $json }
     }
     $gen = Join-Path $QtDir "lib\cmake\Qt6LinguistTools\GenerateLUpdateProject.cmake"
@@ -1186,10 +1202,16 @@ function Test-LUpdateProjectSelfCheck {
 }
 
 # The rules live in scripts\lint-translations.ps1 (shared with CI).
+# The apps' catalogues (RUY-1408) need the apps' builds (Test-Apps runs first).
 function Test-Translations {
-    Step "translation lint (shell\i18n and RuyaKit's shell\kit\i18n are current with the sources and complete)"
+    Step "translation lint (shell\i18n, RuyaKit's shell\kit\i18n and the apps' i18n are current with the sources and complete)"
+    $dirs = @((Join-Path $Repo "shell\i18n"), (Join-Path $Repo "shell\kit\i18n"))
     $projects = @((Update-LUpdateProject), (Update-LUpdateProject -SubDir "kit" -Name "ruyakit" -CMakeLists "shell\kit\CMakeLists.txt"))
-    & (Join-Path $PSScriptRoot "lint-translations.ps1") -LUpdateProject $projects
+    foreach ($app in $Apps) {
+        $dirs += Join-Path (Join-Path $Repo $app.Dir) "i18n"
+        $projects += Update-LUpdateProject -Name $app.Project -CMakeLists "$($app.Dir)\CMakeLists.txt" -Build (Get-AppBuild $app) -Source $app.Dir
+    }
+    & (Join-Path $PSScriptRoot "lint-translations.ps1") -I18nDir $dirs -LUpdateProject $projects
     Record "translation lint" ($LASTEXITCODE -eq 0)
 }
 
@@ -1769,7 +1791,32 @@ function Test-KitBoundary {
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1")
     Record "kit boundary lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1") -SelfTest
-    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename and a source in both modules are caught)" ($LASTEXITCODE -eq 0)
+    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename and a source in both modules are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
+}
+
+# RUY-1408: the QML lints read the first-party apps by default (apps\<app>\qml, apps\<app>\tests). Each lint runs
+# with only -Root on a temporary repo whose one finding is in an app, and must find it.
+function Test-AppLintCoverage {
+    Step "App lint coverage self-check (the QML lints read apps\*, RUY-1408)"
+    $cases = [ordered]@{
+        "lint-tokens.ps1" = @("apps\demo\qml\Bad.qml", "import QtQuick`nRectangle { color: `"#336699`" }`n")
+        "lint-glyph-actions.ps1" = @("apps\demo\qml\Bad.qml", "import QtQuick`nItem {`n    readonly property var hints: [{ button: `"A`", text: qsTr(`"Select`") }]`n}`n")
+        "lint-setting-notes.ps1" = @("apps\demo\qml\BadPane.qml", "import QtQuick`nItem {`n    Text {`n        font.pixelSize: Theme.typeCaption * u`n        wrapMode: Text.Wrap`n    }`n}`n")
+        "lint-qml-members.ps1" = @("apps\demo\tests\tst_bad.qml", "import QtQuick`nItem {`n    readonly property string state: `"x`"`n}`n")
+        "lint-tests.ps1" = @("apps\demo\tests\tst_bad.qml", "import QtTest`nTestCase {`n    function test_x() {`n        while (!list.activeFocus)`n            keyClick(Qt.Key_Down)`n    }`n}`n")
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    foreach ($lint in $cases.Keys) {
+        $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-app-lints-" + [guid]::NewGuid().ToString("N"))
+        foreach ($d in "shell\qml", "shell\kit\qml", "shell\tests") { New-Item -ItemType Directory -Force (Join-Path $fx $d) | Out-Null }
+        $file = Join-Path $fx $cases[$lint][0]
+        New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
+        [IO.File]::WriteAllText($file, $cases[$lint][1], $utf8)
+        & (Join-Path $PSScriptRoot $lint) -Root $fx 6>&1 | Out-Null
+        $found = ($LASTEXITCODE -eq 1)
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+        Record "app lint coverage self-check ($lint finds a finding planted in $($cases[$lint][0]))" $found
+    }
 }
 
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check
@@ -1794,6 +1841,7 @@ function Test-ScriptSelfChecks {
     Step "Shots filter and retry self-check (RUY-511)"
     Test-ShotsFilterAndRetry
     Test-QmlNameParsing
+    Test-AppLintCoverage
     Test-Duplicates
     Test-KitBoundary
     Test-SharedHomes
@@ -1845,7 +1893,6 @@ function Do-Shell {
     Test-SpecComponents
     Test-SoundThemes
     Test-FontCoverage
-    Test-Translations
     Test-QmlTests
     Test-TestMembers
     Step "qmllint (module context)"
@@ -1859,6 +1906,9 @@ function Do-Shell {
     Record "qmllint (RuyaKit)" ($kitLint.ExitCode -eq 0)
     Test-QmlLintCapture
     Test-RuyaKitModule
+    Test-Apps
+    # After Test-Apps: the apps' catalogues need their builds.
+    Test-Translations
     # T-462: the probe path of `shots` (a window that presents no frames stops it), without a display:
     # the window is never shown, so the probe must report "no frames" even though offscreen draws.
     Step "Display probe self-check (no frames -> asleep)"
@@ -1878,9 +1928,7 @@ function Do-Shell {
 # against api\dbus\org.ruyaos.Platform1.xml and the facades against the table.
 function Test-RuyaKitModule {
     Step "RuyaKit and RuyaPlatform dynamic modules (shell\kit alone, SHARED; their tests offscreen)"
-    $kitBuild = Join-Path $Repo "shell\build-kit-win"
-    Initialize-CMakeBuild "cmake configure (RuyaKit alone)" (Join-Path $Repo "shell\kit") $kitBuild
-    Invoke-Native "cmake build (RuyaKit alone)" { & $script:CMake --build $kitBuild --config Release -- -m '-v:minimal' -nologo }
+    Build-RuyaKitModule
     if ($LASTEXITCODE -ne 0) { return }
     $tests = [ordered]@{
         "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
@@ -1889,17 +1937,79 @@ function Test-RuyaKitModule {
         "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
     }
     foreach ($exe in $tests.Keys) {
-        $log = Join-Path $kitBuild "ruya-$exe.txt"
-        $saved = @{ QPA = $env:QT_QPA_PLATFORM; Services = $env:RUYA_SERVICES }
-        $env:QT_QPA_PLATFORM = "offscreen"; $env:RUYA_SERVICES = "mock"
-        try {
-            & (Join-Path $kitBuild "Release\$exe.exe") -o "$log,txt" | Out-Null
-            $code = $LASTEXITCODE
-        } finally {
-            $env:QT_QPA_PLATFORM = $saved.QPA; $env:RUYA_SERVICES = $saved.Services
-        }
-        Get-Content $log | Where-Object { $_ -match '^(FAIL|XPASS|SKIP|Totals)|failure location|QWARN|QCRITICAL' } | ForEach-Object { Write-Host "    $_" }
-        Record $tests[$exe] ($code -eq 0)
+        Invoke-OffscreenTestExe (Join-Path $KitBuild "Release\$exe.exe") (Join-Path $KitBuild "ruya-$exe.txt") $tests[$exe]
+    }
+}
+
+# Configures (once) and builds RuyaKit and RuyaPlatform alone into $KitBuild; $LASTEXITCODE is the build's.
+# Call it as a statement: the tools' output goes to the console.
+function Build-RuyaKitModule {
+    Initialize-CMakeBuild "cmake configure (RuyaKit alone)" (Join-Path $Repo "shell\kit") $KitBuild
+    Invoke-Native "cmake build (RuyaKit alone)" { & $script:CMake --build $KitBuild --config Release -- -m '-v:minimal' -nologo }
+}
+
+# Runs one Qt Quick test executable offscreen on the mock services, prints the failures and totals of its log
+# and records the run under -Label (the kit's runners, an app's).
+function Invoke-OffscreenTestExe([string]$Exe, [string]$Log, [string]$Label) {
+    $saved = @{ QPA = $env:QT_QPA_PLATFORM; Services = $env:RUYA_SERVICES }
+    $env:QT_QPA_PLATFORM = "offscreen"; $env:RUYA_SERVICES = "mock"
+    try {
+        & $Exe -o "$Log,txt" | Out-Null
+        $code = $LASTEXITCODE
+    } finally {
+        $env:QT_QPA_PLATFORM = $saved.QPA; $env:RUYA_SERVICES = $saved.Services
+    }
+    if (Test-Path -LiteralPath $Log) {
+        Get-Content $Log | Where-Object { $_ -match '^(FAIL|XPASS|SKIP|Totals)|failure location|QWARN|QCRITICAL' } | ForEach-Object { Write-Host "    $_" }
+    }
+    Record $Label ($code -eq 0)
+}
+
+# The first-party apps (RUY-1408). An app's executables load ruyakit.dll and ruyaplatform.dll (the kit build's
+# Release folder) the way the runtime extension's library folder serves them; the kit's own tests sit beside them.
+function Use-KitLibraries {
+    $lib = Join-Path $KitBuild "Release"
+    if (-not ($env:PATH -like "*$lib;*")) { $env:PATH = "$lib;$env:PATH" }
+}
+function Get-AppBuild($App) { return (Join-Path (Join-Path $Repo $App.Dir) "build-win") }
+
+# Configures (once) and builds every app against the kit's build (RUYAKIT_IMPORT_DIR); needs Build-RuyaKitModule.
+function Build-Apps {
+    foreach ($app in $Apps) {
+        $build = Get-AppBuild $app
+        Initialize-CMakeBuild "cmake configure ($($app.Name))" (Join-Path $Repo $app.Dir) $build @("-DRUYAKIT_IMPORT_DIR=$($KitBuild -replace '\\','/')")
+        Invoke-Native "cmake build ($($app.Name))" { & $script:CMake --build $build --config Release -- -m '-v:minimal' -nologo }
+    }
+}
+
+# Each app: its Qt Quick tests offscreen on the mocks, qmllint in its module context (zero warnings) and the test
+# member lint over its tests (with a planted unexposed read that must be caught in the app's module context).
+function Test-Apps {
+    Step "First-party apps (apps\*: build on the kit's build, tests offscreen, qmllint, test member lint)"
+    if (-not (Test-Path (Join-Path $KitBuild "Release\ruyakit.dll"))) { Record "apps (no kit build to build them on)" $false; return }
+    Use-KitLibraries
+    Build-Apps
+    $memberLint = Join-Path $PSScriptRoot "lint-test-members.ps1"
+    foreach ($app in $Apps) {
+        $build = Get-AppBuild $app
+        $exe = Join-Path $build "Release\$($app.Test).exe"
+        if (-not (Test-Path $exe)) { Record "$($app.Name) tests (no $($app.Test).exe: the build failed)" $false; continue }
+        Invoke-OffscreenTestExe $exe (Join-Path $build "ruya-$($app.Test).txt") "$($app.Name) tests ($($app.Test), offscreen, mock services)"
+        $rsp = Join-Path $build ".rcc\qmllint\$($app.Module).rsp"
+        $lint = Invoke-QmlLint "@$rsp"
+        if ($lint.Text) { Write-Host $lint.Text }
+        Record "qmllint ($($app.Name))" ($lint.ExitCode -eq 0)
+        & $memberLint -RspFile $rsp -TestDir (Join-Path (Join-Path $Repo $app.Dir) "tests") -CanaryType Theme
+        Record "test member lint ($($app.Name)'s tests)" ($LASTEXITCODE -eq 0)
+        # Self-check: in the app's module context, a test that reads a member a Platform1 binding does not
+        # expose is caught (the lint sees RuyaPlatform there, not only the shell's types).
+        $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-app-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $fx | Out-Null
+        [IO.File]::WriteAllText((Join-Path $fx "tst_bad.qml"), "import QtQuick`nimport QtTest`nimport RuyaKit`nimport RuyaPlatform`nTestCase {`n    name: `"Fixture`"`n    function test_x() { verify(Lifecycle.noSuchMember) }`n}`n", (New-Object System.Text.UTF8Encoding($false)))
+        & $memberLint -RspFile $rsp -TestDir $fx -CanaryType Theme 6>&1 | Out-Null
+        $rejected = ($LASTEXITCODE -eq 1)
+        Remove-Item -Recurse -Force $fx
+        Record "test member lint self-check ($($app.Name): an unexposed Lifecycle member is rejected)" $rejected
     }
 }
 
@@ -2066,6 +2176,20 @@ switch ($Command) {
                         if ($ShotFiles.Count -eq 0) { Remove-Item (Join-Path $Repo "output\shell-shots\*.png") -ErrorAction SilentlyContinue }
                         Step "Qt Quick tests with screenshots"
                         Run-QmlTests (Join-Path $Repo "output\shell-shots") $null $ShotFiles
+                        # The apps' screenshots (RUY-1408), into the same folder, on an unfiltered run (a file
+                        # filter names shell\tests files).
+                        if ($ShotFiles.Count -eq 0) {
+                            Step "App screenshots (apps\*, built on the kit's build)"
+                            Build-RuyaKitModule
+                            if ($LASTEXITCODE -eq 0) {
+                                Use-KitLibraries
+                                Build-Apps
+                                foreach ($app in $Apps) {
+                                    Run-QmlTests (Join-Path $Repo "output\shell-shots") $null @() -Exe (Join-Path (Get-AppBuild $app) "Release\$($app.Test).exe") `
+                                        -TestDir (Join-Path (Join-Path $Repo $app.Dir) "tests") -Label "$($app.Name) tests"
+                                }
+                            }
+                        }
                         Save-ReviewCopies (Join-Path $Repo "output\shell-shots")
                         Write-Host "    screenshots: $(Join-Path $Repo 'output\shell-shots') (half size for review: review\)"
                         # Which code the PNGs show (lead-30: review shots older than the last commit were

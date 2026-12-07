@@ -10,11 +10,14 @@
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and
 # on pwsh (Linux). Exit code 0 = clean, 1 = findings.
 #
-#   .\scripts\lint-tests.ps1 [-TestDir <dir>]
-param([string]$TestDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/tests"))
+#   .\scripts\lint-tests.ps1 [-TestDir <dir>[,<dir>]] [-Root <repo>]
+#   (default: shell/tests and every app's apps/<app>/tests, RUY-1408, of -Root, this repo)
+param([string[]]$TestDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
+. (Join-Path $PSScriptRoot "lib-qml-text.ps1")
+if (-not $TestDir) { $TestDir = @(Join-Path $Root "shell/tests") + @(Get-AppFolders $Root "tests") }
 
 $findings = 0
-foreach ($file in Get-ChildItem -Path $TestDir -Filter *.qml) {
+foreach ($file in @($TestDir | ForEach-Object { Get-ChildItem -Path $_ -Filter *.qml })) {
     $lines = @(Get-Content -LiteralPath $file.FullName -Encoding UTF8)
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -notmatch '\bwhile\s*\(') { continue }

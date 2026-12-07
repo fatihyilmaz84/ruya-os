@@ -171,3 +171,9 @@ void RomsManage::mockReset()
     if (auto *mock = mockBackend<MockRomsManageBackend>())
         mock->reset();
 }
+
+void RomsManage::mockClear()
+{
+    if (auto *mock = mockBackend<MockRomsManageBackend>())
+        mock->clear();
+}

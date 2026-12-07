@@ -58,6 +58,8 @@ public:
     // app, "roms.manage" is denied). mockFail(member, status): a member answers `status` until
     // mockFail(member, ""). mockAnswer(status): the shell's answer to the open request; false when none
     // is open. mockOpenRequest(): its id, "" when none. mockReset(): all of it back to the start.
+    // mockClear(): an empty collection (a first run's library; the mock starts with five entries), the
+    // systems kept; EntriesChanged names the removed ids (RUY-1408).
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
@@ -65,6 +67,7 @@ public:
     Q_INVOKABLE bool mockAnswer(const QString &status);
     Q_INVOKABLE QString mockOpenRequest() const;
     Q_INVOKABLE void mockReset();
+    Q_INVOKABLE void mockClear();
 
 signals:
     void listEntriesFinished(int call, const QString &status, const QVariantList &entries);

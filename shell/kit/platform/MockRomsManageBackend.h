@@ -52,6 +52,9 @@ public:
     bool answer(const QString &status);
     QString openRequest() const { return m_open.id; }
     void reset();
+    // Empties the collection (a first run's library): no entry, the systems stay; EntriesChanged names the
+    // removed ids, as a Delete's does.
+    void clear();
 
 private:
     struct Request

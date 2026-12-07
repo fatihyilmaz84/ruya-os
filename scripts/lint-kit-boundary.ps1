@@ -10,7 +10,11 @@
 #   (d) a kit .h/.cpp outside shell/kit/platform that includes a QtNetwork or QtDBus header (`<QNetwork...>`,
 #       `<QtNetwork/...>`, `<QDBus...>`, `<QtDBus>`; RUY-1480, ADR-015 A3.1/A3.4): Qt6::Qml carries Qt::Network
 #       publicly, so such an include would compile; the kit gets bytes from the network through the host's art
-#       fetchers, and only the platform module (shell/kit/platform, Kit-4) may speak D-Bus.
+#       fetchers, and only the platform module (shell/kit/platform, Kit-4) may speak D-Bus;
+#   (e) an app under apps/ (RUY-1408) that reaches the shell instead of the kit: a .qml/.js file that imports
+#       RuyaShell, a .h/.cpp that includes a shell header (named like a header under shell/src or
+#       shell/compositor, or a path through shell/src), or a file (.qml, .js, .h, .cpp) named like one under
+#       shell/qml, shell/src or shell/kit: a copy (main.cpp excepted, every program has its own).
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -122,6 +126,33 @@ function Invoke-Lint([string]$repo) {
             if ($inKit.ContainsKey($p.ToLowerInvariant())) { $findings.Add("shell/CMakeLists.txt lists $(Get-Rel $p $repo), a source of the RuyaKit module (shell/kit/CMakeLists.txt)") }
         }
     }
+
+    # (e) the apps: the console's code through the kit's modules only, and no copy of a shell or kit file.
+    $apps = Join-Path $repo "apps"
+    if (Test-Path $apps) {
+        $consoleNames = @{}
+        foreach ($k in $shellNames.Keys) { $consoleNames[$k] = $shellNames[$k] }
+        foreach ($f in ($kitFiles | Where-Object { $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) { $consoleNames[$f.Name] = Get-Rel $f.FullName $repo }
+        $appFiles = @(Get-ChildItem $apps -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' -and $_.Extension -in @(".qml", ".js", ".h", ".cpp") })
+        foreach ($f in $appFiles) {
+            $rel = Get-Rel $f.FullName $repo
+            if ($consoleNames.ContainsKey($f.Name) -and $f.Name -ne "main.cpp") {
+                $findings.Add("${rel}: $($f.Name) is also $($consoleNames[$f.Name]); an app uses the kit's component (or names its own file differently), never a copy")
+            }
+            if ($f.Extension -eq ".qml" -or $f.Extension -eq ".js") {
+                $code = ConvertTo-CodeOnly ([IO.File]::ReadAllText($f.FullName))
+                foreach ($m in $ImportRe.Matches($code)) { $findings.Add("${rel}:$(Get-LineOf $code $m.Index): imports RuyaShell; an app imports RuyaKit and RuyaPlatform, the shell's module is not where an app runs") }
+            } else {
+                $code = [IO.File]::ReadAllText($f.FullName)
+                foreach ($m in $IncludeRe.Matches($code)) {
+                    $name = Split-Path -Leaf $m.Groups[2].Value
+                    if (($shellHeaders.ContainsKey($name) -and -not $kitNames.ContainsKey($name)) -or $m.Groups[2].Value -match '(^|[\\/])shell[\\/]src[\\/]') {
+                        $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes the shell header $($m.Groups[2].Value); an app uses the kit's API (RuyaKit.h) only")
+                    }
+                }
+            }
+        }
+    }
     return $findings
 }
 
@@ -146,6 +177,10 @@ if ($SelfTest) {
         Write-Fx "shell/qml/Page.qml" "import QtQuick`nimport RuyaShell`nItem { opacity: DeviceSettings.reducedMotion ? 1 : 0 }`n"
         Write-Fx "shell/src/settings/DeviceSettings.h" "#pragma once`n"
         Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell SOURCES src/settings/DeviceSettings.h QML_FILES qml/Page.qml)`nadd_subdirectory(kit)`n"
+        Write-Fx "shell/src/main.cpp" "#include `"DeviceSettings.h`"`n"
+        # (e) A clean app: the kit's modules and its API header, a main.cpp of its own, prose naming RuyaShell.
+        Write-Fx "apps/demo/qml/DemoPage.qml" "import QtQuick`nimport RuyaKit`n// not RuyaShell: the shell's module is not where an app runs`nItem { opacity: Theme.dimOpacity }`n"
+        Write-Fx "apps/demo/src/main.cpp" "#include `"Kit.h`"`n#include <QGuiApplication>`n"
     }
     $cases = [ordered]@{
         "a member access on a shell singleton" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nQtObject { readonly property real s: Display.uiScaleFactor }`n" }, 'reads Display\.\*')
@@ -156,6 +191,11 @@ if ($SelfTest) {
         "a QtNetwork include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <QNetworkReply>`n" }, 'includes QNetworkReply, a QtNetwork or QtDBus header')
         "a QtDBus include in the kit" = @({ Write-Fx "shell/kit/src/Bad.h" "#include <QtDBus/qdbusconnection.h>`n" }, 'includes QtDBus/qdbusconnection\.h, a QtNetwork or QtDBus header')
         "a source in both CMake modules" = @({ Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell QML_FILES qml/Page.qml kit/qml/Tok.qml)`n" }, 'lists shell/kit/qml/Tok\.qml, a source of the RuyaKit module')
+        "an app that imports RuyaShell" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaShell`nItem {}`n" }, '^apps/demo/qml/Bad\.qml:2: imports RuyaShell')
+        "an app that includes a shell header" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"DeviceSettings.h`"`n" }, '^apps/demo/src/Bad\.cpp:1: includes the shell header DeviceSettings\.h')
+        "an app that includes through shell/src" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"../../shell/src/x/Thing.h`"`n" }, 'includes the shell header \.\./\.\./shell/src/x/Thing\.h')
+        "an app file copied from shell/qml" = @({ Write-Fx "apps/demo/qml/Page.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Page\.qml: Page\.qml is also shell/qml/Page\.qml')
+        "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
     try {
         Reset-Fx
@@ -180,8 +220,8 @@ if ($SelfTest) {
 $found = @(Invoke-Lint ([IO.Path]::GetFullPath($Root)))
 foreach ($f in $found) { Write-Host "    $f" -ForegroundColor Yellow }
 if ($found.Count -gt 0) {
-    Write-Host "    shell/kit is RuyaKit, shared with apps: it reads the host through its adapters only (scripts/lint-kit-boundary.ps1)."
+    Write-Host "    shell/kit is RuyaKit, shared with apps: it reads the host through its adapters only, and an app reaches the console through the kit only (scripts/lint-kit-boundary.ps1)."
     exit 1
 }
-Write-Host "    ok: shell/kit reaches no shell code and shares no file with it"
+Write-Host "    ok: shell/kit reaches no shell code and shares no file with it; the apps reach the shell only through the kit"
 exit 0

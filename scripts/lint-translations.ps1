@@ -62,9 +62,10 @@ if ($SelfCheck) {
 }
 
 $Repo = Split-Path -Parent $PSScriptRoot
-# The shell's catalogues and RuyaKit's (RUY-1404): each its own folder and, with -LUpdateProject, its own
-# lupdate project (same order).
-if (-not $I18nDir) { $I18nDir = @((Join-Path (Join-Path $Repo "shell") "i18n"), (Join-Path (Join-Path (Join-Path $Repo "shell") "kit") "i18n")) }
+. (Join-Path $PSScriptRoot "lib-qml-text.ps1")
+# The shell's catalogues, RuyaKit's (RUY-1404) and every app's apps/<app>/i18n (RUY-1408): each its own folder
+# and, with -LUpdateProject, its own lupdate project (same order; dev.ps1 passes both lists).
+if (-not $I18nDir) { $I18nDir = @((Join-Path (Join-Path $Repo "shell") "i18n"), (Join-Path (Join-Path (Join-Path $Repo "shell") "kit") "i18n")) + @(Get-AppFolders $Repo "i18n") }
 if ($LUpdateProject -and $LUpdateProject.Count -ne $I18nDir.Count) {
     Write-Host "    -LUpdateProject needs one project per catalogue folder ($($I18nDir.Count))" -ForegroundColor Red
     exit 1

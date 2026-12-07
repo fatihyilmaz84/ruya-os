@@ -169,6 +169,17 @@ void MockRomsManageBackend::reset()
     m_nextId = 0;
 }
 
+void MockRomsManageBackend::clear()
+{
+    QStringList removed;
+    for (const QVariantMap &e : std::as_const(m_entries))
+        removed.append(e.value(QStringLiteral("id")).toString());
+    m_entries.clear();
+    m_ownTitles.clear();
+    if (!removed.isEmpty())
+        send("EntriesChanged", {QStringList(), removed, QStringList()});
+}
+
 bool MockRomsManageBackend::setRole(const QString &role)
 {
     if (role != QLatin1String("admin") && role != QLatin1String("standard") && role != QLatin1String("guest"))
