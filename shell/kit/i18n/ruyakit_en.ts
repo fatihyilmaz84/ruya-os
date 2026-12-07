@@ -4,7 +4,7 @@
 <context>
     <name>ArtCard</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+34"/>
+        <location filename="../qml/ArtCard.qml" line="+40"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -23,6 +23,15 @@
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
+    </message>
+</context>
+<context>
+    <name>ControlState</name>
+    <message>
+        <location filename="../qml/ControlState.qml" line="+11"/>
+        <source>%1, unavailable</source>
+        <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
+        <translation>%1, unavailable</translation>
     </message>
 </context>
 <context>
@@ -233,7 +242,7 @@
 <context>
     <name>SystemTile</name>
     <message numerus="yes">
-        <location filename="../qml/SystemTile.qml" line="20"/>
+        <location filename="../qml/SystemTile.qml" line="+18"/>
         <source>%n game(s)</source>
         <comment>A system tile: how many games the system holds</comment>
         <translation>

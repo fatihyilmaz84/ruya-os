@@ -27,7 +27,7 @@ FocusScope {
     implicitHeight: Theme.rowHeight * u
 
     Accessible.role: Accessible.Button
-    Accessible.name: text
+    Accessible.name: ControlState.accessibleName(text, dimmed)
     Accessible.focusable: true
 
     Rectangle {

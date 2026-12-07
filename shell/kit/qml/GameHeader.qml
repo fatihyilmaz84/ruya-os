@@ -14,8 +14,10 @@ import RuyaKit
 //             badge shows.
 //   line      the line under the badges ("" hides it): who made it, or what it is ("PlayStation · 2 discs")
 //   summary   up to two lines ("" hides it)
-//   actions   [{ key, text, primary, dimmed, name }]: the buttons. The primary ones (`PrimaryButton`, `dimmed` dims
-//             it and Accept still fires) come first, then the others (`SecondaryButton`), each group in its order.
+//   actions   [{ key, text, primary, dimmed, name }]: the buttons. The primary ones (`PrimaryButton`) come first, then
+//             the others (`SecondaryButton`), each group in its order. `dimmed` dims either and keeps its focus; Accept
+//             on a dimmed primary still fires `actionAccepted`, on a dimmed secondary it fires `actionBlocked` instead
+//             (the owner says why in a status line).
 //             The buttons are keyed: a new text or dimmed state keeps the button (and its focus); a primary button
 //             stays while there are as many primary actions, a secondary one while its key stays.
 //   status    [{ text, name, tone, bold, shown }]: the status lines; `tone` "" (`text`), "warning" (`warningText`)
@@ -27,6 +29,7 @@ import RuyaKit
 //   lineLabel, summaryLabel   the line's and the summary's Text, for an owner that names them
 //
 //   actionAccepted(key)   Accept on a button
+//   actionBlocked(key)    Accept on a dimmed secondary button
 //   actionFocused(item)   a button took the active focus (the page scrolls to the header, picks its hints)
 //   actionItems()         the buttons in focus order, for the page's focus grid
 //
@@ -49,6 +52,7 @@ Item {
     readonly property alias summaryLabel: summaryText
 
     signal actionAccepted(string key)
+    signal actionBlocked(string key)
     signal actionFocused(Item item)
 
     readonly property real columnWidth: 960 * u // token-ok: component-local, 04 §5 "Game header" (left column)
@@ -171,7 +175,9 @@ Item {
                         height: Theme.rowHeight * header.u
                         u: header.u
                         text: action.text ?? ""
+                        dimmed: action.dimmed === true
                         onAccepted: header.actionAccepted(modelData)
+                        onBlocked: header.actionBlocked(modelData)
                         onActiveFocusChanged: if (activeFocus) header.actionFocused(secondary)
                     }
                 }
