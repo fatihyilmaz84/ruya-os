@@ -481,6 +481,13 @@ Item {
             compare(button.blocks, 1)
         }
 
+        // The key repeat of a key held down, which a test key click cannot send.
+        function repeatKey(button) {
+            const event = { key: Qt.Key_Return, isAutoRepeat: true, accepted: false }
+            ControlState.press(button, event)
+            verify(event.accepted, "a repeat is taken by the button, not left to its owner")
+        }
+
         function test_a_held_key_gives_one_blocked_or_one_accepted_data() {
             return [{ tag: "primary", which: "primary" }, { tag: "secondary", which: "secondary" }]
         }
@@ -489,22 +496,17 @@ Item {
             const button = row[data.which]
             button.forceActiveFocus()
             tryVerify(() => button.activeFocus)
-            const repeat = () => {
-                const event = { key: Qt.Key_Return, isAutoRepeat: true, accepted: false }
-                ControlState.press(button, event)
-                verify(event.accepted, "a repeat is taken by the button, not left to its owner")
-            }
             button.dimmed = true
             keyPress(Qt.Key_Return)
-            repeat()
-            repeat()
+            repeatKey(button)
+            repeatKey(button)
             keyRelease(Qt.Key_Return)
             compare(button.blocks, 1, "a dimmed key held down is one blocked()")
             compare(button.accepts, 0)
             compare(outer.leaked, [], "the press is the button's")
             button.dimmed = false
             keyPress(Qt.Key_Return)
-            repeat()
+            repeatKey(button)
             keyRelease(Qt.Key_Return)
             compare(button.accepts, 1, "and one accepted() when it is not dimmed")
             compare(button.blocks, 1)
