@@ -242,6 +242,15 @@ Page {
         return false
     }
 
+    // The status line of the sizes before an install: "Download 1.2 GB · 3.4 GB on disk", either half, or "".
+    readonly property string downloadLine: {
+        const download = (app.downloadSize ?? 0) > 0 ? Storage.formatBytes(app.downloadSize) : ""
+        const disk = (app.installedSize ?? 0) > 0 ? Storage.formatBytes(app.installedSize) : ""
+        return download !== "" && disk !== "" ? qsTr("Download %1 · %2 on disk").arg(download).arg(disk)
+             : download !== "" ? qsTr("Download %1").arg(download)
+             : disk !== "" ? qsTr("%1 on disk").arg(disk) : ""
+    }
+
     function secondaryText(key) {
         switch (key) {
         case "update": return qsTr("Update")
@@ -596,12 +605,7 @@ Page {
     // The rows of focus stops now on the page: the buttons, This app can, the facts two by two, Uninstall.
     function stopRows() {
         const rows = []
-        const buttons = []
-        const primaryItem = primaryButtons.itemAt(0)
-        if (primaryItem)
-            buttons.push(primaryItem)
-        for (let i = 0; i < secondaryButtons.count; ++i)
-            buttons.push(secondaryButtons.itemAt(i))
+        const buttons = header.actionItems()
         if (buttons.length > 0)
             rows.push(buttons)
         if (trustShown && trustRow.opensSheet)
@@ -697,15 +701,6 @@ Page {
         { action: "back", text: qsTr("Back") }
     ]
 
-    // A line of the header's status block.
-    component Status: Text {
-        width: 960 * page.u
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.typeCaption * page.u
-        wrapMode: Text.Wrap
-    }
-
     // The viewport clips the scrolled column and spans the whole screen width: it reaches the safe-area margin
     // past the content's left and right edges, and the column is inset by as much, so the content stays at
     // x 96..1824 while focus rings and grown cards draw freely past it, and a row (Screenshots) can run to the
@@ -755,272 +750,134 @@ Page {
                 NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
             }
 
-            // ---- Header ----
-            Item {
+            // ---- Header (RuyaKit's GameHeader: badges, line, buttons, status lines, art) ----
+            GameHeader {
                 id: header
                 width: parent.width
-                height: Math.max(396 * page.u, left.height)
+                u: page.u
 
-                Column {
-                    id: left
-                    width: 960 * page.u
-
-                    Row {
-                        id: badges
-                        spacing: Theme.spaceXs * page.u
-                        height: 36 * page.u
-                        visible: page.hasRecord || page.isSteam || page.isRom || page.running || page.hasUpdate
-
-                        Badge {
-                            id: sourceBadge
-                            objectName: "detailSource"
-                            visible: page.hasRecord || page.isSteam || page.isRom
-                            u: page.u
-                            text: page.hasRecord ? page.sourceText(page.app.source ?? "")
-                                                 : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam")
-                            kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral"
-                        }
-                        Badge {
-                            objectName: "detailUnavailable"
-                            visible: page.isRom && InstallationText.unavailable(page.item)
-                            u: page.u
-                            text: qsTr("Unavailable", "A card's state pill: the game's files are not connected")
-                        }
-                        Badge {
-                            id: ageBadge
-                            objectName: "detailAge"
-                            visible: page.hasRecord
-                            u: page.u
-                            text: page.ageText(page.app.ageRating ?? "")
-                        }
-                        Badge {
-                            id: runningBadge
-                            objectName: "detailRunning"
-                            visible: page.running
-                            u: page.u
-                            kind: "success"
-                            text: qsTr("Running")
-                        }
-                        Badge {
-                            id: updateBadge
-                            objectName: "detailUpdateBadge"
-                            visible: page.hasUpdate
-                            u: page.u
-                            kind: "info"
-                            text: qsTr("Update ready")
-                        }
-                    }
-
-                    Text {
-                        objectName: "detailDeveloper"
-                        visible: text !== ""
-                        width: parent.width
-                        topPadding: Theme.spaceS * page.u
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        // A game installed more than once says which installation Play uses (RUY-137).
-                        text: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : InstallationText.romLine(page.item),
-                               page.installations.length > 1 ? InstallationText.playUses(page.installations) : ""].filter(t => t !== "").join(" · ")
-                        color: Theme.text
-                        font.pixelSize: Theme.typeBody * page.u
-                    }
-
-                    Row {
-                        objectName: "detailControllerLine"
-                        visible: page.hasRecord
-                        topPadding: Theme.spaceXs * page.u
-                        height: 40 * page.u + topPadding
-                        spacing: Theme.spaceXs * page.u
-
-                        Icon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            u: page.u
-                            name: "sports_esports"
-                        }
-                        Text {
-                            objectName: "detailController"
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: page.controllerText(page.app.controller ?? "none")
-                            color: Theme.text
-                            font.pixelSize: Theme.typeCaption * page.u
-                        }
-                    }
-
-                    Text {
-                        objectName: "detailSummary"
-                        visible: page.hasRecord && text !== ""
-                        width: parent.width
-                        topPadding: Theme.spaceS * page.u
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: 40 * page.u
-                        text: page.app.summary ?? ""
-                        color: Theme.text
-                        font.pixelSize: Theme.typeBody * page.u
-                    }
-
-                    // The buttons, or the message that there are none.
-                    Item {
-                        id: buttonArea
-                        width: parent.width
-                        visible: page.primaryKind !== "" || page.noLaunch
-                        height: visible ? Theme.rowHeight * page.u + (Theme.spaceXl - Theme.spaceS) * page.u : 0
-
-                        Row {
-                            id: buttonRow
-                            y: (Theme.spaceXl - Theme.spaceS) * page.u
-                            spacing: Theme.spaceM * page.u
-
-                            Repeater {
-                                id: primaryButtons
-                                model: page.primaryKind !== "" ? 1 : 0
-                                delegate: PrimaryButton {
-                                    objectName: "detailPrimary"
-                                    width: Math.max(280 * page.u, implicitWidth)
-                                    height: Theme.rowHeight * page.u
-                                    u: page.u
-                                    text: page.primaryText()
-                                    dimmed: page.primaryDimmed()
-                                    onAccepted: page.press(page.primaryKind)
-                                    onActiveFocusChanged: if (activeFocus) page.stopFocused(header, false)
-                                }
-                            }
-                            Repeater {
-                                id: secondaryButtons
-                                model: page.secondaryKeys !== "" ? page.secondaryKeys.split("|") : []
-                                delegate: SecondaryButton {
-                                    id: secondary
-                                    required property string modelData
-                                    objectName: "detail_" + modelData
-                                    width: Math.max(280 * page.u, implicitWidth)
-                                    height: Theme.rowHeight * page.u
-                                    u: page.u
-                                    text: page.secondaryText(modelData)
-                                    onAccepted: page.press(modelData)
-                                    onActiveFocusChanged: if (activeFocus) page.stopFocused(header, false)
-                                }
-                            }
-                        }
-
-                        // No launch path (a Steam game): a message in place of the buttons.
-                        SettingRow {
-                            objectName: "detailNoLaunch"
-                            visible: page.noLaunch && page.primaryKind === ""
-                            y: (Theme.spaceXl - Theme.spaceS) * page.u
-                            width: parent.width
-                            u: page.u
-                            kind: "info"
-                            enabled: false
-                            label: qsTr("Start this game from Steam for now.")
-                        }
-                    }
-
-                    // Who signed the package (a .play app), below the buttons as it is in the focus order: Down from Play lands here.
-                    Item {
-                        width: parent.width
-                        visible: page.trustShown
-                        height: visible ? trustRow.height + Theme.spaceM * page.u : 0
-
-                        TrustRow {
-                            id: trustRow
-                            objectName: "detailTrustRow"
-                            y: Theme.spaceM * page.u
-                            u: page.u
-                            info: page.playInfo
-                            onActivated: signerSheet.open(page.playInfo, trustRow)
-                            onActiveFocusChanged: if (activeFocus) page.stopFocused(header, false)
-                        }
-                    }
-
-                    Item {
-                        width: parent.width
-                        visible: page.working
-                        height: visible ? 2 * Theme.spaceS * page.u : 0
-
-                        ProgressBar {
-                            objectName: "detailProgress"
-                            fillName: "detailProgressFill"
-                            visible: page.working
-                            y: Theme.spaceS * page.u
-                            width: parent.width
-                            u: page.u
-                            trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
-                            value: (page.job ? page.job.percent : 0) / 100
-                        }
-                    }
-
-                    Column {
-                        id: status
-                        width: parent.width
-                        topPadding: Theme.spaceS * page.u
-                        spacing: Theme.spaceXs * page.u
-
-                        Status {
-                            objectName: "detailPhase"
-                            visible: page.working
-                            text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0)
-                        }
-                        Status {
-                            objectName: "detailDownload"
-                            visible: text !== "" && !page.working && !page.installed
-                            readonly property string download: (page.app.downloadSize ?? 0) > 0 ? Storage.formatBytes(page.app.downloadSize) : ""
-                            readonly property string disk: (page.app.installedSize ?? 0) > 0 ? Storage.formatBytes(page.app.installedSize) : ""
-                            text: download !== "" && disk !== "" ? qsTr("Download %1 · %2 on disk").arg(download).arg(disk)
-                                : download !== "" ? qsTr("Download %1").arg(download)
-                                : disk !== "" ? qsTr("%1 on disk").arg(disk) : ""
-                        }
-                        Status {
-                            objectName: "detailUpdateReady"
-                            visible: page.hasUpdate && !page.working
-                            text: (page.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(page.app.version) : qsTr("Update ready")
-                        }
-                        // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
-                        Status {
-                            objectName: "detailCompat"
-                            visible: !page.compatible
-                            text: page.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS")
-                            font.weight: Theme.weightDemiBold
-                        }
-                        Status {
-                            objectName: "detailUpdateAdds"
-                            visible: page.newPermissions.length > 0
-                            text: qsTr("The update adds: %1").arg(page.newPermissions.map(p => PermissionText.words(p)).join(", "))
-                            color: page.addsHighRisk ? Theme.warningText : Theme.text
-                        }
-                        Status {
-                            objectName: "detailAdminNote"
-                            visible: page.needsAdminPin
-                            text: page.installed ? qsTr("An admin's PIN is needed to update this app.")
-                                                 : qsTr("An admin's PIN is needed to install this app.")
-                        }
-                        Status {
-                            objectName: "detailStoreDown"
-                            visible: page.storeDown && !page.noLaunch
-                            text: qsTr("Store details are unavailable right now.")
-                        }
-                        Status {
-                            objectName: "detailError"
-                            visible: page.errorText.length > 0
-                            text: page.errorText
-                            color: Theme.errorText
-                        }
-                    }
+                badges: [
+                    { name: "detailSource", shown: page.hasRecord || page.isSteam || page.isRom,
+                      text: page.hasRecord ? page.sourceText(page.app.source ?? "") : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
+                      kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral" },
+                    { name: "detailUnavailable", shown: page.isRom && InstallationText.unavailable(page.item),
+                      text: qsTr("Unavailable", "A card's state pill: the game's files are not connected") },
+                    { name: "detailAge", shown: page.hasRecord, text: page.ageText(page.app.ageRating ?? "") },
+                    { name: "detailRunning", shown: page.running, kind: "success", text: qsTr("Running") },
+                    { name: "detailUpdateBadge", shown: page.hasUpdate, kind: "info", text: qsTr("Update ready") }
+                ]
+                // A game installed more than once says which installation Play uses (RUY-137).
+                line: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : InstallationText.romLine(page.item),
+                       page.installations.length > 1 ? InstallationText.playUses(page.installations) : ""].filter(t => t !== "").join(" · ")
+                lineLabel.objectName: "detailDeveloper"
+                summary: page.hasRecord ? (page.app.summary ?? "") : ""
+                summaryLabel.objectName: "detailSummary"
+                // The buttons by state: the primary one, then the secondary ones (keys only change the buttons).
+                actions: {
+                    const list = []
+                    if (page.primaryKind !== "")
+                        list.push({ key: page.primaryKind, name: "detailPrimary", primary: true, text: page.primaryText(), dimmed: page.primaryDimmed() })
+                    for (const key of page.secondaryKeys !== "" ? page.secondaryKeys.split("|") : [])
+                        list.push({ key: key, name: "detail_" + key, text: page.secondaryText(key) })
+                    return list
                 }
+                onActionAccepted: key => page.press(key)
+                onActionFocused: page.stopFocused(header, false)
 
-                AppArt {
-                    id: art
+                status: [
+                    { name: "detailPhase", shown: page.working,
+                      text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0) },
+                    { name: "detailDownload", shown: page.downloadLine !== "" && !page.working && !page.installed, text: page.downloadLine },
+                    { name: "detailUpdateReady", shown: page.hasUpdate && !page.working,
+                      text: (page.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(page.app.version) : qsTr("Update ready") },
+                    // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
+                    { name: "detailCompat", shown: !page.compatible, bold: true,
+                      text: page.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
+                    { name: "detailUpdateAdds", shown: page.newPermissions.length > 0, tone: page.addsHighRisk ? "warning" : "",
+                      text: qsTr("The update adds: %1").arg(page.newPermissions.map(p => PermissionText.words(p)).join(", ")) },
+                    { name: "detailAdminNote", shown: page.needsAdminPin,
+                      text: page.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
+                    { name: "detailStoreDown", shown: page.storeDown && !page.noLaunch, text: qsTr("Store details are unavailable right now.") },
+                    { name: "detailError", shown: page.errorText.length > 0, tone: "error", text: page.errorText }
+                ]
+
+                art {
                     objectName: "detailHero"
-                    x: parent.width - width      // page x 1120..1824: the header starts at the content's left edge (x 96)
-                    width: 704 * page.u
-                    height: 396 * page.u
-                    radius: Theme.radiusM * page.u
-                    u: page.u
                     appId: page.appId !== "" ? page.appId : (page.item.id ?? "")
                     appName: page.title
                     picture: page.app.hero || ArtRoles.wide(page.item.art)
+                }
+
+                belowLine: Row {
+                    objectName: "detailControllerLine"
+                    visible: page.hasRecord
+                    topPadding: Theme.spaceXs * page.u
+                    height: 40 * page.u + topPadding
+                    spacing: Theme.spaceXs * page.u
+
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        u: page.u
+                        name: "sports_esports"
+                    }
+                    Text {
+                        objectName: "detailController"
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: page.controllerText(page.app.controller ?? "none")
+                        color: Theme.text
+                        font.pixelSize: Theme.typeCaption * page.u
+                    }
+                }
+
+                // No launch path (a Steam game): a message in place of the buttons.
+                Item {
+                    width: parent.width
+                    visible: page.noLaunch && page.primaryKind === ""
+                    height: visible ? Theme.rowHeight * page.u + (Theme.spaceXl - Theme.spaceS) * page.u : 0
+
+                    SettingRow {
+                        objectName: "detailNoLaunch"
+                        y: (Theme.spaceXl - Theme.spaceS) * page.u
+                        width: parent.width
+                        u: page.u
+                        kind: "info"
+                        enabled: false
+                        label: qsTr("Start this game from Steam for now.")
+                    }
+                }
+
+                // Who signed the package (a .play app), below the buttons as it is in the focus order: Down from Play lands here.
+                Item {
+                    width: parent.width
+                    visible: page.trustShown
+                    height: visible ? trustRow.height + Theme.spaceM * page.u : 0
+
+                    TrustRow {
+                        id: trustRow
+                        objectName: "detailTrustRow"
+                        y: Theme.spaceM * page.u
+                        u: page.u
+                        info: page.playInfo
+                        onActivated: signerSheet.open(page.playInfo, trustRow)
+                        onActiveFocusChanged: if (activeFocus) page.stopFocused(header, false)
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    visible: page.working
+                    height: visible ? 2 * Theme.spaceS * page.u : 0
+
+                    ProgressBar {
+                        objectName: "detailProgress"
+                        fillName: "detailProgressFill"
+                        visible: page.working
+                        y: Theme.spaceS * page.u
+                        width: parent.width
+                        u: page.u
+                        trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
+                        value: (page.job ? page.job.percent : 0) / 100
+                    }
                 }
             }
 

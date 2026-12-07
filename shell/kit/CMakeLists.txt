@@ -91,6 +91,8 @@ qt_add_qml_module(ruyakit
         qml/SettingsPane.qml
         qml/TabBar.qml
         qml/DialogCard.qml
+        qml/GameHeader.qml
+        qml/PageTitle.qml
         qml/controls/GroupLabel.qml
         qml/controls/SettingNote.qml
         qml/controls/GlyphNote.qml

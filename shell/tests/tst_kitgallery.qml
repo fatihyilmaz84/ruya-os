@@ -93,6 +93,35 @@ Item {
         }
     }
 
+    // RUY-1552: a game header as the ROM Manager's game page draws it, with an item in each slot.
+    Component {
+        id: headerComponent
+        GameHeader {
+            width: 1728 * u
+            badges: [{ text: "PlayStation", name: "hdrSystem" }, { text: "Europe", name: "hdrRegion" },
+                     { text: "Identified", kind: "success", name: "hdrIdentified" },
+                     { text: "Unavailable", name: "hdrUnavailable", shown: false }]
+            line: "2 discs · 1.3 GB"
+            actions: [{ key: "play", text: "Play", primary: true, dimmed: true, name: "hdrPlay" },
+                      { key: "fix", text: "Fix match…", name: "hdrFix" }, { key: "delete", text: "Delete…", name: "hdrDelete" }]
+            status: [{ text: "Start this game from Games for now.", name: "hdrReason" },
+                     { text: "Can't play: Lanternfall (Disc 2).cue is missing.", name: "hdrMissing", tone: "warning", shown: false },
+                     { text: "Something went wrong. Try again.", name: "hdrError", tone: "error", bold: true, shown: false }]
+            art.appId: "rom:lanternfall"
+            art.appName: "Lanternfall"
+            belowLine: Rectangle { objectName: "hdrBelowLine"; width: 200; height: 10; color: "transparent" }
+            Rectangle { objectName: "hdrExtra"; width: 200; height: 10; color: "transparent" }
+        }
+    }
+
+    SignalSpy { id: acceptedSpy; signalName: "actionAccepted" }
+    SignalSpy { id: focusedSpy; signalName: "actionFocused" }
+
+    Component {
+        id: titleComponent
+        PageTitle { text: "Lanternfall" }
+    }
+
     SignalSpy { id: activatedSpy; signalName: "activated" }
     SignalSpy { id: stepSpy; signalName: "stepRequested" }
     SignalSpy { id: downSpy; signalName: "downRequested" }
@@ -320,6 +349,156 @@ Item {
             verify(!findChild(dialog, "dialogScrim").visible, "a card on its owner's scrim")
         }
 
+        // ---- GameHeader (RUY-1552) ----------------------------------------------------------------
+
+        function makeHeader(props) {
+            const header = createTemporaryObject(headerComponent, stage, props ?? {})
+            verify(header)
+            acceptedSpy.clear()
+            focusedSpy.clear()
+            acceptedSpy.target = header
+            focusedSpy.target = header
+            return header
+        }
+
+        function test_gameheader_buttons_are_the_focus_grid_and_signal_the_owner() {
+            const header = makeHeader()
+            const items = header.actionItems()
+            compare(items.map(b => b.objectName), ["hdrPlay", "hdrFix", "hdrDelete"], "the primary first, then the others in order")
+            verify(items[0].dimmed, "the primary action's dimmed state")
+            items[0].forceActiveFocus()
+            tryVerify(() => items[0].activeFocus)
+            compare(focusedSpy.count, 1)
+            compare(focusedSpy.signalArguments[0][0], items[0], "the focused button is named")
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.count, 1, "Accept on a dimmed button still fires")
+            compare(acceptedSpy.signalArguments[0][0], "play")
+            items[2].forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.signalArguments[1][0], "delete")
+            compare(outer.leaked.length, 0)
+        }
+
+        // A new text or dimmed state keeps the button and its focus (a progress tick, the language); a secondary
+        // key that goes takes its button with it.
+        function test_gameheader_buttons_are_keyed() {
+            const header = makeHeader()
+            const play = header.actionItems()[0]
+            const fix = header.actionItems()[1]
+            fix.forceActiveFocus()
+            tryVerify(() => fix.activeFocus)
+            header.actions = [{ key: "busy", text: "40 %", primary: true, dimmed: false, name: "hdrPlay" },
+                              { key: "fix", text: "Eşleşmeyi düzelt…", name: "hdrFix" }, { key: "delete", text: "Sil…", name: "hdrDelete" }]
+            compare(header.actionItems()[0], play, "the same primary button")
+            compare(header.actionItems()[1], fix, "the same secondary button")
+            compare(play.text, "40 %")
+            verify(!play.dimmed)
+            compare(fix.text, "Eşleşmeyi düzelt…")
+            verify(fix.activeFocus, "the focus stays")
+            play.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.signalArguments[0][0], "busy", "Accept names the current key")
+            header.actions = [{ key: "delete", text: "Delete…", name: "hdrDelete" }]
+            compare(header.actionItems().map(b => b.objectName), ["hdrDelete"])
+            verify(findChild(header, "gameHeaderButtons").visible)
+            header.actions = []
+            compare(header.actionItems().length, 0)
+            verify(!findChild(header, "gameHeaderButtons").visible, "no button: no button row")
+            compare(findChild(header, "gameHeaderButtons").height, 0)
+        }
+
+        function test_gameheader_badges_and_status_lines_keep_their_items() {
+            const header = makeHeader()
+            const unavailable = findChild(header, "hdrUnavailable")
+            verify(unavailable && !unavailable.visible, "a hidden entry keeps its badge")
+            verify(findChild(header, "hdrSystem").visible)
+            compare(findChild(header, "hdrIdentified").kind, "success")
+            compare(findChild(header, "hdrSystem").kind, "neutral", "neutral by default")
+            const missing = findChild(header, "hdrMissing")
+            verify(missing && !missing.visible)
+            compare(missing.color, Theme.warningText)
+            compare(findChild(header, "hdrError").color, Theme.errorText)
+            compare(findChild(header, "hdrError").font.weight, Theme.weightDemiBold)
+            compare(findChild(header, "hdrReason").color, Theme.text)
+            compare(findChild(header, "hdrReason").font.weight, Theme.weightRegular)
+            // A binding that flips an entry keeps the item (a test or a page holds it across a language change).
+            header.badges = [{ text: "PlayStation", name: "hdrSystem" }, { text: "Europe", name: "hdrRegion" },
+                             { text: "Tanındı", kind: "success", name: "hdrIdentified" },
+                             { text: "Kullanılamıyor", name: "hdrUnavailable", shown: true }]
+            compare(findChild(header, "hdrUnavailable"), unavailable, "the same badge")
+            verify(unavailable.visible)
+            compare(findChild(header, "hdrIdentified").text, "Tanındı")
+            header.badges = header.badges.map(b => Object.assign({}, b, { shown: false }))
+            verify(!findChild(header, "gameHeaderBadges").visible, "no badge shows: the row hides")
+            header.line = ""
+            header.summary = ""
+            verify(!header.lineLabel.visible && !header.summaryLabel.visible, "an empty line or summary hides")
+            header.summary = "A <b>tag</b>"
+            compare(header.summaryLabel.textFormat, Text.PlainText)
+        }
+
+        function test_gameheader_slots_sit_in_reading_order() {
+            const header = makeHeader({ summary: "Two lines at most." })
+            const at = name => findChild(header, name).mapToItem(header, 0, 0).y
+            const lineY = header.lineLabel.mapToItem(header, 0, 0).y
+            const summaryY = header.summaryLabel.mapToItem(header, 0, 0).y
+            verify(lineY < at("hdrBelowLine") && at("hdrBelowLine") < summaryY, "belowLine: between the line and the summary")
+            verify(at("gameHeaderButtons") < at("hdrExtra") && at("hdrExtra") < at("gameHeaderStatus"),
+                   "the default slot: between the buttons and the status lines")
+        }
+
+        function test_gameheader_geometry_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_gameheader_geometry(data) {
+            const header = makeHeader({ u: data.u })
+            const u = data.u
+            fuzzyCompare(findChild(header, "gameHeaderColumn").width, 960 * u, 0.01)
+            fuzzyCompare(header.art.width, 704 * u, 0.01)
+            fuzzyCompare(header.art.height, 396 * u, 0.01)
+            fuzzyCompare(header.art.x + header.art.width, header.width, 0.01, "the art at the right edge")
+            compare(header.art.y, 0)
+            fuzzyCompare(header.height, Math.max(396 * u, findChild(header, "gameHeaderColumn").height), 0.01)
+            fuzzyCompare(findChild(header, "gameHeaderBadges").height, 36 * u, 0.01)
+            fuzzyCompare(findChild(header, "gameHeaderBadges").spacing, Theme.spaceXs * u, 0.01)
+            const play = header.actionItems()[0]
+            const fix = header.actionItems()[1]
+            fuzzyCompare(play.height, Theme.rowHeight * u, 0.01)
+            verify(play.width >= 280 * u - 0.01 && fix.width >= 280 * u - 0.01, "at least 280 u wide")
+            fuzzyCompare(play.mapToItem(findChild(header, "gameHeaderButtons"), 0, 0).y, 32 * u, 0.01, "32 u above the buttons")
+            fuzzyCompare(fix.x - (play.x + play.width), Theme.spaceM * u, 0.01)
+            compare(findChild(header, "hdrReason").font.pixelSize, Math.floor(Theme.typeCaption * u))   // an int, cut
+            compare(header.lineLabel.font.pixelSize, Math.floor(Theme.typeBody * u))
+        }
+
+        // ---- PageTitle (RUY-1552) -----------------------------------------------------------------
+
+        // The title places itself from the safe-area insets its owner gives (the shell's Page and an app alike):
+        // x 96, y 164 at 1080p and x 64, y 109.33 at 720p with the default 5 % safe area.
+        function test_pagetitle_sits_110_u_below_the_safe_area_data() {
+            return [{ tag: "1080p", u: 1, mx: 96, my: 54 }, { tag: "720p", u: 2 / 3, mx: 64, my: 36 }]
+        }
+        function test_pagetitle_sits_110_u_below_the_safe_area(data) {
+            const title = createTemporaryObject(titleComponent, stage, { u: data.u, marginX: data.mx, marginY: data.my })
+            verify(title)
+            fuzzyCompare(title.x, data.mx, 0.01)
+            fuzzyCompare(title.y, data.my + 110 * data.u, 0.01)
+            fuzzyCompare(title.y, 164 * data.u, 0.01, "y 164 at 1080p, its 2/3 at 720p")
+        }
+
+        function test_pagetitle_is_display_light_plain_text_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_pagetitle_is_display_light_plain_text(data) {
+            const title = createTemporaryObject(titleComponent, stage, { u: data.u })
+            verify(title)
+            compare(title.font.pixelSize, Math.floor(Theme.typeDisplay * data.u))   // an int: 42.67 is cut to 42 at 720p
+            compare(title.font.weight, Theme.weightLight)
+            compare(title.color, Theme.text)
+            title.text = "<b>Lanternfall</b>"
+            compare(title.textFormat, Text.PlainText, "a name is shown as written")
+        }
+
         // ---- screenshots ------------------------------------------------------------------------
 
         // The two components at 1080p and 720p, in English and Turkish: the tab bar where the ROM Manager puts it
@@ -363,6 +542,45 @@ Item {
                     wait(Theme.focusMs + 50)
                     grabImage(stage).save(shotsDir + "/kit-dialog-" + tag + ".png")
                     dialog.destroy()
+                }
+            }
+            stage.width = host.width
+            stage.height = host.height
+        }
+
+        // RUY-1552: the page title and the game header where the ROM Manager's game page puts them (title x 96, y 164;
+        // header x 96, y 258, 1728 wide), DS-1 copy, Play dimmed and focused, at 1080p and 720p, in English and Turkish.
+        function test_zz_screenshots_gameheader() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const words = {
+                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: "Play", fix: "Fix match…",
+                      del: "Delete…", reason: "Start this game from Games for now.",
+                      missing: "Can't play: Lanternfall (Disc 2).cue is missing." },
+                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: "Oyna", fix: "Eşleşmeyi düzelt…",
+                      del: "Sil…", reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
+                      missing: "Oynatılamıyor: Lanternfall (Disc 2).cue eksik." }
+            }
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                const w = words[lang]
+                for (const size of [[1920, 1080], [1280, 720]]) {
+                    const u = size[1] / 1080
+                    stage.width = size[0]
+                    stage.height = size[1]
+                    const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
+                    const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
+                    header.badges = [{ text: "PlayStation" }, { text: w.region }, { text: w.identified, kind: "success" }]
+                    header.line = w.line
+                    header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true }, { key: "fix", text: w.fix },
+                                      { key: "delete", text: w.del }]
+                    header.status = [{ text: w.reason }, { text: w.missing, tone: "warning" }]
+                    header.actionItems()[0].forceActiveFocus()
+                    tryVerify(() => header.actionItems()[0].activeFocus)
+                    wait(Theme.focusMs + 50)
+                    grabImage(stage).save(shotsDir + "/kit-gameheader-" + lang + "-" + size[1] + ".png")
+                    header.destroy()
+                    title.destroy()
                 }
             }
             stage.width = host.width

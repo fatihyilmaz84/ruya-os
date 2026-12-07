@@ -72,15 +72,12 @@ FocusScope {
     signal upFromTop()
     signal stepRequested(int direction)
 
-    Text {
+    PageTitle {
         id: heading
-        x: page.marginX
-        y: page.marginY + 110 * page.u
-        textFormat: Text.PlainText
+        marginX: page.marginX
+        marginY: page.marginY
+        u: page.u
         text: page.title
-        color: Theme.text
-        font.pixelSize: Theme.typeDisplay * page.u
-        font.weight: Theme.weightLight
     }
 
     Item {
