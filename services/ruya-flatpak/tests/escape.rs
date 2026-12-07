@@ -147,14 +147,15 @@ fn metadata_of(finish_args: &[serde_json::Value]) -> String {
     format!("[Context]\nfilesystems={files}\nsockets={sockets}\n\n[Session Bus Policy]\n{bus}")
 }
 
-/// Every first-party manifest (a `samples/<app>/*.json` with `finish-args`; the app template,
-/// T-252, lands there too) asks for nothing the floor negates, the global's tokens included
-/// (amendment (i) point 4).
+/// Every first-party manifest (a `samples/<app>/*.json` or `apps/<app>/*.json` with `finish-args`;
+/// the app template, T-252, lands in samples too; the apps, RUY-1408) asks for nothing the floor
+/// negates, the global's tokens included (amendment (i) point 4).
 #[test]
 fn the_first_party_apps_pass_unnegated() {
     let mut seen = Vec::new();
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(repo().join("samples"))
-        .unwrap()
+    let mut dirs: Vec<PathBuf> = ["samples", "apps"]
+        .iter()
+        .flat_map(|top| std::fs::read_dir(repo().join(top)).unwrap())
         .map(|e| e.unwrap().path())
         .filter(|p| p.is_dir())
         .collect();
@@ -176,8 +177,13 @@ fn the_first_party_apps_pass_unnegated() {
             seen.push(file);
         }
     }
-    // Control: HelloGame and HelloRunner were read.
-    assert!(seen.len() >= 2, "manifests read: {seen:?}");
+    // Control: HelloGame and HelloRunner were read, and the ROM Manager's draft (RUY-1408).
+    assert!(seen.len() >= 3, "manifests read: {seen:?}");
+    assert!(
+        seen.iter()
+            .any(|f| f.ends_with("apps/rom-manager/org.ruyaos.RomManager.json")),
+        "the ROM Manager's manifest was not read: {seen:?}"
+    );
 }
 
 /// The control of the conversion above: an escape in the finish-args is caught.

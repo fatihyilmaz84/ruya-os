@@ -1,6 +1,6 @@
 # Duplicate-code lint (RUY-889, owner 2026-11-19: "no hacks, no duplicate code"). A block of MinTokens or more
-# tokens that appears twice (in two files or twice in one file) under shell/qml, shell/src, shell/kit, services/*/src
-# or scripts/*.sh|*.ps1 fails, unless the pair of files is on the baseline scripts/lint-duplicates.baseline.txt.
+# tokens that appears twice (in two files or twice in one file) under shell/qml, shell/src, shell/kit, apps/*/qml,
+# apps/*/src, services/*/src or scripts/*.sh|*.ps1 fails, unless the pair of files is on the baseline scripts/lint-duplicates.baseline.txt.
 #
 # How it works: every file is cut into tokens (comments and whitespace dropped; strings are one token;
 # identifiers and numbers are compared as written, so a copy with renamed variables is NOT found), a rolling
@@ -32,7 +32,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$areas = @("shell/qml", "shell/src", "shell/kit", "services/*/src", "scripts")
+$areas = @("shell/qml", "shell/src", "shell/kit", "apps/*/qml", "apps/*/src", "services/*/src", "scripts")   # apps: RUY-1408
 $extensions = @(".qml", ".js", ".cpp", ".h", ".hpp", ".rs", ".sh", ".ps1")
 
 if (-not ("DupScan" -as [type])) {
@@ -382,6 +382,15 @@ function Invoke-SelfTest {
         $out = Invoke-Lint $fx $emptyBl $min 0 6>&1 | Out-String
         if ($out -notmatch 'DBusXBackend\.h:\d+ == shell/src/x/MockXBackend\.h') { $failed += "a planted copy of real code in backend headers was not reported ($out)" }
         Remove-Item -Recurse -Force $hdir
+        # the apps (RUY-1408): with the lint's own areas, a copy between an app's qml and src is reported
+        $script:areas = $savedAreas
+        New-Item -ItemType Directory -Path (Join-Path $fx "apps/demo/qml"), (Join-Path $fx "apps/demo/src") | Out-Null
+        $same = & $block $min
+        Set-Content -LiteralPath (Join-Path $fx "apps/demo/qml/Page.qml") -Value "onlyP1 $same onlyP2" -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $fx "apps/demo/src/page.cpp") -Value "onlyQ1 $same onlyQ2" -Encoding UTF8
+        $out = Invoke-Lint $fx $emptyBl $min 0 6>&1 | Out-String
+        if ($out -notmatch 'apps/demo/qml/Page\.qml \| apps/demo/src/page\.cpp') { $failed += "a copy between an app's qml and src was not reported ($out)" }
+        Remove-Item -Recurse -Force (Join-Path $fx "apps")
         $script:areas = @("shell/qml")
         & $write ($min - 1)    # the copy is gone: the entry is stale
         Set-Content -LiteralPath $bl -Value "shell/qml/A.qml | shell/qml/B.qml | $min" -Encoding UTF8

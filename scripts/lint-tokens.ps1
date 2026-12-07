@@ -1,5 +1,5 @@
 # Token lint: components take durations and colours from Theme tokens (shell/CLAUDE.md).
-# Flags, in shell/qml and shell/kit/qml outside Theme.qml and the theme sets (themes/): a literal
+# Flags, in shell/qml, shell/kit/qml and apps/*/qml outside Theme.qml and the theme sets (themes/): a literal
 # "duration: <non-zero number>", a quoted hex colour, a quoted colour name ("white", "black", ... ;
 # "transparent" is allowed), Qt.rgba(...), Qt.hsla(...), Qt.hsva(...), a literal "font.pixelSize: <digit>"
 # (use Theme.type*), Font.AllUppercase / Font.AllLowercase (they ignore the UI language: Turkish I; use CapsText.upper, RUY-804) and .toUpperCase( (same reason; an id or address may carry token-ok). Colours must come from Theme so every colour theme (T-209) reaches every screen.
@@ -9,14 +9,16 @@
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and
 # on pwsh (Linux). Exit code 0 = clean, 1 = findings.
 #
-#   .\scripts\lint-tokens.ps1 [-QmlDir <dir>[,<dir>]]     # default: shell/qml and shell/kit/qml (RuyaKit) of this repo
+#   .\scripts\lint-tokens.ps1 [-QmlDir <dir>[,<dir>]] [-Root <repo>]
+# default: shell/qml, shell/kit/qml (RuyaKit) and every app's apps/<app>/qml (RUY-1408) of -Root (this repo)
 param(
-    [string[]]$QmlDir
+    [string[]]$QmlDir,
+    [string]$Root = (Split-Path -Parent $PSScriptRoot)
 )
 
-$Repo = Split-Path -Parent $PSScriptRoot
+$Repo = $Root
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
-if (-not $QmlDir) { $QmlDir = @((Join-Path (Join-Path $Repo "shell") "qml"), (Join-Path (Join-Path (Join-Path $Repo "shell") "kit") "qml")) }
+if (-not $QmlDir) { $QmlDir = Get-ConsoleQmlFolders $Repo }
 $Roots = @($QmlDir | ForEach-Object { (Resolve-Path $_).Path })
 
 $colourNames = 'white|black|red|green|blue|yellow|orange|purple|violet|pink|brown|gray|grey|cyan|magenta|navy|teal|silver|gold|lime|maroon|olive|aqua|fuchsia|indigo|crimson|coral|salmon|tomato|khaki'

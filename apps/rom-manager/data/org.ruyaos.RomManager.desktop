@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ROM Manager
+Name[tr]=ROM Yöneticisi
+Comment=Import, sort and fix the games of your consoles
+Comment[tr]=Konsol oyunlarınızı içe aktarın, düzenleyin ve düzeltin
+Exec=rom-manager
+Categories=Game;Utility;
+Terminal=false

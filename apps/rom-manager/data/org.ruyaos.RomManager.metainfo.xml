@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.ruyaos.RomManager</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>ROM Manager</name>
+  <name xml:lang="tr">ROM Yöneticisi</name>
+  <summary>Import, sort and fix the games of your consoles</summary>
+  <summary xml:lang="tr">Konsol oyunlarınızı içe aktarın, düzenleyin ve düzeltin</summary>
+  <developer id="org.ruyaos">
+    <name>RuyaOS contributors</name>
+  </developer>
+  <description>
+    <p>The ROM Manager shows the console's game library by system, imports games from a USB drive and fixes a game that was not recognised.</p>
+    <p xml:lang="tr">ROM Yöneticisi konsolun oyun kitaplığını sisteme göre gösterir, oyunları bir USB sürücüden içe aktarır ve tanınmayan bir oyunu düzeltir.</p>
+  </description>
+
+  <launchable type="desktop-id">org.ruyaos.RomManager.desktop</launchable>
+
+  <categories>
+    <category>Game</category>
+    <category>Utility</category>
+  </categories>
+
+  <supports>
+    <control>gamepad</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1" />
+
+  <!-- RuyaOS keys (03 section 4.1). No x-ruya-systems: the ROM Manager manages the library, it is no emulator
+       for a system. -->
+  <custom>
+    <value key="x-ruya-controller">full</value>
+    <value key="x-ruya-launch-mode">fullscreen</value>
+  </custom>
+</component>

@@ -319,4 +319,28 @@ TestCase {
         ignoreWarning(/mockFire: no RomsManage event "drive"/)
         verify(!RomsManage.mockFire("drive", true))
     }
+
+    // mockClear() (RUY-1408): a first run's empty library, so an app's tests reach its empty states; the
+    // systems stay (they come from the systems file), a registered connection hears the removed ids, and
+    // mockReset() brings the five entries back.
+    function test_mock_clear_empties_the_collection() {
+        registerConnection()
+        RomsManage.mockClear()
+        compare(ask("listEntries", {}, 0, 100)[2].length, 0, "no entry left")
+        const systems = ask("listSystems")[2]
+        compare(systems.map(s => s.id), ["nes", "megadrive", "psx"])
+        compare(systems.map(s => s.entries), [0, 0, 0])
+        compare(systems.map(s => s.bytes), [0, 0, 0])
+        compare(ask("listLocations")[2][0].entries, 0)
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][0], [])
+        compare(entriesSpy.signalArguments[0][1].slice().sort(), [alpha, beta, gamma, dump, mystery].sort())
+        compare(entriesSpy.signalArguments[0][2], [])
+        RomsManage.mockClear()
+        // The reply is queued after any signal the second clear would have sent.
+        compare(ask("listEntries", {}, 0, 100)[2].length, 0)
+        compare(entriesSpy.count, 1, "an empty collection removes nothing more")
+        RomsManage.mockReset()
+        compare(ask("listEntries", {}, 0, 100)[2].length, 5, "mockReset brings the five entries back")
+    }
 }

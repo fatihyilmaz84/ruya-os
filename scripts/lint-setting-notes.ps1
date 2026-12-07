@@ -4,10 +4,13 @@
 # that note written out again (one copy drifting to `textDim` broke the contrast rule once, 04 3.1).
 # Notes with inline glyphs (a Row of Text without Text.Wrap) are not flagged.
 #
-#   .\scripts\lint-setting-notes.ps1 [-QmlDir <dir>]
+#   .\scripts\lint-setting-notes.ps1 [-QmlDir <dir>] [-Root <repo>]
+#   (default: shell\qml, shell\kit\qml and every app's apps\<app>\qml, RUY-1408, of -Root, this repo)
 # Also flagged (RUY-591): a one-line `Text { ...; wrapMode: Text.Wrap }`, a `Text { id: n` opener (the
 # properties start on the opener's line) and `Text.WordWrap`.
-param([string[]]$QmlDir = @((Join-Path (Split-Path -Parent $PSScriptRoot) "shell\qml"), (Join-Path (Split-Path -Parent $PSScriptRoot) "shell\kit\qml")))
+param([string[]]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
+. (Join-Path $PSScriptRoot "lib-qml-text.ps1")
+if (-not $QmlDir) { $QmlDir = Get-ConsoleQmlFolders $Root }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $problems = New-Object System.Collections.Generic.List[string]
 foreach ($f in @($QmlDir | ForEach-Object { Get-ChildItem $_ -Filter *Pane.qml })) {

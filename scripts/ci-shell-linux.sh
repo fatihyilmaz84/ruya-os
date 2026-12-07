@@ -15,7 +15,7 @@
 # from `git` here; with neither, no marker is written.
 # Exit codes: 0 passed, 10 a CI step is red, 3 an image build runs (WSL is shared), 4 the image build failed,
 # 5 podman is missing; push-main.ps1 refuses the push only on 10.
-# Only the source goes into the container (a tar without .git, services/target, output and shell/build*; the
+# Only the source goes into the container (a tar without .git, services/target, output, shell/build* and apps/*/build*; the
 # size is in the summary); nothing is written to the repo except output/ci-shell-linux*. output/ci-shell-linux.log
 # is the container's stdout (the STEP lines and the tail of a failing step); the whole log of each step
 # (image, build, qmllint, members, tests) is in output/ci-shell-linux-logs/. The summary on stdout is at most 15 lines. Exit 0 only when everything passed.
@@ -48,6 +48,11 @@ export QT_QPA_PLATFORM=offscreen
 # RuyaKit alone, SHARED (RUY-1404): the dynamic-module test, as ci.yml runs it.
 if { cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit; } >/logs/kit.log 2>&1; then echo "STEP ruyakit module test: ok"
 else tail -30 /logs/kit.log; echo "STEP ruyakit module test: FAIL"; exit 10; fi
+# The ROM Manager on the kit's build (RUY-1408), as ci.yml runs it.
+if { cmake -S apps/rom-manager -B apps/rom-manager/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYAKIT_IMPORT_DIR=/work/shell/build-kit && cmake --build apps/rom-manager/build \
+     && apps/rom-manager/build/tst_rommanager && /usr/lib64/qt6/bin/qmllint --max-warnings 0 @apps/rom-manager/build/.rcc/qmllint/rommanager.rsp \
+     && bash scripts/lint-test-members.sh apps/rom-manager/build/.rcc/qmllint/rommanager.rsp /usr/lib64/qt6/bin/qmllint apps/rom-manager/tests Theme; } >/logs/apps.log 2>&1; then echo "STEP rom manager: ok"
+else tail -30 /logs/apps.log; echo "STEP rom manager: FAIL"; exit 10; fi
 if bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest >/logs/tests.log 2>&1; then echo "STEP qml tests: ok"; tail -3 /logs/tests.log
 else tail -40 /logs/tests.log; echo "STEP qml tests: FAIL"; exit 10; fi
 EOS
@@ -66,7 +71,7 @@ if ! podman image exists "$imgtag"; then
     || { tail -9 "$logs/image.log"; echo "CI-SHELL-LINUX: the image build failed (step logs: $logs)"; exit 4; }
 fi
 
-tar -C "$repo" --exclude=./.git --exclude=./services/target --exclude=./output --exclude=./.claude/worktrees --exclude='./shell/build*' -cf "$src" .
+tar -C "$repo" --exclude=./.git --exclude=./services/target --exclude=./output --exclude=./.claude/worktrees --exclude='./shell/build*' --exclude='./apps/*/build*' -cf "$src" .
 size=$(du -h "$src" | cut -f1)
 podman run --rm -v "$src":/src.tar:ro -v "$logs":/logs "$imgtag" bash -c "$inner" >"$log" 2>&1
 code=$?

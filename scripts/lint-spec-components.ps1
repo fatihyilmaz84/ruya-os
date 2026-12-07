@@ -4,6 +4,10 @@
 # added). The design reviewer blocked three branches for a missing row (ModePicker, ModeConfirm, ScreenSaver):
 # a script finds that for free.
 #
+# The apps' QML (apps/*/qml) is not read (RUY-1408): 04's component table names what the shell and the kit share;
+# an app's own pages and pieces are no shared component and follow the app's spec section (the ROM Manager's:
+# 04 section 5.6). A piece an app needs that others would reuse moves into the kit, and is read here then.
+#
 # A page, a non-visual helper or an internal piece may go on the baseline, one file name per line with a
 # short reason after a #, but a visible reusable component needs its row in 04 instead.
 #
