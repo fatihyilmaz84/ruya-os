@@ -5,7 +5,6 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
-#include <QTranslator>
 
 namespace RuyaKit {
 
@@ -23,11 +22,6 @@ bool loadFonts()
     }
     QGuiApplication::setFont(QFont(QStringLiteral("Inter")));
     return ok;
-}
-
-bool loadTranslation(QTranslator *translator, const QString &language)
-{
-    return translator && translator->load(QStringLiteral("ruyakit_%1").arg(language), QStringLiteral(":/i18n"));
 }
 
 void setThemeProvider(ThemeSource::Provider provider)

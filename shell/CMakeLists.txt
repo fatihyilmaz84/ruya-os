@@ -27,7 +27,8 @@ qt_standard_project_setup(REQUIRES 6.8)
 # RuyaKit (ADR-015, RUY-1404): the tokens, the glass family and the components the shell shares with
 # apps, a QML module of its own built from shell/kit once (STATIC here). RuyaShell re-exports it
 # (IMPORTS below), so a shell file needs no `import RuyaKit`. A file is listed in one of the two
-# modules only (scripts/lint-kit-boundary.ps1).
+# modules only (scripts/lint-kit-boundary.ps1). Its test support (WindowGuard, RUY-1568) is built with the tests.
+set(RUYAKIT_TEST_SUPPORT ${RUYA_BUILD_TESTS})
 add_subdirectory(kit)
 # The kit's strings are in its own catalogue (kit/i18n), so the shell's lupdate leaves its targets out.
 set_property(DIRECTORY kit PROPERTY QT_EXCLUDE_FROM_TRANSLATION ON)
@@ -398,7 +399,7 @@ if(RUYA_BUILD_TESTS)
     enable_testing()
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
-    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin)
+    target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
     target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)

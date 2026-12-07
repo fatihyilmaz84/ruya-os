@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LanguageLoader.h"
+
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
@@ -7,7 +9,6 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
-#include <QTranslator>
 
 #include <memory>
 #include <optional>
@@ -77,7 +78,6 @@ public:
     explicit DeviceSettings(bool persistent, QObject *parent = nullptr);
     // Persistent, in an explicit ini file instead of the system store (tests: a temporary file).
     explicit DeviceSettings(const QString &iniPath, QObject *parent = nullptr);
-    ~DeviceSettings() override;
 
     static DeviceSettings *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
@@ -162,8 +162,7 @@ private:
     void init();   // reads the stored values (when there is a store) and the command-line overrides
     std::unique_ptr<QSettings> m_store; // null when ephemeral
     QPointer<QQmlEngine> m_engine;
-    QTranslator m_translator;
-    QTranslator m_kitTranslator;   // RuyaKit's catalogue (RuyaKit::loadTranslation)
+    LanguageLoader m_languageLoader{QStringLiteral("ruyashell")};   // the shell's and RuyaKit's catalogues
     bool m_reducedMotion = false;
     QString m_quality = QStringLiteral("high");
     qreal m_overscan = 0.05;

@@ -275,8 +275,8 @@ function Test-ShotsFilterAndRetry {
         ($fnA -join ",") -eq "Ta::test_a" -and $fnAll.Count -eq 2
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
     Record "shots filter self-check (with and without .qml, several names, an unknown name; only the named file's functions)" $ok
-    $lost = @("QWARN  : ruyashell::WindowLostFixture::test_the_window_loses_activation_mid_test() ruya-shell test: TEST WINDOW LOST ACTIVATION (the desktop took focus); a focus failure", "FAIL!  : ruyashell::WindowLostFixture::test_the_window_loses_activation_mid_test() TEST WINDOW LOST ACTIVATION: the desktop took focus", "   Loc: [x.cpp(49)]", "Totals: 1 passed, 1 failed")
-    $plain = @("QWARN  : ruyashell::WindowLostFixture::test_the_window_loses_activation_mid_test() ruya-shell test: TEST WINDOW LOST ACTIVATION (the desktop took focus); a focus failure", "FAIL!  : ruyashell::Ty::test_plain() Compared values are not the same", "Totals: 1 passed, 1 failed")
+    $lost = @("QWARN  : ruyashell::WindowLostFixture::test_the_window_loses_activation_mid_test() RuyaKit test: TEST WINDOW LOST ACTIVATION (the desktop took focus); a focus failure", "FAIL!  : ruyashell::WindowLostFixture::test_the_window_loses_activation_mid_test() TEST WINDOW LOST ACTIVATION: the desktop took focus", "   Loc: [x.cpp(49)]", "Totals: 1 passed, 1 failed")
+    $plain = @("QWARN  : ruyashell::WindowLostFixture::test_the_window_loses_activation_mid_test() RuyaKit test: TEST WINDOW LOST ACTIVATION (the desktop took focus); a focus failure", "FAIL!  : ruyashell::Ty::test_plain() Compared values are not the same", "Totals: 1 passed, 1 failed")
     $selLost = @(Get-LostActivationFailures $lost)
     $selPlain = @(Get-LostActivationFailures $plain)
     Record "shots retry selection self-check (a lost-activation failure is selected; an ordinary failure, even beside a lost-activation warning, is not)" ($selLost.Count -eq 1 -and $selLost[0] -eq "WindowLostFixture::test_the_window_loses_activation_mid_test" -and $selPlain.Count -eq 0)

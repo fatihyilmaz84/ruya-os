@@ -16,6 +16,9 @@ else()
 endif()
 option(RUYAKIT_SHARED "Build RuyaKit as a shared QML module (the runtime extension) instead of a static one" ${_ruyakit_shared_default})
 option(RUYAKIT_BUILD_TESTS "Build the kit tests (tst_ruyakit, tst_ruyakit_hooks) with the shared module" ${PROJECT_IS_TOP_LEVEL})
+# RuyaKitTestSupport (testsupport/, RUY-1568): the test runners' WindowGuard, linked by the shell's and the
+# kit's test executables (and an app's), never by the runtime kit.
+option(RUYAKIT_TEST_SUPPORT "Build RuyaKitTestSupport, the static library a host's test runner links" ${PROJECT_IS_TOP_LEVEL})
 # RuyaPlatform (platform/, ADR-015 A3.1): the extension's second module, the Platform1 bindings. The shell
 # uses neither binding, so it is built only when the kit is built alone.
 option(RUYAKIT_PLATFORM "Build the RuyaPlatform module (shell/kit/platform) beside RuyaKit" ${PROJECT_IS_TOP_LEVEL})
@@ -50,6 +53,9 @@ qt_add_qml_module(ruyakit
         src/Sfx.h src/Sfx.cpp
         src/InputSource.h src/InputSource.cpp
         src/ArtPalette.h src/ArtPalette.cpp src/Luminance.h
+        # The app-host helpers (RUY-1568): the UI language switch and the formatters (Format.bytes).
+        src/LanguageLoader.h src/LanguageLoader.cpp
+        src/Format.h src/Format.cpp
         # The backend pattern's shared headers (header-only, RUY-1407): which transport a facade picks
         # (RUYA_SERVICES) and the late-reply guard. The shell's facades and RuyaPlatform include them.
         src/ServicesChoice.h src/RequestSequence.h
@@ -83,6 +89,7 @@ qt_add_qml_module(ruyakit
         qml/AcceptHold.qml
         qml/ButtonGlyph.qml
         qml/HintBar.qml
+        qml/HintShade.qml
         qml/TailText.qml
         qml/TextEntry.qml
         qml/BarChart.qml
@@ -127,7 +134,7 @@ target_include_directories(ruyakit PUBLIC src)
 target_link_libraries(ruyakit PRIVATE Qt6::Gui Qt6::Quick)
 
 # The kit's own strings (theme names, pad button names), compiled to :/i18n/ruyakit_<lang>.qm.
-# RuyaKit::loadTranslation() loads one; the shell does it where it loads its own (DeviceSettings).
+# LanguageLoader (src/LanguageLoader.h) installs it with the host's own (the shell: DeviceSettings).
 # Refresh the .ts files with the update_translations target, as the shell's.
 qt_add_translations(ruyakit
     SOURCE_TARGETS ruyakit   # the module's files only (the shell's catalogue leaves this folder out)
@@ -160,6 +167,17 @@ endif()
 include(GNUInstallDirs)
 install(FILES fonts/LICENSE-MaterialSymbols.txt fonts/OFL-Inter.txt DESTINATION share/licenses/ruyaos)
 
+# RuyaKitTestSupport (RUY-1568): what a Qt Quick test runner of the shell or of an app links: the
+# `windowGuard` every test's init() asks (testsupport/WindowGuard.h). Built where tests are (the shell sets
+# RUYAKIT_TEST_SUPPORT from RUYA_BUILD_TESTS before it includes this folder), so the image needs no QtTest.
+if(RUYAKIT_TEST_SUPPORT)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_library(RuyaKitTestSupport STATIC testsupport/WindowGuard.h testsupport/WindowGuard.cpp)
+    set_target_properties(RuyaKitTestSupport PROPERTIES AUTOMOC ON)
+    target_include_directories(RuyaKitTestSupport PUBLIC testsupport)
+    target_link_libraries(RuyaKitTestSupport PUBLIC Qt6::Gui Qt6::Quick Qt6::Test)
+endif()
+
 # The dynamic-module test: tst_ruyakit links neither the kit nor its plugin; it finds RuyaKit on the import
 # path, as an app in the runtime extension does (dev.ps1 test, CI). It instantiates every type of the
 # generated qmldir and resolves the host adapters on their defaults (no host registered anything).
@@ -184,10 +202,15 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     add_test(NAME ruyakit COMMAND tst_ruyakit)
 
     qt_add_executable(tst_ruyakit_hooks tests/tst_ruyakit_hooks.cpp)
-    target_link_libraries(tst_ruyakit_hooks PRIVATE Qt6::Quick Qt6::QuickTest ruyakit)
+    # RUY-1568: it runs as an app's test runner does, with RuyaKitTestSupport's windowGuard and a host
+    # catalogue of its own (tests/i18n, compiled to :/i18n/kittest_<lang>.qm) for LanguageLoader.
+    target_link_libraries(tst_ruyakit_hooks PRIVATE Qt6::Quick Qt6::QuickTest ruyakit RuyaKitTestSupport)
     target_compile_definitions(tst_ruyakit_hooks PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_ruyakit_hooks.qml"
         RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    qt_add_lrelease(TS_FILES tests/i18n/kittest_en.ts tests/i18n/kittest_tr.ts
+        LRELEASE_TARGET tst_ruyakit_hooks_lrelease NO_GLOBAL_TARGET QM_FILES_OUTPUT_VARIABLE kittest_qm)
+    qt_add_resources(tst_ruyakit_hooks "kittest_i18n" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${kittest_qm})
     add_dependencies(tst_ruyakit_hooks ruyakitplugin)
     add_test(NAME ruyakit_hooks COMMAND tst_ruyakit_hooks)
 endif()
