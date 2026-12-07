@@ -176,12 +176,10 @@ SettingControl {
     function acceptPressed(event) {
         if (isFact)
             return
-        if (acceptOpensOptions && hasOptions) {
-            if (!event.isAutoRepeat)
-                optionsRequested()              // the Shell plays the select sound
-        } else if (!(holdsAccept && hold.press(event))) {
-            accept()
-        }
+        if (acceptOpensOptions && hasOptions)
+            ControlState.once(event, optionsRequested)      // the Shell plays the select sound
+        else if (!(holdsAccept && hold.press(event)))
+            ControlState.once(event, accept)
     }
     Keys.onReturnPressed: event => acceptPressed(event)
     Keys.onEnterPressed: event => acceptPressed(event)
@@ -195,7 +193,6 @@ SettingControl {
             event.accepted = false
             return
         }
-        if (!event.isAutoRepeat)
-            optionsRequested()
+        ControlState.once(event, optionsRequested)
     }
 }

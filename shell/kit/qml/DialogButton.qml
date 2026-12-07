@@ -74,6 +74,7 @@ FocusScope {
         activated()
     }
 
-    Keys.onReturnPressed: accept()
-    Keys.onEnterPressed: accept()
+    // Once per press: a held key repeats nothing (ControlState.once).
+    Keys.onReturnPressed: event => ControlState.once(event, button.accept)
+    Keys.onEnterPressed: event => ControlState.once(event, button.accept)
 }
