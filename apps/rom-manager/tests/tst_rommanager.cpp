@@ -2,11 +2,12 @@
 // loaded from the kit's build folder (the import path, as the runtime extension's /app/ruyaos/qml), the mock
 // backends (RUYA_SERVICES=mock). It sets up as main.cpp does (the kit's fonts, a LanguageLoader for the app's
 // catalogue that follows ThemeSource.language) and, as a test runner, adds RuyaKitTestSupport's `windowGuard`,
-// `shotsDir` (RUYA_SHOTS_DIR, `dev.ps1 shots`) and `hooks`: a test ThemeSource provider whose language a test
-// sets (QML cannot write the adapter; shell/kit/tests/tst_ruyakit_hooks.cpp does the same for the kit).
+// `shotsDir` (RUYA_SHOTS_DIR, `dev.ps1 shots`) and `hooks`: the test ThemeSource provider and the setters of
+// its values (QML cannot write the adapter; RuyaKitTestSupport's ThemeHooks, one copy with the kit's runner).
 // Each tst_*.qml gets a fresh engine, so fresh singletons and an unregistered Lifecycle connection.
 
 #include "RuyaKit.h"
+#include "ThemeHooks.h"
 #include "WindowGuard.h"
 
 #include <QQmlContext>
@@ -15,39 +16,6 @@
 #include <QtQuickTest>
 
 Q_IMPORT_QML_PLUGIN(RomManagerPlugin)
-
-// The provider's subclass: the setter a host's provider calls, public here for the test.
-class TestThemeSource : public ThemeSource
-{
-    Q_OBJECT
-
-public:
-    TestThemeSource() = default;
-    using ThemeSource::setLanguage;
-};
-
-// What the QML test reaches as `hooks`: the engine's ThemeSource, the test provider's.
-class Hooks : public QObject
-{
-    Q_OBJECT
-
-public:
-    explicit Hooks(QQmlEngine *engine)
-        : QObject(engine)
-        , m_engine(engine)
-    {
-    }
-
-    // The UI language ("en", "tr"), as the app host's ui.json will set it (Kit-3).
-    Q_INVOKABLE void setLanguage(const QString &language)
-    {
-        if (auto *theme = qobject_cast<TestThemeSource *>(m_engine->singletonInstance<ThemeSource *>("RuyaKit", "ThemeSource")))
-            theme->setLanguage(language);
-    }
-
-private:
-    QQmlEngine *m_engine;
-};
 
 class Setup : public QObject
 {
@@ -64,10 +32,10 @@ public slots:
         if (!ready) {
             ready = true;
             RuyaKit::loadFonts();
-            RuyaKit::setThemeProvider([](QQmlEngine *) -> ThemeSource * { return new TestThemeSource; });
+            RuyaKit::setThemeProvider(&ThemeHooks::provide);
         }
         engine->addImportPath(QStringLiteral(RUYAKIT_IMPORT_DIR));
-        engine->rootContext()->setContextProperty(QStringLiteral("hooks"), new Hooks(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("hooks"), new ThemeHooks(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("shotsDir"), qEnvironmentVariable("RUYA_SHOTS_DIR"));
         auto *language = new LanguageLoader(QStringLiteral("rommanager"), engine);

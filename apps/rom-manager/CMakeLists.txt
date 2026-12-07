@@ -41,6 +41,14 @@ qt_add_qml_module(rommanager
     QML_FILES
         qml/RomManagerWindow.qml
         qml/RomManagerApp.qml
+        qml/RomLibrary.qml
+        qml/RomPage.qml
+        qml/RomStatePanel.qml
+        qml/RomSystemsPage.qml
+        qml/RomImportPage.qml
+        qml/RomSettingsPage.qml
+        qml/RomSystemPage.qml
+        qml/RomGamePage.qml
     IMPORT_PATH "${RUYAKIT_IMPORT_DIR}"
 )
 target_link_libraries(rommanager PRIVATE Qt6::Quick)
@@ -63,8 +71,8 @@ install(FILES data/org.ruyaos.RomManager.desktop DESTINATION ${CMAKE_INSTALL_DAT
 install(FILES data/org.ruyaos.RomManager.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 
 # tst_rommanager: the app's Qt Quick tests, offscreen on the mock backends (RUYA_SERVICES=mock), with the kit's
-# test support (RuyaKitTestSupport: the `windowGuard` every test's init() asks), built by the kit's standalone
-# build beside its library.
+# test support (RuyaKitTestSupport: the `windowGuard` every test's init() asks, the theme `hooks`), built by the
+# kit's standalone build beside its library.
 if(ROMMANAGER_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS QuickTest Test)
     find_library(RUYAKIT_TEST_SUPPORT_LIBRARY NAMES RuyaKitTestSupport PATHS "${RUYAKIT_IMPORT_DIR}" PATH_SUFFIXES Release NO_DEFAULT_PATH REQUIRED)
@@ -72,7 +80,7 @@ if(ROMMANAGER_BUILD_TESTS)
     set_target_properties(RuyaKit::TestSupport PROPERTIES
         IMPORTED_LOCATION "${RUYAKIT_TEST_SUPPORT_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${RUYAKIT_SOURCE_DIR}/testsupport"
-        INTERFACE_LINK_LIBRARIES "Qt6::Gui;Qt6::Quick;Qt6::Test")
+        INTERFACE_LINK_LIBRARIES "Qt6::Gui;Qt6::Quick;Qt6::Test;RuyaKit::ruyakit")
     enable_testing()
     qt_add_executable(tst_rommanager tests/tst_rommanager.cpp)
     target_link_libraries(tst_rommanager PRIVATE Qt6::Quick Qt6::QuickTest rommanagerplugin RuyaKit::ruyakit RuyaKit::TestSupport)

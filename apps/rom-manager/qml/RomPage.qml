@@ -1,0 +1,123 @@
+import QtQuick
+import RuyaKit
+
+// The base of every page of the ROM Manager's frame, the tab roots (Systems, Import, Settings) and the pages
+// pushed over Systems (one system, a game) alike (RUY-1569, RM-0b; the frame is RomManagerApp). A page fills the
+// frame's content area and gives the frame what it needs:
+//
+//   title       the page's name, drawn by the frame (PageTitle) at the place every page has it
+//   hints       what the buttons do on this page ({ action, text } list, 04 §5 Hint bar); the frame adds Back (a
+//               pushed page) and "Tabs"; the page's own: `readyHints` while it shows its content, else what its
+//               state panel's button does
+//   focusFirst()  puts the focus where the page takes it when it comes to the front, and says whether it did: a
+//               page with no focus stop answers false and the frame rests the focus on the tab pill (04 §5.6)
+//   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system" or "game"
+//
+// The page's content is what its subclass declares inside; it shows while the page is `ready`. Otherwise one
+// RomStatePanel stands in for it (every page has the three states): the first run (`empty`), the door failing
+// (`failed`) and a profile that may not use the app (`not-allowed`). `condition` is the library's problem by
+// default, a page that has an empty state of its own binds it. `firstStop` is the item of the content that
+// takes the focus first.
+FocusScope {
+    id: page
+
+    required property RomLibrary library
+    property real u: 1
+
+    property string title
+    property var readyHints: []
+    // "ready", "empty", "failed" or "not-allowed".
+    property string condition: library.problem !== "" ? library.problem : "ready"
+    readonly property bool ready: condition === "ready"
+    property Item firstStop: null
+
+    readonly property var hints: {
+        switch (condition) {
+        case "ready": return readyHints
+        case "empty": return [{ action: "accept", text: qsTr("Import") }]
+        case "failed": return [{ action: "accept", text: qsTr("Try again") }]
+        default: return []
+        }
+    }
+
+    default property alias content: contentScope.data
+
+    // The page's focus stop moved: the state changed, or the content's first stop came or went. The frame gives
+    // the focus back to the page when it was in it and has lost its item.
+    signal focusStopChanged()
+    signal pushRequested(string kind, var properties)
+
+    function focusFirst() {
+        const stop = ready ? firstStop : panel.stop
+        if (!stop || !stop.visible)
+            return false
+        stop.forceActiveFocus()
+        return true
+    }
+
+    // The state panel's words (04 §5.6 "First run and errors"; the details line carries the status word as the
+    // service sent it, untranslated, §6).
+    function sentenceOf(state) {
+        switch (state) {
+        case "empty": return qsTr("No games yet. Plug in a USB drive with your game files to add them.")
+        case "failed": return qsTr("ROM Manager can't reach your game library.")
+        case "not-allowed": return qsTr("This profile can't use ROM Manager.")
+        default: return ""
+        }
+    }
+    function detailOf(state) {
+        switch (state) {
+        case "failed": return qsTr("Details: %1").arg(library.status)
+        case "not-allowed": return qsTr("Switch to another profile, or ask an admin to allow it.")
+        default: return ""
+        }
+    }
+    function buttonOf(state) {
+        switch (state) {
+        case "empty": return qsTr("Import from USB")
+        case "failed": return qsTr("Try again")
+        default: return ""
+        }
+    }
+    // The caption under the first run's button when StartImport was refused: busy, or any other word (a status the
+    // player cannot act on is "Something went wrong", 04 §5.6 "Game page").
+    function importCaption(problem) {
+        if (problem === "")
+            return ""
+        return problem === "busy" ? qsTr("The game library is busy. Try again in a moment.") : qsTr("Something went wrong. Try again.")
+    }
+
+    anchors.fill: parent
+
+    Item {
+        anchors.fill: parent
+        visible: !page.ready
+        enabled: !page.ready
+
+        RomStatePanel {
+            id: panel
+            anchors.fill: parent
+            u: page.u
+            icon: page.condition === "empty" ? "usb" : "warning"
+            iconColor: page.condition === "empty" ? Theme.text : Theme.warningText
+            sentence: page.sentenceOf(page.condition)
+            detail: page.detailOf(page.condition)
+            buttonText: page.buttonOf(page.condition)
+            buttonDimmed: page.condition === "empty" && !page.library.importAvailable
+            reason: buttonDimmed ? qsTr("Plug in a USB drive first.") : ""
+            note: page.condition === "empty" ? qsTr("Artwork and game info are looked up online by game name. You can turn this off in Settings.") : ""
+            caption: page.condition === "empty" ? page.importCaption(page.library.importProblem) : ""
+            onAccepted: page.condition === "empty" ? page.library.startImport() : page.library.reload()
+            onBlocked: Sfx.error()      // dimmed: no drive; the reason is the line above the button
+        }
+    }
+
+    FocusScope {
+        id: contentScope
+        anchors.fill: parent
+        visible: page.ready
+        enabled: page.ready
+    }
+
+    onConditionChanged: focusStopChanged()
+}

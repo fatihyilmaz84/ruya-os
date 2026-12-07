@@ -6,7 +6,7 @@ import RomManager
 
 // The ROM Manager starts (RUY-1408, RM-0a): its window comes up with the app's root focused, the app
 // registers its Lifecycle connection on the mock and answers Stopping, and its strings follow the UI
-// language. The screenshots of the empty window (EN and TR) are `dev.ps1 shots`' (rommanager-empty-*.png).
+// language. The frame's tests and screenshots (EN and TR, 720p and 1080p) are tst_rommanager_frame.qml's.
 Item {
     id: host
     width: 1920
@@ -85,21 +85,6 @@ Item {
             tryCompare(app, "appName", "ROM Yöneticisi")
             hooks.setLanguage("en")
             tryCompare(app, "appName", "ROM Manager")
-        }
-
-        // The empty window, in English and Turkish, at 1080p. One app for both languages: a second app made
-        // while the first still holds the scope's focus (destroy() is deferred) is created with focus false.
-        function test_zz_screenshots() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
-            const app = createTemporaryObject(appComponent, host)
-            tryVerify(() => app.activeFocus)
-            for (const shot of [{ lang: "en", name: "ROM Manager" }, { lang: "tr", name: "ROM Yöneticisi" }]) {
-                hooks.setLanguage(shot.lang)
-                tryCompare(app, "appName", shot.name)
-                verify(app.activeFocus, "the app keeps the focus across the language change")
-                grabImage(app).save(shotsDir + "/rommanager-empty-" + shot.lang + "-1080.png")
-            }
         }
     }
 }

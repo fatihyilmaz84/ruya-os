@@ -1,0 +1,118 @@
+import QtQuick
+import RuyaPlatform
+
+// What the app knows of the game library (RUY-1569, RM-0b), one object every page of the frame reads: what
+// ListSystems says (the library size, whether there is any game, whether the door answers), whether a drive is
+// plugged in (ImportAvailable) and the one import door, `startImport()`, which the first run's button and the
+// Import tab (RM-3) share. The pages read it; they never call these two members themselves.
+//
+// Every answer is matched to the call that asked for it: a reply to an older call than the newest one is
+// dropped, so a slow answer never replaces a newer one (the late-reply guard of the shell's backends,
+// RequestSequence, for QML: the number a call returned is the only reply taken). A signal of the door that
+// says the same thing (ImportAvailableChanged) cancels the call it overtakes.
+QtObject {
+    id: library
+
+    // The state of the door as ListSystems showed it: "loading" until the first answer, then "ready", "failed"
+    // (any other word than ok and not-allowed: the door is not reachable, the app is no manager app, the
+    // service is rate-limiting) or "not-allowed" (a guest, or roms.manage denied).
+    // `phase` is written last: what the frame does when it changes reads the properties below, which a reply
+    // writes first (a binding of theirs would update after a handler of `phaseChanged` had run).
+    property string phase: "loading"
+    // The status word of the last answer, as the service sent it (the details line of the failed state).
+    property string status: ""
+    // The systems that hold at least one game, by entries descending, then name (04 §5.6 "Systems").
+    property var systems: []
+    // What they hold: entries (a set counts once) and bytes, summed from ListSystems.
+    property int games: 0
+    property real bytes: 0
+    // The library has answered and holds no game: the first run.
+    property bool empty: false
+    // "failed" or "not-allowed" while the door does not let the app in, else "": what every page shows.
+    property string problem: ""
+
+    // A drive is plugged in, so an import can start (ImportAvailable, and its signal).
+    property bool importAvailable: false
+    // The status word of a refused StartImport, "" when there is none: the first run's caption.
+    property string importProblem: ""
+
+    // Asks the door again; the answer replaces `phase`, `systems` and `status`. Called at start, by the failed
+    // state's Try again and when EntriesChanged says the collection changed.
+    function reload() {
+        listCall = RomsManage.listSystems()
+    }
+
+    // Opens the shell's import sheet over the app (StartImport: the player chooses the drive and the systems
+    // there; the job follows on ManageResponse and JobChanged, RM-3). The location is the door's default.
+    // A refusal is `importProblem`, a caption the page shows under the button; it never needs a toast.
+    function startImport() {
+        importProblem = ""
+        importCall = RomsManage.startImport({})
+    }
+
+    property int listCall: 0
+    property int driveCall: 0
+    property int importCall: 0
+
+    function ofSystem(record) {
+        return { id: record.id, name: record.name, entries: record.entries, bytes: record.bytes }
+    }
+
+    function sortSystems(a, b) {
+        return b.entries !== a.entries ? b.entries - a.entries : a.name.localeCompare(b.name)
+    }
+
+    property Connections door: Connections {
+        target: RomsManage
+
+        function onListSystemsFinished(call, status, systems) {
+            if (call !== library.listCall)
+                return
+            library.status = status
+            if (status === "ok") {
+                const held = systems.map(library.ofSystem).filter(s => s.entries > 0).sort(library.sortSystems)
+                library.systems = held
+                library.games = held.reduce((sum, s) => sum + s.entries, 0)
+                library.bytes = held.reduce((sum, s) => sum + s.bytes, 0)
+                library.empty = library.games === 0
+                library.problem = ""
+                library.phase = "ready"
+            } else {
+                const phase = status === "not-allowed" ? "not-allowed" : "failed"
+                library.systems = []
+                library.games = 0
+                library.bytes = 0
+                library.empty = false
+                library.problem = phase
+                library.phase = phase
+            }
+        }
+
+        function onImportAvailableFinished(call, status, available) {
+            if (call === library.driveCall && status === "ok")
+                library.importAvailable = available
+        }
+
+        function onImportAvailableChanged(available) {
+            library.driveCall = 0     // the answer of a call still on its way is older than this
+            library.importAvailable = available
+        }
+
+        function onStartImportFinished(call, status, request) {
+            if (call !== library.importCall)
+                return
+            library.importCall = 0
+            if (status !== "ok")
+                library.importProblem = status
+        }
+
+        function onEntriesChanged() {
+            library.reload()
+        }
+    }
+
+    Component.onCompleted: {
+        reload()
+        driveCall = RomsManage.importAvailable()
+    }
+}
