@@ -231,6 +231,17 @@
     </message>
 </context>
 <context>
+    <name>SystemTile</name>
+    <message numerus="yes">
+        <location filename="../qml/SystemTile.qml" line="20"/>
+        <source>%n game(s)</source>
+        <comment>A system tile: how many games the system holds</comment>
+        <translation>
+            <numerusform>%n oyun</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>TextEntry</name>
     <message>
         <location filename="../qml/TextEntry.qml" line="+59"/>
