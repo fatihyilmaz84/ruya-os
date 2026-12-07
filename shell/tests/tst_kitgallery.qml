@@ -83,7 +83,6 @@ Item {
                     id: safeButton
                     objectName: "gallerySafe"
                     u: dialog.u
-                    fixedWidth: true
                     text: "Keep importing"
                     Keys.onRightPressed: otherButton.forceActiveFocus()
                 }
