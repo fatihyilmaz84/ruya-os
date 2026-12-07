@@ -41,6 +41,14 @@ qt_add_qml_module(rommanager
     QML_FILES
         qml/RomManagerWindow.qml
         qml/RomManagerApp.qml
+        qml/RomLibrary.qml
+        qml/RomPage.qml
+        qml/RomStatePanel.qml
+        qml/RomSystemsPage.qml
+        qml/RomImportPage.qml
+        qml/RomSettingsPage.qml
+        qml/RomSystemPage.qml
+        qml/RomGamePage.qml
     IMPORT_PATH "${RUYAKIT_IMPORT_DIR}"
 )
 target_link_libraries(rommanager PRIVATE Qt6::Quick)

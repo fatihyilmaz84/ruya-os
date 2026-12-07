@@ -1,0 +1,496 @@
+import QtQuick
+import QtTest
+import RuyaKit
+import RuyaPlatform
+import RomManager
+
+// The ROM Manager's frame (RUY-1569, RM-0b): the tab shell, the page title, the library size, the hint bar, the
+// page stack and its focus rules, and the one state panel (first run, failed, not allowed), on the mock backends.
+// The screenshots of the three states (EN and TR, 720p and 1080p) are `dev.ps1 shots`' (rommanager-<state>-*.png).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: appComponent
+        RomManagerApp {
+            focus: true
+        }
+    }
+
+    SignalSpy {
+        id: registerSpy
+        target: Lifecycle
+        signalName: "registerInstanceFinished"
+    }
+    SignalSpy {
+        id: listSpy
+        target: RomsManage
+        signalName: "listSystemsFinished"
+    }
+
+    TestCase {
+        id: testCase
+        name: "RomManagerFrame"
+        when: windowShown
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            hooks.setLanguage("en")
+            Lifecycle.mockReset()
+            RomsManage.mockReset()
+            registerSpy.clear()
+            listSpy.clear()
+        }
+
+        // The app at a size, with its first page up: the library answered, the page made, the focus placed.
+        function makeApp(w, h) {
+            const app = createTemporaryObject(appComponent, host, { width: w ?? 1920, height: h ?? 1080 })
+            verify(app, "the app was created")
+            tryVerify(() => app.page !== null, 2000, "the first page is made")
+            tryCompare(registerSpy, "count", 1)   // the mock sends its signals to a registered app only
+            return app
+        }
+
+        function child(app, name) {
+            const item = findChild(app, name)
+            verify(item, name + " exists")
+            return item
+        }
+
+        // The words of a hint list, in order.
+        function hintTexts(app) {
+            return app.hints.map(h => h.text)
+        }
+
+        function press(key) {
+            keyClick(key)
+        }
+
+        // ---- the first run ------------------------------------------------------------------------
+
+        // An empty library: the first-run panel, the primary button focused, dimmed while no drive is plugged in
+        // (the line says why) and live again with one; the focus stays on the button throughout.
+        function test_first_run_shows_the_empty_state_with_the_import_button_focused() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            const button = child(app, "stateButton")
+            tryVerify(() => app.page.condition === "empty")
+            tryVerify(() => button.activeFocus, 2000, "the import button has the focus")
+            compare(button.text, "Import from USB")
+            compare(child(app, "stateSentence").text, "No games yet. Plug in a USB drive with your game files to add them.")
+            compare(child(app, "stateIcon").name, "usb")
+            verify(child(app, "stateNote").visible, "the artwork notice stands under the button")
+            compare(app.page.title, "Systems")
+            verify(!child(app, "librarySize").visible, "the library size is hidden while there is no game")
+
+            // No drive by default: dimmed, the reason above the button.
+            verify(button.dimmed)
+            verify(child(app, "stateReason").visible)
+            compare(child(app, "stateReason").text, "Plug in a USB drive first.")
+
+            verify(RomsManage.mockFire("import-available", true))
+            tryVerify(() => !button.dimmed)
+            verify(!child(app, "stateReason").visible)
+            verify(button.activeFocus, "the focus stays on the button")
+
+            verify(RomsManage.mockFire("import-available", false))
+            tryVerify(() => button.dimmed)
+            verify(child(app, "stateReason").visible, "the line is back")
+            verify(button.activeFocus, "the focus stays on the dimmed button")
+            compare(button.Accessible.name, "Import from USB, unavailable")
+        }
+
+        // Accept on the dimmed button asks nothing of the door; with a drive it opens the request (the shell's
+        // sheet, over the app); a refusal is a caption under the button, never a toast.
+        function test_import_button_asks_the_door_only_with_a_drive() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            const button = child(app, "stateButton")
+            tryVerify(() => button.activeFocus)
+            press(Qt.Key_Return)
+            compare(RomsManage.mockOpenRequest(), "", "dimmed: nothing was asked")
+            verify(!child(app, "stateCaption").visible)
+
+            verify(RomsManage.mockFire("import-available", true))
+            tryVerify(() => !button.dimmed)
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000, "StartImport opened its request")
+            verify(!child(app, "stateCaption").visible)
+
+            // A second ask while the request is open: the door says busy.
+            press(Qt.Key_Return)
+            tryVerify(() => child(app, "stateCaption").visible)
+            compare(child(app, "stateCaption").text, "The game library is busy. Try again in a moment.")
+
+            // Any other refusal reads as one sentence, and a new ask clears the caption first.
+            verify(RomsManage.mockAnswer("cancelled"))
+            RomsManage.mockFail("StartImport", "failed")
+            press(Qt.Key_Return)
+            tryCompare(child(app, "stateCaption"), "text", "Something went wrong. Try again.")
+        }
+
+        // ---- the keys -----------------------------------------------------------------------------
+
+        // Up from the page's only row goes to the tab pill, Down returns to the item it left.
+        function test_up_goes_to_the_tab_pill_and_down_returns() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            const button = child(app, "stateButton")
+            const tabs = child(app, "tabBar")
+            tryVerify(() => button.activeFocus)
+            press(Qt.Key_Up)
+            verify(tabs.activeFocus, "the tab pill has the focus")
+            verify(!button.activeFocus)
+            press(Qt.Key_Up)
+            verify(tabs.activeFocus, "Up on the pill stays on it")
+            press(Qt.Key_Down)
+            verify(button.activeFocus, "Down returns to the item the focus left")
+            compare(tabs.currentIndex, 0)
+        }
+
+        // A page with no focus stop rests the focus on the current tab pill, and Down finds nothing to go to.
+        function test_a_page_with_no_stop_rests_on_the_tab_pill() {
+            const app = makeApp()                       // the mock's five games: the Systems stub has no row yet
+            const tabs = child(app, "tabBar")
+            verify(app.page.ready)
+            verify(tabs.activeFocus, "no focus stop: the pill has the focus")
+            press(Qt.Key_Down)
+            verify(tabs.activeFocus, "Down finds no item")
+            press(Qt.Key_Right)
+            compare(tabs.currentIndex, 1)
+            compare(app.page.title, "Import")
+            verify(tabs.activeFocus)
+        }
+
+        // LB/RB switch the tab, from the pill and from a page, and stop at both ends.
+        function test_lb_rb_switch_tabs_and_stop_at_the_ends() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            const tabs = child(app, "tabBar")
+            const button = child(app, "stateButton")
+            tryVerify(() => button.activeFocus)
+            compare(app.page.title, "Systems")
+
+            press(Qt.Key_PageUp)
+            compare(tabs.currentIndex, 0, "LB at the first tab: nothing")
+            compare(app.page.title, "Systems")
+
+            press(Qt.Key_PageDown)                       // from the page's button
+            compare(tabs.currentIndex, 1)
+            compare(app.page.title, "Import")
+            press(Qt.Key_PageDown)
+            compare(tabs.currentIndex, 2)
+            compare(app.page.title, "Settings")
+            press(Qt.Key_PageDown)
+            compare(tabs.currentIndex, 2, "RB at the last tab: nothing, no wrap")
+            compare(app.page.title, "Settings")
+
+            tabs.forceActiveFocus()
+            press(Qt.Key_PageUp)                         // from the pill
+            compare(tabs.currentIndex, 1)
+            press(Qt.Key_PageUp)
+            compare(tabs.currentIndex, 0)
+            compare(app.page.title, "Systems")
+            verify(tabs.activeFocus, "from the pill the focus stays on it")
+            press(Qt.Key_PageUp)
+            compare(tabs.currentIndex, 0)
+        }
+
+        // Back at a tab root is accepted and does nothing, and no hint offers it; the Home key is not the app's.
+        function test_back_at_a_root_does_nothing_and_home_is_ignored() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            const button = child(app, "stateButton")
+            tryVerify(() => button.activeFocus)
+            verify(hintTexts(app).indexOf("Back") < 0, "no Back hint at a root")
+            compare(hintTexts(app).join("|"), "Import|Tabs")
+
+            const page = app.page
+            for (const key of [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Back, Qt.Key_HomePage]) {
+                press(key)
+                compare(app.page, page, "the page is the same after key " + key)
+                verify(button.activeFocus, "the focus stays after key " + key)
+            }
+            child(app, "tabBar").forceActiveFocus()
+            press(Qt.Key_Escape)
+            compare(app.page, page, "Back on the pill at a root does nothing too")
+            verify(child(app, "tabBar").activeFocus)
+        }
+
+        // ---- the pages ----------------------------------------------------------------------------
+
+        // A page pushed over Systems: its title, the Back hint, Back pops it, and a tab switch drops it.
+        function test_a_pushed_page_has_back_and_a_tab_switch_drops_it() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            const tabs = child(app, "tabBar")
+            tryVerify(() => child(app, "stateButton").activeFocus)
+
+            app.push("system", { title: "PlayStation", systemId: "psx" })
+            compare(app.stack.length, 2)
+            compare(app.page.title, "PlayStation")
+            compare(child(app, "pageTitle").text, "PlayStation")
+            verify(tabs.activeFocus, "a stub with no stop rests the focus on the pill")
+            compare(hintTexts(app).join("|"), "Back|Tabs")
+
+            app.push("game", { title: "Gamma Saga", entryId: "c3" })
+            compare(app.stack.length, 3)
+            compare(app.page.title, "Gamma Saga")
+
+            press(Qt.Key_Escape)
+            compare(app.page.title, "PlayStation", "Back returns to the page below")
+            press(Qt.Key_Backspace)
+            compare(app.page.title, "Systems")
+            compare(app.stack.length, 1)
+            tryVerify(() => child(app, "stateButton").activeFocus, 2000, "the focus is back on the Systems page's stop")
+            verify(hintTexts(app).indexOf("Back") < 0)
+
+            app.push("system", { title: "PlayStation", systemId: "psx" })
+            press(Qt.Key_PageDown)                       // the pill has the focus: LB/RB switch the tab
+            compare(app.stack.length, 1, "a tab switch drops the pushed pages")
+            compare(app.page.title, "Import")
+            verify(tabs.activeFocus)
+        }
+
+        // Back from the tab pill pops a pushed page too.
+        function test_back_on_the_pill_pops_a_pushed_page() {
+            const app = makeApp()
+            app.push("system", { title: "PlayStation", systemId: "psx" })
+            verify(child(app, "tabBar").activeFocus)
+            press(Qt.Key_Escape)
+            compare(app.stack.length, 1)
+            compare(app.page.title, "Systems")
+        }
+
+        // ---- the failed state ---------------------------------------------------------------------
+
+        // The door not answering: the failed panel with the details word, Try again focused; Accept asks again and
+        // a good answer replaces the panel; the focus, which lived on the button, is given to the page's place.
+        function test_failed_shows_try_again_which_asks_again() {
+            RomsManage.mockFail("ListSystems", "failed")
+            const app = makeApp()
+            const button = child(app, "stateButton")
+            tryVerify(() => button.activeFocus)
+            compare(app.page.condition, "failed")
+            compare(child(app, "stateSentence").text, "ROM Manager can't reach your game library.")
+            compare(child(app, "stateDetail").text, "Details: failed")
+            compare(child(app, "stateIcon").name, "warning")
+            compare(button.text, "Try again")
+            verify(!button.dimmed)
+            compare(hintTexts(app).join("|"), "Try again|Tabs")
+            const first = listSpy.count
+
+            press(Qt.Key_Return)                         // still failing: the panel stays
+            tryCompare(listSpy, "count", first + 1)
+            compare(app.page.condition, "failed")
+            verify(button.activeFocus)
+
+            RomsManage.mockFail("ListSystems", "")
+            press(Qt.Key_Return)
+            tryCompare(listSpy, "count", first + 2)
+            tryVerify(() => app.page.ready, 2000, "a good answer takes the panel away")
+            tryVerify(() => child(app, "tabBar").activeFocus, 2000, "no stop on the stub: the pill has the focus")
+            verify(child(app, "librarySize").visible)
+        }
+
+        // Every page has the error states: the failed panel is on the Import and Settings tabs too.
+        function test_every_tab_shows_the_failed_state() {
+            RomsManage.mockFail("ListSystems", "failed")
+            const app = makeApp()
+            const tabs = child(app, "tabBar")
+            for (const title of ["Import", "Settings"]) {
+                press(Qt.Key_PageDown)
+                compare(app.page.title, title)
+                compare(app.page.condition, "failed", title)
+                compare(child(app, "stateSentence").text, "ROM Manager can't reach your game library.")
+            }
+        }
+
+        // A reply to an older call than the newest never replaces what the newest said.
+        function test_a_late_reply_is_dropped() {
+            RomsManage.mockFail("ListSystems", "failed")
+            const app = makeApp()
+            tryCompare(listSpy, "count", 1)
+            const oldCall = listSpy.signalArguments[0][0]
+            tryCompare(app.page, "condition", "failed")
+
+            RomsManage.mockFail("ListSystems", "")
+            press(Qt.Key_Return)                         // Try again: a newer call
+            tryCompare(listSpy, "count", 2)
+            tryVerify(() => app.page.ready)
+            verify(child(app, "librarySize").visible)
+
+            RomsManage.listSystemsFinished(oldCall, "failed", [])      // the old answer arrives late
+            verify(app.page.ready, "the late failure did not replace the newer answer")
+            verify(child(app, "librarySize").visible)
+
+            // And the other way: the old good answer does not hide a newer failure.
+            RomsManage.mockFail("ListSystems", "failed")
+            app.page.library.reload()
+            tryCompare(listSpy, "count", 4)
+            tryCompare(app.page, "condition", "failed")
+            RomsManage.listSystemsFinished(listSpy.signalArguments[1][0], "ok", [])
+            compare(app.page.condition, "failed", "the late success did not replace the newer failure")
+        }
+
+        // ---- not allowed --------------------------------------------------------------------------
+
+        // A guest: no button, no accept hint, the focus on the tab pill, Down finds nothing.
+        function test_not_allowed_has_no_button_and_rests_on_the_pill() {
+            RomsManage.mockRole("guest")
+            const app = makeApp()
+            const tabs = child(app, "tabBar")
+            compare(app.page.condition, "not-allowed")
+            compare(child(app, "stateSentence").text, "This profile can't use ROM Manager.")
+            compare(child(app, "stateDetail").text, "Switch to another profile, or ask an admin to allow it.")
+            compare(child(app, "stateIcon").name, "warning")
+            verify(!child(app, "stateButton").visible)
+            verify(tabs.activeFocus)
+            compare(hintTexts(app).join("|"), "Tabs")
+            press(Qt.Key_Down)
+            verify(tabs.activeFocus)
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Import")
+            compare(app.page.condition, "not-allowed")
+            verify(tabs.activeFocus)
+        }
+
+        // ---- geometry -----------------------------------------------------------------------------
+
+        function test_placement_follows_the_safe_area_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
+        }
+        // At 1080p the tab bar sits at x 96, y 54, the title at y 164, the library size ends at x 1824 and is as
+        // high as the bar; at 720p the same layout at 2/3 (04 §5.6 "Frame").
+        function test_placement_follows_the_safe_area(data) {
+            const app = makeApp(data.w, data.h)
+            const u = data.h / 1080
+            const mx = data.w * Theme.safeArea
+            const my = data.h * Theme.safeArea
+            const tabs = child(app, "tabBar")
+            fuzzyCompare(tabs.x, mx, 0.01, "the tab bar's x is the safe area's")
+            fuzzyCompare(tabs.y, my, 0.01, "the tab bar's y is the safe area's")
+            fuzzyCompare(tabs.height, 92 * u, 0.5, "the bar is 92 high at 1080p")
+
+            const title = child(app, "pageTitle")
+            fuzzyCompare(title.x, mx, 0.01)
+            fuzzyCompare(title.y, my + 110 * u, 0.01, "the title is 110 u below the safe area's top")
+            fuzzyCompare(title.y, 164 * u, 0.01)
+
+            const host = child(app, "pageHost")
+            fuzzyCompare(host.x, mx, 0.01)
+            fuzzyCompare(host.y, my + 204 * u, 0.01, "the content starts 204 u under the safe area's top")
+            fuzzyCompare(host.y, 258 * u, 0.01, "y 258 at 1080p")
+            verify(host.y > title.y + title.height, "clear of the title")
+            fuzzyCompare(host.x + host.width, data.w - mx, 0.01)
+            fuzzyCompare(host.y + host.height, data.h - my - (Theme.glyphSize + Theme.spaceM) * u, 0.01, "and ends above the hint bar")
+            fuzzyCompare(host.y + host.height, 962 * u, 0.5, "962 at 1080p")
+
+            const size = child(app, "librarySize")
+            verify(size.visible, "the mock has games")
+            fuzzyCompare(size.x + size.width, data.w - mx, 0.01, "the library size ends at the safe area's right edge")
+            fuzzyCompare(size.y, my, 0.01)
+            fuzzyCompare(size.height, tabs.height, 0.01, "as high as the bar")
+            compare(size.font.pixelSize, Math.floor(Theme.typeBody * u))
+            verify(size.x > tabs.x + tabs.width, "clear of the bar")
+
+            const hint = child(app, "hintBar")
+            fuzzyCompare(hint.x, mx, 0.01)
+            fuzzyCompare(hint.y + hint.height, data.h - my, 0.01, "the hint bar rests on the bottom margin")
+        }
+
+        // The state panel is centred in the content area, its parts spaceL apart.
+        function test_the_state_panel_is_centred_in_the_content_area_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
+        }
+        function test_the_state_panel_is_centred_in_the_content_area(data) {
+            RomsManage.mockClear()
+            const app = makeApp(data.w, data.h)
+            waitForRendering(app)
+            const u = data.h / 1080
+            const column = child(app, "statePanel")
+            const page = child(app, "pageHost")
+            const centre = column.mapToItem(page, 0, column.height / 2)
+            fuzzyCompare(centre.y, page.height / 2, 1, "centred in the content area")
+            const icon = child(app, "stateIcon")
+            const sentence = child(app, "stateSentence")
+            const at = (item) => item.mapToItem(column, 0, 0)
+            fuzzyCompare(at(sentence).y - (at(icon).y + icon.height), Theme.spaceL * u, 0.5, "the parts are spaceL apart")
+            const iconCentre = icon.mapToItem(page, icon.width / 2, 0)
+            fuzzyCompare(iconCentre.x, page.width / 2, 1, "the glyph is centred")
+        }
+
+        // The library size reads games and bytes, in the UI language: the whole count with its group sign, the
+        // size in SI units with the language's decimal sign (Format.bytes), a set counting once.
+        function test_the_library_size_follows_the_language() {
+            const app = makeApp()
+            tryCompare(listSpy, "count", 1)
+            const call = listSpy.signalArguments[0][0]
+            const size = child(app, "librarySize")
+            RomsManage.listSystemsFinished(call, "ok", [{ id: "nes", name: "NES", entries: 1000, bytes: 9000000000 },
+                                                          { id: "psx", name: "PlayStation", entries: 284, bytes: 9400000000 }])
+            compare(size.text, "1,284 games · 18.4 GB")
+            hooks.setLanguage("tr")
+            tryCompare(size, "text", "1.284 oyun · 18,4 GB")
+            hooks.setLanguage("en")
+            tryCompare(size, "text", "1,284 games · 18.4 GB")
+            RomsManage.listSystemsFinished(call, "ok", [{ id: "psx", name: "PlayStation", entries: 1, bytes: 1500000000 }])
+            compare(size.text, "1 game · 1.5 GB")
+            RomsManage.listSystemsFinished(call, "ok", [{ id: "psx", name: "PlayStation", entries: 0, bytes: 0 }])
+            verify(!size.visible, "no game: hidden")
+            compare(app.page.condition, "empty", "and the first run's panel")
+        }
+
+        // ---- Turkish ------------------------------------------------------------------------------
+
+        function test_the_frame_speaks_turkish() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            hooks.setLanguage("tr")
+            tryCompare(app.page, "title", "Sistemler")
+            compare(app.tabLabels.join("|"), "Sistemler|İçe aktar|Ayarlar")
+            compare(child(app, "stateSentence").text, "Henüz oyun yok. Oyun dosyalarınızın bulunduğu bir USB sürücü takarak ekleyin.")
+            compare(child(app, "stateButton").text, "USB’den içe aktar")
+            compare(child(app, "stateReason").text, "Önce bir USB sürücü takın.")
+            compare(child(app, "stateNote").text, "Görseller ve oyun bilgileri, oyunun adına göre çevrimiçi aranır. Bunu Ayarlar’dan kapatabilirsiniz.")
+            compare(hintTexts(app).join("|"), "İçe aktar|Sekmeler")
+        }
+
+        // ---- the shots ----------------------------------------------------------------------------
+
+        // The three states and the populated stub, EN and TR, at 1080p and 720p. One app per size, the language
+        // switched under it (a second app made while the first holds the scope's focus is created unfocused).
+        function test_zz_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const setups = [
+                { name: "first-run", focus: "stateButton", prepare: () => RomsManage.mockClear() },
+                { name: "failed", focus: "stateButton", prepare: () => RomsManage.mockFail("ListSystems", "failed") },
+                { name: "not-allowed", focus: "tabBar", prepare: () => RomsManage.mockRole("guest") },
+                { name: "systems", focus: "tabBar", prepare: () => {} }
+            ]
+            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
+                for (const setup of setups) {
+                    init()
+                    setup.prepare()
+                    const app = makeApp(size.w, size.h)
+                    tryVerify(() => child(app, setup.focus).activeFocus, 2000, setup.name + ": the focus rests on " + setup.focus)
+                    for (const lang of ["en", "tr"]) {
+                        hooks.setLanguage(lang)
+                        tryCompare(app.page, "title", lang === "en" ? "Systems" : "Sistemler")
+                        verify(child(app, setup.focus).activeFocus, "the focus stays on " + setup.focus + " across the language change")
+                        if (setup.focus === "stateButton")
+                            tryCompare(findChild(child(app, "stateButton"), "focusRing"), "opacity", 1)   // the ring has faded in
+                        else
+                            wait(100)                                    // the pill's focus glide settles
+                        grabImage(app).save(shotsDir + "/rommanager-" + setup.name + "-" + lang + "-" + size.tag + ".png")
+                    }
+                    app.destroy()
+                    wait(50)
+                }
+            }
+        }
+    }
+}
