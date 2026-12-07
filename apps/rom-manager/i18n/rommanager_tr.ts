@@ -350,9 +350,85 @@
 <context>
     <name>RomSettingsPage</name>
     <message>
-        <location filename="../qml/RomSettingsPage.qml" line="+6"/>
+        <location filename="../qml/RomSettingsPage.qml" line="+24"/>
         <source>Settings</source>
         <translation>Ayarlar</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Could not change this. Try again.</source>
+        <translation>Bu değiştirilemedi. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>%1</source>
+        <comment>A storage figure, a count or a size, already written for the language</comment>
+        <translation>%1</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>Download artwork and game info</source>
+        <translation>Görselleri ve oyun bilgilerini indir</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Artwork is looked up online by game name. Your files never leave the console.</source>
+        <translation>Görseller, oyunun adına göre çevrimiçi aranır. Dosyalarınız konsoldan hiç çıkmaz.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>With this off, games are not matched to names, regions or art.</source>
+        <translation>Bu kapalıyken oyunlar ad, bölge ya da görselle eşleştirilmez.</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Delete downloaded artwork</source>
+        <translation>İndirilen görselleri sil</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Admin only</source>
+        <translation>Yalnızca yönetici</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Not available yet</source>
+        <translation>Henüz yok</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Storage</source>
+        <translation>Depolama</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Games</source>
+        <translation>Oyunlar</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Space used</source>
+        <translation>Kullanılan alan</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Free space</source>
+        <translation>Boş alan</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Credits</source>
+        <translation>Katkılar</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Game names and regions come from the libretro database (CC BY-SA 4.0).</source>
+        <translation>Oyun adları ve bölgeleri libretro veritabanından gelir (CC BY-SA 4.0).</translation>
     </message>
 </context>
 <context>
