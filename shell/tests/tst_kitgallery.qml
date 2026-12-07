@@ -395,12 +395,121 @@ Item {
             compare(focusedSpy.count, 1)
             compare(focusedSpy.signalArguments[0][0], items[0], "the focused button is named")
             keyClick(Qt.Key_Return)
-            compare(acceptedSpy.count, 1, "Accept on a dimmed button still fires")
-            compare(acceptedSpy.signalArguments[0][0], "play")
+            // RUY-1581: one rule for both kinds, a dimmed Accept is `actionBlocked`, never `actionAccepted`.
+            compare(acceptedSpy.count, 0, "Accept on a dimmed primary does not fire it")
+            compare(blockedSpy.count, 1, "the owner hears it was blocked, to say why")
+            compare(blockedSpy.signalArguments[0][0], "play")
             items[2].forceActiveFocus()
             keyClick(Qt.Key_Return)
-            compare(acceptedSpy.signalArguments[1][0], "delete")
+            compare(acceptedSpy.count, 1)
+            compare(acceptedSpy.signalArguments[0][0], "delete")
+            compare(blockedSpy.count, 1, "an action that is not dimmed is not blocked")
             compare(outer.leaked.length, 0)
+        }
+
+        // RUY-1581: a dimmed primary action blocks like a dimmed secondary one, and undimmed it fires again.
+        function test_gameheader_dimmed_primary_is_blocked_then_accepted_once_undimmed() {
+            const header = makeHeader()
+            const play = header.actionItems()[0]
+            play.forceActiveFocus()
+            tryVerify(() => play.activeFocus)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            compare(acceptedSpy.count, 0)
+            compare(blockedSpy.count, 2)
+            compare(blockedSpy.signalArguments[1][0], "play")
+            header.actions = header.actions.map(a => Object.assign({}, a, { dimmed: false }))
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.count, 1, "undimmed again, Accept fires")
+            compare(blockedSpy.count, 2)
+        }
+
+        // RUY-1581: a button with `acceptOnRelease` always leaves the key to its owner (AcceptHold: a tap on the release,
+        // a long press for the Options menu, key repeat swallowed), dimmed or not, of either kind; the owner's tap calls
+        // ControlState.activate(), which is `accepted()` or, dimmed, `blocked()`. Any other button activates on the press.
+        Component {
+            id: acceptButtons
+            Row {
+                id: acceptRow
+                property bool release: true
+                property alias primary: pb
+                property alias secondary: sb
+                PrimaryButton {
+                    id: pb
+                    property int accepts: 0
+                    property int blocks: 0
+                    text: "Play"
+                    acceptOnRelease: acceptRow.release
+                    onAccepted: accepts++
+                    onBlocked: blocks++
+                }
+                SecondaryButton {
+                    id: sb
+                    property int accepts: 0
+                    property int blocks: 0
+                    text: "Details"
+                    acceptOnRelease: acceptRow.release
+                    onAccepted: accepts++
+                    onBlocked: blocks++
+                }
+            }
+        }
+
+        function test_accept_on_release_button_leaves_the_key_to_its_owner_dimmed_or_not_data() {
+            return [{ tag: "primary", which: "primary" }, { tag: "secondary", which: "secondary" }]
+        }
+        function test_accept_on_release_button_leaves_the_key_to_its_owner_dimmed_or_not(data) {
+            const row = createTemporaryObject(acceptButtons, stage)
+            const button = row[data.which]
+            button.forceActiveFocus()
+            tryVerify(() => button.activeFocus)
+            keyClick(Qt.Key_Return)
+            compare(outer.leaked, [Qt.Key_Return], "the press is the owner's, to act on the release")
+            compare(button.accepts + button.blocks, 0, "and the button does nothing itself")
+            outer.leaked = []
+            button.dimmed = true
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            compare(outer.leaked, [Qt.Key_Return, Qt.Key_Enter], "dimmed: the owner still gets the key (a long press opens Options)")
+            compare(button.accepts + button.blocks, 0, "and the button emits nothing on a press")
+            ControlState.activate(button)
+            compare(button.blocks, 1, "the owner's tap on a dimmed button is blocked()")
+            compare(button.accepts, 0)
+            button.dimmed = false
+            ControlState.activate(button)
+            compare(button.accepts, 1, "and accepted() once it is not dimmed")
+            compare(button.blocks, 1)
+        }
+
+        // The key repeat of a key held down, which a test key click cannot send.
+        function repeatKey(button) {
+            const event = { key: Qt.Key_Return, isAutoRepeat: true, accepted: false }
+            ControlState.press(button, event)
+            verify(event.accepted, "a repeat is taken by the button, not left to its owner")
+        }
+
+        function test_a_held_key_gives_one_blocked_or_one_accepted_data() {
+            return [{ tag: "primary", which: "primary" }, { tag: "secondary", which: "secondary" }]
+        }
+        function test_a_held_key_gives_one_blocked_or_one_accepted(data) {
+            const row = createTemporaryObject(acceptButtons, stage, { release: false })
+            const button = row[data.which]
+            button.forceActiveFocus()
+            tryVerify(() => button.activeFocus)
+            button.dimmed = true
+            keyPress(Qt.Key_Return)
+            repeatKey(button)
+            repeatKey(button)
+            keyRelease(Qt.Key_Return)
+            compare(button.blocks, 1, "a dimmed key held down is one blocked()")
+            compare(button.accepts, 0)
+            compare(outer.leaked, [], "the press is the button's")
+            button.dimmed = false
+            keyPress(Qt.Key_Return)
+            repeatKey(button)
+            keyRelease(Qt.Key_Return)
+            compare(button.accepts, 1, "and one accepted() when it is not dimmed")
+            compare(button.blocks, 1)
         }
 
         // A new text or dimmed state keeps the button and its focus (a progress tick, the language); a secondary

@@ -10,10 +10,12 @@ FocusScope {
     property real u: 1
     property string text
     // Its action is unavailable for now (a game still closing, T-458): the fill and label dim to
-    // disabledOpacity, the focus ring does not, and Accept still fires so the screen can say why.
+    // disabledOpacity, the focus ring does not, and Accept emits `blocked()` in place of `accepted()` (as
+    // SecondaryButton does): the screen says why.
     property bool dimmed: false
     // Accept is handled by the owner (AcceptHold: on release, with a long press): the button then lets the
-    // key through instead of acting on the press (HeroBlock, RUY-16).
+    // key through instead of acting on the press, dimmed or not (HeroBlock, RUY-16); the owner's tap calls
+    // `ControlState.activate(button)`, which emits `accepted()`, or `blocked()` while dimmed.
     property bool acceptOnRelease: false
     // Its Options menu is open (04 §5): the button keeps its look and loses only the focus ring.
     property bool anchored: false
@@ -22,6 +24,7 @@ FocusScope {
     property real holdProgress: 0
 
     signal accepted()
+    signal blocked()
 
     implicitWidth: label.implicitWidth + 2 * Theme.spaceXl * u
     implicitHeight: Theme.rowHeight * u
@@ -71,20 +74,7 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    Keys.onReturnPressed: event => {
-        if (button.acceptOnRelease) {
-            event.accepted = false
-            return
-        }
-        Sfx.select()
-        button.accepted()
-    }
-    Keys.onEnterPressed: event => {
-        if (button.acceptOnRelease) {
-            event.accepted = false
-            return
-        }
-        Sfx.select()
-        button.accepted()
-    }
+    // The one accept path of both button kinds (ControlState.press, then activate): a dimmed button emits `blocked()`.
+    Keys.onReturnPressed: event => ControlState.press(button, event)
+    Keys.onEnterPressed: event => ControlState.press(button, event)
 }

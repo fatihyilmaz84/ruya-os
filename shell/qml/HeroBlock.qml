@@ -27,6 +27,7 @@ FocusScope {
     property Item anchoredItem: null
 
     signal primaryAccepted()
+    signal primaryBlocked()            // Accept while the primary is dimmed (never primaryAccepted): the owner says why
     signal secondaryAccepted()
     signal optionsRequested(Item anchor)
     signal upRequested()
@@ -111,6 +112,7 @@ FocusScope {
                 holdProgress: hold.ringProgress
                 onActiveFocusChanged: hold.cancel()
                 onAccepted: hero.primaryAccepted()
+                onBlocked: hero.primaryBlocked()
             }
             SecondaryButton {
                 id: details
@@ -129,17 +131,17 @@ FocusScope {
         }
     }
 
-    // Accept on release and the long press (AcceptHold): a tap runs the focused button as a press did.
+    // Accept on release and the long press (AcceptHold): a tap activates the focused button as a press did (its
+    // `accepted()`, or `blocked()` while it is dimmed); a long press opens the menu, dimmed or not.
     AcceptHold {
         id: hold
         objectName: "heroHold"
         active: hero.holdEnabled
         onTapped: {
-            Sfx.select()
             if (play.activeFocus)
-                hero.primaryAccepted()
+                ControlState.activate(play)
             else if (details.activeFocus)
-                hero.secondaryAccepted()
+                ControlState.activate(details)
         }
         onLongPressed: hero.openOptions()
     }

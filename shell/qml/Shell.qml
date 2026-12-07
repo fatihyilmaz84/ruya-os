@@ -864,11 +864,16 @@ FocusScope {
         }
     }
 
+    // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
+    function sayStillClosing(title) {
+        Notifications.show(qsTr("%1 is still closing.").arg(Notifications.named(title)), "info")
+    }
+
     function launchApp(appId, title, picture) {
         if (!signedIn || launchState)
             return
         if (closingAppIds.includes(appId)) {        // T-458: nothing to resume or start until it has ended
-            Notifications.show(qsTr("%1 is still closing.").arg(Notifications.named(title)), "info")
+            sayStillClosing(title)
             return
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
@@ -1991,6 +1996,7 @@ FocusScope {
                     heroBlock.anchoredItem = null
             }
             onPrimaryAccepted: root.playHero()
+            onPrimaryBlocked: root.sayStillClosing(root.heroItem.title ?? root.heroItem.id)    // the only reason it is dimmed
             onSecondaryAccepted: root.openDetails()
             onUpRequested: { Sfx.navigate(); sectionNav.forceActiveFocus() }
             onDownRequested: if (!root.libraryEmpty) { Sfx.navigate(); recentRow.forceActiveFocus() }

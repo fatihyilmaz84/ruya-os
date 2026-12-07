@@ -15,9 +15,10 @@ import RuyaKit
 //   line      the line under the badges ("" hides it): who made it, or what it is ("PlayStation · 2 discs")
 //   summary   up to two lines ("" hides it)
 //   actions   [{ key, text, primary, dimmed, name }]: the buttons. The primary ones (`PrimaryButton`) come first, then
-//             the others (`SecondaryButton`), each group in its order. `dimmed` dims either and keeps its focus; Accept
-//             on a dimmed primary still fires `actionAccepted`, on a dimmed secondary it fires `actionBlocked` instead
-//             (the owner says why in a status line).
+//             the others (`SecondaryButton`), each group in its order. `dimmed` dims either and keeps its focus; one
+//             rule: Accept on a dimmed action of either kind fires `actionBlocked(key)`, never `actionAccepted` (the
+//             owner says why in a status line or a toast), once per press. Wire `actionBlocked` too, or a dimmed
+//             button does nothing. It plays no sound: an owner whose reason is a refusal plays Sfx.error().
 //             The buttons are keyed: a new text or dimmed state keeps the button (and its focus); a primary button
 //             stays while there are as many primary actions, a secondary one while its key stays.
 //   status    [{ text, name, tone, bold, shown }]: the status lines; `tone` "" (`text`), "warning" (`warningText`)
@@ -28,8 +29,8 @@ import RuyaKit
 //   art       the `AppArt` (set its appId, appName and picture)
 //   lineLabel, summaryLabel   the line's and the summary's Text, for an owner that names them
 //
-//   actionAccepted(key)   Accept on a button
-//   actionBlocked(key)    Accept on a dimmed secondary button
+//   actionAccepted(key)   Accept on a button that is not dimmed
+//   actionBlocked(key)    Accept on a dimmed button, primary or secondary
 //   actionFocused(item)   a button took the active focus (the page scrolls to the header, picks its hints)
 //   actionItems()         the buttons in focus order, for the page's focus grid
 //
@@ -160,6 +161,7 @@ Item {
                         text: action.text ?? ""
                         dimmed: action.dimmed === true
                         onAccepted: header.actionAccepted(action.key)
+                        onBlocked: header.actionBlocked(action.key)
                         onActiveFocusChanged: if (activeFocus) header.actionFocused(primary)
                     }
                 }
