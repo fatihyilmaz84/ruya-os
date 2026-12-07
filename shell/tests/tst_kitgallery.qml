@@ -100,11 +100,7 @@ Item {
 
     Component {
         id: tileComponent
-        SystemTile {
-            systemId: "ps2"
-            name: "PlayStation"
-            count: 214
-        }
+        SystemTile { }          // no `name:` line here: dev.ps1 shots reads the first one as the TestCase's name
     }
 
     SignalSpy { id: activatedSpy; signalName: "activated" }
@@ -337,7 +333,7 @@ Item {
         // ---- SystemTile (RUY-1553) --------------------------------------------------------------
 
         function makeTile(props) {
-            const tile = createTemporaryObject(tileComponent, stage, props ?? {})
+            const tile = createTemporaryObject(tileComponent, stage, Object.assign({ systemId: "ps2", name: "PlayStation", count: 214 }, props ?? {}))
             verify(tile)
             return tile
         }
