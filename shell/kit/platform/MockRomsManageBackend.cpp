@@ -74,13 +74,14 @@ QVariantMap fileMember(const QString &name, qulonglong size, const QString &sha1
 }
 
 QVariantMap romEntry(const QString &id, const QString &title, const QString &system, const QString &region,
-                     const QVariantList &members, const QString &sha1, const QString &match)
+                     const QVariantList &members, uint discs, const QString &sha1, const QString &match)
 {
     QVariantMap e{{QStringLiteral("id"), id},
                   {QStringLiteral("title"), title},
                   {QStringLiteral("system"), system},
                   {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("sha1"), sha1}}},
                   {QStringLiteral("members"), members},
+                  {QStringLiteral("discs"), discs},
                   {QStringLiteral("available"), true},
                   {QStringLiteral("location"), Internal},
                   {QStringLiteral("identified"), !match.isEmpty()},
@@ -139,20 +140,22 @@ void MockRomsManageBackend::reset()
     // primary is the first disc's data track), an unidentified dump and one that needs a system.
     m_entries = {
         romEntry(QStringLiteral("a1000000000000000000000000000001"), QStringLiteral("Alpha Quest"), QStringLiteral("nes"),
-                 QStringLiteral("Europe"), {fileMember(QStringLiteral("Alpha Quest (Europe).nes"), 40976, sha('a'))}, sha('a'), sha('a')),
+                 QStringLiteral("Europe"), {fileMember(QStringLiteral("Alpha Quest (Europe).nes"), 40976, sha('a'))}, 1, sha('a'),
+                 sha('a')),
         romEntry(QStringLiteral("b2000000000000000000000000000002"), QStringLiteral("Beta Racer"), QStringLiteral("megadrive"),
-                 QStringLiteral("USA"), {fileMember(QStringLiteral("Beta Racer (USA).md"), 1048576, sha('b'))}, sha('b'), sha('b')),
+                 QStringLiteral("USA"), {fileMember(QStringLiteral("Beta Racer (USA).md"), 1048576, sha('b'))}, 1, sha('b'),
+                 sha('b')),
         romEntry(QStringLiteral("c3000000000000000000000000000003"), QStringLiteral("Gamma Saga"), QStringLiteral("psx"),
                  QStringLiteral("Japan"),
                  {fileMember(QStringLiteral("Gamma Saga.m3u"), 64, sha('1')), fileMember(QStringLiteral("Gamma Saga (Disc 1).cue"), 120, sha('2')),
                   fileMember(QStringLiteral("Gamma Saga (Disc 1).bin"), 700000000, sha('c')),
                   fileMember(QStringLiteral("Gamma Saga (Disc 2).cue"), 120, sha('3')),
                   fileMember(QStringLiteral("Gamma Saga (Disc 2).bin"), 690000000, sha('4'))},
-                 sha('c'), sha('c')),
+                 2, sha('c'), sha('c')),
         romEntry(QStringLiteral("d4000000000000000000000000000004"), QStringLiteral("unknown-dump"), QStringLiteral("nes"), QString(),
-                 {fileMember(QStringLiteral("unknown-dump.nes"), 24592, sha('d'))}, sha('d'), QString()),
+                 {fileMember(QStringLiteral("unknown-dump.nes"), 24592, sha('d'))}, 1, sha('d'), QString()),
         romEntry(QStringLiteral("e5000000000000000000000000000005"), QStringLiteral("mystery"), QString(), QString(),
-                 {fileMember(QStringLiteral("mystery.bin"), 2048, sha('e'))}, sha('e'), QString()),
+                 {fileMember(QStringLiteral("mystery.bin"), 2048, sha('e'))}, 1, sha('e'), QString()),
     };
     m_ownTitles.clear();
     m_rows = {row(sha('a'), QStringLiteral("Alpha Quest"), QStringLiteral("nes"), QStringLiteral("Europe")),

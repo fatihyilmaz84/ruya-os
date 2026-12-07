@@ -261,6 +261,10 @@
                                 only member. The first member is the one to open; the primary,
                                 whose hashes are the record's, is never first in a set (ADR-048
                                 A11 point 7)
+           discs      u         how many discs the entry holds: an m3u set's discs (the files
+                                its playlist names), 1 for anything else (a single file, a cue or
+                                a gdi set); at least 1 and never more than its members after the
+                                playlist. The import counted them; never derived from the names
            available  b         the entry can be opened now; always true for the internal
                                 collection (a drive's entries are later, RUY-1420)
 
@@ -357,6 +361,7 @@
            region      s          the region, as its matched row names it; absent when unknown
            hashes      a{ss}      the primary member's hashes by algorithm ("sha1" always)
            members     a(sta{ss}) every member file: (its file name, its size, its hashes)
+           discs       u          how many discs the entry holds, as the Entry record's `discs`
            available   b          every member can be opened now
            location    s          where it is: "internal" or a location id
            identified  b          it matched a row of its system's identification table

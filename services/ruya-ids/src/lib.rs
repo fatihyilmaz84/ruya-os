@@ -229,7 +229,11 @@ pub enum DiscCountError {
 impl std::fmt::Display for DiscCountError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::OutOfRange(n) => write!(f, "its {n} discs are not 1 to the discs it holds"),
+            Self::OutOfRange(n) => write!(
+                f,
+                "its {n} discs do not fit its members (at least 1, at most one per file after \
+                 an m3u playlist)"
+            ),
             Self::ManyWithoutM3u(n) => {
                 write!(f, "its {n} discs need an m3u as its first member")
             }
@@ -421,6 +425,7 @@ mod tests {
         assert_eq!(check_disc_count("Game.gdi", 4, 2), Err(ManyWithoutM3u(2)));
         assert_eq!(check_disc_count("d1.bin", 3, 2), Err(ManyWithoutM3u(2)));
         assert!(OutOfRange(4).to_string().contains("4 discs"));
+        assert!(OutOfRange(4).to_string().contains("do not fit its members"));
         assert!(ManyWithoutM3u(2).to_string().contains("m3u"));
     }
 

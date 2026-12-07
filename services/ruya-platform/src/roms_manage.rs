@@ -89,6 +89,7 @@ pub const ENTRY_KEYS: Table = &[
     ("region", "s"),
     ("hashes", "a{ss}"),
     ("members", "a(sta{ss})"),
+    ("discs", "u"),
     ("available", "b"),
     ("location", "s"),
     ("identified", "b"),

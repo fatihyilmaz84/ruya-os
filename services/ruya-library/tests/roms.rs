@@ -94,4 +94,7 @@ fn gamedatas_records_are_one_item_per_entry() {
         !record(kart).contains_key("rom_region"),
         "no region: absent"
     );
+    // RUY-1590: one file is one disc, the count GameData1 served.
+    let one = u32::try_from(record(kart)["rom_discs"].try_clone().unwrap()).unwrap();
+    assert_eq!(one, 1);
 }

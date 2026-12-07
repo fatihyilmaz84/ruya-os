@@ -268,14 +268,10 @@ impl Entry {
         check_entry(doc, systems)
     }
 
-    /// A multi-disc set: one of its members is an m3u playlist (A10 point 6: the import makes an
-    /// m3u and its discs one entry; a cue or a gdi alone is one disc).
+    /// A multi-disc set: it holds more than one disc (its `discs`, the import's count; RUY-1590).
+    /// An m3u of one disc is not: it is that disc alone, so a "(Disc 1)" its row names stays.
     pub fn is_multi_disc(&self) -> bool {
-        self.members.iter().any(|m| {
-            m.name
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("m3u"))
-        })
+        self.discs > 1
     }
 
     /// The bytes this entry adds to the index file (its JSON and the comma before it).
@@ -1344,8 +1340,8 @@ pub(crate) mod tests {
         assert!(left_out[0].contains("its match"), "{left_out:?}");
     }
 
-    /// Criterion (review round 2): an m3u set matched through its first disc is the whole game,
-    /// so its title drops the dat's `(Disc N)` group; a lone disc keeps it.
+    /// Criterion (review round 2): a set of more than one disc matched through its first disc is
+    /// the whole game, so its title drops the dat's `(Disc N)` group; a lone disc keeps it.
     #[test]
     fn a_disc_group_is_dropped_only_from_a_multi_disc_set() {
         for (title, want) in [
@@ -1395,6 +1391,20 @@ pub(crate) mod tests {
         assert!(!disc.is_multi_disc());
         assert_eq!(
             disc.matched(&row, &s).unwrap().title,
+            "Saga (Europe) (Disc 1)"
+        );
+        // RUY-1590: an m3u of one disc is that disc alone (its `discs`, not its playlist), so
+        // its title keeps the group too.
+        let one_disc_list = new(
+            vec![m("Saga.m3u", sha(1)), m("Saga (Disc 1).bin", sha(7))],
+            Shape {
+                primary: 1,
+                discs: 1,
+            },
+        );
+        assert!(!one_disc_list.is_multi_disc());
+        assert_eq!(
+            one_disc_list.matched(&row, &s).unwrap().title,
             "Saga (Europe) (Disc 1)"
         );
     }

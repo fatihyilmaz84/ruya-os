@@ -123,6 +123,11 @@ fn entry_records_have_the_documented_keys() {
         HashMap::try_from(records[0]["hashes"].try_clone().unwrap()).unwrap();
     assert_eq!(hashes["sha1"], "b".repeat(40));
     assert!(!records[1].contains_key("region"));
+    // RUY-1590: the index's disc count: a cue set and a single file are one disc each (an m3u
+    // set's 2 is ruya-library's tests/roms.rs, through this same entry_record).
+    for r in &records {
+        assert_eq!(u32::try_from(&*r["discs"]).unwrap(), 1);
+    }
 }
 
 fn dict(entries: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
@@ -386,7 +391,7 @@ fn the_manager_serves_the_v1_values() {
         free: 6,
     };
     assert_eq!(text(&location_record(&drive), "kind"), "drive");
-    assert_eq!(manage_record(served[0]).len(), 12);
+    assert_eq!(manage_record(served[0]).len(), 13);
 }
 
 /// The manage filter as the bus brings it: its four keys, each of its type.

@@ -63,6 +63,7 @@ pub const ROM_KEYS: Table = &[
     ("region", "s"),
     ("hashes", "a{ss}"),
     ("members", "a(sta{ss})"),
+    ("discs", "u"),
     ("available", "b"),
 ];
 
@@ -2485,9 +2486,17 @@ mod tests {
         .into();
         let listed = t.list(&apps[0], "all").expect("allowed");
         let keys: BTreeSet<&str> = listed[0].keys().map(String::as_str).collect();
-        let want: BTreeSet<&str> = ["id", "title", "system", "hashes", "members", "available"]
-            .into_iter()
-            .collect();
+        let want: BTreeSet<&str> = [
+            "id",
+            "title",
+            "system",
+            "hashes",
+            "members",
+            "discs",
+            "available",
+        ]
+        .into_iter()
+        .collect();
         assert_eq!(
             keys, want,
             "the table's keys; a region of another signature is dropped"

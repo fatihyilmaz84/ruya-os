@@ -172,9 +172,9 @@
                       the id itself when the file does not name it
     rom_region   s    the region the identification database names; absent when unknown
     rom_members  u    how many files the entry holds (a cue and its bins, an m3u and its discs)
-    rom_discs    u    how many discs the set is, at least 1: the number of cue and gdi members when
-                      it has any (one per disc), else with an m3u member the members but the m3u
-                      (each a disc image), else 1 (a single file, or one disc and its tracks)
+    rom_discs    u    how many discs the set is: GameData1's Entry `discs` as served (the import's
+                      count: an m3u set's discs, else 1), 1 to rom_members; an entry whose record
+                      has no such `discs` is not an item
 
   Order (of the games): last_played descending, then title (case-insensitive), then id.
 

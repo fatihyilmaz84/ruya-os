@@ -537,6 +537,11 @@ pub fn entry_record(e: &Entry) -> Dict {
         ("system", Value::from(e.system.clone())),
         ("hashes", Value::from(hashes(&e.primary().sha1))),
         ("members", Value::from(members)),
+        // The index's count, the import's (RUY-1591); never more than 128 (`check_disc_count`).
+        (
+            "discs",
+            Value::from(u32::try_from(e.discs()).unwrap_or(u32::MAX)),
+        ),
         ("available", Value::from(e.available())),
     ];
     if let Some(region) = &e.region {

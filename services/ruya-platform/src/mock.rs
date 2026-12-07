@@ -117,9 +117,9 @@ pub struct ScenarioEntry {
     /// 0 for a single file, more than 0 in a set (never its descriptor).
     #[serde(default, skip_serializing_if = "is_first")]
     pub primary: usize,
-    /// Its discs (experimental, RUY-1591: not served yet, RUY-1590); absent: 1. More than 1 only
-    /// for an m3u set, at most one per member after the playlist (`ruya_ids::check_disc_count`,
-    /// the rule the real index holds).
+    /// Its discs, the record's `discs` (RUY-1590); absent: 1. More than 1 only for an m3u set, at
+    /// most one per member after the playlist (`ruya_ids::check_disc_count`, the rule the real
+    /// index holds).
     #[serde(default = "one_disc", skip_serializing_if = "is_one_disc")]
     pub discs: usize,
     /// 1 to 128 members, in OpenRom's order: a set's descriptor (m3u, cue or gdi) first, then the
@@ -543,6 +543,8 @@ struct MockEntry {
     title: String,
     region: Option<String>,
     primary: usize,
+    /// The scenario's count, checked at its parse (at most 128, `check_disc_count`).
+    discs: u32,
     /// (name, size, SHA-1) in OpenEntry's order.
     members: Vec<(String, u64, String)>,
 }
@@ -566,6 +568,7 @@ impl MockEntry {
             ("region", self.region.as_deref().map(Value::from)),
             ("hashes", Some(Value::from(hashes(self.sha1())))),
             ("members", Some(Value::from(members))),
+            ("discs", Some(Value::from(self.discs))),
             ("available", Some(Value::from(true))),
         ];
         entries
@@ -622,6 +625,7 @@ impl MockGameData {
                 title: e.title(),
                 region: e.region.clone(),
                 primary: e.primary,
+                discs: u32::try_from(e.discs).unwrap_or(u32::MAX),
                 members,
             });
         }
@@ -1222,6 +1226,9 @@ mod tests {
         assert_eq!(title(1).as_deref(), Ok("Solo"), "the first member's stem");
         assert_eq!(title_of(&page[0], "region").as_deref(), Ok("World"));
         assert!(!page[1].record.contains_key("region"), "unknown: absent");
+        // RUY-1590: the scenario's disc count: the m3u set's 2, a single file's 1 (absent: 1).
+        let discs = |n: usize| u32::try_from(&*page[n].record["discs"]);
+        assert_eq!((discs(0), discs(1), discs(2)), (Ok(2), Ok(1), Ok(1)));
         let file = dir.path().join("roms").join(ONE).join("Solo.iso");
         assert_eq!(std::fs::read(&file).expect("written"), b"solo bytes");
         #[cfg(unix)]
@@ -1383,10 +1390,25 @@ mod tests {
             let err = parse(&v).expect_err("refused");
             assert!(err.contains(why), "{err}");
         }
-        let mut cue = base;
+        let mut cue = base.clone();
         cue["entries"][0]["members"][0]["name"] = "Mock Disc.cue".into();
         let err = parse(&cue).expect_err("refused");
         assert!(err.contains("need an m3u"), "{err}");
+        // RUY-1590, the abuse rows: a hostile `discs` (served now) is refused at the parse, never
+        // served: negative, a string, a fraction, null, past u32 and past u64.
+        let huge: serde_json::Value = serde_json::from_str("18446744073709551616").expect("json");
+        for hostile in [
+            serde_json::json!(-1),
+            serde_json::json!("2"),
+            serde_json::json!(1.5),
+            serde_json::Value::Null,
+            serde_json::json!(u64::from(u32::MAX) + 1),
+            huge,
+        ] {
+            let mut v = base.clone();
+            v["entries"][0]["discs"] = hostile.clone();
+            assert!(parse(&v).is_err(), "{hostile}");
+        }
     }
 
     /// The mock knows the image's systems: one source with the console's `roms.<system>` keys.

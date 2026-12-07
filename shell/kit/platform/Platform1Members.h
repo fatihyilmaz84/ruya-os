@@ -82,7 +82,7 @@ struct Record
 };
 
 inline constexpr Record Records[] = {
-    {"ManageEntry", "id:s title:s system:s region:s hashes:a{ss} members:a(sta{ss}) available:b location:s identified:b match:s added:t missing:as"},
+    {"ManageEntry", "id:s title:s system:s region:s hashes:a{ss} members:a(sta{ss}) discs:u available:b location:s identified:b match:s added:t missing:as"},
     {"Candidate", "match:s title:s system:s region:s"},
     {"Location", "id:s name:s kind:s present:b entries:u bytes:t free:t"},
     {"Settings", "artwork:b"},
