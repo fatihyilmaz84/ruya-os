@@ -8,6 +8,10 @@ FocusScope {
 
     property real u: 1
     property string text
+    // Its action is unavailable for now (a non-admin on Fix match, 04 §5 "Buttons"): the label, fill and border drop to
+    // disabledOpacity, the focus keeps its fill and ring, the accessible name says so, and Accept emits `blocked()`
+    // in place of `accepted()` (as a dimmed row does): the screen's status line gives the reason.
+    property bool dimmed: false
     // As PrimaryButton: Accept is the owner's (on release, with a long press); `anchored` keeps the
     // focused fill while the Options menu is open and drops only the ring; the Hold ring replaces the label.
     property bool acceptOnRelease: false
@@ -17,21 +21,28 @@ FocusScope {
     readonly property bool lit: activeFocus || anchored
 
     signal accepted()
+    signal blocked()
+
+    // The fill or rim colour at `disabledOpacity` of its own alpha while dimmed.
+    function faded(c) {
+        return button.dimmed ? Qt.alpha(c, c.a * Theme.disabledOpacity) : c
+    }
 
     implicitWidth: label.implicitWidth + 2 * Theme.spaceXl * u
     implicitHeight: Theme.rowHeight * u
 
     Accessible.role: Accessible.Button
-    Accessible.name: text
+    Accessible.name: ControlState.accessibleName(text, dimmed)
     Accessible.focusable: true
 
     Rectangle {
         objectName: "buttonFace"
         anchors.fill: parent
         radius: height / 2
-        color: button.lit ? Theme.focusFill : Theme.glass
+        // A dimmed button at rest fades its glass and rim; lit, the fill and the ring are the focus and stay.
+        color: button.lit ? Theme.focusFill : button.faded(Theme.glass)
         border.width: button.activeFocus && !button.anchored ? Theme.focusRingWidth * button.u : Theme.hairlineAt(button.u)
-        border.color: button.activeFocus && !button.anchored ? Theme.focusRing : Theme.glassBorder
+        border.color: button.activeFocus && !button.anchored ? Theme.focusRing : button.faded(Theme.glassBorder)
 
         Text {
             id: label
@@ -39,6 +50,7 @@ FocusScope {
             anchors.centerIn: parent
             text: button.text
             color: Theme.text
+            opacity: button.dimmed ? Theme.disabledOpacity : 1
             font.pixelSize: Theme.typeHeadline * button.u
             font.weight: Theme.weightDemiBold
             visible: !holdRing.shown
@@ -54,20 +66,16 @@ FocusScope {
         progress: button.holdProgress
     }
 
-    Keys.onReturnPressed: event => {
+    function accept(event) {
         if (button.acceptOnRelease) {
             event.accepted = false
-            return
+        } else if (button.dimmed) {
+            button.blocked()
+        } else {
+            Sfx.select()
+            button.accepted()
         }
-        Sfx.select()
-        button.accepted()
     }
-    Keys.onEnterPressed: event => {
-        if (button.acceptOnRelease) {
-            event.accepted = false
-            return
-        }
-        Sfx.select()
-        button.accepted()
-    }
+    Keys.onReturnPressed: event => button.accept(event)
+    Keys.onEnterPressed: event => button.accept(event)
 }

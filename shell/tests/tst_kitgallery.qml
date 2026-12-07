@@ -126,6 +126,7 @@ Item {
 
     SignalSpy { id: acceptedSpy; signalName: "actionAccepted" }
     SignalSpy { id: focusedSpy; signalName: "actionFocused" }
+    SignalSpy { id: blockedSpy; signalName: "actionBlocked" }
 
     Component {
         id: titleComponent
@@ -377,8 +378,10 @@ Item {
             verify(header)
             acceptedSpy.clear()
             focusedSpy.clear()
+            blockedSpy.clear()
             acceptedSpy.target = header
             focusedSpy.target = header
+            blockedSpy.target = header
             return header
         }
 
@@ -426,6 +429,79 @@ Item {
             compare(header.actionItems().length, 0)
             verify(!findChild(header, "gameHeaderButtons").visible, "no button: no button row")
             compare(findChild(header, "gameHeaderButtons").height, 0)
+        }
+
+        // RUY-1574: a dimmed secondary action (a non-admin's Fix match and Delete) keeps the focus, shows at
+        // `disabledOpacity` like a dimmed primary, says it is unavailable, and Accept does not fire it.
+        function dimmedFix() {
+            const header = makeHeader()
+            header.actions = [{ key: "play", text: "Play", primary: true, name: "hdrPlay" },
+                              { key: "fix", text: "Fix match…", dimmed: true, name: "hdrFix" },
+                              { key: "delete", text: "Delete…", dimmed: true, name: "hdrDelete" }]
+            return header
+        }
+
+        function test_secondary_dimmed_keeps_the_focus() {
+            const header = dimmedFix()
+            const items = header.actionItems()
+            verify(items[1].dimmed && items[2].dimmed && !items[0].dimmed, "the header passes dimmed to a secondary action")
+            items[1].forceActiveFocus()
+            tryVerify(() => items[1].activeFocus)
+            compare(focusedSpy.count, 1, "a dimmed secondary takes the focus")
+            compare(focusedSpy.signalArguments[0][0], items[1])
+            keyClick(Qt.Key_Down)
+            compare(outer.leaked.length, 1, "an arrow key is the page's: the button does not eat it")
+            items[2].forceActiveFocus()
+            verify(items[2].activeFocus, "and so is the second one")
+        }
+
+        function test_secondary_dimmed_accept_is_inert() {
+            const header = dimmedFix()
+            const items = header.actionItems()
+            items[1].forceActiveFocus()
+            tryVerify(() => items[1].activeFocus)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            compare(acceptedSpy.count, 0, "Accept does not fire a dimmed secondary action")
+            compare(blockedSpy.count, 2, "the owner hears it was blocked, to say why")
+            compare(blockedSpy.signalArguments[0][0], "fix")
+            compare(outer.leaked.length, 0, "Accept stays with the button")
+            header.actions = header.actions.map(a => Object.assign({}, a, { dimmed: false }))
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.count, 1, "undimmed again, Accept fires")
+            compare(blockedSpy.count, 2)
+        }
+
+        function test_secondary_dimmed_look() {
+            const header = dimmedFix()
+            const fix = header.actionItems()[1]
+            const face = findChild(fix, "buttonFace")
+            const label = findChild(fix, "buttonLabel")
+            compare(label.opacity, Theme.disabledOpacity, "the label at disabledOpacity")
+            compare(face.color.a, Theme.glass.a * Theme.disabledOpacity, "the glass fades at rest")
+            compare(face.border.color.a, Theme.glassBorder.a * Theme.disabledOpacity, "and so does the rim")
+            const plain = findChild(header.actionItems()[0], "buttonLabel")
+            compare(plain.opacity, 1, "a primary that is not dimmed is at full strength")
+            fix.forceActiveFocus()
+            tryVerify(() => fix.activeFocus)
+            compare(face.color, Theme.focusFill, "focused: the focus fill is not dimmed")
+            compare(face.border.color, Theme.focusRing, "and neither is the ring")
+            compare(face.border.width, Theme.focusRingWidth * fix.u)
+            compare(label.opacity, Theme.disabledOpacity, "the label stays dim while focused")
+            header.actions = header.actions.map(a => Object.assign({}, a, { dimmed: false }))
+            compare(label.opacity, 1)
+            compare(findChild(header.actionItems()[2], "buttonFace").color, Theme.glass)
+        }
+
+        function test_dimmed_buttons_say_they_are_unavailable() {
+            const header = dimmedFix()
+            const items = header.actionItems()
+            compare(items[0].Accessible.name, "Play")
+            compare(items[1].Accessible.name, "Fix match…, unavailable")
+            header.actions = header.actions.map(a => Object.assign({}, a, { dimmed: a.key === "play" || a.key === "delete" }))
+            compare(items[0].Accessible.name, "Play, unavailable", "a dimmed primary says it too: one rule, ControlState")
+            compare(items[1].Accessible.name, "Fix match…")
+            compare(items[2].Accessible.name, "Delete…, unavailable")
         }
 
         function test_gameheader_badges_and_status_lines_keep_their_items() {
@@ -868,6 +944,45 @@ Item {
                     tryVerify(() => header.actionItems()[0].activeFocus)
                     wait(Theme.focusMs + 50)
                     grabImage(stage).save(shotsDir + "/kit-gameheader-" + lang + "-" + size[1] + ".png")
+                    header.destroy()
+                    title.destroy()
+                }
+            }
+            stage.width = host.width
+            stage.height = host.height
+        }
+
+        // RUY-1574: the same header for a player who is not an admin: Play dimmed with its reason, Fix match and Delete
+        // dimmed and focusable (Fix match focused), and the line that says why; EN and TR, 1080p and 720p.
+        function test_zz_screenshots_gameheader_dimmed_secondary() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const words = {
+                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: "Play", fix: "Fix match…",
+                      del: "Delete…", reason: "Start this game from Games for now.",
+                      admin: "Only an admin can fix a match or delete a game." },
+                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: "Oyna", fix: "Eşleşmeyi düzelt…",
+                      del: "Sil…", reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
+                      admin: "Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir." }
+            }
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                const w = words[lang]
+                for (const size of [[1920, 1080], [1280, 720]]) {
+                    const u = size[1] / 1080
+                    stage.width = size[0]
+                    stage.height = size[1]
+                    const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
+                    const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
+                    header.badges = [{ text: "PlayStation" }, { text: w.region }, { text: w.identified, kind: "success" }]
+                    header.line = w.line
+                    header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true },
+                                      { key: "fix", text: w.fix, dimmed: true }, { key: "delete", text: w.del, dimmed: true }]
+                    header.status = [{ text: w.reason }, { text: w.admin }]
+                    header.actionItems()[1].forceActiveFocus()
+                    tryVerify(() => header.actionItems()[1].activeFocus)
+                    wait(Theme.focusMs + 50)
+                    grabImage(stage).save(shotsDir + "/kit-gameheader-dimmed-secondary-" + lang + "-" + size[1] + ".png")
                     header.destroy()
                     title.destroy()
                 }
