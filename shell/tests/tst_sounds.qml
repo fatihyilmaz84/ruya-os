@@ -121,12 +121,20 @@ Item {
 
         function test_a_hostile_file_always_gets_a_verdict() {
             // WAV, Ogg and FLAC with every length field of the first 128 bytes set to 0, 1, 0x7fffffff,
-            // 0x80000000 and 0xfffffff8, cut and corrupted at every offset: each must come back. The whole set always runs; the
-            // bound is per file (5 s, normally a few ms), so a loaded machine cannot end the run early.
-            const r = SoundThemes.fuzz(5000, 600000)
+            // 0x80000000 and 0xfffffff8, cut and corrupted at every offset: each must come back. The whole set always runs;
+            // the only clock is the 60 s hang guard (a case takes a few ms), so a loaded machine cannot fail it.
+            const r = SoundThemes.fuzz()
             verify(r.ok, r.problem)
             verify(r.cases > 1500, "cases tried: " + r.cases)
-            verify(r.slowestMs < 5000, "slowest case: " + r.slowestCase + " " + r.slowestMs + " ms")
+        }
+
+        function test_a_checker_that_does_not_return_fails_at_the_hang_guard() {
+            // The first case blocks for good: the run ends at the (short, injected) guard, names the case and
+            // stops there instead of waiting for the whole set.
+            const r = SoundThemes.fuzz(300, 20000, true)
+            verify(!r.ok, "a hung case must fail the run")
+            verify(r.problem.includes("wav file, case 0 took more than 300 ms: the checker does not return"), r.problem)
+            compare(r.cases, 0, "the run stopped at the hung case")
         }
 
         function test_granule_and_loop_numbers_that_do_not_fit() {
