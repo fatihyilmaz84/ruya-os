@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean guestid installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: check choicejudge clean guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -83,6 +83,22 @@
 #             entries after (also on a failure). Needs a profile (vm-goto.ps1 home) and vm-roms-check.sh next to it.
 #             `pwjudge <status> <app> <origin>` judges a PlayWith reply (busctl's text, `sss ...`) on stdin,
 #             `guestid` prints the id of an "ok" CreateGuest reply (`ssu "ok" "<id>" <n>`) on stdin (host fixtures)
+#   image     RUY-1454 (ADR-048 A15.6): Library1 lists the image's own Flatpak installation `ruyaos` beside
+#             --system. Without a `ruyaos` installation (no installations.d file; no image has one before
+#             RUY-1368): flatpak's message says it is missing, Rescan and ListItems answer, and the journal
+#             has no "Flatpak list unavailable" line. Then it makes a TEMPORARY installation named ruyaos
+#             (/etc/flatpak/installations.d/ruyaos.conf with a marker line, Path under the check's work
+#             folder), installs the test game and app in it and the game system-wide too: ListItems holds
+#             the game ONCE (in both) and the app (image only); after the game leaves the image's
+#             installation it is still listed (the system's); after the app leaves it is gone. The service
+#             watches /var/lib/flatpak only, so each change here is followed by Rescan. Removes the
+#             installation file, folder, apps and remote after (also on a failure). On an image that HAS
+#             the installation (RUY-1368) it checks that every app of `flatpak list --installation=ruyaos`
+#             and of --system is listed once, and makes nothing. The temporary installation's files are not
+#             under /usr/lib/ruyaos/flatpak, where the service reads desktop entries and metainfo of the
+#             image's apps, so titles are not judged here.
+#             `imagejudge <app id>...` judges ListItems as busctl --json=short on stdin: each id in exactly
+#             one record with one flatpak installation (host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
@@ -895,7 +911,146 @@ playwith_check() {
     pw_clean
 }
 
+# --- RUY-1454 (ADR-048 A15.6): the image's installation `ruyaos` is listed beside --system
+image_conf=/etc/flatpak/installations.d/ruyaos.conf
+image_marker="# vm-library-check.sh image: temporary, removed by clean"
+image_root="$work/image-installation"
+
+# image_judge <app id>...: ListItems (busctl --json=short) on stdin. Each id is held by exactly ONE
+# record (as its id or as an installation's id "flatpak:<id>"), that record has one installation, and
+# its source is flatpak. Prints PASS or FAIL: <why>.
+image_judge() {
+    python3 -c '
+import json, sys
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+except ValueError:
+    recs = None
+why = []
+if recs is None:
+    why.append("no ListItems reply")
+else:
+    for app in sys.argv[1:]:
+        want = "flatpak:" + app
+        held = []
+        for r in recs:
+            installs = [{k: val(x) for k, x in i.items()} for i in (val(r.get("installations")) or [])]
+            if want == val(r.get("id")) or any(i.get("id") == want for i in installs):
+                held.append((r, installs))
+        if len(held) != 1:
+            why.append("%d records hold %s" % (len(held), want))
+            continue
+        rec, installs = held[0]
+        if len(installs) != 1:
+            why.append("%s holds %d installations, want 1" % (want, len(installs)))
+        if val(rec.get("source")) != "flatpak":
+            why.append("%s has the source %s" % (want, val(rec.get("source"))))
+print("FAIL: " + "; ".join(why) if why else "PASS")
+' "$@"
+}
+
+# image_listed <seconds> <app id>...: Rescan, then until image_judge passes; prints its last line. The
+# service watches /var/lib/flatpak only: the image's installation is read-only and changes with the
+# image, so a change here needs a Rescan.
+image_listed() {
+    local n=0 last secs="$1"
+    shift
+    while :; do
+        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
+        last="$(list_items_json 2>/dev/null | image_judge "$@")"
+        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
+        sleep 1; n=$((n + 1))
+    done
+    echo "$last"
+}
+
+# image_no_errors <since>: the service logged no failed list since then (a missing installation is no error)
+image_no_errors() {
+    if journalctl -u ruya-library --since "$1" --no-pager 2>/dev/null | grep -q 'Flatpak list unavailable'; then
+        bad "ruya-library logged a failed Flatpak list: $(journalctl -u ruya-library --since "$1" --no-pager | grep 'Flatpak list unavailable' | tail -2)"
+    else
+        ok "ruya-library logged no failed Flatpak list"
+    fi
+}
+
+# image_clean: removes what image_check made (the apps, the remote, the temporary installation file and
+# folder); only a configuration file with image_marker is ours.
+image_clean() {
+    grep -qF "$image_marker" "$image_conf" 2>/dev/null || return 0
+    flatpak uninstall --installation=ruyaos -y "$game" "$notes" "$rt" >/dev/null 2>&1
+    flatpak remote-delete --installation=ruyaos --force "$remote" >/dev/null 2>&1
+    rm -f "$image_conf"
+    rm -rf "$image_root"
+}
+
+image_check() {
+    local since out n ids id
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "--- the image's installation beside --system (RUY-1454, ADR-048 A15.6)"
+    if [ -e "$image_conf" ] && ! grep -qF "$image_marker" "$image_conf"; then
+        # An image that has the installation (RUY-1368): its apps are read as they are.
+        ok "the image has its own installation ($image_conf)"
+        ids="$(flatpak list --installation=ruyaos --app --columns=application)"
+        [ -n "$ids" ] && ok "it has apps: $(echo $ids)" || bad "the image installation has no apps"
+        # shellcheck disable=SC2086
+        out="$(image_listed 30 $ids)"
+        [ "$out" = PASS ] && ok "ListItems holds each of them once, as one flatpak installation" || bad "image apps: ${out#FAIL: }"
+        for id in $(flatpak list --system --app --columns=application); do
+            echo "$ids" | grep -qx "$id" && continue
+            list_items | grep -q "\"flatpak:$id\"" && continue
+            bad "ListItems misses the system app $id"
+        done
+        image_no_errors "$since"
+        return
+    fi
+
+    echo "--- no installation: flatpak says so, the library has no error"
+    if out="$(flatpak list --installation=ruyaos --app 2>&1)"; then
+        bad "flatpak lists an installation 'ruyaos' that has no configuration file: $out"
+    else
+        echo "$out"
+        if echo "$out" | grep -qi 'installation' && echo "$out" | grep -qiE 'could not find|unknown|not found|no such'; then
+            ok "flatpak says the installation is missing (the words ruya-library's installation_missing looks for)"
+        else
+            bad "flatpak's message for a missing installation is not one ruya-library knows: $out"
+        fi
+    fi
+    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Rescan 2>&1)" && ok "Rescan answers" || bad "Rescan: $out"
+    sleep 2
+    list_items >/dev/null && ok "ListItems answers" || bad "ListItems failed"
+    image_no_errors "$since"
+
+    echo "--- a temporary installation named ruyaos (no image has one yet): the apps are listed once"
+    need_clean=1
+    build_repo && ok "repository built" || { bad "cannot build the test repository"; return 1; }
+    add_remote || return 1
+    mkdir -p "$image_root" "$(dirname "$image_conf")"
+    printf '%s\n[Installation "ruyaos"]\nDisplayName=RuyaOS image (library check)\nPath=%s\nStorageType=harddisk\n' "$image_marker" "$image_root" > "$image_conf"
+    flatpak remote-add --installation=ruyaos "$remote" "$work/test.flatpakrepo" && ok "the repository is a remote of the temporary installation" || { bad "remote-add --installation=ruyaos failed"; return 1; }
+    flatpak install --installation=ruyaos -y --noninteractive "$remote" "$game" "$notes" >/dev/null 2>&1 && ok "the game and the app are installed in it" || { bad "install --installation=ruyaos failed"; return 1; }
+    install_app "$game" || return 1
+    wait_listed "$game" yes 180 >/dev/null && ok "the game is installed system-wide too" || { bad "the system install never listed"; return 1; }
+    flatpak list --system --app --columns=application | grep -qx "$game" && ok "$game is in both installations" || bad "$game is not in the system installation"
+    out="$(image_listed 30 "$game" "$notes")"
+    [ "$out" = PASS ] && ok "an id in both lists is one item; the image-only app is listed" || bad "both installations: ${out#FAIL: }"
+    flatpak uninstall --installation=ruyaos -y "$game" >/dev/null 2>&1 && ok "the game left the image's installation" || bad "uninstall --installation=ruyaos of the game failed"
+    out="$(image_listed 30 "$game" "$notes")"
+    [ "$out" = PASS ] && ok "the game stays (the system's), the app stays (the image's)" || bad "after the game left the image: ${out#FAIL: }"
+    flatpak uninstall --installation=ruyaos -y "$notes" >/dev/null 2>&1 && ok "the app left the image's installation" || bad "uninstall --installation=ruyaos of the app failed"
+    out="$(image_listed 30 "$game")"
+    n=0
+    while list_items | grep -q "\"flatpak:$notes\"" && [ "$n" -lt 30 ]; do
+        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1; sleep 1; n=$((n + 1))
+    done
+    list_items | grep -q "\"flatpak:$notes\"" && bad "the app is still listed after it left" || ok "the app is gone from ListItems"
+    [ "$out" = PASS ] && ok "the game is still listed once" || bad "the game: ${out#FAIL: }"
+    image_no_errors "$since"
+}
+
 clean_all() {
+    image_clean
     flatpak uninstall --system -y "$game" "$notes" "$rt" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work"
@@ -967,6 +1122,14 @@ playwith)
     ;;
 guestid)
     guest_id; exit 0 # the id only, no verdict line
+    ;;
+image)
+    image_check
+    clean_all
+    ;;
+imagejudge)
+    out="$(image_judge "${@:2}")"
+    [ "$out" = PASS ] && ok "image_judge: each of ${*:2} is listed once" || bad "image_judge: ${out#FAIL: }"
     ;;
 pwjudge)
     out="$(pw_judge "${2:-}" "${3:-}" "${4:-}")"

@@ -33,11 +33,11 @@ struct Installation {
 }
 
 impl AppLister for Installation {
-    fn list(&self) -> Result<String, String> {
+    fn list(&self, _: ruya_flatpak::Installation) -> Result<String, String> {
         Ok(self.rows.lock().unwrap().clone())
     }
 
-    fn metainfo(&self, id: &str) -> Option<String> {
+    fn metainfo(&self, _: ruya_flatpak::Installation, id: &str) -> Option<String> {
         self.metainfo.get(id).cloned()
     }
 }
@@ -89,6 +89,7 @@ fn rom(id: &str, system: &str) -> Item {
             sha1: None,
         }),
         systems: Vec::new(),
+        image: false,
     }
 }
 

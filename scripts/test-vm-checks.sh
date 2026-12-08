@@ -2981,6 +2981,22 @@ expect_contains "vm-library-check.sh installjudge linked: two games are not link
 expect_contains "vm-library-check.sh installjudge apart: two games pass" "$(ij "$apart" apart "$A" "$B")" "PASS: install_judge apart"
 expect_contains "vm-library-check.sh installjudge apart: one game fails" "$(ij "$linked" apart "$A" "$B")" "$B is not a game of its own"
 expect_contains "vm-library-check.sh installjudge: no reply fails" "$(ij "" apart "$A" "$B")" "no ListItems reply"
+# RUY-1454: imagejudge reads ListItems (busctl --json=short): an app in the image's installation and in --system is
+# ONE record of one installation; the image-only app is one record; a repeated record, a second installation or
+# another source fails.
+im_rec() { # <flatpak id> <source> <installations: 1 or 2>
+    local id="flatpak:$1" insts; insts="$(ij_inst "$id" true)"
+    [ "$3" = 2 ] && insts="$insts,$(ij_inst "$id" false)"
+    printf '{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"%s"},"installations":{"type":"aa{sv}","data":[%s]}}' "$id" "$2" "$insts"
+}
+imj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" imagejudge "${@:2}" 2>&1; }
+imok="$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)" "$(im_rec org.ruyaos.TestNotes flatpak 1)")"
+expect_contains "vm-library-check.sh imagejudge: each id once passes" "$(imj "$imok" org.ruyaos.TestGame org.ruyaos.TestNotes)" "PASS: image_judge: each of org.ruyaos.TestGame org.ruyaos.TestNotes is listed once"
+expect_contains "vm-library-check.sh imagejudge: an id listed twice (once per installation) fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)" "$(im_rec org.ruyaos.TestGame flatpak 1)")" org.ruyaos.TestGame)" "2 records hold flatpak:org.ruyaos.TestGame"
+expect_contains "vm-library-check.sh imagejudge: an id with two installations fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 2)")" org.ruyaos.TestGame)" "holds 2 installations, want 1"
+expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)")" org.ruyaos.TestGame org.ruyaos.TestNotes)" "0 records hold flatpak:org.ruyaos.TestNotes"
+expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame steam 1)")" org.ruyaos.TestGame)" "has the source steam"
+expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" org.ruyaos.TestGame)" "no ListItems reply"
 # The steam mode's unit properties are the reader's (spawner::PROFILE_SCAN_PROPERTIES), in order.
 code_props="$(sed -n '/^pub const PROFILE_SCAN_PROPERTIES/,/^];/p' "$here/../services/ruya-session/src/spawner.rs" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
 check_props="$(sed -n 's/^scan_properties="\(.*\)"$/\1/p' "$here/vm-library-check.sh") "

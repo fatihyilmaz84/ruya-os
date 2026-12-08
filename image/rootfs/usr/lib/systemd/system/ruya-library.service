@@ -8,7 +8,9 @@ BusName=org.ruyaos.Library1
 ExecStart=/usr/bin/ruya-library
 Restart=on-failure
 # Its own unprivileged account (sysusers.d/ruyaos.conf). It reads the system Flatpak
-# installation (/var/lib/flatpak, readable by everyone) and runs `flatpak list --system`.
+# installation (/var/lib/flatpak, readable by everyone) and the image's own installation `ruyaos`
+# (/usr/lib/ruyaos/flatpak, read-only, ADR-048 A15.6) and runs `flatpak list` on each; no
+# ReadOnlyPaths= is needed, ProtectSystem=strict leaves /usr readable.
 # Steam libraries live in the profiles' homes and are not served by the image (spec 03 §5):
 # ProtectHome hides /home and /var/home, and HOME is /tmp, so Steam finds nothing.
 User=ruya-library

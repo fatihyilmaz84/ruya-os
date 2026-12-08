@@ -238,6 +238,7 @@ mod tests {
             declared: Vec::new(),
             rom: None,
             systems: systems.iter().map(|s| s.to_string()).collect(),
+            image: false,
         }
     }
 
