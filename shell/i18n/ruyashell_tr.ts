@@ -7686,20 +7686,6 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
-    <name>TextSheet</name>
-    <message>
-        <location filename="../qml/TextSheet.qml" line="+49"/>
-        <source>Scroll</source>
-        <translation>Kaydır</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+1"/>
-        <source>Close</source>
-        <translation>Kapat</translation>
-    </message>
-</context>
-<context>
     <name>ThermalNotice</name>
     <message>
         <location filename="../qml/ThermalNotice.qml" line="+72"/>

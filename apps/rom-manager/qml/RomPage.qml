@@ -51,6 +51,11 @@ FocusScope {
     property RomJobs jobs: null
     property bool modal: false
     property var stateTexts: ({})
+    // How far the content's viewport may reach past the content area, set by the frame like `overlay`: sideways (the
+    // safe-area margin: focus rings and art draw freely past the content) and below (the hint bar's band, where content
+    // runs into the hint shade). Only a page that scrolls its content (the game page) reads them.
+    property real bleedSide: 0
+    property real bleedBottom: 0
 
     readonly property var hints: {
         switch (condition) {
@@ -120,17 +125,24 @@ FocusScope {
     // The status word the failed state's details line carries: the library's, or (the library answered, the jobs did
     // not: the Import tab) the jobs'.
     readonly property string failure: library.problem !== "" || !jobs || !jobs.failed ? library.status : jobs.status
-    // The caption under the first run's button and the Import tab's drive row when StartImport was refused: a word
-    // for each status the player can act on or understand (04 §5.6 "Import"), else "Something went wrong".
+    // The caption of a refused call (04 §5.6, "the refusal caption rule"): the one table of the app's words. "" says
+    // nothing; a status the page has its own words for is in `own` ({ status: sentence }, a page that knows what the
+    // player tried), "busy" is one sentence everywhere, and any other status is "Something went wrong".
+    function refusalCaption(problem, own) {
+        if (problem === "")
+            return ""
+        if (own !== undefined && own[problem] !== undefined)
+            return own[problem]
+        return problem === "busy" ? qsTr("The game library is busy. Try again in a moment.") : wentWrong
+    }
+    // The caption under the first run's button and the Import tab's drive row when StartImport was refused (04 §5.6
+    // "Import").
     function importCaption(problem) {
-        switch (problem) {
-        case "": return ""
-        case "busy": return qsTr("The game library is busy. Try again in a moment.")
-        case "unavailable": return qsTr("No drive is plugged in.")
-        case "rate-limited": return qsTr("Wait a moment before importing again.")
-        case "not-allowed": return qsTr("This profile can't import games.")
-        default: return wentWrong
-        }
+        return refusalCaption(problem, {
+            "unavailable": qsTr("No drive is plugged in."),
+            "rate-limited": qsTr("Wait a moment before importing again."),
+            "not-allowed": qsTr("This profile can't import games.")
+        })
     }
     // The words of a refusal the player cannot act on (04 §5.6 "Game page").
     readonly property string wentWrong: qsTr("Something went wrong. Try again.")

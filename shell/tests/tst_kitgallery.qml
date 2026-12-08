@@ -1014,6 +1014,68 @@ Item {
             compare(dialog.panel.border.color, Theme.glassBorder)
         }
 
+        // ---- the glide column (RUY-1410) ----------------------------------------------------------
+
+        Component {
+            id: glideHost
+            Item {
+                id: area
+                width: 600
+                height: 400
+                property alias glide: glideColumn
+                GlideColumn {
+                    id: glideColumn
+                    objectName: "galleryGlide"
+                    columnName: "galleryGlideColumn"
+                    bleedSide: 20
+                    bleedBottom: 50
+                    Rectangle { objectName: "glideA"; width: parent.width; height: 300; color: "transparent" }
+                    Rectangle { objectName: "glideB"; width: parent.width; height: 300; color: "transparent" }
+                    Rectangle { objectName: "glideC"; width: parent.width; height: 300; color: "transparent" }
+                }
+            }
+        }
+
+        // The viewport clips and reaches past its parent by the bleeds; the column keeps the parent's width and x.
+        function test_glidecolumn_reaches_past_the_content_by_its_bleeds() {
+            const area = createTemporaryObject(glideHost, stage, { x: 100, y: 50 })
+            verify(area)
+            const glide = area.glide
+            verify(glide.clip)
+            compare(glide.x, -20)
+            compare(glide.width, 640)
+            compare(glide.height, 450)
+            compare(glide.viewHeight, 400, "scrolling uses the room above the bottom bleed")
+            const column = findChild(glide, "galleryGlideColumn")
+            compare(column.x, 20, "the column is inset by the side bleed: the content stays where the parent puts it")
+            compare(column.width, 600)
+            compare(column.spacing, Theme.spaceXxl)
+            compare(glide.offset, 0)
+            compare(column.y, 0)
+        }
+
+        // `scrollTo` puts a block's top at the viewport's top and the column glides there; never past its own end; null is the
+        // top, moved up by `topOffset`.
+        function test_glidecolumn_scrolls_to_a_block_and_never_past_the_end() {
+            const area = createTemporaryObject(glideHost, stage)
+            const glide = area.glide
+            const column = findChild(glide, "galleryGlideColumn")
+            const second = findChild(glide, "glideB")
+            glide.scrollTo = second
+            compare(glide.offset, second.y, "the block's top")
+            verify(second.y > 0)
+            tryVerify(() => Math.abs(column.y + glide.offset) < 0.5, 2000, "the column glides to the offset")
+            glide.scrollTo = findChild(glide, "glideC")
+            compare(glide.offset, column.height - glide.viewHeight, "the last block stops at the column's end")
+            verify(glide.offset < glide.scrollTo.y)
+            glide.scrollTo = null
+            glide.topOffset = 12
+            compare(glide.offset, 12, "no block: the top, moved up by topOffset")
+            tryVerify(() => Math.abs(column.y + 12) < 0.5, 2000)
+            glide.topOffset = 0
+            tryVerify(() => Math.abs(column.y) < 0.5, 2000, "and back to the top")
+        }
+
         // ---- screenshots ------------------------------------------------------------------------
 
         // The two components at 1080p and 720p, in English and Turkish: the tab bar where the ROM Manager puts it

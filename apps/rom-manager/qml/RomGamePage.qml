@@ -1,7 +1,517 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import RuyaKit
+import RuyaPlatform
 
-// One game, pushed over a system (04 §5.6 "Game page", RUY-1569): a stub until RM-2 (RUY-1410) draws its facts and
-// buttons. The title is the game's; the frame creates it with `entryId` and `title`.
+// One game, pushed over a system (04 §5.6 "Game page", RUY-1410, RM-2a): the shell's game page for a ROM, in the kit's
+// GameHeader and a column of blocks `spaceXxl` apart that scrolls to put a focused block's heading at the top (GlideColumn).
+// The frame creates it with `entryId` and `title`; the record is RomEntry's (one ListEntries call, none per member).
+//
+//   header      badges (the system, the region when known, Identified or Not identified, Unavailable for an incomplete set),
+//               the line ("2.0 MB", a set "2 discs · 1.3 GB"), the buttons Play, Fix match…, Delete…, then the status lines
+//               and the art (the tint of the entry's id and the title's first letter)
+//   Play        dimmed, keeps the focus, and says why in its status line until the door serves Play (RUY-1416); a set with
+//               a member missing says which, as a warning ("Can't play: <name> is missing.", the name capped at 30)
+//   Fix match…  asks the page that fixes a match (`fixRequested()`, the sheet is RM-2b, RUY-1614): with no listener it does
+//               nothing. Dimmed with Delete… for a profile that is no admin (`settings.notAdmin`: the door serves no role, the
+//               app learns it from a refusal: SetSetting's, or Delete's here), with the line "Only an admin can fix a match or
+//               delete a game."; Accept on a dimmed button plays the error cue and calls nothing
+//   Delete…     asks the shell to confirm (RomsManage.deleteEntries: the shell draws the card, not this page). The outcome is
+//               ManageResponse for that request only (RomRequest): "ok" takes the page away (the grid lands on the neighbour),
+//               "cancelled" is no error and says nothing, a refusal is a caption under the buttons. A second Accept while the
+//               request is open does nothing
+//   Details     flat fact rows, two columns: File (a set: Discs and Files), Matched as ("No match"), Size, Region, Fingerprint
+//               (the primary member's SHA-1, grouped by four), Added. The rows are focus stops, as the shell's game page has them
+//               (A does nothing on a fact): the page is taller than the screen, and a row the focus cannot reach is a row the
+//               player cannot see
+//   Files       a set's member files (never a path), two columns, at most 6 and "And n more"; with more than 6 the block is one
+//               focus stop and Accept opens the Text sheet with every name, one per line, Back closes it back to the stop
+//
+// A refused call (Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons,
+// never a toast; it clears with the next try and when EntriesChanged comes. A refusal of "not-found", and the record going
+// (EntriesChanged names the id as removed), take the page away: `popRequested()`.
+//
+// Focus: opens on Play; Left and Right move along a row of stops (the three buttons, the facts two by two), Down and Up
+// between rows (the Files block last, when it is a stop; Up to the buttons returns to the one the focus left); Up from the
+// buttons is the frame's (the tab pill). The column scrolls to put the heading of the section with the focus at the top.
+// A held A on a button acts once.
 RomPage {
+    id: page
+
+    required property RomSettings settings
+
     property string entryId
+    // The record's reader and the Delete request (the page's tests read them).
+    readonly property RomEntry entry: reader
+    readonly property RomRequest deleting: removal
+    // The status word of a refused Delete, "": the caption under the buttons.
+    readonly property string refusal: removal.problem
+
+    // Fix match… was accepted: the page that fixes a match (RM-2b) listens.
+    signal fixRequested()
+
+    // The record's own, with the defaults of a record not read yet.
+    readonly property var record: reader.record ?? ({})
+    readonly property var members: record.members ?? []
+    readonly property var missing: record.missing ?? []
+    readonly property bool isSet: members.length > 1
+    readonly property bool unavailable: reader.loaded && record.available === false
+    readonly property bool identified: record.identified === true
+    // The Files block takes the focus when it holds more than it shows.
+    readonly property int shownMembers: 6
+    readonly property bool filesStop: members.length > shownMembers
+    readonly property real totalBytes: members.reduce((sum, m) => sum + m.size, 0)
+    readonly property bool notAdmin: settings.notAdmin
+
+    condition: library.problem !== "" ? library.problem : (reader.problem !== "" ? reader.problem : "ready")
+    stateTexts: ({
+        failed: {
+            sentence: qsTr("ROM Manager can't load this game."),
+            detail: qsTr("Details: %1").arg(reader.problem !== "" ? reader.status : library.status)
+        }
+    })
+    modal: sheetSlot.item !== null && sheetSlot.item.shown
+    readyHints: modal ? sheetSlot.item.modalHints
+        : filesBlock.activeFocus ? [{ action: "accept", text: qsTr("Read") }]
+        : factFocus >= 0 ? []
+        : [{ action: "accept", text: qsTr("Select") }]
+
+    // ---- the words ----
+
+    // The system's name (ListSystems holds it for every system with a game), the id while that has not come.
+    function systemName(id) {
+        const known = library.systems.find(s => s.id === id)
+        return known ? known.name : id
+    }
+
+    // A file name, cut at 30 characters with an ellipsis as the 30th (04 §5 "Names from outside").
+    function cappedName(name) {
+        return name.length > 30 ? name.slice(0, 29) + "…" : name
+    }
+
+    // A member's name as the door gave it, never a path: what follows the last separator.
+    function baseName(name) {
+        return name.split(/[\\/]/).pop()
+    }
+
+    // Why Play does not start the game: the first member that is missing, the others counted.
+    function missingLine() {
+        const first = missing.length > 0 ? cappedName(baseName(missing[0])) : ""
+        if (first === "")
+            return qsTr("Can't play: some of its files are missing.")
+        if (missing.length === 1)
+            return qsTr("Can't play: %1 is missing.").arg(first)
+        return qsTr("Can't play: %1 is missing and %n more.", "The first missing file, then how many others are missing", missing.length - 1).arg(first)
+    }
+
+    // The line under the badges: the size, and a set of discs says how many.
+    function lineText() {
+        if (!reader.loaded)
+            return ""
+        const size = Format.bytes(totalBytes)
+        const discs = record.discs ?? 1
+        return discs > 1 ? qsTr("%n disc(s) · %1", "A game's line under its badges: how many discs, then what they take on disk", discs).arg(size) : size
+    }
+
+    // "SHA-1 4F1A 09C2 … C2E9": the primary member's hash in groups of four, the middle left out.
+    function fingerprint() {
+        const sha = (record.hashes ?? {}).sha1 ?? ""
+        if (sha.length < 12)
+            return "—"
+        const up = sha.toUpperCase()
+        return qsTr("SHA-1 %1 %2 … %3", "A fingerprint: the first two groups of four hex digits and the last one").arg(up.slice(0, 4)).arg(up.slice(4, 8)).arg(up.slice(-4))
+    }
+
+    // When it was imported, in the UI language ("5 Dec 2026", "5 Ara 2026"); the day is the UTC one, whatever the zone.
+    function addedText() {
+        if (record.added === undefined)
+            return "—"
+        const date = new Date(record.added * 1000)
+        return qsTr("%1 %2 %3", "A date: the day, the month's short name, the year").arg(date.getUTCDate())
+            .arg(Qt.locale().monthName(date.getUTCMonth(), Locale.ShortFormat)).arg(date.getUTCFullYear())
+    }
+
+    // The fact rows in order, `value` the words and `warn` the value in `warningText`.
+    readonly property var facts: {
+        const rows = []
+        if (isSet) {
+            rows.push({ key: "discs", label: qsTr("Discs"), value: String(record.discs ?? 1) })
+            rows.push({ key: "files", label: qsTr("Files"), value: String(members.length) })
+        } else {
+            rows.push({ key: "file", label: qsTr("File"), value: members.length > 0 ? baseName(members[0].name) : "—" })
+        }
+        rows.push({ key: "match", label: qsTr("Matched as"), value: identified ? (record.title ?? "") : qsTr("No match"), warn: !identified })
+        rows.push({ key: "size", label: qsTr("Size"), value: Format.bytes(totalBytes) })
+        rows.push({ key: "region", label: qsTr("Region"), value: record.region ?? "—" })
+        rows.push({ key: "fingerprint", label: qsTr("Fingerprint"), value: fingerprint() })
+        rows.push({ key: "added", label: qsTr("Added"), value: addedText() })
+        return rows
+    }
+    readonly property string factKeys: reader.loaded ? facts.map(f => f.key).join("|") : ""
+
+    // The caption under the buttons for a refused Delete: the page's own words for what it knows, else the frame's.
+    readonly property string refusalText: refusalCaption(refusal, {
+        "not-found": qsTr("This game is gone from the library."),
+        "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
+    })
+
+    // ---- the actions ----
+
+    function askDelete() {
+        if (removal.open)
+            return
+        removal.begin(RomsManage.deleteEntries([entryId]))
+    }
+
+    // A button that is not dimmed was accepted. Play is dimmed until the door serves it (RUY-1416).
+    function act(key) {
+        if (key === "fix")
+            fixRequested()
+        else if (key === "delete")
+            askDelete()
+    }
+
+    // A dimmed button was accepted: the cue; the reason is the status line on the page.
+    function refuse(key) {
+        Sfx.error()
+    }
+
+    // The files of the set, one name per line, in the Text sheet.
+    function openFiles() {
+        sheetSlot.active = true
+        const sheet = sheetSlot.item as TextSheet
+        sheet?.open()
+    }
+
+    // ---- focus: a row of the three buttons, the facts two by two under them, the Files block last when it is a stop ----
+
+    // The button the focus left for a row below, where Up returns.
+    property int lastButton: 0
+    // The index of the fact that has the focus, -1 when none (A does nothing there; the column scrolls to Details).
+    property int factFocus: -1
+    // That fact is in the last row of the two-column grid.
+    readonly property bool factInLastRow: factFocus >= factRepeater.count - (factRepeater.count % 2 === 0 ? 2 : 1)
+    // What the column puts at the top of the view for the focus: the Files block's heading while it is one, the Details
+    // heading for a fact, and for the last row of facts the Files heading when the block is only listed (its rows lie below
+    // the facts and would never be seen: the column then stops at its end, with the fact still in view); the buttons: the top.
+    readonly property Item scrollTarget: filesBlock.activeFocus ? filesSection
+        : factFocus < 0 ? null
+        : factInLastRow && filesSection.visible && !filesStop ? filesSection : details
+
+    // The rows of focus stops now on the page.
+    function stopRows() {
+        const rows = []
+        const buttons = header.actionItems()
+        if (buttons.length > 0)
+            rows.push(buttons)
+        for (let i = 0; i < factRepeater.count; i += 2)
+            rows.push([factRepeater.itemAt(i), factRepeater.itemAt(i + 1)].filter(f => f))
+        if (filesStop)
+            rows.push([filesBlock])
+        return rows.filter(r => r.length > 0)
+    }
+
+    // Left and Right along a row, Up and Down between rows (the column of the stop is kept as far as the row goes; Up to the
+    // buttons returns to the one the focus left). False: not the page's (no stop has the focus, or Up from the buttons, which
+    // is the frame's: the tab pill).
+    function moveFocus(dx, dy) {
+        const rows = stopRows()
+        const r = rows.findIndex(row => row.some(stop => stop.activeFocus))
+        if (r < 0)
+            return false
+        const c = rows[r].findIndex(stop => stop.activeFocus)
+        let to = null
+        if (dy !== 0) {
+            const next = r + dy
+            if (next < 0)
+                return false
+            if (next < rows.length)
+                to = next === 0 ? (rows[0][lastButton] ?? rows[0][0]) : rows[next][Math.min(c, rows[next].length - 1)]
+        } else {
+            to = rows[r][c + dx] ?? null
+        }
+        if (to) {
+            Sfx.navigate()
+            to.forceActiveFocus()
+        }
+        return true
+    }
+
+    // Where the page puts the focus first: Play.
+    function updateFirstStop() {
+        firstStop = header.actionItems()[0] ?? null
+    }
+
+    // The Files block is no stop any more (a member went) while the focus was on it: the focus goes back to its button.
+    onFilesStopChanged: {
+        if (!filesStop && filesBlock.activeFocus)
+            (factRepeater.itemAt(factRepeater.count - 1) ?? header.actionItems()[lastButton])?.forceActiveFocus()
+        focusStopChanged()
+    }
+
+    Connections {
+        target: RomsManage
+
+        // The collection changed: a refusal on screen was of the state before.
+        function onEntriesChanged() {
+            removal.problem = ""
+        }
+
+        function onDeleteEntriesFinished(call, status, request) {
+            removal.answer(call, status, request)
+        }
+    }
+
+    RomEntry {
+        id: reader
+        entryId: page.entryId
+        onRecordChanged: {
+            if (record)
+                page.title = record.title
+        }
+        onGoneChanged: {
+            if (gone)
+                page.popRequested()
+        }
+    }
+
+    RomRequest {
+        id: removal
+        onOutcome: status => {
+            if (status === "ok")
+                page.popRequested()
+        }
+        onProblemChanged: {
+            if (problem === "not-allowed")
+                page.settings.notAdmin = true       // the door's only way to say the profile is no admin
+            else if (problem === "not-found")
+                page.popRequested()
+        }
+    }
+
+    Component.onCompleted: updateFirstStop()
+
+    GlideColumn {
+        id: viewport
+        objectName: "gameViewport"
+        columnName: "gameColumn"
+        u: page.u
+        bleedSide: page.bleedSide
+        bleedBottom: page.bleedBottom
+        scrollTo: page.scrollTarget
+
+        Keys.onPressed: event => {
+            const dx = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1 : 0
+            const dy = event.key === Qt.Key_Up ? -1 : event.key === Qt.Key_Down ? 1 : 0
+            if (dx !== 0 || dy !== 0)
+                event.accepted = page.moveFocus(dx, dy)
+        }
+
+        GameHeader {
+            id: header
+            objectName: "gameHeader"
+            width: parent.width
+            u: page.u
+
+            badges: [
+                { name: "gameSystem", shown: reader.loaded && page.record.system !== "", text: page.systemName(page.record.system ?? "") },
+                { name: "gameRegion", shown: reader.loaded && (page.record.region ?? "") !== "", text: page.record.region ?? "" },
+                { name: "gameIdentified", shown: reader.loaded, kind: page.identified ? "success" : "warning",
+                  text: page.identified ? qsTr("Identified") : qsTr("Not identified") },
+                { name: "gameUnavailable", shown: page.unavailable, text: qsTr("Unavailable", "A game's badge: some of its files are not connected") }
+            ]
+            line: page.lineText()
+            actions: [
+                { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: true },
+                { key: "fix", name: "gameFix", text: qsTr("Fix match…"), dimmed: !reader.loaded || page.notAdmin },
+                { key: "delete", name: "gameDelete", text: qsTr("Delete…"), dimmed: !reader.loaded || page.notAdmin }
+            ]
+            status: [
+                { name: "gamePlayReason", shown: !page.unavailable, text: qsTr("Start this game from Games for now.") },
+                { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
+                { name: "gameAdminOnly", shown: page.notAdmin && page.refusal !== "not-allowed", text: qsTr("Only an admin can fix a match or delete a game.") },
+                { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }
+            ]
+            art {
+                objectName: "gameArt"
+                appId: page.entryId
+                appName: page.title
+                monogramTop: 120        // token-ok: component-local, 04 §5.6 "Game page" (the letter's top)
+            }
+
+            onActionAccepted: key => page.act(key)
+            onActionBlocked: key => page.refuse(key)
+            onActionFocused: item => {
+                const at = header.actionItems().indexOf(item)
+                if (at >= 0)
+                    page.lastButton = at
+            }
+        }
+
+        Column {
+            id: details
+            objectName: "gameDetails"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            visible: reader.loaded
+
+            Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: Theme.typeHeadline * page.u
+                font.weight: Theme.weightDemiBold
+                elide: Text.ElideRight
+                text: qsTr("Details")
+            }
+
+            Grid {
+                width: parent.width
+                columns: 2
+                columnSpacing: Theme.spaceM * page.u
+
+                Repeater {
+                    id: factRepeater
+                    model: page.factKeys !== "" ? page.factKeys.split("|") : []
+
+                    delegate: SettingRow {
+                        id: fact
+                        required property string modelData
+                        required property int index
+                        readonly property var shown: page.facts.find(f => f.key === modelData) ?? ({})
+                        objectName: "gameFact_" + modelData
+                        width: (details.width - Theme.spaceM * page.u) / 2
+                        u: page.u
+                        kind: "info"
+                        ruleBelow: true
+                        label: shown.label ?? ""
+                        value: shown.value ?? ""
+                        valueColor: shown.warn === true ? Theme.warningText : Theme.text
+                        onActiveFocusChanged: {
+                            if (activeFocus)
+                                page.factFocus = fact.index
+                            else if (page.factFocus === fact.index)
+                                page.factFocus = -1
+                        }
+                    }
+                }
+            }
+        }
+
+        Column {
+            id: filesSection
+            objectName: "gameFiles"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            visible: reader.loaded && page.isSet
+
+            Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: Theme.typeHeadline * page.u
+                font.weight: Theme.weightDemiBold
+                elide: Text.ElideRight
+                text: qsTr("Files in this set")
+            }
+
+            SettingControl {
+                id: filesBlock
+                objectName: "gameFilesBlock"
+                width: parent.width
+                height: filesContent.height + 2 * Theme.spaceL * page.u
+                u: page.u
+                label: qsTr("Files in this set")
+                labelVisible: false
+                flat: true
+                cornerRadius: Theme.radiusM * page.u
+                hintKind: "info"
+                enabled: page.filesStop
+                accessibleValue: page.members.map(m => page.baseName(m.name)).join(", ")
+
+                Keys.onReturnPressed: event => ControlState.once(event, page.openFiles)
+                Keys.onEnterPressed: event => ControlState.once(event, page.openFiles)
+
+                Column {
+                    id: filesContent
+                    x: Theme.spaceL * page.u
+                    y: Theme.spaceL * page.u
+                    width: filesBlock.width - 2 * Theme.spaceL * page.u
+                    spacing: Theme.spaceS * page.u
+
+                    Grid {
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: Theme.spaceM * page.u
+                        rowSpacing: Theme.spaceS * page.u
+
+                        Repeater {
+                            model: page.members.slice(0, page.shownMembers)
+
+                            delegate: Item {
+                                id: memberRow
+                                required property var modelData
+                                required property int index
+                                readonly property bool isMissing: page.missing.includes(modelData.name)
+                                objectName: "gameMember_" + index
+                                width: (parent.width - Theme.spaceM * page.u) / 2
+                                height: 40 * page.u         // token-ok: component-local, 04 §5.6 "Game page" (a line of typeBody)
+
+                                Text {
+                                    objectName: "gameMemberName_" + memberRow.index
+                                    width: Math.min(520 * page.u, parent.width - memberSize.width - Theme.spaceM * page.u)     // token-ok: component-local, 04 §5.6 "Game page"
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideMiddle
+                                    color: Theme.text
+                                    font.pixelSize: Theme.typeBody * page.u
+                                    text: page.baseName(memberRow.modelData.name)
+                                }
+                                Text {
+                                    id: memberSize
+                                    objectName: "gameMemberSize_" + memberRow.index
+                                    anchors.right: parent.right
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    textFormat: Text.PlainText
+                                    color: memberRow.isMissing ? Theme.warningText : Theme.text
+                                    font.pixelSize: Theme.typeBody * page.u
+                                    text: memberRow.isMissing ? qsTr("Missing") : Format.bytes(memberRow.modelData.size)
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        objectName: "gameFilesMore"
+                        visible: page.filesStop
+                        height: visible ? 40 * page.u : 0       // token-ok: component-local, 04 §5.6 "Game page" (a line of typeBody)
+                        verticalAlignment: Text.AlignVCenter
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        font.pixelSize: Theme.typeBody * page.u
+                        font.weight: Theme.weightDemiBold
+                        text: qsTr("And %n more", "A set's files: how many are not listed", Math.max(0, page.members.length - page.shownMembers))
+                    }
+                }
+            }
+        }
+    }
+
+    // The Text sheet with every file name (04 §5), in the frame's layer over everything, built on its first opening.
+    Loader {
+        id: sheetSlot
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component {
+            TextSheet {
+                objectName: "gameFilesSheet"
+                u: page.u
+                title: page.title
+                description: page.members.map(m => page.baseName(m.name)).join("\n")
+            }
+        }
+    }
 }

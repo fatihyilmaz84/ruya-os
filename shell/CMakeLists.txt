@@ -226,7 +226,6 @@ qt_add_qml_module(ruyashell
         qml/GlyphHalo.qml
         qml/TopBarInk.qml
         qml/TopBarLight.qml
-        qml/TextSheet.qml
         qml/GameAbout.qml
         qml/BatteryChip.qml
         qml/BatteryMore.qml

@@ -4,7 +4,7 @@
 <context>
     <name>ArtCard</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+40"/>
+        <location filename="../qml/ArtCard.qml" line="+43"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -34,7 +34,7 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+11"/>
+        <location filename="../qml/ControlState.qml" line="+43"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, unavailable</translation>
@@ -322,6 +322,20 @@
         <location line="+12"/>
         <source>Shift</source>
         <translation>Shift</translation>
+    </message>
+</context>
+<context>
+    <name>TextSheet</name>
+    <message>
+        <location filename="../qml/TextSheet.qml" line="+49"/>
+        <source>Scroll</source>
+        <translation>Scroll</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+1"/>
+        <source>Close</source>
+        <translation>Close</translation>
     </message>
 </context>
 <context>

@@ -40,6 +40,186 @@
     </message>
 </context>
 <context>
+    <name>RomGamePage</name>
+    <message>
+        <location filename="../qml/RomGamePage.qml" line="+65"/>
+        <source>ROM Manager can&apos;t load this game.</source>
+        <translation>ROM Manager can&apos;t load this game.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Read</source>
+        <translation>Read</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Can&apos;t play: some of its files are missing.</source>
+        <translation>Can&apos;t play: some of its files are missing.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Can&apos;t play: %1 is missing.</source>
+        <translation>Can&apos;t play: %1 is missing.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Can&apos;t play: %1 is missing and %n more.</source>
+        <comment>The first missing file, then how many others are missing</comment>
+        <translation>
+            <numerusform>Can&apos;t play: %1 is missing and %n more.</numerusform>
+            <numerusform>Can&apos;t play: %1 is missing and %n more.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>%n disc(s) · %1</source>
+        <comment>A game&apos;s line under its badges: how many discs, then what they take on disk</comment>
+        <translation>
+            <numerusform>%n disc · %1</numerusform>
+            <numerusform>%n discs · %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>SHA-1 %1 %2 … %3</source>
+        <comment>A fingerprint: the first two groups of four hex digits and the last one</comment>
+        <translation>SHA-1 %1 %2 … %3</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>%1 %2 %3</source>
+        <comment>A date: the day, the month&apos;s short name, the year</comment>
+        <translation>%1 %2 %3</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Discs</source>
+        <translation>Discs</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Files</source>
+        <translation>Files</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>File</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Matched as</source>
+        <translation>Matched as</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>No match</source>
+        <translation>No match</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Size</source>
+        <translation>Size</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Region</source>
+        <translation>Region</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fingerprint</source>
+        <translation>Fingerprint</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Added</source>
+        <translation>Added</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>This game is gone from the library.</source>
+        <translation>This game is gone from the library.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+159"/>
+        <source>Only an admin can fix a match or delete a game.</source>
+        <translation>Only an admin can fix a match or delete a game.</translation>
+    </message>
+    <message>
+        <location line="-12"/>
+        <source>Identified</source>
+        <translation>Identified</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Not identified</source>
+        <translation>Not identified</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Unavailable</source>
+        <comment>A game&apos;s badge: some of its files are not connected</comment>
+        <translation>Unavailable</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Play</source>
+        <translation>Play</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fix match…</source>
+        <translation>Fix match…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Delete…</source>
+        <translation>Delete…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Start this game from Games for now.</source>
+        <translation>Start this game from Games for now.</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Details</source>
+        <translation>Details</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <location line="+9"/>
+        <source>Files in this set</source>
+        <translation>Files in this set</translation>
+    </message>
+    <message>
+        <location line="+56"/>
+        <source>Missing</source>
+        <translation>Missing</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+15"/>
+        <source>And %n more</source>
+        <comment>A set&apos;s files: how many are not listed</comment>
+        <translation>
+            <numerusform>And %n more</numerusform>
+            <numerusform>And %n more</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>RomImportPage</name>
     <message>
         <location filename="../qml/RomImportPage.qml" line="+32"/>
@@ -260,7 +440,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+184"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -278,7 +458,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+58"/>
+        <location filename="../qml/RomPage.qml" line="+63"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -319,12 +499,12 @@
         <translation>Import from USB</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+16"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>The game library is busy. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+6"/>
         <source>No drive is plugged in.</source>
         <translation>No drive is plugged in.</translation>
     </message>
@@ -339,7 +519,7 @@
         <translation>This profile can&apos;t import games.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source>Something went wrong. Try again.</source>
         <translation>Something went wrong. Try again.</translation>
     </message>
@@ -441,7 +621,7 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+27"/>
+        <location filename="../qml/RomSystemPage.qml" line="+31"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>

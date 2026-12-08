@@ -40,6 +40,183 @@
     </message>
 </context>
 <context>
+    <name>RomGamePage</name>
+    <message>
+        <location filename="../qml/RomGamePage.qml" line="+65"/>
+        <source>ROM Manager can&apos;t load this game.</source>
+        <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Details: %1</source>
+        <translation>Ayrıntılar: %1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Read</source>
+        <translation>Oku</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Can&apos;t play: some of its files are missing.</source>
+        <translation>Oynatılamıyor: bazı dosyaları eksik.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Can&apos;t play: %1 is missing.</source>
+        <translation>Oynatılamıyor: %1 eksik.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Can&apos;t play: %1 is missing and %n more.</source>
+        <comment>The first missing file, then how many others are missing</comment>
+        <translation>
+            <numerusform>Oynatılamıyor: %1 eksik ve %n tane daha.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>%n disc(s) · %1</source>
+        <comment>A game&apos;s line under its badges: how many discs, then what they take on disk</comment>
+        <translation>
+            <numerusform>%n disk · %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>SHA-1 %1 %2 … %3</source>
+        <comment>A fingerprint: the first two groups of four hex digits and the last one</comment>
+        <translation>SHA-1 %1 %2 … %3</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>%1 %2 %3</source>
+        <comment>A date: the day, the month&apos;s short name, the year</comment>
+        <translation>%1 %2 %3</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Discs</source>
+        <translation>Diskler</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Files</source>
+        <translation>Dosyalar</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>File</source>
+        <translation>Dosya</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Matched as</source>
+        <translation>Eşleşen</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>No match</source>
+        <translation>Eşleşme yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Size</source>
+        <translation>Boyut</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Region</source>
+        <translation>Bölge</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fingerprint</source>
+        <translation>Parmak izi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Added</source>
+        <translation>Eklendi</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>This game is gone from the library.</source>
+        <translation>Bu oyun artık kitaplıkta yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+159"/>
+        <source>Only an admin can fix a match or delete a game.</source>
+        <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
+    </message>
+    <message>
+        <location line="-12"/>
+        <source>Identified</source>
+        <translation>Tanındı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Not identified</source>
+        <translation>Tanınmadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Unavailable</source>
+        <comment>A game&apos;s badge: some of its files are not connected</comment>
+        <translation>Kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Play</source>
+        <translation>Oyna</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fix match…</source>
+        <translation>Eşleştir…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Delete…</source>
+        <translation>Sil…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Start this game from Games for now.</source>
+        <translation>Şimdilik bu oyunu Oyunlar’dan başlatın.</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Details</source>
+        <translation>Ayrıntılar</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <location line="+9"/>
+        <source>Files in this set</source>
+        <translation>Bu setteki dosyalar</translation>
+    </message>
+    <message>
+        <location line="+56"/>
+        <source>Missing</source>
+        <translation>Eksik</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+15"/>
+        <source>And %n more</source>
+        <comment>A set&apos;s files: how many are not listed</comment>
+        <translation>
+            <numerusform>ve %n tane daha</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>RomImportPage</name>
     <message>
         <location filename="../qml/RomImportPage.qml" line="+32"/>
@@ -254,7 +431,7 @@
         <translation>Sekmeler</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+184"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -271,7 +448,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+58"/>
+        <location filename="../qml/RomPage.qml" line="+63"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
@@ -312,12 +489,12 @@
         <translation>USB’den içe aktar</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+16"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+6"/>
         <source>No drive is plugged in.</source>
         <translation>Takılı bir sürücü yok.</translation>
     </message>
@@ -332,7 +509,7 @@
         <translation>Bu profil oyun içe aktaramaz.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source>Something went wrong. Try again.</source>
         <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
     </message>
@@ -434,7 +611,7 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+27"/>
+        <location filename="../qml/RomSystemPage.qml" line="+31"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
