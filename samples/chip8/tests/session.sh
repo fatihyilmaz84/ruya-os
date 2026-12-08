@@ -199,15 +199,16 @@ settle
 RUYA_MOCK_APP=other "$player" --held --headless 5 > "$work/none.log" 2>&1 || fail "the player failed holding nothing"
 has none.log "chip8: No CHIP-8 game was given to this app."
 
-# 10b. Started with nothing held (no mode): it asks for the held ROM 3 times, 600 ms apart (the
-# console may bind a launch grant a moment late; the mock cannot simulate one), then asks the player.
+# 10b. Started with nothing held (no mode): it asks for the held ROM 5 times, 600 ms apart (the
+# console may bind the launch record a few seconds late; this test does not use the mock's Launch,
+# RUY-1630), then asks the player.
 settle
 RUYA_MOCK_APP=other "$player" --headless 5 > "$work/default.log" 2>&1 &
 player_pid=$!
 answer deny --app org.example.Other
 finish default.log
-has default.log "(try 2 of 3 in 600 ms)"
-has default.log "(try 3 of 3 in 600 ms)"
+has default.log "(try 2 of 5 in 600 ms)"
+has default.log "(try 5 of 5 in 600 ms)"
 has default.log "chip8: No game was chosen, so there is nothing to play."
 
 # 11. Files that are not CHIP-8 programs: said in plain words, exit 0, nothing run.

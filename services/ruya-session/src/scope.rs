@@ -204,6 +204,19 @@ struct Run {
 }
 
 impl Run {
+    /// The run `unit` is to be stopped as a failed launch (one that could not be identified,
+    /// RUY-1495, or whose launch record was refused, RUY-1455): it is done, its stop is queued
+    /// for `take_stops`, and its end is handed on as `ExecFailed` once `stopped` reports it.
+    fn stop_as_failed(&mut self, unit: &str, stops: &mut Vec<Stop>) {
+        self.done = true;
+        self.unidentified = Some(Stopping::Due);
+        stops.push(Stop {
+            unit: unit.to_owned(),
+            user: self.user.clone(),
+            app_id: self.app_id.clone(),
+        });
+    }
+
     /// Does a live scope keep the run alive?
     fn attached(&self) -> bool {
         self.scope.is_some() && !self.done
@@ -548,19 +561,13 @@ impl RunScopes {
             return None;
         }
         eprintln!("ruya-session: {unit}: its launch record was refused, stopped");
-        run.done = true;
-        run.unidentified = Some(Stopping::Due);
         // A unit that ended while its scope lives: its held end is a failed launch too.
         if run.held.is_some() {
             run.held = Some(UnitEvent::ExecFailed {
                 unit: unit.to_owned(),
             });
         }
-        self.stops.push(Stop {
-            unit: unit.to_owned(),
-            user: run.user.clone(),
-            app_id: run.app_id.clone(),
-        });
+        run.stop_as_failed(unit, &mut self.stops);
         Some(run.user.clone())
     }
 
@@ -1095,13 +1102,7 @@ impl RunScopes {
                 if let Some(why) = run.identify(unit, shows, now) {
                     // Nothing was attached, so no end is held and no child runs.
                     eprintln!("ruya-session: {unit}: {why}, stopped");
-                    run.done = true;
-                    run.unidentified = Some(Stopping::Due);
-                    self.stops.push(Stop {
-                        unit: unit.to_owned(),
-                        user: run.user.clone(),
-                        app_id: run.app_id.clone(),
-                    });
+                    run.stop_as_failed(unit, &mut self.stops);
                     return;
                 }
                 if let Some(scope) = &run.scope {

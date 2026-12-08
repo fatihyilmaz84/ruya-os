@@ -105,7 +105,7 @@ pub trait Spawner {
     /// Platform1 refused the launch record of the identified run `unit` with its ROM (ADR-048
     /// A15.4, RUY-1455): the run is stopped as one that could not be identified (RUY-1495,
     /// `scope::RunScopes::refuse`), so its end is `launch-failed`. Returns at once.
-    fn refuse(&self, _unit: &str) {}
+    fn refuse(&self, unit: &str);
     /// The app units that run already (a restart of this service does not end them), in every
     /// profile's manager. From now on their end is reported as a `UnitEvent::Exited`. Stop and
     /// kill work on them like on a unit this service started.

@@ -47,7 +47,7 @@
 #define LIFECYCLE "org.ruyaos.Platform1.Lifecycle"
 
 #define SYSTEM_ID "chip8" /* the systems.toml id */
-#define HELD_TRIES 3      /* ListRoms("held") before a started app asks the player (get_rom) */
+#define HELD_TRIES 5     /* ListRoms("held") before a started app asks the player (get_rom) */
 #define SAFE_Y 54.0f      /* 5 % of the 1080 rows stay free at the top and bottom (docs/specs/04) */
 #define PIXEL 24.0f       /* one CHIP-8 pixel is 24 x 24 of the 1920 x 1080 canvas */
 #define FRAME_NS (1000000000ull / 60)
@@ -298,10 +298,11 @@ static int get_rom(struct app *a, enum mode mode, struct door_rom *rom, char *me
             return 1;
         /* The console may bind the ROM the player started us with a moment after we start
          * (docs/developers/roms.md, "Started to play a ROM"): ask again a few times, 600 ms apart,
-         * before asking the player. That is 3 ListRoms calls in all, inside the burst of 10 that
-         * Register, ListRoms and OpenRom share. A HeldChanged signal will replace this (ADR-048 A15,
-         * RUY-1455). The mock cannot simulate a launch grant, so the retry is only tested as far as
-         * nothing being held. */
+         * before asking the player: the launch record follows the console's identify of our scope
+         * (about 1 s) and its call (up to 2 s). That is 5 ListRoms calls in all, inside the burst
+         * of 10 that Register, ListRoms, RequestRomAccess and OpenRom share. Following the
+         * HeldChanged signal will replace this (RUY-1630); the developer mock's Launch makes a
+         * late launch record, which this sample's test does not use yet. */
         for (int attempt = 2; r == DOOR_NOTHING_HELD && attempt <= HELD_TRIES; attempt++) {
             printf("chip8: %s (try %d of %d in 600 ms)\n", message, attempt, HELD_TRIES);
             for (int slice = 0; slice < 6; slice++) {
