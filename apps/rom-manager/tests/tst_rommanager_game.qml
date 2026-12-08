@@ -209,7 +209,10 @@ Item {
             const page = app.page
             tryCompare(child(page, "gameFact_files"), "value", "8")
             verify(shownIn(page, "gameMember_5") && findChild(page, "gameMember_6") === null, "six rows")
-            compare(textOf(page, "gameFilesMore"), "And 2 more")
+            compare(textOf(page, "gameFilesMore"), "And 2 more: A shows all")
+            hooks.setLanguage("tr")
+            compare(textOf(page, "gameFilesMore"), "ve 2 tane daha: A hepsini gösterir")
+            hooks.setLanguage("en")
             const block = child(page, "gameFilesBlock")
             verify(block.enabled, "more than six: a stop")
             press(Qt.Key_Right)
@@ -219,16 +222,22 @@ Item {
                 press(Qt.Key_Down)
             verify(block.activeFocus, "Down from the facts reaches the Files block")
             compare(hintTexts(app).join("|"), "Read|Back|Tabs")
-            tryVerify(() => child(page, "gameViewport").offset > 0, 2000, "the column moves to put the heading at the top")
+            const viewport = child(page, "gameViewport")
+            tryVerify(() => viewport.offset > 0, 2000, "the column moves to put the heading at the top")
+            const offsetOnBlock = viewport.offset
+            const moved = spyOn(viewport, "offsetChanged")
             press(Qt.Key_Return)
             const sheet = child(app, "gameFilesSheet")
             tryVerify(() => sheet.shown && sheet.activeFocus, 2000, "the Text sheet opens with the focus")
             compare(sheet.description, names.map(n => n.split("/").pop()).join("\n"))
             compare(sheet.title, "Gamma Saga")
             compare(hintTexts(app).join("|"), "Close")
+            compare(viewport.offset, offsetOnBlock, "the sheet taking the focus did not move the column")
             press(Qt.Key_Escape)
             tryVerify(() => !sheet.shown, 2000, "Back closes the sheet")
             tryVerify(() => block.activeFocus, 2000, "the focus is back on the block")
+            compare(viewport.offset, offsetOnBlock, "nor did the focus coming back")
+            compare(moved.count, 0, "the offset never left the block's heading, not even for a moment")
             compare(app.stack.length, 2, "Back closed the sheet, not the page")
             for (let i = 0; i < 5; ++i)
                 press(Qt.Key_Up)
@@ -442,21 +451,88 @@ Item {
 
         // ---- the page cannot read -------------------------------------------------------------------
 
-        // ListEntries failing is the page's failed state (the status word, Try again); the door refusing is not-allowed.
-        function test_a_failed_read_is_the_failed_state() {
-            RomsManage.mockFail("ListEntries", "failed")
+        // The first answer failing is the page's failed state (the status word, Try again focused); Try again reads the game
+        // again (one ListEntries) and the page comes up on Play.
+        function test_a_failed_first_read_is_the_failed_state_and_try_again_reads_again() {
             const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
             tryVerify(() => app.page !== null)
             tryCompare(registerSpy, "count", 1)
-            // The Systems tab itself is a failed state then; push the page the way a card does, from a read that worked.
-            RomsManage.mockFail("ListEntries", "")
-            app.push("game", { entryId: gamma, title: "Gamma Saga" })
-            tryCompare(app.page.entry, "loaded", true)
             RomsManage.mockFail("ListEntries", "failed")
-            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga 2" }])
+            app.push("game", { entryId: gamma, title: "Gamma Saga" })
             tryCompare(app.page, "condition", "failed")
             compare(child(app.page, "stateSentence").text, "ROM Manager can't load this game.")
             compare(child(app.page, "stateDetail").text, "Details: failed")
+            const button = child(app.page, "stateButton")
+            tryVerify(() => button.activeFocus, 2000, "Try again has the focus")
+            RomsManage.mockFail("ListEntries", "")
+            const before = entriesSpy.count
+            press(Qt.Key_Return)
+            tryCompare(app.page.entry, "loaded", true)
+            compare(entriesSpy.count - before, 1, "Try again read the game once")
+            tryCompare(app.page, "condition", "ready")
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the page is on Play")
+            compare(textOf(app.page, "gameSystem"), "PlayStation")
+        }
+
+        // A read refused after the game was shown keeps what is shown (04: only the first answer is the failed state) and
+        // says so as a caption; the next good answer takes the caption away.
+        function test_a_refused_re_read_keeps_the_game_and_says_so() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            RomsManage.mockFail("ListEntries", "busy")
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga 2" }])
+            tryCompare(page.entry, "status", "busy")
+            compare(page.condition, "ready", "the page does not turn into the failed state")
+            compare(page.title, "Gamma Saga", "the record that was read stays")
+            verify(child(page, "gamePlay").activeFocus, "the focus stays")
+            compare(textOf(page, "gameRefusal"), "The game library is busy. Try again in a moment.")
+            compare(child(page, "gameRefusal").color, Theme.errorText)
+            RomsManage.mockFail("ListEntries", "")
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga 3" }])
+            tryCompare(page, "title", "Gamma Saga 3")
+            verify(!shownIn(page, "gameRefusal"), "the caption went with the good answer")
+        }
+
+        // Only the newest call counts (RomEntry): an answer for a call that is not the page's (the Systems grid's, a system
+        // page's) and a late answer of an older call of the page's own never replace its record or its status.
+        function test_only_the_newest_read_counts() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const entry = app.page.entry
+            const stale = Object.assign({}, entry.record, { title: "Stale" })
+            RomsManage.listEntriesFinished(entry.call + 500, "ok", [stale])
+            compare(entry.record.title, "Gamma Saga", "another call's answer is not the page's")
+            RomsManage.listEntriesFinished(entry.call + 500, "failed", [])
+            compare(entry.status, "ok", "nor is its status")
+            verify(entry.loaded && !entry.gone)
+            entry.reload()
+            const older = entry.call
+            entry.reload()
+            verify(entry.call !== older)
+            RomsManage.listEntriesFinished(older, "ok", [stale])
+            compare(entry.record.title, "Gamma Saga", "a late answer of an older call is dropped")
+            RomsManage.listEntriesFinished(older, "ok", [])
+            verify(!entry.gone, "and so is its empty answer")
+            tryCompare(entry, "call", 0)
+            compare(entry.record.title, "Gamma Saga")
+        }
+
+        // The set drops to one file while a fact of it has the focus: the rows are other ones, the focus goes to the one that
+        // stands in its place (the same index), and the keys still move it.
+        function test_a_fact_that_goes_hands_its_focus_to_a_row_that_stays() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            tryCompare(child(page, "gameFact_files"), "value", "5")
+            child(page, "gameFact_files").forceActiveFocus()
+            compare(page.factFocus, 1)
+            RomsManage.mockPut([{ id: gamma, discs: 1, members: filesOf(["Gamma Saga.bin"]) }])
+            tryVerify(() => findChild(page, "gameFact_files") === null && findChild(page, "gameFact_file") !== null, 2000, "the rows are other ones")
+            tryVerify(() => child(page, "gameFact_match").activeFocus, 2000, "the focus is on the row at its index")
+            compare(page.factFocus, 1)
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_region").activeFocus, "the keys move it on")
+            press(Qt.Key_Up)
+            press(Qt.Key_Up)
+            verify(child(page, "gameDelete").activeFocus || child(page, "gameFix").activeFocus || child(page, "gamePlay").activeFocus, "and back to the buttons")
         }
 
         // ---- a profile that is no admin -------------------------------------------------------------
@@ -552,10 +628,12 @@ Item {
             press(Qt.Key_Return)
             tryCompare(deleteSpy, "count", 1)
             tryVerify(() => page.deleting.request !== "")
+            const refused = spyOn(page, "refused")
             press(Qt.Key_Return)
             press(Qt.Key_Return)
             wait(50)
             compare(deleteSpy.count, 1, "a second A during the open request does nothing")
+            compare(refused.count, 2, "and says so (the error cue), each time")
             RomsManage.manageResponse(idOf(77), "failed", "")
             wait(30)
             compare(page.refusal, "", "another request's response is dropped")
@@ -709,6 +787,8 @@ Item {
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
                   finish: app => {
                       child(app, "gameFilesBlock").forceActiveFocus()
+                      tryVerify(() => child(app, "gameViewport").offset > 0)
+                      tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)      // the glide has landed
                       press(Qt.Key_Return)
                       tryVerify(() => child(app, "gameFilesSheet").shown)
                   } }

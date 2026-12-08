@@ -28,7 +28,9 @@ import RuyaPlatform
 //               focus stop and Accept opens the Text sheet with every name, one per line, Back closes it back to the stop
 //
 // A refused call (Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons,
-// never a toast; it clears with the next try and when EntriesChanged comes. A refusal of "not-found", and the record going
+// never a toast; it clears with the next try and when EntriesChanged comes. A read refused after the game was shown (its
+// first answer) keeps the record and is a caption too; only a first answer that is refused is the failed state, and Try again
+// reads the game again. A refusal of "not-found", and the record going
 // (EntriesChanged names the id as removed), take the page away: `popRequested()`.
 //
 // Focus: opens on Play; Left and Right move along a row of stops (the three buttons, the facts two by two), Down and Up
@@ -49,6 +51,8 @@ RomPage {
 
     // Fix match… was accepted: the page that fixes a match (RM-2b) listens.
     signal fixRequested()
+    // An Accept was turned down (the error cue played).
+    signal refused()
 
     // The record's own, with the defaults of a record not read yet.
     readonly property var record: reader.record ?? ({})
@@ -63,7 +67,8 @@ RomPage {
     readonly property real totalBytes: members.reduce((sum, m) => sum + m.size, 0)
     readonly property bool notAdmin: settings.notAdmin
 
-    condition: library.problem !== "" ? library.problem : (reader.problem !== "" ? reader.problem : "ready")
+    // The failed state is the first answer's: a game read once keeps its record when a later read is refused (the caption).
+    condition: library.problem !== "" ? library.problem : (!reader.loaded && reader.problem !== "" ? reader.problem : "ready")
     stateTexts: ({
         failed: {
             sentence: qsTr("ROM Manager can't load this game."),
@@ -72,6 +77,7 @@ RomPage {
     })
     readonly property TextSheet filesSheet: sheetSlot.item as TextSheet
     modal: filesSheet !== null && filesSheet.shown
+    onRetried: reader.reload()
     readyHints: modal ? filesSheet.modalHints
         : filesBlock.activeFocus ? [{ action: "accept", text: qsTr("Read") }]
         : factFocus >= 0 ? []
@@ -151,16 +157,19 @@ RomPage {
     readonly property string factKeys: reader.loaded ? facts.map(f => f.key).join("|") : ""
 
     // The caption under the buttons for a refused Delete: the page's own words for what it knows, else the frame's.
-    readonly property string refusalText: refusalCaption(refusal, {
+    // A refused read of a game already shown has its words too (the record stays): the same table, no page words.
+    readonly property string refusalText: refusal !== "" ? refusalCaption(refusal, {
         "not-found": qsTr("This game is gone from the library."),
         "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
-    })
+    }) : refusalCaption(reader.loaded && reader.problem !== "" ? reader.status : "", {})
 
     // ---- the actions ----
 
     function askDelete() {
-        if (removal.open)
+        if (removal.open) {
+            refuse()
             return
+        }
         removal.begin(RomsManage.deleteEntries([entryId]))
     }
 
@@ -172,9 +181,11 @@ RomPage {
             askDelete()
     }
 
-    // A dimmed button was accepted: the cue; the reason is the status line on the page.
-    function refuse(key) {
+    // An Accept that does nothing (a dimmed button, a second Delete while its request is open): the cue; the reason is a
+    // status line on the page.
+    function refuse() {
         Sfx.error()
+        refused()
     }
 
     // The files of the set, one name per line, in the Text sheet.
@@ -189,14 +200,34 @@ RomPage {
     property int lastButton: 0
     // The index of the fact that has the focus, -1 when none (A does nothing there; the column scrolls to Details).
     property int factFocus: -1
-    // That fact is in the last row of the two-column grid.
-    readonly property bool factInLastRow: factFocus >= factRepeater.count - (factRepeater.count % 2 === 0 ? 2 : 1)
+    // Where the column scrolls to is the last stop that took the focus, "buttons", "fact" or "files", and stays so while the
+    // focus is away for a while: the Text sheet takes it from the Files block and gives it back, and the column must not
+    // glide to the top and back behind it (04 "Text sheet").
+    property string scrollStop: "buttons"
+    property int lastFact: 0
+    // The last fact is in the last row of the two-column grid.
+    readonly property bool factInLastRow: lastFact >= factRepeater.count - (factRepeater.count % 2 === 0 ? 2 : 1)
     // What the column puts at the top of the view for the focus: the Files block's heading while it is one, the Details
     // heading for a fact, and for the last row of facts the Files heading when the block is only listed (its rows lie below
     // the facts and would never be seen: the column then stops at its end, with the fact still in view); the buttons: the top.
-    readonly property Item scrollTarget: filesBlock.activeFocus ? filesSection
-        : factFocus < 0 ? null
+    readonly property Item scrollTarget: scrollStop === "files" ? filesSection
+        : scrollStop === "buttons" ? null
         : factInLastRow && filesSection.visible && !filesStop ? filesSection : details
+
+    // The keys the Repeater builds a fact row for; replaced only when the keys change (a set that drops to one file has other
+    // rows), and then the focus a fact had goes to the row that stands in its place, never to nothing.
+    property var factModel: []
+    function syncFacts() {
+        const had = factFocus >= 0
+        const index = factFocus
+        const key = had ? factModel[index] : ""
+        factModel = factKeys !== "" ? factKeys.split("|") : []
+        if (!had)
+            return
+        const same = factModel.indexOf(key)
+        factRepeater.itemAt(same >= 0 ? same : Math.min(index, factModel.length - 1))?.forceActiveFocus()
+    }
+    onFactKeysChanged: syncFacts()
 
     // The rows of focus stops now on the page.
     function stopRows() {
@@ -289,7 +320,10 @@ RomPage {
         }
     }
 
-    Component.onCompleted: updateFirstStop()
+    Component.onCompleted: {
+        updateFirstStop()
+        syncFacts()
+    }
 
     GlideColumn {
         id: viewport
@@ -340,11 +374,13 @@ RomPage {
             }
 
             onActionAccepted: key => page.act(key)
-            onActionBlocked: key => page.refuse(key)
+            onActionBlocked: page.refuse()
             onActionFocused: item => {
                 const at = header.actionItems().indexOf(item)
-                if (at >= 0)
+                if (at >= 0) {
                     page.lastButton = at
+                    page.scrollStop = "buttons"
+                }
             }
         }
 
@@ -372,7 +408,7 @@ RomPage {
 
                 Repeater {
                     id: factRepeater
-                    model: page.factKeys !== "" ? page.factKeys.split("|") : []
+                    model: page.factModel
 
                     delegate: SettingRow {
                         id: fact
@@ -388,10 +424,13 @@ RomPage {
                         value: shown.value ?? ""
                         valueColor: shown.warn === true ? Theme.warningText : Theme.text
                         onActiveFocusChanged: {
-                            if (activeFocus)
+                            if (activeFocus) {
                                 page.factFocus = fact.index
-                            else if (page.factFocus === fact.index)
+                                page.lastFact = fact.index
+                                page.scrollStop = "fact"
+                            } else if (page.factFocus === fact.index) {
                                 page.factFocus = -1
+                            }
                         }
                     }
                 }
@@ -428,6 +467,10 @@ RomPage {
                 hintKind: "info"
                 enabled: page.filesStop
                 accessibleValue: page.members.map(m => page.baseName(m.name)).join(", ")
+                onActiveFocusChanged: {
+                    if (activeFocus)
+                        page.scrollStop = "files"
+                }
 
                 Keys.onReturnPressed: event => ControlState.once(event, page.openFiles)
                 Keys.onEnterPressed: event => ControlState.once(event, page.openFiles)
@@ -492,7 +535,7 @@ RomPage {
                         color: Theme.text
                         font.pixelSize: Theme.typeBody * page.u
                         font.weight: Theme.weightDemiBold
-                        text: qsTr("And %n more", "A set's files: how many are not listed", Math.max(0, page.members.length - page.shownMembers))
+                        text: qsTr("And %n more: A shows all", "A set's files: how many are not listed, and what Accept does on the block", Math.max(0, page.members.length - page.shownMembers))
                     }
                 }
             }

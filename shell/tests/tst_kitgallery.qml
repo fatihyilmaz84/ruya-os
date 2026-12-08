@@ -2,8 +2,8 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// RuyaKit's gallery (RUY-1405, RUY-1564): the kit's TabBar, DialogCard and DialogButton on their own, outside the shell, at the sizes an app
-// gives them (04 §5 "Tab bar", "Dialog card", "Dialog buttons"; DS-1 numbers on RUY-1405): their behaviour, and the screenshots (EN and
+// RuyaKit's gallery (RUY-1405, RUY-1564, RUY-1410): the kit's TabBar, DialogCard, DialogButton and GlideColumn on their own, outside the
+// shell, at the sizes an app gives them (04 §5 "Tab bar", "Dialog card", "Dialog buttons", "Glide column"; DS-1 numbers on RUY-1405): their behaviour, and the screenshots (EN and
 // TR, 720p and 1080p) that `dev.ps1 shots` saves for review.
 Item {
     id: host

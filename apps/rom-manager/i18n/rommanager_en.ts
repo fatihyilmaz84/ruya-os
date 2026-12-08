@@ -211,11 +211,11 @@
     </message>
     <message numerus="yes">
         <location line="+15"/>
-        <source>And %n more</source>
-        <comment>A set&apos;s files: how many are not listed</comment>
+        <source>And %n more: A shows all</source>
+        <comment>A set&apos;s files: how many are not listed, and what Accept does on the block</comment>
         <translation>
-            <numerusform>And %n more</numerusform>
-            <numerusform>And %n more</numerusform>
+            <numerusform>And %n more: A shows all</numerusform>
+            <numerusform>And %n more: A shows all</numerusform>
         </translation>
     </message>
 </context>

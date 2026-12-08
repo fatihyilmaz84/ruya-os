@@ -209,10 +209,10 @@
     </message>
     <message numerus="yes">
         <location line="+15"/>
-        <source>And %n more</source>
-        <comment>A set&apos;s files: how many are not listed</comment>
+        <source>And %n more: A shows all</source>
+        <comment>A set&apos;s files: how many are not listed, and what Accept does on the block</comment>
         <translation>
-            <numerusform>ve %n tane daha</numerusform>
+            <numerusform>ve %n tane daha: A hepsini gösterir</numerusform>
         </translation>
     </message>
 </context>

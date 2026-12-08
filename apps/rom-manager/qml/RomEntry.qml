@@ -10,7 +10,8 @@ import RuyaPlatform
 //   loaded   the first answer has come
 //   gone     the game is not in the library any more: EntriesChanged names it as removed, or the door answers with no
 //            record for it. The page asks the frame to take it away
-//   problem  "failed" or "not-allowed" when the last answer was neither ok nor a reason to wait, else ""
+//   problem  "failed" or "not-allowed" when the last answer was neither ok nor a reason to wait, else ""; an answer after
+//            the first leaves the record as it was (the page shows its own failed state only while `loaded` is false)
 //   status   the status word of the last answer ("" before the first), as the service sent it
 //
 // Only the newest call counts: a reply to an older call is dropped (RomLibrary's rule), so a slow answer never replaces

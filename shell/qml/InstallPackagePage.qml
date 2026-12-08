@@ -340,7 +340,6 @@ Page {
 
     // ---- Scrolling: the column moves so the focused block's section is at the top ----
     property Item scrollTo: header
-    readonly property real offset: scrollTo === header ? 0 : Math.max(0, Math.min(scrollTo.y, column.height - viewHeight))
     // `fact`: the stop only reads (permissions, information): Back is its one button.
     property bool onFactStop: false
     function stopFocused(section, fact) {
@@ -350,7 +349,6 @@ Page {
 
     readonly property real sideBleed: marginX
     readonly property real underHints: marginY + (Theme.glyphSize + Theme.spaceM) * u
-    readonly property real viewHeight: viewport.height - underHints
 
     hints: cancelButton.activeFocus ? [{ action: "accept", text: qsTr("Cancel") }, { action: "back", text: qsTr("Back") }]
          : shotsSection.strip.activeFocus ? shotsSection.hints
@@ -362,7 +360,7 @@ Page {
     ]
 
     component Heading: Text {
-        width: column.width
+        width: viewport.column.width
         textFormat: Text.PlainText
         color: Theme.text
         font.pixelSize: Theme.typeHeadline * page.u
@@ -370,14 +368,14 @@ Page {
         elide: Text.ElideRight
     }
 
-    Item {
+    GlideColumn {
         id: viewport
         objectName: "installViewport"
-        anchors.fill: parent
-        anchors.leftMargin: -page.sideBleed
-        anchors.rightMargin: -page.sideBleed
-        anchors.bottomMargin: -page.underHints
-        clip: true
+        columnName: "installColumn"
+        u: page.u
+        bleedSide: page.sideBleed
+        bleedBottom: page.underHints
+        scrollTo: page.scrollTo === header ? null : page.scrollTo
 
         Keys.onPressed: event => {
             const dx = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1 : 0
@@ -388,304 +386,292 @@ Page {
             event.accepted = true
         }
 
-        Column {
-            id: column
-            objectName: "installColumn"
-            x: page.sideBleed
-            width: parent.width - 2 * page.sideBleed
-            y: -page.offset
-            spacing: Theme.spaceXxl * page.u
-            Behavior on y {
-                NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
-            }
+        // ---- Header ----
+        Item {
+            id: header
+            width: parent.width
+            height: Math.max(396 * page.u, left.height)      // token-ok: AppDetailPage's header, 04 §5.4
 
-            // ---- Header ----
-            Item {
-                id: header
-                width: parent.width
-                height: Math.max(396 * page.u, left.height)      // token-ok: AppDetailPage's header, 04 §5.4
-
-                Column {
-                    id: left
-                    width: 960 * page.u                          // token-ok: AppDetailPage's header, 04 §5.4
-                    spacing: Theme.spaceS * page.u
-
-                    Text {
-                        objectName: "installLoading"
-                        visible: page.loading
-                        textFormat: Text.PlainText
-                        text: qsTr("Loading…")
-                        color: Theme.text
-                        font.pixelSize: Theme.typeBody * page.u
-                    }
-
-                    Row {
-                        id: badges
-                        objectName: "installBadges"
-                        spacing: Theme.spaceXs * page.u
-                        height: 36 * page.u                      // token-ok: AppDetailPage's badge row
-                        visible: page.info !== null
-
-                        Badge {
-                            objectName: "installTrustBadge"
-                            u: page.u
-                            solid: true             // a trust badge is always solid (04 §5.4)
-                            kind: page.trust.kind ?? "error"
-                            text: page.trust.badge ?? ""
-                        }
-                        Badge {
-                            objectName: "installAgeBadge"
-                            u: page.u
-                            text: PlayCopy.ageText(page.info ? page.info.ageLabel : "")
-                        }
-                        Badge {
-                            objectName: "installInstalledBadge"
-                            visible: page.installed
-                            u: page.u
-                            kind: "success"
-                            text: qsTr("Installed")
-                        }
-                    }
-
-                    TrustRow {
-                        id: trustRow
-                        objectName: "installTrustRow"
-                        visible: page.info !== null
-                        u: page.u
-                        info: page.info
-                        onActivated: signerSheet.open(page.info, trustRow)
-                        onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
-                    }
-
-                    Text {
-                        objectName: "installMeta"
-                        visible: page.info !== null
-                        width: parent.width
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        text: PlayCopy.metaLine(page.info, page.info ? Storage.formatBytes(page.info.size) : "")
-                        color: Theme.text
-                        font.pixelSize: Theme.typeCaption * page.u
-                    }
-
-                    Text {
-                        objectName: "installSummary"
-                        visible: page.info !== null && text !== ""
-                        width: parent.width
-                        textFormat: Text.PlainText      // the package's own text
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: 40 * page.u         // token-ok: AppDetailPage's summary
-                        text: page.info ? (page.info.summary ?? "") : ""
-                        color: Theme.text
-                        font.pixelSize: Theme.typeBody * page.u
-                    }
-
-                    // The buttons, or the progress in their place.
-                    Item {
-                        id: buttonArea
-                        width: parent.width
-                        visible: page.info !== null
-                        height: (page.working ? progress.height : Theme.rowHeight * page.u) + Theme.spaceXl * page.u
-
-                        Row {
-                            id: buttonRow
-                            y: Theme.spaceXl * page.u
-                            spacing: Theme.spaceM * page.u
-                            visible: !page.working
-
-                            PrimaryButton {
-                                id: installButton
-                                objectName: "installButton"
-                                visible: !page.working && !page.installed && page.info !== null
-                                width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
-                                u: page.u
-                                text: qsTr("Install")
-                                dimmed: page.blocked !== ""
-                                onAccepted: page.askInstall()
-                                onBlocked: Sfx.error()      // dimmed: the reason is on the page, under the buttons
-                                onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
-                            }
-                            PrimaryButton {
-                                id: playButton
-                                objectName: "installPlay"
-                                visible: !page.working && page.installed && !page.revokedInstalled
-                                width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
-                                u: page.u
-                                text: qsTr("Play")
-                                onAccepted: page.play()
-                                onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
-                            }
-                            PrimaryButton {
-                                id: removeButton
-                                objectName: "installRemove"
-                                visible: !page.working && page.revokedInstalled
-                                width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
-                                u: page.u
-                                text: PlayCopy.removeLabel()
-                                onAccepted: page.removeGame()
-                                onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
-                            }
-                        }
-
-                        Column {
-                            id: progress
-                            y: Theme.spaceXl * page.u
-                            width: parent.width
-                            visible: page.working
-                            spacing: Theme.spaceS * page.u
-
-                            ProgressBar {
-                                objectName: "installProgress"
-                                fillName: "installProgressFill"
-                                width: 704 * page.u             // token-ok: 04 §5.4 Progress
-                                u: page.u
-                                trackColor: Theme.glassOpaque
-                                value: page.percent / 100
-                            }
-                            Text {
-                                objectName: "installPhase"
-                                width: parent.width
-                                textFormat: Text.PlainText
-                                text: PlayCopy.progressLine(page.phase, page.percent)
-                                color: Theme.text
-                                font.pixelSize: Theme.typeBody * page.u
-                            }
-                            SecondaryButton {
-                                id: cancelButton
-                                objectName: "installCancel"
-                                visible: page.cancelShown
-                                width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
-                                u: page.u
-                                text: qsTr("Cancel")
-                                onAccepted: page.cancelInstall()
-                                onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
-                            }
-                        }
-                    }
-
-                    Text {
-                        objectName: "installBlocked"
-                        visible: page.info !== null && !page.working && (page.revokedInstalled || (!page.installed && page.blocked !== ""))
-                        width: parent.width
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        text: page.revokedInstalled ? PlayCopy.revokedInstalledLine() : page.blocked
-                        color: page.info && page.info.verdict === "bad-signature" ? Theme.errorText : Theme.text
-                        font.pixelSize: Theme.typeBody * page.u
-                    }
-                }
-
-                AppArt {
-                    id: art
-                    objectName: "installHero"
-                    visible: page.info !== null
-                    x: parent.width - width      // page x 1120..1824
-                    width: 704 * page.u          // token-ok: AppDetailPage's hero, 04 §5.4
-                    height: 396 * page.u         // token-ok: AppDetailPage's hero, 04 §5.4
-                    radius: Theme.radiusM * page.u
-                    u: page.u
-                    appId: page.info ? page.info.id : ""
-                    appName: page.title
-                    picture: page.info && page.info.art ? (page.info.art.hero || page.info.art.card || page.info.art.icon || "") : ""
-                }
-            }
-
-            // ---- Screenshots ----
-            ScreenshotRow {
-                id: shotsSection
-                objectName: "installScreenshots"
-                visible: page.shotList.length > 0
-                u: page.u
-                shots: page.shotList
-                overlay: page.overlay
-                reach: page.sideBleed
-                strip.onActiveFocusChanged: if (strip.activeFocus) page.stopFocused(shotsSection)
-            }
-
-            // ---- This game can ----
             Column {
-                id: permsSection
-                objectName: "installPermissionsSection"
-                width: parent.width
+                id: left
+                width: 960 * page.u                          // token-ok: AppDetailPage's header, 04 §5.4
                 spacing: Theme.spaceS * page.u
-                visible: page.info !== null
 
-                Heading { text: qsTr("This game can") }
-
-                // An update says what it adds (as the sheet and AppDetailPage's "The update adds:").
                 Text {
-                    objectName: "installUpdateAdds"
-                    visible: page.addedText !== ""
-                    width: parent.width
+                    objectName: "installLoading"
+                    visible: page.loading
                     textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: qsTr("The update adds: %1").arg(page.addedText)
-                    color: page.addsHighRisk ? Theme.warningText : Theme.text
+                    text: qsTr("Loading…")
+                    color: Theme.text
                     font.pixelSize: Theme.typeBody * page.u
                 }
 
-                SettingControl {
-                    id: permsBlock
-                    objectName: "installPermissions"
-                    width: parent.width
-                    height: permsGrid.height + 2 * Theme.spaceM * page.u
-                    u: page.u
-                    label: qsTr("This game can")
-                    labelVisible: false
-                    flat: true
-                    cornerRadius: Theme.radiusL * page.u
-                    hintKind: "info"
-                    accessibleValue: permsGrid.summary
-                    onActiveFocusChanged: if (activeFocus) page.stopFocused(permsSection, true)
+                Row {
+                    id: badges
+                    objectName: "installBadges"
+                    spacing: Theme.spaceXs * page.u
+                    height: 36 * page.u                      // token-ok: AppDetailPage's badge row
+                    visible: page.info !== null
 
-                    PermissionList {
-                        id: permsGrid
-                        objectName: "installPermissionList"
-                        x: Theme.spaceL * page.u
-                        y: Theme.spaceM * page.u
-                        width: permsBlock.width - 2 * Theme.spaceL * page.u
+                    Badge {
+                        objectName: "installTrustBadge"
                         u: page.u
-                        always: true
-                        entries: page.info ? (page.info.permissions ?? []) : []
+                        solid: true             // a trust badge is always solid (04 §5.4)
+                        kind: page.trust.kind ?? "error"
+                        text: page.trust.badge ?? ""
                     }
+                    Badge {
+                        objectName: "installAgeBadge"
+                        u: page.u
+                        text: PlayCopy.ageText(page.info ? page.info.ageLabel : "")
+                    }
+                    Badge {
+                        objectName: "installInstalledBadge"
+                        visible: page.installed
+                        u: page.u
+                        kind: "success"
+                        text: qsTr("Installed")
+                    }
+                }
+
+                TrustRow {
+                    id: trustRow
+                    objectName: "installTrustRow"
+                    visible: page.info !== null
+                    u: page.u
+                    info: page.info
+                    onActivated: signerSheet.open(page.info, trustRow)
+                    onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
+                }
+
+                Text {
+                    objectName: "installMeta"
+                    visible: page.info !== null
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: PlayCopy.metaLine(page.info, page.info ? Storage.formatBytes(page.info.size) : "")
+                    color: Theme.text
+                    font.pixelSize: Theme.typeCaption * page.u
+                }
+
+                Text {
+                    objectName: "installSummary"
+                    visible: page.info !== null && text !== ""
+                    width: parent.width
+                    textFormat: Text.PlainText      // the package's own text
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: 40 * page.u         // token-ok: AppDetailPage's summary
+                    text: page.info ? (page.info.summary ?? "") : ""
+                    color: Theme.text
+                    font.pixelSize: Theme.typeBody * page.u
+                }
+
+                // The buttons, or the progress in their place.
+                Item {
+                    id: buttonArea
+                    width: parent.width
+                    visible: page.info !== null
+                    height: (page.working ? progress.height : Theme.rowHeight * page.u) + Theme.spaceXl * page.u
+
+                    Row {
+                        id: buttonRow
+                        y: Theme.spaceXl * page.u
+                        spacing: Theme.spaceM * page.u
+                        visible: !page.working
+
+                        PrimaryButton {
+                            id: installButton
+                            objectName: "installButton"
+                            visible: !page.working && !page.installed && page.info !== null
+                            width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
+                            u: page.u
+                            text: qsTr("Install")
+                            dimmed: page.blocked !== ""
+                            onAccepted: page.askInstall()
+                            onBlocked: Sfx.error()      // dimmed: the reason is on the page, under the buttons
+                            onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
+                        }
+                        PrimaryButton {
+                            id: playButton
+                            objectName: "installPlay"
+                            visible: !page.working && page.installed && !page.revokedInstalled
+                            width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
+                            u: page.u
+                            text: qsTr("Play")
+                            onAccepted: page.play()
+                            onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
+                        }
+                        PrimaryButton {
+                            id: removeButton
+                            objectName: "installRemove"
+                            visible: !page.working && page.revokedInstalled
+                            width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
+                            u: page.u
+                            text: PlayCopy.removeLabel()
+                            onAccepted: page.removeGame()
+                            onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
+                        }
+                    }
+
+                    Column {
+                        id: progress
+                        y: Theme.spaceXl * page.u
+                        width: parent.width
+                        visible: page.working
+                        spacing: Theme.spaceS * page.u
+
+                        ProgressBar {
+                            objectName: "installProgress"
+                            fillName: "installProgressFill"
+                            width: 704 * page.u             // token-ok: 04 §5.4 Progress
+                            u: page.u
+                            trackColor: Theme.glassOpaque
+                            value: page.percent / 100
+                        }
+                        Text {
+                            objectName: "installPhase"
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            text: PlayCopy.progressLine(page.phase, page.percent)
+                            color: Theme.text
+                            font.pixelSize: Theme.typeBody * page.u
+                        }
+                        SecondaryButton {
+                            id: cancelButton
+                            objectName: "installCancel"
+                            visible: page.cancelShown
+                            width: Math.max(280 * page.u, implicitWidth)        // token-ok: AppDetailPage's buttons
+                            u: page.u
+                            text: qsTr("Cancel")
+                            onAccepted: page.cancelInstall()
+                            onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
+                        }
+                    }
+                }
+
+                Text {
+                    objectName: "installBlocked"
+                    visible: page.info !== null && !page.working && (page.revokedInstalled || (!page.installed && page.blocked !== ""))
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: page.revokedInstalled ? PlayCopy.revokedInstalledLine() : page.blocked
+                    color: page.info && page.info.verdict === "bad-signature" ? Theme.errorText : Theme.text
+                    font.pixelSize: Theme.typeBody * page.u
                 }
             }
 
-            // ---- Information ----
-            Column {
-                id: infoSection
-                objectName: "installInformation"
+            AppArt {
+                id: art
+                objectName: "installHero"
+                visible: page.info !== null
+                x: parent.width - width      // page x 1120..1824
+                width: 704 * page.u          // token-ok: AppDetailPage's hero, 04 §5.4
+                height: 396 * page.u         // token-ok: AppDetailPage's hero, 04 §5.4
+                radius: Theme.radiusM * page.u
+                u: page.u
+                appId: page.info ? page.info.id : ""
+                appName: page.title
+                picture: page.info && page.info.art ? (page.info.art.hero || page.info.art.card || page.info.art.icon || "") : ""
+            }
+        }
+
+        // ---- Screenshots ----
+        ScreenshotRow {
+            id: shotsSection
+            objectName: "installScreenshots"
+            visible: page.shotList.length > 0
+            u: page.u
+            shots: page.shotList
+            overlay: page.overlay
+            reach: page.sideBleed
+            strip.onActiveFocusChanged: if (strip.activeFocus) page.stopFocused(shotsSection)
+        }
+
+        // ---- This game can ----
+        Column {
+            id: permsSection
+            objectName: "installPermissionsSection"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            visible: page.info !== null
+
+            Heading { text: qsTr("This game can") }
+
+            // An update says what it adds (as the sheet and AppDetailPage's "The update adds:").
+            Text {
+                objectName: "installUpdateAdds"
+                visible: page.addedText !== ""
                 width: parent.width
-                spacing: Theme.spaceS * page.u
-                visible: page.facts.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("The update adds: %1").arg(page.addedText)
+                color: page.addsHighRisk ? Theme.warningText : Theme.text
+                font.pixelSize: Theme.typeBody * page.u
+            }
 
-                Heading { text: qsTr("Information") }
+            SettingControl {
+                id: permsBlock
+                objectName: "installPermissions"
+                width: parent.width
+                height: permsGrid.height + 2 * Theme.spaceM * page.u
+                u: page.u
+                label: qsTr("This game can")
+                labelVisible: false
+                flat: true
+                cornerRadius: Theme.radiusL * page.u
+                hintKind: "info"
+                accessibleValue: permsGrid.summary
+                onActiveFocusChanged: if (activeFocus) page.stopFocused(permsSection, true)
 
-                Grid {
-                    width: parent.width
-                    columns: 2
-                    columnSpacing: Theme.spaceM * page.u
+                PermissionList {
+                    id: permsGrid
+                    objectName: "installPermissionList"
+                    x: Theme.spaceL * page.u
+                    y: Theme.spaceM * page.u
+                    width: permsBlock.width - 2 * Theme.spaceL * page.u
+                    u: page.u
+                    always: true
+                    entries: page.info ? (page.info.permissions ?? []) : []
+                }
+            }
+        }
 
-                    Repeater {
-                        id: factRepeater
-                        model: page.factKeys !== "" ? page.factKeys.split("|") : []
+        // ---- Information ----
+        Column {
+            id: infoSection
+            objectName: "installInformation"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            visible: page.facts.length > 0
 
-                        delegate: SettingRow {
-                            id: fact
-                            required property string modelData
-                            readonly property var shown: page.facts.find(f => f.id === modelData) ?? ({})
-                            objectName: "installFact_" + modelData
-                            width: (infoSection.width - Theme.spaceM * page.u) / 2
-                            u: page.u
-                            kind: "info"
-                            ruleBelow: true
-                            label: shown.label ?? ""
-                            value: shown.value ?? ""
-                            onActiveFocusChanged: if (activeFocus) page.stopFocused(infoSection, true)
-                        }
+            Heading { text: qsTr("Information") }
+
+            Grid {
+                width: parent.width
+                columns: 2
+                columnSpacing: Theme.spaceM * page.u
+
+                Repeater {
+                    id: factRepeater
+                    model: page.factKeys !== "" ? page.factKeys.split("|") : []
+
+                    delegate: SettingRow {
+                        id: fact
+                        required property string modelData
+                        readonly property var shown: page.facts.find(f => f.id === modelData) ?? ({})
+                        objectName: "installFact_" + modelData
+                        width: (infoSection.width - Theme.spaceM * page.u) / 2
+                        u: page.u
+                        kind: "info"
+                        ruleBelow: true
+                        label: shown.label ?? ""
+                        value: shown.value ?? ""
+                        onActiveFocusChanged: if (activeFocus) page.stopFocused(infoSection, true)
                     }
                 }
             }
