@@ -82,7 +82,8 @@ function Format-StageTimes($Steps, [double]$TotalSec) {
     foreach ($s in $Steps) {
         if ($s.Sec -lt 1.0) { $short++; $shortSec += $s.Sec; continue }
         $pct = if ($TotalSec -gt 0) { 100.0 * $s.Sec / $TotalSec } else { 0.0 }
-        $lines += ("  {0,5} s {1,4:N1} %  {2}" -f [int]$s.Sec, $pct, $s.Name)
+        # The invariant culture: a Dutch host would print "75,0".
+        $lines += [string]::Format([Globalization.CultureInfo]::InvariantCulture, "  {0,5} s {1,4:N1} %  {2}", [int]$s.Sec, $pct, $s.Name)
     }
     if ($short -gt 0) { $lines += ("  {0,5} s       {1} steps under 1 s each" -f [int][Math]::Round($shortSec), $short) }
     return $lines
