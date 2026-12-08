@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
-import RuyaShell
+import RuyaKit
 
 // A long text to read (04 §5 "Text sheet", 02 §1.8, RUY-534): a `GlassSheet` 1296 wide, centred, from y 54,
 // at most 908 high (never into the hint bar's band), padding `spaceXl`. The title is the item's name

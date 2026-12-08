@@ -693,8 +693,7 @@ Page {
     // the viewport's clip (RUY-532): while it has the focus the column moves up by the overflow only.
     readonly property real activityOverflow: activitySection.block.activeFocus
         ? Math.max(0, activitySection.y + activitySection.height + (Theme.focusRingOffset + Theme.focusRingWidth) * u - viewHeight) : 0
-    readonly property real offset: scrollTo === header ? activityOverflow
-        : Math.max(0, Math.min(scrollTo.y, column.height - viewHeight))
+    readonly property real offset: viewport.offset
 
     // About with "More" reads the whole text on Accept (the Text sheet); without it the block is only read.
     readonly property bool aboutReadable: aboutShown && about.block.activeFocus && about.cut
@@ -715,10 +714,10 @@ Page {
     // runs into the Shell's hint shade and fades instead of ending in a hard line (owner, lead-27). The
     // scroll still uses the room above the hints: `viewHeight`.
     readonly property real underHints: marginY + (Theme.glyphSize + Theme.spaceM) * u
-    readonly property real viewHeight: viewport.height - underHints
+    readonly property real viewHeight: viewport.viewHeight
 
     component Heading: Text {
-        width: column.width
+        width: viewport.column.width
         textFormat: Text.PlainText
         color: Theme.text
         font.pixelSize: Theme.typeHeadline * page.u
@@ -726,14 +725,15 @@ Page {
         elide: Text.ElideRight
     }
 
-    Item {
+    GlideColumn {
         id: viewport
         objectName: "detailViewport"
-        anchors.fill: parent
-        anchors.leftMargin: -page.sideBleed
-        anchors.rightMargin: -page.sideBleed
-        anchors.bottomMargin: -page.underHints
-        clip: true
+        columnName: "detailColumn"
+        u: page.u
+        bleedSide: page.sideBleed
+        bleedBottom: page.underHints
+        scrollTo: page.scrollTo === header ? null : page.scrollTo
+        topOffset: page.activityOverflow
 
         Keys.onPressed: event => {
             const dx = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1 : 0
@@ -744,359 +744,347 @@ Page {
             event.accepted = true
         }
 
-        Column {
-            id: column
-            objectName: "detailColumn"
-            x: page.sideBleed
-            width: parent.width - 2 * page.sideBleed
-            y: -page.offset
-            spacing: Theme.spaceXxl * page.u
-            Behavior on y {
-                NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
+        // ---- Header (RuyaKit's GameHeader: badges, line, buttons, status lines, art) ----
+        GameHeader {
+            id: header
+            width: parent.width
+            u: page.u
+
+            badges: [
+                { name: "detailSource", shown: page.hasRecord || page.isSteam || page.isRom,
+                  text: page.hasRecord ? page.sourceText(page.app.source ?? "") : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
+                  kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral" },
+                { name: "detailUnavailable", shown: page.isRom && InstallationText.unavailable(page.item),
+                  text: qsTr("Unavailable", "A card's state pill: the game's files are not connected") },
+                { name: "detailAge", shown: page.hasRecord, text: page.ageText(page.app.ageRating ?? "") },
+                { name: "detailRunning", shown: page.running, kind: "success", text: qsTr("Running") },
+                { name: "detailUpdateBadge", shown: page.hasUpdate, kind: "info", text: qsTr("Update ready") }
+            ]
+            // A game installed more than once says which installation Play uses (RUY-137).
+            line: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : InstallationText.romLine(page.item),
+                   page.installations.length > 1 ? InstallationText.playUses(page.installations) : ""].filter(t => t !== "").join(" · ")
+            lineLabel.objectName: "detailDeveloper"
+            summary: page.hasRecord ? (page.app.summary ?? "") : ""
+            summaryLabel.objectName: "detailSummary"
+            // The buttons by state: the primary one, then the secondary ones (keys only change the buttons).
+            actions: {
+                const list = []
+                if (page.primaryKind !== "")
+                    list.push({ key: page.primaryKind, name: "detailPrimary", primary: true, text: page.primaryText(), dimmed: page.primaryDimmed() })
+                for (const key of page.secondaryKeys !== "" ? page.secondaryKeys.split("|") : [])
+                    list.push({ key: key, name: "detail_" + key, text: page.secondaryText(key) })
+                return list
+            }
+            onActionAccepted: key => page.press(key)
+            onActionBlocked: key => page.say(key)
+            onActionFocused: page.stopFocused(header, false)
+
+            status: [
+                { name: "detailPhase", shown: page.working,
+                  text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0) },
+                { name: "detailDownload", shown: page.downloadLine !== "" && !page.working && !page.installed, text: page.downloadLine },
+                { name: "detailUpdateReady", shown: page.hasUpdate && !page.working,
+                  text: (page.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(page.app.version) : qsTr("Update ready") },
+                // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
+                { name: "detailCompat", shown: !page.compatible, bold: true,
+                  text: page.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
+                { name: "detailUpdateAdds", shown: page.newPermissions.length > 0, tone: page.addsHighRisk ? "warning" : "",
+                  text: qsTr("The update adds: %1").arg(page.newPermissions.map(p => PermissionText.words(p)).join(", ")) },
+                { name: "detailAdminNote", shown: page.needsAdminPin,
+                  text: page.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
+                { name: "detailStoreDown", shown: page.storeDown && !page.noLaunch, text: qsTr("Store details are unavailable right now.") },
+                { name: "detailError", shown: page.errorText.length > 0, tone: "error", text: page.errorText }
+            ]
+
+            art {
+                objectName: "detailHero"
+                appId: page.appId !== "" ? page.appId : (page.item.id ?? "")
+                appName: page.title
+                picture: page.app.hero || ArtRoles.wide(page.item.art)
             }
 
-            // ---- Header (RuyaKit's GameHeader: badges, line, buttons, status lines, art) ----
-            GameHeader {
-                id: header
+            belowLine: Row {
+                objectName: "detailControllerLine"
+                visible: page.hasRecord
+                topPadding: Theme.spaceXs * page.u
+                height: 40 * page.u + topPadding
+                spacing: Theme.spaceXs * page.u
+
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    u: page.u
+                    name: "sports_esports"
+                }
+                Text {
+                    objectName: "detailController"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: page.controllerText(page.app.controller ?? "none")
+                    color: Theme.text
+                    font.pixelSize: Theme.typeCaption * page.u
+                }
+            }
+
+            // No launch path (a Steam game): a message in place of the buttons.
+            Item {
+                width: parent.width
+                visible: page.noLaunch && page.primaryKind === ""
+                height: visible ? Theme.rowHeight * page.u + (Theme.spaceXl - Theme.spaceS) * page.u : 0
+
+                SettingRow {
+                    objectName: "detailNoLaunch"
+                    y: (Theme.spaceXl - Theme.spaceS) * page.u
+                    width: parent.width
+                    u: page.u
+                    kind: "info"
+                    enabled: false
+                    label: qsTr("Start this game from Steam for now.")
+                }
+            }
+
+            // Who signed the package (a .play app), below the buttons as it is in the focus order: Down from Play lands here.
+            Item {
+                width: parent.width
+                visible: page.trustShown
+                height: visible ? trustRow.height + Theme.spaceM * page.u : 0
+
+                TrustRow {
+                    id: trustRow
+                    objectName: "detailTrustRow"
+                    y: Theme.spaceM * page.u
+                    u: page.u
+                    info: page.playInfo
+                    onActivated: signerSheet.open(page.playInfo, trustRow)
+                    onActiveFocusChanged: if (activeFocus) page.stopFocused(header, false)
+                }
+            }
+
+            Item {
+                width: parent.width
+                visible: page.working
+                height: visible ? 2 * Theme.spaceS * page.u : 0
+
+                ProgressBar {
+                    objectName: "detailProgress"
+                    fillName: "detailProgressFill"
+                    visible: page.working
+                    y: Theme.spaceS * page.u
+                    width: parent.width
+                    u: page.u
+                    trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
+                    value: (page.job ? page.job.percent : 0) / 100
+                }
+            }
+        }
+
+        // ---- Your activity ----
+        GameActivity {
+            id: activitySection
+            objectName: "detailActivitySection"
+            visible: page.activityShown
+            u: page.u
+            game: page.ledger
+            ready: Usage.ready
+            isApp: page.isApp
+            onOpenRequested: page.openRequested("activityGame", { appId: page.activityKey })
+            block.onActiveFocusChanged: if (block.activeFocus) page.stopFocused(header, false)
+        }
+
+        // ---- Screenshots ----
+        ScreenshotRow {
+            id: shotsSection
+            objectName: "detailScreenshotsSection"
+            visible: page.screenshotsShown
+            u: page.u
+            shots: page.screenshots
+            trailer: page.playTrailer
+            loading: page.screenshotsLoading && page.hasRecord
+            overlay: page.overlay
+            reach: page.sideBleed
+            strip.onActiveFocusChanged: if (strip.activeFocus) page.stopFocused(shotsSection, false)
+        }
+
+        // ---- About ----
+        GameAbout {
+            id: about
+            objectName: "detailAboutSection"
+            u: page.u
+            visible: page.aboutShown
+            description: page.app.description ?? ""
+            notes: page.app.releaseNotes ?? ""
+            version: page.app.version ?? ""
+            showNotes: page.hasUpdate
+            block.onActiveFocusChanged: if (block.activeFocus) page.stopFocused(about, true)
+            onReadRequested: page.openTextSheet()
+        }
+
+        // ---- This app can ----
+        Column {
+            id: permsSection
+            objectName: "detailPermissionsSection"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            // The Store's words; a Steam game and an item with no record have none. Not while GetApp failed.
+            visible: page.permsSectionShown
+
+            Heading { text: qsTr("This app can") }
+
+            SettingControl {
+                id: permsBlock
+                objectName: "detailPermissions"
+                visible: page.permsListed
+                width: parent.width
+                height: permsGrid.height + 2 * Theme.spaceM * page.u
+                u: page.u
+                label: qsTr("This app can")
+                labelVisible: false
+                flat: true
+                cornerRadius: Theme.radiusL * page.u
+                hintKind: "info"
+                accessibleValue: (page.app.permissions ?? []).map(p => PermissionText.words(p)).join(", ")
+                onActiveFocusChanged: if (activeFocus) page.stopFocused(permsSection, true)
+
+                PermissionList {
+                    id: permsGrid
+                    x: Theme.spaceL * page.u
+                    y: Theme.spaceM * page.u
+                    width: permsBlock.width - 2 * Theme.spaceL * page.u
+                    u: page.u
+                    columns: 2
+                    shellWords: false       // the Store's words (PermissionText), not the .play table
+                    entries: (page.app.permissions ?? []).map(id => ({
+                        key: id, words: PermissionText.words(id),
+                        risk: PermissionText.isHighRisk(id) ? "high" : "low" }))
+                }
+            }
+
+            SettingRow {
+                objectName: "detailPermissionsNote"
+                visible: !permsBlock.visible
                 width: parent.width
                 u: page.u
+                kind: "info"
+                enabled: false
+                label: page.detailsReady ? qsTr("No special permissions.") : qsTr("Loading…")
+            }
+        }
 
-                badges: [
-                    { name: "detailSource", shown: page.hasRecord || page.isSteam || page.isRom,
-                      text: page.hasRecord ? page.sourceText(page.app.source ?? "") : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
-                      kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral" },
-                    { name: "detailUnavailable", shown: page.isRom && InstallationText.unavailable(page.item),
-                      text: qsTr("Unavailable", "A card's state pill: the game's files are not connected") },
-                    { name: "detailAge", shown: page.hasRecord, text: page.ageText(page.app.ageRating ?? "") },
-                    { name: "detailRunning", shown: page.running, kind: "success", text: qsTr("Running") },
-                    { name: "detailUpdateBadge", shown: page.hasUpdate, kind: "info", text: qsTr("Update ready") }
-                ]
-                // A game installed more than once says which installation Play uses (RUY-137).
-                line: [page.hasRecord ? (page.app.developer ?? "") : page.isSteam ? qsTr("Installed through Steam") : InstallationText.romLine(page.item),
-                       page.installations.length > 1 ? InstallationText.playUses(page.installations) : ""].filter(t => t !== "").join(" · ")
-                lineLabel.objectName: "detailDeveloper"
-                summary: page.hasRecord ? (page.app.summary ?? "") : ""
-                summaryLabel.objectName: "detailSummary"
-                // The buttons by state: the primary one, then the secondary ones (keys only change the buttons).
-                actions: {
-                    const list = []
-                    if (page.primaryKind !== "")
-                        list.push({ key: page.primaryKind, name: "detailPrimary", primary: true, text: page.primaryText(), dimmed: page.primaryDimmed() })
-                    for (const key of page.secondaryKeys !== "" ? page.secondaryKeys.split("|") : [])
-                        list.push({ key: key, name: "detail_" + key, text: page.secondaryText(key) })
-                    return list
-                }
-                onActionAccepted: key => page.press(key)
-                onActionBlocked: key => page.say(key)
-                onActionFocused: page.stopFocused(header, false)
+        // ---- Information ----
+        Column {
+            id: infoSection
+            objectName: "detailInformation"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            visible: page.facts.length > 0
 
-                status: [
-                    { name: "detailPhase", shown: page.working,
-                      text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0) },
-                    { name: "detailDownload", shown: page.downloadLine !== "" && !page.working && !page.installed, text: page.downloadLine },
-                    { name: "detailUpdateReady", shown: page.hasUpdate && !page.working,
-                      text: (page.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(page.app.version) : qsTr("Update ready") },
-                    // An app that needs a newer RuyaOS cannot be installed; one already installed keeps running.
-                    { name: "detailCompat", shown: !page.compatible, bold: true,
-                      text: page.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
-                    { name: "detailUpdateAdds", shown: page.newPermissions.length > 0, tone: page.addsHighRisk ? "warning" : "",
-                      text: qsTr("The update adds: %1").arg(page.newPermissions.map(p => PermissionText.words(p)).join(", ")) },
-                    { name: "detailAdminNote", shown: page.needsAdminPin,
-                      text: page.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
-                    { name: "detailStoreDown", shown: page.storeDown && !page.noLaunch, text: qsTr("Store details are unavailable right now.") },
-                    { name: "detailError", shown: page.errorText.length > 0, tone: "error", text: page.errorText }
-                ]
+            Heading { text: qsTr("Information") }
 
-                art {
-                    objectName: "detailHero"
-                    appId: page.appId !== "" ? page.appId : (page.item.id ?? "")
-                    appName: page.title
-                    picture: page.app.hero || ArtRoles.wide(page.item.art)
-                }
+            Grid {
+                width: parent.width
+                columns: 2
+                columnSpacing: Theme.spaceM * page.u
 
-                belowLine: Row {
-                    objectName: "detailControllerLine"
-                    visible: page.hasRecord
-                    topPadding: Theme.spaceXs * page.u
-                    height: 40 * page.u + topPadding
-                    spacing: Theme.spaceXs * page.u
+                Repeater {
+                    id: factRepeater
+                    model: page.factKeys !== "" ? page.factKeys.split("|") : []
 
-                    Icon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        u: page.u
-                        name: "sports_esports"
-                    }
-                    Text {
-                        objectName: "detailController"
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: page.controllerText(page.app.controller ?? "none")
-                        color: Theme.text
-                        font.pixelSize: Theme.typeCaption * page.u
-                    }
-                }
-
-                // No launch path (a Steam game): a message in place of the buttons.
-                Item {
-                    width: parent.width
-                    visible: page.noLaunch && page.primaryKind === ""
-                    height: visible ? Theme.rowHeight * page.u + (Theme.spaceXl - Theme.spaceS) * page.u : 0
-
-                    SettingRow {
-                        objectName: "detailNoLaunch"
-                        y: (Theme.spaceXl - Theme.spaceS) * page.u
-                        width: parent.width
+                    delegate: SettingRow {
+                        id: fact
+                        required property string modelData
+                        readonly property var shown: page.facts.find(f => f.id === modelData) ?? ({})
+                        objectName: "fact_" + modelData
+                        width: (infoSection.width - Theme.spaceM * page.u) / 2
                         u: page.u
                         kind: "info"
-                        enabled: false
-                        label: qsTr("Start this game from Steam for now.")
-                    }
-                }
-
-                // Who signed the package (a .play app), below the buttons as it is in the focus order: Down from Play lands here.
-                Item {
-                    width: parent.width
-                    visible: page.trustShown
-                    height: visible ? trustRow.height + Theme.spaceM * page.u : 0
-
-                    TrustRow {
-                        id: trustRow
-                        objectName: "detailTrustRow"
-                        y: Theme.spaceM * page.u
-                        u: page.u
-                        info: page.playInfo
-                        onActivated: signerSheet.open(page.playInfo, trustRow)
-                        onActiveFocusChanged: if (activeFocus) page.stopFocused(header, false)
-                    }
-                }
-
-                Item {
-                    width: parent.width
-                    visible: page.working
-                    height: visible ? 2 * Theme.spaceS * page.u : 0
-
-                    ProgressBar {
-                        objectName: "detailProgress"
-                        fillName: "detailProgressFill"
-                        visible: page.working
-                        y: Theme.spaceS * page.u
-                        width: parent.width
-                        u: page.u
-                        trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
-                        value: (page.job ? page.job.percent : 0) / 100
+                        ruleBelow: true
+                        label: shown.label ?? ""
+                        value: shown.value ?? ""
+                        onActiveFocusChanged: if (activeFocus) page.stopFocused(infoSection, true)
                     }
                 }
             }
 
-            // ---- Your activity ----
-            GameActivity {
-                id: activitySection
-                objectName: "detailActivitySection"
-                visible: page.activityShown
-                u: page.u
-                game: page.ledger
-                ready: Usage.ready
-                isApp: page.isApp
-                onOpenRequested: page.openRequested("activityGame", { appId: page.activityKey })
-                block.onActiveFocusChanged: if (block.activeFocus) page.stopFocused(header, false)
-            }
-
-            // ---- Screenshots ----
-            ScreenshotRow {
-                id: shotsSection
-                objectName: "detailScreenshotsSection"
-                visible: page.screenshotsShown
-                u: page.u
-                shots: page.screenshots
-                trailer: page.playTrailer
-                loading: page.screenshotsLoading && page.hasRecord
-                overlay: page.overlay
-                reach: page.sideBleed
-                strip.onActiveFocusChanged: if (strip.activeFocus) page.stopFocused(shotsSection, false)
-            }
-
-            // ---- About ----
-            GameAbout {
-                id: about
-                objectName: "detailAboutSection"
-                u: page.u
-                visible: page.aboutShown
-                description: page.app.description ?? ""
-                notes: page.app.releaseNotes ?? ""
-                version: page.app.version ?? ""
-                showNotes: page.hasUpdate
-                block.onActiveFocusChanged: if (block.activeFocus) page.stopFocused(about, true)
-                onReadRequested: page.openTextSheet()
-            }
-
-            // ---- This app can ----
-            Column {
-                id: permsSection
-                objectName: "detailPermissionsSection"
+            SettingRow {
+                objectName: "detailSteamPlayTime"
+                visible: page.isSteam
                 width: parent.width
-                spacing: Theme.spaceS * page.u
-                // The Store's words; a Steam game and an item with no record have none. Not while GetApp failed.
-                visible: page.permsSectionShown
+                u: page.u
+                kind: "info"
+                enabled: false
+                label: qsTr("Play time for Steam games is not counted yet.")
+            }
+        }
 
-                Heading { text: qsTr("This app can") }
+        // ---- Manage ----
+        Column {
+            id: manageSection
+            objectName: "detailManage"
+            width: parent.width
+            spacing: Theme.spaceS * page.u
+            // An installed Flatpak with no job on it: the Store's own (Uninstall), a .play app too (Permissions).
+            visible: page.compatShown || page.permissionsShown || page.manageShown
 
-                SettingControl {
-                    id: permsBlock
-                    objectName: "detailPermissions"
-                    visible: page.permsListed
-                    width: parent.width
-                    height: permsGrid.height + 2 * Theme.spaceM * page.u
-                    u: page.u
-                    label: qsTr("This app can")
-                    labelVisible: false
-                    flat: true
-                    cornerRadius: Theme.radiusL * page.u
-                    hintKind: "info"
-                    accessibleValue: (page.app.permissions ?? []).map(p => PermissionText.words(p)).join(", ")
-                    onActiveFocusChanged: if (activeFocus) page.stopFocused(permsSection, true)
+            Heading { text: qsTr("Manage") }
 
-                    PermissionList {
-                        id: permsGrid
-                        x: Theme.spaceL * page.u
-                        y: Theme.spaceM * page.u
-                        width: permsBlock.width - 2 * Theme.spaceL * page.u
-                        u: page.u
-                        columns: 2
-                        shellWords: false       // the Store's words (PermissionText), not the .play table
-                        entries: (page.app.permissions ?? []).map(id => ({
-                            key: id, words: PermissionText.words(id),
-                            risk: PermissionText.isHighRisk(id) ? "high" : "low" }))
-                    }
-                }
-
-                SettingRow {
-                    objectName: "detailPermissionsNote"
-                    visible: !permsBlock.visible
-                    width: parent.width
-                    u: page.u
-                    kind: "info"
-                    enabled: false
-                    label: page.detailsReady ? qsTr("No special permissions.") : qsTr("Loading…")
-                }
+            // Which runner a .play game starts with, and the profile's choice of it (RUY-905).
+            SettingRow {
+                id: compatRow
+                objectName: "detailCompatRow"
+                visible: page.compatShown
+                width: parent.width
+                u: page.u
+                kind: "page"
+                label: qsTr("Compatibility")
+                value: page.runnerChoice !== "" ? RunnerText.choiceWord(page.runnerChoice) : ""
+                onActivated: page.openRequested("playCompatibility", ({ id: page.item.id }))
+                onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
             }
 
-            // ---- Information ----
-            Column {
-                id: infoSection
-                objectName: "detailInformation"
+            // What the app may do on this console (RUY-744): the page Settings -> Privacy opens too.
+            SettingRow {
+                id: permissionsRow
+                objectName: "detailPermissionsRow"
+                visible: page.permissionsShown
                 width: parent.width
-                spacing: Theme.spaceS * page.u
-                visible: page.facts.length > 0
-
-                Heading { text: qsTr("Information") }
-
-                Grid {
-                    width: parent.width
-                    columns: 2
-                    columnSpacing: Theme.spaceM * page.u
-
-                    Repeater {
-                        id: factRepeater
-                        model: page.factKeys !== "" ? page.factKeys.split("|") : []
-
-                        delegate: SettingRow {
-                            id: fact
-                            required property string modelData
-                            readonly property var shown: page.facts.find(f => f.id === modelData) ?? ({})
-                            objectName: "fact_" + modelData
-                            width: (infoSection.width - Theme.spaceM * page.u) / 2
-                            u: page.u
-                            kind: "info"
-                            ruleBelow: true
-                            label: shown.label ?? ""
-                            value: shown.value ?? ""
-                            onActiveFocusChanged: if (activeFocus) page.stopFocused(infoSection, true)
-                        }
-                    }
-                }
-
-                SettingRow {
-                    objectName: "detailSteamPlayTime"
-                    visible: page.isSteam
-                    width: parent.width
-                    u: page.u
-                    kind: "info"
-                    enabled: false
-                    label: qsTr("Play time for Steam games is not counted yet.")
-                }
+                u: page.u
+                kind: "page"
+                label: qsTr("Permissions")
+                onActivated: page.openRequested("appPermissions", ({ appId: page.appId }))
+                onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
             }
 
-            // ---- Manage ----
-            Column {
-                id: manageSection
-                objectName: "detailManage"
+            // A .play app that was updated keeps its previous build (RUY-1245): one row to go back to it.
+            SettingRow {
+                id: rollbackRow
+                objectName: "detailRollback"
+                visible: page.rollbackShown
                 width: parent.width
-                spacing: Theme.spaceS * page.u
-                // An installed Flatpak with no job on it: the Store's own (Uninstall), a .play app too (Permissions).
-                visible: page.compatShown || page.permissionsShown || page.manageShown
+                u: page.u
+                kind: "action"
+                label: PlayCopy.rollbackLabel(page.previous ? page.previous.version : "")
+                onActivated: page.uninstallConfirm?.openRollback(page.appId, page.title, page.previous.version)
+                onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
+            }
 
-                Heading { text: qsTr("Manage") }
+            SettingRow {
+                id: uninstallRow
+                objectName: "detailUninstall"
+                visible: page.uninstallShown
+                width: parent.width
+                u: page.u
+                kind: "action"
+                label: qsTr("Uninstall…")
+                onActivated: page.uninstallConfirm?.open(page.appId, page.title)
+                onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
+            }
 
-                // Which runner a .play game starts with, and the profile's choice of it (RUY-905).
-                SettingRow {
-                    id: compatRow
-                    objectName: "detailCompatRow"
-                    visible: page.compatShown
-                    width: parent.width
-                    u: page.u
-                    kind: "page"
-                    label: qsTr("Compatibility")
-                    value: page.runnerChoice !== "" ? RunnerText.choiceWord(page.runnerChoice) : ""
-                    onActivated: page.openRequested("playCompatibility", ({ id: page.item.id }))
-                    onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
-                }
-
-                // What the app may do on this console (RUY-744): the page Settings -> Privacy opens too.
-                SettingRow {
-                    id: permissionsRow
-                    objectName: "detailPermissionsRow"
-                    visible: page.permissionsShown
-                    width: parent.width
-                    u: page.u
-                    kind: "page"
-                    label: qsTr("Permissions")
-                    onActivated: page.openRequested("appPermissions", ({ appId: page.appId }))
-                    onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
-                }
-
-                // A .play app that was updated keeps its previous build (RUY-1245): one row to go back to it.
-                SettingRow {
-                    id: rollbackRow
-                    objectName: "detailRollback"
-                    visible: page.rollbackShown
-                    width: parent.width
-                    u: page.u
-                    kind: "action"
-                    label: PlayCopy.rollbackLabel(page.previous ? page.previous.version : "")
-                    onActivated: page.uninstallConfirm?.openRollback(page.appId, page.title, page.previous.version)
-                    onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
-                }
-
-                SettingRow {
-                    id: uninstallRow
-                    objectName: "detailUninstall"
-                    visible: page.uninstallShown
-                    width: parent.width
-                    u: page.u
-                    kind: "action"
-                    label: qsTr("Uninstall…")
-                    onActivated: page.uninstallConfirm?.open(page.appId, page.title)
-                    onActiveFocusChanged: if (activeFocus) page.stopFocused(manageSection, false)
-                }
-
-                SettingRow {
-                    objectName: "detailManageNote"
-                    visible: page.manageShown && !page.uninstallShown
-                    width: parent.width
-                    u: page.u
-                    kind: "info"
-                    enabled: false
-                    label: page.isApp ? qsTr("Close the app to uninstall it.") : qsTr("Close the game to uninstall it.")
-                }
+            SettingRow {
+                objectName: "detailManageNote"
+                visible: page.manageShown && !page.uninstallShown
+                width: parent.width
+                u: page.u
+                kind: "info"
+                enabled: false
+                label: page.isApp ? qsTr("Close the app to uninstall it.") : qsTr("Close the game to uninstall it.")
             }
         }
     }

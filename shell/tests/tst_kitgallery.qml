@@ -2,8 +2,8 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// RuyaKit's gallery (RUY-1405, RUY-1564): the kit's TabBar, DialogCard and DialogButton on their own, outside the shell, at the sizes an app
-// gives them (04 §5 "Tab bar", "Dialog card", "Dialog buttons"; DS-1 numbers on RUY-1405): their behaviour, and the screenshots (EN and
+// RuyaKit's gallery (RUY-1405, RUY-1564, RUY-1410): the kit's TabBar, DialogCard, DialogButton and GlideColumn on their own, outside the
+// shell, at the sizes an app gives them (04 §5 "Tab bar", "Dialog card", "Dialog buttons", "Glide column"; DS-1 numbers on RUY-1405): their behaviour, and the screenshots (EN and
 // TR, 720p and 1080p) that `dev.ps1 shots` saves for review.
 Item {
     id: host
@@ -1012,6 +1012,68 @@ Item {
             const dialog = makeDialog({ shown: true, u: 2, width: 1280, height: 720 })
             compare(dialog.panel.border.width, Theme.hairlineAt(2))
             compare(dialog.panel.border.color, Theme.glassBorder)
+        }
+
+        // ---- the glide column (RUY-1410) ----------------------------------------------------------
+
+        Component {
+            id: glideHost
+            Item {
+                id: area
+                width: 600
+                height: 400
+                property alias glide: glideColumn
+                GlideColumn {
+                    id: glideColumn
+                    objectName: "galleryGlide"
+                    columnName: "galleryGlideColumn"
+                    bleedSide: 20
+                    bleedBottom: 50
+                    Rectangle { objectName: "glideA"; width: parent.width; height: 300; color: "transparent" }
+                    Rectangle { objectName: "glideB"; width: parent.width; height: 300; color: "transparent" }
+                    Rectangle { objectName: "glideC"; width: parent.width; height: 300; color: "transparent" }
+                }
+            }
+        }
+
+        // The viewport clips and reaches past its parent by the bleeds; the column keeps the parent's width and x.
+        function test_glidecolumn_reaches_past_the_content_by_its_bleeds() {
+            const area = createTemporaryObject(glideHost, stage, { x: 100, y: 50 })
+            verify(area)
+            const glide = area.glide
+            verify(glide.clip)
+            compare(glide.x, -20)
+            compare(glide.width, 640)
+            compare(glide.height, 450)
+            compare(glide.viewHeight, 400, "scrolling uses the room above the bottom bleed")
+            const column = findChild(glide, "galleryGlideColumn")
+            compare(column.x, 20, "the column is inset by the side bleed: the content stays where the parent puts it")
+            compare(column.width, 600)
+            compare(column.spacing, Theme.spaceXxl)
+            compare(glide.offset, 0)
+            compare(column.y, 0)
+        }
+
+        // `scrollTo` puts a block's top at the viewport's top and the column glides there; never past its own end; null is the
+        // top, moved up by `topOffset`.
+        function test_glidecolumn_scrolls_to_a_block_and_never_past_the_end() {
+            const area = createTemporaryObject(glideHost, stage)
+            const glide = area.glide
+            const column = findChild(glide, "galleryGlideColumn")
+            const second = findChild(glide, "glideB")
+            glide.scrollTo = second
+            compare(glide.offset, second.y, "the block's top")
+            verify(second.y > 0)
+            tryVerify(() => Math.abs(column.y + glide.offset) < 0.5, 2000, "the column glides to the offset")
+            glide.scrollTo = findChild(glide, "glideC")
+            compare(glide.offset, column.height - glide.viewHeight, "the last block stops at the column's end")
+            verify(glide.offset < glide.scrollTo.y)
+            glide.scrollTo = null
+            glide.topOffset = 12
+            compare(glide.offset, 12, "no block: the top, moved up by topOffset")
+            tryVerify(() => Math.abs(column.y + 12) < 0.5, 2000)
+            glide.topOffset = 0
+            tryVerify(() => Math.abs(column.y) < 0.5, 2000, "and back to the top")
         }
 
         // ---- screenshots ------------------------------------------------------------------------

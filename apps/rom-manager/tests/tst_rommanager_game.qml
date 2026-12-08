@@ -1,0 +1,818 @@
+import QtQuick
+import QtTest
+import RuyaKit
+import RuyaPlatform
+import RomManager
+
+// The ROM Manager's game page (RUY-1410, RM-2a; 04 §5.6 "Game page"), on the mock backends. The cases are the ones the ticket
+// and its review name: the facts of a single ROM and of a set (EN and TR), the unidentified entry, the set's member files (never
+// a path, six at most, the Text sheet for more), an incomplete set, the focus (Play first, along the buttons, the Files block,
+// a held A), the entry changing or going while the page is open, the refusals as captions (never a toast), a profile that is no
+// admin, Delete (the shell's request, another request's response, cancel, a second A), and what opening the page costs. The
+// screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`' (rommanager-game-*).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: appComponent
+        RomManagerApp {
+            focus: true
+        }
+    }
+
+    Component {
+        id: spyComponent
+        SignalSpy { }
+    }
+
+    SignalSpy { id: registerSpy; target: Lifecycle; signalName: "registerInstanceFinished" }
+    SignalSpy { id: systemsSpy; target: RomsManage; signalName: "listSystemsFinished" }
+    SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
+    SignalSpy { id: deleteSpy; target: RomsManage; signalName: "deleteEntriesFinished" }
+    SignalSpy { id: fixSpy; target: RomsManage; signalName: "fixMatchFinished" }
+
+    TestCase {
+        id: testCase
+        name: "RomManagerGame"
+        when: windowShown
+
+        // The mock's entries (MockRomsManageBackend): a NES game, an unidentified dump, a two-disc PlayStation set.
+        readonly property string alpha: "a1000000000000000000000000000001"
+        readonly property string dump: "d4000000000000000000000000000004"
+        readonly property string gamma: "c3000000000000000000000000000003"
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            hooks.setLanguage("en")
+            Lifecycle.mockReset()
+            RomsManage.mockReset()
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, fixSpy])
+                spy.clear()
+        }
+
+        function child(parent, name) {
+            const item = findChild(parent, name)
+            verify(item, name + " exists")
+            return item
+        }
+
+        function press(key) {
+            keyClick(key)
+        }
+
+        function hintTexts(app) {
+            return app.hints.map(h => h.text)
+        }
+
+        // The 32-digit id of the n-th generated entry.
+        function idOf(n) {
+            return String(4096 + n).padStart(32, "0")
+        }
+
+        // Member files of the names given, each 1 000 bytes bigger than the one before.
+        function filesOf(names) {
+            return names.map((name, i) => ({ name: name, size: 1000 * (i + 1), hashes: { sha1: "1".repeat(40) } }))
+        }
+
+        // The app with the game page pushed over the Systems tab (what a card's A does, without the system page), its first
+        // answer in and the focus on Play.
+        function gameApp(id, title, w, h) {
+            const app = createTemporaryObject(appComponent, host, { width: w ?? 1920, height: h ?? 1080 })
+            verify(app, "the app was created")
+            tryVerify(() => app.page !== null, 2000, "the first page is made")
+            tryCompare(registerSpy, "count", 1)
+            app.push("game", { entryId: id, title: title })
+            tryCompare(app.page.entry, "loaded", true)
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the page opens on Play")
+            return app
+        }
+
+        // Where a page text lies on the screen is no test's business: the words of an item of the page.
+        function textOf(page, name) {
+            return child(page, name).text
+        }
+
+        function shownIn(page, name) {
+            const item = findChild(page, name)
+            return item !== null && item.visible
+        }
+
+        function spyOn(target, signalName) {
+            const spy = createTemporaryObject(spyComponent, host, { target: target, signalName: signalName })
+            verify(spy.valid, signalName + " is spied on")
+            return spy
+        }
+
+        // ---- the facts -------------------------------------------------------------------------------
+
+        // A single ROM: the header (system, region, Identified, the size), the three buttons and the details in order.
+        function test_a_single_rom_shows_its_facts() {
+            RomsManage.mockPut([{ id: alpha, hashes: { sha1: "4f1a09c2" + "0123456789abcdef0123456789ab" + "c2e9" } }])
+            const app = gameApp(alpha, "Alpha Quest")
+            const page = app.page
+            compare(page.title, "Alpha Quest")
+            compare(textOf(page, "gameSystem"), "Nintendo Entertainment System")
+            compare(textOf(page, "gameRegion"), "Europe")
+            compare(textOf(page, "gameIdentified"), "Identified")
+            compare(child(page, "gameIdentified").kind, "success")
+            verify(!shownIn(page, "gameUnavailable"), "a complete game has no Unavailable badge")
+            compare(child(page, "gameHeader").lineLabel.text, "41 kB")
+            compare(child(page, "gamePlay").text, "Play")
+            compare(child(page, "gameFix").text, "Fix match…")
+            compare(child(page, "gameDelete").text, "Delete…")
+            const facts = ["file", "match", "size", "region", "fingerprint", "added"]
+            const labels = ["File", "Matched as", "Size", "Region", "Fingerprint", "Added"]
+            const values = ["Alpha Quest (Europe).nes", "Alpha Quest", "41 kB", "Europe", "SHA-1 4F1A 09C2 … C2E9", "1 Dec 2025"]
+            facts.forEach((key, i) => {
+                compare(child(page, "gameFact_" + key).label, labels[i])
+                compare(child(page, "gameFact_" + key).value, values[i])
+            })
+            verify(!shownIn(page, "gameFiles"), "a single file has no Files block")
+        }
+
+        // A set: Discs and Files in place of File, the line counts the discs, in English and Turkish.
+        function test_a_set_shows_its_discs_and_files() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            compare(child(page, "gameHeader").lineLabel.text, "2 discs · 1.4 GB")
+            compare(child(page, "gameFact_discs").value, "2")
+            compare(child(page, "gameFact_files").value, "5")
+            verify(findChild(page, "gameFact_file") === null, "a set has no File row")
+            compare(child(page, "gameFact_region").value, "Japan")
+            verify(shownIn(page, "gameFiles"), "a set has its Files block")
+            hooks.setLanguage("tr")
+            compare(child(page, "gameHeader").lineLabel.text, "2 disk · 1,4 GB")
+            compare(child(page, "gameFact_discs").label, "Diskler")
+            compare(child(page, "gameFact_files").label, "Dosyalar")
+            compare(child(page, "gameFact_match").label, "Eşleşen")
+            compare(child(page, "gameFact_size").label, "Boyut")
+            compare(child(page, "gameFact_region").label, "Bölge")
+            compare(child(page, "gameFact_fingerprint").label, "Parmak izi")
+            compare(child(page, "gameFact_added").label, "Eklendi")
+            compare(child(page, "gameFact_added").value, "1 Ara 2025")
+            compare(child(page, "gameFact_fingerprint").value, "SHA-1 CCCC CCCC … CCCC")
+            compare(textOf(page, "gameIdentified"), "Tanındı")
+            compare(child(page, "gameFix").text, "Eşleştir…")
+            compare(child(page, "gameDelete").text, "Sil…")
+            compare(textOf(page, "gamePlayReason"), "Şimdilik bu oyunu Oyunlar’dan başlatın.")
+        }
+
+        // A game with no match: the warning badge, "No match" in warningText, no region ("—"), no region badge.
+        function test_an_unidentified_game_says_no_match() {
+            const app = gameApp(dump, "unknown-dump")
+            const page = app.page
+            compare(textOf(page, "gameIdentified"), "Not identified")
+            compare(child(page, "gameIdentified").kind, "warning")
+            verify(!shownIn(page, "gameRegion"), "no region, no region badge")
+            compare(child(page, "gameFact_match").value, "No match")
+            compare(child(page, "gameFact_match").valueColor, Theme.warningText)
+            compare(child(page, "gameFact_region").value, "—")
+            compare(child(page, "gameFact_size").valueColor, Theme.text)
+            hooks.setLanguage("tr")
+            compare(textOf(page, "gameIdentified"), "Tanınmadı")
+            compare(child(page, "gameFact_match").value, "Eşleşme yok")
+            compare(child(page, "gameFact_region").value, "—")
+        }
+
+        // ---- the set's files -------------------------------------------------------------------------
+
+        // Six or fewer: the rows are flat (no stop), each its name and size, a missing one says Missing in warningText, and a name
+        // that carries a path shows what follows the last separator.
+        function test_few_members_are_flat_rows_and_never_a_path() {
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["disc/Gamma Saga.m3u", "C:\\roms\\Gamma Saga (Disc 1).cue", "Gamma Saga (Disc 1).bin"]),
+                                  available: false, missing: ["Gamma Saga (Disc 1).bin"] }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            tryCompare(child(page, "gameFact_files"), "value", "3")
+            compare(textOf(page, "gameMemberName_0"), "Gamma Saga.m3u")
+            compare(textOf(page, "gameMemberName_1"), "Gamma Saga (Disc 1).cue")
+            compare(textOf(page, "gameMemberSize_0"), "1 kB")
+            compare(textOf(page, "gameMemberSize_2"), "Missing")
+            compare(child(page, "gameMemberSize_2").color, Theme.warningText)
+            compare(child(page, "gameMemberSize_1").color, Theme.text)
+            verify(!shownIn(page, "gameFilesMore"), "all three are listed")
+            verify(!child(page, "gameFilesBlock").enabled, "three files: the block is no stop")
+            hooks.setLanguage("tr")
+            compare(textOf(page, "gameMemberSize_2"), "Eksik")
+            const names = [0, 1, 2].map(i => textOf(page, "gameMemberName_" + i))
+            verify(names.every(n => n.indexOf("/") < 0 && n.indexOf("\\") < 0), "no path: " + names)
+        }
+
+        // More than six: the first six, "And 2 more", one focus stop; A reads every name in the Text sheet, one per line,
+        // Back closes it and the focus is back on the block.
+        function test_many_members_are_one_stop_that_opens_the_text_sheet() {
+            const names = ["Disc " + 1 + ".cue", "Disc 1.bin", "Disc 2.cue", "Disc 2.bin", "Disc 3.cue", "Disc 3.bin", "Disc 4.cue", "x/Disc 4.bin"]
+            RomsManage.mockPut([{ id: gamma, members: filesOf(names), discs: 4 }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            tryCompare(child(page, "gameFact_files"), "value", "8")
+            verify(shownIn(page, "gameMember_5") && findChild(page, "gameMember_6") === null, "six rows")
+            compare(textOf(page, "gameFilesMore"), "And 2 more: A shows all")
+            hooks.setLanguage("tr")
+            compare(textOf(page, "gameFilesMore"), "ve 2 tane daha: A hepsini gösterir")
+            hooks.setLanguage("en")
+            const block = child(page, "gameFilesBlock")
+            verify(block.enabled, "more than six: a stop")
+            press(Qt.Key_Right)
+            press(Qt.Key_Right)
+            verify(child(page, "gameDelete").activeFocus)
+            for (let i = 0; i < 5; ++i)             // the four rows of facts, then the Files block
+                press(Qt.Key_Down)
+            verify(block.activeFocus, "Down from the facts reaches the Files block")
+            compare(hintTexts(app).join("|"), "Read|Back|Tabs")
+            const viewport = child(page, "gameViewport")
+            tryVerify(() => viewport.offset > 0, 2000, "the column moves to put the heading at the top")
+            const offsetOnBlock = viewport.offset
+            const moved = spyOn(viewport, "offsetChanged")
+            press(Qt.Key_Return)
+            const sheet = child(app, "gameFilesSheet")
+            tryVerify(() => sheet.shown && sheet.activeFocus, 2000, "the Text sheet opens with the focus")
+            compare(sheet.description, names.map(n => n.split("/").pop()).join("\n"))
+            compare(sheet.title, "Gamma Saga")
+            compare(hintTexts(app).join("|"), "Close")
+            compare(viewport.offset, offsetOnBlock, "the sheet taking the focus did not move the column")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000, "Back closes the sheet")
+            tryVerify(() => block.activeFocus, 2000, "the focus is back on the block")
+            compare(viewport.offset, offsetOnBlock, "nor did the focus coming back")
+            compare(moved.count, 0, "the offset never left the block's heading, not even for a moment")
+            compare(app.stack.length, 2, "Back closed the sheet, not the page")
+            for (let i = 0; i < 5; ++i)
+                press(Qt.Key_Up)
+            verify(child(page, "gameDelete").activeFocus, "Up returns to the button it left")
+            tryCompare(child(page, "gameViewport"), "offset", 0, 2000, "the column is back at the top")
+        }
+
+        // A held A on the Files block opens the sheet once (it takes the repeats).
+        function test_a_held_a_on_the_files_block_opens_the_sheet_once() {
+            RomsManage.mockPut([{ id: gamma, members: filesOf(["a", "b", "c", "d", "e", "f", "g"]) }])
+            const app = gameApp(gamma, "Gamma Saga")
+            tryCompare(child(app.page, "gameFact_files"), "value", "7")
+            child(app.page, "gameFilesBlock").forceActiveFocus()
+            keySender.hold(host.Window.window, Qt.Key_Return, 6)
+            const sheet = child(app, "gameFilesSheet")
+            tryVerify(() => sheet.shown, 2000)
+            wait(50)
+            verify(sheet.shown, "the repeats did not close it again")
+            compare(app.stack.length, 2)
+        }
+
+        // ---- an incomplete set -----------------------------------------------------------------------
+
+        // A disc on a drive that is away: the Unavailable badge, Play dimmed with the warning in place of the usual line, the
+        // first missing name cut at 30 with the ellipsis as the 30th, the others counted.
+        function test_an_incomplete_set_says_what_is_missing() {
+            const lengthy = "Lanternfall (Disc 2) with a very long name.cue"
+            RomsManage.mockPut([{ id: gamma, available: false, missing: ["Lanternfall (Disc 2).cue"] }])
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            verify(shownIn(page, "gameUnavailable"), "the Unavailable badge")
+            compare(textOf(page, "gameUnavailable"), "Unavailable")
+            verify(child(page, "gamePlay").dimmed)
+            compare(textOf(page, "gameMissing"), "Can't play: Lanternfall (Disc 2).cue is missing.")
+            compare(child(page, "gameMissing").color, Theme.warningText)
+            verify(!shownIn(page, "gamePlayReason"), "the warning takes the place of the usual line")
+            RomsManage.mockPut([{ id: gamma, missing: [lengthy] }])
+            tryCompare(child(page, "gameMissing"), "text", "Can't play: Lanternfall (Disc 2) with a v… is missing.")
+            RomsManage.mockPut([{ id: gamma, missing: [lengthy, "b.bin", "c.bin"] }])
+            tryCompare(child(page, "gameMissing"), "text", "Can't play: Lanternfall (Disc 2) with a v… is missing and 2 more.")
+            hooks.setLanguage("tr")
+            compare(textOf(page, "gameMissing"), "Oynatılamıyor: Lanternfall (Disc 2) with a v… eksik ve 2 tane daha.")
+            compare(textOf(page, "gameUnavailable"), "Kullanılamıyor")
+            RomsManage.mockPut([{ id: gamma, missing: ["Lanternfall (Disc 2).cue"] }])
+            tryCompare(child(page, "gameMissing"), "text", "Oynatılamıyor: Lanternfall (Disc 2).cue eksik.")
+        }
+
+        // ---- focus -----------------------------------------------------------------------------------
+
+        // Opens on Play (dimmed, still a stop: A tells it is blocked and calls nothing); Right along the buttons, nothing past
+        // Delete, Up from the buttons is the tab pill's and Down returns to the button.
+        function test_the_focus_runs_along_the_buttons() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            const blocked = spyOn(child(page, "gameHeader"), "actionBlocked")
+            verify(child(page, "gamePlay").dimmed, "Play is dimmed")
+            compare(hintTexts(app).join("|"), "Select|Back|Tabs")
+            press(Qt.Key_Return)
+            compare(blocked.count, 1, "A on the dimmed Play says it is blocked")
+            compare(blocked.signalArguments[0][0], "play")
+            compare(app.stack.length, 2)
+            press(Qt.Key_Left)
+            verify(child(page, "gamePlay").activeFocus, "nothing left of Play")
+            press(Qt.Key_Right)
+            verify(child(page, "gameFix").activeFocus)
+            press(Qt.Key_Right)
+            verify(child(page, "gameDelete").activeFocus)
+            press(Qt.Key_Right)
+            verify(child(page, "gameDelete").activeFocus, "nothing right of Delete")
+            press(Qt.Key_Left)
+            verify(child(page, "gameFix").activeFocus)
+            press(Qt.Key_Up)
+            verify(child(app, "tabBar").activeFocus, "Up from the buttons goes to the tab pill")
+            press(Qt.Key_Down)
+            tryVerify(() => child(page, "gameFix").activeFocus, 2000, "and Down brings the focus back to the button")
+        }
+
+        // The facts are stops, two by two under the buttons (a row the focus cannot reach is a row the player cannot see): Down from
+        // a button, Left and Right along a row, the column scrolls to put Details at the top (the last row of facts on to the
+        // column's end, so a set's flat Files rows are seen), A does nothing, Up returns to the button the focus left, Down at
+        // the last row does nothing.
+        function test_the_facts_are_stops_and_the_column_scrolls_to_them() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            const viewport = child(page, "gameViewport")
+            compare(viewport.offset, 0)
+            child(page, "gameFix").forceActiveFocus()
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_files").activeFocus, "Down from Fix match… reaches the first row, its second column")
+            press(Qt.Key_Left)
+            verify(child(page, "gameFact_discs").activeFocus)
+            compare(hintTexts(app).join("|"), "Back|Tabs", "A does nothing on a fact")
+            tryVerify(() => viewport.offset > 0 && Math.abs(viewport.offset - child(page, "gameDetails").y) < 1, 2000, "Details is at the top")
+            const depth = viewport.offset
+            press(Qt.Key_Return)
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_match").activeFocus)
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_region").activeFocus)
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_added").activeFocus, "the last row has one fact")
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_added").activeFocus, "Down at the last stop does nothing")
+            press(Qt.Key_Right)
+            verify(child(page, "gameFact_added").activeFocus)
+            // The last row of facts scrolls on to the end of the column: the set's flat Files rows below it are seen, the fact too.
+            tryVerify(() => viewport.offset > depth, 2000, "the column went on to its end")
+            compare(viewport.offset, viewport.column.height - viewport.viewHeight, "and stopped there")
+            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
+            const files = child(page, "gameFilesBlock")
+            verify(files.mapToItem(viewport, 0, files.height).y <= viewport.viewHeight + 0.5, "the Files rows are in view")
+            const added = child(page, "gameFact_added")
+            verify(added.mapToItem(viewport, 0, 0).y >= 0, "and so is the fact the focus is on")
+            compare(app.stack.length, 2)
+            for (let i = 0; i < 4; ++i)
+                press(Qt.Key_Up)
+            verify(child(page, "gameFix").activeFocus, "Up returns to the button the focus left")
+            tryCompare(viewport, "offset", 0, 2000, "and the column is back at the top")
+        }
+
+        // A held A on Delete asks once: one call, one request.
+        function test_a_held_a_on_delete_asks_once() {
+            const app = gameApp(gamma, "Gamma Saga")
+            child(app.page, "gameDelete").forceActiveFocus()
+            keySender.hold(host.Window.window, Qt.Key_Return, 6)
+            tryCompare(deleteSpy, "count", 1)
+            wait(50)
+            compare(deleteSpy.count, 1, "the repeats asked for nothing")
+            verify(RomsManage.mockOpenRequest() !== "")
+            verify(app.page.deleting.open)
+            RomsManage.mockAnswer("cancelled")
+            tryVerify(() => !app.page.deleting.open, 2000, "the shell's answer ends the request")
+        }
+
+        // Back from the game lands on the card it was opened from.
+        function test_back_returns_to_the_card() {
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            tryCompare(registerSpy, "count", 1)
+            const grid = child(app, "systemsGrid")
+            tryVerify(() => grid.activeFocus)
+            grid.currentIndex = grid.indexOfKey("systemId", "psx")
+            press(Qt.Key_Return)
+            const cards = child(app, "entriesGrid")
+            tryVerify(() => cards.activeFocus && cards.count > 0)
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3 && child(app, "gamePlay").activeFocus, 2000, "the game page opens on Play")
+            compare(app.page.entryId, gamma)
+            press(Qt.Key_Escape)
+            tryVerify(() => app.stack.length === 2, 2000)
+            tryVerify(() => cards.activeFocus, 2000)
+            compare(cards.currentKey("entryId"), gamma, "the card the game was opened from")
+        }
+
+        // ---- the entry changes ----------------------------------------------------------------------
+
+        // EntriesChanged that names this entry: the page reads it again (one call) and shows the new facts; the focus stays on
+        // the button it was on. The set turning unavailable and a member going both show without a rebuild of the buttons.
+        function test_a_changed_entry_updates_the_page_and_keeps_the_focus() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            child(page, "gameFix").forceActiveFocus()
+            const before = entriesSpy.count
+            RomsManage.mockPut([{ id: gamma, available: false, missing: ["Gamma Saga (Disc 2).bin"] }])
+            tryVerify(() => shownIn(page, "gameUnavailable"), 2000, "the badge came")
+            compare(textOf(page, "gameMissing"), "Can't play: Gamma Saga (Disc 2).bin is missing.")
+            verify(child(page, "gameFix").activeFocus, "the focus stayed on Fix match")
+            RomsManage.mockPut([{ id: gamma, available: true, missing: [], members: filesOf(["a.m3u", "b.cue", "c.bin", "d.bin"]) }])
+            tryVerify(() => !shownIn(page, "gameUnavailable"), 2000, "the badge went")
+            tryCompare(child(page, "gameFact_files"), "value", "4")
+            compare(textOf(page, "gamePlayReason"), "Start this game from Games for now.")
+            verify(child(page, "gameFix").activeFocus)
+            compare(entriesSpy.count - before, 2, "one read for each change, none for a member")
+        }
+
+        // An entry that is not named is left alone; a change that is "list again" (all three lists empty) reads again.
+        function test_other_entries_do_not_cost_a_read() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const before = entriesSpy.count
+            RomsManage.mockPut([{ id: alpha, title: "Alpha Quest 2" }])
+            wait(80)
+            compare(entriesSpy.count, before, "another entry's change costs nothing")
+            verify(RomsManage.mockFire("entries-changed", { added: [], removed: [], changed: [] }))
+            tryCompare(entriesSpy, "count", before + 1)
+        }
+
+        // A title that changes is the page's title.
+        function test_the_title_follows_the_record() {
+            const app = gameApp(alpha, "Alpha Quest")
+            RomsManage.mockPut([{ id: alpha, title: "Alpha Quest Deluxe" }])
+            tryCompare(app.page, "title", "Alpha Quest Deluxe")
+            compare(child(app, "pageTitle").text, "Alpha Quest Deluxe")
+        }
+
+        // The entry goes while the page is open: the frame takes the page away.
+        function test_the_entry_going_takes_the_page_away() {
+            const app = gameApp(gamma, "Gamma Saga")
+            RomsManage.mockRemove([gamma])
+            tryVerify(() => app.stack.length === 1, 2000)
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the focus is on the Systems tab")
+        }
+
+        // The door answers with no record for the id: the entry is gone as well.
+        function test_an_answer_with_no_record_takes_the_page_away() {
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            tryCompare(registerSpy, "count", 1)
+            app.push("game", { entryId: idOf(999), title: "Nothing" })
+            tryVerify(() => app.stack.length === 1, 2000)
+        }
+
+        // ---- the page cannot read -------------------------------------------------------------------
+
+        // The first answer failing is the page's failed state (the status word, Try again focused); Try again reads the game
+        // again (one ListEntries) and the page comes up on Play.
+        function test_a_failed_first_read_is_the_failed_state_and_try_again_reads_again() {
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            tryCompare(registerSpy, "count", 1)
+            RomsManage.mockFail("ListEntries", "failed")
+            app.push("game", { entryId: gamma, title: "Gamma Saga" })
+            tryCompare(app.page, "condition", "failed")
+            compare(child(app.page, "stateSentence").text, "ROM Manager can't load this game.")
+            compare(child(app.page, "stateDetail").text, "Details: failed")
+            const button = child(app.page, "stateButton")
+            tryVerify(() => button.activeFocus, 2000, "Try again has the focus")
+            RomsManage.mockFail("ListEntries", "")
+            const before = entriesSpy.count
+            press(Qt.Key_Return)
+            tryCompare(app.page.entry, "loaded", true)
+            compare(entriesSpy.count - before, 1, "Try again read the game once")
+            tryCompare(app.page, "condition", "ready")
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the page is on Play")
+            compare(textOf(app.page, "gameSystem"), "PlayStation")
+        }
+
+        // A read refused after the game was shown keeps what is shown (04: only the first answer is the failed state) and
+        // says so as a caption; the next good answer takes the caption away.
+        function test_a_refused_re_read_keeps_the_game_and_says_so() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            RomsManage.mockFail("ListEntries", "busy")
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga 2" }])
+            tryCompare(page.entry, "status", "busy")
+            compare(page.condition, "ready", "the page does not turn into the failed state")
+            compare(page.title, "Gamma Saga", "the record that was read stays")
+            verify(child(page, "gamePlay").activeFocus, "the focus stays")
+            compare(textOf(page, "gameRefusal"), "The game library is busy. Try again in a moment.")
+            compare(child(page, "gameRefusal").color, Theme.errorText)
+            RomsManage.mockFail("ListEntries", "")
+            RomsManage.mockPut([{ id: gamma, title: "Gamma Saga 3" }])
+            tryCompare(page, "title", "Gamma Saga 3")
+            verify(!shownIn(page, "gameRefusal"), "the caption went with the good answer")
+        }
+
+        // Only the newest call counts (RomEntry): an answer for a call that is not the page's (the Systems grid's, a system
+        // page's) and a late answer of an older call of the page's own never replace its record or its status.
+        function test_only_the_newest_read_counts() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const entry = app.page.entry
+            const stale = Object.assign({}, entry.record, { title: "Stale" })
+            RomsManage.listEntriesFinished(entry.call + 500, "ok", [stale])
+            compare(entry.record.title, "Gamma Saga", "another call's answer is not the page's")
+            RomsManage.listEntriesFinished(entry.call + 500, "failed", [])
+            compare(entry.status, "ok", "nor is its status")
+            verify(entry.loaded && !entry.gone)
+            entry.reload()
+            const older = entry.call
+            entry.reload()
+            verify(entry.call !== older)
+            RomsManage.listEntriesFinished(older, "ok", [stale])
+            compare(entry.record.title, "Gamma Saga", "a late answer of an older call is dropped")
+            RomsManage.listEntriesFinished(older, "ok", [])
+            verify(!entry.gone, "and so is its empty answer")
+            tryCompare(entry, "call", 0)
+            compare(entry.record.title, "Gamma Saga")
+        }
+
+        // The set drops to one file while a fact of it has the focus: the rows are other ones, the focus goes to the one that
+        // stands in its place (the same index), and the keys still move it.
+        function test_a_fact_that_goes_hands_its_focus_to_a_row_that_stays() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            tryCompare(child(page, "gameFact_files"), "value", "5")
+            child(page, "gameFact_files").forceActiveFocus()
+            compare(page.factFocus, 1)
+            RomsManage.mockPut([{ id: gamma, discs: 1, members: filesOf(["Gamma Saga.bin"]) }])
+            tryVerify(() => findChild(page, "gameFact_files") === null && findChild(page, "gameFact_file") !== null, 2000, "the rows are other ones")
+            tryVerify(() => child(page, "gameFact_match").activeFocus, 2000, "the focus is on the row at its index")
+            compare(page.factFocus, 1)
+            press(Qt.Key_Down)
+            verify(child(page, "gameFact_region").activeFocus, "the keys move it on")
+            press(Qt.Key_Up)
+            press(Qt.Key_Up)
+            verify(child(page, "gameDelete").activeFocus || child(page, "gameFix").activeFocus || child(page, "gamePlay").activeFocus, "and back to the buttons")
+        }
+
+        // ---- a profile that is no admin -------------------------------------------------------------
+
+        // Fix match… and Delete… are dimmed and still stops, say why in a line, and A on them is blocked: no call, no request.
+        function test_a_non_admin_cannot_fix_or_delete() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            verify(!child(page, "gameFix").dimmed, "an admin's buttons are alive")
+            verify(!shownIn(page, "gameAdminOnly"))
+            page.settings.notAdmin = true
+            verify(child(page, "gameFix").dimmed && child(page, "gameDelete").dimmed, "dimmed")
+            compare(textOf(page, "gameAdminOnly"), "Only an admin can fix a match or delete a game.")
+            const blocked = spyOn(child(page, "gameHeader"), "actionBlocked")
+            const fix = spyOn(page, "fixRequested")
+            child(page, "gameFix").forceActiveFocus()
+            verify(child(page, "gameFix").activeFocus, "a dimmed Fix match… keeps the focus")
+            press(Qt.Key_Return)
+            press(Qt.Key_Right)
+            verify(child(page, "gameDelete").activeFocus, "so does the next one")
+            press(Qt.Key_Return)
+            compare(blocked.count, 2)
+            compare(blocked.signalArguments.map(a => a[0]).join(), "fix,delete")
+            compare(fix.count, 0, "Fix match… did not ask for its sheet")
+            wait(50)
+            compare(deleteSpy.count, 0, "Delete asked the door for nothing")
+            compare(RomsManage.mockOpenRequest(), "")
+            compare(fixSpy.count, 0)
+            hooks.setLanguage("tr")
+            compare(textOf(page, "gameAdminOnly"), "Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.")
+        }
+
+        // The door is the gate: a Delete the door refuses with not-allowed teaches the app the profile is no admin; the
+        // refusal is the caption, and the line that says the same stays away.
+        function test_the_door_refusing_delete_dims_the_buttons() {
+            RomsManage.mockRole("standard")
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            verify(!child(page, "gameDelete").dimmed, "the app does not know yet")
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(page, "refusal", "not-allowed")
+            verify(page.settings.notAdmin)
+            verify(child(page, "gameFix").dimmed && child(page, "gameDelete").dimmed)
+            compare(textOf(page, "gameRefusal"), "Only an admin can fix a match or delete a game.")
+            compare(child(page, "gameRefusal").color, Theme.errorText)
+            verify(!shownIn(page, "gameAdminOnly"), "the same sentence is not said twice")
+            verify(child(page, "gameDelete").activeFocus, "the focus stays")
+        }
+
+        // Fix match… asks the page that fixes a match (RM-2b, RUY-1614) and calls nothing itself.
+        function test_fix_match_asks_for_its_sheet() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const fix = spyOn(app.page, "fixRequested")
+            child(app.page, "gameFix").forceActiveFocus()
+            press(Qt.Key_Return)
+            compare(fix.count, 1)
+            wait(50)
+            compare(fixSpy.count, 0, "FixMatch is the sheet's call")
+            compare(app.stack.length, 2)
+        }
+
+        // ---- Delete -----------------------------------------------------------------------------------
+
+        // Delete asks the door for the entry's id alone: the shell opens its card; Cancel leaves the page as it was, with no
+        // caption; the page can ask again.
+        function test_delete_cancelled_leaves_the_page() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(deleteSpy, "count", 1)
+            compare(deleteSpy.signalArguments[0][1], "ok")
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000, "the shell opened its card")
+            compare(deleteSpy.signalArguments[0][2], RomsManage.mockOpenRequest())
+            verify(page.deleting.open)
+            verify(RomsManage.mockAnswer("cancelled"))
+            tryVerify(() => !page.deleting.open, 2000)
+            compare(page.refusal, "", "cancelled is no error")
+            verify(!shownIn(page, "gameRefusal"), "and says nothing")
+            compare(app.stack.length, 2, "the page stays")
+            verify(child(page, "gameDelete").activeFocus)
+            press(Qt.Key_Return)
+            tryCompare(deleteSpy, "count", 2)
+            RomsManage.mockAnswer("cancelled")
+        }
+
+        // A response for another request is not this page's; a second A while the request is open asks nothing.
+        function test_delete_ignores_other_requests_and_a_second_a() {
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(deleteSpy, "count", 1)
+            tryVerify(() => page.deleting.request !== "")
+            const refused = spyOn(page, "refused")
+            press(Qt.Key_Return)
+            press(Qt.Key_Return)
+            wait(50)
+            compare(deleteSpy.count, 1, "a second A during the open request does nothing")
+            compare(refused.count, 2, "and says so (the error cue), each time")
+            RomsManage.manageResponse(idOf(77), "failed", "")
+            wait(30)
+            compare(page.refusal, "", "another request's response is dropped")
+            verify(page.deleting.open, "and does not end this one")
+            verify(RomsManage.mockAnswer("busy"))
+            tryCompare(page, "refusal", "busy", 2000)
+            verify(!page.deleting.open)
+            compare(textOf(page, "gameRefusal"), "The game library is busy. Try again in a moment.")
+        }
+
+        // ok: the entry is deleted and the page is away, the grid under it with a neighbour focused (RomEntries' rule).
+        function test_delete_confirmed_takes_the_page_away() {
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            tryCompare(registerSpy, "count", 1)
+            RomsManage.mockPut([{ id: idOf(1), title: "Aaa", system: "psx" }, { id: idOf(2), title: "Zzz", system: "psx" }])
+            const grid = child(app, "systemsGrid")
+            tryVerify(() => grid.activeFocus)
+            grid.currentIndex = grid.indexOfKey("systemId", "psx")
+            press(Qt.Key_Return)
+            const cards = child(app, "entriesGrid")
+            tryVerify(() => cards.activeFocus && cards.count === 3)
+            cards.currentIndex = cards.indexOfKey("entryId", gamma)
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3 && child(app, "gamePlay").activeFocus, 2000)
+            press(Qt.Key_Right)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            verify(RomsManage.mockAnswer("ok"))
+            tryVerify(() => app.stack.length === 2, 2000)
+            tryVerify(() => cards.activeFocus && cards.count === 2, 2000, "the grid is back, without the game")
+            compare(cards.currentKey("entryId"), idOf(2), "the next card has the focus")
+        }
+
+        // ---- refusals ---------------------------------------------------------------------------------
+
+        // A refused Delete is a caption under the buttons in errorText, in English and Turkish; never a toast. It goes with the
+        // next try and with EntriesChanged. A not-found refusal also takes the page away.
+        function test_a_refused_delete_is_a_caption() {
+            const words = {
+                "busy": ["The game library is busy. Try again in a moment.", "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin."],
+                "failed": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."],
+                "unavailable": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."],
+                "rate-limited": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."]
+            }
+            for (const status of Object.keys(words)) {
+                init()
+                RomsManage.mockFail("Delete", status)
+                const app = gameApp(gamma, "Gamma Saga")
+                const page = app.page
+                child(page, "gameDelete").forceActiveFocus()
+                press(Qt.Key_Return)
+                tryCompare(page, "refusal", status)
+                const caption = child(page, "gameRefusal")
+                verify(caption.visible, status + ": the caption shows")
+                compare(caption.text, words[status][0], status)
+                compare(caption.color, Theme.errorText)
+                verify(!page.deleting.open, status + ": nothing is open")
+                verify(app.stack.length === 2 && child(page, "gameDelete").activeFocus, "the page and its focus stay")
+                hooks.setLanguage("tr")
+                compare(caption.text, words[status][1], status + " in Turkish")
+                hooks.setLanguage("en")
+                // The next try clears it.
+                RomsManage.mockFail("Delete", "")
+                press(Qt.Key_Return)
+                tryCompare(page, "refusal", "")
+                verify(!caption.visible)
+                RomsManage.mockAnswer("cancelled")
+                app.destroy()
+            }
+        }
+
+        // A refusal clears when the collection changes.
+        function test_a_refusal_clears_on_entries_changed() {
+            RomsManage.mockFail("Delete", "busy")
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(page, "refusal", "busy")
+            RomsManage.mockPut([{ id: alpha, title: "Alpha" }])
+            tryCompare(page, "refusal", "")
+            verify(!shownIn(page, "gameRefusal"))
+        }
+
+        // not-found: the game is gone: the caption words, and the page goes (the grid under it).
+        function test_a_not_found_refusal_takes_the_page_away() {
+            RomsManage.mockFail("Delete", "not-found")
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            const seen = []
+            page.refusalTextChanged.connect(() => seen.push(page.refusalText))
+            child(page, "gameDelete").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 1, 2000)
+            compare(seen[seen.length - 1], "This game is gone from the library.")
+        }
+
+        // ---- cost -------------------------------------------------------------------------------------
+
+        // Opening the page costs one ListEntries (a record carries its members), no ListSystems and nothing per member; a
+        // set of 60 members is the same.
+        function test_opening_costs_one_read() {
+            const names = Array.from({ length: 60 }, (_, i) => "Disc " + i + ".bin")
+            RomsManage.mockPut([{ id: gamma, members: filesOf(names), discs: 30 }])
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            tryCompare(registerSpy, "count", 1)
+            wait(50)
+            const reads = entriesSpy.count
+            const systems = systemsSpy.count
+            app.push("game", { entryId: gamma, title: "Gamma Saga" })
+            tryCompare(app.page.entry, "loaded", true)
+            wait(80)
+            compare(entriesSpy.count - reads, 1, "one ListEntries")
+            compare(systemsSpy.count, systems, "no ListSystems")
+            compare(entriesSpy.signalArguments[reads][2].length, 1, "for one record")
+            compare(child(app.page, "gameFact_files").value, "60")
+        }
+
+        // ---- the shots -------------------------------------------------------------------------------
+
+        // The setups of the shots: Rm-game (a game), -set (a set with its Files block, -set-end scrolled to it), -gone (an incomplete set), -unid (no
+        // match), -std (a profile that is no admin), -busy (a refused Delete), -files (more than six files, the block focused)
+        // and -filesall (the Text sheet). The shell's delete card (Rm-delone, Rm-del) is the shell's: this app draws none.
+        function shotSetups() {
+            const many = ["Lanternfall.m3u", "Lanternfall (Disc 1).cue", "Lanternfall (Disc 1).bin", "Lanternfall (Disc 2).cue",
+                          "Lanternfall (Disc 2).bin", "Lanternfall (Disc 3).cue", "Lanternfall (Disc 3).bin", "Lanternfall (Disc 4).cue",
+                          "Lanternfall (Disc 4).bin"]
+            return [
+                { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
+                { name: "set", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
+                { name: "set-end", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]),
+                  finish: app => { child(app, "gameFact_added").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                { name: "gone", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", available: false, missing: ["Lanternfall (Disc 2).cue"] }]),
+                  finish: app => {} },
+                { name: "unid", id: dump, title: "Pale Ghost", prepare: () => RomsManage.mockPut([{ id: dump, title: "Pale Ghost" }]), finish: app => {} },
+                { name: "std", id: gamma, title: "Lanternfall", prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall" }]),
+                  finish: app => { app.page.settings.notAdmin = true; child(app, "gameFix").forceActiveFocus() } },
+                { name: "busy", id: gamma, title: "Lanternfall",
+                  prepare: () => { RomsManage.mockPut([{ id: gamma, title: "Lanternfall" }]); RomsManage.mockFail("Delete", "busy") },
+                  finish: app => { child(app, "gameDelete").forceActiveFocus(); press(Qt.Key_Return); tryCompare(app.page, "refusal", "busy") } },
+                { name: "files", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
+                  finish: app => { child(app, "gameFilesBlock").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                { name: "filesall", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
+                  finish: app => {
+                      child(app, "gameFilesBlock").forceActiveFocus()
+                      tryVerify(() => child(app, "gameViewport").offset > 0)
+                      tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)      // the glide has landed
+                      press(Qt.Key_Return)
+                      tryVerify(() => child(app, "gameFilesSheet").shown)
+                  } }
+            ]
+        }
+
+        function test_zz_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
+                for (const setup of shotSetups()) {
+                    init()
+                    setup.prepare()
+                    const app = gameApp(setup.id, setup.title, size.w, size.h)
+                    setup.finish(app)
+                    for (const lang of ["en", "tr"]) {
+                        hooks.setLanguage(lang)
+                        wait(400)                                    // the glide and the focus ring settle
+                        grabImage(app).save(shotsDir + "/rommanager-game-" + setup.name + "-" + lang + "-" + size.tag + ".png")
+                    }
+                    app.destroy()
+                    wait(50)
+                }
+            }
+        }
+    }
+}

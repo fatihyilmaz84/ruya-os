@@ -268,11 +268,11 @@ Item {
             tryCompare(app.page.games, "loaded", true)               // A has a card to open only after the first answer
             compare(hintTexts(app).join("|"), "Details|Back|Tabs")
 
-            app.push("game", { title: "Gamma Saga", entryId: "c3" })
+            app.push("game", { title: "Gamma Saga", entryId: "c3000000000000000000000000000003" })
             compare(app.stack.length, 3)
             compare(app.page.title, "Gamma Saga")
-            verify(tabs.activeFocus, "a stub with no stop rests the focus on the pill")
-            compare(hintTexts(app).join("|"), "Back|Tabs")
+            tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the game page opens on Play")
+            compare(hintTexts(app).join("|"), "Select|Back|Tabs")
 
             press(Qt.Key_Escape)
             compare(app.page.title, "PlayStation", "Back returns to the page below")

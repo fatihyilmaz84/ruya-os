@@ -60,7 +60,9 @@ FocusScope {
     // Makes a page of `component` in the content area and wires it to the frame. The page is hidden until the
     // stack shows it.
     function createPage(component, properties) {
-        const item = component.createObject(pageHost, Object.assign({ overlay: dialogLayer, jobs: romJobs }, properties))
+        const item = component.createObject(pageHost, Object.assign({
+            overlay: dialogLayer, jobs: romJobs, bleedSide: marginX, bleedBottom: marginY + (Theme.glyphSize + Theme.spaceM) * u
+        }, properties))
         if (!item) {
             console.warn("rom-manager: a page could not be made:", component.errorString())
             return null
@@ -199,7 +201,7 @@ FocusScope {
     Component { id: importTab; RomImportPage { library: romLibrary; u: root.u } }
     Component { id: settingsTab; RomSettingsPage { library: romLibrary; settings: romSettings; u: root.u } }
     Component { id: systemPage; RomSystemPage { library: romLibrary; u: root.u } }
-    Component { id: gamePage; RomGamePage { library: romLibrary; u: root.u } }
+    Component { id: gamePage; RomGamePage { library: romLibrary; settings: romSettings; u: root.u } }
 
     PageTitle {
         id: heading

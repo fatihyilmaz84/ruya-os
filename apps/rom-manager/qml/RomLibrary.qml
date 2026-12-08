@@ -38,7 +38,7 @@ QtObject {
     // opened, the request's outcome on ManageResponse ("unavailable", "failed": the player cancelling is none).
     // It is gone when a drive comes or goes and when the Import tab is entered again (RomImportPage), so a refusal on
     // screen is always the last drive's, just now.
-    property string importProblem: ""
+    property alias importProblem: importRequest.problem
 
     // Asks the door again; the answer replaces `phase`, `systems` and `status`. Called at start, by the failed
     // state's Try again and when EntriesChanged says the collection changed.
@@ -50,8 +50,7 @@ QtObject {
     // there; the job follows on ManageResponse and JobChanged, RomJobs). The location is the door's default.
     // A refusal is `importProblem`, a caption the page shows under the button; it never needs a toast.
     function startImport() {
-        importProblem = ""
-        importCall = RomsManage.startImport({})
+        importing.begin(RomsManage.startImport({}))
     }
 
     // A drive came or went: what is plugged in now. A refusal belongs to the drive that was there.
@@ -63,9 +62,9 @@ QtObject {
 
     property int listCall: 0
     property int driveCall: 0
-    property int importCall: 0
-    // The request the door opened for the last StartImport, until its ManageResponse comes.
-    property string importRequest: ""
+
+    // The last StartImport: its call, the request the shell's sheet is, and the outcome (RomRequest).
+    property RomRequest importing: RomRequest { id: importRequest }
 
     function ofSystem(record) {
         return { id: record.id, name: record.name, entries: record.entries, bytes: record.bytes }
@@ -112,21 +111,7 @@ QtObject {
         }
 
         function onStartImportFinished(call, status, request) {
-            if (call !== library.importCall)
-                return
-            library.importCall = 0
-            if (status === "ok")
-                library.importRequest = request
-            else
-                library.importProblem = status
-        }
-
-        function onManageResponse(request, status, job) {
-            if (request !== library.importRequest)
-                return
-            library.importRequest = ""
-            if (status !== "ok" && status !== "cancelled")
-                library.importProblem = status
+            library.importing.answer(call, status, request)
         }
 
         function onEntriesChanged() {
