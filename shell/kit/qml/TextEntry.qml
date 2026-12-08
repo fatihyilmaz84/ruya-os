@@ -472,6 +472,8 @@ FocusScope {
             focusKind("space")
             break
         case Qt.Key_Return:             // Accept (A) -- or Enter on a physical keyboard
+            if (event.isAutoRepeat)     // a held A that opened the keyboard acts once: its repeats type nothing (RUY-1592, RUY-1614)
+                break
             if (keyboardMode)
                 finish()
             else

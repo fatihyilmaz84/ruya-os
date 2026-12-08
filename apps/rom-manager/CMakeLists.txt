@@ -53,6 +53,7 @@ qt_add_qml_module(rommanager
         qml/RomSettingsPage.qml
         qml/RomSystemPage.qml
         qml/RomGamePage.qml
+        qml/RomFixSheet.qml
         qml/RomEntry.qml
         qml/RomRequest.qml
         qml/RomJobs.qml

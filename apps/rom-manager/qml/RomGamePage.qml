@@ -12,10 +12,11 @@ import RuyaPlatform
 //               and the art (the tint of the entry's id and the title's first letter)
 //   Play        dimmed, keeps the focus, and says why in its status line until the door serves Play (RUY-1416); a set with
 //               a member missing says which, as a warning ("Can't play: <name> is missing.", the name capped at 30)
-//   Fix match…  asks the page that fixes a match (`fixRequested()`, the sheet is RM-2b, RUY-1614): with no listener it does
-//               nothing. Dimmed with Delete… for a profile that is no admin (`settings.notAdmin`: the door serves no role, the
-//               app learns it from a refusal: SetSetting's, or Delete's here), with the line "Only an admin can fix a match or
-//               delete a game."; Accept on a dimmed button plays the error cue and calls nothing
+//   Fix match…  opens the Fix match sheet (RomFixSheet, RUY-1614: candidates, the title entry, the system picker; one FixMatch
+//               key per choice; the page reads the game again when EntriesChanged names it). Dimmed with Delete… for a profile
+//               that is no admin (`settings.notAdmin`: the door serves no role, the app learns it from a refusal: SetSetting's,
+//               FixMatch's or Delete's), with the line "Only an admin can fix a match or delete a game."; Accept on a dimmed
+//               button plays the error cue and calls nothing
 //   Delete…     asks the shell to confirm (RomsManage.deleteEntries: the shell draws the card, not this page). The outcome is
 //               ManageResponse for that request only (RomRequest): "ok" takes the page away (the grid lands on the neighbour),
 //               "cancelled" is no error and says nothing, a refusal is a caption under the buttons. A second Accept while the
@@ -27,7 +28,8 @@ import RuyaPlatform
 //   Files       a set's member files (never a path), two columns, at most 6 and "And n more"; with more than 6 the block is one
 //               focus stop and Accept opens the Text sheet with every name, one per line, Back closes it back to the stop
 //
-// A refused call (Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons,
+// A refused call (Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons (the
+// sheet's own refused calls are a caption in the sheet, the same words),
 // never a toast; it clears with the next try and when EntriesChanged comes. A read refused after the game was shown (its
 // first answer) keeps the record and is a caption too; only a first answer that is refused is the failed state, and Try again
 // reads the game again. A refusal of "not-found", and the record going
@@ -49,8 +51,6 @@ RomPage {
     // The status word of a refused Delete, "": the caption under the buttons.
     readonly property string refusal: removal.problem
 
-    // Fix match… was accepted: the page that fixes a match (RM-2b) listens.
-    signal fixRequested()
     // An Accept was turned down (the error cue played).
     signal refused()
 
@@ -76,9 +76,11 @@ RomPage {
         }
     })
     readonly property TextSheet filesSheet: sheetSlot.item as TextSheet
-    modal: filesSheet !== null && filesSheet.shown
+    readonly property RomFixSheet fixSheet: fixSlot.item as RomFixSheet
+    modal: (filesSheet !== null && filesSheet.shown) || (fixSheet !== null && fixSheet.shown)
     onRetried: reader.reload()
-    readyHints: modal ? filesSheet.modalHints
+    readyHints: fixSheet?.shown ? fixSheet.modalHints
+        : modal ? filesSheet.modalHints
         : filesBlock.activeFocus ? [{ action: "accept", text: qsTr("Read") }]
         : factFocus >= 0 ? []
         : [{ action: "accept", text: qsTr("Select") }]
@@ -158,10 +160,11 @@ RomPage {
 
     // The caption under the buttons for a refused Delete: the page's own words for what it knows, else the frame's.
     // A refused read of a game already shown has its words too (the record stays): the same table, no page words.
-    readonly property string refusalText: refusal !== "" ? refusalCaption(refusal, {
+    readonly property var refusalWords: ({
         "not-found": qsTr("This game is gone from the library."),
         "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
-    }) : refusalCaption(reader.loaded && reader.problem !== "" ? reader.status : "", {})
+    })
+    readonly property string refusalText: refusal !== "" ? refusalCaption(refusal, refusalWords) : refusalCaption(reader.loaded && reader.problem !== "" ? reader.status : "", {})
 
     // ---- the actions ----
 
@@ -176,7 +179,7 @@ RomPage {
     // A button that is not dimmed was accepted. Play is dimmed until the door serves it (RUY-1416).
     function act(key) {
         if (key === "fix")
-            fixRequested()
+            openFix()
         else if (key === "delete")
             askDelete()
     }
@@ -186,6 +189,13 @@ RomPage {
     function refuse() {
         Sfx.error()
         refused()
+    }
+
+    // The Fix match sheet. A non-admin's button is dimmed and an unread game's too: the header never accepts it, so only a button
+    // that is alive gets here.
+    function openFix() {
+        fixSlot.active = true
+        fixSheet?.open()
     }
 
     // The files of the set, one name per line, in the Text sheet.
@@ -537,6 +547,32 @@ RomPage {
                         font.weight: Theme.weightDemiBold
                         text: qsTr("And %n more: A shows all", "A set's files: how many are not listed, and what Accept does on the block", Math.max(0, page.members.length - page.shownMembers))
                     }
+                }
+            }
+        }
+    }
+
+    // The Fix match sheet (RomFixSheet), in the same layer, built on its first opening.
+    Loader {
+        id: fixSlot
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component {
+            RomFixSheet {
+                objectName: "gameFixSheet"
+                u: page.u
+                entryId: page.entryId
+                record: page.record
+                systems: page.library.systems
+                systemName: id => page.systemName(id)
+                fileName: page.members.length > 0 ? page.baseName(page.members[0].name) : ""
+                caption: page.refusalCaption(problem, page.refusalWords)
+                onProblemChanged: {
+                    if (problem === "not-allowed")
+                        page.settings.notAdmin = true      // the door's only way to say the profile is no admin
+                    else if (problem === "not-found")
+                        page.popRequested()
                 }
             }
         }

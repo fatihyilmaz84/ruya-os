@@ -323,6 +323,14 @@ Item {
             verify(entry.canFinish)
         }
 
+        // A held A that opened the keyboard (or is held on a key) acts once: the auto-repeats type nothing.
+        function test_a_held_accept_types_one_key() {
+            openEntry("Name", "", {})
+            keySender.hold(host.Window.window, Qt.Key_Return, 6)
+            wait(50)
+            compare(entry.text.length, 1, "one press, one letter: " + entry.text)
+        }
+
         function test_physical_keyboard() {
             openEntry("Name", "")
             keyClick("h")

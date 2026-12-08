@@ -40,9 +40,75 @@
     </message>
 </context>
 <context>
+    <name>RomFixSheet</name>
+    <message>
+        <location filename="../qml/RomFixSheet.qml" line="+84"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <location line="+162"/>
+        <source>Search by title</source>
+        <translation>Başlığa göre ara</translation>
+    </message>
+    <message>
+        <location line="-162"/>
+        <source>Your own title</source>
+        <translation>Kendi başlığınız</translation>
+    </message>
+    <message>
+        <location line="+102"/>
+        <source>Which system is it?</source>
+        <translation>Hangi sistem?</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+31"/>
+        <source>Fix match</source>
+        <translation>Eşleştir</translation>
+    </message>
+    <message>
+        <location line="-10"/>
+        <source>This file has no system yet. Pick the one it belongs to.</source>
+        <translation>Bu dosyanın henüz sistemi yok. Ait olduğunu seçin.</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>No game matches that. Try fewer words.</source>
+        <translation>Eşleşen oyun yok. Daha az sözcük deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose another system…</source>
+        <translation>Başka bir sistem seç…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Use my own title…</source>
+        <translation>Kendi başlığımı kullan…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Type part of the game&apos;s name</source>
+        <translation>Oyunun adının bir kısmını yazın</translation>
+    </message>
+    <message>
+        <location line="+30"/>
+        <source>%1 · %2</source>
+        <comment>A candidate&apos;s second line: its region, then its system</comment>
+        <translation>%1 · %2</translation>
+    </message>
+</context>
+<context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+65"/>
+        <location filename="../qml/RomGamePage.qml" line="+74"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
     </message>
@@ -52,12 +118,12 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+9"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -145,13 +211,13 @@
         <translation>Eklendi</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>This game is gone from the library.</source>
         <translation>Bu oyun artık kitaplıkta yok.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+159"/>
+        <location line="+212"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
@@ -192,18 +258,18 @@
         <translation>Şimdilik bu oyunu Oyunlar’dan başlatın.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+37"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+53"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Bu setteki dosyalar</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+60"/>
         <source>Missing</source>
         <translation>Eksik</translation>
     </message>
