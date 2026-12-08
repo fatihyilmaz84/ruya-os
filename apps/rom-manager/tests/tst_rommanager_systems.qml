@@ -699,7 +699,7 @@ Item {
         // Ten systems for the Systems shot (a library of the size a player has).
         function shotSystems() {
             const names = ["PlayStation", "Super Nintendo", "Mega Drive", "Game Boy", "Nintendo 64", "Saturn", "Dreamcast", "NES", "Atari 2600", "Neo Geo"]
-            return names.map((name, i) => ({ id: "sys" + i, name: name, entries: 214 - i * 17 - (i === 9 ? 100 : 0), bytes: 1e9 }))
+            return names.map((name, i) => ({ id: "sys" + i, name: name, entries: 214 - i * 19, bytes: 1e9 }))
         }
 
         // The Systems tab (Rm-sys), a set card in a grid (Rm-grid-set) and a grid with an incomplete set and an
