@@ -129,7 +129,7 @@ A running app's card is the game or app card with its Running pill (Resume and C
 | Hint | Options | Seçenekler |
 | Hints in the menu | Select · Close | Seç · Kapat |
 | Play / Resume | Play / Resume | Oyna / Devam et |
-| Close game / Close app | Close game / Close app | Oyunu kapat / Kapat |
+| Close game / Close app | Close game / Close app | Oyunu kapat / Uygulamayı kapat |
 | Details | Details | Ayrıntılar |
 | Your activity | Your activity | Etkinliğiniz |
 | Compatibility | Compatibility | Uyumluluk |

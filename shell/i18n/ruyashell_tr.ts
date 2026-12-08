@@ -6332,7 +6332,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Close app</source>
-        <translation>Kapat</translation>
+        <translation>Uygulamayı kapat</translation>
     </message>
     <message>
         <location line="+3"/>
