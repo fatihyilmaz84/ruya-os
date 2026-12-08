@@ -132,6 +132,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
             sha1,
         }),
         systems: Vec::new(),
+        image: false,
     })
 }
 

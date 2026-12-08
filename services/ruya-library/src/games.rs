@@ -514,6 +514,7 @@ mod tests {
             declared: Vec::new(),
             rom: None,
             systems: Vec::new(),
+            image: false,
         }
     }
 

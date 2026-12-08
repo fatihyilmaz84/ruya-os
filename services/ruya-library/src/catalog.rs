@@ -65,6 +65,10 @@ pub struct Item {
     /// `systems.toml`; ADR-048 A13.2): it is a Play-with candidate for their games (`play_with.rs`).
     /// Empty for every other app and source. Not served in the item record.
     pub systems: Vec<String>,
+    /// True for an app of the image's own installation `ruyaos` (ADR-048 A15.6; read-only,
+    /// first-party), also when the system installation has the same id: it is listed once, as the
+    /// image's. False for every other app and source. Not served in the item record.
+    pub image: bool,
 }
 
 /// Last played first, then title (case-insensitive), then id, so equal titles keep a fixed order.
@@ -93,38 +97,33 @@ pub fn clip(s: &str) -> Option<String> {
     (!clean.is_empty()).then(|| clean.chars().take(MAX_TEXT_CHARS).collect())
 }
 
-/// The Flatpak items of the system installation (a `.play` app with its extra keys, an emulator
-/// with the systems it plays, known to `systems`), in the order of `merge`. A failing lister gives
-/// nothing (and is logged). The Steam items are per profile and come in through `PutProfileItems`
-/// (ADR-045, `view.rs`): this service reads no home.
+/// The Flatpak items of the system installation and of the image's (`flatpak::list_apps`; a `.play`
+/// app with its extra keys, an emulator with the systems it plays, known to `systems`), in the order
+/// of `merge`. An installation whose list fails gives nothing (and is logged). The Steam items are
+/// per profile and come in through `PutProfileItems` (ADR-045, `view.rs`): this service reads no
+/// home.
 pub fn scan(
     lister: &dyn AppLister,
     play_root: &Path,
     runners_dir: &Path,
     systems: Option<&Systems>,
 ) -> Vec<Item> {
-    let flatpak_items = match lister.list() {
-        Ok(text) => {
-            let mut items = flatpak::parse_list(&text, lister, systems);
-            // Only apps from the console's own remote: another remote's `play.*` app could
-            // ship a trust.json of its own.
-            let ours = flatpak::play_origin_ids(&text);
-            for item in &mut items {
-                if let Some(id) = item.id.strip_prefix("flatpak:") {
-                    if ours.contains(id) {
-                        let id = id.to_owned();
-                        play::enrich(item, &id, play_root, runners_dir);
-                    }
-                }
+    let listed = flatpak::list_apps(lister, systems);
+    let mut items = listed.items;
+    for item in &mut items {
+        // Only apps from the console's own remote: another remote's `play.*` app could ship a
+        // trust.json of its own. The image's apps come from no remote.
+        if item.image {
+            continue;
+        }
+        if let Some(id) = item.id.strip_prefix("flatpak:") {
+            if listed.play_ids.contains(id) {
+                let id = id.to_owned();
+                play::enrich(item, &id, play_root, runners_dir);
             }
-            items
         }
-        Err(err) => {
-            eprintln!("ruya-library: Flatpak list unavailable: {err}");
-            Vec::new()
-        }
-    };
-    merge(Vec::new(), flatpak_items)
+    }
+    merge(Vec::new(), items)
 }
 
 #[cfg(test)]
@@ -149,6 +148,7 @@ mod tests {
             declared: Vec::new(),
             rom: None,
             systems: Vec::new(),
+            image: false,
         }
     }
 
@@ -182,7 +182,7 @@ mod tests {
     fn scan_lists_the_flatpak_apps_and_survives_a_failing_lister() {
         struct Broken;
         impl AppLister for Broken {
-            fn list(&self) -> Result<String, String> {
+            fn list(&self, _: ruya_flatpak::Installation) -> Result<String, String> {
                 Err("no flatpak".into())
             }
         }
@@ -201,6 +201,28 @@ mod tests {
             ]
         );
         assert!(scan(&Broken, none, none, None).is_empty());
+    }
+
+    /// The scan keeps the image's installation's apps (RUY-1454): one item for an id in both, marked
+    /// as the image's, in the order of `merge`.
+    #[test]
+    fn scan_lists_the_image_installation_beside_the_system_one() {
+        let lister =
+            FixtureLister::new("org.ruyaos.Notes\tNotes\truyaos\nd.e.Game\tTux\tflathub\n")
+                .with_image("org.ruyaos.Notes\tNotes\truyaos\norg.ruyaos.Racer\tRacer\truyaos\n");
+        let none = Path::new("/nonexistent");
+        let listed: Vec<(String, bool)> = scan(&lister, none, none, None)
+            .into_iter()
+            .map(|i| (i.id, i.image))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("flatpak:org.ruyaos.Notes".to_owned(), true),
+                ("flatpak:org.ruyaos.Racer".to_owned(), true),
+                ("flatpak:d.e.Game".to_owned(), false),
+            ]
+        );
     }
 
     #[test]

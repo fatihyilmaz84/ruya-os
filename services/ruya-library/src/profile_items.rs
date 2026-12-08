@@ -121,6 +121,7 @@ pub fn item(g: &Game) -> Item {
         declared: Vec::new(),
         rom: None,
         systems: Vec::new(),
+        image: false,
     }
 }
 

@@ -1,109 +1,162 @@
 //! Installed Flatpak apps, from the text output of
-//! `flatpak list --app --columns=application,name,origin` (tab-separated, no header).
+//! `flatpak list --app --columns=application,name,origin` (tab-separated, no header), of the
+//! system installation and of the image's own (`ruyaos`, ADR-048 A15.6).
 
 use crate::catalog::{Item, Kind, Source};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use ruya_flatpak::Installation;
 use ruya_systems::Systems;
 
 /// Runs `flatpak list` and reads exported desktop entries; a trait so the rest is testable
-/// without Flatpak.
+/// without Flatpak. Each call names the installation (`Installation::System`, or the image's
+/// `Installation::Image`): an app's files are read in the installation it was listed from.
 pub trait AppLister: Send + Sync {
-    /// The raw output of the list command.
-    fn list(&self) -> Result<String, String>;
+    /// The raw output of the list command for `installation`. An installation that does not exist
+    /// (the image's, on an image without it) lists no apps: an empty text, not an error.
+    fn list(&self, installation: Installation) -> Result<String, String>;
 
     /// The text of the exported desktop entry of an application id, if there is one.
-    fn desktop_entry(&self, _id: &str) -> Option<String> {
+    fn desktop_entry(&self, _installation: Installation, _id: &str) -> Option<String> {
         None
     }
 
     /// The text of the installed appstream metainfo of an application id, if there is one.
-    fn metainfo(&self, _id: &str) -> Option<String> {
+    fn metainfo(&self, _installation: Installation, _id: &str) -> Option<String> {
         None
     }
 }
 
-/// Fixed output, for tests and `--session` development.
-pub struct FixtureLister {
+/// What a `FixtureLister` answers for one installation.
+#[derive(Default)]
+struct Fixture {
     list: String,
     desktops: HashMap<String, String>,
     metainfos: HashMap<String, String>,
 }
 
+/// Fixed output, for tests and `--session` development.
+#[derive(Default)]
+pub struct FixtureLister {
+    system: Fixture,
+    image: Fixture,
+}
+
 impl FixtureLister {
+    /// The system installation's list; the image's installation is empty until `with_image`.
     pub fn new(list: &str) -> Self {
         FixtureLister {
-            list: list.to_owned(),
-            desktops: HashMap::new(),
-            metainfos: HashMap::new(),
+            system: Fixture {
+                list: list.to_owned(),
+                ..Fixture::default()
+            },
+            image: Fixture::default(),
         }
     }
 
-    /// Adds the desktop entry of an application id.
+    fn of(&self, installation: Installation) -> &Fixture {
+        match installation {
+            Installation::System => &self.system,
+            Installation::Image => &self.image,
+        }
+    }
+
+    /// Adds the desktop entry of an application id of the system installation.
     pub fn with_desktop(mut self, id: &str, text: &str) -> Self {
-        self.desktops.insert(id.to_owned(), text.to_owned());
+        self.system.desktops.insert(id.to_owned(), text.to_owned());
         self
     }
 
-    /// Adds the appstream metainfo of an application id.
+    /// Adds the appstream metainfo of an application id of the system installation.
     pub fn with_metainfo(mut self, id: &str, text: &str) -> Self {
-        self.metainfos.insert(id.to_owned(), text.to_owned());
+        self.system.metainfos.insert(id.to_owned(), text.to_owned());
+        self
+    }
+
+    /// Sets the image installation's list.
+    pub fn with_image(mut self, list: &str) -> Self {
+        self.image.list = list.to_owned();
+        self
+    }
+
+    /// Adds the desktop entry of an application id of the image installation.
+    pub fn with_image_desktop(mut self, id: &str, text: &str) -> Self {
+        self.image.desktops.insert(id.to_owned(), text.to_owned());
+        self
+    }
+
+    /// Adds the appstream metainfo of an application id of the image installation.
+    pub fn with_image_metainfo(mut self, id: &str, text: &str) -> Self {
+        self.image.metainfos.insert(id.to_owned(), text.to_owned());
         self
     }
 }
 
 impl AppLister for FixtureLister {
-    fn list(&self) -> Result<String, String> {
-        Ok(self.list.clone())
+    fn list(&self, installation: Installation) -> Result<String, String> {
+        Ok(self.of(installation).list.clone())
     }
 
-    fn desktop_entry(&self, id: &str) -> Option<String> {
-        self.desktops.get(id).cloned()
+    fn desktop_entry(&self, installation: Installation, id: &str) -> Option<String> {
+        self.of(installation).desktops.get(id).cloned()
     }
 
-    fn metainfo(&self, id: &str) -> Option<String> {
-        self.metainfos.get(id).cloned()
+    fn metainfo(&self, installation: Installation, id: &str) -> Option<String> {
+        self.of(installation).metainfos.get(id).cloned()
     }
 }
 
-/// The system installation; user installations are out of scope.
-#[cfg(target_os = "linux")]
-const SYSTEM_INSTALLATION: &str = "/var/lib/flatpak";
+/// True when `flatpak list --installation=<id>` failed because no installation of that id is
+/// configured (no `installations.d` file): flatpak says it could not find, or does not know, the
+/// installation. The image's installation is optional, so this is no failure.
+pub fn installation_missing(stderr: &str) -> bool {
+    let text = stderr.to_lowercase();
+    text.contains("installation")
+        && ["could not find", "unknown", "not found", "no such"]
+            .iter()
+            .any(|m| text.contains(m))
+}
 
 #[cfg(target_os = "linux")]
 pub struct FlatpakCli;
 
 #[cfg(target_os = "linux")]
 impl AppLister for FlatpakCli {
-    fn list(&self) -> Result<String, String> {
+    fn list(&self, installation: Installation) -> Result<String, String> {
         let out = std::process::Command::new("flatpak")
-            // --system: the image serves the system installation only (spec 03 §5); a user
-            // installation of the service's own account would be empty anyway.
-            .args([
-                "list",
-                "--system",
-                "--app",
-                "--columns=application,name,origin",
-            ])
+            // The installation's own option (`--system`, `--installation=ruyaos`), never the user
+            // installation: the image serves these two (spec 03 §5), and a user installation of the
+            // service's own account would be empty anyway.
+            .args(["list", installation.option()])
+            .args(["--app", "--columns=application,name,origin"])
             .output()
             .map_err(|e| format!("cannot run flatpak: {e}"))?;
         if !out.status.success() {
-            return Err(format!("flatpak list failed: {}", out.status));
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if installation == Installation::Image && installation_missing(&stderr) {
+                return Ok(String::new());
+            }
+            return Err(format!(
+                "flatpak list {} failed: {} {}",
+                installation.option(),
+                out.status,
+                stderr.trim()
+            ));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
-    fn desktop_entry(&self, id: &str) -> Option<String> {
-        desktop_entry_in(Path::new(SYSTEM_INSTALLATION), id)
+    fn desktop_entry(&self, installation: Installation, id: &str) -> Option<String> {
+        desktop_entry_in(installation.root(), id)
     }
 
-    fn metainfo(&self, id: &str) -> Option<String> {
-        metainfo_in(Path::new(SYSTEM_INSTALLATION), id)
+    fn metainfo(&self, installation: Installation, id: &str) -> Option<String> {
+        metainfo_in(installation.root(), id)
     }
 }
 
@@ -346,14 +399,19 @@ pub fn play_origin_ids(output: &str) -> std::collections::HashSet<String> {
 /// the id (see `title_of`). The origin column is not used yet. The kind is `game` when the desktop
 /// entry's categories say so (`is_game`), else `app`; `systems` are the ones its metainfo declares
 /// (`declared_systems`, known to `systems`). Each app's desktop entry and metainfo are read once.
-pub fn parse_list(output: &str, lister: &dyn AppLister, systems: Option<&Systems>) -> Vec<Item> {
+pub fn parse_list(
+    output: &str,
+    installation: Installation,
+    lister: &dyn AppLister,
+    systems: Option<&Systems>,
+) -> Vec<Item> {
     output
         .lines()
         .filter_map(|line| {
             let mut cols = line.split('\t').map(str::trim);
             let id = cols.next().filter(|id| !id.is_empty())?;
-            let desktop = lister.desktop_entry(id);
-            let metainfo = lister.metainfo(id);
+            let desktop = lister.desktop_entry(installation, id);
+            let metainfo = lister.metainfo(installation, id);
             let title = title_of(
                 id,
                 cols.next().unwrap_or(""),
@@ -379,9 +437,53 @@ pub fn parse_list(output: &str, lister: &dyn AppLister, systems: Option<&Systems
                     .as_deref()
                     .map(|m| declared_systems(m, systems))
                     .unwrap_or_default(),
+                image: installation == Installation::Image,
             })
         })
         .collect()
+}
+
+/// The apps `list_apps` found.
+pub struct Listed {
+    /// One item per app id; an id in both installations is the image's (`Item::image`).
+    pub items: Vec<Item>,
+    /// The ids of the system installation's apps that come from the `ruya-play` remote
+    /// (`play_origin_ids`).
+    pub play_ids: HashSet<String>,
+}
+
+/// The apps of the image's installation and of the system installation, each read with its own
+/// installation's files (`parse_list`). An id in both appears once, as the image's: the image's app
+/// is the one `ruya-session` runs (`ruya_flatpak::installation_for`). An installation whose list
+/// fails (logged) adds nothing and does not stop the other.
+pub fn list_apps(lister: &dyn AppLister, systems: Option<&Systems>) -> Listed {
+    let text_of = |installation: Installation| {
+        lister.list(installation).unwrap_or_else(|err| {
+            eprintln!("ruya-library: Flatpak list unavailable: {err}");
+            String::new()
+        })
+    };
+    let mut items = parse_list(
+        &text_of(Installation::Image),
+        Installation::Image,
+        lister,
+        systems,
+    );
+    let system = text_of(Installation::System);
+    let shadowed: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
+    let own_rows: String = system
+        .lines()
+        .filter(|line| {
+            let id = line.split('\t').next().map_or("", str::trim);
+            !shadowed.contains(&format!("flatpak:{id}"))
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    items.extend(parse_list(&own_rows, Installation::System, lister, systems));
+    Listed {
+        items,
+        play_ids: play_origin_ids(&system),
+    }
 }
 
 #[cfg(test)]
@@ -392,13 +494,18 @@ mod tests {
         FixtureLister::new("")
     }
 
+    /// `parse_list` of a system installation's rows.
+    fn parse(output: &str, lister: &dyn AppLister, systems: Option<&Systems>) -> Vec<Item> {
+        parse_list(output, Installation::System, lister, systems)
+    }
+
     fn kind_of(desktop: Option<&str>) -> Kind {
         let row = "x.Y\tWhy\tflathub\n";
         let mut lister = FixtureLister::new(row);
         if let Some(text) = desktop {
             lister = lister.with_desktop("x.Y", text);
         }
-        parse_list(row, &lister, None)[0].kind
+        parse(row, &lister, None)[0].kind
     }
 
     #[test]
@@ -443,7 +550,7 @@ mod tests {
         if let Some(text) = metainfo {
             lister = lister.with_metainfo("org.example.TestGame", text);
         }
-        parse_list(row, &lister, None)[0].title.clone()
+        parse(row, &lister, None)[0].title.clone()
     }
 
     const PLACEHOLDER: &str = "org.example.TestGame\tTestGame\ttest\n";
@@ -565,7 +672,7 @@ mod tests {
         let lister = FixtureLister::new(row)
             .with_desktop("org.example.Emu", &desktop(&hostile("Evil Emu")))
             .with_metainfo("org.example.Emu", &emu);
-        let items = parse_list(row, &lister, Some(&systems));
+        let items = parse(row, &lister, Some(&systems));
         assert_eq!(items[0].title, "Evil Emu");
         assert_eq!(
             crate::play_with::candidates(&items, "psx")[0].name,
@@ -573,19 +680,19 @@ mod tests {
         );
         let row = format!("org.example.Emu\t{big}\tflathub\n");
         let lister = FixtureLister::new(&row).with_metainfo("org.example.Emu", &emu);
-        let items = parse_list(&row, &lister, Some(&systems));
+        let items = parse(&row, &lister, Some(&systems));
         assert_eq!(crate::play_with::candidates(&items, "psx")[0].name, clipped);
     }
 
     #[test]
     fn empty_output_is_no_items() {
-        assert!(parse_list("", &none(), None).is_empty());
-        assert!(parse_list("\n\n", &none(), None).is_empty());
+        assert!(parse("", &none(), None).is_empty());
+        assert!(parse("\n\n", &none(), None).is_empty());
     }
 
     #[test]
     fn normal_rows() {
-        let items = parse_list(
+        let items = parse(
             "org.example.Racer\tTurbo Racer\tflathub\norg.example.Doc\tDocs\tflathub\n",
             &none(),
             None,
@@ -600,7 +707,7 @@ mod tests {
 
     #[test]
     fn rows_with_missing_columns() {
-        let items = parse_list(
+        let items = parse(
             "org.example.OnlyId\norg.example.NoOrigin\tNamed\n\torphan name\t\n",
             &none(),
             None,
@@ -612,7 +719,7 @@ mod tests {
 
     #[test]
     fn windows_line_endings_and_blank_rows() {
-        let items = parse_list("a.b.C\tCee\tflathub\r\n\r\n", &none(), None);
+        let items = parse("a.b.C\tCee\tflathub\r\n\r\n", &none(), None);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Cee");
     }
@@ -637,7 +744,7 @@ mod tests {
         let row = "org.example.Emu\tEmu\tflathub\n";
         let systems_of = |metainfo: &str| {
             let lister = FixtureLister::new(row).with_metainfo("org.example.Emu", metainfo);
-            parse_list(row, &lister, Some(&systems))[0].systems.clone()
+            parse(row, &lister, Some(&systems))[0].systems.clone()
         };
         assert_eq!(systems_of(&emulator("snes, psx")), ["snes", "psx"]);
         assert_eq!(systems_of(&emulator("psx,n64")), ["psx"]);
@@ -661,7 +768,7 @@ mod tests {
         }
         // No systems file: nothing is a candidate.
         let lister = FixtureLister::new(row).with_metainfo("org.example.Emu", &emulator("psx"));
-        assert!(parse_list(row, &lister, None)[0].systems.is_empty());
+        assert!(parse(row, &lister, None)[0].systems.is_empty());
     }
 
     /// The metainfo is read from the installation with a cap (`MAX_EXPORT_BYTES`): a larger file,
@@ -699,23 +806,172 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         struct Counting(AtomicUsize, AtomicUsize);
         impl AppLister for Counting {
-            fn list(&self) -> Result<String, String> {
+            fn list(&self, _: Installation) -> Result<String, String> {
                 Ok(String::new())
             }
-            fn desktop_entry(&self, _id: &str) -> Option<String> {
+            fn desktop_entry(&self, _: Installation, _id: &str) -> Option<String> {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Some("[Desktop Entry]\nCategories=Game;\n".into())
             }
-            fn metainfo(&self, _id: &str) -> Option<String> {
+            fn metainfo(&self, _: Installation, _id: &str) -> Option<String> {
                 self.1.fetch_add(1, Ordering::SeqCst);
                 Some("<component><name>Named</name></component>".into())
             }
         }
         let lister = Counting(AtomicUsize::new(0), AtomicUsize::new(0));
-        let items = parse_list("a.b.C\tC\tx\nd.e.F\tF\tx\n", &lister, None);
+        let items = parse("a.b.C\tC\tx\nd.e.F\tF\tx\n", &lister, None);
         assert_eq!(items[0].title, "Named");
         assert_eq!(items[0].kind, Kind::Game);
         assert_eq!(lister.0.load(Ordering::SeqCst), 2);
         assert_eq!(lister.1.load(Ordering::SeqCst), 2);
+    }
+
+    /// The image's installation `ruyaos` is listed beside `--system` (ADR-048 A15.6): each app's
+    /// files are read in the installation it was listed from, and only the image's are marked.
+    #[test]
+    fn the_image_installation_is_listed_beside_the_system_one() {
+        let lister = FixtureLister::new("org.example.Racer\tTurbo Racer\tflathub\n")
+            .with_image("org.ruyaos.Notes\tNotes\truyaos\norg.ruyaos.Racer\tRacer\truyaos\n")
+            .with_image_desktop(
+                "org.ruyaos.Racer",
+                "[Desktop Entry]\nName=Image Racer\nCategories=Game;\n",
+            )
+            .with_image_metainfo(
+                "org.ruyaos.Racer",
+                "<component><name>Metainfo Racer</name></component>",
+            );
+        let items = list_apps(&lister, None).items;
+        let seen: Vec<(&str, bool, Kind)> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.image, i.kind))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("flatpak:org.ruyaos.Notes", true, Kind::App),
+                ("flatpak:org.ruyaos.Racer", true, Kind::Game),
+                ("flatpak:org.example.Racer", false, Kind::App),
+            ]
+        );
+        // The image's own desktop entry named the placeholder "Racer"; the system's files were
+        // not asked for it.
+        assert_eq!(items[1].title, "Image Racer");
+        assert_eq!(items[2].title, "Turbo Racer");
+    }
+
+    /// An id in both lists appears once, as the image's, with the image's own files (the system's
+    /// desktop entry would make it an app named "System Copy").
+    #[test]
+    fn an_id_in_both_installations_is_listed_once_as_the_images() {
+        let both = "org.ruyaos.Notes\tNotes\truyaos\n";
+        let lister = FixtureLister::new(&format!("{both}org.example.Other\tOther\tflathub\n"))
+            .with_desktop(
+                "org.ruyaos.Notes",
+                "[Desktop Entry]\nName=System Copy\nCategories=Utility;\n",
+            )
+            .with_image(both)
+            .with_image_desktop(
+                "org.ruyaos.Notes",
+                "[Desktop Entry]\nName=Image Notes\nCategories=Game;\n",
+            );
+        let items = list_apps(&lister, None).items;
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["flatpak:org.ruyaos.Notes", "flatpak:org.example.Other"]
+        );
+        assert!(items[0].image && !items[1].image);
+        assert_eq!(items[0].kind, Kind::Game, "the image's desktop entry");
+        // The system's row names it differently: the image's row is the one listed.
+        let lister = FixtureLister::new("org.ruyaos.Notes\tSystem Name\tflathub\n")
+            .with_image("org.ruyaos.Notes\tImage Name\truyaos\n");
+        let items = list_apps(&lister, None).items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Image Name");
+    }
+
+    /// No `ruyaos` installation (an image without it, no `installations.d` file): the lister gives
+    /// no rows, and the system apps stand, none marked.
+    #[test]
+    fn a_missing_image_installation_leaves_the_system_list() {
+        let lister = FixtureLister::new("org.example.Racer\tTurbo Racer\tflathub\n");
+        let items = list_apps(&lister, None).items;
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].image);
+        assert!(list_apps(&none(), None).items.is_empty());
+    }
+
+    #[test]
+    fn flatpak_says_when_the_installation_is_missing() {
+        for stderr in [
+            "error: Could not find installation ruyaos\n",
+            "error: Unknown installation ruyaos",
+            "Installation 'ruyaos' not found",
+        ] {
+            assert!(installation_missing(stderr), "{stderr}");
+        }
+        for stderr in [
+            "",
+            "error: Failed to open /usr/lib/ruyaos/flatpak/repo: Permission denied",
+            "error: unknown option --foo",
+            "error: not found: org.ruyaos.Notes",
+        ] {
+            assert!(!installation_missing(stderr), "{stderr}");
+        }
+    }
+
+    /// One installation failing does not take the other with it (and is logged).
+    #[test]
+    fn a_failing_installation_does_not_stop_the_other() {
+        struct Failing(Installation, FixtureLister);
+        impl AppLister for Failing {
+            fn list(&self, installation: Installation) -> Result<String, String> {
+                if installation == self.0 {
+                    Err("flatpak list failed".into())
+                } else {
+                    self.1.list(installation)
+                }
+            }
+        }
+        let fixture = || {
+            FixtureLister::new("org.example.Racer\tTurbo Racer\tflathub\n")
+                .with_image("org.ruyaos.Notes\tNotes\truyaos\n")
+        };
+        let ids = |lister: &dyn AppLister| -> Vec<String> {
+            list_apps(lister, None)
+                .items
+                .into_iter()
+                .map(|i| i.id)
+                .collect()
+        };
+        assert_eq!(
+            ids(&Failing(Installation::System, fixture())),
+            ["flatpak:org.ruyaos.Notes"],
+            "the system list failing, the image's answers"
+        );
+        assert_eq!(
+            ids(&Failing(Installation::Image, fixture())),
+            ["flatpak:org.example.Racer"],
+            "the image list failing, the system list stands"
+        );
+    }
+
+    /// Only a system app can come from the `ruya-play` remote: the ids `list_apps` reports for the
+    /// play enrichment are the system list's, never the image's.
+    #[test]
+    fn the_play_origin_ids_are_the_system_lists() {
+        let lister = FixtureLister::new(&format!(
+            "play.example.Game\tGame\t{remote}\norg.example.Other\tOther\tflathub\n",
+            remote = ruya_flatpak::PLAY_REMOTE
+        ))
+        .with_image(&format!(
+            "org.ruyaos.Notes\tNotes\t{remote}\n",
+            remote = ruya_flatpak::PLAY_REMOTE
+        ));
+        let listed = list_apps(&lister, None);
+        assert_eq!(
+            listed.play_ids,
+            HashSet::from(["play.example.Game".to_owned()])
+        );
     }
 }
