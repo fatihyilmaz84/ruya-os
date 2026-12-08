@@ -80,13 +80,6 @@ DialogCard {
         font.pixelSize: Theme.typeBody * dialog.u
     }
 
-    // Takes a held A before a button sees it (Keys.forwardTo of the buttons).
-    Item {
-        id: repeatGuard
-        objectName: "cancelRepeatGuard"
-        Keys.onPressed: event => event.accepted = event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-    }
-
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Theme.spaceM * dialog.u
@@ -96,7 +89,6 @@ DialogCard {
             objectName: "keepImporting"
             u: dialog.u
             text: qsTr("Keep importing")
-            Keys.forwardTo: [repeatGuard]
             onActivated: dialog.choose(false)
             Keys.onRightPressed: { Sfx.navigate(); cancel.forceActiveFocus() }
         }
@@ -105,17 +97,18 @@ DialogCard {
             objectName: "cancelImport"
             u: dialog.u
             text: qsTr("Cancel import")
-            Keys.forwardTo: [repeatGuard]
             onActivated: dialog.choose(true)
             Keys.onLeftPressed: { Sfx.navigate(); keep.forceActiveFocus() }
         }
     }
 
-    // Back is the safe answer. The press is the card's first (a modal takes every key after).
+    // Back is the safe answer, once per press (a modal takes every key after).
     Keys.onPressed: event => {
-        if (BackKey.isBackOrBackspace(event.key) && !event.isAutoRepeat) {
-            Sfx.back()
-            dialog.choose(false)
+        if (BackKey.isBackOrBackspace(event.key)) {
+            ControlState.once(event, () => {
+                Sfx.back()
+                dialog.choose(false)
+            })
         }
     }
 }

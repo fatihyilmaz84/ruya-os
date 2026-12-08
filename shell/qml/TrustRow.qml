@@ -95,16 +95,12 @@ FocusScope {
         }
     }
 
-    Keys.onReturnPressed: event => row.accept(event)
-    Keys.onEnterPressed: event => row.accept(event)
+    // A row that opens nothing is disabled and gets no key; one that does opens the sheet once per press.
+    Keys.onReturnPressed: event => ControlState.once(event, () => row.accept())
+    Keys.onEnterPressed: event => ControlState.once(event, () => row.accept())
 
-    function accept(event) {
-        if (!opensSheet || event.isAutoRepeat) {      // a held key opens nothing again
-            event.accepted = event.isAutoRepeat
-            return
-        }
+    function accept() {
         Sfx.select()
         activated()
-        event.accepted = true
     }
 }

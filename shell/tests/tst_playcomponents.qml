@@ -26,6 +26,21 @@ Item {
         id: rowComponent
         TrustRow { u: host.u }
     }
+    // A trust row inside an owner that counts the Accept keys that get past the row (a held key must not leak).
+    Component {
+        id: leakComponent
+        FocusScope {
+            id: owner
+            property alias info: leakRow.info
+            property alias row: leakRow
+            property int leaked: 0
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                    ++owner.leaked
+            }
+            TrustRow { id: leakRow; u: host.u; focus: true }
+        }
+    }
     Component {
         id: sheetComponent
         SignerSheet { u: host.u; anchors.fill: parent }
@@ -371,16 +386,21 @@ Item {
             verify(back.accepted)
         }
 
+        // A real held key (keySender sends the auto-repeats): one sheet per press, and no repeat reaches the owner.
         function test_a_held_accept_does_not_open_the_sheet_twice() {
-            const row2 = createTemporaryObject(rowComponent, host, { info: developer() })
+            const outer = createTemporaryObject(leakComponent, host, { info: developer() })
+            const row2 = outer.row
+            row2.forceActiveFocus()
+            verify(row2.activeFocus)
             let opened = 0
             row2.activated.connect(() => { ++opened })
-            const ev = fakeKey(Qt.Key_Return, true)
-            row2.accept(ev)
-            compare(opened, 0)
-            verify(ev.accepted, "taken, not passed on")
-            row2.accept(fakeKey(Qt.Key_Return, false))
-            compare(opened, 1)
+            keySender.hold(host.Window.window, Qt.Key_Return, 5)
+            compare(opened, 1, "five repeats of Return open nothing more")
+            keySender.hold(host.Window.window, Qt.Key_Enter, 5)
+            compare(opened, 2, "a distinct Enter press opens once, its five repeats nothing more")
+            keySender.hold(host.Window.window, Qt.Key_Return, 2)
+            compare(opened, 3, "a third, distinct press opens again")
+            compare(outer.leaked, 0, "no press or repeat reaches the owner")
         }
 
         function test_a_held_back_does_not_close_the_sheet() {
