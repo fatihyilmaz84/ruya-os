@@ -521,12 +521,12 @@ Item {
             fix.forceActiveFocus()
             tryVerify(() => fix.activeFocus)
             header.actions = [{ key: "busy", text: "40 %", primary: true, dimmed: false, name: "hdrPlay" },
-                              { key: "fix", text: "Eşleşmeyi düzelt…", name: "hdrFix" }, { key: "delete", text: "Sil…", name: "hdrDelete" }]
+                              { key: "fix", text: tc.romLabels.tr.fix, name: "hdrFix" }, { key: "delete", text: tc.romLabels.tr.del, name: "hdrDelete" }]
             compare(header.actionItems()[0], play, "the same primary button")
             compare(header.actionItems()[1], fix, "the same secondary button")
             compare(play.text, "40 %")
             verify(!play.dimmed)
-            compare(fix.text, "Eşleşmeyi düzelt…")
+            compare(fix.text, tc.romLabels.tr.fix)
             verify(fix.activeFocus, "the focus stays")
             play.forceActiveFocus()
             keyClick(Qt.Key_Return)
@@ -675,6 +675,60 @@ Item {
             fuzzyCompare(fix.x - (play.x + play.width), Theme.spaceM * u, 0.01)
             compare(findChild(header, "hdrReason").font.pixelSize, Math.floor(Theme.typeCaption * u))   // an int, cut
             compare(header.lineLabel.font.pixelSize, Math.floor(Theme.typeBody * u))
+        }
+
+        // RUY-1583: the button row keeps ONE line and the 280 u minimum (the page owns a one-row focus grid), so the copy
+        // has a budget and this test enforces it: the longest real label sets of the ROM Manager's game page and of the
+        // shell's game page, in English and Turkish, at both sizes, must end inside the left column (96 + 960 u) and at
+        // least `spaceXl` before the art. An app with longer labels fails here, not on a player's screen. The ROM words
+        // are the ones the shots use (`romLabels`). The shell's longest real sets are a running game or app that can
+        // resume, with a Store that is down: Resume, Close game or Close app, Try again (AppDetailPage's primary and
+        // secondary buttons).
+        readonly property var romLabels: ({
+            en: { play: "Play", fix: "Fix match…", del: "Delete…" },
+            tr: { play: "Oyna", fix: "Eşleştir…", del: "Sil…" }
+        })
+        readonly property var shellGameLabels: ({
+            en: { play: "Resume", fix: "Close game", del: "Try again" },
+            tr: { play: "Devam et", fix: "Oyunu kapat", del: "Yeniden dene" }
+        })
+        readonly property var shellAppLabels: ({
+            en: { play: "Resume", fix: "Close app", del: "Try again" },
+            tr: { play: "Devam et", fix: "Uygulamayı kapat", del: "Yeniden dene" }
+        })
+
+        function test_gameheader_button_row_stays_in_its_column_data() {
+            const rows = []
+            for (const set of [["rom", tc.romLabels], ["shell-game", tc.shellGameLabels], ["shell-app", tc.shellAppLabels]])
+                for (const lang of ["en", "tr"])
+                    for (const size of [["1080p", 1], ["720p", 2 / 3]])
+                        rows.push({ tag: set[0] + "-" + lang + "-" + size[0], words: set[1][lang], u: size[1],
+                                    // The shell's Turkish app set ("Uygulamayı kapat" + "Yeniden dene") ends at x 1040 u: a known
+                                    // overflow of copy this ticket does not own (an inbox line of RUY-1583). The row stays an
+                                    // expected failure, so fixing the words turns it into an unexpected pass that says to drop this.
+                                    knownOverflow: set[0] === "shell-app" && lang === "tr" })
+            return rows
+        }
+        function test_gameheader_button_row_stays_in_its_column(data) {
+            const u = data.u
+            const header = makeHeader({ u: u })
+            header.actions = [{ key: "play", text: data.words.play, primary: true }, { key: "fix", text: data.words.fix },
+                              { key: "delete", text: data.words.del }]
+            const buttons = header.actionItems()
+            compare(buttons.length, 3)
+            const last = buttons[2]
+            // The Row places the buttons on its next layout pass: wait until they follow their widths.
+            tryVerify(() => Math.abs(last.x - (buttons[0].width + buttons[1].width + 2 * Theme.spaceM * u)) < 0.01)
+            const right = last.mapToItem(header, last.width, 0).x
+            if (data.knownOverflow)
+                expectFail("", "the shell's Turkish app set overflows the column (RUY-1583 inbox)")
+            const label = buttons.map(b => b.text + " " + Math.round(b.width / u)).join(", ")
+            verify(right <= header.columnWidth + 0.01, "the row ends at " + (right / u).toFixed(1) + " u, past the " + header.columnWidth / u
+                   + " u column (" + label + ")")
+            verify(header.art.x - right >= Theme.spaceXl * u - 0.01, "the row is " + ((header.art.x - right) / u).toFixed(1)
+                   + " u from the art, under spaceXl (" + label + ")")
+            for (const b of buttons)
+                verify(b.width >= 280 * u - 0.01, "a button keeps its 280 u minimum: " + b.text)
         }
 
         // ---- PageTitle (RUY-1552) -----------------------------------------------------------------
@@ -1028,11 +1082,11 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const words = {
-                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: "Play", fix: "Fix match…",
-                      del: "Delete…", reason: "Start this game from Games for now.",
+                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: tc.romLabels.en.play, fix: tc.romLabels.en.fix,
+                      del: tc.romLabels.en.del, reason: "Start this game from Games for now.",
                       missing: "Can't play: Lanternfall (Disc 2).cue is missing." },
-                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: "Oyna", fix: "Eşleşmeyi düzelt…",
-                      del: "Sil…", reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
+                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: tc.romLabels.tr.play, fix: tc.romLabels.tr.fix,
+                      del: tc.romLabels.tr.del, reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
                       missing: "Oynatılamıyor: Lanternfall (Disc 2).cue eksik." }
             }
             for (const lang of ["en", "tr"]) {
@@ -1067,11 +1121,11 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const words = {
-                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: "Play", fix: "Fix match…",
-                      del: "Delete…", reason: "Start this game from Games for now.",
+                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: tc.romLabels.en.play, fix: tc.romLabels.en.fix,
+                      del: tc.romLabels.en.del, reason: "Start this game from Games for now.",
                       admin: "Only an admin can fix a match or delete a game." },
-                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: "Oyna", fix: "Eşleşmeyi düzelt…",
-                      del: "Sil…", reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
+                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: tc.romLabels.tr.play, fix: tc.romLabels.tr.fix,
+                      del: tc.romLabels.tr.del, reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
                       admin: "Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir." }
             }
             for (const lang of ["en", "tr"]) {
