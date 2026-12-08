@@ -29,7 +29,7 @@ under load); `python3 -I` or `-P` costs 46 ms. A blind `-I` over all sites broke
 GitHub's Linux runner**: the cost is Windows process creation. The lint's wall time cannot overlap anything: `test`
 runs its stages one after another.
 
-**GitHub CI is red on its VM check lint on 8 of the last 12 pushes** (Dec 5-8: 2 to 5 FAIL lines, among them
+**GitHub CI is red on its VM check lint on 9 of the last 12 pushes** (reviewer's count; 1 cancelled, 2 green) (Dec 5-8: 2 to 5 FAIL lines, among them
 serve_throttled, the x11 client, "SIGTERM ends it with status 0"): fixtures that pass on this host and fail on Linux.
 
 ## 2. Repeats per ticket
