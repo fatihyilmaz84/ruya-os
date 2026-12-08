@@ -56,7 +56,8 @@ public:
     // mockRole(role): "admin" (default), "standard" or "guest"; false for another word. mockAdmit(false):
     // the rest of the gate shuts the caller out (another profile is active, the app is no listed manager
     // app, "roms.manage" is denied). mockFail(member, status): a member answers `status` until
-    // mockFail(member, ""). mockAnswer(status): the shell's answer to the open request; false when none
+    // mockFail(member, ""). mockHold(member, true): its replies wait, in order, until mockHold(member, false) (the page
+    // before a first answer; RUY-1609). mockAnswer(status): the shell's answer to the open request; false when none
     // is open. mockOpenRequest(): its id, "" when none. mockReset(): all of it back to the start.
     // mockClear(): an empty collection (a first run's library; the mock starts with five entries), the
     // systems kept; EntriesChanged names the removed ids (RUY-1408). mockPut(records): adds or changes entries, each
@@ -66,6 +67,7 @@ public:
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
     Q_INVOKABLE void mockFail(const QString &member, const QString &status);
+    Q_INVOKABLE void mockHold(const QString &member, bool hold);
     Q_INVOKABLE bool mockAnswer(const QString &status);
     Q_INVOKABLE QString mockOpenRequest() const;
     Q_INVOKABLE void mockReset();

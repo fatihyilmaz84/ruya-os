@@ -15,7 +15,8 @@ import RuyaKit
 // to take it away (`popRequested`) and the frame lands on the Systems tab. Within one row of the last card the next
 // page is read.
 //
-// A opens the game over this page (`pushRequested("game", ...)`); Back (the frame's) returns to the Systems tab with the
+// A opens the game over this page (`pushRequested("game", ...)`); until the first answer (`entries.loaded`) the grid has no
+// card, the hint bar has no A, and the first answer brings it; Back (the frame's) returns to the Systems tab with the
 // system's tile focused. ListEntries failing is this page's failed state ("ROM Manager can't load these games.", the
 // status word, Try again, which reads the library and the games again); the door refusing the profile mid-session is the
 // not-allowed state.
@@ -26,7 +27,8 @@ RomPage {
     // The games the grid shows (the page's tests read the open call).
     readonly property RomEntries games: entries
 
-    readyHints: [{ action: "accept", text: qsTr("Details") }]
+    // A has a card to open only once the first answer has come (before it the grid is empty).
+    readyHints: entries.loaded ? [{ action: "accept", text: qsTr("Details") }] : []
     condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : "ready")
     firstStop: grid
     stateTexts: ({

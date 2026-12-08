@@ -265,6 +265,7 @@ Item {
             compare(app.stack.length, 2)
             compare(app.page.title, "PlayStation")
             compare(child(app, "pageTitle").text, "PlayStation")
+            tryCompare(app.page.games, "loaded", true)               // A has a card to open only after the first answer
             compare(hintTexts(app).join("|"), "Details|Back|Tabs")
 
             app.push("game", { title: "Gamma Saga", entryId: "c3" })
