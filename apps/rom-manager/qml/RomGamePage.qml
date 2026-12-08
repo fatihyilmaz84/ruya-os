@@ -70,8 +70,9 @@ RomPage {
             detail: qsTr("Details: %1").arg(reader.problem !== "" ? reader.status : library.status)
         }
     })
-    modal: sheetSlot.item !== null && sheetSlot.item.shown
-    readyHints: modal ? sheetSlot.item.modalHints
+    readonly property TextSheet filesSheet: sheetSlot.item as TextSheet
+    modal: filesSheet !== null && filesSheet.shown
+    readyHints: modal ? filesSheet.modalHints
         : filesBlock.activeFocus ? [{ action: "accept", text: qsTr("Read") }]
         : factFocus >= 0 ? []
         : [{ action: "accept", text: qsTr("Select") }]
@@ -118,7 +119,7 @@ RomPage {
         const sha = (record.hashes ?? {}).sha1 ?? ""
         if (sha.length < 12)
             return "—"
-        const up = sha.toUpperCase()
+        const up = sha.toUpperCase()     // token-ok: a hex digest (digits and a to f), not a word: no locale rule applies
         return qsTr("SHA-1 %1 %2 … %3", "A fingerprint: the first two groups of four hex digits and the last one").arg(up.slice(0, 4)).arg(up.slice(4, 8)).arg(up.slice(-4))
     }
 
@@ -179,8 +180,7 @@ RomPage {
     // The files of the set, one name per line, in the Text sheet.
     function openFiles() {
         sheetSlot.active = true
-        const sheet = sheetSlot.item as TextSheet
-        sheet?.open()
+        filesSheet?.open()
     }
 
     // ---- focus: a row of the three buttons, the facts two by two under them, the Files block last when it is a stop ----
