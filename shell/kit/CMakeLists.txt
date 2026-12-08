@@ -150,7 +150,7 @@ qt_add_translations(ruyakit
 )
 
 # Visual Studio skips qmltyperegistrar on the first build after a header changed (T-116): the same
-# guard as the shell's, for this target (../cmake/InvalidateStaleQmlTypes.cmake).
+# guard as the shell's, for this target (../cmake/GuardStaleQmlTypes.cmake).
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/GuardStaleQmlTypes.cmake)
 ruya_guard_stale_qmltypes(ruyakit CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
     OUTPUTS "${CMAKE_CURRENT_BINARY_DIR}/ruyakit_qmltyperegistrations.cpp"
