@@ -24,6 +24,12 @@
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
     </message>
+    <message>
+        <location line="+1"/>
+        <source>Not identified</source>
+        <comment>A card&apos;s state pill: the ROM game has no match in the game database yet</comment>
+        <translation>Not identified</translation>
+    </message>
 </context>
 <context>
     <name>ControlState</name>

@@ -177,3 +177,15 @@ void RomsManage::mockClear()
     if (auto *mock = mockBackend<MockRomsManageBackend>())
         mock->clear();
 }
+
+void RomsManage::mockPut(const QVariantList &records)
+{
+    if (auto *mock = mockBackend<MockRomsManageBackend>())
+        mock->put(records);
+}
+
+void RomsManage::mockRemove(const QStringList &ids)
+{
+    if (auto *mock = mockBackend<MockRomsManageBackend>())
+        mock->remove(ids);
+}

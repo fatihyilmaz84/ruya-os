@@ -47,6 +47,26 @@ Item {
             compare(card.Accessible.name, "Portal 2, Installing 40 %")
         }
 
+        // RUY-1409: a ROM game with no match says so in a warning pill; Unavailable (a drive to plug in) wins over it,
+        // and a running or installing state wins over both.
+        function test_unidentified_pill_is_a_warning_and_unavailable_wins() {
+            const card = createTemporaryObject(cardComponent, host)
+            verify(card)
+            const pill = findChild(card, "artCardPill")
+            verify(!pill.visible)
+            card.unidentified = true
+            verify(pill.visible)
+            compare(card.stateText, "Not identified")
+            compare(pill.kind, "warning")
+            compare(card.Accessible.name, "Portal 2, Not identified")
+            card.unavailable = true
+            compare(card.stateText, "Unavailable", "unavailable wins over unidentified")
+            compare(pill.kind, "neutral")
+            card.running = true
+            compare(card.stateText, "Running", "running wins over both")
+            compare(pill.kind, "success")
+        }
+
         // T-147 (04 §7): the state pill carries its own opaque fill (toastBackground), so its word reads at
         // 4.5:1 or better over any art tint, a saturated green included (the Running pill was green on green).
         function test_pill_word_reads_over_any_art_tint_data() {

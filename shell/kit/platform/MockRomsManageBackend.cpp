@@ -183,6 +183,57 @@ void MockRomsManageBackend::clear()
         send("EntriesChanged", {QStringList(), removed, QStringList()});
 }
 
+void MockRomsManageBackend::put(const QVariantList &records)
+{
+    QStringList added;
+    QStringList changed;
+    for (const QVariant &r : records) {
+        QVariantMap record = r.toMap();
+        const QString id = record.value(QStringLiteral("id")).toString();
+        if (!isEntryId(id))
+            continue;
+        if (QVariantMap *known = entry(id)) {
+            for (auto it = record.cbegin(); it != record.cend(); ++it)
+                known->insert(it.key(), it.value());
+            changed.append(id);
+            continue;
+        }
+        const QString title = record.value(QStringLiteral("title"), id).toString();
+        QVariantMap fresh = romEntry(id, title, record.value(QStringLiteral("system")).toString(), QString(),
+                                     {fileMember(title + QStringLiteral(".bin"), 1024, sha('7'))}, 1, sha('7'), sha('7'));
+        for (auto it = record.cbegin(); it != record.cend(); ++it)
+            fresh.insert(it.key(), it.value());
+        m_entries.append(fresh);
+        added.append(id);
+    }
+    if (added.isEmpty() && changed.isEmpty())
+        return;
+    if (added.size() + changed.size() > MaxPage) {
+        added.clear();
+        changed.clear();
+    }
+    send("EntriesChanged", {added, QStringList(), changed});
+}
+
+void MockRomsManageBackend::remove(const QStringList &ids)
+{
+    QStringList removed;
+    for (const QString &id : ids) {
+        const auto it = std::find_if(m_entries.begin(), m_entries.end(),
+                                     [&id](const QVariantMap &e) { return e.value(QStringLiteral("id")).toString() == id; });
+        if (it == m_entries.end())
+            continue;
+        m_entries.erase(it);
+        m_ownTitles.remove(id);
+        removed.append(id);
+    }
+    if (removed.isEmpty())
+        return;
+    if (removed.size() > MaxPage)
+        removed.clear();
+    send("EntriesChanged", {QStringList(), removed, QStringList()});
+}
+
 bool MockRomsManageBackend::setRole(const QString &role)
 {
     if (role != QLatin1String("admin") && role != QLatin1String("standard") && role != QLatin1String("guest"))

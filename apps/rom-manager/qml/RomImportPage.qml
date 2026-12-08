@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQml.Models
 import RuyaKit
+import "modelSync.js" as ModelSync
 
 // The Import tab (04 §5.6 "Import", RUY-1411, RM-3): the way into the shell's import sheet and the jobs it started.
 // A column 1200 u wide from the content area's top left, in the kit's SettingsPane (it scrolls by whole rows):
@@ -76,35 +77,10 @@ RomPage {
         return out
     }
 
-    // Makes the row model say `wanted`: entries that are there move to their place and are updated, new ones are
-    // inserted, the rest go. An entry is kept by its kind and job, so a delegate (and its focus) outlives an update.
+    // Makes the row model say the entries the list asks for (ModelSync.patch): an entry is kept by its kind and job, so
+    // a delegate (and its focus) outlives an update.
     function sync() {
-        const wanted = entries()
-        for (let i = 0; i < wanted.length; ++i) {
-            const want = wanted[i]
-            let at = -1
-            for (let k = i; k < rowModel.count; ++k) {
-                const have = rowModel.get(k)
-                if (have.entry === want.entry && have.jobId === want.jobId) {
-                    at = k
-                    break
-                }
-            }
-            if (at < 0) {
-                rowModel.insert(i, want)
-            } else {
-                if (at !== i)
-                    rowModel.move(at, i, 1)
-                // Only what changed: a role the chooser reads (`entry`) written again would make a new delegate.
-                const have = rowModel.get(i)
-                for (const role of Object.keys(want)) {
-                    if (have[role] !== want[role])
-                        rowModel.setProperty(i, role, want[role])
-                }
-            }
-        }
-        while (rowModel.count > wanted.length)
-            rowModel.remove(rowModel.count - 1)
+        ModelSync.patch(rowModel, entries(), (have, want) => have.entry === want.entry && have.jobId === want.jobId)
         updateFirstStop()
         Qt.callLater(pane.reflow)
     }

@@ -59,7 +59,9 @@ public:
     // mockFail(member, ""). mockAnswer(status): the shell's answer to the open request; false when none
     // is open. mockOpenRequest(): its id, "" when none. mockReset(): all of it back to the start.
     // mockClear(): an empty collection (a first run's library; the mock starts with five entries), the
-    // systems kept; EntriesChanged names the removed ids (RUY-1408).
+    // systems kept; EntriesChanged names the removed ids (RUY-1408). mockPut(records): adds or changes entries, each
+    // a map with an `id` and any ManageEntry keys (a library of any size, an incomplete set: `available` false;
+    // RUY-1409); mockRemove(ids): removes entries; both send EntriesChanged as the door does.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
@@ -68,6 +70,8 @@ public:
     Q_INVOKABLE QString mockOpenRequest() const;
     Q_INVOKABLE void mockReset();
     Q_INVOKABLE void mockClear();
+    Q_INVOKABLE void mockPut(const QVariantList &records);
+    Q_INVOKABLE void mockRemove(const QStringList &ids);
 
 signals:
     void listEntriesFinished(int call, const QString &status, const QVariantList &entries);

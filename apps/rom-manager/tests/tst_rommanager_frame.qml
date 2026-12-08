@@ -150,18 +150,21 @@ Item {
             compare(tabs.currentIndex, 0)
         }
 
-        // A page with no focus stop rests the focus on the current tab pill, and Down finds nothing to go to.
+        // A page with no focus stop rests the focus on the current tab pill, and Down finds nothing to go to: the Import
+        // tab with no drive and no job.
         function test_a_page_with_no_stop_rests_on_the_tab_pill() {
-            const app = makeApp()                       // the mock's five games: the Systems stub has no row yet
+            const app = makeApp()                       // the mock's five games: the Systems tab has its tiles
             const tabs = child(app, "tabBar")
-            verify(app.page.ready)
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the tiles have the focus")
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Import")
+            tryCompare(app.page, "condition", "empty")
             verify(tabs.activeFocus, "no focus stop: the pill has the focus")
             press(Qt.Key_Down)
             verify(tabs.activeFocus, "Down finds no item")
             press(Qt.Key_Right)
-            compare(tabs.currentIndex, 1)
-            compare(app.page.title, "Import")
-            verify(tabs.activeFocus)
+            compare(tabs.currentIndex, 2)
+            compare(app.page.title, "Settings")
         }
 
         // LB/RB switch the tab, from the pill and from a page, and stop at both ends.
@@ -223,32 +226,32 @@ Item {
 
         // A page pushed over Systems: its title, the Back hint, Back pops it, and a tab switch drops it.
         function test_a_pushed_page_has_back_and_a_tab_switch_drops_it() {
-            RomsManage.mockClear()
             const app = makeApp()
             const tabs = child(app, "tabBar")
-            tryVerify(() => child(app, "stateButton").activeFocus)
+            tryVerify(() => child(app, "systemsGrid").activeFocus)
 
             app.push("system", { title: "PlayStation", systemId: "psx" })
             compare(app.stack.length, 2)
             compare(app.page.title, "PlayStation")
             compare(child(app, "pageTitle").text, "PlayStation")
-            verify(tabs.activeFocus, "a stub with no stop rests the focus on the pill")
-            compare(hintTexts(app).join("|"), "Back|Tabs")
+            compare(hintTexts(app).join("|"), "Details|Back|Tabs")
 
             app.push("game", { title: "Gamma Saga", entryId: "c3" })
             compare(app.stack.length, 3)
             compare(app.page.title, "Gamma Saga")
+            verify(tabs.activeFocus, "a stub with no stop rests the focus on the pill")
+            compare(hintTexts(app).join("|"), "Back|Tabs")
 
             press(Qt.Key_Escape)
             compare(app.page.title, "PlayStation", "Back returns to the page below")
             press(Qt.Key_Backspace)
             compare(app.page.title, "Systems")
             compare(app.stack.length, 1)
-            tryVerify(() => child(app, "stateButton").activeFocus, 2000, "the focus is back on the Systems page's stop")
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the focus is back on the Systems page's stop")
             verify(hintTexts(app).indexOf("Back") < 0)
 
             app.push("system", { title: "PlayStation", systemId: "psx" })
-            press(Qt.Key_PageDown)                       // the pill has the focus: LB/RB switch the tab
+            press(Qt.Key_PageDown)                       // from the page: LB/RB switch the tab
             compare(app.stack.length, 1, "a tab switch drops the pushed pages")
             compare(app.page.title, "Import")
             verify(tabs.activeFocus)
@@ -258,7 +261,7 @@ Item {
         function test_back_on_the_pill_pops_a_pushed_page() {
             const app = makeApp()
             app.push("system", { title: "PlayStation", systemId: "psx" })
-            verify(child(app, "tabBar").activeFocus)
+            child(app, "tabBar").forceActiveFocus()
             press(Qt.Key_Escape)
             compare(app.stack.length, 1)
             compare(app.page.title, "Systems")
@@ -291,7 +294,7 @@ Item {
             press(Qt.Key_Return)
             tryCompare(listSpy, "count", first + 2)
             tryVerify(() => app.page.ready, 2000, "a good answer takes the panel away")
-            tryVerify(() => child(app, "tabBar").activeFocus, 2000, "no stop on the stub: the pill has the focus")
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the focus is given to the page's place: the first tile")
             verify(child(app, "librarySize").visible)
         }
 
@@ -460,7 +463,7 @@ Item {
 
         // ---- the shots ----------------------------------------------------------------------------
 
-        // The three states and the populated stub, EN and TR, at 1080p and 720p. One app per size, the language
+        // The three states, EN and TR, at 1080p and 720p. One app per size, the language
         // switched under it (a second app made while the first holds the scope's focus is created unfocused).
         function test_zz_screenshots() {
             if (!shotsDir)
@@ -468,8 +471,7 @@ Item {
             const setups = [
                 { name: "first-run", focus: "stateButton", prepare: () => RomsManage.mockClear() },
                 { name: "failed", focus: "stateButton", prepare: () => RomsManage.mockFail("ListSystems", "failed") },
-                { name: "not-allowed", focus: "tabBar", prepare: () => RomsManage.mockRole("guest") },
-                { name: "systems", focus: "tabBar", prepare: () => {} }
+                { name: "not-allowed", focus: "tabBar", prepare: () => RomsManage.mockRole("guest") }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {

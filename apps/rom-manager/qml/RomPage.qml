@@ -14,6 +14,10 @@ import RuyaKit
 //   pushRequested(kind, properties)  asks the frame for a page over this one: kind "system" or "game"
 //   leaveRequested()  Up from the page's first row, for a page whose content takes every Up itself (a SettingsPane):
 //               the frame goes to the tab pill
+//   popRequested()  the page has nothing left to show (the last game of a system went): the frame takes it away, and
+//               every page over it, and lands where Back would
+//   retried()   the failed state's Try again was pressed: the page reads again what it shows (the library and the jobs
+//               are read by RomPage itself)
 //
 // The page's content is what its subclass declares inside; it shows while the page is `ready`. Otherwise one
 // RomStatePanel stands in for it (every page has the three states): the first run (`empty`), the door failing
@@ -21,7 +25,9 @@ import RuyaKit
 // default, a page that has an empty state of its own binds it. `firstStop` is the item of the content that
 // takes the focus first.
 //
-// `jobs` (RomJobs) is the app's import jobs, `library` its game library: the frame hands both to every page.
+// `jobs` (RomJobs) is the app's import jobs, `library` its game library: the frame hands both to every page. A page's own
+// words for a state are its `stateTexts` (the system page's failed state says it can't load these games, the tab roots
+// keep "can't reach your game library").
 //
 // A page with a dialog puts it on `overlay` (the frame's layer over the bar, the title and the hint bar) and sets
 // `modal` while it is open, so the hint bar names the dialog's buttons and not the tabs. A page with its own words
@@ -62,6 +68,8 @@ FocusScope {
     signal focusStopChanged()
     signal pushRequested(string kind, var properties)
     signal leaveRequested()
+    signal popRequested()
+    signal retried()
 
     function focusFirst() {
         const stop = ready ? firstStop : panel.stop
@@ -76,6 +84,7 @@ FocusScope {
         library.reload()
         if (jobs)
             jobs.refresh()
+        retried()
     }
 
     // What the page says in `state` for `field` of `stateTexts`, else `fallback`.

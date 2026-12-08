@@ -28,6 +28,9 @@ Item {
     property int installPercent: 0
     // Its files are not there now (a ROM set with a member on an absent drive, RUY-144): the pill says so.
     property bool unavailable: false
+    // Its record has no match in the identification tables (a ROM game with `identified` false, RUY-1409): the pill says
+    // so in `warning`. Unavailable wins over it (a state the player can fix by plugging a drive in comes first).
+    property bool unidentified: false
     // One caption line under the title (a ROM game's system and disc count, 04 §5.6); "" for none.
     property string detail
     // The tile caption (SystemTile, 04 §5.6): the title as a `typeHeadline` name over a 150 u fade, `spaceM` from the
@@ -40,7 +43,8 @@ Item {
     readonly property string stateText: closing ? qsTr("Closing")
                                       : running ? qsTr("Running")
                                       : installing ? qsTr("Installing %1 %").arg(installPercent)
-                                      : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected") : ""
+                                      : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected")
+                                      : unidentified ? qsTr("Not identified", "A card's state pill: the ROM game has no match in the game database yet") : ""
 
     implicitWidth: Theme.cardWidthShelf * u
     implicitHeight: Theme.cardArtHeight(width)      // stays 16:9 when a grid or row sets the width
@@ -142,7 +146,8 @@ Item {
             visible: card.stateText.length > 0
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
             text: card.stateText
-            kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info" : "neutral"
+            kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"
+                : card.unavailable ? "neutral" : card.unidentified ? "warning" : "neutral"
         }
     }
 

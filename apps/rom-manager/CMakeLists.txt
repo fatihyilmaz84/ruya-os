@@ -45,6 +45,9 @@ qt_add_qml_module(rommanager
         qml/RomSettings.qml
         qml/RomPage.qml
         qml/RomStatePanel.qml
+        qml/RomGrid.qml
+        qml/RomEntries.qml
+        qml/modelSync.js
         qml/RomSystemsPage.qml
         qml/RomImportPage.qml
         qml/RomSettingsPage.qml
