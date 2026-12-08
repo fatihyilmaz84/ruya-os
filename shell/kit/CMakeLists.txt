@@ -97,6 +97,7 @@ qt_add_qml_module(ruyakit
         qml/AppArt.qml
         qml/ArtCard.qml
         qml/SystemTile.qml
+        qml/RowGrid.qml
         qml/SettingsPane.qml
         qml/TabBar.qml
         qml/DialogCard.qml

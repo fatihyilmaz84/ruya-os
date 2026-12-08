@@ -1,0 +1,83 @@
+import QtQuick
+import RuyaKit
+
+// The grid of art cards and tiles that scrolls by whole rows (04 §5.2 "Art card, hero", §5.6; RUY-1409): the one home of
+// the column rule, the glow room and the scroll rule that the shell's `ArtGrid` (the Games and Apps pages) and the ROM
+// Manager's `RomGrid` (its tiles and game cards) share. A subclass gives the place, the item size and the delegate and
+// handles the keys.
+//
+//   columns    as many as fit `placeWidth` (4 at 1080p); `inset` is where they start in the place: 0, or with `split` half
+//              of the leftover width (the cards' x 124 in a 1728 u place), the subclass puts the grid there
+//   glow room  the grid is `glowPad` wider than its columns and `glowPadV` higher than its place on each side, so the glow of
+//              an item at an edge is not cut off (04 §3.8); above and below the free gap is `spaceM` only (the heading, the
+//              hint bar), so the glow is clipped there
+//   rows       it scrolls by whole rows, just far enough that the focused item lies above the hint shade (`clearBottom`,
+//              RUY-1336), and an item that is not whole in that clear zone, the row beyond the whole ones, is a peek item
+//              (`peeks()`: the owner draws it at `peekOpacity`, the scroll cue), never the focused one
+//
+// `itemWidth`, `itemHeight`, `gap` and `topPad` are design units; the grid scales them by `u`. The first row rests
+// `topPad` below the glow room's top (0: the first row starts where the place does).
+GridView {
+    id: grid
+
+    property real u: 1
+    // The width of the place the grid fills: `columns` is what fits in it.
+    property real placeWidth: 0
+    property real itemWidth: Theme.cardWidthHero
+    property real itemHeight: Theme.cardArtHeight(Theme.cardWidthHero)
+    property real gap: Theme.cardGap
+    property real topPad: 0
+    // The leftover width is split left and right (else the columns start at the left of the place).
+    property bool split: false
+
+    readonly property real cellGap: gap * u
+    readonly property real glowPad: Theme.glowPad * u
+    readonly property real glowPadV: Math.min(Theme.glowPad, Theme.spaceM) * u
+    readonly property int columns: Math.max(1, Math.floor((placeWidth + cellGap) / (itemWidth * u + cellGap)))
+    // The fade of the hint shade: `spaceXxl` above the content's bottom (HintShade; `Shell.qml` reads the same token).
+    readonly property real shadeReach: Theme.spaceXxl * u
+    // The clear zone ends where the shade starts: an item the shade reaches is dim and its caption (at its foot) would sit
+    // in the fade, so the grid scrolls until the focused item's foot is above it.
+    readonly property real clearBottom: height - glowPadV - shadeReach
+    // The rows that lie whole in the clear zone, from the top margin down (at least one).
+    readonly property int wholeRows: Math.max(1, Math.floor((clearBottom - topMargin - itemHeight * u) / cellHeight) + 1)
+    // Where the first row rests: `contentY` is always this plus a whole number of rows.
+    readonly property real restY: originY - topMargin
+    // Where the columns start inside the place.
+    readonly property real inset: split ? Math.max(0, (placeWidth - (columns * cellWidth - cellGap)) / 2) : 0
+
+    // An item the clip or the shade cuts, not the current one (the grid scrolls that into the clear zone).
+    function peeks(itemY, itemH, current) {
+        return !current && (itemY - contentY < glowPadV - 1 || itemY + itemH - contentY > clearBottom + 1)
+    }
+
+    // Scrolls by whole rows so the current item lies whole above the shade and below the top: the view moves only when
+    // it must, never to a fraction of a row, and not past the last row.
+    function scrollToCurrent() {
+        if (currentIndex < 0 || count === 0 || height <= 0)
+            return
+        const row = Math.floor(currentIndex / columns)
+        const lastRow = Math.floor((count - 1) / columns)
+        const shown = Math.round((contentY - restY) / cellHeight)
+        const lowest = Math.max(0, lastRow - wholeRows + 1)
+        const top = row < shown ? row : Math.max(shown, row - wholeRows + 1)
+        contentY = restY + Math.max(0, Math.min(top, lowest)) * cellHeight
+    }
+
+    width: columns * cellWidth - cellGap + 2 * glowPad
+    clip: true
+    leftMargin: glowPad
+    topMargin: glowPadV + topPad * u
+    // The last whole row may rest at the top of the view's last page, so the view can scroll that far.
+    bottomMargin: Math.max(0, height - topMargin - wholeRows * cellHeight)
+    cellWidth: itemWidth * u + cellGap
+    cellHeight: itemHeight * u + cellGap
+    keyNavigationEnabled: true
+    highlightMoveDuration: 0
+
+    onCurrentIndexChanged: scrollToCurrent()
+    // A change of the list or the room: after the bindings that derive from it (`wholeRows`, `restY`) have settled.
+    onCountChanged: Qt.callLater(scrollToCurrent)
+    onHeightChanged: Qt.callLater(scrollToCurrent)
+    onColumnsChanged: Qt.callLater(scrollToCurrent)
+}
