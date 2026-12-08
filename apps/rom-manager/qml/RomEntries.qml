@@ -1,0 +1,98 @@
+import QtQuick
+import RuyaPlatform
+
+// The games of one system as the door lists them (ListEntries, RUY-1409): what the system page reads. It asks for
+// pages of `pageSize` (the door's limit, 500: it answers no more than that, whatever the call asks) and keeps the rows
+// it has as one list of records; the page puts them in its grid.
+//
+//   reload()    reads again what is loaded, page after page from offset 0, as many pages as are loaded (one call while
+//               the system holds up to 500 games), and replaces the list when the last has come: at start, on
+//               EntriesChanged and by the page's Try again
+//   loadMore()  the next page, when the last one was full
+//
+// Only the newest call counts: a reply to an older call is dropped (the library's rule, RomLibrary), so a slow answer
+// never replaces a newer one, and a reload that starts supersedes the one before it. A page that arrives is added
+// without the entries the list (or the reload) already has: a game added meanwhile shifts the pages by one, and the
+// next reload reads the whole range again.
+QtObject {
+    id: entries
+
+    property string systemId
+    // The records (ManageEntry), in the door's order.
+    property var list: []
+    // The status word of the last answer ("" before the first), as the service sent it.
+    property string status: ""
+    // "failed" or "not-allowed" when the last answer was neither ok nor a reason to wait, else "".
+    readonly property string problem: status === "" || status === "ok" ? "" : (status === "not-allowed" ? "not-allowed" : "failed")
+    // The first answer has come.
+    property bool loaded: false
+    // The last page was full, so the door may hold more.
+    property bool more: false
+    readonly property int pageSize: 500
+
+    // The newest call, 0 while none is open.
+    property int call: 0
+    // What a reload has read so far (null: no reload is under way) and how many rows it is to read.
+    property var gathered: null
+    property int target: 0
+
+    function ask(offset) {
+        call = RomsManage.listEntries({ system: systemId }, offset, pageSize)
+    }
+
+    function reload() {
+        gathered = []
+        target = Math.max(1, Math.ceil(list.length / pageSize)) * pageSize
+        ask(0)
+    }
+
+    function loadMore() {
+        if (more && call === 0) {
+            gathered = null
+            ask(list.length)
+        }
+    }
+
+    // `rows` followed by the records it does not have yet, by id.
+    function joined(rows, records) {
+        const have = new Set(rows.map(e => e.id))
+        return rows.concat(records.filter(e => !have.has(e.id)))
+    }
+
+    property Connections door: Connections {
+        target: RomsManage
+
+        function onListEntriesFinished(reply, status, records) {
+            if (reply !== entries.call)
+                return
+            entries.call = 0
+            entries.status = status
+            if (status !== "ok") {
+                entries.gathered = null
+                entries.more = false
+                return
+            }
+            const full = records.length === entries.pageSize
+            if (entries.gathered === null) {
+                entries.list = entries.joined(entries.list, records)
+            } else {
+                entries.gathered = entries.joined(entries.gathered, records)
+                if (full && entries.gathered.length < entries.target) {
+                    entries.ask(entries.gathered.length)
+                    return
+                }
+                entries.list = entries.gathered
+                entries.gathered = null
+            }
+            entries.more = full
+            entries.loaded = true
+        }
+
+        // The collection changed (an import, a delete, a fixed match): the loaded rows are read again.
+        function onEntriesChanged() {
+            entries.reload()
+        }
+    }
+
+    Component.onCompleted: reload()
+}

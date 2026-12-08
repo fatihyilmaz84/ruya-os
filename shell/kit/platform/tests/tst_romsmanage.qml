@@ -345,4 +345,48 @@ TestCase {
         RomsManage.mockReset()
         compare(ask("listEntries", {}, 0, 100)[2].length, 5, "mockReset brings the five entries back")
     }
+
+    // mockPut() and mockRemove() (RUY-1409): a library of any size and an incomplete set for an app's tests; a
+    // registered connection hears the added, changed and removed ids as the door sends them.
+    function test_mock_put_and_remove_edit_the_collection() {
+        registerConnection()
+        const fresh = "f6000000000000000000000000000006"
+        RomsManage.mockPut([{ id: fresh, title: "Zeta Zone", system: "psx", discs: 2, available: false }])
+        const entry = ask("listEntries", { system: "psx" }, 0, 100)[2].find(e => e.id === fresh)
+        verify(entry, "the new entry is listed")
+        compare(entry.title, "Zeta Zone")
+        compare(entry.discs, 2)
+        compare(entry.available, false)
+        compare(entry.identified, true, "a new entry starts identified")
+        compare(entry.members.length, 1, "and with one file")
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][0], [fresh])
+        compare(entriesSpy.signalArguments[0][2], [])
+
+        RomsManage.mockPut([{ id: fresh, available: true }, { id: "not an id" }])
+        tryCompare(entriesSpy, "count", 2)
+        compare(entriesSpy.signalArguments[1][0], [])
+        compare(entriesSpy.signalArguments[1][2], [fresh], "a known id is changed, an invalid one ignored")
+        const changed = ask("listEntries", { ids: [fresh] }, 0, 10)[2][0]
+        compare(changed.available, true)
+        compare(changed.title, "Zeta Zone", "what the record does not name is kept")
+
+        RomsManage.mockRemove([fresh, beta, "0".repeat(32)])
+        tryCompare(entriesSpy, "count", 3)
+        compare(entriesSpy.signalArguments[2][1].slice().sort(), [beta, fresh].sort())
+        compare(ask("listEntries", {}, 0, 100)[2].length, 4)
+        RomsManage.mockRemove(["0".repeat(32)])
+        compare(ask("listEntries", {}, 0, 100)[2].length, 4)
+        compare(entriesSpy.count, 3, "an unknown id removes nothing and says nothing")
+
+        // More than 500 named: "list again", all three empty.
+        const many = []
+        for (let i = 0; i < 501; ++i)
+            many.push({ id: String(i).padStart(32, "0"), title: "Bulk " + i, system: "nes" })
+        RomsManage.mockPut(many)
+        tryCompare(entriesSpy, "count", 4)
+        compare([0, 1, 2].map(i => entriesSpy.signalArguments[3][i].length), [0, 0, 0])
+        compare(ask("listEntries", { system: "nes" }, 0, 500)[2].length, 500, "a page is 500")
+        compare(ask("listEntries", { system: "nes" }, 500, 500)[2].length, 3, "and the rest is the next page")
+    }
 }

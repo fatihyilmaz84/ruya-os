@@ -7,22 +7,16 @@ import RuyaShell
 // One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys, the launch rule and the
 // state of a card, so a page only says which ids it lists, where the grid sits and what Up from its top row does.
 //
-// The grid is `glowPad` larger than its place on every side, so the glow of a card at an edge is not cut off (04 §3.8).
-// Above and below the free gap is only `spaceM` (the filter row, the hint bar): the grid extends that far and no more,
-// so no card is drawn over the hint bar; the glow is clipped there. The grid scrolls by whole rows, just far enough that
-// the focused card lies above the Shell's hint shade (`clearBottom`, RUY-1336); a card that is not whole in that clear
-// zone, the row that lies beyond the first or last whole row, is drawn at `peekOpacity` (the scroll cue of the
-// Settings pane), never the focused one.
+// The columns, the glow room and the scroll by whole rows (with the peek cue) are the kit's `RowGrid`, which the ROM
+// Manager's grids use too; this file adds what the shell's pages need: the ids, the keys, the launch rule and the state of
+// a card.
 //
 // Accept starts the item (Library.launch; the shell shows the launch splash and starts it, T-147, or resumes a running
 // one); an item with no launch path through Session1 (a Steam game) has no Play, so Accept asks for its details
 // (`detailsRequested`). A long Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
-GridView {
+RowGrid {
     id: grid
 
-    property real u: 1
-    // The width of the place the grid fills: `columns` is what fits in it.
-    property real placeWidth: 0
     // Ids of the items to show; a list of ids keeps the grid from rebuilding on unrelated changes.
     property var ids: []
     // The page's surface name for the Options menu ("games", "apps"), and the prefix of its cards' object names.
@@ -39,23 +33,8 @@ GridView {
     // An app draws its own icon on the tint when it has no picture (04 §5.6); a game keeps the letter.
     property bool iconFallback: false
 
-    readonly property real gap: Theme.cardGap * u
-    readonly property real cardWidth: Theme.cardWidthHero * u
-    readonly property real glowPad: Theme.glowPad * u
-    readonly property real glowPadV: Math.min(Theme.glowPad, Theme.spaceM) * u
-    readonly property int columns: Math.max(1, Math.floor((placeWidth + gap) / (cardWidth + gap)))
-    readonly property real cardHeight: Theme.cardArtHeight(cardWidth)
-
-    // The clear zone (RUY-1336, 04 §5): the Shell's hint shade (`hintShade`) fades the content out over the last
-    // `spaceXxl` above the page's content bottom, which lies `glowPadV` above the grid's own bottom. A card the shade
-    // reaches is dim and its caption (at the card's foot) would sit in the fade, so the grid scrolls by whole rows until
-    // the focused card's foot is above it, and a card the clip or the shade cuts is a peek card.
-    readonly property real shadeReach: Theme.spaceXxl * u
-    readonly property real clearBottom: height - glowPadV - shadeReach
-    // The rows that lie whole in the clear zone, from the top margin down (at least one).
-    readonly property int wholeRows: Math.max(1, Math.floor((clearBottom - topMargin - cardHeight) / cellHeight) + 1)
-    // Where the first row rests: `contentY` is always this plus a whole number of rows.
-    readonly property real restY: originY - topMargin
+    readonly property real cardWidth: itemWidth * u
+    readonly property real cardHeight: itemHeight * u
 
     // The item under the cursor has an Options menu with at least one row: the hint bar offers Options (02 §1.7). An
     // item with an empty menu gets no Options hint; its Menu key still opens the empty menu.
@@ -95,19 +74,6 @@ GridView {
         launch(ids[currentIndex])
     }
 
-    // Scroll by whole rows so the current card lies whole above the shade's fade and below the top: the view moves
-    // only when it must (the row left the clear zone), never to a fraction of a row, and not past the last row.
-    function scrollToCurrent() {
-        if (currentIndex < 0 || count === 0 || height <= 0)
-            return
-        const row = Math.floor(currentIndex / columns)
-        const lastRow = Math.floor((count - 1) / columns)
-        const shown = Math.round((contentY - restY) / cellHeight)
-        const lowest = Math.max(0, lastRow - wholeRows + 1)
-        const top = row < shown ? row : Math.max(shown, row - wholeRows + 1)
-        contentY = restY + Math.max(0, Math.min(top, lowest)) * cellHeight
-    }
-
     // An item left the list (an uninstall, RUY-499): the cursor goes to the card now at its place, else the last.
     function focusNear(index) {
         currentIndex = Math.max(0, Math.min(index, count - 1))
@@ -116,28 +82,14 @@ GridView {
 
     Accessible.role: Accessible.List
     Accessible.name: currentItem ? currentItem.Accessible.name : heading
-    width: columns * cellWidth - gap + 2 * glowPad
-    clip: true
     focus: true
-    leftMargin: glowPad
-    topMargin: glowPadV + Theme.spaceS * u
-    // The last whole row may rest at the top of the view's last page, so the view can scroll that far.
-    bottomMargin: Math.max(0, height - topMargin - wholeRows * cellHeight)
-    cellWidth: cardWidth + gap
-    cellHeight: cardHeight + gap
-    keyNavigationEnabled: true
-    highlightMoveDuration: 0
+    topPad: Theme.spaceS
     model: ids
     onCurrentIndexChanged: {
         hold.cancel()
-        scrollToCurrent()
         if (activeFocus)
             Sfx.navigate()
     }
-    // A change of the list or the room: after the bindings that derive from it (`wholeRows`, `restY`) have settled.
-    onCountChanged: Qt.callLater(scrollToCurrent)
-    onHeightChanged: Qt.callLater(scrollToCurrent)
-    onColumnsChanged: Qt.callLater(scrollToCurrent)
 
     delegate: ArtCard {
         id: card
@@ -148,8 +100,7 @@ GridView {
         readonly property string runStateNow: grid.runState ? grid.runState(modelData) : ""
         // Not whole in the clear zone (cut by the clip above or reaching into the shade's fade below): the row beyond the
         // whole ones (the scroll cue). The focused card never is: the grid scrolls it into the clear zone.
-        readonly property bool peek: !GridView.isCurrentItem
-            && (y - grid.contentY < grid.glowPadV - 1 || y + height - grid.contentY > grid.clearBottom + 1)
+        readonly property bool peek: grid.peeks(y, height, GridView.isCurrentItem)
 
         objectName: grid.cardPrefix + modelData
         u: grid.u

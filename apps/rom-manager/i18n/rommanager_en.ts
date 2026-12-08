@@ -29,12 +29,12 @@
         <translation>Copying from the drive stops.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+13"/>
         <source>Keep importing</source>
         <translation>Keep importing</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+8"/>
         <source>Cancel import</source>
         <translation>Cancel import</translation>
     </message>
@@ -42,7 +42,7 @@
 <context>
     <name>RomImportPage</name>
     <message>
-        <location filename="../qml/RomImportPage.qml" line="+31"/>
+        <location filename="../qml/RomImportPage.qml" line="+32"/>
         <location line="+6"/>
         <source>Import</source>
         <translation>Import</translation>
@@ -63,7 +63,7 @@
         <translation>Only the profile that started this import, or an admin, can cancel it.</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="+98"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -73,7 +73,7 @@
         <translation>A drive is plugged in. You choose what to copy.</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+25"/>
         <source>Imports</source>
         <translation>Imports</translation>
     </message>
@@ -230,7 +230,7 @@
 <context>
     <name>RomManagerApp</name>
     <message>
-        <location filename="../qml/RomManagerApp.qml" line="+32"/>
+        <location filename="../qml/RomManagerApp.qml" line="+34"/>
         <source>ROM Manager</source>
         <translation>ROM Manager</translation>
     </message>
@@ -260,7 +260,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+170"/>
+        <location line="+182"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -278,13 +278,13 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+52"/>
+        <location filename="../qml/RomPage.qml" line="+58"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+54"/>
+        <location line="+57"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -372,18 +372,18 @@
         <translation>Could not change this. Try again.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+9"/>
         <source>%1</source>
         <comment>A storage figure, a count or a size, already written for the language</comment>
         <translation>%1</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+40"/>
         <source>Download artwork and game info</source>
         <translation>Download artwork and game info</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+18"/>
         <source>Artwork is looked up online by game name. Your files never leave the console.</source>
         <translation>Artwork is looked up online by game name. Your files never leave the console.</translation>
     </message>
@@ -439,11 +439,43 @@
     </message>
 </context>
 <context>
+    <name>RomSystemPage</name>
+    <message>
+        <location filename="../qml/RomSystemPage.qml" line="+27"/>
+        <source>Details</source>
+        <translation>Details</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>ROM Manager can&apos;t load these games.</source>
+        <translation>ROM Manager can&apos;t load these games.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+48"/>
+        <source>%1 · %n disc(s)</source>
+        <comment>A game card&apos;s second line: the system, then how many discs the set has</comment>
+        <translation>
+            <numerusform>%1 · %n disc</numerusform>
+            <numerusform>%1 · %n discs</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>RomSystemsPage</name>
     <message>
-        <location filename="../qml/RomSystemsPage.qml" line="+6"/>
+        <location filename="../qml/RomSystemsPage.qml" line="+21"/>
         <source>Systems</source>
         <translation>Systems</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Open</translation>
     </message>
 </context>
 </TS>

@@ -1,7 +1,91 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import RuyaKit
 
-// One system, pushed over the Systems tab (04 §5.6 "One system", RUY-1569): a stub until RM-1 (RUY-1409) draws the
-// grid of its games. The title is the system's name; the frame creates it with `systemId` and `title`.
+// One system, pushed over the Systems tab (04 §5.6 "One system", RUY-1409, RM-1): the grid of its games, cards 400 x 225 u
+// (`cardWidthHero`) `cardGap` apart, 4 columns with the leftover width split left and right (x 124 at 1080p), from y 258,
+// whole rows, the next row peeking (RomGrid). The frame creates it with `systemId` and `title` (the system's name). A card
+// is an ArtCard: the tint of the entry's id with the title's first letter until the door serves art, the title, and under
+// it the system's name, with " · 2 discs" for a set (the record's `discs`, one disc: the system alone); a pill says
+// Unavailable (a set with a member on a drive that is away) or, if that does not hold, Not identified. A set is one card.
+//
+// The games are RomEntries: ListEntries by system, pages of 500, read again when EntriesChanged says the collection
+// changed. The grid keeps its rows by entry id (RomGrid.apply), so the focus stays on its card through every change; when
+// the focused card goes the next one takes it, else the previous one; when the last game goes the page asks the frame
+// to take it away (`popRequested`) and the frame lands on the Systems tab. Within one row of the last card the next
+// page is read.
+//
+// A opens the game over this page (`pushRequested("game", ...)`); Back (the frame's) returns to the Systems tab with the
+// system's tile focused. ListEntries failing is this page's failed state ("ROM Manager can't load these games.", the
+// status word, Try again, which reads the library and the games again); the door refusing the profile mid-session is the
+// not-allowed state.
 RomPage {
+    id: page
+
     property string systemId
+    // The games the grid shows (the page's tests read the open call).
+    readonly property RomEntries games: entries
+
+    readyHints: [{ action: "accept", text: qsTr("Details") }]
+    condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : "ready")
+    firstStop: grid
+    stateTexts: ({
+        failed: {
+            sentence: qsTr("ROM Manager can't load these games."),
+            detail: qsTr("Details: %1").arg(entries.problem !== "" ? entries.status : library.status)
+        }
+    })
+
+    // The rows the games ask for, in the door's order: every role every time (a ListModel takes its roles from what it
+    // is given).
+    function cards() {
+        return entries.list.map(e => ({ entryId: e.id, title: e.title, discs: e.discs, available: e.available, identified: e.identified }))
+    }
+
+    function sync() {
+        grid.apply(cards(), "entryId")
+        if (entries.loaded && entries.list.length === 0)
+            popRequested()
+        else
+            grid.checkEnd()
+    }
+
+    onRetried: entries.reload()
+
+    RomEntries {
+        id: entries
+        systemId: page.systemId
+        onListChanged: page.sync()
+    }
+
+    RomGrid {
+        id: grid
+        objectName: "entriesGrid"
+        u: page.u
+        split: true
+        onTopReached: page.leaveRequested()
+        onEndNear: entries.loadMore()
+        onActivated: index => {
+            const row = grid.items.get(index)
+            page.pushRequested("game", { entryId: row.entryId, title: row.title })
+        }
+
+        delegate: ArtCard {
+            id: card
+
+            required property var model
+
+            objectName: "entryCard_" + card.model.entryId
+            u: grid.u
+            width: grid.itemWidth * grid.u
+            itemId: card.model.entryId
+            title: card.model.title
+            detail: card.model.discs > 1 ? qsTr("%1 · %n disc(s)", "A game card's second line: the system, then how many discs the set has", card.model.discs).arg(page.title) : page.title
+            unavailable: !card.model.available
+            unidentified: !card.model.identified
+            focused: GridView.isCurrentItem && GridView.view.activeFocus
+            opacity: grid.peeks(card.y, card.height, GridView.isCurrentItem) ? Theme.peekOpacity : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+        }
+    }
 }

@@ -21,6 +21,8 @@ import RuyaPlatform
 // the focus left (remembered here); a page with no focus stop rests the focus on the pill. Back pops a pushed page;
 // at a tab root it is accepted and does nothing (never a quit: the Guide is the way out, and it is the shell's:
 // the Home key is not handled here). A tab switch drops the pages pushed over the tab it leaves.
+// A page that has nothing left to show asks to be taken away (`popRequested`): the frame drops it and every page over
+// it and lands where Back would.
 //
 // The library (RomLibrary) is read once at start and again when the collection changes; the first page is made
 // when it has answered, so no page opens on a state it will leave a moment later.
@@ -66,6 +68,7 @@ FocusScope {
         item.visible = false
         item.pushRequested.connect(root.push)
         item.leaveRequested.connect(root.leaveToTab)
+        item.popRequested.connect(() => root.popTo(item))
         item.focusStopChanged.connect(() => root.settleFocus(item))
         return item
     }
@@ -117,10 +120,19 @@ FocusScope {
         if (!pushed)
             return
         Sfx.back()
-        const top = stack[stack.length - 1]
+        popTo(stack[stack.length - 1])
+    }
+
+    // Takes `item` away with every page over it (a page asked for it: it has nothing left to show) and gives the focus to
+    // the page below, as Back does. The root of a tab stays.
+    function popTo(item) {
+        const at = stack.indexOf(item)
+        if (at < 1)
+            return
+        const dropped = stack.slice(at)
         returnItem = null
-        setStack(stack.slice(0, -1))
-        dropPages([top])
+        setStack(stack.slice(0, at))
+        dropPages(dropped)
         focusPage()
     }
 

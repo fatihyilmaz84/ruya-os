@@ -55,6 +55,13 @@ public:
     // Empties the collection (a first run's library): no entry, the systems stay; EntriesChanged names the
     // removed ids, as a Delete's does.
     void clear();
+    // Adds or changes entries: each record needs an `id` (32 hex digits) and may carry any ManageEntry key (title,
+    // system, discs, available, identified, members, missing, ...); a new id starts from a one-file single ROM, a known
+    // id keeps what the record does not name. EntriesChanged names the added and the changed ids (all three empty
+    // when more than 500 are named, as the door sends it). Tests only: a library of any size, an incomplete set.
+    void put(const QVariantList &records);
+    // Removes the entries with these ids (an unknown id is ignored); EntriesChanged names the removed ones.
+    void remove(const QStringList &ids);
 
 private:
     struct Request

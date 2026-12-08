@@ -1,0 +1,744 @@
+import QtQuick
+import QtTest
+import RuyaKit
+import RuyaPlatform
+import RomManager
+
+// The ROM Manager's Systems tab and one system's grid (RUY-1409, RM-1; 04 §5.6 "Systems" and "One system"), on the mock
+// backends. The cases are the ones the ticket and its review name: empty, one system, many systems and games, a set card,
+// an incomplete set, a changed signal while a card is focused (the focus follows the id), paging at the door's 500, the
+// failed and not-allowed states of the system page, held A and Back, and what the player pays for opening each (calls).
+// The screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`' (rommanager-systems-*, -grid-set-*, -grid-gone-*).
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    Component {
+        id: appComponent
+        RomManagerApp {
+            focus: true
+        }
+    }
+
+    SignalSpy {
+        id: registerSpy
+        target: Lifecycle
+        signalName: "registerInstanceFinished"
+    }
+    SignalSpy {
+        id: systemsSpy
+        target: RomsManage
+        signalName: "listSystemsFinished"
+    }
+    SignalSpy {
+        id: entriesSpy
+        target: RomsManage
+        signalName: "listEntriesFinished"
+    }
+    SignalSpy {
+        id: driveSpy
+        target: RomsManage
+        signalName: "importAvailableFinished"
+    }
+
+    TestCase {
+        id: testCase
+        name: "RomManagerSystems"
+        when: windowShown
+
+        // The mock's entries (MockRomsManageBackend): a NES game and an unidentified dump, a Mega Drive game, a two-disc
+        // PlayStation set and a file with no system.
+        readonly property string alpha: "a1000000000000000000000000000001"
+        readonly property string dump: "d4000000000000000000000000000004"
+        readonly property string beta: "b2000000000000000000000000000002"
+        readonly property string gamma: "c3000000000000000000000000000003"
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            hooks.setLanguage("en")
+            Lifecycle.mockReset()
+            RomsManage.mockReset()
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, driveSpy])
+                spy.clear()
+        }
+
+        function makeApp(w, h) {
+            const app = createTemporaryObject(appComponent, host, { width: w ?? 1920, height: h ?? 1080 })
+            verify(app, "the app was created")
+            tryVerify(() => app.page !== null, 2000, "the first page is made")
+            tryCompare(registerSpy, "count", 1)   // the mock sends its signals to a registered app only
+            return app
+        }
+
+        function child(app, name) {
+            const item = findChild(app, name)
+            verify(item, name + " exists")
+            return item
+        }
+
+        function press(key) {
+            keyClick(key)
+        }
+
+        function hintTexts(app) {
+            return app.hints.map(h => h.text)
+        }
+
+        // The 32-digit id of the n-th generated entry (decimal digits are hex digits too).
+        function idOf(n) {
+            return String(4096 + n).padStart(32, "0")
+        }
+
+        // The Systems tab with its grid focused.
+        function systemsApp(w, h) {
+            const app = makeApp(w, h)
+            const grid = child(app, "systemsGrid")
+            tryVerify(() => grid.activeFocus, 2000, "the grid has the focus")
+            return app
+        }
+
+        // One system's page, pushed from its tile and with its grid focused.
+        function openSystem(app, id) {
+            const grid = child(app, "systemsGrid")
+            grid.currentIndex = grid.indexOfKey("systemId", id)
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            const cards = child(app, "entriesGrid")
+            tryVerify(() => cards.activeFocus && cards.count > 0, 2000, "the card grid has the focus")
+            return cards
+        }
+
+        // Where an item of a grid lies in the app, its own scale left out (a focused card is scaled).
+        function placeOf(app, grid, item) {
+            const origin = grid.mapToItem(app, 0, 0)
+            return { x: origin.x + item.x - grid.contentX, y: origin.y + item.y - grid.contentY }
+        }
+
+        function systemRecords(counts) {
+            return counts.map((n, i) => ({ id: "sys" + i, name: "System " + String.fromCharCode(65 + i), entries: n, bytes: 1000 * n }))
+        }
+
+        // Replaces what the library knows of the systems (the door's ListSystems answer, as the frame's tests do).
+        function answerSystems(app, records) {
+            RomsManage.listSystemsFinished(app.page.library.listCall, "ok", records)
+        }
+
+        // ---- the Systems tab -----------------------------------------------------------------------
+
+        // The mock's three systems with games, as the library orders them (entries descending, then name), the first
+        // tile focused, the hints and the count words ("1 game", "2 games").
+        function test_the_tiles_are_the_systems_with_games_in_order() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            compare(grid.count, 3)
+            compare(grid.items.get(0).systemId, "nes")
+            compare(grid.items.get(0).name, "Nintendo Entertainment System")
+            compare(grid.items.get(1).systemId, "megadrive", "one game each: by name")
+            compare(grid.items.get(2).systemId, "psx")
+            compare(grid.currentIndex, 0, "the focus starts on the first tile")
+            tryVerify(() => findChild(app, "systemTile_nes") !== null)
+            compare(findChild(findChild(app, "systemTile_nes"), "artCardDetail").text, "2 games")
+            compare(findChild(findChild(app, "systemTile_psx"), "artCardDetail").text, "1 game")
+            compare(findChild(findChild(app, "systemTile_nes"), "artCardPill").visible, false, "the count only: no badge")
+            compare(hintTexts(app).join("|"), "Open|Tabs")
+            compare(app.page.title, "Systems")
+        }
+
+        // One system with one game: one tile, the focus on it; A opens the system, whose title is its name.
+        function test_one_system_has_one_tile() {
+            RomsManage.mockClear()
+            RomsManage.mockPut([{ id: idOf(1), title: "Lone Game", system: "psx" }])
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            compare(grid.count, 1)
+            compare(grid.items.get(0).systemId, "psx")
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            compare(app.page.title, "PlayStation")
+            compare(app.page.systemId, "psx")
+        }
+
+        // The numbers of the canvas (Rm-sys): tiles 400 x 260, 36 apart, 4 columns from x 96, rows at y 258 and 554, the
+        // third row peeking and clipped at 962; at 720p the same at 2/3.
+        function test_tile_geometry_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
+        }
+        function test_tile_geometry(data) {
+            const app = makeApp(data.w, data.h)
+            const u = data.h / 1080
+            const grid = child(app, "systemsGrid")
+            answerSystems(app, systemRecords([30, 28, 26, 24, 22, 20, 18, 16, 14, 12]))
+            tryCompare(grid, "count", 10)
+            tryVerify(() => findChild(app, "systemTile_sys9") !== null, 2000, "the third row exists")
+            compare(grid.columns, 4)
+            compare(grid.wholeRows, 2)
+            const at = (id) => placeOf(app, grid, child(app, "systemTile_" + id))
+            fuzzyCompare(at("sys0").x, 96 * u, 0.5, "the first column starts at the safe area (x 96)")
+            fuzzyCompare(at("sys0").y, 258 * u, 0.5, "the first row starts at y 258, no glow offset")
+            fuzzyCompare(at("sys1").x - at("sys0").x, (400 + 36) * u, 0.5, "tiles 36 apart")
+            fuzzyCompare(at("sys4").y, 554 * u, 0.5, "the second row at y 554")
+            fuzzyCompare(at("sys8").y, 850 * u, 0.5, "the third row below it")
+            const tile = child(app, "systemTile_sys1")
+            fuzzyCompare(tile.width, 400 * u, 0.5)
+            fuzzyCompare(tile.height, 260 * u, 0.5)
+            compare(tile.opacity, 1)
+            compare(child(app, "systemTile_sys0").opacity, 1)
+            tryCompare(child(app, "systemTile_sys8"), "opacity", Theme.peekOpacity, 2000, "the third row peeks")
+            tryCompare(child(app, "systemTile_sys5"), "opacity", 1, 2000, "the second row is whole")
+        }
+
+        // Down to the third row scrolls by whole rows; the focus stays on the tile the player moved to.
+        function test_the_grid_scrolls_by_whole_rows() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            answerSystems(app, systemRecords([30, 28, 26, 24, 22, 20, 18, 16, 14, 12]))
+            tryCompare(grid, "count", 10)
+            const first = grid.contentY
+            press(Qt.Key_Down)
+            compare(grid.currentIndex, 4)
+            compare(grid.contentY, first, "the second row is whole: no scroll")
+            press(Qt.Key_Down)
+            compare(grid.currentIndex, 8)
+            tryVerify(() => grid.contentY > first, 2000, "the third row scrolled into view")
+            compare(Math.round((grid.contentY - first) / grid.cellHeight), 1, "by one whole row")
+            press(Qt.Key_Up)
+            press(Qt.Key_Up)
+            compare(grid.currentIndex, 0)
+            tryCompare(grid, "contentY", first)
+        }
+
+        // A tile whose count goes from 0 to n appears, one that goes to 0 leaves, and the order follows the counts
+        // (entries descending): the focus stays on its tile by id when others move around it.
+        function test_tiles_come_and_go_with_their_counts_and_the_focus_follows_the_id() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            grid.currentIndex = 2                                   // PlayStation
+            compare(grid.currentKey("systemId"), "psx")
+            RomsManage.mockRemove([gamma])                           // psx goes to 0
+            tryCompare(grid, "count", 2)
+            compare(grid.currentKey("systemId"), "megadrive", "the focused tile left: the previous one, it was the last")
+            verify(grid.activeFocus)
+            RomsManage.mockPut([{ id: gamma, system: "psx" }])       // and comes back
+            tryCompare(grid, "count", 3)
+            compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
+            compare(grid.items.get(2).systemId, "psx")
+
+            RomsManage.mockPut([{ id: idOf(2), title: "M2", system: "megadrive" }, { id: idOf(3), title: "M3", system: "megadrive" }])
+            tryVerify(() => grid.items.get(0).systemId === "megadrive", 2000, "3 games: the first tile now")
+            compare(grid.currentKey("systemId"), "megadrive", "the tile moved up and took the focus with it")
+            compare(grid.currentIndex, 0)
+            compare(grid.items.get(1).systemId, "nes")
+        }
+
+        // The focused tile that leaves hands the focus to the next tile, else the previous one.
+        function test_the_focused_tile_that_leaves_hands_the_focus_to_the_next() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            grid.currentIndex = 1                                   // Mega Drive, between NES and PlayStation
+            RomsManage.mockRemove([beta])
+            tryCompare(grid, "count", 2)
+            compare(grid.currentKey("systemId"), "psx", "the next tile")
+            compare(grid.currentIndex, 1)
+        }
+
+        // The last tile gone: the tab is the first run's panel and the focus is on its button, not on a hidden grid; the
+        // first import ever brings the grid back with the focus on the first tile.
+        function test_the_last_tile_gone_is_the_first_run_and_the_first_import_brings_the_grid_back() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            RomsManage.mockClear()
+            tryCompare(app.page, "condition", "empty")
+            tryVerify(() => child(app, "stateButton").activeFocus, 2000, "the panel's button has the focus")
+            verify(!grid.visible)
+            compare(grid.count, 0)
+            verify(!child(app, "librarySize").visible)
+
+            RomsManage.mockPut([{ id: idOf(1), title: "First", system: "psx" }, { id: idOf(2), title: "Second", system: "nes" }])
+            tryCompare(app.page, "condition", "ready")
+            tryCompare(grid, "count", 2)
+            tryVerify(() => grid.activeFocus, 2000, "the focus is on the grid")
+            compare(grid.currentIndex, 0, "on the first tile")
+            fuzzyCompare(placeOf(app, grid, child(app, "systemTile_nes")).y, 258, 0.5, "the first row is at y 258 again")
+        }
+
+        // An import finishing while the Systems tab is open and a tile is focused (the jobs change nothing by
+        // themselves, EntriesChanged does): the focus stays on that tile by id.
+        function test_an_import_finishing_keeps_the_focus_on_the_tile() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            grid.currentIndex = 2                                   // psx
+            verify(RomsManage.mockFire("job-changed", { id: "j1", kind: "rom-import", title: "SANDISK", state: "running", status: "", reason: "",
+                                                         phase: "copy", percent: 38, bytes_done: 1200000000, bytes_total: 3200000000,
+                                                         rate_bps: 38000000, eta_s: 60, started: 1, finished: 0, mine: true }))
+            wait(50)
+            compare(grid.count, 3, "a job changes no grid by itself")
+            compare(grid.currentKey("systemId"), "psx")
+            RomsManage.mockPut([{ id: idOf(10), title: "N1", system: "nes" }, { id: idOf(11), title: "N2", system: "nes" },
+                                { id: idOf(12), title: "P1", system: "psx" }, { id: idOf(13), title: "P2", system: "psx" },
+                                { id: idOf(14), title: "P3", system: "psx" }])    // psx: 4, nes: 4: by name nes ... psx
+            tryVerify(() => grid.items.get(1).count === 4, 2000, "the counts arrived")
+            compare(grid.currentKey("systemId"), "psx", "the focus stayed on the tile by id")
+            verify(grid.activeFocus)
+        }
+
+        // A held A opens the system once; its repeats open nothing on the page that came (kit rule, ControlState.once).
+        function test_a_held_a_opens_the_system_once() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            keySender.hold(host.Window.window, Qt.Key_Return, 6)
+            tryCompare(app, "pushed", true)
+            const cards = child(app, "entriesGrid")
+            tryVerify(() => cards.activeFocus)
+            wait(50)
+            compare(app.stack.length, 2, "the repeats opened no game over the system")
+            compare(app.page.title, "Nintendo Entertainment System")
+            keySender.press(host.Window.window, Qt.Key_Return, true)    // a repeat alone, as of an earlier hold
+            keySender.release(host.Window.window, Qt.Key_Return)
+            wait(50)
+            compare(app.stack.length, 2)
+        }
+
+        // A on a tile opens its system; B returns to the Systems tab with that tile focused; Down after Up to the pill
+        // returns to the remembered tile, not the first stop.
+        function test_back_returns_to_the_tile_and_down_returns_to_the_remembered_tile() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            const tabs = child(app, "tabBar")
+            press(Qt.Key_Right)
+            press(Qt.Key_Right)
+            compare(grid.currentKey("systemId"), "psx")
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            compare(app.page.title, "PlayStation")
+            compare(hintTexts(app).join("|"), "Details|Back|Tabs")
+            const cards = child(app, "entriesGrid")
+            tryVerify(() => cards.activeFocus && cards.count === 1)
+            press(Qt.Key_Escape)
+            compare(app.stack.length, 1)
+            tryVerify(() => grid.activeFocus, 2000, "the tiles have the focus again")
+            compare(grid.currentKey("systemId"), "psx", "on the tile the system was opened from")
+
+            press(Qt.Key_Up)                                       // the first row: the tab pill
+            verify(tabs.activeFocus)
+            press(Qt.Key_Down)
+            verify(grid.activeFocus, "Down returns to the tiles")
+            compare(grid.currentKey("systemId"), "psx", "to the remembered tile, not the first")
+            compare(grid.currentIndex, 2)
+        }
+
+        // The page's Down from a tile in the second row and Up from the first row to the pill.
+        function test_up_from_the_first_row_goes_to_the_tab_pill_only_there() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            answerSystems(app, systemRecords([30, 28, 26, 24, 22, 20]))
+            tryCompare(grid, "count", 6)
+            press(Qt.Key_Down)
+            compare(grid.currentIndex, 4)
+            press(Qt.Key_Up)
+            compare(grid.currentIndex, 0)
+            verify(grid.activeFocus, "Up inside the grid stays in it")
+            press(Qt.Key_Up)
+            verify(child(app, "tabBar").activeFocus)
+        }
+
+        // ---- the calls ------------------------------------------------------------------------------
+
+        // What opening costs: the tab is the library's one ListSystems and one ImportAvailable (no call per system,
+        // none per tile, no art request); one system adds one ListEntries; an EntriesChanged adds one of each.
+        function test_what_opening_costs() {
+            const app = systemsApp()
+            compare(systemsSpy.count, 1, "one ListSystems")
+            compare(driveSpy.count, 1, "one ImportAvailable")
+            compare(entriesSpy.count, 0, "no ListEntries for the tiles")
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            tryCompare(entriesSpy, "count", 1)
+            wait(50)
+            compare(entriesSpy.count, 1, "one system is one ListEntries")
+            compare(systemsSpy.count, 1)
+            RomsManage.mockPut([{ id: alpha, title: "Alpha Quest Redux" }])
+            tryCompare(entriesSpy, "count", 2)
+            tryCompare(systemsSpy, "count", 2)
+            wait(50)
+            compare(entriesSpy.count, 2, "a change is one ListEntries and one ListSystems")
+            compare(systemsSpy.count, 2)
+            compare(driveSpy.count, 1)
+        }
+
+        // ---- one system's grid ----------------------------------------------------------------------
+
+        // Cards 400 x 225, 24 apart, 4 columns split left and right (x 124), from y 258; the focus on the first card.
+        function test_card_geometry_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
+        }
+        function test_card_geometry(data) {
+            const many = []
+            for (let i = 0; i < 12; ++i)
+                many.push({ id: idOf(100 + i), title: "Game " + String.fromCharCode(65 + i), system: "nes" })
+            RomsManage.mockPut(many)
+            const app = makeApp(data.w, data.h)
+            const u = data.h / 1080
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000)
+            press(Qt.Key_Return)                                      // nes: the first tile
+            tryCompare(app, "pushed", true)
+            const grid = child(app, "entriesGrid")
+            tryCompare(grid, "count", 14)
+            tryVerify(() => grid.activeFocus)
+            compare(grid.currentIndex, 0)
+            compare(grid.columns, 4)
+            compare(grid.wholeRows, 2)
+            const card = (i) => child(app, "entryCard_" + grid.items.get(i).entryId)    // the i-th card of the grid
+            const at = (i) => placeOf(app, grid, card(i))
+            fuzzyCompare(at(1).x, (124 + 400 + 24) * u, 0.5, "x 124 for the first column, 24 apart")
+            fuzzyCompare(at(1).y, 258 * u, 0.5, "from y 258")
+            fuzzyCompare(at(2).x, (124 + 2 * (400 + 24)) * u, 0.5)
+            fuzzyCompare(card(1).width, 400 * u, 0.5)
+            fuzzyCompare(card(1).height, 225 * u, 0.5)
+            fuzzyCompare(at(5).y, (258 + 225 + 24) * u, 0.5, "the second row")
+            fuzzyCompare(at(0).x, 124 * u, 0.5, "the first card is at x 124 (its scale left out)")
+            tryVerify(() => grid.count > 9 && findChild(app, "entryCard_" + grid.items.get(9).entryId) !== null, 2000, "the third row exists")
+            tryVerify(() => card(9).opacity < 1, 2000, "the third row peeks")
+            fuzzyCompare(card(9).opacity, Theme.peekOpacity, 0.01)
+            compare(card(5).opacity, 1)
+        }
+
+        // A card: the title and, under it, the system's name; a set adds " · 2 discs" (the record's `discs`), one disc
+        // the system alone; in Turkish "2 disk". A set is one card.
+        function test_cards_say_the_system_and_the_discs() {
+            const app = systemsApp()
+            const grid = openSystem(app, "psx")
+            compare(grid.count, 1, "a set is one card")
+            const card = child(app, "entryCard_" + gamma)
+            compare(findChild(card, "artCardTitle").text, "Gamma Saga")
+            compare(findChild(card, "artCardDetail").text, "PlayStation · 2 discs")
+            hooks.setLanguage("tr")
+            tryCompare(findChild(card, "artCardDetail"), "text", "PlayStation · 2 disk")
+            hooks.setLanguage("en")
+            RomsManage.mockPut([{ id: gamma, discs: 1 }])
+            tryCompare(findChild(card, "artCardDetail"), "text", "PlayStation")
+            RomsManage.mockPut([{ id: gamma, discs: 3 }])
+            tryCompare(findChild(card, "artCardDetail"), "text", "PlayStation · 3 discs")
+        }
+
+        // The pills: Unavailable (neutral) on an entry that is not available, Not identified (warning) on one that is not
+        // identified, Unavailable wins; a set is one card and the incomplete set shows nothing of the missing member (that
+        // is the game page's); no pill on a good entry.
+        function test_the_pills() {
+            const app = systemsApp()
+            RomsManage.mockPut([{ id: gamma, available: false, missing: ["Gamma Saga (Disc 2).cue"] },
+                                { id: idOf(21), title: "Pale Ghost", system: "psx", identified: false },
+                                { id: idOf(22), title: "Both", system: "psx", identified: false, available: false },
+                                { id: idOf(23), title: "Fine", system: "psx" }])
+            const grid = openSystem(app, "psx")
+            tryCompare(grid, "count", 4)
+            const pill = (id) => findChild(child(app, "entryCard_" + id), "artCardPill")
+            tryVerify(() => pill(gamma).visible, 2000)
+            compare(pill(gamma).text, "Unavailable")
+            compare(pill(gamma).kind, "neutral")
+            compare(pill(idOf(21)).text, "Not identified")
+            compare(pill(idOf(21)).kind, "warning")
+            compare(pill(idOf(22)).text, "Unavailable", "unavailable wins over not identified")
+            verify(!pill(idOf(23)).visible, "a good game has no pill")
+            const detail = findChild(child(app, "entryCard_" + gamma), "artCardDetail").text
+            verify(detail.indexOf("Disc 2") < 0 && detail.indexOf(".cue") < 0, "the card does not name the missing member")
+            hooks.setLanguage("tr")
+            tryCompare(pill(gamma), "text", "Kullanılamıyor")
+            compare(pill(idOf(21)).text, "Tanınmadı")
+        }
+
+        // A changed signal while a card is focused: the card of the id stays focused when entries come, change and go
+        // around it; a removed focused card hands the focus to the next one, else the previous; the last entry gone
+        // takes the page away and the Systems tab has the focus.
+        function test_the_focus_follows_the_entry_through_changes() {
+            RomsManage.mockPut([{ id: idOf(31), title: "Nes B", system: "nes" }, { id: idOf(32), title: "Nes C", system: "nes" }])
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")                       // Alpha Quest, Nes B, Nes C, unknown-dump
+            compare(grid.count, 4)
+            grid.currentIndex = 1
+            compare(grid.currentKey("entryId"), idOf(31))
+            const card = child(app, "entryCard_" + idOf(31))
+
+            RomsManage.mockPut([{ id: idOf(33), title: "AAA first", system: "nes" }])    // sorts before everything
+            tryCompare(grid, "count", 5)
+            compare(grid.currentKey("entryId"), idOf(31), "an entry added before it did not take the focus")
+            compare(grid.currentIndex, 2)
+            verify(grid.activeFocus)
+            compare(child(app, "entryCard_" + idOf(31)), card, "the card was not rebuilt")
+
+            RomsManage.mockPut([{ id: idOf(31), title: "Nes B renamed" }])
+            tryCompare(findChild(card, "artCardTitle"), "text", "Nes B renamed")
+            compare(grid.currentKey("entryId"), idOf(31))
+            compare(child(app, "entryCard_" + idOf(31)), card, "a changed entry keeps its card")
+
+            RomsManage.mockRemove([idOf(31)])                        // the focused card goes: the next takes the focus
+            tryCompare(grid, "count", 4)
+            compare(grid.currentKey("entryId"), idOf(32))
+            compare(grid.currentIndex, 2)
+
+            grid.currentIndex = 3
+            compare(grid.currentKey("entryId"), dump)
+            RomsManage.mockRemove([dump])                            // the last card goes: the previous one
+            tryCompare(grid, "count", 3)
+            compare(grid.currentKey("entryId"), idOf(32))
+            compare(grid.currentIndex, 2)
+
+            RomsManage.mockRemove([idOf(32), idOf(33), alpha])        // the last entry gone
+            tryCompare(app, "pushed", false)
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the Systems tab has the focus")
+            compare(child(app, "systemsGrid").currentKey("systemId") !== "nes", true, "the tile of the emptied system left")
+        }
+
+        // The last entry of a system gone while another system's tile exists: the tab has its focus on a tile (the
+        // neighbour of the one that left), and the page is gone, with the game page over it too.
+        function test_the_last_entry_gone_takes_pages_over_it_away() {
+            const app = systemsApp()
+            openSystem(app, "psx")
+            press(Qt.Key_Return)                                      // the game page over the system
+            tryVerify(() => app.stack.length === 3)
+            RomsManage.mockRemove([gamma])
+            tryVerify(() => app.stack.length === 1, 2000, "the system page and the game over it are gone")
+            compare(app.page.title, "Systems")
+            tryVerify(() => child(app, "systemsGrid").activeFocus, 2000)
+            compare(child(app, "systemsGrid").count, 2)
+        }
+
+        // Accept on a card opens the game page over the system with the entry's id and title; a held A opens it once; B
+        // returns to the same card.
+        function test_a_opens_the_game_and_back_returns_to_the_card() {
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            press(Qt.Key_Right)
+            const id = grid.currentKey("entryId")
+            keySender.hold(host.Window.window, Qt.Key_Return, 6)
+            tryVerify(() => app.stack.length === 3)
+            wait(50)
+            compare(app.stack.length, 3, "the repeats opened nothing more")
+            compare(app.page.entryId, id)
+            compare(app.page.title, "unknown-dump")
+            press(Qt.Key_Escape)
+            compare(app.stack.length, 2)
+            tryVerify(() => grid.activeFocus)
+            compare(grid.currentKey("entryId"), id, "B returns to the card the game was opened from")
+        }
+
+        // ---- paging at the door's 500 ----------------------------------------------------------------
+
+        // 702 games in one system: the first page is 500, the next is read when the focus is within a row of the end, no
+        // card twice, the order the door's (title, id).
+        function test_paging_at_the_door_limit() {
+            const many = []
+            for (let i = 0; i < 700; ++i)
+                many.push({ id: idOf(1000 + i), title: "Bulk " + String(i).padStart(4, "0"), system: "nes" })
+            RomsManage.mockPut(many)
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            compare(grid.count, 500, "the first page")
+            compare(entriesSpy.count, 1)
+            compare(entriesSpy.signalArguments[0][2].length, 500)
+            grid.currentIndex = 400
+            wait(50)
+            compare(entriesSpy.count, 1, "the focus is far from the end: no second page")
+            grid.currentIndex = 494                                   // more than a row from the end: 5 left
+            wait(50)
+            compare(entriesSpy.count, 1)
+            grid.currentIndex = 497                                   // within a row of the end
+            tryCompare(entriesSpy, "count", 2)
+            tryCompare(grid, "count", 702)
+            const ids = []
+            for (let i = 0; i < grid.count; ++i)
+                ids.push(grid.items.get(i).entryId)
+            compare(new Set(ids).size, 702, "no card twice")
+            compare(grid.items.get(0).title, "Alpha Quest")
+            compare(grid.items.get(499).title, "Bulk 0498")
+            compare(grid.items.get(500).title, "Bulk 0499", "the next page continues in the door's order")
+            compare(grid.currentKey("entryId"), ids[497], "the focus stayed on its card")
+            wait(50)
+            compare(entriesSpy.count, 2, "the last page was short: nothing more is asked")
+            grid.currentIndex = 701
+            wait(50)
+            compare(entriesSpy.count, 2)
+
+            // A change reads the whole loaded range again, page by page (the door answers 500 at most): two calls.
+            RomsManage.mockPut([{ id: idOf(1000), title: "Bulk 0000 renamed" }])
+            tryCompare(entriesSpy, "count", 4)
+            compare(entriesSpy.signalArguments[2][2].length, 500)
+            compare(entriesSpy.signalArguments[3][2].length, 202, "all of it again")
+            wait(50)
+            compare(entriesSpy.count, 4)
+            compare(grid.count, 702)
+            compare(grid.currentKey("entryId"), ids[701], "the focus stayed on its card through the reload")
+        }
+
+        // A game added while the next page is on its way shifts the pages by one: the cards the first page ended with come again
+        // in the reply, and no card is made twice.
+        function test_a_page_that_overlaps_the_loaded_ones_makes_no_card_twice() {
+            const many = []
+            for (let i = 0; i < 700; ++i)
+                many.push({ id: idOf(1000 + i), title: "Bulk " + String(i).padStart(4, "0"), system: "nes" })
+            RomsManage.mockPut(many)
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            compare(grid.count, 500)
+            const games = app.page.games
+            grid.currentIndex = 497
+            verify(games.call !== 0, "the next page is asked")
+            const row = (i) => ({ id: grid.items.get(i).entryId, title: grid.items.get(i).title, discs: 1, available: true, identified: true })
+            RomsManage.listEntriesFinished(games.call, "ok", [row(498), row(499),
+                { id: idOf(5000), title: "Zzz new", discs: 1, available: true, identified: true }])
+            tryCompare(grid, "count", 501)
+            const ids = []
+            for (let i = 0; i < grid.count; ++i)
+                ids.push(grid.items.get(i).entryId)
+            compare(new Set(ids).size, 501, "no card twice")
+            compare(ids[500], idOf(5000))
+        }
+
+        // A reply for an older call than the newest is dropped, whatever it says.
+        function test_a_late_page_reply_is_dropped() {
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            compare(grid.count, 2)
+            const old = entriesSpy.signalArguments[0][0]
+            RomsManage.mockPut([{ id: idOf(41), title: "Newest", system: "nes" }])
+            tryCompare(grid, "count", 3)
+            RomsManage.listEntriesFinished(old, "ok", [])             // the first answer arrives again, late
+            compare(grid.count, 3, "an old answer replaced nothing")
+            RomsManage.listEntriesFinished(old, "failed", [])
+            compare(app.page.condition, "ready", "and an old failure changed nothing")
+        }
+
+        // ---- the system page's errors ----------------------------------------------------------------
+
+        // ListEntries failing: this page's sentence, the status word, Try again focused; Try again reads again and a good
+        // answer brings the cards back with the focus on the first; B returns to the Systems tab.
+        function test_failed_entries_show_the_pages_own_sentence_and_try_again() {
+            const app = systemsApp()
+            RomsManage.mockFail("ListEntries", "failed")
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            tryCompare(app.page, "condition", "failed")
+            const button = findChild(app.page, "stateButton")
+            tryVerify(() => button.activeFocus, 2000, "Try again is focused")
+            compare(findChild(app.page, "stateSentence").text, "ROM Manager can't load these games.")
+            compare(findChild(app.page, "stateDetail").text, "Details: failed")
+            compare(button.text, "Try again")
+            compare(hintTexts(app).join("|"), "Try again|Back|Tabs")
+            hooks.setLanguage("tr")
+            tryCompare(findChild(app.page, "stateSentence"), "text", "ROM Yöneticisi bu oyunları yükleyemiyor.")
+            hooks.setLanguage("en")
+
+            const asked = entriesSpy.count
+            const listed = systemsSpy.count
+            press(Qt.Key_Return)                                      // still failing
+            tryCompare(entriesSpy, "count", asked + 1)
+            compare(systemsSpy.count, listed + 1, "Try again reads the library again too")
+            compare(app.page.condition, "failed")
+            RomsManage.mockFail("ListEntries", "")
+            press(Qt.Key_Return)
+            tryCompare(app.page, "condition", "ready")
+            const grid = child(app, "entriesGrid")
+            tryVerify(() => grid.activeFocus, 2000)
+            compare(grid.currentIndex, 0)
+            compare(grid.count, 2)
+
+            RomsManage.mockFail("ListEntries", "failed")
+            press(Qt.Key_Escape)
+            compare(app.stack.length, 1)
+            compare(app.page.condition, "ready", "the Systems tab is no failed state: it needs no ListEntries")
+        }
+
+        // The tab roots keep their own sentence.
+        function test_the_tab_roots_keep_the_library_sentence() {
+            RomsManage.mockFail("ListSystems", "failed")
+            const app = makeApp()
+            compare(child(app, "stateSentence").text, "ROM Manager can't reach your game library.")
+        }
+
+        // The door turning the profile away mid-session: the page is the not-allowed panel and the focus rests on the pill.
+        function test_not_allowed_mid_session_returns_the_page_to_the_panel() {
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            RomsManage.mockFail("ListEntries", "not-allowed")
+            RomsManage.mockPut([{ id: idOf(51), title: "Another", system: "nes" }])
+            tryCompare(app.page, "condition", "not-allowed")
+            compare(findChild(app.page, "stateSentence").text, "This profile can't use ROM Manager.")
+            tryVerify(() => child(app, "tabBar").activeFocus, 2000, "no stop: the focus rests on the pill")
+            verify(!grid.visible)
+        }
+
+        // ---- Turkish --------------------------------------------------------------------------------
+
+        function test_the_tab_speaks_turkish() {
+            const app = systemsApp()
+            hooks.setLanguage("tr")
+            tryCompare(app.page, "title", "Sistemler")
+            tryVerify(() => findChild(app, "systemTile_nes") !== null)
+            compare(findChild(findChild(app, "systemTile_nes"), "artCardDetail").text, "2 oyun")
+            compare(findChild(findChild(app, "systemTile_psx"), "artCardDetail").text, "1 oyun")
+            compare(hintTexts(app).join("|"), "Aç|Sekmeler")
+        }
+
+        // ---- the shots -------------------------------------------------------------------------------
+
+        // A PlayStation shelf with a two-disc set among single games (the shots' Rm-grid-set).
+        function seedSet() {
+            const titles = ["Super Mario Land", "Ridge Racer", "Tetris", "Metroid", "Zelda", "Sonic", "Doom", "Pilotwings", "Contra"]
+            RomsManage.mockPut(titles.map((title, i) => ({ id: idOf(200 + i), title: title, system: "psx" }))
+                .concat([{ id: gamma, title: "Lanternfall", discs: 2 }]))
+        }
+
+        // The same with an incomplete set and a game with no match (Rm-grid-gone).
+        function seedGone() {
+            const titles = ["Night Garden", "Rustbelt", "Hollow Sun", "Quiet Harbour", "Paper Moon", "Glass Orchard", "Stone Ferry", "Last Lamp"]
+            RomsManage.mockPut(titles.map((title, i) => ({ id: idOf(300 + i), title: title, system: "psx" })).concat([
+                { id: gamma, title: "Lanternfall", available: false, discs: 2, missing: ["Lanternfall (Disc 2).cue"] },
+                { id: idOf(308), title: "Pale Ghost", system: "psx", identified: false }]))
+        }
+
+        // Ten systems for the Systems shot (a library of the size a player has).
+        function shotSystems() {
+            const names = ["PlayStation", "Super Nintendo", "Mega Drive", "Game Boy", "Nintendo 64", "Saturn", "Dreamcast", "NES", "Atari 2600", "Neo Geo"]
+            return names.map((name, i) => ({ id: "sys" + i, name: name, entries: 214 - i * 19, bytes: 1e9 }))
+        }
+
+        // The Systems tab (Rm-sys), a set card in a grid (Rm-grid-set) and a grid with an incomplete set and an
+        // unidentified game (Rm-grid-gone), EN and TR at 1080p and 720p. One app per size and setup, the language switched
+        // under it.
+        function test_zz_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const setups = [
+                { name: "systems", prepare: () => {} },
+                { name: "grid-set", prepare: () => seedSet() },
+                { name: "grid-gone", prepare: () => seedGone() }
+            ]
+            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
+                for (const setup of setups) {
+                    init()
+                    setup.prepare()
+                    const app = makeApp(size.w, size.h)
+                    const grid = child(app, "systemsGrid")
+                    tryVerify(() => grid.activeFocus, 2000, setup.name + ": the tiles have the focus")
+                    if (setup.name === "systems") {
+                        answerSystems(app, shotSystems())
+                        tryCompare(grid, "count", 10)
+                        grid.currentIndex = 1
+                    } else {
+                        openSystem(app, "psx")
+                        tryVerify(() => child(app, "entriesGrid").count >= 2)
+                        if (setup.name === "grid-set")
+                            child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", gamma)
+                    }
+                    for (const lang of ["en", "tr"]) {
+                        hooks.setLanguage(lang)
+                        wait(250)                                    // the card glide and the focus ring settle
+                        grabImage(app).save(shotsDir + "/rommanager-" + setup.name + "-" + lang + "-" + size.tag + ".png")
+                    }
+                    app.destroy()
+                    wait(50)
+                }
+            }
+        }
+    }
+}
