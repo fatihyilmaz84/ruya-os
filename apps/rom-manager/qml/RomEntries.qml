@@ -6,14 +6,18 @@ import RuyaPlatform
 // it has as one list of records; the page puts them in its grid.
 //
 //   reload()    reads again what is loaded, page after page from offset 0, as many pages as are loaded (one call while
-//               the system holds up to 500 games), and replaces the list when the last has come: at start, on
-//               EntriesChanged and by the page's Try again
+//               the system holds up to 500 games), and replaces the list when the last has come: at start, once the
+//               EntriesChanged signals have been quiet for `quiet` ms, and by the page's Try again
 //   loadMore()  the next page, when the last one was full
 //
 // Only the newest call counts: a reply to an older call is dropped (the library's rule, RomLibrary), so a slow answer
 // never replaces a newer one, and a reload that starts supersedes the one before it. A page that arrives is added
 // without the entries the list (or the reload) already has: a game added meanwhile shifts the pages by one, and the
 // next reload reads the whole range again.
+//
+// EntriesChanged is coalesced: every signal restarts a short timer and the reload is made once, when no signal has come for
+// `quiet` ms. Reading at every signal would supersede the call before each reply could be taken, so a burst (an import, then
+// the identification's passes system after system) would leave the page on its old list until the burst was over.
 QtObject {
     id: entries
 
@@ -29,6 +33,8 @@ QtObject {
     // The last page was full, so the door may hold more.
     property bool more: false
     readonly property int pageSize: 500
+    // How long EntriesChanged must be quiet before the games are read again (ms).
+    property int quiet: 100
 
     // The newest call, 0 while none is open.
     property int call: 0
@@ -41,6 +47,7 @@ QtObject {
     }
 
     function reload() {
+        settle.stop()       // a read made now covers the signals that are waiting
         gathered = []
         target = Math.max(1, Math.ceil(list.length / pageSize)) * pageSize
         ask(0)
@@ -91,10 +98,16 @@ QtObject {
             entries.list = rows
         }
 
-        // The collection changed (an import, a delete, a fixed match): the loaded rows are read again.
+        // The collection changed (an import, a delete, a fixed match): the loaded rows are read again, once the signals stop.
         function onEntriesChanged() {
-            entries.reload()
+            entries.settle.restart()
         }
+    }
+
+    property Timer settle: Timer {
+        id: settle
+        interval: entries.quiet
+        onTriggered: entries.reload()
     }
 
     Component.onCompleted: reload()

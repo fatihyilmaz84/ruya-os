@@ -262,8 +262,8 @@ Item {
             fuzzyCompare(placeOf(app, grid, child(app, "systemTile_nes")).y, 258, 0.5, "the first row is at y 258 again")
         }
 
-        // An import finishing while the Systems tab is open and a tile is focused (the jobs change nothing by
-        // themselves, EntriesChanged does): the focus stays on that tile by id.
+        // An import finishing while the Systems tab is open and a tile is focused (the jobs, an import's and a move's, change
+        // nothing by themselves, EntriesChanged does): the focus stays on that tile by id.
         function test_an_import_finishing_keeps_the_focus_on_the_tile() {
             const app = systemsApp()
             const grid = child(app, "systemsGrid")
@@ -271,6 +271,9 @@ Item {
             verify(RomsManage.mockFire("job-changed", { id: "j1", kind: "rom-import", title: "SANDISK", state: "running", status: "", reason: "",
                                                          phase: "copy", percent: 38, bytes_done: 1200000000, bytes_total: 3200000000,
                                                          rate_bps: 38000000, eta_s: 60, started: 1, finished: 0, mine: true }))
+            verify(RomsManage.mockFire("job-changed", { id: "m1", kind: "rom-move", title: "Move to the big disk", state: "running", status: "", reason: "",
+                                                         phase: "copy", percent: 12, bytes_done: 400000000, bytes_total: 3200000000,
+                                                         rate_bps: 38000000, eta_s: 70, started: 1, finished: 0, mine: true }))
             wait(50)
             compare(grid.count, 3, "a job changes no grid by itself")
             compare(grid.currentKey("systemId"), "psx")
@@ -691,6 +694,29 @@ Item {
                 ids.push(grid.items.get(i).entryId)
             compare(new Set(ids).size, 501, "no card twice")
             compare(ids[500], idOf(5000))
+        }
+
+        // A burst of EntriesChanged (an import, then the identification's passes one after the other) is one read, made when
+        // the signals have been quiet; the reply of the call that was open when the burst began is taken, not superseded
+        // by a read per signal.
+        function test_a_burst_of_changes_is_one_read_and_a_reply_in_it_is_taken() {
+            const app = systemsApp()
+            openHeld(app)                                             // the first ListEntries is on its way, held
+            const games = app.page.games
+            const first = games.call
+            verify(first !== 0)
+            for (let i = 0; i < 25; ++i)
+                RomsManage.entriesChanged([], [], [])
+            compare(games.call, first, "no read was made for the signals")
+            release()                                                 // the reply comes in the middle of the burst
+            tryCompare(games, "loaded", true, 2000, "the reply to the call before the burst was taken")
+            compare(games.list.length, 2)
+            for (let i = 0; i < 25; ++i)
+                RomsManage.entriesChanged([], [], [])
+            compare(games.call, 0, "still no read: the signals have not been quiet")
+            tryCompare(entriesSpy, "count", 2, 2000, "one read after the quiet")
+            wait(3 * games.quiet)
+            compare(entriesSpy.count, 2, "one read for all 50 signals")
         }
 
         // A reply for an older call than the newest is dropped, whatever it says.
