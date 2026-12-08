@@ -86,10 +86,33 @@ FocusScope {
 
     // The failed state's Try again: the door is asked again for what the pages show, the library and the jobs.
     function retry() {
+        retrying = true
+        stillFailing = false
         library.reload()
         if (jobs)
             jobs.refresh()
         retried()
+    }
+
+    // Try again was pressed and not every answer is in: the button is dimmed meanwhile (a second press asks nothing),
+    // and the caption of a repeated failure is gone, so the same failure answering again is seen to answer (04 §5.6).
+    property bool retrying: false
+    // The last Try again was answered with the failed state again: the caption says so.
+    property bool stillFailing: false
+    // What a page reads besides the library and the jobs (the system page's games): true while a read is open.
+    property bool reading: false
+    readonly property bool inFlight: library.reloading || (jobs !== null && jobs.refreshing) || reading
+    // Every answer is in: the state the answers left is settled one turn later (a page's own condition follows
+    // its reader's status, which the answer writes after it closed the call).
+    onInFlightChanged: {
+        if (!inFlight && retrying)
+            Qt.callLater(settleRetry)
+    }
+    function settleRetry() {
+        if (inFlight)
+            return
+        retrying = false
+        stillFailing = condition === "failed"
     }
 
     // What the page says in `state` for `field` of `stateTexts`, else `fallback`.
@@ -114,6 +137,12 @@ FocusScope {
         case "not-allowed": return qsTr("Switch to another profile, or ask an admin to allow it.")
         default: return ""
         }
+    }
+    // The caption under the button: the first run's refused import, or a Try again that failed again.
+    function captionOf(state) {
+        if (state === "empty")
+            return importCaption(library.importProblem)
+        return state === "failed" && stillFailing ? qsTr("Still no answer. Try again in a moment.") : ""
     }
     function buttonOf(state) {
         switch (state) {
@@ -163,12 +192,17 @@ FocusScope {
             sentence: page.textOf(page.condition, "sentence", page.sentenceOf(page.condition))
             detail: page.textOf(page.condition, "detail", page.detailOf(page.condition))
             buttonText: page.textOf(page.condition, "buttonText", page.buttonOf(page.condition))
-            buttonDimmed: page.condition === "empty" && !page.library.importAvailable
-            reason: page.textOf(page.condition, "reason", buttonDimmed ? qsTr("Plug in a USB drive first.") : "")
+            buttonDimmed: page.condition === "empty" ? !page.library.importAvailable : page.retrying
+            reason: page.textOf(page.condition, "reason", page.condition === "empty" && buttonDimmed ? qsTr("Plug in a USB drive first.") : "")
             note: page.textOf(page.condition, "note", page.condition === "empty" ? qsTr("Artwork and game info are looked up online by game name. You can turn this off in Settings.") : "")
-            caption: page.textOf(page.condition, "caption", page.condition === "empty" ? page.importCaption(page.library.importProblem) : "")
+            caption: page.textOf(page.condition, "caption", page.captionOf(page.condition))
             onAccepted: page.condition === "empty" ? page.library.startImport() : page.retry()
-            onBlocked: Sfx.error()      // dimmed: no drive; the reason is the line above the button
+            // Dimmed: no drive (the reason is the line above the button), or a Try again still on its way (no sound:
+            // the press is not an error, the button says it is busy).
+            onBlocked: {
+                if (page.condition === "empty")
+                    Sfx.error()
+            }
         }
     }
 
@@ -179,5 +213,9 @@ FocusScope {
         enabled: page.ready
     }
 
-    onConditionChanged: focusStopChanged()
+    onConditionChanged: {
+        if (condition !== "failed")
+            stillFailing = false
+        focusStopChanged()
+    }
 }

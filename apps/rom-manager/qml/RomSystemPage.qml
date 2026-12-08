@@ -31,6 +31,7 @@ RomPage {
     readyHints: entries.loaded ? [{ action: "accept", text: qsTr("Details") }] : []
     condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : "ready")
     firstStop: grid
+    reading: entries.call !== 0
     stateTexts: ({
         failed: {
             sentence: qsTr("ROM Manager can't load these games."),

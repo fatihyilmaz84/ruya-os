@@ -23,6 +23,9 @@ RomPage {
 
     title: qsTr("Settings")
     firstStop: artworkRow
+    // The tab has its own doors (GetSettings, ListLocations, SetSetting): a ListSystems that fails, or a library with no
+    // game, does not cover it (RUY-1588). Only a profile the app refuses gets the panel.
+    condition: library.problem === "not-allowed" ? "not-allowed" : "ready"
     // What A does: the switch's; nothing on the dimmed row and the facts.
     readyHints: artworkRow.activeFocus ? [{ action: "accept", text: qsTr("Change") }] : []
 

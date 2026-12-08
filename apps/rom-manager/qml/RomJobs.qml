@@ -40,7 +40,11 @@ QtObject {
     // CancelJob calls without their reply yet: call number -> job id.
     property var cancelling: ({})
 
+    // A ListJobs is on its way (the newest call has no answer yet); cleared last by the answer (RomLibrary.reloading).
+    property bool refreshing: false
+
     function refresh() {
+        refreshing = true
         listCall = RomsManage.listJobs()
     }
 
@@ -136,6 +140,7 @@ QtObject {
             jobs.list = status === "ok" ? jobs.order(records.map(jobs.ofJob)) : []
             jobs.status = status
             jobs.loaded = true
+            jobs.refreshing = false
         }
 
         function onJobChanged(record) {

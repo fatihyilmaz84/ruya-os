@@ -42,7 +42,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+65"/>
+        <location filename="../qml/RomGamePage.qml" line="+74"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -52,12 +52,12 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -147,13 +147,13 @@
         <translation>Added</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>This game is gone from the library.</source>
         <translation>This game is gone from the library.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+159"/>
+        <location line="+203"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
@@ -194,18 +194,18 @@
         <translation>Start this game from Games for now.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+37"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+53"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Files in this set</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+60"/>
         <source>Missing</source>
         <translation>Missing</translation>
     </message>
@@ -370,7 +370,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+116"/>
+        <location filename="../qml/RomJobs.qml" line="+120"/>
         <source>just now</source>
         <translation>just now</translation>
     </message>
@@ -464,12 +464,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+57"/>
+        <location line="+86"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="-16"/>
+        <location line="-22"/>
         <source>No games yet. Plug in a USB drive with your game files to add them.</source>
         <translation>No games yet. Plug in a USB drive with your game files to add them.</translation>
     </message>
@@ -494,7 +494,12 @@
         <translation>Switch to another profile, or ask an admin to allow it.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
+        <source>Still no answer. Try again in a moment.</source>
+        <translation>Still no answer. Try again in a moment.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
@@ -542,7 +547,7 @@
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Change</source>
         <translation>Change</translation>
     </message>
@@ -626,7 +631,7 @@
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>ROM Manager can&apos;t load these games.</source>
         <translation>ROM Manager can&apos;t load these games.</translation>
     </message>

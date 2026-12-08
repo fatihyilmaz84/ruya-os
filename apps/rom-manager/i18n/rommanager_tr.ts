@@ -42,7 +42,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+65"/>
+        <location filename="../qml/RomGamePage.qml" line="+74"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Yöneticisi bu oyunu yükleyemiyor.</translation>
     </message>
@@ -52,12 +52,12 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -145,13 +145,13 @@
         <translation>Eklendi</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>This game is gone from the library.</source>
         <translation>Bu oyun artık kitaplıkta yok.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+159"/>
+        <location line="+203"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
@@ -192,18 +192,18 @@
         <translation>Şimdilik bu oyunu Oyunlar’dan başlatın.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+37"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+53"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Bu setteki dosyalar</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+60"/>
         <source>Missing</source>
         <translation>Eksik</translation>
     </message>
@@ -364,7 +364,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+116"/>
+        <location filename="../qml/RomJobs.qml" line="+120"/>
         <source>just now</source>
         <translation>şimdi</translation>
     </message>
@@ -454,12 +454,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+57"/>
+        <location line="+86"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="-16"/>
+        <location line="-22"/>
         <source>No games yet. Plug in a USB drive with your game files to add them.</source>
         <translation>Henüz oyun yok. Oyun dosyalarınızın bulunduğu bir USB sürücü takarak ekleyin.</translation>
     </message>
@@ -484,7 +484,12 @@
         <translation>Başka bir profile geçin ya da bir yöneticiden izin vermesini isteyin.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
+        <source>Still no answer. Try again in a moment.</source>
+        <translation>Hâlâ yanıt yok. Biraz sonra yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Import from USB</source>
         <translation>USB’den içe aktar</translation>
     </message>
@@ -532,7 +537,7 @@
         <translation>Ayarlar</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -616,7 +621,7 @@
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>ROM Manager can&apos;t load these games.</source>
         <translation>ROM Yöneticisi bu oyunları yükleyemiyor.</translation>
     </message>
