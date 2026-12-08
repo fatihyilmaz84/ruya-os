@@ -65,6 +65,8 @@ Gate logs Nov 18-Dec 1: 3 red of 55 full gates (tst_apps icon load; VM lint; one
 fuzz RUY-1579 (two reds in one gate), tst_whos_playing RUY-1576 (one), quickmenu hub RUY-1567 (Linux CI), shots
 activation RUY-682 (none in this audit's shots run; `shots` retries it once, RUY-511). Red runs per flake in 30 days
 cannot be read back: gate logs keep the last result per ticket and comments are not searchable by test name.
+The flake this audit hit: `serve_throttled` in test-vm-checks.sh listens on the fixed port 18197, so two lanes running the
+VM lint together collide (a 404 from the other lane's server; RUY-1430): the audit's third full run went red on it.
 
 ## 6. Shots
 
