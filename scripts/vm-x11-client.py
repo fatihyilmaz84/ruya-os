@@ -201,13 +201,15 @@ def window():
     if first[0] == 0:
         print("test-x11-client: error: X error code %d" % first[1], flush=True)
         return 1
-    print("test-x11-client: uid=%d DISPLAY=%s XAUTHORITY=%s WAYLAND_DISPLAY=%s mapped window=0x%x"
-          % (os.getuid() if hasattr(os, "getuid") else -1, display, xauth, os.environ.get("WAYLAND_DISPLAY", ""), wid), flush=True)
 
     def stop(_signum, _frame):
         sys.exit(0)
 
+    # Before the mapped line: whoever reads that line may send SIGTERM at once (the host test does, and a fast
+    # Linux runner delivers it before a handler set after the print exists, ending us with -15, not 0).
     signal.signal(signal.SIGTERM, stop)
+    print("test-x11-client: uid=%d DISPLAY=%s XAUTHORITY=%s WAYLAND_DISPLAY=%s mapped window=0x%x"
+          % (os.getuid() if hasattr(os, "getuid") else -1, display, xauth, os.environ.get("WAYLAND_DISPLAY", ""), wid), flush=True)
     sock.settimeout(None)
     while True:                      # events are read and dropped; the loss of the server ends us
         if not sock.recv(4096):

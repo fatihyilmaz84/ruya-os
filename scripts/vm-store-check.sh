@@ -132,10 +132,15 @@ dport=18086
 
 # serve_throttled <dir> <port> <bytes per second> <marker> [<counter>]: serves <dir> over HTTP on 127.0.0.1 at
 # that rate for all connections together (OSTree fetches objects in parallel), in the background; prints the
-# PID. The marker file appears once an object is asked for: then bytes are flowing. The counter file, when
+# PID once it listens (no sleep needed after it) or, when it cannot (a busy port), says why on stderr and returns 1.
+# The marker file appears once an object is asked for: then bytes are flowing. The counter file, when
 # given, holds the bytes of objects sent so far (what came over the network, whatever libflatpak reports).
+# The caller kills the PID in a trap on every exit: an interrupted run must not leave a server holding the port.
 serve_throttled() {
-    python3 - "$@" > /dev/null 2>&1 <<'PYEOF' &
+    local err ready pid line holder
+    err="$(mktemp)"
+    # The server prints "ready" once it is bound; reading that line is the wait (an EOF is a server that died).
+    exec {ready}< <(python3 - "$@" 2>"$err" <<'PYEOF'
 import http.server, os, sys, threading, time
 root, port, rate, marker = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
 counter = sys.argv[5] if len(sys.argv) > 5 else None
@@ -166,9 +171,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     os.replace(counter + ".tmp", counter)
     def log_message(self, *a):
         pass
-http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+sys.stdout.buffer.write(b"ready\n")   # bytes: a Windows host python would write CRLF
+sys.stdout.buffer.flush()
+server.serve_forever()
 PYEOF
-    echo $!
+)
+    pid=$!
+    line=""; read -r -t 30 -u "$ready" line || :
+    exec {ready}<&-
+    if [ "$line" != ready ]; then
+        kill "$pid" 2>/dev/null
+        holder="$(ss -ltnpH "sport = :$2" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1)"
+        echo "serve_throttled: cannot serve $1 on 127.0.0.1:$2: $(tail -n 1 "$err" 2>/dev/null)${holder:+ (port in use by ${holder/pid=/PID })}" >&2
+        rm -f "$err"
+        return 1
+    fi
+    rm -f "$err"
+    echo "$pid"
 }
 
 # job_records <job> <signals log>: one line per JobChanged of that job in a `busctl --json=short monitor`
@@ -425,8 +445,7 @@ downloads)
     dl_repo && ok "download test repository built (three apps, 120, 80 and 60 MB)" || { bad "cannot build the download test repository"; dl_clean; exit 1; }
     trap dl_clean EXIT
     : > "$dwork/served"; rm -f "$dwork/served"
-    dserver="$(serve_throttled "$dwork" "$dport" 3000000 "$dwork/served" "$dwork/sent")"
-    sleep 1
+    dserver="$(serve_throttled "$dwork" "$dport" 3000000 "$dwork/served" "$dwork/sent")"         || { bad "cannot serve the throttled remote on port $dport"; dl_clean; exit 1; }
     # AddRemote takes https: and file: only; the throttled remote is plain http on localhost, added by root.
     flatpak remote-add --system --gpg-import="$dwork/key.gpg" "$dremote" "http://127.0.0.1:$dport/repo" \
         && ok "the throttled remote is added" || { bad "flatpak remote-add of the throttled remote"; exit 1; }
@@ -960,8 +979,7 @@ for r in json.load(sys.stdin)["data"][0]:
     # once an object is asked for.
     hold="$work/hold"
     rm -rf "$hold"; mkdir -p "$hold"
-    hold_server="$(serve_throttled "$work" "$dport" 1000000 "$hold/served")"
-    sleep 1
+    hold_server="$(serve_throttled "$work" "$dport" 1000000 "$hold/served")"         || { bad "cannot serve the held remote on port $dport"; exit 1; }
     flatpak remote-modify --system --url="http://127.0.0.1:$dport/repo" "$remote"
     # The restart that cuts the install short; a FAIL or Ctrl-C must not leave the remote on the slow URL.
     unhold() {
