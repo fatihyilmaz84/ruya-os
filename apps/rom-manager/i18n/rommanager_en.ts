@@ -40,9 +40,75 @@
     </message>
 </context>
 <context>
+    <name>RomFixSheet</name>
+    <message>
+        <location filename="../qml/RomFixSheet.qml" line="+84"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <location line="+162"/>
+        <source>Search by title</source>
+        <translation>Search by title</translation>
+    </message>
+    <message>
+        <location line="-162"/>
+        <source>Your own title</source>
+        <translation>Your own title</translation>
+    </message>
+    <message>
+        <location line="+102"/>
+        <source>Which system is it?</source>
+        <translation>Which system is it?</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+31"/>
+        <source>Fix match</source>
+        <translation>Fix match</translation>
+    </message>
+    <message>
+        <location line="-10"/>
+        <source>This file has no system yet. Pick the one it belongs to.</source>
+        <translation>This file has no system yet. Pick the one it belongs to.</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>No game matches that. Try fewer words.</source>
+        <translation>No game matches that. Try fewer words.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose another system…</source>
+        <translation>Choose another system…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Use my own title…</source>
+        <translation>Use my own title…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Type part of the game&apos;s name</source>
+        <translation>Type part of the game&apos;s name</translation>
+    </message>
+    <message>
+        <location line="+30"/>
+        <source>%1 · %2</source>
+        <comment>A candidate&apos;s second line: its region, then its system</comment>
+        <translation>%1 · %2</translation>
+    </message>
+</context>
+<context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+65"/>
+        <location filename="../qml/RomGamePage.qml" line="+74"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -52,12 +118,12 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+9"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -147,13 +213,13 @@
         <translation>Added</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>This game is gone from the library.</source>
         <translation>This game is gone from the library.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+159"/>
+        <location line="+212"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
@@ -194,18 +260,18 @@
         <translation>Start this game from Games for now.</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+37"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+53"/>
         <location line="+9"/>
         <source>Files in this set</source>
         <translation>Files in this set</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+60"/>
         <source>Missing</source>
         <translation>Missing</translation>
     </message>

@@ -8,8 +8,9 @@ import RomManager
 // and its review name: the facts of a single ROM and of a set (EN and TR), the unidentified entry, the set's member files (never
 // a path, six at most, the Text sheet for more), an incomplete set, the focus (Play first, along the buttons, the Files block,
 // a held A), the entry changing or going while the page is open, the refusals as captions (never a toast), a profile that is no
-// admin, Delete (the shell's request, another request's response, cancel, a second A), and what opening the page costs. The
-// screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`' (rommanager-game-*).
+// admin, Delete (the shell's request, another request's response, cancel, a second A), the Fix match sheet (RM-2b, RUY-1614: the
+// candidates, the text entry, one FixMatch key per choice, the system picker, the empty and needs-system states, the refusals in
+// the sheet), and what opening the page costs. The screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`' (rommanager-game-*).
 Item {
     id: host
     width: 1920
@@ -32,6 +33,16 @@ Item {
     SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
     SignalSpy { id: deleteSpy; target: RomsManage; signalName: "deleteEntriesFinished" }
     SignalSpy { id: fixSpy; target: RomsManage; signalName: "fixMatchFinished" }
+    SignalSpy { id: candidatesSpy; target: RomsManage; signalName: "candidatesFinished" }
+
+    Component {
+        id: fixComponent
+        RomFixSheet {
+            width: 1920
+            height: 1080
+            focus: true
+        }
+    }
 
     TestCase {
         id: testCase
@@ -48,14 +59,14 @@ Item {
             hooks.setLanguage("en")
             Lifecycle.mockReset()
             RomsManage.mockReset()
-            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, fixSpy])
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, fixSpy, candidatesSpy])
                 spy.clear()
         }
 
+        // A list's rows are made after the layout that follows a change of its model: wait for the item.
         function child(parent, name) {
-            const item = findChild(parent, name)
-            verify(item, name + " exists")
-            return item
+            tryVerify(() => findChild(parent, name) !== null, 1000, name + " exists")
+            return findChild(parent, name)
         }
 
         function press(key) {
@@ -547,7 +558,7 @@ Item {
             verify(child(page, "gameFix").dimmed && child(page, "gameDelete").dimmed, "dimmed")
             compare(textOf(page, "gameAdminOnly"), "Only an admin can fix a match or delete a game.")
             const blocked = spyOn(child(page, "gameHeader"), "actionBlocked")
-            const fix = spyOn(page, "fixRequested")
+            candidatesSpy.clear()
             child(page, "gameFix").forceActiveFocus()
             verify(child(page, "gameFix").activeFocus, "a dimmed Fix match… keeps the focus")
             press(Qt.Key_Return)
@@ -556,8 +567,9 @@ Item {
             press(Qt.Key_Return)
             compare(blocked.count, 2)
             compare(blocked.signalArguments.map(a => a[0]).join(), "fix,delete")
-            compare(fix.count, 0, "Fix match… did not ask for its sheet")
             wait(50)
+            verify(page.fixSheet === null || !page.fixSheet.shown, "a non-admin never reaches the sheet")
+            compare(candidatesSpy.count, 0, "and nothing asked the door for candidates")
             compare(deleteSpy.count, 0, "Delete asked the door for nothing")
             compare(RomsManage.mockOpenRequest(), "")
             compare(fixSpy.count, 0)
@@ -583,16 +595,388 @@ Item {
             verify(child(page, "gameDelete").activeFocus, "the focus stays")
         }
 
-        // Fix match… asks the page that fixes a match (RM-2b, RUY-1614) and calls nothing itself.
-        function test_fix_match_asks_for_its_sheet() {
-            const app = gameApp(gamma, "Gamma Saga")
-            const fix = spyOn(app.page, "fixRequested")
+        // ---- Fix match (RM-2b, RUY-1614) -------------------------------------------------------------
+
+        // The app with the Fix match sheet open on `id`: the first answer in, the focus where the sheet puts it.
+        // The app of the last fixApp.
+        property var fixHost: null
+
+        function fixApp(id, w, h) {
+            const app = gameApp(id, "Game", w, h)
+            fixHost = app
+            candidatesSpy.clear()
             child(app.page, "gameFix").forceActiveFocus()
             press(Qt.Key_Return)
-            compare(fix.count, 1)
+            const sheet = child(app, "gameFixSheet")
+            tryVerify(() => sheet.shown, 2000, "the sheet opens")
+            tryCompare(sheet, "opacity", 1, 2000, "and has faded in (a text under a sheet at 0 is not visible)")
+            if (sheet.mode === "match")
+                tryCompare(sheet, "candidatesCall", 0, 2000, "the candidates came (or were refused)")
+            return sheet
+        }
+
+        function rowOf(sheet, kind, text) {
+            const at = sheet.rows.findIndex(r => r.kind === kind && (text === undefined || (r.c && r.c.title === text) || r.name === text))
+            verify(at >= 0, kind + " " + (text ?? "") + " is a row")
+            return child(sheet, "fixRow_" + at)
+        }
+
+        // The text of a typed word on the on-screen keyboard's physical keys, then Done.
+        function typeWord(word) {
+            for (const ch of word)
+                keyClick(ch)
+            press(Qt.Key_Return)
+        }
+
+        // Fix match… opens the sheet over the page: Search by title, the candidates with the current match marked and the focus
+        // on the first, Choose another system…, Use my own title…; one Candidates call; Back closes it onto the button.
+        function test_fix_match_lists_the_candidates() {
+            const app = gameApp(alpha, "Alpha Quest")
+            const page = app.page
+            candidatesSpy.clear()
+            child(page, "gameFix").forceActiveFocus()
+            press(Qt.Key_Return)
+            const sheet = child(app, "gameFixSheet")
+            tryVerify(() => sheet.shown, 2000)
+            tryCompare(candidatesSpy, "count", 1)
+            compare(candidatesSpy.signalArguments[0][1], "ok")
+            compare(sheet.query, "")
+            compare(sheet.rows.map(r => r.kind).join(), "search,candidate,candidate,system,title")
+            compare(child(sheet, "fixTitle").text, "Fix match")
+            compare(child(sheet, "fixFile").text, "Alpha Quest (Europe).nes")
+            compare(child(sheet, "fixRow_0").label, "Search by title")
+            compare(child(sheet, "fixRow_0").detail, "Type part of the game's name")
+            compare(child(sheet, "fixRow_1").label, "Alpha Quest")
+            compare(child(sheet, "fixRow_1").detail, "Europe · Nintendo Entertainment System")
+            verify(child(sheet, "fixRow_1").current, "the entry's own match is marked")
+            verify(!child(sheet, "fixRow_2").current, "another is not")
+            compare(child(sheet, "fixRow_3").label, "Choose another system…")
+            compare(child(sheet, "fixRow_4").label, "Use my own title…")
+            tryVerify(() => child(sheet, "fixRow_1").activeFocus, 2000, "the focus opens on the first candidate")
+            compare(hintTexts(app).join(), "Select,Close")
+            press(Qt.Key_Down)
+            verify(child(sheet, "fixRow_2").activeFocus)
+            press(Qt.Key_Up)
+            press(Qt.Key_Up)
+            verify(child(sheet, "fixRow_0").activeFocus)
+            press(Qt.Key_Up)
+            verify(child(sheet, "fixRow_0").activeFocus, "Up at the top does nothing")
+            for (let i = 0; i < 6; ++i)
+                press(Qt.Key_Down)
+            verify(child(sheet, "fixRow_4").activeFocus, "Down at the last row does nothing")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000)
+            verify(child(page, "gameFix").activeFocus, "Back leaves the focus on Fix match…")
+            compare(app.stack.length, 2, "and the page stays")
+            compare(fixSpy.count, 0)
+        }
+
+        // Turkish copy of the sheet.
+        function test_the_sheet_speaks_turkish() {
+            hooks.setLanguage("tr")
+            const sheet = fixApp(alpha)
+            compare(child(sheet, "fixTitle").text, "Eşleştir")
+            compare(child(sheet, "fixRow_0").label, "Başlığa göre ara")
+            compare(child(sheet, "fixRow_0").detail, "Oyunun adının bir kısmını yazın")
+            compare(child(sheet, "fixRow_3").label, "Başka bir sistem seç…")
+            compare(child(sheet, "fixRow_4").label, "Kendi başlığımı kullan…")
+        }
+
+        // Search by title: Accept opens the platform's text entry, Done asks Candidates for what was typed and the list shows it,
+        // the value of the row is the query. A held A opens the entry once and types nothing.
+        function test_search_by_title_asks_for_the_typed_query() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            child(sheet, "fixRow_0").forceActiveFocus()
+            keySender.hold(host.Window.window, Qt.Key_Return, 6)
+            tryVerify(() => sheet.entry.shown, 2000, "Accept opens the text entry")
             wait(50)
-            compare(fixSpy.count, 0, "FixMatch is the sheet's call")
-            compare(app.stack.length, 2)
+            compare(sheet.entry.text, "", "the repeats of a held A typed nothing")
+            compare(sheet.entry.title, "Search by title")
+            compare(hintTexts(fixHost).join(), "Type,Cancel,Done", "the hint bar says what the keyboard does")
+            typeWord("delta")
+            tryCompare(candidatesSpy, "count", 2)
+            compare(sheet.query, "delta")
+            tryVerify(() => sheet.rows.map(r => r.kind).join() === "search,candidate,system,title")
+            compare(child(sheet, "fixRow_1").label, "Delta Dungeon")
+            compare(child(sheet, "fixRow_0").value, "delta")
+            tryVerify(() => child(sheet, "fixRow_1").activeFocus, 2000, "the focus is on the first candidate again")
+            verify(!child(sheet, "fixRow_1").current, "it is not the entry's own match")
+            compare(fixSpy.count, 0, "searching changes nothing")
+        }
+
+        // Back in an empty text entry cancels it and returns to the Search row.
+        function test_cancelling_the_text_entry_returns_to_its_row() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            child(sheet, "fixRow_0").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.entry.shown)
+            verify(child(sheet, "fixRow_0").activeFocus)
+            verify(sheet.shown, "the sheet stays")
+            wait(30)
+            compare(candidatesSpy.count, 1, "nothing was asked")
+        }
+
+        // A candidate sends FixMatch with the match and nothing else; ok closes the sheet and the page shows the new match.
+        function test_a_candidate_sends_only_its_match() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            const second = rowOf(sheet, "candidate", "Alpha Quest II")
+            second.forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(fixSpy, "count", 1)
+            compare(fixSpy.signalArguments[0][1], "ok")
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ match: "f".repeat(40) }), "exactly one key: match")
+            tryVerify(() => !sheet.shown, 2000, "ok closes the sheet")
+            tryCompare(child(fixHost, "gameFact_match"), "value", "Alpha Quest II", 2000, "the page read the entry again")
+            compare(fixHost.page.title, "Alpha Quest II")
+        }
+
+        // Use my own title…: the entry opens on the entry's title, Done sends {title} alone.
+        function test_my_own_title_sends_only_a_title() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            rowOf(sheet, "title").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            compare(sheet.entry.title, "Your own title")
+            compare(sheet.entry.text, "Alpha Quest", "it starts from the entry's title")
+            for (let i = 0; i < 11; ++i)
+                press(Qt.Key_Backspace)
+            compare(sheet.entry.text, "")
+            typeWord("Mine")
+            tryCompare(fixSpy, "count", 1)
+            compare(fixSpy.signalArguments[0][1], "ok")
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ title: "Mine" }), "exactly one key: title")
+            tryVerify(() => !sheet.shown, 2000)
+            tryCompare(child(fixHost, "gameFact_match"), "value", "Mine", 2000)
+        }
+
+        // Choose another system…: one row per system (the current marked), a pick sends {system} alone.
+        function test_the_system_picker_sends_only_a_system() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            rowOf(sheet, "system").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(sheet, "mode", "system")
+            tryVerify(() => sheet.rows.length === 3)
+            compare(child(sheet, "fixTitle").text, "Which system is it?")
+            verify(!child(sheet, "fixSub").visible, "an entry that has a system is not told it has none")
+            compare(child(sheet, "fixRow_0").label, "Nintendo Entertainment System")
+            verify(child(sheet, "fixRow_0").current, "the entry's own system is marked")
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus opens on it")
+            rowOf(sheet, "pick", "Mega Drive").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(fixSpy, "count", 1)
+            compare(fixSpy.signalArguments[0][1], "ok")
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "megadrive" }), "exactly one key: system")
+            tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // An entry with no system: the sheet is the picker with its reason, and nothing was asked for candidates.
+        function test_an_entry_with_no_system_asks_which_one() {
+            const mystery = "e5000000000000000000000000000005"
+            const sheet = fixApp(mystery)
+            compare(sheet.mode, "system")
+            compare(child(sheet, "fixTitle").text, "Which system is it?")
+            verify(child(sheet, "fixSub").visible)
+            compare(child(sheet, "fixSub").text, "This file has no system yet. Pick the one it belongs to.")
+            compare(sheet.rows.length, 3)
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus opens on the first system")
+            wait(30)
+            compare(candidatesSpy.count, 0, "no candidates without a system")
+            hooks.setLanguage("tr")
+            compare(child(sheet, "fixTitle").text, "Hangi sistem?")
+            compare(child(sheet, "fixSub").text, "Bu dosyanın henüz sistemi yok. Ait olduğunu seçin.")
+            rowOf(sheet, "pick", "PlayStation").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(fixSpy, "count", 1)
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "psx" }))
+            tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // No candidate: the message in their place and the focus on Search.
+        function test_no_candidates_says_so() {
+            const sheet = fixApp(dump)
+            tryCompare(sheet, "answered", true)
+            compare(sheet.rows.map(r => r.kind).join(), "search,none,system,title")
+            compare(child(sheet, "fixRow_1").label, "No game matches that. Try fewer words.")
+            verify(!child(sheet, "fixRow_1").enabled, "a message, not a stop")
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus is on Search")
+            press(Qt.Key_Down)
+            verify(child(sheet, "fixRow_2").activeFocus, "Down skips the message")
+            press(Qt.Key_Up)
+            verify(child(sheet, "fixRow_0").activeFocus, "and so does Up")
+            hooks.setLanguage("tr")
+            compare(child(sheet, "fixRow_1").label, "Eşleşen oyun yok. Daha az sözcük deneyin.")
+        }
+
+        // A search that finds nothing ends in the same state.
+        function test_a_search_with_no_match_says_so() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            child(sheet, "fixRow_0").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            typeWord("zzz")
+            tryCompare(candidatesSpy, "count", 2)
+            tryVerify(() => sheet.rows.map(r => r.kind).join() === "search,none,system,title")
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus)
+        }
+
+        // Every refusal of FixMatch is a caption in the sheet, which stays open (never a toast); the next try clears it.
+        function test_a_refused_fix_is_a_caption_in_the_sheet() {
+            const words = { "busy": "The game library is busy. Try again in a moment.",
+                            "failed": "Something went wrong. Try again.",
+                            "rate-limited": "Something went wrong. Try again.",
+                            "not-allowed": "Only an admin can fix a match or delete a game." }
+            for (const status of Object.keys(words)) {
+                init()
+                RomsManage.mockFail("FixMatch", status)
+                const sheet = fixApp(alpha)
+                tryCompare(candidatesSpy, "count", 1)
+                const second = rowOf(sheet, "candidate", "Alpha Quest II")
+                second.forceActiveFocus()
+                press(Qt.Key_Return)
+                tryCompare(sheet, "problem", status)
+                verify(sheet.shown, status + ": the sheet stays open")
+                compare(child(sheet, "fixCaption").text, words[status], status)
+                verify(child(sheet, "fixCaption").visible)
+                compare(child(sheet, "fixCaption").color, Theme.errorText)
+                verify(second.activeFocus, "the focus stays on the row")
+                compare(fixHost.stack.length, 2, status + ": the page stays")
+                // The next try clears it.
+                RomsManage.mockFail("FixMatch", "")
+                press(Qt.Key_Return)
+                tryVerify(() => !sheet.shown, 2000, status + ": the next try goes through")
+                compare(sheet.problem, "")
+                fixHost.destroy()
+                wait(30)
+            }
+        }
+
+        // not-allowed teaches the app the profile is no admin (Fix match… and Delete… dim behind the sheet).
+        function test_a_not_allowed_fix_dims_the_buttons() {
+            RomsManage.mockFail("FixMatch", "not-allowed")
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            rowOf(sheet, "candidate", "Alpha Quest II").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(sheet, "problem", "not-allowed")
+            tryVerify(() => child(fixHost, "gameFix").dimmed && child(fixHost, "gameDelete").dimmed)
+            verify(sheet.shown)
+        }
+
+        // not-found: the game is gone: the page leaves to the grid.
+        function test_a_not_found_fix_takes_the_page_away() {
+            RomsManage.mockFail("FixMatch", "not-found")
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            rowOf(sheet, "candidate", "Alpha Quest II").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => fixHost.stack.length === 1, 2000, "back on the grid")
+        }
+
+        // Candidates refused: the caption, the rows are the ones that stay (Search, the system and the title rows).
+        function test_a_refused_candidates_call_is_a_caption() {
+            RomsManage.mockFail("Candidates", "busy")
+            const sheet = fixApp(alpha)
+            tryCompare(sheet, "problem", "busy")
+            compare(child(sheet, "fixCaption").text, "The game library is busy. Try again in a moment.")
+            compare(sheet.rows.map(r => r.kind).join(), "search,system,title")
+            verify(child(sheet, "fixRow_0").activeFocus)
+            verify(sheet.shown)
+            RomsManage.mockFail("Candidates", "")
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            typeWord("quest")
+            tryCompare(sheet, "problem", "")
+            tryVerify(() => sheet.rows.map(r => r.kind).join() === "search,candidate,candidate,system,title")
+        }
+
+        // A second A while a FixMatch call is open sends nothing more.
+        function test_a_second_a_while_fixing_sends_nothing() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            RomsManage.mockHold("FixMatch", true)
+            rowOf(sheet, "candidate", "Alpha Quest II").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.fixCall !== 0)
+            const call = sheet.fixCall
+            press(Qt.Key_Return)
+            press(Qt.Key_Return)
+            compare(sheet.fixCall, call, "no second call")
+            RomsManage.mockHold("FixMatch", false)
+            tryCompare(fixSpy, "count", 1)
+            tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // Back while a FixMatch call is open does nothing: the sheet is still there when its refusal comes.
+        function test_back_waits_for_an_open_fix_call() {
+            RomsManage.mockFail("FixMatch", "busy")
+            const sheet = fixApp(alpha)
+            RomsManage.mockHold("FixMatch", true)
+            rowOf(sheet, "candidate", "Alpha Quest II").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.fixCall !== 0)
+            press(Qt.Key_Escape)
+            wait(50)
+            verify(sheet.shown, "Back did not close the sheet")
+            RomsManage.mockHold("FixMatch", false)
+            tryCompare(sheet, "problem", "busy")
+            verify(sheet.shown)
+            compare(child(sheet, "fixCaption").text, "The game library is busy. Try again in a moment.")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000, "Back closes it once the call is answered")
+        }
+
+        // A late answer of an older Candidates call does not replace a newer one.
+        function test_only_the_newest_candidates_answer_counts() {
+            const sheet = fixApp(alpha)
+            tryCompare(sheet, "answered", true)
+            RomsManage.candidatesFinished(9001, "ok", [])
+            wait(20)
+            compare(sheet.candidates.length, 2, "an answer that is no call of the sheet's changes nothing")
+            RomsManage.candidatesFinished(9002, "failed", [])
+            compare(sheet.problem, "")
+            RomsManage.mockHold("Candidates", true)
+            child(sheet, "fixRow_0").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            typeWord("delta")
+            tryVerify(() => sheet.candidatesCall !== 0)
+            const older = sheet.candidatesCall
+            RomsManage.candidatesFinished(older - 1, "ok", [])
+            wait(20)
+            compare(sheet.candidates.length, 2, "an older call's late answer is dropped")
+            RomsManage.mockHold("Candidates", false)
+            tryVerify(() => sheet.candidates.length === 1, 2000, "the newest call's answer counts")
+        }
+
+        // More rows than fit: six in view, the rest scroll by whole rows, the edge row with more beyond it at peekOpacity.
+        function test_many_rows_scroll_and_the_edge_peeks() {
+            const systems = Array.from({ length: 12 }, (_, i) => ({ id: "s" + i, name: "System " + i }))
+            const sheet = createTemporaryObject(fixComponent, host, { systems: systems, record: { system: "s0", match: "" }, entryId: alpha })
+            verify(sheet, "the sheet was made")
+            sheet.open()
+            sheet.mode = "system"
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000)
+            compare(sheet.list.height, 6 * sheet.list.rowStep - Theme.spaceS * sheet.u)
+            tryVerify(() => child(sheet, "fixRow_5").opacity === Theme.peekOpacity, 2000, "the sixth row peeks while more lie below")
+            compare(child(sheet, "fixRow_0").opacity, 1)
+            for (let i = 0; i < 8; ++i)
+                press(Qt.Key_Down)
+            tryVerify(() => child(sheet, "fixRow_8").activeFocus)
+            verify(sheet.list.contentY > 0, "the list scrolled")
+            compare(sheet.list.contentY % sheet.list.rowStep, 0, "by whole rows")
+            tryVerify(() => child(sheet, "fixRow_3").opacity === Theme.peekOpacity, 2000, "the first row in view peeks while rows lie above")
+            for (let i = 0; i < 6; ++i)
+                press(Qt.Key_Down)
+            verify(child(sheet, "fixRow_11").activeFocus, "the last row is reached")
+            compare(child(sheet, "fixRow_11").opacity, 1)
         }
 
         // ---- Delete -----------------------------------------------------------------------------------
@@ -759,7 +1143,18 @@ Item {
 
         // The setups of the shots: Rm-game (a game), -set (a set with its Files block, -set-end scrolled to it), -gone (an incomplete set), -unid (no
         // match), -std (a profile that is no admin), -busy (a refused Delete), -files (more than six files, the block focused)
-        // and -filesall (the Text sheet). The shell's delete card (Rm-delone, Rm-del) is the shell's: this app draws none.
+        // -filesall (the Text sheet) and -fix, -fixempty, -fixsys (the Fix match sheet). The shell's delete card (Rm-delone, Rm-del) is the shell's: this app draws none.
+        // Fix match… pressed and the answer in: the sheet as the player sees it.
+        function openFixForShot(app) {
+            child(app, "gameFix").forceActiveFocus()
+            press(Qt.Key_Return)
+            const sheet = child(app, "gameFixSheet")
+            tryVerify(() => sheet.shown)
+            tryCompare(sheet, "opacity", 1)
+            tryCompare(sheet, "candidatesCall", 0)
+            tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
+        }
+
         function shotSetups() {
             const many = ["Lanternfall.m3u", "Lanternfall (Disc 1).cue", "Lanternfall (Disc 1).bin", "Lanternfall (Disc 2).cue",
                           "Lanternfall (Disc 2).bin", "Lanternfall (Disc 3).cue", "Lanternfall (Disc 3).bin", "Lanternfall (Disc 4).cue",
@@ -783,6 +1178,10 @@ Item {
                 { name: "files", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
                   finish: app => { child(app, "gameFilesBlock").forceActiveFocus(); tryVerify(() => child(app, "gameViewport").offset > 0) } },
+                // Fix match (RM-2b): the candidates, none found, an entry with no system.
+                { name: "fix", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => openFixForShot(app) },
+                { name: "fixempty", id: dump, title: "Pale Ghost", prepare: () => {}, finish: app => openFixForShot(app) },
+                { name: "fixsys", id: "e5000000000000000000000000000005", title: "mystery", prepare: () => {}, finish: app => openFixForShot(app) },
                 { name: "filesall", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
                   finish: app => {

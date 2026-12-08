@@ -472,10 +472,8 @@ FocusScope {
             focusKind("space")
             break
         case Qt.Key_Return:             // Accept (A) -- or Enter on a physical keyboard
-            if (keyboardMode)
-                finish()
-            else
-                pressKey(focusedKey)
+            // A held A that opened the keyboard acts once: its repeats type nothing (RUY-1592, RUY-1614).
+            ControlState.once(event, () => keyboardMode ? finish() : pressKey(focusedKey))
             break
         case Qt.Key_Enter:
         case Qt.Key_Menu:               // Start

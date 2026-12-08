@@ -337,7 +337,7 @@ As built (T-179): the singleton `BackKey` (`shell/kit/qml/BackKey.qml`, RuyaKit)
 - The pointer is shown only after mouse movement and hidden after 3 s idle.
 
 ### 4.4 Text entry (as built, T-104)
-`TextEntry.qml` is the modal on-screen keyboard; every flow that needs text uses it. `open(title, initialText, { maxLength, mask, layout })`, signals `accepted(text)` and `cancelled()`. `layout` is `text`, `email` (adds `@`, `.`, `.com`) or `url` (adds `/`, `.`, `.com`); `mask` shows dots but `accepted` carries the real text; `maxLength` 0 means unlimited. The layout is data (`layoutFor`): rows of keys with a width in key units, on a letters page and a symbols page (the `#+=`/`ABC` key switches).
+`TextEntry.qml` is the modal on-screen keyboard; every flow that needs text uses it. `open(title, initialText, { maxLength, mask, layout })`, signals `accepted(text)` and `cancelled()`. `layout` is `text`, `email` (adds `@`, `.`, `.com`) or `url` (adds `/`, `.`, `.com`); `mask` shows dots but `accepted` carries the real text; `maxLength` 0 means unlimited. A key held down repeats nothing on Accept (RUY-1592, RUY-1614): the held A that opened the keyboard types no letter. The layout is data (`layoutFor`): rows of keys with a width in key units, on a letters page and a symbols page (the `#+=`/`ABC` key switches).
 
 | Input | Action |
 |---|---|
