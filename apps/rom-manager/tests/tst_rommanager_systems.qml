@@ -522,6 +522,105 @@ Item {
             compare(grid.currentKey("entryId"), id, "B returns to the card the game was opened from")
         }
 
+        // ---- before the first answer (RUY-1609) --------------------------------------------------------
+
+        // The Nintendo system's page pushed while the door's ListEntries reply is held: the page is there, no answer yet.
+        function openHeld(app) {
+            RomsManage.mockHold("ListEntries", true)
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            verify(!app.page.games.loaded, "no answer has come")
+            return child(app, "entriesGrid")
+        }
+
+        function release() {
+            RomsManage.mockHold("ListEntries", false)
+        }
+
+        // The hint bar has no A before the first answer (there is no card to open) and has it after.
+        function test_the_hint_bar_has_no_a_before_the_first_answer() {
+            const app = systemsApp()
+            openHeld(app)
+            compare(hintTexts(app).join("|"), "Back|Tabs")
+            compare(app.page.condition, "ready", "the page is no state panel: the cards come")
+            release()
+            tryCompare(app.page.games, "loaded", true)
+            compare(hintTexts(app).join("|"), "Details|Back|Tabs")
+        }
+
+        // A before the first answer opens nothing, now or when the answer comes.
+        function test_a_before_the_first_answer_opens_nothing() {
+            const app = systemsApp()
+            const grid = openHeld(app)
+            press(Qt.Key_Return)
+            compare(app.stack.length, 2)
+            release()
+            tryCompare(grid, "count", 2)
+            compare(app.stack.length, 2, "no game was opened, now or by the late answer")
+            tryVerify(() => grid.activeFocus)
+            press(Qt.Key_Return)
+            tryCompare(app.stack, "length", 3)
+        }
+
+        // The player waited on the page: the first card takes the focus when the answer comes.
+        function test_the_focus_lands_on_the_first_card_when_the_answer_comes() {
+            const app = systemsApp()
+            const grid = openHeld(app)
+            release()
+            tryCompare(grid, "count", 2)
+            tryVerify(() => grid.activeFocus, 2000, "the grid has the focus")
+            compare(grid.currentIndex, 0)
+            compare(grid.currentKey("entryId"), alpha)
+        }
+
+        // The player went up to the tab pill during the wait: the answer leaves the focus there; Down brings it to the
+        // first card.
+        function test_the_pill_keeps_the_focus_when_the_answer_comes() {
+            const app = systemsApp()
+            const grid = openHeld(app)
+            const pill = child(app, "tabBar")
+            tryVerify(() => grid.activeFocus, 2000, "the page waits with the focus on its (empty) grid")
+            press(Qt.Key_Up)
+            tryVerify(() => pill.activeFocus, 2000, "Up goes to the pill")
+            release()
+            tryCompare(grid, "count", 2)
+            wait(50)
+            verify(pill.activeFocus, "the answer took no focus from the pill")
+            verify(!grid.activeFocus)
+            press(Qt.Key_Down)
+            tryVerify(() => grid.activeFocus, 2000)
+            compare(grid.currentKey("entryId"), alpha)
+        }
+
+        // The system's last game went before its first answer came: that first answer is empty, and the page takes itself
+        // away as it does for a later change (the frame lands on the Systems tab, the focus on the next tile, else the
+        // previous one: PlayStation is the last tile, so Mega Drive).
+        function test_a_first_answer_that_is_empty_takes_the_page_away() {
+            const app = systemsApp()
+            const tiles = child(app, "systemsGrid")
+            tiles.currentIndex = tiles.indexOfKey("systemId", "psx")
+            openHeld(app)
+            RomsManage.mockRemove([gamma])                            // the reload it asks for answers empty
+            release()
+            tryVerify(() => app.stack.length === 1, 2000, "the empty page is gone")
+            compare(app.page.title, "Systems")
+            tryVerify(() => tiles.activeFocus, 2000, "the tiles have the focus")
+            tryCompare(tiles, "count", 2)
+            compare(tiles.currentKey("systemId"), "megadrive", "the previous tile took the focus")
+        }
+
+        // A failing answer is the failed state as ever, hints and Try again included.
+        function test_a_failed_first_answer_is_the_failed_state() {
+            const app = systemsApp()
+            RomsManage.mockFail("ListEntries", "failed")             // the call fails; its answer is held
+            openHeld(app)
+            release()
+            tryCompare(app.page, "condition", "failed")
+            tryVerify(() => findChild(app.page, "stateButton").activeFocus, 2000, "Try again is focused")
+            compare(hintTexts(app).join("|"), "Try again|Back|Tabs")
+            compare(findChild(app.page, "stateSentence").text, "ROM Manager can't load these games.")
+        }
+
         // ---- paging at the door's 500 ----------------------------------------------------------------
 
         // 702 games in one system: the first page is 500, the next is read when the focus is within a row of the end, no
@@ -681,11 +780,13 @@ Item {
 
         // ---- the shots -------------------------------------------------------------------------------
 
-        // A PlayStation shelf with a two-disc set among single games (the shots' Rm-grid-set).
+        // A PlayStation shelf with a two-disc set among single games and a set with a disc on a drive that is away: its card
+        // says Unavailable (the shots' Rm-grid-set).
         function seedSet() {
             const titles = ["Super Mario Land", "Ridge Racer", "Tetris", "Metroid", "Zelda", "Sonic", "Doom", "Pilotwings", "Contra"]
             RomsManage.mockPut(titles.map((title, i) => ({ id: idOf(200 + i), title: title, system: "psx" }))
-                .concat([{ id: gamma, title: "Lanternfall", discs: 2 }]))
+                .concat([{ id: gamma, title: "Lanternfall", discs: 2 },
+                         { id: idOf(209), title: "Moonlit Court", system: "psx", discs: 2, available: false, missing: ["Moonlit Court (Disc 2).cue"] }]))
         }
 
         // The same with an incomplete set and a game with no match (Rm-grid-gone).
@@ -702,8 +803,9 @@ Item {
             return names.map((name, i) => ({ id: "sys" + i, name: name, entries: 214 - i * 19, bytes: 1e9 }))
         }
 
-        // The Systems tab (Rm-sys), a set card in a grid (Rm-grid-set) and a grid with an incomplete set and an
-        // unidentified game (Rm-grid-gone), EN and TR at 1080p and 720p. One app per size and setup, the language switched
+        // The Systems tab (Rm-sys), a set card in a grid beside an incomplete set (Rm-grid-set), a grid with an incomplete
+        // set and an unidentified game (Rm-grid-gone) and a system page whose ListEntries failed (Rm-grid-failed), EN and TR
+        // at 1080p and 720p. One app per size and setup, the language switched
         // under it.
         function test_zz_screenshots() {
             if (!shotsDir)
@@ -711,7 +813,8 @@ Item {
             const setups = [
                 { name: "systems", prepare: () => {} },
                 { name: "grid-set", prepare: () => seedSet() },
-                { name: "grid-gone", prepare: () => seedGone() }
+                { name: "grid-gone", prepare: () => seedGone() },
+                { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
@@ -724,6 +827,10 @@ Item {
                         answerSystems(app, shotSystems())
                         tryCompare(grid, "count", 10)
                         grid.currentIndex = 1
+                    } else if (setup.name === "grid-failed") {
+                        press(Qt.Key_Return)
+                        tryCompare(app.page, "condition", "failed")
+                        tryVerify(() => findChild(app.page, "stateButton").activeFocus, 2000, "Try again is focused")
                     } else {
                         openSystem(app, "psx")
                         tryVerify(() => child(app, "entriesGrid").count >= 2)

@@ -206,6 +206,25 @@ TestCase {
         compare(ask("listSystems")[1], "ok")
     }
 
+    // A held member's replies wait, in the order of the calls, and only that member's; releasing sends them (RUY-1609).
+    function test_a_held_member_replies_when_released_in_order() {
+        const got = []
+        const done = (call, status) => got.push(call)
+        RomsManage.listEntriesFinished.connect(done)
+        RomsManage.mockHold("ListEntries", true)
+        const first = RomsManage.listEntries({}, 0, 10)
+        const second = RomsManage.listEntries({}, 0, 10)
+        compare(ask("listSystems")[1], "ok", "another member answers meanwhile")
+        compare(got.length, 0, "the held replies wait")
+        RomsManage.mockHold("ListEntries", false)
+        tryVerify(() => got.length === 2)
+        compare(got, [first, second])
+        RomsManage.mockHold("ListEntries", true)
+        RomsManage.mockReset()                   // a reset drops the hold
+        compare(ask("listEntries", {}, 0, 10)[1], "ok")
+        RomsManage.listEntriesFinished.disconnect(done)
+    }
+
     // Delete: a request, one open per instance; ManageResponse only after the call replied its id.
     function test_a_request_answers_after_its_reply() {
         registerConnection()

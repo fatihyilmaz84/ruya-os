@@ -5,6 +5,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 #include <tuple>
 
 using namespace ruya::platform1;
@@ -133,6 +134,8 @@ void MockRomsManageBackend::reset()
     m_role = QStringLiteral("admin");
     m_admitted = true;
     m_failures.clear();
+    m_held.clear();
+    m_heldReplies.clear();
     m_systems = {{QStringLiteral("nes"), QStringLiteral("Nintendo Entertainment System")},
                  {QStringLiteral("megadrive"), QStringLiteral("Mega Drive")},
                  {QStringLiteral("psx"), QStringLiteral("PlayStation")}};
@@ -250,6 +253,22 @@ void MockRomsManageBackend::setFailure(const QString &member, const QString &sta
         m_failures.insert(member, status);
 }
 
+void MockRomsManageBackend::setHeld(const QString &member, bool held)
+{
+    if (held) {
+        m_held.insert(member);
+        return;
+    }
+    m_held.remove(member);
+    auto waiting = std::exchange(m_heldReplies, {});
+    for (auto &[name, send] : waiting) {
+        if (name == member)
+            QTimer::singleShot(0, this, send);
+        else
+            m_heldReplies.append({name, send});
+    }
+}
+
 // The door's gate (roms_manage.rs admits()), in its order; "" when the caller is let in.
 QString MockRomsManageBackend::gate(const Member &member) const
 {
@@ -280,13 +299,17 @@ void MockRomsManageBackend::call(int call, const Member &member, const QVariantL
     if (status != Ok)
         values.clear();
     const Member *m = &member;
-    QTimer::singleShot(0, this, [this, call, m, status, values, opened, request] {
+    auto send = [this, call, m, status, values, opened, request] {
         reply(call, *m, status, values);
         if (opened) {
             m_replied.insert(request);
             flushResponses();
         }
-    });
+    };
+    if (m_held.contains(name))
+        m_heldReplies.append({name, send});
+    else
+        QTimer::singleShot(0, this, send);
 }
 
 // One member after the gate: the arguments, then a scripted word in GameData1's place, then the

@@ -154,6 +154,12 @@ void RomsManage::mockFail(const QString &member, const QString &status)
         mock->setFailure(member, status);
 }
 
+void RomsManage::mockHold(const QString &member, bool hold)
+{
+    if (auto *mock = mockBackend<MockRomsManageBackend>())
+        mock->setHeld(member, hold);
+}
+
 bool RomsManage::mockAnswer(const QString &status)
 {
     auto *mock = mockBackend<MockRomsManageBackend>();

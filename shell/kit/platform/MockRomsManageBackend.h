@@ -3,6 +3,7 @@
 #include "DoorBackend.h"
 
 #include <QHash>
+#include <functional>
 #include <QList>
 #include <QPointer>
 #include <QSet>
@@ -46,6 +47,9 @@ public:
     // listed manager app in the image's installation, "roms.manage" is allowed). True by default.
     void setAdmitted(bool admitted) { m_admitted = admitted; }
     void setFailure(const QString &member, const QString &status);
+    // A held member's replies wait (in the order of the calls) until it is released: the call is made and its effect
+    // happens, only the answer is late. Tests only: the state before a first answer.
+    void setHeld(const QString &member, bool held);
     // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
     // "ok" carries it out (Delete removes the entries; StartImport starts an import job). False when no
     // request is open or the status is no answer.
@@ -91,6 +95,8 @@ private:
     QString m_role = QStringLiteral("admin");
     bool m_admitted = true;
     QHash<QString, QString> m_failures;
+    QSet<QString> m_held;
+    QList<QPair<QString, std::function<void()>>> m_heldReplies;   // (member, the reply to send)
     QList<QPair<QString, QString>> m_systems;   // (id, name), the systems file's order
     QList<QVariantMap> m_entries;
     QSet<QString> m_ownTitles;
