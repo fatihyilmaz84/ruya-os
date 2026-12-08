@@ -31,7 +31,10 @@ use crate::steam_tool::{steam_run_url, STEAM_APP_ID};
 use async_channel::Sender;
 use ruya_flatpak::scope::{is_app_scope, parse_cgroup};
 use ruya_flatpak::valid_session_app_id;
-use ruya_ids::{flatpak_item, profile_of_user, steam_item, valid_profile_id, valid_steam_appid};
+use ruya_ids::{
+    flatpak_item, parse_item, profile_of_user, steam_item, valid_profile_id, valid_steam_appid,
+    ItemId,
+};
 
 /// After `Stop`, the app has this long to quit before it is killed: the backstop (RUY-736). It
 /// counts from the stop itself, after the thaw of a frozen app (which can take up to two bounded
@@ -233,16 +236,23 @@ pub enum LifecycleEvent {
     /// forgets what each of them held (a registration, "only this time" grants). Sent to the
     /// notice's `scopes`, the ones the run had, since a scope that has gone cannot be listed.
     Ended,
+    /// A run this service started was identified (ADR-048 A15.4, RUY-1455): its launch record
+    /// goes to Platform1 as `Manage.GrantLaunch(profile, app, scope, rom)`, not as a
+    /// `NotifyLifecycle`, for the notice's one scope, with its `app_id` and `rom`. In this order
+    /// with the others, so the record is ahead of the run's `Ended`.
+    Launched,
 }
 
 impl LifecycleEvent {
-    /// `NotifyLifecycle`'s `event` and `value_ms`.
-    pub fn as_call(self) -> (&'static str, u64) {
+    /// `NotifyLifecycle`'s `event` and `value_ms`; `None` for `Launched`, which is no lifecycle
+    /// event of the app.
+    pub fn as_call(self) -> Option<(&'static str, u64)> {
         match self {
-            LifecycleEvent::Background => ("background", 0),
-            LifecycleEvent::Resume { frozen_ms } => ("resume", frozen_ms),
-            LifecycleEvent::Stopping { deadline_ms } => ("stopping", deadline_ms),
-            LifecycleEvent::Ended => ("ended", 0),
+            LifecycleEvent::Background => Some(("background", 0)),
+            LifecycleEvent::Resume { frozen_ms } => Some(("resume", frozen_ms)),
+            LifecycleEvent::Stopping { deadline_ms } => Some(("stopping", deadline_ms)),
+            LifecycleEvent::Ended => Some(("ended", 0)),
+            LifecycleEvent::Launched => None,
         }
     }
 }
@@ -253,12 +263,17 @@ impl LifecycleEvent {
 pub struct LifecycleNotice {
     pub instance: String,
     pub profile: String,
+    /// The instance's app.
+    pub app_id: String,
     pub event: LifecycleEvent,
     /// When the core decided it.
     pub at: Instant,
-    /// An `Ended`'s scopes (`Spawner::ended_scopes`); empty for the other events, whose scopes
-    /// the sender lists when it sends them (`Session::scope_lister`).
+    /// An `Ended`'s scopes (`Spawner::ended_scopes`) and a `Launched`'s one; empty for the other
+    /// events, whose scopes the sender lists when it sends them (`Session::scope_lister`).
     pub scopes: Vec<String>,
+    /// A `Launched`'s ROM entry id, the record's `rom:<id>` item ("" for a launch without one
+    /// and for the other events).
+    pub rom: String,
 }
 
 /// Where a `Stop`'s save wait is (RUY-1099). `since` is when its `Stopping` was told; `in_grace`
@@ -377,6 +392,10 @@ struct Instance {
     /// running out): it is `stopping` until `tick` reports it with this reason (code -1) and
     /// removes it. The OS is never asked: there is nothing of it to reach.
     cancelled: Option<ExitReason>,
+    /// Started by this service (`Launch`, `LaunchItem`): once identified, its launch record goes
+    /// to Platform1 (`LifecycleEvent::Launched`, ADR-048 A15.4). False for an adopted run, whose
+    /// record the service sent before its restart, and for a child instance.
+    launched: bool,
 }
 
 /// Why `freeze_at` freezes: the Hub's pause of the signed-in profile's app, a profile that left, or
@@ -477,11 +496,51 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             .try_send(LifecycleNotice {
                 instance: inst.unit.clone(),
                 profile: inst.profile.clone(),
+                app_id: inst.app_id.clone(),
                 event,
                 at: now,
                 scopes: Vec::new(),
+                rom: String::new(),
             })
             .is_ok()
+    }
+
+    /// The run `unit` was identified with its instance scope `scope` (`UnitEvent::Identified`):
+    /// when this service started it, its launch record goes to Platform1, with the ROM of its
+    /// `rom:<id>` item (`Launched`, ADR-048 A15.4). Every launch has one; an adopted run's was
+    /// sent before the restart.
+    fn identified(&self, unit: &str, scope: String) {
+        let Some((outbox, _)) = &self.lifecycle else {
+            return;
+        };
+        let Some(inst) = self.instances.iter().find(|i| i.unit == unit) else {
+            return;
+        };
+        if !inst.launched || inst.hidden {
+            return;
+        }
+        let rom = match parse_item(&inst.item) {
+            Some(ItemId::Rom(entry)) => entry.to_owned(),
+            _ => String::new(),
+        };
+        let _ = outbox.try_send(LifecycleNotice {
+            instance: inst.unit.clone(),
+            profile: inst.profile.clone(),
+            app_id: inst.app_id.clone(),
+            event: LifecycleEvent::Launched,
+            at: Instant::now(),
+            scopes: vec![scope],
+            rom,
+        });
+    }
+
+    /// Platform1 refused the launch record of `instance` with its ROM (RUY-1455): the run is
+    /// stopped as one that could not be identified, so it ends `launch-failed`
+    /// (`Spawner::refuse`). Nothing for an instance that has ended meanwhile.
+    pub fn launch_refused(&self, instance: &str) {
+        if self.instances.iter().any(|i| i.unit == instance) {
+            self.spawner.refuse(instance);
+        }
     }
 
     /// Tells Platform1 that the run of `inst`, removed just now, has ended: an `Ended` for every
@@ -498,10 +557,12 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         let _ = outbox.try_send(LifecycleNotice {
             instance: inst.unit.clone(),
             profile: inst.profile.clone(),
+            app_id: inst.app_id.clone(),
             event: LifecycleEvent::Ended,
             // No rule reads the time of an `Ended`: it has no deadline.
             at: Instant::now(),
             scopes,
+            rom: String::new(),
         });
     }
 
@@ -634,6 +695,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     reclaim: Reclaim::Waiting,
                     launch_asked: None,
                     cancelled: None,
+                    launched: true,
                 });
                 // A new app of a profile with a frozen one may play: its sound must not be parked.
                 self.sync_audio(&user, false);
@@ -763,6 +825,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             reclaim: Reclaim::Waiting,
             launch_asked,
             cancelled: None,
+            launched: false,
         }
     }
 
@@ -1486,6 +1549,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 reclaim: Reclaim::Waiting,
                 launch_asked: None,
                 cancelled: None,
+                launched: false,
             };
             if orphan {
                 match self.spawner.stop(&inst.unit) {
@@ -1620,6 +1684,10 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 started,
                 frozen,
             } => self.child_started(&parent, child, &appid, started, frozen),
+            UnitEvent::Identified { unit, scope } => {
+                self.identified(&unit, scope);
+                Vec::new()
+            }
         }
     }
 

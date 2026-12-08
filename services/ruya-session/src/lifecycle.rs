@@ -14,9 +14,13 @@
 //! When a run has ended, `Ended` goes to each scope it had (RUY-1154), which come with the notice
 //! (`LifecycleNotice::scopes`) because a scope that has gone cannot be listed.
 //!
-//! Play of a ROM (ADR-048 A13.3, RUY-1414) also goes to Platform1's Manage from here: the one
-//! `GrantLaunch` call (`platform_grant`, `grant_launch`), which `rom_play.rs` makes before the
-//! chosen app starts.
+//! The launch record (ADR-048 A15.4, RUY-1455) goes the same ordered way, so it is ahead of the
+//! run's `Ended`: when a run this service started is identified (`LifecycleEvent::Launched`), one
+//! `Manage.GrantLaunch(profile, app, scope, rom)` (`platform_grant`, `grant_launch`) for its
+//! instance scope, with the ROM of a `rom:<id>` launch ("" for any other). A record with a ROM
+//! that is not "ok" (any other status, a failed call, no answer in time) stops the run
+//! (`Session::launch_refused`: it ends `launch-failed`); one without a ROM is logged and the run
+//! goes on (amendment (j): Platform1 down never blocks a launch without a ROM).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -66,13 +70,13 @@ pub fn platform_notify(connection: Connection) -> Notify {
     })
 }
 
-/// `GrantLaunch(profile_id, app_id, rom_id)`: Platform1 (`platform_grant`) or a fake.
-pub type Grant = Arc<dyn Fn(String, String, String) -> Reply + Send + Sync>;
+/// `GrantLaunch(profile_id, app_id, scope, rom_id)`: Platform1 (`platform_grant`) or a fake.
+pub type Grant = Arc<dyn Fn(String, String, String, String) -> Reply + Send + Sync>;
 
 /// `Manage.GrantLaunch` over `connection` (root-only in Platform1, ADR-048 A10.8; this service is
-/// root): the pending "only this time" grant of a ROM for the next instance of the app.
+/// root): the launch record of an identified instance scope, with its ROM.
 pub fn platform_grant(connection: Connection) -> Grant {
-    Arc::new(move |profile, app_id, rom_id| {
+    Arc::new(move |profile, app_id, scope, rom_id| {
         let connection = connection.clone();
         Box::pin(async move {
             connection
@@ -81,7 +85,12 @@ pub fn platform_grant(connection: Connection) -> Grant {
                     PLATFORM_PATH,
                     Some(MANAGE_INTERFACE),
                     "GrantLaunch",
-                    &(profile.as_str(), app_id.as_str(), rom_id.as_str()),
+                    &(
+                        profile.as_str(),
+                        app_id.as_str(),
+                        scope.as_str(),
+                        rom_id.as_str(),
+                    ),
                 )
                 .await?
                 .body()
@@ -90,17 +99,23 @@ pub fn platform_grant(connection: Connection) -> Grant {
     })
 }
 
-/// One `GrantLaunch` of the ROM entry `rom_id` for `app_id` of `profile`, for at most `limit`
-/// (ADR-048 A13.3, RUY-1414): `Ok` only when Platform1 answered "ok"; its other status, a failed
-/// call or no answer in time is the sentence for the journal, and the launch does not go on.
+/// One `GrantLaunch` of the launch record of `scope` (`app_id` of `profile`, the ROM entry
+/// `rom_id` or ""), for at most `limit` (ADR-048 A15.4): `Ok` only when Platform1 answered "ok";
+/// its other status, a failed call or no answer in time is the sentence for the journal.
 pub async fn grant_launch(
     grant: &Grant,
     limit: Duration,
     profile: &str,
     app_id: &str,
+    scope: &str,
     rom_id: &str,
 ) -> Result<(), String> {
-    let call = grant(profile.to_owned(), app_id.to_owned(), rom_id.to_owned());
+    let call = grant(
+        profile.to_owned(),
+        app_id.to_owned(),
+        scope.to_owned(),
+        rom_id.to_owned(),
+    );
     match ask_within(limit, call).await {
         Ok(status) if status == "ok" => Ok(()),
         Ok(status) => Err(format!("Platform1 answered \"{status}\"")),
@@ -108,20 +123,50 @@ pub async fn grant_launch(
     }
 }
 
-/// The way to Platform1: the call, its slack, and whether its failure was logged yet.
+/// The way to Platform1: the calls, their slack, and whether a failure was logged yet.
 #[derive(Clone)]
 pub struct Link {
     notify: Notify,
+    grant: Grant,
     slack: Duration,
     warned: Arc<AtomicBool>,
 }
 
 impl Link {
-    pub fn new(notify: Notify, slack: Duration) -> Self {
+    pub fn new(notify: Notify, grant: Grant, slack: Duration) -> Self {
         Link {
             notify,
+            grant,
             slack,
             warned: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The launch record of `notice` (a `Launched`): `GrantLaunch` for its scope. A record with
+    /// a ROM that is not "ok" stops the run (`Session::launch_refused`); one without is logged.
+    async fn record(&self, session: &Shared, notice: &LifecycleNotice) {
+        for scope in &notice.scopes {
+            let granted = grant_launch(
+                &self.grant,
+                self.slack,
+                &notice.profile,
+                &notice.app_id,
+                scope,
+                &notice.rom,
+            )
+            .await;
+            let Err(why) = granted else {
+                continue;
+            };
+            if notice.rom.is_empty() {
+                eprintln!("ruya-session: no launch record of {scope} ({why}): it runs without one");
+            } else {
+                eprintln!(
+                    "ruya-session: no launch record of {scope} with rom:{} ({why}): stopped",
+                    notice.rom
+                );
+                lock(session).launch_refused(&notice.instance);
+            }
         }
     }
 
@@ -135,7 +180,9 @@ impl Link {
         event: LifecycleEvent,
         limit: Duration,
     ) -> String {
-        let (name, value_ms) = event.as_call();
+        let Some((name, value_ms)) = event.as_call() else {
+            return "not-registered".to_owned();
+        };
         let call = (self.notify)(profile.to_owned(), scope.to_owned(), name, value_ms);
         match ask_within(limit, call).await {
             Ok(status) => status,
@@ -155,6 +202,10 @@ impl Link {
 /// scope listing: run it on its own thread (`run`).
 pub async fn send_notices(session: Shared, notices: Receiver<LifecycleNotice>, link: Link) {
     while let Ok(notice) = notices.recv().await {
+        if notice.event == LifecycleEvent::Launched {
+            link.record(&session, &notice).await;
+            continue;
+        }
         if notice.event == LifecycleEvent::Ended {
             // The run's scopes have gone, so they come with the notice; "ok" whatever they held.
             for scope in &notice.scopes {
@@ -189,8 +240,8 @@ pub async fn send_notices(session: Shared, notices: Receiver<LifecycleNotice>, l
                 .await;
             if status != "ok" && status != "not-registered" {
                 eprintln!(
-                    "ruya-session: Platform1 answered {status} to {} of {scope}",
-                    notice.event.as_call().0
+                    "ruya-session: Platform1 answered {status} to {:?} of {scope}",
+                    notice.event
                 );
             }
         }
@@ -293,7 +344,7 @@ mod tests {
     use super::*;
     use crate::dbus::DynSpawner;
     use crate::directory::ProfileSnapshot;
-    use crate::session::{Session, Status, SAVE_WAIT};
+    use crate::session::{LifecycleNotice, Session, Status, SAVE_WAIT};
     use crate::spawner::{unit_name, FakeSpawner, UnitEvent};
     use std::sync::Mutex;
 
@@ -367,8 +418,162 @@ mod tests {
         let (status, launched) = lock(&shared).launch(APP, "p1", 1, &[]);
         assert_eq!((status, launched.as_str()), (Status::Ok, unit.as_str()));
         lock(&shared).on_event(UnitEvent::Started { unit: unit.clone() });
-        run(shared.clone(), notices, Link::new(notify, slack));
+        run(
+            shared.clone(),
+            notices,
+            Link::new(notify, no_grant(), slack),
+        );
         (shared, unit, spy, outbox)
+    }
+
+    const ENTRY: &str = "0123456789abcdef0123456789abcdef";
+
+    /// One call the fake Platform1 got: a `GrantLaunch` as ("grant", profile, app, scope, rom),
+    /// a `NotifyLifecycle` as ("notify", profile, scope, event, "").
+    type Seen = Arc<Mutex<Vec<[String; 5]>>>;
+
+    /// APP launched for p1 with `item` and identified with SCOPE_A, the record sent through a
+    /// Platform1 whose `GrantLaunch` answers `answer()`: what it saw, the spawner's observer, the
+    /// unit and a second sender into the outbox (for a marker behind the core's notices).
+    fn launched_and_identified(
+        item: &str,
+        answer: fn() -> Reply,
+    ) -> (
+        Seen,
+        FakeSpawner,
+        String,
+        async_channel::Sender<LifecycleNotice>,
+    ) {
+        let seen: Seen = Arc::default();
+        let log = seen.clone();
+        let notify: Notify = Arc::new(move |profile, scope, event, _| {
+            log.lock().unwrap().push([
+                "notify".into(),
+                profile,
+                scope,
+                event.into(),
+                String::new(),
+            ]);
+            reply("ok")
+        });
+        let log = seen.clone();
+        let grant: Grant = Arc::new(move |profile, app, scope, rom| {
+            log.lock()
+                .unwrap()
+                .push(["grant".into(), profile, app, scope, rom]);
+            answer()
+        });
+        let fake = FakeSpawner::new().with_app(APP);
+        let spy = fake.observer();
+        let spawner: DynSpawner = Box::new(fake);
+        let (outbox, notices) = async_channel::unbounded();
+        let session = Session::new(spawner, ProfileSnapshot::new(["p1".to_owned()]), vec![])
+            .with_lifecycle(outbox.clone(), SAVE_WAIT);
+        let shared: Shared = Arc::new(Mutex::new(session));
+        let (status, unit) = lock(&shared).launch_item(APP, item, "p1", 1, &[]);
+        assert_eq!(status, Status::Ok);
+        lock(&shared).on_event(UnitEvent::Started { unit: unit.clone() });
+        lock(&shared).on_event(UnitEvent::Identified {
+            unit: unit.clone(),
+            scope: SCOPE_A.to_owned(),
+        });
+        run(shared, notices, Link::new(notify, grant, NOTIFY_SLACK));
+        (seen, spy, unit, outbox)
+    }
+
+    /// Queues an `Ended` of "marker.scope" behind everything sent so far and waits for it: what
+    /// the sender did before is done.
+    fn drained(seen: &Seen, outbox: &async_channel::Sender<LifecycleNotice>, unit: &str) {
+        outbox
+            .send_blocking(LifecycleNotice {
+                instance: unit.to_owned(),
+                profile: "p1".to_owned(),
+                app_id: APP.to_owned(),
+                event: LifecycleEvent::Ended,
+                at: Instant::now(),
+                scopes: vec!["marker.scope".to_owned()],
+                rom: String::new(),
+            })
+            .unwrap();
+        let start = Instant::now();
+        while !seen.lock().unwrap().iter().any(|c| c[2] == "marker.scope") {
+            assert!(start.elapsed() < Duration::from_secs(10), "never drained");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn grant_of(rom: &str) -> [String; 5] {
+        [
+            "grant".into(),
+            "p1".into(),
+            APP.into(),
+            SCOPE_A.into(),
+            rom.into(),
+        ]
+    }
+
+    /// ADR-048 A15.4 (RUY-1455): the launch record goes once the run is identified, for its
+    /// instance scope, with the ROM of its `rom:<id>` item, ahead of its `Ended`.
+    #[test]
+    fn the_launch_record_follows_identify_and_comes_before_the_end() {
+        let (seen, spy, unit, outbox) =
+            launched_and_identified(&ruya_ids::rom_item(ENTRY), || reply("ok"));
+        drained(&seen, &outbox, &unit);
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls[0], grant_of(ENTRY), "{calls:?}");
+        assert_eq!(
+            calls.len(),
+            2,
+            "the record once, then the marker: {calls:?}"
+        );
+        assert!(!spy.calls().iter().any(|c| c.starts_with("refuse ")));
+        // A launch without a ROM has its record too, with "".
+        let (seen, _, unit, outbox) =
+            launched_and_identified(&ruya_ids::flatpak_item(APP), || reply("ok"));
+        drained(&seen, &outbox, &unit);
+        assert_eq!(seen.lock().unwrap()[0], grant_of(""));
+    }
+
+    /// A refused ROM record stops the run (`Spawner::refuse`, then `launch-failed`); Platform1
+    /// down or refusing a record without a ROM never stops a launch (amendment (j)).
+    #[test]
+    fn a_refused_rom_record_stops_the_run_and_a_rom_less_one_does_not() {
+        fn refused() -> Reply {
+            reply("invalid-argument")
+        }
+        fn down() -> Reply {
+            Box::pin(async { Err(zbus::Error::Failure("ServiceUnknown".into())) })
+        }
+        for (answer, with_rom, stops) in [
+            (refused as fn() -> Reply, true, true),
+            (down, true, true),
+            (refused, false, false),
+            (down, false, false),
+        ] {
+            let item = if with_rom {
+                ruya_ids::rom_item(ENTRY)
+            } else {
+                ruya_ids::flatpak_item(APP)
+            };
+            let (seen, spy, unit, outbox) = launched_and_identified(&item, answer);
+            drained(&seen, &outbox, &unit);
+            let refusals: Vec<String> = spy
+                .calls()
+                .into_iter()
+                .filter(|c| c.starts_with("refuse "))
+                .collect();
+            let want = if stops {
+                vec![format!("refuse {unit}")]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(refusals, want, "rom {with_rom}");
+        }
+    }
+
+    /// A Platform1 whose `GrantLaunch` no test here expects.
+    fn no_grant() -> Grant {
+        Arc::new(|_, _, _, _| Box::pin(async { Err(zbus::Error::Failure("unexpected".into())) }))
     }
 
     /// How long after `start` the spawner was told to stop `unit` (within 10 s).
@@ -440,9 +645,11 @@ mod tests {
             .send_blocking(LifecycleNotice {
                 instance: unit,
                 profile: "p1".to_owned(),
+                app_id: APP.to_owned(),
                 event: LifecycleEvent::Ended,
                 at: Instant::now(),
                 scopes: vec!["marker.scope".to_owned()],
+                rom: String::new(),
             })
             .unwrap();
         assert_eq!(

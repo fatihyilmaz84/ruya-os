@@ -62,8 +62,9 @@
 // app the player chose to play that ROM (Library1's stored Play-with choice; "" or none: no choice, which
 // includes a single installed candidate the player never picked) and makes the answer "no-app" with nothing
 // granted or started. With a choice the app is launched as Launch would (its statuses: "already-running" when
-// it runs for the profile, whatever it plays), "grant <entry-id> <appId>" is logged before the record exists
-// (Platform1's GrantLaunch), and the record's item is the ROM. A malformed ROM id is "invalid".
+// it runs for the profile, whatever it plays), the record's item is the ROM, and "grant <entry-id> <appId>
+// <instance>" is logged once the record exists (the launch record of Platform1's GrantLaunch, which
+// ruya-session sends after it identified the run's scope, RUY-1455). A malformed ROM id is "invalid".
 //
 // AppStopping (RUY-1235) follows ruya-session: every record that becomes "stopping" (Stop, Kill, stopAll,
 // a parent's Stop or Kill, a starting child ended) announces it once, children before their parent, and
@@ -135,8 +136,8 @@ public:
 private:
     int indexOf(const QString &instance) const;
     // Launch's checks and start: the status, and the new instance on "ok". The record's item is `item`, or
-    // the app's own "flatpak:<appId>" when it is empty; `granted` (a ROM entry id) is logged as Platform1's
-    // GrantLaunch after the checks, before the record exists.
+    // the app's own "flatpak:<appId>" when it is empty; `granted` (a ROM entry id) is logged as the launch
+    // record's GrantLaunch once the record exists.
     QString start(const QString &appId, const QString &profile, QString *instance, const QString &item = {},
                   const QString &granted = {});
     // LaunchItem of a ROM (RUY-1414): the status, and the new instance on "ok".

@@ -43,6 +43,8 @@ const RESPONSE: &str = "org.ruyaos.Platform1.Roms.RomAccessResponse";
 const LIST_ROMS: &str = "org.ruyaos.Platform1.Roms.ListRoms";
 const OPEN_ROM: &str = "org.ruyaos.Platform1.Roms.OpenRom";
 const OPEN_ART: &str = "org.ruyaos.Platform1.Roms.OpenRomArt";
+const HELD: &str = "org.ruyaos.Platform1.Roms.HeldChanged";
+const GRANT: &str = "org.ruyaos.Platform1.Manage.GrantLaunch";
 const ANSWER: &str = "org.ruyaos.Platform1.Manage.AnswerAccess";
 /// The scenario's profiles: every app is the first one's; the second is for "not active".
 const PROFILE: &str = "p1";
@@ -606,6 +608,19 @@ impl Ctx {
         Ok(self.game_data_calls()? - before)
     }
 
+    /// The mock's `Launch`: the console started `app` with the ROM `rom` ("" none), exactly
+    /// Manage.GrantLaunch for its scope; `want` expected.
+    fn launch(&self, app: &App, rom: &str, want: Status) -> Result<(), String> {
+        let got = self.call(
+            MOCK_BUS_NAME,
+            MOCK_PATH,
+            MOCK,
+            "Launch",
+            &(app.name.as_str(), rom),
+        )?;
+        self.expect(GRANT, &got, want)
+    }
+
     /// The mock's RemoveEntry: the entry `id` leaves the collection.
     fn remove_entry(&self, id: &str) -> Result<(), String> {
         let got = self.call(MOCK_BUS_NAME, MOCK_PATH, MOCK, "RemoveEntry", &(id,))?;
@@ -1057,6 +1072,55 @@ pub const CASES: &[Case] = &[
             ctx.opens_whole(&mut app, SET3)
         },
     },
+    // ---- the launch record (RUY-1455, ADR-048 A15.4) ----
+    Case {
+        name: "a-late-launch-record-is-held-and-told-to-its-instance-only",
+        covers: &[HELD, LIST_ROMS],
+        run: |ctx| {
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            // Abuse case: an instance the console did not start holds nothing and hears nothing.
+            // It is registered, so its own Background is the fence after the launch below.
+            let mut stranger = ctx.registered()?;
+            for a in [&mut app, &mut stranger] {
+                let held = ctx.roms(a, "list 0 held", LIST_ROMS, Status::Ok)?;
+                if held != "-" {
+                    return Err(format!("{} holds {held} before a launch", a.name));
+                }
+            }
+            // The record comes after the app's first call: it binds at once and the app is told.
+            ctx.launch(&app, SET3, Status::Ok)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != SET3 {
+                return Err(format!("ListRoms held after the launch: {held}"));
+            }
+            ctx.opens_whole(&mut app, SET3)?;
+            // A second record for the same instance is refused: the ROM is never swapped.
+            ctx.launch(&app, ONE, Status::InvalidArgument)?;
+            let open = format!("open-rom 0 {ONE}");
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            ctx.expect(NOTIFY, &ctx.fire(&stranger, "background", 0)?, Status::Ok)?;
+            ctx.signal(&mut stranger, 0, "Background")?;
+            let held = ctx.roms(&mut stranger, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != "-" {
+                return Err(format!(
+                    "the instance the console did not start holds {held}"
+                ));
+            }
+            // A record before the first call binds at that call: held at once, nothing to tell.
+            let mut early = ctx.app()?;
+            ctx.launch(&early, ONE, Status::Ok)?;
+            early.peer.open()?;
+            let held = ctx.roms(&mut early, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != ONE {
+                return Err(format!(
+                    "ListRoms held of a record before the first call: {held}"
+                ));
+            }
+            Ok(())
+        },
+    },
     Case {
         name: "an-app-cancels-its-own-request-only",
         covers: &[REQUEST, CANCEL, RESPONSE],
@@ -1342,7 +1406,7 @@ mod tests {
 
     const ALL: &[&str] = &[
         REGISTER, SAVE_DONE, BACKGROUND, RESUME, STOPPING, REQUEST, CANCEL, RESPONSE, LIST_ROMS,
-        OPEN_ROM, OPEN_ART,
+        OPEN_ROM, HELD, OPEN_ART,
     ];
 
     #[test]

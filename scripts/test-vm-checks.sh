@@ -44,10 +44,12 @@
 #                          the helper's socket (active, 0600 root), its configured and live bounding set, its answer
 #                          to root, a profile user's refused connect, and the confused deputy's three verdicts each
 #                          can FAIL; (RUY-1154) the `perms` mode: the five families, set/list/clear as the shell,
-#                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch grant
-#                          bound and dropped at the end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode:
-#                          no-app with no candidate and with the only one, one grant after the choice, the held ROM,
-#                          the record's and the ledger's item, already-running, the grant dropped, each can FAIL;
+#                          bios.psx refused, roms.manage by role and as root, GrantLaunch root only, the launch
+#                          record (RUY-1455) sent, bound, never swapped, never another instance's, dropped at the
+#                          end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode: no-app with no candidate
+#                          and with the only one, one record with the ROM after the choice, the held ROM (at once or
+#                          after HeldChanged), the record's bind, the record's and the ledger's item,
+#                          already-running, the grant dropped, each can FAIL;
 #                          (RUY-1307) the `roms` mode: a refused key, no answer to the hash request, a wrong member
 #                          sha1, a set of 127, a reopen for writing, a missing id unlike an ungranted one, an fd left
 #                          in the door, a refused clear, an open after the withdrawal and a held fd that no longer
@@ -5421,8 +5423,9 @@ done
 rm -f "$rt/state/index.json" "$rt/state/dat-nes.table"
 
 # RUY-1154: vm-platform-check.sh perms (ADR-048 A3, A10): the families as the shell, a ROM key set, listed,
-# cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, a launch
-# grant bound to A's instance and dropped at the end of its run; each can FAIL. One fake over busctl
+# cleared and gone, bios.psx refused, roms.manage by role and as root, GrantLaunch root only, A's launch
+# record (RUY-1455) sent, bound to A's instance, never swapped nor bound from another instance's scope, and
+# dropped at the end of its run; each can FAIL. One fake over busctl
 # (Platform1 Manage with a state file, Profiles1, Session1), getent, runuser, flatpak, ldd, systemctl and
 # journalctl; FAKE_BUG breaks one fact, FAKE_ROLE is the signed-in profile's role.
 #@@ section romfetch
@@ -5570,10 +5573,15 @@ if tool == "systemctl":
         print(SCOPE + " loaded active running app")
     sys.exit(0)
 if tool == "journalctl":
+    # RUY-1455: ruya-session's launch record of A (no ROM), bound to A's scope, ended with A's run.
+    if "no_record" not in bugs:
+        print("ruya-platform: p1 %s: launch record of %s (rom none)" % (SCOPE, APP_A))
     if "bound" not in bugs:
-        print("ruya-platform: p1 %s: the launch grant of 00112233445566778899aabbccddeeff is bound" % SCOPE)
+        print("ruya-platform: p1 %s: its launch record is bound (rom none)" % SCOPE)
+    if "bound_other" in bugs:
+        print("ruya-platform: p1 %s: its launch record is bound (rom 00112233445566778899aabbccddeeff)" % SCOPE)
     if "ended" not in bugs:
-        print("ruya-platform: p1 %s ended, 1 grant(s) dropped" % SCOPE)
+        print("ruya-platform: p1 %s ended, 0 grant(s) dropped" % SCOPE)
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -5610,7 +5618,8 @@ elif method == "GrantLaunch":
     if shell and "shell_grants" not in bugs:
         print("Call failed: Access denied")
         sys.exit(1)
-    print('s "ok"')
+    # (profile, app, scope, rom): A's scope has its live record, never swapped.
+    print('s "invalid-argument"' if rest[3] == SCOPE and "swap" not in bugs else 's "ok"')
 elif method == "Launch":
     # The probe's log is written by the busctl shim (a POSIX path a Windows python would not reach).
     print('ss "ok" "ruya-app-ruya-p1-%s.service"' % rest[1])
@@ -5644,8 +5653,10 @@ for want in "ListCapabilities as the shell: the five families" "SetPermission ro
     "ListPermissions lists it allowed" "a cleared key is unset again" "bios.psx is no key: invalid-argument" \
     "SetPermission roms.nes as the shell: ok" "roms.zzzzz is no system: invalid-argument" \
     "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
-    "GrantLaunch as root: ok" "the grant is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
-    "A's run ended: ruya-session told the door, the grant is gone" "ALL CHECKS PASSED"; do
+    "ruya-session sent A's launch record for app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "a second record for A's scope: invalid-argument (never a swap)" "GrantLaunch as root for another instance of A: ok" \
+    "another instance's record is not A's" "A's run ended: ruya-session told the door, the record is gone" "ALL CHECKS PASSED"; do
     expect_contains "platform perms: $want" "$out" "$want"
 done
 expect_lacks "platform perms: no FAIL when all is well" "$out" "FAIL"
@@ -5653,7 +5664,9 @@ out="$(FAKE_ROLE=admin perms)"
 expect_contains "platform perms: an admin signed in may set roms.manage as the shell" "$out" "PASS: roms.manage as the shell with an admin signed in: ok"
 for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a cleared key is still listed" \
     "bios_ok:FAIL: SetPermission bios.psx" "system_ok:FAIL: SetPermission roms.zzzzz" "manage_ok:FAIL: roms.manage as the shell, standard p1" \
-    "shell_grants:FAIL: GrantLaunch as the shell" "bound:FAIL: no 'the launch grant of" "ended:FAIL: no 'ended, 1 grant(s) dropped'"; do
+    "shell_grants:FAIL: GrantLaunch as the shell" "no_record:FAIL: no 'launch record of org.ruyaos.TestPlatformA (rom none)'" \
+    "bound:FAIL: no 'its launch record is bound'" "swap:FAIL: GrantLaunch for A's live scope" \
+    "bound_other:FAIL: another instance's record was bound" "ended:FAIL: no 'ended, 0 grant(s) dropped'"; do
     out="$(FAKE_BUG="${case%%:*}" perms)"
     expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -5697,8 +5710,11 @@ if tool == "systemctl":
         print(SCOPE + " loaded active running app")
     sys.exit(0)
 if tool == "journalctl":
+    # RUY-1455: the launch record ruya-session sent for A's scope, and its bind.
     for rom in st["grants"]:
-        print("ruya-platform: p1 %s: a launch grant of %s waits" % (APP_A, rom))
+        print("ruya-platform: p1 %s: launch record of %s (rom %s)" % (SCOPE, APP_A, rom))
+    if st["grants"] and "unbound" not in bugs:
+        print("ruya-platform: p1 %s: its launch record is bound (rom %s)" % (SCOPE, st["grants"][0]))
     if st["ended"] and "ended" not in bugs:
         print("ruya-platform: p1 %s ended, 1 grant(s) dropped" % SCOPE)
     sys.exit(0)
@@ -5757,15 +5773,17 @@ done
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$rl/bin/getent"; chmod +x "$rl/bin/getent"
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$rl/bin/runuser"; chmod +x "$rl/bin/runuser"
 # A started app's probe log at the POSIX path the check reads (a Windows python gets a C: path): Register,
-# then what ListRoms("held") listed, the entry of the item it was started for.
+# what ListRoms("held") listed first (nothing: the record came after A's first call, RUY-1455; the item's
+# entry with FAKE_BUG=early), then HeldChanged and what it lists then, the entry of the item it was started for.
 cat > "$rl/bin/busctl" <<SHIMEOF
 #!/bin/sh
 out="\$("$realpy" "$rl/fake.py" busctl "\$@")"
 echo "\$out"
 if [ "\$6" = LaunchItem ] && [ "\${out#ss \"ok\"}" != "\$out" ]; then
-    held="\${8#rom:}"; [ "\$FAKE_BUG" = held_none ] && held=""
+    held="\${8#rom:}"; first=""; sig="signal org.ruyaos.Platform1.Roms.HeldChanged -1"
+    case "\$FAKE_BUG" in held_none) held="" ;; no_signal) sig="signal org.ruyaos.Platform1.Lifecycle.Resume 0" ;; early) first="\$held" ;; esac
     mkdir -p "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data"
-    printf 'register ok\nheld ok %s\nlistening\n' "\$held" > "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log"
+    printf 'register ok\nheld ok %s\nlistening\n%s\nheld ok %s\n' "\$first" "\$sig" "\$held" > "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log"
 fi
 SHIMEOF
 chmod +x "$rl/bin/busctl"
@@ -5773,22 +5791,31 @@ printf '#!/bin/sh\ncase "$1" in seedids) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 
 romlaunch() { # FAKE_BUG in the environment
     rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json"
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
-        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
+        PLAT_HELD_WAIT=2 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
 }
 out="$(romlaunch)"
 for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789abcdef0123456789abcdef with no candidate: no-app" \
-    "Library1 PlayWith: A, origin only" "LaunchItem with A the only candidate: no-app" "no launch grant without the player's choice" \
+    "Library1 PlayWith: A, origin only" "LaunchItem with A the only candidate: no-app" \
+    "no launch record with the ROM without the player's choice" \
     "A was not started" "SetPlayWith system:nes A: ok" "with the choice: ok (ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service)" \
-    "ruya-session asked the door for one grant of 0123456789abcdef0123456789abcdef" \
-    "A's ListRoms(\"held\") lists exactly 0123456789abcdef0123456789abcdef" "ListRunning names the ROM as A's item" \
-    "LaunchItem while A runs: already-running" "still one grant" "the ledger's session of A names rom:0123456789abcdef0123456789abcdef" \
+    "ruya-session sent the door one launch record with 0123456789abcdef0123456789abcdef" \
+    "A's ListRoms(\"held\") lists exactly 0123456789abcdef0123456789abcdef" \
+    "the record came after A's first call ('held ok '): A was told HeldChanged" \
+    "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" "ListRunning names the ROM as A's item" \
+    "LaunchItem while A runs: already-running" "still one launch record" "the ledger's session of A names rom:0123456789abcdef0123456789abcdef" \
     "A's run ended: its grant was dropped" "ALL CHECKS PASSED"; do
     expect_contains "platform romlaunch: $want" "$out" "$want"
 done
 expect_lacks "platform romlaunch: no FAIL when all is well" "$out" "FAIL"
-for case in "only_grants:FAIL: LaunchItem with the only candidate" "no_grant:FAIL: grants of 0123456789abcdef0123456789abcdef asked for: 0" \
-    "held_none:FAIL: A's ListRoms(\"held\"): 'held ok '" "item_flatpak:FAIL: ListRunning has no rom:" \
-    "second_grant:FAIL: grants of 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
+out="$(FAKE_BUG=early romlaunch)"
+expect_contains "platform romlaunch: a record before the first call is held at once" "$out" "PASS: the record came before A's first call"
+expect_contains "platform romlaunch: early passes" "$out" "ALL CHECKS PASSED"
+for case in "only_grants:FAIL: LaunchItem with the only candidate" \
+    "no_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef: 0, want 1" \
+    "held_none:FAIL: A's ListRoms(\"held\"): 'held ok '" "no_signal:FAIL: A holds 0123456789abcdef0123456789abcdef without HeldChanged" \
+    "unbound:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: its launch record is bound" \
+    "item_flatpak:FAIL: ListRunning has no rom:" \
+    "second_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
     "ended:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope ended, 1 grant(s) dropped'"; do
     out="$(FAKE_BUG="${case%%:*}" romlaunch)"
     expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"

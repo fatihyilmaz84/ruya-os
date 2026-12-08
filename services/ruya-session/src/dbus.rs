@@ -11,7 +11,6 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
 use crate::directory::{profile_ids, ProfileDirectory, ProfileRow, ProfileSnapshot};
-use crate::lifecycle::platform_grant;
 use crate::profile_scan::Trigger;
 use crate::rom_play::{ask_play_with, RomLauncher};
 use crate::runner_choice::{runner_args_from_library, ASK_LIMIT};
@@ -600,9 +599,8 @@ pub struct SessionIface {
     /// (`watch_active_profile`, T-165) takes the same turns.
     freezer_turn: FreezerTurn,
     /// Every `Launch` and `LaunchItem` (a Flatpak app, a Steam game, a ROM) takes this turn from
-    /// its checks through its spawn (RUY-1414): a ROM's `GrantLaunch` comes between the two, and
-    /// Platform1 keeps one pending grant per profile and app, so a second launch of the same app
-    /// must see the first one's run before it could grant anything.
+    /// its checks through its spawn (RUY-1414): a second launch of the same app sees the first
+    /// one's run and is "already-running".
     launch_turn: LaunchTurn,
 }
 
@@ -726,7 +724,8 @@ impl SessionIface {
     }
 
     /// `LaunchItem` of the ROM entry `entry` (ADR-048 A13.3, RUY-1414): the app the player chose in
-    /// Library1, granted the ROM by Platform1 before it runs (`rom_play.rs`).
+    /// Library1, its record `rom:<entry>`; the ROM is granted with its launch record once the run
+    /// is identified (`lifecycle.rs`, RUY-1455).
     async fn launch_rom(
         &self,
         entry: &str,
@@ -736,11 +735,9 @@ impl SessionIface {
         if !valid_profile_id(profile) {
             return ("invalid".to_owned(), String::new());
         }
-        let grant = platform_grant(connection.clone());
         let launcher = RomLauncher {
             session: &self.session,
             turn: &self.launch_turn,
-            grant: &grant,
             limit: ASK_LIMIT,
         };
         let (status, instance) = launcher

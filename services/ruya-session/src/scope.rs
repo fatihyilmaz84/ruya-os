@@ -536,6 +536,34 @@ impl RunScopes {
         Some(event)
     }
 
+    /// Platform1 refused the launch record of the identified run `unit` (RUY-1455): it goes the
+    /// way of a run that could not be identified (`take_stops`, `stopped`), so its end is
+    /// `ExecFailed` (`launch-failed`) and is handed on only after the stop has run. Its scope is
+    /// no longer followed (the stop names every scope of the app). A ROM run has no children.
+    /// The user whose watch is to settle it now; `None` when the run is not followed, has
+    /// ended, or is being stopped so already.
+    pub fn refuse(&mut self, unit: &str) -> Option<String> {
+        let run = self.runs.get_mut(unit)?;
+        if run.done || run.unidentified.is_some() {
+            return None;
+        }
+        eprintln!("ruya-session: {unit}: its launch record was refused, stopped");
+        run.done = true;
+        run.unidentified = Some(Stopping::Due);
+        // A unit that ended while its scope lives: its held end is a failed launch too.
+        if run.held.is_some() {
+            run.held = Some(UnitEvent::ExecFailed {
+                unit: unit.to_owned(),
+            });
+        }
+        self.stops.push(Stop {
+            unit: unit.to_owned(),
+            user: run.user.clone(),
+            app_id: run.app_id.clone(),
+        });
+        Some(run.user.clone())
+    }
+
     /// The scopes the run `unit` had, once its end was handed on (`Spawner::ended_scopes`):
     /// taken, so a second call answers none.
     pub fn take_ended(&mut self, unit: &str) -> Vec<String> {
@@ -615,7 +643,9 @@ impl RunScopes {
     pub fn on_unit_event(&mut self, event: UnitEvent, now: Instant) -> Option<UnitEvent> {
         let unit = match &event {
             UnitEvent::Exited { unit, .. } | UnitEvent::ExecFailed { unit } => unit.clone(),
-            UnitEvent::Started { .. } | UnitEvent::ChildStarted { .. } => return Some(event),
+            UnitEvent::Started { .. }
+            | UnitEvent::ChildStarted { .. }
+            | UnitEvent::Identified { .. } => return Some(event),
         };
         let Some(run) = self.runs.get_mut(&unit) else {
             return Some(event);
@@ -1074,6 +1104,13 @@ impl RunScopes {
                     });
                     return;
                 }
+                if let Some(scope) = &run.scope {
+                    // Attached just now: the core reports the launch record (RUY-1455).
+                    released.push(UnitEvent::Identified {
+                        unit: unit.to_owned(),
+                        scope: scope.clone(),
+                    });
+                }
             }
             Some(name) => {
                 let live = shows.iter().any(|s| s.id == name && s.alive());
@@ -1174,6 +1211,14 @@ pub(crate) mod tests {
             unit: UNIT.to_owned(),
             code,
             signaled: false,
+        }
+    }
+
+    /// The run `unit` attached `scope` (RUY-1455: the core sends its launch record).
+    pub(crate) fn identified(unit: &str, scope: &str) -> UnitEvent {
+        UnitEvent::Identified {
+            unit: unit.to_owned(),
+            scope: scope.to_owned(),
         }
     }
 
@@ -1390,7 +1435,8 @@ pub(crate) mod tests {
         // the live scopes of the app above are never this run's, whenever they entered).
         mgr.set(scope_show(SCOPE, 1001, Some(5)));
         let now = now + ATTACH_EVERY;
-        assert!(round(&mut scopes, &mut mgr, now).is_empty());
+        // The attach is told to the core once, for its launch record (RUY-1455).
+        assert_eq!(round(&mut scopes, &mut mgr, now), [identified(UNIT, SCOPE)]);
         assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
         assert!(scopes.take_stops().is_empty());
         // The exact scope is asked by name since the id was read, and the pattern still (the
@@ -1534,6 +1580,40 @@ pub(crate) mod tests {
         assert!(scopes.take_stops().is_empty());
         round(&mut scopes, &mut mgr, ready + IDENTIFY_WINDOW);
         assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)]);
+    }
+
+    /// RUY-1455: a run whose launch record Platform1 refused goes the way of an unidentified one:
+    /// its stop is taken once, its end (also one already held for the live scope) is held until
+    /// the stop ran and passes as a failed launch. A run not followed, or refused already, is
+    /// nothing to stop.
+    #[test]
+    fn a_refused_launch_record_stops_the_run_as_a_failed_launch() {
+        let now = t0();
+        let (mut scopes, _mgr) = attached(now);
+        assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert_eq!(scopes.refuse(UNIT).as_deref(), Some(USER));
+        assert_eq!(scopes.refuse(UNIT), None, "once");
+        assert_eq!(scopes.refuse("ruya-app-ruya-p1-other.service"), None);
+        assert_eq!(scopes.take_stops(), [stop_of(UNIT, APP)]);
+        assert_eq!(
+            scopes.scope_of(UNIT),
+            None,
+            "its scope is no longer followed"
+        );
+        assert_eq!(scopes.on_unit_event(exited(15), now), None, "held");
+        assert_eq!(scopes.stopped(UNIT), Some(launch_failed(UNIT)));
+        assert!(!scopes.has_runs(USER));
+        // The unit ended first while its scope lives (its end held): refused, that end is a
+        // failed launch too.
+        let (mut scopes, _mgr) = attached(now);
+        assert_eq!(
+            scopes.on_unit_event(exited(0), now),
+            None,
+            "held for the scope"
+        );
+        assert!(scopes.refuse(UNIT).is_some());
+        assert_eq!(scopes.take_stops().len(), 1);
+        assert_eq!(scopes.stopped(UNIT), Some(launch_failed(UNIT)));
     }
 
     #[test]
@@ -2025,7 +2105,10 @@ pub(crate) mod tests {
             scope_show(ATTACHED, 1001, None),
             scope_show(CLIENT, 1005, None),
         ]);
-        assert!(round(&mut scopes, &mut mgr, now).is_empty());
+        assert_eq!(
+            round(&mut scopes, &mut mgr, now),
+            [identified(STEAM_UNIT, ATTACHED)]
+        );
         assert_eq!(scopes.scope_of(STEAM_UNIT).as_deref(), Some(ATTACHED));
         (scopes, mgr)
     }
@@ -2077,7 +2160,7 @@ pub(crate) mod tests {
         mgr.game(scope_show(GAME, 1000, None), "70");
         assert_eq!(
             round(&mut scopes, &mut mgr, now),
-            [child_started(1000, false)]
+            [identified(STEAM_UNIT, ATTACHED), child_started(1000, false)]
         );
         assert_eq!(scopes.scope_of(STEAM_UNIT).as_deref(), Some(ATTACHED));
         assert_eq!(mgr.probed, [GAME], "never the attached scope");
@@ -2191,10 +2274,11 @@ pub(crate) mod tests {
         game.freezer_state = "frozen".to_owned();
         let mut mgr = FakeManager::new(vec![steam_unit(), scope_show(ATTACHED, 1001, None)]);
         mgr.game(game, "70");
-        // The first look after the restart attaches Steam's sandbox and probes the game's.
+        // The first look after the restart attaches Steam's sandbox and probes the game's (the
+        // core sends no launch record for an adopted run).
         assert_eq!(
             round(&mut scopes, &mut mgr, now),
-            [child_started(1500, true)]
+            [identified(STEAM_UNIT, ATTACHED), child_started(1500, true)]
         );
         assert_eq!(scopes.scope_of(STEAM_UNIT).as_deref(), Some(ATTACHED));
         assert_eq!(mgr.probed, [GAME]);

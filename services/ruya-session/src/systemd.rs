@@ -800,6 +800,19 @@ impl Spawner for SystemdSpawner {
         self.systemctl(unit, KILL_VERB)
     }
 
+    /// The user's watch stops it, as a run it could not identify (`RunScopes::refuse`).
+    fn refuse(&self, unit: &str) {
+        let user = self
+            .gate
+            .scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .refuse(unit);
+        if let Some(user) = user {
+            self.gate.poke(&user);
+        }
+    }
+
     fn freeze(&self, unit: &str) -> Result<(), String> {
         self.freezer(unit, "freeze")
     }

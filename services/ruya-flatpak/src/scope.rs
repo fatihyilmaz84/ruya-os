@@ -51,6 +51,17 @@ pub fn instance_scope(app_id: &str, instance_id: &str) -> Option<String> {
         .then(|| format!("app-flatpak-{}-{instance_id}.scope", unit_escape(app_id)))
 }
 
+/// Is `scope` exactly the scope of one instance of `app_id` ([`instance_scope`] of it and some
+/// instance id)? What an argument naming an instance's scope is checked with (Platform1's
+/// `GrantLaunch`): a scope of another app, or one that is no instance's, is not.
+pub fn is_instance_scope(app_id: &str, scope: &str) -> bool {
+    scope
+        .strip_suffix(".scope")
+        .and_then(|rest| rest.rsplit_once('-'))
+        .and_then(|(_, id)| instance_scope(app_id, id))
+        .is_some_and(|exact| exact == scope)
+}
+
 /// Where a process is, read from its `/proc/<pid>/cgroup` (T-459): the uid of the user manager
 /// whose tree holds it and the units between that manager and the process, the deepest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +137,31 @@ mod tests {
         assert_eq!(instance_scope("Racer", "2468"), None);
         assert_eq!(instance_scope(APP, "24x"), None);
         assert_eq!(instance_scope(APP, ""), None);
+    }
+
+    #[test]
+    fn an_instance_scope_is_of_its_app_and_one_instance() {
+        assert!(is_instance_scope(
+            APP,
+            "app-flatpak-org.example.Racer\\x2dTwo-2468.scope"
+        ));
+        for bad in [
+            // Another app, a sibling whose id starts with this one's, the unescaped dash.
+            "app-flatpak-org.example.Chess-2468.scope",
+            "app-flatpak-org.example.Racer\\x2dTwo\\x2dX-2468.scope",
+            "app-flatpak-org.example.Racer-Two-2468.scope",
+            // No instance id, a malformed or too long one, another unit kind.
+            "app-flatpak-org.example.Racer\\x2dTwo-.scope",
+            "app-flatpak-org.example.Racer\\x2dTwo-24x.scope",
+            &format!(
+                "app-flatpak-org.example.Racer\\x2dTwo-{}.scope",
+                "9".repeat(MAX_INSTANCE_ID + 1)
+            ),
+            "app-flatpak-org.example.Racer\\x2dTwo-2468.service",
+            "",
+        ] {
+            assert!(!is_instance_scope(APP, bad), "{bad:?}");
+        }
     }
 
     #[test]

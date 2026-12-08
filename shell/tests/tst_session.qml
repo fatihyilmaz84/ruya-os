@@ -189,8 +189,9 @@ Item {
         }
 
         // LaunchItem of a ROM (RUY-1414, ADR-048 A13.3), as ruya-session: without the player's choice it is
-        // "no-app" and nothing is granted or started; with one the chosen app is granted the ROM, then runs
-        // with the ROM as its item; a running emulator is "already-running" whatever it plays.
+        // "no-app" and nothing is granted or started; with one the chosen app runs with the ROM as its item
+        // and its launch record grants the ROM to that instance (RUY-1455: after the start, naming it); a
+        // running emulator is "already-running" whatever it plays.
         function test_launch_rom_item() {
             const rom = "rom:0123456789abcdef0123456789abcdef"
             const other = "rom:fedcba9876543210fedcba9876543210"
@@ -204,7 +205,8 @@ Item {
             compare(launchItemStatus(rom, "nobody"), "unknown-profile")
             const first = launchItemAnswer(rom, "p1")
             compare(first.status, "ok")
-            compare(Session.mockCalls(), ["grant 0123456789abcdef0123456789abcdef org.example.Emu"])
+            compare(Session.mockCalls(),
+                    ["grant 0123456789abcdef0123456789abcdef org.example.Emu " + first.instance])
             tryVerify(() => Session.running.length === 1)
             const r = Session.running[0]
             compare([r.instance, r.appId, r.item, r.parent], [first.instance, "org.example.Emu", rom, ""])

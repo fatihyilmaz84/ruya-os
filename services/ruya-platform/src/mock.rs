@@ -35,12 +35,13 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
-use crate::door::{arg, Directory};
+use crate::door::{arg, with, Directory};
 use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
 use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
-use crate::roms_dbus::{BusFd, Dict, RomsIface};
+use crate::roms;
+use crate::roms_dbus::{send_pending, BusFd, Dict, RomsIface};
 use crate::roms_manage::ManagerApps;
 use crate::roms_manage_dbus::{NoManage, RomsManageIface};
 use crate::store::Store;
@@ -878,6 +879,35 @@ impl MockIface {
         .await
         .as_str()
         .to_owned()
+    }
+
+    /// `Launch`: the console started the scenario app `app` with the ROM `rom_id` (Manage's
+    /// GrantLaunch for that app's scope, through the same code and with the same answer).
+    async fn launch(
+        &self,
+        app: &str,
+        rom_id: &str,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let named = arg_or_empty(app, MAX_APP_ID)
+            .ok()
+            .and_then(|a| Some((self.scenario.app(a)?, self.scenario.scope_of(a)?)));
+        let Some((found, scope)) = named else {
+            return Status::InvalidArgument.as_str().to_owned();
+        };
+        let status = with(&self.core, |door| {
+            roms::grant_launch(
+                door,
+                &self.scenario.profile,
+                &found.app_id,
+                &scope,
+                rom_id,
+                Instant::now(),
+            )
+        })
+        .unwrap_or(Status::Failed);
+        send_pending::<MockGameData>(&self.core, conn).await;
+        status.as_str().to_owned()
     }
 
     async fn switch_profile(&self, profile_id: &str) -> String {

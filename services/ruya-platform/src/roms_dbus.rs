@@ -301,9 +301,25 @@ impl<F: Type> Type for Held<F> {
     const SIGNATURE: &'static Signature = F::SIGNATURE;
 }
 
-/// Sends what the core's outbox held: each `RomAccessResponse` to the instance's connections
-/// alone (unicast: the message names its destination), `AccessRequested` and `AccessClosed` as
-/// Manage's broadcasts, which the bus policy lets only root and ruya-shell receive.
+/// `emitter` aimed at each of `names` (a name that is no bus name is skipped): a signal for one
+/// instance's connections alone.
+fn unicast<'a, 'n>(
+    emitter: &'a SignalEmitter<'a>,
+    names: &'n [String],
+) -> impl Iterator<Item = (&'n str, SignalEmitter<'a>)> + 'a
+where
+    'n: 'a,
+{
+    names.iter().filter_map(move |name| {
+        let dest = BusName::try_from(name.as_str()).ok()?;
+        Some((name.as_str(), emitter.clone().set_destination(dest)))
+    })
+}
+
+/// Sends what the core's outbox held: each `RomAccessResponse` and `HeldChanged` to the
+/// instance's connections alone (unicast: the message names its destination), `AccessRequested`
+/// and `AccessClosed` as Manage's broadcasts, which the bus policy lets only root and ruya-shell
+/// receive.
 pub async fn send_notices<G: BusGameData>(conn: &Connection, notices: Vec<Notice>) {
     for notice in notices {
         let Ok(emitter) = SignalEmitter::new(conn, OBJECT_PATH) else {
@@ -316,16 +332,20 @@ pub async fn send_notices<G: BusGameData>(conn: &Connection, notices: Vec<Notice
                 status,
                 roms,
             } => {
-                for name in names {
-                    let Ok(dest) = BusName::try_from(name.as_str()) else {
-                        continue;
-                    };
-                    let to = emitter.clone().set_destination(dest);
+                for (name, to) in unicast(&emitter, names) {
                     let sent =
                         RomsIface::<G>::rom_access_response(&to, request, status.as_str(), roms)
                             .await;
                     if let Err(err) = sent {
                         eprintln!("ruya-platform: RomAccessResponse not sent to {name}: {err}");
+                    }
+                }
+                Ok(())
+            }
+            Notice::HeldChanged { names } => {
+                for (name, to) in unicast(&emitter, names) {
+                    if let Err(err) = RomsIface::<G>::held_changed(&to).await {
+                        eprintln!("ruya-platform: HeldChanged not sent to {name}: {err}");
                     }
                 }
                 Ok(())
@@ -565,6 +585,9 @@ macro_rules! roms_interface {
                 roms: &[String],
             ) -> zbus::Result<()>;
 
+            #[zbus(signal)]
+            pub async fn held_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
             $($linux_only)*
         }
     };
@@ -717,7 +740,17 @@ mod tests {
             .registry_mut()
             .register_hooks(INTERFACE, Box::<Roms>::default())
             .expect("registers");
-        assert_eq!(f.door.grant_launch("p1", APP, &entry(2), f.now), Status::Ok);
+        assert_eq!(
+            roms::grant_launch(
+                &mut f.door,
+                "p1",
+                APP,
+                &crate::door::tests::scope_of(APP, "1"),
+                &entry(2),
+                f.now
+            ),
+            Status::Ok
+        );
         let now = f.now;
         let core = Mutex::new(f.door);
         let before = open_here();
