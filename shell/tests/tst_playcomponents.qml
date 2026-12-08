@@ -394,14 +394,13 @@ Item {
             verify(row2.activeFocus)
             let opened = 0
             row2.activated.connect(() => { ++opened })
-            for (const key of [Qt.Key_Return, Qt.Key_Enter]) {
-                opened = 0
-                keySender.hold(host.Window.window, key, 5)
-                compare(opened, 1, "five repeats open nothing more")
-                compare(outer.leaked, 0, "no repeat reaches the owner")
-            }
+            keySender.hold(host.Window.window, Qt.Key_Return, 5)
+            compare(opened, 1, "five repeats of Return open nothing more")
+            keySender.hold(host.Window.window, Qt.Key_Enter, 5)
+            compare(opened, 2, "a distinct Enter press opens once, its five repeats nothing more")
             keySender.hold(host.Window.window, Qt.Key_Return, 2)
-            compare(opened, 2, "a second, distinct press opens again")
+            compare(opened, 3, "a third, distinct press opens again")
+            compare(outer.leaked, 0, "no press or repeat reaches the owner")
         }
 
         function test_a_held_back_does_not_close_the_sheet() {
