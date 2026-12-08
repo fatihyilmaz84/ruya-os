@@ -113,7 +113,7 @@ Item {
                      { text: "Unavailable", name: "hdrUnavailable", shown: false }]
             line: "2 discs · 1.3 GB"
             actions: [{ key: "play", text: "Play", primary: true, dimmed: true, name: "hdrPlay" },
-                      { key: "fix", text: "Fix match…", name: "hdrFix" }, { key: "delete", text: "Delete…", name: "hdrDelete" }]
+                      { key: "fix", text: tc.romLabels.en.fix, name: "hdrFix" }, { key: "delete", text: "Delete…", name: "hdrDelete" }]
             status: [{ text: "Start this game from Games for now.", name: "hdrReason" },
                      { text: "Can't play: Lanternfall (Disc 2).cue is missing.", name: "hdrMissing", tone: "warning", shown: false },
                      { text: "Something went wrong. Try again.", name: "hdrError", tone: "error", bold: true, shown: false }]
@@ -545,7 +545,7 @@ Item {
         function dimmedFix() {
             const header = makeHeader()
             header.actions = [{ key: "play", text: "Play", primary: true, name: "hdrPlay" },
-                              { key: "fix", text: "Fix match…", dimmed: true, name: "hdrFix" },
+                              { key: "fix", text: tc.romLabels.en.fix, dimmed: true, name: "hdrFix" },
                               { key: "delete", text: "Delete…", dimmed: true, name: "hdrDelete" }]
             return header
         }
@@ -606,10 +606,10 @@ Item {
             const header = dimmedFix()
             const items = header.actionItems()
             compare(items[0].Accessible.name, "Play")
-            compare(items[1].Accessible.name, "Fix match…, unavailable")
+            compare(items[1].Accessible.name, tc.romLabels.en.fix + ", unavailable")
             header.actions = header.actions.map(a => Object.assign({}, a, { dimmed: a.key === "play" || a.key === "delete" }))
             compare(items[0].Accessible.name, "Play, unavailable", "a dimmed primary says it too: one rule, ControlState")
-            compare(items[1].Accessible.name, "Fix match…")
+            compare(items[1].Accessible.name, tc.romLabels.en.fix)
             compare(items[2].Accessible.name, "Delete…, unavailable")
         }
 
@@ -680,40 +680,47 @@ Item {
         // RUY-1583: the button row keeps ONE line and the 280 u minimum (the page owns a one-row focus grid), so the copy
         // has a budget and this test enforces it: the longest real label sets of the ROM Manager's game page and of the
         // shell's game page, in English and Turkish, at both sizes, must end inside the left column (96 + 960 u) and at
-        // least `spaceXl` before the art. An app with longer labels fails here, not on a player's screen. The ROM words
-        // are the ones the shots use (`romLabels`). The shell's longest real sets are a running game or app that can
-        // resume, with a Store that is down: Resume, Close game or Close app, Try again (AppDetailPage's primary and
-        // secondary buttons).
+        // least `spaceXl` before the art. An app with longer labels fails here, not on a player's screen.
+        //  - The ROM Manager's words are `romLabels` (the shots use them too; RM-2 will read its own translations).
+        //  - The shell's sets are read from the shell's own catalogue, so a longer translation in ruyashell_tr.ts fails
+        //    this test: `qsTranslate("AppDetailPage", ...)` of the source strings of AppDetailPage's buttons, under the
+        //    row's language. The longest real sets are a running game or app that can resume, with the Store down:
+        //    Resume, Close game (or Close app), Try again.
         readonly property var romLabels: ({
             en: { play: "Play", fix: "Fix match…", del: "Delete…" },
             tr: { play: "Oyna", fix: "Eşleştir…", del: "Sil…" }
         })
-        readonly property var shellGameLabels: ({
-            en: { play: "Resume", fix: "Close game", del: "Try again" },
-            tr: { play: "Devam et", fix: "Oyunu kapat", del: "Yeniden dene" }
+        readonly property var shellSets: ({
+            "shell-game": ["Resume", "Close game", "Try again"],
+            "shell-app": ["Resume", "Close app", "Try again"]
         })
-        readonly property var shellAppLabels: ({
-            en: { play: "Resume", fix: "Close app", del: "Try again" },
-            tr: { play: "Devam et", fix: "Uygulamayı kapat", del: "Yeniden dene" }
-        })
+        function labelsOf(set, lang) {
+            DeviceSettings.language = lang
+            if (set === "rom")
+                return tc.romLabels[lang]
+            const words = tc.shellSets[set].map(source => qsTranslate("AppDetailPage", source))
+            return { play: words[0], fix: words[1], del: words[2] }
+        }
 
         function test_gameheader_button_row_stays_in_its_column_data() {
             const rows = []
-            for (const set of [["rom", tc.romLabels], ["shell-game", tc.shellGameLabels], ["shell-app", tc.shellAppLabels]])
+            for (const set of ["rom", "shell-game", "shell-app"])
                 for (const lang of ["en", "tr"])
                     for (const size of [["1080p", 1], ["720p", 2 / 3]])
-                        rows.push({ tag: set[0] + "-" + lang + "-" + size[0], words: set[1][lang], u: size[1],
-                                    // The shell's Turkish app set ("Uygulamayı kapat" + "Yeniden dene") ends at x 1040 u: a known
+                        rows.push({ tag: set + "-" + lang + "-" + size[0], set: set, lang: lang, u: size[1],
+                                    // The shell's Turkish app set ("Uygulamayı kapat" + "Yeniden dene") ends at 1040 u: a known
                                     // overflow of copy this ticket does not own (an inbox line of RUY-1583). The row stays an
-                                    // expected failure, so fixing the words turns it into an unexpected pass that says to drop this.
-                                    knownOverflow: set[0] === "shell-app" && lang === "tr" })
+                                    // expected failure, so a shorter word in ruyashell_tr.ts turns it into an unexpected pass
+                                    // that says to drop this line.
+                                    knownOverflow: set === "shell-app" && lang === "tr" })
             return rows
         }
         function test_gameheader_button_row_stays_in_its_column(data) {
             const u = data.u
+            const words = labelsOf(data.set, data.lang)
             const header = makeHeader({ u: u })
-            header.actions = [{ key: "play", text: data.words.play, primary: true }, { key: "fix", text: data.words.fix },
-                              { key: "delete", text: data.words.del }]
+            header.actions = [{ key: "play", text: words.play, primary: true }, { key: "fix", text: words.fix },
+                              { key: "delete", text: words.del }]
             const buttons = header.actionItems()
             compare(buttons.length, 3)
             const last = buttons[2]
