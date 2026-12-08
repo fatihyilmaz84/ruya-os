@@ -1111,6 +1111,38 @@ Item {
             host.height = 720
         }
 
+        // A running app with the Store down: the widest button row of the page, Resume, Close app and Try again (RUY-1596).
+        function test_zz_screenshots_app_running_store_down() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const size of [[1280, 720, "720p"], [1920, 1080, "1080p"]])
+            for (const lang of ["en", "tr"]) {
+                host.width = size[0]
+                host.height = size[1]
+                DeviceSettings.language = lang
+                Library.resetMockForTests("unlisted")
+                Session.mockReset()
+                Store.mockReset()
+                start(11)
+                const instance = launchBare("org.example.Unlisted")
+                const app = addWindow({ pid: Session.mockPidOf(instance) })
+                tryVerify(() => app.activeFocus, 2000)
+                goHome()
+                Store.mockServiceLost()
+                tryVerify(() => !Store.available)
+                tc.shell.openPage("appDetail", { id: "flatpak:org.example.Unlisted" })
+                tryCompare(tc.shell, "currentPage", "appDetail")
+                tryVerify(() => page() && page().primaryKind === "resume" && find("detail_retry") !== null, 2000)
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/" + "114-app-page-running-store-down-" + lang + "-" + size[2] + ".png")
+                Store.mockServiceRegained()
+                tc.shell.destroy()
+                wait(100)
+            }
+            host.width = 1280
+            host.height = 720
+        }
+
         // An installed .play game: Manage with Permissions and Uninstall (RUY-925).
         function test_zz_screenshots_play() {
             if (!shotsDir)
