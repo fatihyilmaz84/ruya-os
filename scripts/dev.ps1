@@ -74,6 +74,23 @@ function Step([string]$Name) {
     $script:StepStart = $script:Clock.Elapsed.TotalSeconds
 }
 
+# RUY-1586: the per-stage table at the end of `test` and `shots`: every step in run order with its seconds
+# and its share of the wall time; steps under 1 s are summed into one line so the table stays readable.
+function Format-StageTimes($Steps, [double]$TotalSec) {
+    $lines = @("stage times ($($Steps.Count) steps, $([int]$TotalSec) s wall):")
+    $short = 0; $shortSec = 0.0
+    foreach ($s in $Steps) {
+        if ($s.Sec -lt 1.0) { $short++; $shortSec += $s.Sec; continue }
+        $pct = if ($TotalSec -gt 0) { 100.0 * $s.Sec / $TotalSec } else { 0.0 }
+        $lines += ("  {0,5} s {1,4:N1} %  {2}" -f [int]$s.Sec, $pct, $s.Name)
+    }
+    if ($short -gt 0) { $lines += ("  {0,5} s       {1} steps under 1 s each" -f [int][Math]::Round($shortSec), $short) }
+    return $lines
+}
+function Write-StageTimes($Steps, [double]$TotalSec) {
+    Format-StageTimes $Steps $TotalSec | ForEach-Object { Write-Host $_ }
+}
+
 function Record([string]$Name, [bool]$Ok) {
     if ($Ok) { Write-Host "    ok: $Name" -ForegroundColor Green }
     else { Write-Host "    FAILED: $Name" -ForegroundColor Red; $script:Failures += $Name }
@@ -1840,6 +1857,7 @@ function Test-ScriptSelfChecks {
     Test-VmLintVerdict
     Step "Shots filter and retry self-check (RUY-511)"
     Test-ShotsFilterAndRetry
+    Test-StageTimesFormat
     Test-QmlNameParsing
     Test-AppLintCoverage
     Test-Duplicates
@@ -1852,6 +1870,24 @@ function Test-ScriptSelfChecks {
     Test-TranslationSelfCheck
     Test-LUpdateProjectSelfCheck
     Test-BusPolicies
+}
+
+# RUY-1586: the stage table lists a long step with its share, sums the steps under 1 s into one line and
+# prints nothing for a step that is not there.
+function Test-StageTimesFormat {
+    $steps = @(
+        [pscustomobject]@{ Name = "Rust: tests"; Sec = 150.0 },
+        [pscustomobject]@{ Name = "tiny a"; Sec = 0.25 },
+        [pscustomobject]@{ Name = "tiny b"; Sec = 0.5 },
+        [pscustomobject]@{ Name = "Qt Quick tests (offscreen)"; Sec = 50.0 })
+    $lines = @(Format-StageTimes $steps 200.0)
+    $ok = ($lines.Count -eq 4) `
+        -and ($lines[0] -eq "stage times (4 steps, 200 s wall):") `
+        -and ($lines[1] -match '^\s+150 s\s+75\.0 %\s+Rust: tests$') `
+        -and ($lines[2] -match '^\s+50 s\s+25\.0 %\s+Qt Quick tests \(offscreen\)$') `
+        -and ($lines[3] -match '^\s+1 s\s+2 steps under 1 s each$') `
+        -and (-not ($lines -match 'tiny'))
+    Record "stage times table (long steps with their share, short ones summed)" $ok
 }
 
 # Runs qmllint on one target (a .qml file, or "@<response file>") and returns the exit code and the whole
@@ -2219,6 +2255,8 @@ Write-Host ""
 if ($Command -ne "run" -and $script:StepTimes.Count -gt 0) {
     $slow = $script:StepTimes | Sort-Object Sec -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) $([int]$_.Sec) s" }
     Write-Host "time: $([int]$script:Clock.Elapsed.TotalSeconds) s; slowest steps: $($slow -join '; ')"
+    # RUY-1586: the whole run, step by step, in run order (the audit in docs\test-audit.md reads it).
+    if ($Command -eq "test" -or $Command -eq "shots") { Write-StageTimes $script:StepTimes $script:Clock.Elapsed.TotalSeconds }
 }
 if ($script:Failures.Count -gt 0) {
     Write-Host "FAILED: $($script:Failures -join ', ')" -ForegroundColor Red
