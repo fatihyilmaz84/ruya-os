@@ -28,6 +28,14 @@ qt_add_qml_module(ruyaplatform
         RomsManage.h RomsManage.cpp
 )
 
+# Visual Studio skips qmltyperegistrar on the first build after a header changed: a new member would stay
+# "not found" in qmllint (the apps' test member lint) until a second build (RUY-1613; the kit's and the
+# shell's modules have the same guard).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/GuardStaleQmlTypes.cmake)
+ruya_guard_stale_qmltypes(ruyaplatform CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
+    OUTPUTS "${CMAKE_CURRENT_BINARY_DIR}/ruyaplatform_qmltyperegistrations.cpp"
+            "${CMAKE_BINARY_DIR}/RuyaPlatform/ruyaplatform.qmltypes")
+
 # ServicesChoice.h, the transport rule every facade shares (RuyaKit's header; no link to RuyaKit).
 target_include_directories(ruyaplatform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(ruyaplatform PRIVATE Qt6::Core Qt6::Qml Qt6::DBus)
