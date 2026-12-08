@@ -551,12 +551,23 @@ Item {
             const dialog = child(app, "cancelDialog")
             const win = host.Window.window
 
+            keySender.press(win, Qt.Key_Return, true)           // repeats alone on the job open no card
+            keySender.press(win, Qt.Key_Enter, true)
+            keySender.release(win, Qt.Key_Return)
+            wait(50)
+            verify(!dialog.shown, "repeats alone do not open the card")
+
             keySender.hold(win, Qt.Key_Return, 6)
             tryVerify(() => dialog.shown)
             verify(child(app, "keepImporting").activeFocus, "the card opened on Keep importing")
             wait(50)
             verify(dialog.shown, "the repeats of the press that opened it chose nothing")
             compare(cancelSpy.count, 0)
+
+            keySender.press(win, Qt.Key_Return, true)           // repeats alone on Keep importing close nothing
+            keySender.release(win, Qt.Key_Return)
+            wait(50)
+            verify(dialog.shown, "repeats alone do not choose Keep importing")
 
             keyClick(Qt.Key_Right)
             verify(child(app, "cancelImport").activeFocus)

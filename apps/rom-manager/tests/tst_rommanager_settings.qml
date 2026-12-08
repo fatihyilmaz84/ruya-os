@@ -143,7 +143,10 @@ Item {
             const app = openSettings()
             const row = child(app, "artworkRow")
             settled(app)
+            let flips = 0
+            row.toggled.connect(() => ++flips)      // the switch's own count: the door refuses a second call while one is open
             keySender.hold(host.Window.window, Qt.Key_Return, 5)
+            compare(flips, 1, "five repeats flip nothing more")
             tryCompare(setSpy, "count", 1)
             tryVerify(() => !app.page.settings.pending)
             wait(50)
@@ -152,6 +155,7 @@ Item {
             compare(doorArtwork(), false)
 
             keySender.hold(host.Window.window, Qt.Key_Enter, 2)
+            compare(flips, 2)
             tryCompare(setSpy, "count", 2)
             verify(row.checked, "a second, distinct press flips it back")
         }

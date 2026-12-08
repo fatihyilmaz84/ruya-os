@@ -102,11 +102,13 @@ DialogCard {
         }
     }
 
-    // Back is the safe answer. The press is the card's first (a modal takes every key after).
+    // Back is the safe answer, once per press (a modal takes every key after).
     Keys.onPressed: event => {
-        if (BackKey.isBackOrBackspace(event.key) && !event.isAutoRepeat) {
-            Sfx.back()
-            dialog.choose(false)
+        if (BackKey.isBackOrBackspace(event.key)) {
+            ControlState.once(event, () => {
+                Sfx.back()
+                dialog.choose(false)
+            })
         }
     }
 }
