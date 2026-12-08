@@ -570,6 +570,30 @@ Item {
             compare(grid.currentKey("entryId"), ids[701], "the focus stayed on its card through the reload")
         }
 
+        // A game added while the next page is on its way shifts the pages by one: the cards the first page ended with come again
+        // in the reply, and no card is made twice.
+        function test_a_page_that_overlaps_the_loaded_ones_makes_no_card_twice() {
+            const many = []
+            for (let i = 0; i < 700; ++i)
+                many.push({ id: idOf(1000 + i), title: "Bulk " + String(i).padStart(4, "0"), system: "nes" })
+            RomsManage.mockPut(many)
+            const app = systemsApp()
+            const grid = openSystem(app, "nes")
+            compare(grid.count, 500)
+            const games = app.page.games
+            grid.currentIndex = 497
+            verify(games.call !== 0, "the next page is asked")
+            const row = (i) => ({ id: grid.items.get(i).entryId, title: grid.items.get(i).title, discs: 1, available: true, identified: true })
+            RomsManage.listEntriesFinished(games.call, "ok", [row(498), row(499),
+                { id: idOf(5000), title: "Zzz new", discs: 1, available: true, identified: true }])
+            tryCompare(grid, "count", 501)
+            const ids = []
+            for (let i = 0; i < grid.count; ++i)
+                ids.push(grid.items.get(i).entryId)
+            compare(new Set(ids).size, 501, "no card twice")
+            compare(ids[500], idOf(5000))
+        }
+
         // A reply for an older call than the newest is dropped, whatever it says.
         function test_a_late_page_reply_is_dropped() {
             const app = systemsApp()

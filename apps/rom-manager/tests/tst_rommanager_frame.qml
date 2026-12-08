@@ -19,6 +19,19 @@ Item {
         }
     }
 
+    // A page with two focus stops: the frame has to remember which one the focus left (the real pages of the app have
+    // one item that takes the focus, a grid with its cursor, so only a page like this tells the item from the first stop).
+    Component {
+        id: twoStopsComponent
+        RomPage {
+            property alias first: firstItem
+            property alias second: secondItem
+            firstStop: firstItem
+            Item { id: firstItem }
+            Item { id: secondItem }
+        }
+    }
+
     SignalSpy {
         id: registerSpy
         target: Lifecycle
@@ -148,6 +161,24 @@ Item {
             press(Qt.Key_Down)
             verify(button.activeFocus, "Down returns to the item the focus left")
             compare(tabs.currentIndex, 0)
+        }
+
+        // Down from the pill returns to the item the focus left, not to the page's first stop (RUY-1587 item 2: the stubs had
+        // one stop at most, so reverting `returnToPage` left every test green).
+        function test_down_returns_to_the_item_the_focus_left_and_not_to_the_first_stop() {
+            const app = makeApp()
+            const tabs = child(app, "tabBar")
+            const page = app.createPage(twoStopsComponent, { library: app.page.library })
+            verify(page, "the page was made")
+            app.setStack(app.stack.concat([page]))
+            app.focusPage()
+            verify(page.first.activeFocus, "the page takes the focus on its first stop")
+            page.second.forceActiveFocus()
+            press(Qt.Key_Up)                             // the second stop takes no Up: the frame goes to the pill
+            verify(tabs.activeFocus)
+            press(Qt.Key_Down)
+            verify(page.second.activeFocus, "Down returns to the item the focus left")
+            verify(!page.first.activeFocus)
         }
 
         // A page with no focus stop rests the focus on the current tab pill, and Down finds nothing to go to: the Import

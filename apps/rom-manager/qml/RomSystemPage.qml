@@ -23,6 +23,8 @@ RomPage {
     id: page
 
     property string systemId
+    // The games the grid shows (the page's tests read the open call).
+    readonly property RomEntries games: entries
 
     readyHints: [{ action: "accept", text: qsTr("Details") }]
     condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : "ready")
