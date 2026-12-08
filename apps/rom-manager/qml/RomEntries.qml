@@ -73,19 +73,22 @@ QtObject {
                 return
             }
             const full = records.length === entries.pageSize
+            let rows
             if (entries.gathered === null) {
-                entries.list = entries.joined(entries.list, records)
+                rows = entries.joined(entries.list, records)
             } else {
                 entries.gathered = entries.joined(entries.gathered, records)
                 if (full && entries.gathered.length < entries.target) {
                     entries.ask(entries.gathered.length)
                     return
                 }
-                entries.list = entries.gathered
+                rows = entries.gathered
                 entries.gathered = null
             }
+            // `more` and `loaded` before `list`: whoever reacts to the new list (the page's sync) sees the state this answer left.
             entries.more = full
             entries.loaded = true
+            entries.list = rows
         }
 
         // The collection changed (an import, a delete, a fixed match): the loaded rows are read again.

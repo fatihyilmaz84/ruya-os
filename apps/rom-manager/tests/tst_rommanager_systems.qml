@@ -592,6 +592,23 @@ Item {
             compare(grid.currentKey("entryId"), alpha)
         }
 
+        // The system's last game went before its first answer came: that first answer is empty, and the page takes itself
+        // away as it does for a later change (the frame lands on the Systems tab, the focus on the next tile, else the
+        // previous one: PlayStation is the last tile, so Mega Drive).
+        function test_a_first_answer_that_is_empty_takes_the_page_away() {
+            const app = systemsApp()
+            const tiles = child(app, "systemsGrid")
+            tiles.currentIndex = tiles.indexOfKey("systemId", "psx")
+            openHeld(app)
+            RomsManage.mockRemove([gamma])                            // the reload it asks for answers empty
+            release()
+            tryVerify(() => app.stack.length === 1, 2000, "the empty page is gone")
+            compare(app.page.title, "Systems")
+            tryVerify(() => tiles.activeFocus, 2000, "the tiles have the focus")
+            tryCompare(tiles, "count", 2)
+            compare(tiles.currentKey("systemId"), "megadrive", "the previous tile took the focus")
+        }
+
         // A failing answer is the failed state as ever, hints and Try again included.
         function test_a_failed_first_answer_is_the_failed_state() {
             const app = systemsApp()
