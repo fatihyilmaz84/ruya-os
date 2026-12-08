@@ -192,6 +192,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the window has a name", named and b"RuyaOS X11 test" in named[0], named)
     mapped = [r for op, r in x.requests if op == 8]
     check("MapWindow maps the created window", mapped and struct.unpack("<I", mapped[0][4:8]) == (RID_BASE,), mapped)
+    # The reader of the mapped line may send SIGTERM at once: the handler must exist before the line is printed (a fast
+    # Linux runner killed the client with -15 otherwise). The real signal runs below on Linux only; this holds everywhere.
+    with open(client_path, encoding="utf-8") as f:
+        source = f.read()
+    check("the SIGTERM handler is installed before the mapped line is printed",
+          0 <= source.index("signal.signal(signal.SIGTERM") < source.index('print("test-x11-client: uid='))
     if sys.platform.startswith("linux"):
         proc.terminate()
         check("SIGTERM ends it with status 0", proc.wait(10) == 0)

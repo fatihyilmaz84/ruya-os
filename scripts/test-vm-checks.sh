@@ -168,7 +168,11 @@ if [ -z "${VMT_SECTION:-}" ]; then
 fi
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# The PIDs of the servers a fixture started: the exit trap ends them however the section ends (bash runs it when an
+# INT or the runner's TERM kills the section too), so an interrupted run leaves nothing holding a port.
+fixture_pids=""
+cleanup_section() { [ -z "$fixture_pids" ] || kill $fixture_pids 2>/dev/null; rm -rf "$tmp"; }
+trap cleanup_section EXIT
 fails=0
 pass() { echo "    ok   $*"; }
 fail() { echo "    FAIL $*"; fails=$((fails + 1)); }
@@ -1337,15 +1341,17 @@ printf '1\n5\n5\n9\n' | never_decreasing 1 && pass "vm-store-check.sh: never_dec
 printf '1\n5\n4\n9\n' | never_decreasing 1 && fail "vm-store-check.sh: never_decreasing passed a drop" || pass "vm-store-check.sh: never_decreasing fails a drop"
 mkdir -p "$tmp/served/repo/objects/ab"
 head -c 600000 /dev/zero > "$tmp/served/repo/objects/ab/cd.file"
-srv="$(serve_throttled "$tmp/served" 18197 1000000 "$tmp/served-marker" "$tmp/served-count")"
-sleep 1
+# A free port per run (two lints at once must not clash): bound and released, the server takes it a moment later.
+port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' | tr -d '\r')"
+srv="$(serve_throttled "$tmp/served" "$port" 1000000 "$tmp/served-marker" "$tmp/served-count")"
+fixture_pids="$srv"
 got="$(python3 -c '
 import sys, time, urllib.request
 t = time.monotonic()
-n = len(urllib.request.urlopen("http://127.0.0.1:18197/repo/objects/ab/cd.file", timeout=20).read())
+n = len(urllib.request.urlopen("http://127.0.0.1:%s/repo/objects/ab/cd.file" % sys.argv[1], timeout=20).read())
 print(n, round(time.monotonic() - t, 2))
-' 2>&1)"
-kill "$srv" 2>/dev/null
+' "$port" 2>&1)"
+kill "$srv" 2>/dev/null; fixture_pids=""
 case "$got" in
     "600000 "*) secs="${got#* }"
         python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 0.4 else 1)" "$secs" \
@@ -1355,6 +1361,46 @@ esac
 [ -e "$tmp/served-marker" ] && pass "vm-store-check.sh: serve_throttled marks the first object asked for" || fail "vm-store-check.sh: serve_throttled left no marker"
 [ "$(cat "$tmp/served-count" 2>/dev/null)" = 600000 ] && pass "vm-store-check.sh: serve_throttled counts the object bytes it sent" \
     || fail "vm-store-check.sh: serve_throttled counted '$(cat "$tmp/served-count" 2>/dev/null)' bytes, not 600000"
+# A port somebody else holds (a plain listener, no SO_REUSEADDR: the server would otherwise share it on Windows) is
+# a failure that names the port and the holder, not a dead server and a later 404. ss is faked: the host has none.
+exec {holder_fd}< <(python3 -c '
+import socket, time
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(1)
+print(s.getsockname()[1], flush=True)
+time.sleep(120)
+')
+fixture_pids="$!"
+read -r -t 30 -u "$holder_fd" busy_port; busy_port="${busy_port//[^0-9]/}"
+mkdir -p "$tmp/ss-shim"
+printf '#!/bin/sh\necho "LISTEN 0 1 127.0.0.1:%s 0.0.0.0:* users:((\\"python3\\",pid=4242,fd=3))"\n' "$busy_port" > "$tmp/ss-shim/ss"; chmod +x "$tmp/ss-shim/ss"
+busy_rc=0; busy_out="$(PATH="$tmp/ss-shim:$PATH" serve_throttled "$tmp/served" "$busy_port" 1000000 "$tmp/busy-marker" 2>"$tmp/busy.err")" || busy_rc=$?
+busy_err="$(cat "$tmp/busy.err")"
+[ "$busy_rc" = 1 ] && [ -z "$busy_out" ] && pass "vm-store-check.sh: serve_throttled on a port in use returns 1 and prints no PID" || fail "vm-store-check.sh: serve_throttled on a busy port gave rc $busy_rc and '$busy_out'"
+expect_contains "vm-store-check.sh: serve_throttled names the busy port and why" "$busy_err" "cannot serve $tmp/served on 127.0.0.1:$busy_port: "
+expect_contains "vm-store-check.sh: serve_throttled passes on the server's own error" "$busy_err" "Error: ["
+expect_contains "vm-store-check.sh: serve_throttled says which process holds the port" "$busy_err" "(port in use by PID 4242)"
+kill $fixture_pids 2>/dev/null; fixture_pids=""; exec {holder_fd}<&-
+# The section's exit trap (the real lines of this file) ends a server the fixture never killed, when the section is
+# TERMed (the runner's timeout) or interrupted: no port stays taken.
+trapsrc="$tmp/trap-srv.sh"
+{ sed -n '/^# The PIDs of the servers a fixture started/,/^trap cleanup_section EXIT$/p' "$here/test-vm-checks.sh"
+  sed -n '/^serve_throttled() {$/,/^}$/p' "$here/vm-store-check.sh"
+  echo 'tmp=$(mktemp -d); fixture_pids="$(serve_throttled "$1" "$2" 1000000 "$3")"; echo "$fixture_pids"; kill -TERM $$'; } > "$trapsrc"
+trap_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' | tr -d '\r')"
+trap_pid="$(bash "$trapsrc" "$tmp/served" "$trap_port" "$tmp/trap-marker" 2>/dev/null | head -n 1 | tr -d '\r')"
+python3 -c '
+import socket, sys, time
+for _ in range(50):
+    s = socket.socket()
+    if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) != 0:
+        sys.exit(0)
+    s.close()
+    time.sleep(0.1)
+sys.exit(1)
+' "$trap_port" && pass "vm-store-check.sh: a TERM to the section ends the server through the exit trap" \
+    || { fail "vm-store-check.sh: a TERMed section left its server running on port $trap_port (PID $trap_pid)"; kill "$trap_pid" 2>/dev/null; }
 # listed_job reads one job of a `busctl --json=short` ListJobs answer, by key name.
 answer='{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"job-2"},"state":{"type":"s","data":"running"}},{"reason":{"type":"s","data":"interrupted"},"status":{"type":"s","data":"failed"},"state":{"type":"s","data":"finished"},"id":{"type":"s","data":"job-3"}}]]}'
 out="$(printf '%s' "$answer" | listed_job job-3 | tr -d '\r')"
@@ -6444,7 +6490,7 @@ fin() { # <remove: ok|busy> <steps: pass|fail>
         echo 'set -u; fail=0; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }'
         sed -n '/^verdict() {/p; /^finish_label=/p; /^finish() {/p' "$pcs"
         sed -n '/^cleanup() {/,/^}/p' "$pcs"
-        echo 'launch_cleanup() { :; }; flatpak() { :; }; dev_mode() { :; }'
+        echo 'launch_cleanup() { :; }; flatpak() { :; }; dev_mode() { :; }; drop_media_dirs() { :; }'
         if [ "$1" = busy ]; then echo 'remove_app() { bad "Play1.Remove of $1: ok app-running"; return 1; }'; else echo 'remove_app() { return 0; }'; fi
         echo "appid=x; work=$tmp/fin-work; usb=$tmp/fin-usb; loose=$tmp/fin-loose; state=$tmp/fin-state; trap cleanup EXIT"
         echo 'ok "the steps"'
@@ -6455,6 +6501,8 @@ fin() { # <remove: ok|busy> <steps: pass|fail>
 }
 got="$(fin ok pass)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: PASS" ] && [ "$(echo "$got" | tail -1)" = "rc=0" ] && pass "play: a clean run ends with the PASS verdict and exit 0" || fail "play: a clean run: $got"
+got="$(fin ok pass 2>&1 >/dev/null)"
+[ -z "$got" ] && pass "play: the fin fixtures' fake has every function the real cleanup calls (no 'command not found' on stderr)" || fail "play: the fin fixture printed on stderr: $got"
 got="$(fin busy pass)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && ! echo "$got" | grep -q '^vm-play-check perms: PASS' \
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
