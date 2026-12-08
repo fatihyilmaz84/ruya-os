@@ -170,31 +170,22 @@ Item {
             { status: "failed", en: "Something went wrong. Try again.", tr: "Bir şeyler ters gitti. Yeniden deneyin." }
         ]
 
-        // A tap asks the door once; a second tap while the sheet is open is the door's "busy", a caption under the row;
-        // a held A is taken by the guard before the row sees it.
-        function test_a_tap_starts_the_import_once_and_a_held_a_does_not_repeat_it() {
+        // A held A asks the door once (the kit's rule, keySender sends the repeats); a second press while the sheet is
+        // open is the door's "busy", a caption under the row.
+        function test_a_held_a_starts_the_import_once() {
             verify(RomsManage.mockFire("import-available", true))
             const app = makeApp()
             openImport(app)
             const row = child(app, "driveRow")
             tryVerify(() => row.activeFocus)
 
-            // The guard: a repeat of Return or Enter is its, a first press and any other key are not.
-            const guard = child(app, "repeatGuard")
-            verify(app.page.isHeldAccept({ key: Qt.Key_Return, isAutoRepeat: true }))
-            verify(app.page.isHeldAccept({ key: Qt.Key_Enter, isAutoRepeat: true }))
-            verify(!app.page.isHeldAccept({ key: Qt.Key_Return, isAutoRepeat: false }), "the first press asks")
-            verify(!app.page.isHeldAccept({ key: Qt.Key_Down, isAutoRepeat: true }), "other keys repeat as they do")
-            compare(row.Keys.forwardTo.length, 1)
-            compare(row.Keys.forwardTo[0], guard, "the guard stands before the row")
-
-            keyClick(Qt.Key_Return)
+            keySender.hold(host.Window.window, Qt.Key_Return, 5)
             tryCompare(startSpy, "count", 1)
             compare(startSpy.signalArguments[0][1], "ok")
             verify(RomsManage.mockOpenRequest() !== "", "the request is open")
             verify(!child(app, "driveCaption").visible)
             wait(50)
-            compare(startSpy.count, 1, "one press, one call")
+            compare(startSpy.count, 1, "five repeats of the hold add no call")
 
             keyClick(Qt.Key_Return)
             tryCompare(startSpy, "count", 2)
@@ -547,6 +538,40 @@ Item {
             verify(row.activeFocus, "the focus stays on the job")
             verify(!findChild(app, "jobCaption"), "no refusal")
             compare(hintTexts(app).join("|"), "Tabs", "a job that ended has no verb")
+        }
+
+        // A held A on the job opens the card; its repeats land on Keep importing and fire nothing, and a held A on
+        // Cancel import acts once.
+        function test_a_held_a_fires_nothing_in_the_card_the_first_time() {
+            put({})
+            const app = makeApp()
+            openImport(app)
+            const row = jobRows(app)[0]
+            tryVerify(() => row.activeFocus)
+            const dialog = child(app, "cancelDialog")
+            const win = host.Window.window
+
+            keySender.hold(win, Qt.Key_Return, 6)
+            tryVerify(() => dialog.shown)
+            verify(child(app, "keepImporting").activeFocus, "the card opened on Keep importing")
+            wait(50)
+            verify(dialog.shown, "the repeats of the press that opened it chose nothing")
+            compare(cancelSpy.count, 0)
+
+            keyClick(Qt.Key_Right)
+            verify(child(app, "cancelImport").activeFocus)
+            keySender.press(win, Qt.Key_Return, true)           // repeats alone, as a held A that came from before
+            keySender.press(win, Qt.Key_Enter, true)
+            keySender.release(win, Qt.Key_Return)
+            wait(50)
+            verify(dialog.shown, "repeats alone do not cancel the import")
+            compare(cancelSpy.count, 0)
+
+            keySender.hold(win, Qt.Key_Return, 5)               // A held on Cancel import: one call
+            tryVerify(() => !dialog.shown)
+            tryCompare(cancelSpy, "count", 1)
+            wait(50)
+            compare(cancelSpy.count, 1, "one call for the whole hold")
         }
 
         // Accept on a job that ended does nothing, and the hint bar does not offer it.

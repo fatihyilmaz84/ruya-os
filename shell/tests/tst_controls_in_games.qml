@@ -984,6 +984,20 @@ Item {
             tryVerify(() => calls("SaveProfile").length === 1, 2000)
         }
 
+        // A held A (keySender sends the auto-repeats): the repeats alone open nothing, the press opens the capture once.
+        function test_a_held_accept_opens_the_capture_once() {
+            openRemap()
+            const win = tc.shell.Window.window
+            focusRow("remapBody", "remap_north")
+            keySender.press(win, Qt.Key_Return, true)
+            keySender.press(win, Qt.Key_Enter, true)
+            keySender.release(win, Qt.Key_Return)
+            wait(100)
+            verify(find("remapCapture") === null || !find("remapCapture").shown, "repeats alone open nothing")
+            keySender.hold(win, Qt.Key_Return, 4)
+            tryVerify(() => find("remapCapture") !== null && find("remapCapture").shown, 2000, "the press opens it")
+        }
+
         function test_the_key_of_the_capturing_press_does_not_reopen_it() {
             openRemap()
             openCapture("north")

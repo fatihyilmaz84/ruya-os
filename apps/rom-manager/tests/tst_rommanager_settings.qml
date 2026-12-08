@@ -138,16 +138,22 @@ Item {
             verify(!row.checked)
         }
 
-        // A held A flips it once: the page takes the repeats before the switch sees them.
-        function test_a_held_a_is_taken_before_the_switch() {
+        // A held A flips the switch once (the kit's rule; keySender sends the repeats), and the next press flips it again.
+        function test_a_held_a_flips_the_switch_once() {
             const app = openSettings()
-            const page = app.page
-            verify(page.isHeldAccept({ key: Qt.Key_Return, isAutoRepeat: true }))
-            verify(page.isHeldAccept({ key: Qt.Key_Enter, isAutoRepeat: true }))
-            verify(!page.isHeldAccept({ key: Qt.Key_Return, isAutoRepeat: false }), "the first press flips")
-            verify(!page.isHeldAccept({ key: Qt.Key_Down, isAutoRepeat: true }), "other keys repeat as they do")
-            compare(child(app, "artworkRow").Keys.forwardTo.length, 1)
-            compare(child(app, "artworkRow").Keys.forwardTo[0], child(app, "repeatGuard"), "the guard stands before the switch")
+            const row = child(app, "artworkRow")
+            settled(app)
+            keySender.hold(host.Window.window, Qt.Key_Return, 5)
+            tryCompare(setSpy, "count", 1)
+            tryVerify(() => !app.page.settings.pending)
+            wait(50)
+            compare(setSpy.count, 1, "five repeats add no call")
+            verify(!row.checked, "flipped once")
+            compare(doorArtwork(), false)
+
+            keySender.hold(host.Window.window, Qt.Key_Enter, 2)
+            tryCompare(setSpy, "count", 2)
+            verify(row.checked, "a second, distinct press flips it back")
         }
 
         // A refusal (not-allowed, busy, failed, anything): the switch springs back, a caption stands under it, and the

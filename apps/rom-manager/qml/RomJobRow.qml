@@ -171,15 +171,7 @@ SettingControl {
         font.weight: Theme.weightDemiBold
     }
 
-    // A press is one Accept; a key held down repeats nothing (shell/CLAUDE.md "A held key repeats").
-    Keys.onReturnPressed: event => {
-        event.accepted = true
-        if (!event.isAutoRepeat)
-            row.activated()
-    }
-    Keys.onEnterPressed: event => {
-        event.accepted = true
-        if (!event.isAutoRepeat)
-            row.activated()
-    }
+    // A press is one Accept; a key held down repeats nothing (ControlState.once).
+    Keys.onReturnPressed: event => ControlState.once(event, () => row.activated())
+    Keys.onEnterPressed: event => ControlState.once(event, () => row.activated())
 }

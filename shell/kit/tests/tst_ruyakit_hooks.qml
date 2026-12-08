@@ -13,6 +13,14 @@ Item {
     width: 640
     height: 360
 
+    // The owner of the controls below: every Accept key a control does not take reaches it. A control that acts on a
+    // press takes the press and its auto-repeats (ControlState.once), so a held key leaks nothing (RUY-1595).
+    property int leaked: 0
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+            ++root.leaked
+    }
+
     PrimaryButton {
         id: playButton
         text: "Play"
@@ -222,6 +230,7 @@ Item {
         function focused(item, ...spies) {
             item.forceActiveFocus()
             verify(item.activeFocus, "the control has the focus")
+            root.leaked = 0
             for (const spy of spies)
                 spy.clear()
         }
@@ -232,6 +241,7 @@ Item {
                 hooks.clearCues()
                 keySender.hold(keyWindow(), key, 5)
                 compare(dialogSpy.count, 1, "five repeats of a held key add nothing")
+                compare(root.leaked, 0, "no press or repeat reaches the owner")
                 compare(hooks.cues(), ["Select"], "one select cue")
                 keySender.hold(keyWindow(), key, 3)
                 compare(dialogSpy.count, 2, "a second, distinct press activates again")
@@ -245,6 +255,7 @@ Item {
             keySender.press(keyWindow(), Qt.Key_Return, true)
             keySender.release(keyWindow(), Qt.Key_Return)
             compare(dialogSpy.count, 0)
+            compare(root.leaked, 0, "the repeats are taken, not passed on")
             keySender.press(keyWindow(), Qt.Key_Return)
             keySender.release(keyWindow(), Qt.Key_Return)
             compare(dialogSpy.count, 1, "the real press does")
@@ -254,6 +265,7 @@ Item {
             focused(plainRow, plainSpy)
             keySender.hold(keyWindow(), Qt.Key_Return, 5)
             compare(plainSpy.count, 1)
+            compare(root.leaked, 0)
             keySender.hold(keyWindow(), Qt.Key_Enter, 2)
             compare(plainSpy.count, 2, "a second, distinct press activates again")
         }
@@ -277,6 +289,7 @@ Item {
             keySender.hold(keyWindow(), Qt.Key_Return, 5)
             compare(optionsSpy.count, 1)
             compare(optionsActivatedSpy.count, 0)
+            compare(root.leaked, 0)
             keySender.hold(keyWindow(), Qt.Key_Return, 1)
             compare(optionsSpy.count, 2, "a second, distinct press opens it again")
         }
@@ -288,6 +301,7 @@ Item {
             keySender.hold(keyWindow(), Qt.Key_Return, 5)
             compare(choiceSpy.count, 1)
             compare(choiceRow.value, "b")
+            compare(root.leaked, 0)
             keySender.hold(keyWindow(), Qt.Key_Return, 1)
             compare(choiceRow.value, "c", "a second, distinct press steps again")
             choiceRow.value = "a"
@@ -299,6 +313,7 @@ Item {
             keySender.hold(keyWindow(), Qt.Key_Return, 5)
             compare(toggleSpy.count, 1)
             compare(toggleRow.checked, true)
+            compare(root.leaked, 0)
             keySender.hold(keyWindow(), Qt.Key_Return, 4)
             compare(toggleSpy.count, 2, "a second, distinct press flips it again")
             compare(toggleRow.checked, false)
@@ -309,6 +324,7 @@ Item {
             keySender.hold(keyWindow(), Qt.Key_Return, 5)
             compare(blockedSpy.count, 1)
             compare(dimmedChoice.value, "a")
+            compare(root.leaked, 0)
         }
 
         // The glyphs follow the host's input: ButtonGlyph takes the family and the Confirm button from

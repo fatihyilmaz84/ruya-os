@@ -33,11 +33,6 @@ RomPage {
     // What a refusal of SetSetting says (04 §5.6: a status the player cannot act on is one sentence).
     readonly property string problemText: settings.problem === "" ? "" : qsTr("Could not change this. Try again.")
 
-    // A held key repeats (shell/CLAUDE.md): the switch flips on the first press only.
-    function isHeldAccept(event) {
-        return event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-    }
-
     // A figure written for the UI language. It passes through qsTr so the binding runs again when the language
     // changes (Format is not reactive; the frame's library size does the same).
     function figureText(key) {
@@ -73,13 +68,6 @@ RomPage {
             settings.shown = false
     }
 
-    // Takes a held A before the switch sees it (Keys.forwardTo of the switch).
-    Item {
-        id: repeatGuard
-        objectName: "repeatGuard"
-        Keys.onPressed: event => event.accepted = page.isHeldAccept(event)
-    }
-
     SettingsPane {
         id: pane
         objectName: "settingsPane"
@@ -93,7 +81,6 @@ RomPage {
             objectName: "artworkRow"
             u: page.u
             label: qsTr("Download artwork and game info")
-            Keys.forwardTo: [repeatGuard]
             Keys.onUpPressed: page.leaveRequested()
             onToggled: value => {
                 page.settings.setArtwork(value)

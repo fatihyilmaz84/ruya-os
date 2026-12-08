@@ -80,13 +80,6 @@ DialogCard {
         font.pixelSize: Theme.typeBody * dialog.u
     }
 
-    // Takes a held A before a button sees it (Keys.forwardTo of the buttons).
-    Item {
-        id: repeatGuard
-        objectName: "cancelRepeatGuard"
-        Keys.onPressed: event => event.accepted = event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-    }
-
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Theme.spaceM * dialog.u
@@ -96,7 +89,6 @@ DialogCard {
             objectName: "keepImporting"
             u: dialog.u
             text: qsTr("Keep importing")
-            Keys.forwardTo: [repeatGuard]
             onActivated: dialog.choose(false)
             Keys.onRightPressed: { Sfx.navigate(); cancel.forceActiveFocus() }
         }
@@ -105,7 +97,6 @@ DialogCard {
             objectName: "cancelImport"
             u: dialog.u
             text: qsTr("Cancel import")
-            Keys.forwardTo: [repeatGuard]
             onActivated: dialog.choose(true)
             Keys.onLeftPressed: { Sfx.navigate(); keep.forceActiveFocus() }
         }

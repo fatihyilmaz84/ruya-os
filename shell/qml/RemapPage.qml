@@ -103,8 +103,8 @@ Page {
             Sfx.select()
             activated()
         }
-        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) accept() }
-        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) accept() }
+        Keys.onReturnPressed: event => ControlState.once(event, () => accept())
+        Keys.onEnterPressed: event => ControlState.once(event, () => accept())
     }
 
     ControlsIntro {

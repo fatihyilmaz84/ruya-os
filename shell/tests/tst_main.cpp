@@ -1,4 +1,5 @@
 #include "DeviceSettings.h"
+#include "KeySender.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
@@ -469,6 +470,7 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);
         engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("keySender"), new KeySender(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("shotsDir"),
                                                   qEnvironmentVariable("RUYA_SHOTS_DIR"));
     }

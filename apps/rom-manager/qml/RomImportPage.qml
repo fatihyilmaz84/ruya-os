@@ -138,11 +138,6 @@ RomPage {
             focusFirst()
     }
 
-    // A held A repeats: the drive row takes the first press only.
-    function isHeldAccept(event) {
-        return event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-    }
-
     onFirstStopChanged: focusStopChanged()
     Component.onCompleted: {
         library.importProblem = ""      // a refusal of an earlier visit is not this one's
@@ -169,13 +164,6 @@ RomPage {
 
     ListModel { id: rowModel }
 
-    // Takes a held A before the drive row sees it (Keys.forwardTo of the row).
-    Item {
-        id: repeatGuard
-        objectName: "repeatGuard"
-        Keys.onPressed: event => event.accepted = page.isHeldAccept(event)
-    }
-
     SettingsPane {
         id: pane
         objectName: "importPane"
@@ -193,7 +181,6 @@ RomPage {
             iconName: "usb"
             label: qsTr("Import from USB")
             detail: qsTr("A drive is plugged in. You choose what to copy.")
-            Keys.forwardTo: [repeatGuard]
             Keys.onUpPressed: page.leaveRequested()
             onActivated: page.library.startImport()
             onVisibleChanged: page.updateFirstStop()
