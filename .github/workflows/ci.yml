@@ -46,6 +46,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-kit-boundary.ps1
           pwsh -NoProfile -File scripts/lint-kit-boundary.ps1 -SelfTest
+      - name: QML type registration guard lint (every module of C++ types, RUY-1613)
+        run: |
+          pwsh -NoProfile -File scripts/lint-qmltypes-guard.ps1
+          pwsh -NoProfile -File scripts/lint-qmltypes-guard.ps1 -SelfTest
       - name: Icon lint
         run: pwsh -NoProfile -File scripts/lint-icons.ps1
       - name: Spec lint (components named in 04)

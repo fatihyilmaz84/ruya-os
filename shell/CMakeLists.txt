@@ -339,24 +339,11 @@ qt_add_translations(ruyashell
 # Visual Studio generators skip qmltyperegistrar on the first build after a header changed, so a
 # new QML_ELEMENT type is "not defined" until the second build, and a removed one breaks the
 # compile (T-116). Other generators order these steps correctly.
-# See cmake/InvalidateStaleQmlTypes.cmake.
-if(CMAKE_GENERATOR MATCHES "Visual Studio")
-    get_target_property(ruya_module_sources ruyashell SOURCES)
-    set(ruya_registrar_inputs "${CMAKE_CURRENT_LIST_FILE}")   # a type added/removed/renamed
-    foreach(source IN LISTS ruya_module_sources)              # a type's header edited
-        if(source MATCHES "\\.h$" AND NOT IS_ABSOLUTE "${source}")   # skip generated headers
-            list(APPEND ruya_registrar_inputs "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
-        endif()
-    endforeach()
-    list(JOIN ruya_registrar_inputs "|" ruya_registrar_inputs)
-    set(ruya_registrar_outputs
-        "${CMAKE_CURRENT_BINARY_DIR}/ruyashell_qmltyperegistrations.cpp|${CMAKE_CURRENT_BINARY_DIR}/RuyaShell/ruyashell.qmltypes")
-    add_custom_target(ruyashell_invalidate_stale_qmltypes
-        COMMAND ${CMAKE_COMMAND} "-DINPUTS=${ruya_registrar_inputs}" "-DOUTPUTS=${ruya_registrar_outputs}"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InvalidateStaleQmlTypes.cmake"
-        VERBATIM)
-    add_dependencies(ruyashell ruyashell_invalidate_stale_qmltypes)
-endif()
+# See cmake/GuardStaleQmlTypes.cmake; every module of C++ types needs the call (scripts/lint-qmltypes-guard.ps1).
+include(cmake/GuardStaleQmlTypes.cmake)
+ruya_guard_stale_qmltypes(ruyashell CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
+    OUTPUTS "${CMAKE_CURRENT_BINARY_DIR}/ruyashell_qmltyperegistrations.cpp"
+            "${CMAKE_CURRENT_BINARY_DIR}/RuyaShell/ruyashell.qmltypes")
 
 qt_add_executable(ruya-shell src/main.cpp)
 target_link_libraries(ruya-shell PRIVATE Qt6::Gui Qt6::Quick ruyashellplugin ruyakitplugin)
@@ -375,6 +362,11 @@ if(RUYA_COMPOSITOR)
         SOURCES compositor/IdleInhibitManager.h compositor/IdleInhibitManager.cpp
                 compositor/ProfileSockets.h compositor/ProfileSockets.cpp
     )
+    # Linux only, where the generator orders the registrar correctly: a no-op there, kept so no module
+    # of C++ types lacks the guard (scripts/lint-qmltypes-guard.ps1).
+    ruya_guard_stale_qmltypes(ruyacompositor CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
+        OUTPUTS "${CMAKE_CURRENT_BINARY_DIR}/ruyacompositor_qmltyperegistrations.cpp"
+                "${CMAKE_CURRENT_BINARY_DIR}/RuyaCompositor/ruyacompositor.qmltypes")
     # The Wayland idle-inhibit protocol (T-202): qtwaylandscanner writes the server glue from the XML.
     qt6_generate_wayland_protocol_server_sources(ruyacompositor
         FILES ${CMAKE_CURRENT_SOURCE_DIR}/compositor/idle-inhibit-unstable-v1.xml)

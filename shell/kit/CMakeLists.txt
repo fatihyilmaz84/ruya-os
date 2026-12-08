@@ -151,23 +151,10 @@ qt_add_translations(ruyakit
 
 # Visual Studio skips qmltyperegistrar on the first build after a header changed (T-116): the same
 # guard as the shell's, for this target (../cmake/InvalidateStaleQmlTypes.cmake).
-if(CMAKE_GENERATOR MATCHES "Visual Studio")
-    get_target_property(ruyakit_module_sources ruyakit SOURCES)
-    set(ruyakit_registrar_inputs "${CMAKE_CURRENT_LIST_FILE}")
-    foreach(source IN LISTS ruyakit_module_sources)
-        if(source MATCHES "\\.h$" AND NOT IS_ABSOLUTE "${source}")
-            list(APPEND ruyakit_registrar_inputs "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
-        endif()
-    endforeach()
-    list(JOIN ruyakit_registrar_inputs "|" ruyakit_registrar_inputs)
-    set(ruyakit_registrar_outputs
-        "${CMAKE_CURRENT_BINARY_DIR}/ruyakit_qmltyperegistrations.cpp|${CMAKE_BINARY_DIR}/RuyaKit/ruyakit.qmltypes")
-    add_custom_target(ruyakit_invalidate_stale_qmltypes
-        COMMAND ${CMAKE_COMMAND} "-DINPUTS=${ruyakit_registrar_inputs}" "-DOUTPUTS=${ruyakit_registrar_outputs}"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/InvalidateStaleQmlTypes.cmake"
-        VERBATIM)
-    add_dependencies(ruyakit ruyakit_invalidate_stale_qmltypes)
-endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/GuardStaleQmlTypes.cmake)
+ruya_guard_stale_qmltypes(ruyakit CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
+    OUTPUTS "${CMAKE_CURRENT_BINARY_DIR}/ruyakit_qmltyperegistrations.cpp"
+            "${CMAKE_BINARY_DIR}/RuyaKit/ruyakit.qmltypes")
 
 # Licences of the bundled fonts (T-157, T-145), installed with the shell (/usr/share/licenses/ruyaos).
 include(GNUInstallDirs)

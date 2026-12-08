@@ -1812,6 +1812,16 @@ function Test-KitBoundary {
     Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename and a source in both modules are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-1613: every QML module of C++ types calls ruya_guard_stale_qmltypes (the Visual Studio generator skips
+# qmltyperegistrar on the first build after a header changed): scripts\lint-qmltypes-guard.ps1 (shared with CI).
+function Test-QmlTypesGuard {
+    Step "QML type registration guard lint (every module of C++ types has ruya_guard_stale_qmltypes, RUY-1613)"
+    & (Join-Path $PSScriptRoot "lint-qmltypes-guard.ps1")
+    Record "qmltypes guard lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-qmltypes-guard.ps1") -SelfTest
+    Record "qmltypes guard lint self-test (a module with headers and no guard is caught; a guarded one, a QML-only one and a commented call are judged right)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-1408: the QML lints read the first-party apps by default (apps\<app>\qml, apps\<app>\tests). Each lint runs
 # with only -Root on a temporary repo whose one finding is in an app, and must find it.
 function Test-AppLintCoverage {
@@ -1863,6 +1873,7 @@ function Test-ScriptSelfChecks {
     Test-AppLintCoverage
     Test-Duplicates
     Test-KitBoundary
+    Test-QmlTypesGuard
     Test-SharedHomes
     Test-RegexAnchors
     Test-AppTable
