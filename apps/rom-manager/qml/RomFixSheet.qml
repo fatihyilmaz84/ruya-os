@@ -363,6 +363,8 @@ FocusScope {
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key)) {
             ControlState.once(event, () => {
+                if (sheet.fixCall !== 0)        // a FixMatch call is open: closing now would lose its refusal
+                    return
                 Sfx.back()
                 sheet.close()
             })

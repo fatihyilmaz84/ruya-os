@@ -914,6 +914,25 @@ Item {
             tryVerify(() => !sheet.shown, 2000)
         }
 
+        // Back while a FixMatch call is open does nothing: the sheet is still there when its refusal comes.
+        function test_back_waits_for_an_open_fix_call() {
+            RomsManage.mockFail("FixMatch", "busy")
+            const sheet = fixApp(alpha)
+            RomsManage.mockHold("FixMatch", true)
+            rowOf(sheet, "candidate", "Alpha Quest II").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.fixCall !== 0)
+            press(Qt.Key_Escape)
+            wait(50)
+            verify(sheet.shown, "Back did not close the sheet")
+            RomsManage.mockHold("FixMatch", false)
+            tryCompare(sheet, "problem", "busy")
+            verify(sheet.shown)
+            compare(child(sheet, "fixCaption").text, "The game library is busy. Try again in a moment.")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000, "Back closes it once the call is answered")
+        }
+
         // A late answer of an older Candidates call does not replace a newer one.
         function test_only_the_newest_candidates_answer_counts() {
             const sheet = fixApp(alpha)
