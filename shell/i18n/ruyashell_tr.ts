@@ -714,7 +714,7 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <location line="+22"/>
         <source>Close app</source>
-        <translation>Uygulamayı kapat</translation>
+        <translation>Kapat</translation>
     </message>
     <message>
         <location line="-22"/>
@@ -6332,7 +6332,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+0"/>
         <source>Close app</source>
-        <translation>Uygulamayı kapat</translation>
+        <translation>Kapat</translation>
     </message>
     <message>
         <location line="+3"/>

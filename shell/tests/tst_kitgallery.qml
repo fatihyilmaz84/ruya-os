@@ -707,12 +707,7 @@ Item {
             for (const set of ["rom", "shell-game", "shell-app"])
                 for (const lang of ["en", "tr"])
                     for (const size of [["1080p", 1], ["720p", 2 / 3]])
-                        rows.push({ tag: set + "-" + lang + "-" + size[0], set: set, lang: lang, u: size[1],
-                                    // The shell's Turkish app set ("Uygulamayı kapat" + "Yeniden dene") ends at 1040 u: a known
-                                    // overflow of copy this ticket does not own (an inbox line of RUY-1583). The row stays an
-                                    // expected failure, so a shorter word in ruyashell_tr.ts turns it into an unexpected pass
-                                    // that says to drop this line.
-                                    knownOverflow: set === "shell-app" && lang === "tr" })
+                        rows.push({ tag: set + "-" + lang + "-" + size[0], set: set, lang: lang, u: size[1] })
             return rows
         }
         function test_gameheader_button_row_stays_in_its_column(data) {
@@ -727,8 +722,6 @@ Item {
             // The Row places the buttons on its next layout pass: wait until they follow their widths.
             tryVerify(() => Math.abs(last.x - (buttons[0].width + buttons[1].width + 2 * Theme.spaceM * u)) < 0.01)
             const right = last.mapToItem(header, last.width, 0).x
-            if (data.knownOverflow)
-                expectFail("", "the shell's Turkish app set overflows the column (RUY-1583 inbox)")
             const label = buttons.map(b => b.text + " " + Math.round(b.width / u)).join(", ")
             verify(right <= header.columnWidth + 0.01, "the row ends at " + (right / u).toFixed(1) + " u, past the " + header.columnWidth / u
                    + " u column (" + label + ")")
