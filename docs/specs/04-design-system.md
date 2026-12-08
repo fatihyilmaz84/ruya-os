@@ -88,6 +88,8 @@ Typeface: **Inter** (OFL-1.1), bundled as a Qt resource (owner, 2026-10-28; T-14
 
 Turkish runs about 30 % longer than English: rows elide on the right (`Text.ElideRight`), titles never wrap to more than two lines.
 
+**Turkish "Kapat" (RUY-1596):** `Kapat` is the one short word for closing (dialog and sheet buttons, the hint bar's "Close"), and the app page's Close app uses it where the row budget needs it. Two places keep their own words on purpose: the card Options menu says `Uygulamayı kapat` / `Oyunu kapat` (its own hint bar says `Kapat` for closing the menu, so a row with the same word would name two actions, one of them destructive), and the power menu's Power off is its own word. A page that needs a close word for something running does not invent `<noun>ı kapat` when a row is full: it uses the one above and the button-row budget (`tst_kitgallery`) says whether it fits.
+
 ### 3.3 Spacing, shape, size (built, T-143)
 
 - **Spacing** (8 px grid): `spaceXxs` 4, `spaceXs` 8, `spaceS` 16, `spaceM` 24, `spaceL` 36, `spaceXl` 48, `spaceXxl` 64, `spaceXxxl` 96. Rows in a list `spaceS`; tiles (Home section tiles, wizard choices) in a row `spaceL`; art, icon and profile cards in a row or grid `cardGap` (= `spaceM`, §5.2; Home's Recent row moved from `spaceL` to `cardGap` in T-281); panel padding `spaceXl`; between sections `spaceXxl`.
