@@ -372,10 +372,12 @@ impl<G: BusGameData> ManageIface<G> {
         .await
     }
 
+    /// The launch record; a late bind's `HeldChanged` goes out through the ROM door's outbox.
     async fn grant_launch(
         &self,
         profile_id: &str,
         app_id: &str,
+        scope: &str,
         rom_id: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
@@ -383,9 +385,11 @@ impl<G: BusGameData> ManageIface<G> {
         if self.caller(&header, conn, may_notify).await.is_none() {
             return Status::NotAllowed.as_str().to_owned();
         }
-        answer(with(&self.core, |door| {
-            door.grant_launch(profile_id, app_id, rom_id, Instant::now())
-        }))
+        let status = answer(with(&self.core, |door| {
+            roms::grant_launch(door, profile_id, app_id, scope, rom_id, Instant::now())
+        }));
+        send_pending::<G>(&self.core, conn).await;
+        status
     }
 
     async fn notify_lifecycle(

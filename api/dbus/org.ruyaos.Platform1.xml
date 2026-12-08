@@ -71,8 +71,9 @@
                       only: from ruya-shell a set or a clear of it is "not-allowed" unless
                       Profiles1's active profile is an admin
   Anything else is "invalid-argument". "Only this time" grants are not permissions: they live in
-  the service's memory, per app instance, and are never written (GrantLaunch below; they end with
-  NotifyLifecycle "ended" and with the profile). Denying a key, or clearing one whose default is not
+  the service's memory, per app instance, and are never written (a launch ROM comes with the
+  launch record of GrantLaunch below, keyed by (profile, scope); they end with NotifyLifecycle
+  "ended" and with the profile). Denying a key, or clearing one whose default is not
   "allow", ends what the app's instances hold of it at once (Lifecycle: their registrations; the
   instance grants of that key).
 
@@ -309,6 +310,20 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="art" type="h" direction="out"/>
     </method>
+
+    <!-- What this instance holds this time has grown: the ROM it was started with was bound to it
+         (Manage.GrantLaunch) after its first call. Sent to this instance's connections alone
+         (unicast, never broadcast), every connection the service identified as the instance, not
+         only Lifecycle-registered ones. An app that reads ListRoms("held") at its start and finds
+         it empty waits for this signal (and reads again) instead of retrying: the console binds
+         the record once it has identified the instance's scope, which may be after the app's
+         first call. Only an instance the console started holds a launch ROM; another instance of
+         the same app, or one started outside the console, never gets this signal for it. No
+         arguments: read ListRoms("held"). -->
+    <signal name="HeldChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+    </signal>
   </interface>
 
   <interface name="org.ruyaos.Platform1.RomsManage">
@@ -654,19 +669,26 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- Root only (ruya-session, before it starts the app; ADR-048 A10 point 8): a pending
-         "only this time" grant of the ROM entry `rom_id` (32 lowercase hex digits, ruya-ids) for
-         `app_id` in `profile_id`. It binds to the first instance of that app in that profile that
-         the service identifies afterwards (an instance it knew before the call is not it), is
-         used once, ends unbound after 60 s, is never written, and ends with that instance
-         (NotifyLifecycle "ended") or the profile. A second GrantLaunch for the same app and
-         profile before the first was bound replaces it. A temporary guest gets it too: nothing
-         of it is written. "ok", "invalid-argument" (a malformed id, no such profile),
-         "not-allowed" (the caller is not root). -->
+    <!-- Root only (ruya-session, after it identified the run's instance scope; ADR-048 A10
+         point 8, A15.3-4): the launch record of the instance whose Flatpak scope is `scope`
+         (app-flatpak-<escaped app_id>-<instance-id>.scope, exactly the scope of `app_id`, else
+         "invalid-argument") in `profile_id`, with the "only this time" grant of the ROM entry
+         `rom_id` (32 lowercase hex digits, ruya-ids) the console started it with, or "" for a
+         launch without a ROM. ruya-session sends it for every launch it starts. The record is
+         keyed by (profile, scope): it binds to that instance alone, never to another instance of
+         the same app. When the service has already identified a connection of that instance, it
+         binds at once and the instance's connections get Roms.HeldChanged; else it binds at the
+         instance's first call. An identified instance whose app is not the record's drops it. An
+         unbound record ends after 60 s; a bound one ends with that instance (NotifyLifecycle
+         "ended") or the profile. A second GrantLaunch for a scope whose record lives is
+         "invalid-argument" and changes nothing (never a replacement). Nothing of it is written; a
+         temporary guest gets it too. "ok", "invalid-argument" (a malformed id or scope, no such
+         profile, a live record), "not-allowed" (the caller is not root). -->
     <method name="GrantLaunch">
       <annotation name="org.ruyaos.Caller" value="root"/>
       <arg name="profile_id" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>
+      <arg name="scope" type="s" direction="in"/>
       <arg name="rom_id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>

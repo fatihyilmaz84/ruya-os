@@ -34,8 +34,13 @@ pub enum UnitEvent {
     /// The launch failed: the program of the unit could not be executed (exit status 203/EXEC),
     /// or the run was stopped because it could not be identified (no or a malformed instance id,
     /// or its instance scope never active: `scope::RunScopes`, RUY-1495). The core ends it
-    /// `launch-failed` (a quit while it was being stopped anyway).
+    /// `launch-failed` (a quit while it was being stopped anyway). Also a run whose launch record
+    /// Platform1 refused (`Spawner::refuse`, RUY-1455).
     ExecFailed { unit: String },
+    /// The run was identified (RUY-1495): its instance scope `scope` is attached
+    /// (`scope::RunScopes`). The core reports the launch record of a run it started to Platform1
+    /// (`Manage.GrantLaunch`, ADR-048 A15.4, RUY-1455).
+    Identified { unit: String, scope: String },
     /// A Steam game's first scope appeared in the run of `parent` (ADR-041, RUY-1052): its child
     /// instance `child` (`child_name`) for Steam app `appid` starts. The child's end is an
     /// `Exited` of `child` (code 0, not signalled) once none of its scopes has existed for
@@ -97,6 +102,10 @@ pub trait Spawner {
     fn stop(&self, unit: &str) -> Result<(), String>;
     /// Ends the unit by force (SIGKILL).
     fn kill(&self, unit: &str) -> Result<(), String>;
+    /// Platform1 refused the launch record of the identified run `unit` with its ROM (ADR-048
+    /// A15.4, RUY-1455): the run is stopped as one that could not be identified (RUY-1495,
+    /// `scope::RunScopes::refuse`), so its end is `launch-failed`. Returns at once.
+    fn refuse(&self, unit: &str);
     /// The app units that run already (a restart of this service does not end them), in every
     /// profile's manager. From now on their end is reported as a `UnitEvent::Exited`. Stop and
     /// kill work on them like on a unit this service started.
@@ -219,6 +228,9 @@ impl<T: Spawner + ?Sized> Spawner for Box<T> {
     }
     fn kill(&self, unit: &str) -> Result<(), String> {
         (**self).kill(unit)
+    }
+    fn refuse(&self, unit: &str) {
+        (**self).refuse(unit)
     }
     fn adopt_running(&self) -> Vec<RunningUnit> {
         (**self).adopt_running()
@@ -1952,6 +1964,14 @@ impl Spawner for FakeSpawner {
             signaled: true,
         });
         Ok(())
+    }
+
+    /// As the real one ends it: stopped, its end `ExecFailed`.
+    fn refuse(&self, unit: &str) {
+        self.lock().calls.push(format!("refuse {unit}"));
+        self.emit(UnitEvent::ExecFailed {
+            unit: unit.to_owned(),
+        });
     }
 
     fn adopt_running(&self) -> Vec<RunningUnit> {

@@ -1,12 +1,13 @@
 //! The door: every call of a capability's interface passes [`Platform::admit`] (the caller's rate,
 //! its identity from the connection, its profile, the player's permission), and the management
-//! calls (`Manage`) read, set and clear the permissions and give launch grants. Pure apart from
+//! calls (`Manage`) read, set and clear the permissions and take launch records. Pure apart from
 //! the injected reads (`identity.rs`) and the permission files (`store.rs`); time is passed in.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use ruya_flatpak::scope::is_instance_scope;
 use ruya_flatpak::valid_app_id;
 use ruya_ids::{valid_entry_id, valid_profile_id};
 pub use ruya_profiles_client::Directory;
@@ -14,10 +15,10 @@ pub use ruya_profiles_client::Directory;
 use ruya_systems::Systems;
 
 use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIES, ROMS_SYSTEM};
-use crate::grants::Grants;
+use crate::grants::{Bound, Grants};
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
 use crate::limits::{
-    self, Buckets, CALLER_RATE, MAX_APP_ID, MAX_CAPABILITY, MAX_PROFILE_ID, MAX_ROM_ID,
+    self, Buckets, CALLER_RATE, MAX_APP_ID, MAX_CAPABILITY, MAX_PROFILE_ID, MAX_ROM_ID, MAX_SCOPE,
 };
 use crate::registry::Registry;
 use crate::roms_manage::ManagerApps;
@@ -39,7 +40,7 @@ pub enum Gate {
 /// could not be found, then root only). The bus policy says the same; this is defence in depth.
 pub use ruya_users::root_or_shell as may_manage;
 
-/// Who may send lifecycle events and launch grants (`NotifyLifecycle`, `GrantLaunch`,
+/// Who may send lifecycle events and launch records (`NotifyLifecycle`, `GrantLaunch`,
 /// org.ruyaos.Caller "root"): root only.
 pub fn may_notify(uid: u32) -> bool {
     uid == 0
@@ -197,7 +198,7 @@ impl Platform {
     }
 
     /// Who calls, in this order: the connection's bucket (before any read, so a flood costs
-    /// nothing), the identity (cached per unique name; a new one may bind a waiting launch grant),
+    /// nothing), the identity (cached per unique name; a new one binds the launch record of its scope),
     /// the instance's bucket, the profile (`gate`). Every call of an app passes it, through
     /// [`Platform::admit`] or (the ROM door) directly.
     pub fn identify_caller(
@@ -219,12 +220,7 @@ impl Platform {
                 match found {
                     Ok(id) => {
                         self.names.insert(caller.name.to_owned(), id.clone());
-                        if let Some(rom) = self.grants.identified(&id, now) {
-                            eprintln!(
-                                "ruya-platform: {} {}: the launch grant of {rom} is bound",
-                                id.profile, id.scope
-                            );
-                        }
+                        self.bind_record(&id, now);
                         id
                     }
                     Err(why) => {
@@ -540,34 +536,72 @@ impl Platform {
         Status::Ok
     }
 
-    /// `Manage.GrantLaunch` (the adapter checked the caller is root): a pending launch grant of
-    /// the ROM entry `rom_id` for the next instance of `app_id` in `profile` (`grants.rs`). The
-    /// instances of that app the door knows now are not it.
+    /// The instance `id` was identified: its launch record binds (`Grants::bind`, the one way a
+    /// record binds). True when that gave it a ROM (its connections are told, `Roms.HeldChanged`).
+    fn bind_record(&mut self, id: &Identity, now: Instant) -> bool {
+        match self.grants.bind(id, now) {
+            Bound::Nothing => false,
+            Bound::Record(rom) => {
+                eprintln!(
+                    "ruya-platform: {} {}: its launch record is bound (rom {})",
+                    id.profile,
+                    id.scope,
+                    rom.as_deref().unwrap_or("none")
+                );
+                rom.is_some()
+            }
+            Bound::Dropped => {
+                eprintln!(
+                    "ruya-platform: {} {}: a launch record of another app than {} dropped",
+                    id.profile, id.scope, id.app_id
+                );
+                false
+            }
+        }
+    }
+
+    /// `Manage.GrantLaunch` (the adapter checked the caller is root): the launch record of the
+    /// instance `scope` of `app_id` in `profile`, with the ROM entry `rom_id` ("" for none;
+    /// `grants.rs`). When a connection of that instance is identified already, the record binds
+    /// at once: `Ok(true)` when that gave it a ROM, so its connections are to be told
+    /// (`roms::grant_launch`). A scope that is not an instance scope of `app_id`, or that has a
+    /// live record, is `InvalidArgument`.
     pub fn grant_launch(
         &mut self,
         profile: &str,
         app_id: &str,
+        scope: &str,
         rom_id: &str,
         now: Instant,
-    ) -> Status {
-        if let Err(status) = self.known_profile(profile) {
-            return status;
-        }
-        let (Ok(app_id), Ok(rom_id)) = (arg(app_id, MAX_APP_ID), arg(rom_id, MAX_ROM_ID)) else {
-            return Status::InvalidArgument;
+    ) -> Result<bool, Status> {
+        self.known_profile(profile)?;
+        let app_id = arg(app_id, MAX_APP_ID)?;
+        let scope = arg(scope, MAX_SCOPE)?;
+        // "" is a launch without a ROM; any other id is checked as every argument is.
+        let rom = match rom_id {
+            "" => None,
+            id => Some(arg(id, MAX_ROM_ID)?),
         };
-        if !valid_app_id(app_id) || !valid_entry_id(rom_id) {
-            return Status::InvalidArgument;
+        if !valid_app_id(app_id)
+            || !is_instance_scope(app_id, scope)
+            || rom.is_some_and(|rom| !valid_entry_id(rom))
+        {
+            return Err(Status::InvalidArgument);
         }
-        let before: BTreeSet<String> = self
+        if !self.grants.launch(profile, app_id, scope, rom, now) {
+            eprintln!("ruya-platform: {profile} {scope}: a launch record is there already");
+            return Err(Status::InvalidArgument);
+        }
+        eprintln!(
+            "ruya-platform: {profile} {scope}: launch record of {app_id} (rom {})",
+            rom.unwrap_or("none")
+        );
+        let known = self
             .names
             .values()
-            .filter(|id| id.profile == profile && id.app_id == app_id)
-            .map(|id| id.scope.clone())
-            .collect();
-        self.grants.launch(profile, app_id, rom_id, before, now);
-        eprintln!("ruya-platform: {profile} {app_id}: a launch grant of {rom_id} waits");
-        Status::Ok
+            .find(|id| id.profile == profile && id.scope == scope)
+            .cloned();
+        Ok(known.is_some_and(|id| self.bind_record(&id, now)))
     }
 
     /// `NotifyLifecycle` "ended": the instance `scope` of `profile` has gone; everything it held
@@ -1075,10 +1109,11 @@ pub(crate) mod tests {
         assert!(!guest_file.exists(), "nothing written for a guest");
         assert_eq!(door.list_permissions("p11"), Ok(vec![]));
         assert_eq!(
-            door.grant_launch("p11", APP, ROM_ID, now),
-            Status::Ok,
+            door.grant_launch("p11", APP, &scope_of(APP, "3"), ROM_ID, now),
+            Ok(false),
             "only this time is in memory"
         );
+        assert!(!guest_file.exists(), "the launch record neither");
     }
 
     #[test]
@@ -1139,49 +1174,105 @@ pub(crate) mod tests {
         }
     }
 
+    /// The scope of `app`'s instance `instance`.
+    pub fn scope_of(app: &str, instance: &str) -> String {
+        ruya_flatpak::scope::instance_scope(app, instance).expect("valid")
+    }
+
+    /// ADR-048 A15.4 (RUY-1455): the launch record is keyed by (profile, scope). It binds to its
+    /// instance when that is identified after it, and to no other instance of the app: one known
+    /// before, one identified after (a second run, a sub-sandbox, one started outside the
+    /// console), the same scope in another profile.
     #[test]
-    fn a_launch_grant_binds_to_the_instance_identified_after_it() {
+    fn a_launch_record_binds_to_its_scope_only() {
         let mut w = World::new();
         let before = w.app(1, APP, "7");
         let launched = w.app(1, APP, "8");
-        let other_profile = w.app(2, APP, "9");
+        let after = w.app(1, APP, "9");
+        let other_profile = w.app(2, APP, "8");
         let mut f = w.door();
         let (door, now) = (&mut f.door, f.now);
         let old = door
             .admit(&before.caller(), L, Gate::ActiveProfile, now)
             .expect("admitted");
-        assert_eq!(door.grant_launch("p1", APP, ROM_ID, now), Status::Ok);
-        door.admit(&other_profile.caller(), L, Gate::AnyProfile, now)
+        assert_eq!(
+            door.grant_launch("p1", APP, &scope_of(APP, "8"), ROM_ID, now),
+            Ok(false),
+            "nothing of it identified yet: nobody to tell"
+        );
+        let later = door
+            .admit(&after.caller(), L, Gate::ActiveProfile, now)
+            .expect("admitted");
+        let elsewhere = door
+            .admit(&other_profile.caller(), L, Gate::AnyProfile, now)
             .expect("admitted");
         let new = door
             .admit(&launched.caller(), L, Gate::ActiveProfile, now)
             .expect("admitted");
-        assert!(
-            door.grants().holds_rom(&new, ROM_ID),
-            "bound to the new instance"
-        );
-        assert!(
-            !door.grants().holds_rom(&old, ROM_ID),
-            "the one known before is not it"
-        );
+        assert!(door.grants().holds_rom(&new, ROM_ID), "bound to its scope");
+        for other in [&old, &later, &elsewhere] {
+            assert!(!door.grants().holds_rom(other, ROM_ID), "{other:?}");
+        }
         door.instance_ended("p1", &new.scope);
         assert!(
             !door.grants().holds_rom(&new, ROM_ID),
             "ended with its instance"
         );
-        for (p, app, rom) in [
-            ("p9", APP, ROM_ID),
-            ("p1", "Racer", ROM_ID),
-            ("p1", APP, SHA1),
-            ("p1", APP, "00112233445566778899AABBCCDDEEFF"),
-            ("p1", APP, ""),
+        assert_eq!(door.grants().records_len(), 0);
+    }
+
+    /// The record came after the instance's first call: it binds at once, and the door says its
+    /// connections are to be told (`Roms.HeldChanged`, `roms::grant_launch`).
+    #[test]
+    fn a_launch_record_after_the_first_call_binds_at_once() {
+        let mut w = World::new();
+        let a = w.app(1, APP, "8");
+        let mut f = w.door();
+        let (door, now) = (&mut f.door, f.now);
+        let id = door
+            .admit(&a.caller(), L, Gate::ActiveProfile, now)
+            .expect("admitted");
+        assert!(!door.grants().holds_rom(&id, ROM_ID));
+        assert_eq!(
+            door.grant_launch("p1", APP, &id.scope, ROM_ID, now),
+            Ok(true)
+        );
+        assert!(door.grants().holds_rom(&id, ROM_ID));
+        // A record without a ROM binds as well, but gives nothing to tell.
+        door.instance_ended("p1", &id.scope);
+        assert_eq!(door.grant_launch("p1", APP, &id.scope, "", now), Ok(false));
+        assert_eq!(door.grants().records_len(), 1);
+    }
+
+    #[test]
+    fn a_launch_record_is_checked_and_never_replaced() {
+        let mut f = World::new().door();
+        let (door, now) = (&mut f.door, f.now);
+        let scope = scope_of(APP, "8");
+        let upper = "00112233445566778899AABBCCDDEEFF";
+        for (p, app, s, rom) in [
+            ("p9", APP, scope.as_str(), ROM_ID),
+            ("p1", "Racer", scope.as_str(), ROM_ID),
+            ("p1", APP, scope.as_str(), SHA1),
+            ("p1", APP, scope.as_str(), upper),
+            // Another app's scope, a sub-sandbox's scope name that is no instance's, no scope.
+            ("p1", APP, &scope_of(OTHER, "8"), ROM_ID),
+            ("p1", APP, "app-flatpak-org.example.Racer-8x.scope", ROM_ID),
+            ("p1", APP, "", ROM_ID),
         ] {
             assert_eq!(
-                door.grant_launch(p, app, rom, now),
-                Status::InvalidArgument,
-                "{p} {app} {rom}"
+                door.grant_launch(p, app, s, rom, now),
+                Err(Status::InvalidArgument),
+                "{p} {app} {s} {rom}"
             );
         }
+        assert_eq!(door.grants().records_len(), 0);
+        assert_eq!(door.grant_launch("p1", APP, &scope, ROM_ID, now), Ok(false));
+        assert_eq!(
+            door.grant_launch("p1", APP, &scope, SHA1[..32].as_ref(), now),
+            Err(Status::InvalidArgument),
+            "a second record for a live scope is refused: no swap of the ROM"
+        );
     }
 
     #[test]

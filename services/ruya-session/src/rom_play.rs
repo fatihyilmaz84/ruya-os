@@ -3,20 +3,22 @@
 //!
 //! The app that plays it is Library1's answer (`PlayWith(profile, item)`, the one Play-with
 //! store); [`decide`] turns that answer into a launch or a refusal, and it is the only way to a
-//! `GrantLaunch`: **a grant follows a player act** (A13.3 as amended by lead-63). Only a choice the
-//! player stored (origin `item_all`, `item`, `system_all` or `system`) launches; Library1's `only`
-//! (the single installed candidate, which any app can become by declaring the system), `no_app`
-//! and an empty origin answer Session1's `no-app`, and the shell asks the player (Play with). So
-//! an app that declares a system and is its only candidate never receives a ROM before the player
-//! chose it, and is asked about again when the only candidate changes.
+//! launch with a ROM, so the only way to a launch record that grants one: **a grant follows a
+//! player act** (A13.3 as amended by lead-63). Only a choice the player stored (origin `item_all`,
+//! `item`, `system_all` or `system`) launches; Library1's `only` (the single installed candidate,
+//! which any app can become by declaring the system), `no_app` and an empty origin answer
+//! Session1's `no-app`, and the shell asks the player (Play with). So an app that declares a
+//! system and is its only candidate never receives a ROM before the player chose it, and is asked
+//! about again when the only candidate changes.
 //!
-//! [`RomLauncher::launch`] is the order: Library1's answer, then what every launch does before its turn
-//! (the profiles, a stopping run of the app, the runner choice), then in the launch turn the
-//! core's checks (`Session::check_launch`), Platform1's `GrantLaunch`, and the spawn
-//! (`Session::launch_item` with the item `rom:<entry-id>`). A refusal of a check grants nothing; a
-//! grant that is not "ok" (or does not come within its limit) spawns nothing ("failed"). The app
-//! learns its ROM from `Roms.ListRoms("held")` once it registered: there is no launch argument
-//! (A13.4).
+//! [`RomLauncher::launch`] is the order: Library1's answer, then what every launch does before its
+//! turn (the profiles, a stopping run of the app, the runner choice), then in the launch turn the
+//! core's checks (`Session::check_launch`) and the spawn (`Session::launch_item` with the item
+//! `rom:<entry-id>`). Platform1 is not asked here: once the run is identified, its launch record
+//! with the ROM goes to Platform1 (`Manage.GrantLaunch(profile, app, scope, rom)`, `lifecycle.rs`,
+//! ADR-048 A15.4, RUY-1455), and a refused one stops the run (`launch-failed`). The app learns
+//! its ROM from `Roms.ListRoms("held")`, and from `Roms.HeldChanged` when the record came after
+//! its first call: there is no launch argument (A13.4).
 
 use std::future::Future;
 use std::time::Duration;
@@ -24,7 +26,6 @@ use std::time::Duration;
 use zbus::Connection;
 
 use crate::dbus::{lock, LaunchTurn, Shared};
-use crate::lifecycle::{grant_launch, Grant};
 use crate::runner_choice::{ask_within, LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
 use crate::session::Status;
 use ruya_flatpak::valid_session_app_id;
@@ -42,7 +43,7 @@ const CHOSEN_ORIGINS: [&str; 4] = ["item_all", "item", "system_all", "system"];
 const UNCHOSEN_ORIGINS: [&str; 1] = ["only"];
 
 /// What Play of a ROM does with Library1's `PlayWith` reply (or why there is none): the app to
-/// launch, or Session1's refusal. Pure, and the only rule that leads to a `GrantLaunch`.
+/// launch, or Session1's refusal. Pure, and the only rule that leads to a launch with a ROM.
 ///
 /// - "ok" with a chosen origin and an app id Session1 may launch: that app;
 /// - "ok" with the origin `only` or "", and `no_app`: `no-app` (the player is asked);
@@ -101,27 +102,22 @@ pub async fn ask_play_with(
 }
 
 /// What Play of a ROM goes through besides the call's own arguments: the session, the launch turn
-/// every `Launch` and `LaunchItem` takes, Platform1's `GrantLaunch`, and how long Library1 and
-/// Platform1 may each take (`runner_choice::ASK_LIMIT` on the bus).
+/// every `Launch` and `LaunchItem` takes, and how long Library1 may take
+/// (`runner_choice::ASK_LIMIT` on the bus).
 pub struct RomLauncher<'a> {
     pub session: &'a Shared,
     pub turn: &'a LaunchTurn,
-    pub grant: &'a Grant,
     pub limit: Duration,
 }
 
 impl RomLauncher<'_> {
     /// `LaunchItem("rom:<entry>", profile)`: the status and the instance ("" unless "ok").
     ///
-    /// `play_with` is Library1's answer and the grant Platform1's, each waited for at most
-    /// `limit`; `ready(app)` is what every launch does before its turn (the profiles read again,
-    /// a stopping run of the app waited for) and gives the launch arguments, `Err` for "failed".
-    /// The checks, the grant and the spawn happen in one turn, which every `Launch` and
-    /// `LaunchItem` takes: a second Play of a ROM for the same app finds the first one's run there
-    /// and is "already-running", so a pending grant is never replaced by another before its run
-    /// started (Platform1 keeps one per profile and app). A spawn that fails after the grant
-    /// leaves it pending until it ends unbound (60 s, Platform1's `PENDING_FOR`), for the app the
-    /// player chose.
+    /// `play_with` is Library1's answer, waited for at most `limit`; `ready(app)` is what every
+    /// launch does before its turn (the profiles read again, a stopping run of the app waited
+    /// for) and gives the launch arguments, `Err` for "failed". The checks and the spawn happen in
+    /// one turn, which every `Launch` and `LaunchItem` takes: a second Play of a ROM for the same
+    /// app finds the first one's run there and is "already-running".
     pub async fn launch<R, RF>(
         &self,
         entry: &str,
@@ -145,12 +141,6 @@ impl RomLauncher<'_> {
         if let Err(status) = lock(self.session).check_launch(&app, profile) {
             return (status, String::new());
         }
-        if let Err(why) = grant_launch(self.grant, self.limit, profile, &app, entry).await {
-            eprintln!(
-                "ruya-session: no launch grant of rom:{entry} for {app} of {profile} ({why}): not launched"
-            );
-            return (Status::Failed, String::new());
-        }
         lock(self.session).launch_item(&app, &rom_item(entry), profile, unix, &launch_args)
     }
 }
@@ -160,7 +150,6 @@ mod tests {
     use super::*;
     use crate::dbus::DynSpawner;
     use crate::directory::ProfileSnapshot;
-    use crate::lifecycle::Reply;
     use crate::session::Session;
     use crate::spawner::FakeSpawner;
     use futures_lite::future::block_on;
@@ -199,10 +188,6 @@ mod tests {
         assert_eq!(Status::NoApp.as_str(), "no-app");
     }
 
-    /// The fake Platform1's `GrantLaunch`: each call (profile, app, ROM) and whether anything had
-    /// been started when it came.
-    type GrantLog = Arc<Mutex<Vec<(String, String, String, bool)>>>;
-
     struct Console {
         shared: Shared,
         spy: FakeSpawner,
@@ -234,26 +219,9 @@ mod tests {
         }
     }
 
-    /// A Platform1 that logs each grant and answers `answer()`.
-    fn grant(spy: &FakeSpawner, answer: fn() -> Reply) -> (Grant, GrantLog) {
-        let log: GrantLog = Arc::default();
-        let (seen, spy) = (log.clone(), spy.observer());
-        let grant: Grant = Arc::new(move |profile, app, rom| {
-            let started = spy.calls().iter().any(|c| c.starts_with("start "));
-            seen.lock().unwrap().push((profile, app, rom, started));
-            answer()
-        });
-        (grant, log)
-    }
-
-    fn ok() -> Reply {
-        Box::pin(async { Ok("ok".to_owned()) })
-    }
-
     /// Play of ENTRY as `profile`, Library1 answering `answer`.
     fn play(
         c: &Console,
-        grant: &Grant,
         limit: Duration,
         profile: &str,
         answer: Result<PlayWithReply, String>,
@@ -261,7 +229,6 @@ mod tests {
         let launcher = RomLauncher {
             session: &c.shared,
             turn: &c.turn,
-            grant,
             limit,
         };
         let play_with = async move { answer.map_err(zbus::Error::Failure) };
@@ -269,18 +236,13 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_app_is_granted_the_rom_before_it_runs() {
+    fn a_chosen_app_runs_with_the_rom_as_its_item() {
         let c = console();
-        let (grant, log) = grant(&c.spy, ok);
-        let (status, instance) = play(&c, &grant, LIMIT, "p1", reply("ok", EMU, "system"));
+        let (status, instance) = play(&c, LIMIT, "p1", reply("ok", EMU, "system"));
         assert_eq!(status, Status::Ok);
         assert_eq!(c.starts(), [format!("start ruya-p1 {EMU}")]);
-        assert_eq!(
-            *log.lock().unwrap(),
-            [("p1".into(), EMU.into(), ENTRY.into(), false)],
-            "one grant of that ROM for that app, before anything started"
-        );
-        // The record carries the ROM: now-playing and play time name rom:<entry-id>.
+        // The record carries the ROM: now-playing, play time and the launch record (its ROM,
+        // `lifecycle.rs`) name rom:<entry-id>.
         let list = lock(&c.shared).list();
         assert_eq!(list.len(), 1);
         assert_eq!(
@@ -294,20 +256,18 @@ mod tests {
     }
 
     #[test]
-    fn no_choice_answers_no_app_and_grants_nothing() {
+    fn no_choice_answers_no_app_and_starts_nothing() {
         for answer in [
             reply("ok", EMU, "only"),
             reply("ok", EMU, ""),
             reply("no_app", "", ""),
         ] {
             let c = console();
-            let (grant, log) = grant(&c.spy, ok);
             assert_eq!(
-                play(&c, &grant, LIMIT, "p1", answer.clone()).0,
+                play(&c, LIMIT, "p1", answer.clone()).0,
                 Status::NoApp,
                 "{answer:?}"
             );
-            assert!(log.lock().unwrap().is_empty(), "{answer:?}");
             assert!(c.starts().is_empty(), "{answer:?}");
         }
     }
@@ -315,132 +275,79 @@ mod tests {
     #[test]
     fn an_app_that_is_the_only_candidate_gets_no_rom_until_the_player_chose_it() {
         // Abuse case (lead-60/63): any installed app may declare any system. Alone, it is
-        // Library1's "only" candidate; that never grants it the ROM. Once the player picked it
-        // (SetPlayWith "system:<id>"), Library1 answers "system" and the launch grants.
+        // Library1's "only" candidate; that never starts it with the ROM. Once the player picked
+        // it (SetPlayWith "system:<id>"), Library1 answers "system" and it runs with the ROM.
         let hostile = "org.example.Other";
         let c = console();
-        let (grant, log) = grant(&c.spy, ok);
         for _ in 0..3 {
             assert_eq!(
-                play(&c, &grant, LIMIT, "p1", reply("ok", hostile, "only")).0,
+                play(&c, LIMIT, "p1", reply("ok", hostile, "only")).0,
                 Status::NoApp
             );
         }
-        assert!(log.lock().unwrap().is_empty(), "granted without a choice");
-        assert!(c.starts().is_empty());
+        assert!(c.starts().is_empty(), "started without a choice");
         assert_eq!(
-            play(&c, &grant, LIMIT, "p1", reply("ok", hostile, "system")).0,
+            play(&c, LIMIT, "p1", reply("ok", hostile, "system")).0,
             Status::Ok
         );
-        assert_eq!(log.lock().unwrap().len(), 1);
-        assert_eq!(log.lock().unwrap()[0].1, hostile);
+        assert_eq!(c.starts(), [format!("start ruya-p1 {hostile}")]);
     }
 
     #[test]
-    fn a_running_emulator_is_already_running_and_grants_nothing() {
+    fn a_running_emulator_is_already_running_and_starts_nothing() {
         let c = console();
         assert_eq!(lock(&c.shared).launch(EMU, "p1", 1, &[]).0, Status::Ok);
-        let (grant, log) = grant(&c.spy, ok);
         assert_eq!(
-            play(&c, &grant, LIMIT, "p1", reply("ok", EMU, "item")).0,
+            play(&c, LIMIT, "p1", reply("ok", EMU, "item")).0,
             Status::AlreadyRunning
         );
-        assert!(log.lock().unwrap().is_empty());
         assert_eq!(c.starts().len(), 1, "nothing more started");
     }
 
     #[test]
-    fn a_refused_check_grants_nothing() {
+    fn a_refused_check_starts_nothing() {
         let c = console();
-        let (grant, log) = grant(&c.spy, ok);
         // Not installed (any more), and a profile that is not one.
         assert_eq!(
-            play(
-                &c,
-                &grant,
-                LIMIT,
-                "p1",
-                reply("ok", "org.example.Gone", "system")
-            )
-            .0,
+            play(&c, LIMIT, "p1", reply("ok", "org.example.Gone", "system")).0,
             Status::UnknownApp
         );
         assert_eq!(
-            play(&c, &grant, LIMIT, "p9", reply("ok", EMU, "system")).0,
+            play(&c, LIMIT, "p9", reply("ok", EMU, "system")).0,
             Status::UnknownProfile
         );
-        assert!(log.lock().unwrap().is_empty());
         assert!(c.starts().is_empty());
-    }
-
-    #[test]
-    fn a_grant_that_is_not_ok_stops_the_launch() {
-        fn not_allowed() -> Reply {
-            Box::pin(async { Ok("not-allowed".to_owned()) })
-        }
-        fn broken() -> Reply {
-            Box::pin(async { Err(zbus::Error::Failure("no Platform1".into())) })
-        }
-        fn never() -> Reply {
-            Box::pin(futures_lite::future::pending())
-        }
-        for (answer, limit) in [
-            (not_allowed as fn() -> Reply, LIMIT),
-            (broken, LIMIT),
-            (never, Duration::from_millis(50)),
-        ] {
-            let c = console();
-            let (grant, log) = grant(&c.spy, answer);
-            assert_eq!(
-                play(&c, &grant, limit, "p1", reply("ok", EMU, "system")),
-                (Status::Failed, String::new())
-            );
-            assert_eq!(log.lock().unwrap().len(), 1, "asked once");
-            assert!(c.starts().is_empty(), "nothing runs without its grant");
-            assert!(lock(&c.shared).list().is_empty());
-        }
     }
 
     #[test]
     fn a_library_that_does_not_answer_launches_nothing() {
         let c = console();
-        let (grant, log) = grant(&c.spy, ok);
         let launcher = RomLauncher {
             session: &c.shared,
             turn: &c.turn,
-            grant: &grant,
             limit: Duration::from_millis(50),
         };
         let silent = futures_lite::future::pending::<zbus::Result<PlayWithReply>>();
         let got = block_on(launcher.launch(ENTRY, "p1", 7, silent, |_| async { Ok(Vec::new()) }));
         assert_eq!(got.0, Status::Failed);
-        assert!(log.lock().unwrap().is_empty());
         assert!(c.starts().is_empty());
     }
 
     #[test]
-    fn two_plays_of_one_emulator_start_it_once_with_the_rom_it_was_granted() {
-        // Platform1 keeps one pending grant per profile and app (a newer replaces it): the second
-        // Play waits for the turn, finds the first run and grants nothing.
+    fn two_plays_of_one_emulator_start_it_once_with_one_rom() {
+        // The second Play waits for the turn and finds the first run: one run, one ROM item.
         let c = console();
-        let log: GrantLog = Arc::default();
-        let seen = log.clone();
-        let grant: Grant = Arc::new(move |profile, app, rom| {
-            seen.lock().unwrap().push((profile, app, rom, false));
-            Box::pin(async {
-                // Platform1 takes a moment: the other Play arrives meanwhile.
-                async_io::Timer::after(Duration::from_millis(30)).await;
-                Ok("ok".to_owned())
-            })
-        });
-        let other = "fedcba9876543210fedcba9876543210";
         let launcher = RomLauncher {
             session: &c.shared,
             turn: &c.turn,
-            grant: &grant,
             limit: LIMIT,
         };
-        let ready = |_: String| async { Ok(Vec::new()) };
+        let other = "fedcba9876543210fedcba9876543210";
+        let ready = |_: String| async {
+            // The launch takes a moment: the other Play arrives meanwhile.
+            async_io::Timer::after(Duration::from_millis(30)).await;
+            Ok(Vec::new())
+        };
         let answer = || async { Ok(("ok".to_owned(), EMU.to_owned(), "system".to_owned())) };
         let (first, second) = block_on(futures_lite::future::zip(
             launcher.launch(ENTRY, "p1", 7, answer(), ready),
@@ -450,9 +357,10 @@ mod tests {
         statuses.sort_by_key(|s| s.as_str());
         assert_eq!(statuses, [Status::AlreadyRunning, Status::Ok]);
         assert_eq!(c.starts().len(), 1);
-        let granted = log.lock().unwrap().clone();
-        assert_eq!(granted.len(), 1, "{granted:?}");
         let list = lock(&c.shared).list();
-        assert_eq!(list[0].item, format!("rom:{}", granted[0].2));
+        assert!(
+            [format!("rom:{ENTRY}"), format!("rom:{other}")].contains(&list[0].item),
+            "{list:?}"
+        );
     }
 }

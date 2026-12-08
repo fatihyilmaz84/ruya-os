@@ -187,8 +187,6 @@ QString MockSessionBackend::start(const QString &appId, const QString &profile, 
     }
     if (status != QLatin1String("ok"))
         return status;
-    if (!granted.isEmpty())
-        m_calls.append(QStringLiteral("grant %1 %2").arg(granted, appId));
 
     RunningApp r;
     r.instance = QStringLiteral("mock-%1.%2").arg(m_next++).arg(appId);
@@ -199,6 +197,10 @@ QString MockSessionBackend::start(const QString &appId, const QString &profile, 
     r.pid = 4000 + m_next - 1;
     m_running.append(r);
     *instance = r.instance;
+    // The launch record with the ROM goes once the run is known (RUY-1455: ruya-session sends it after it
+    // identified the run's scope), so it names the instance.
+    if (!granted.isEmpty())
+        m_calls.append(QStringLiteral("grant %1 %2 %3").arg(granted, appId, r.instance));
     const QString started = r.instance;
     QTimer::singleShot(m_startMs, this, [this, started] { setRunning(started); });
     return status;

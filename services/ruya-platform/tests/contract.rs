@@ -279,6 +279,50 @@ fn manages_only_signals_are_the_rom_doors_requests_and_closings() {
     );
 }
 
+/// RUY-1455 (ADR-048 A15.4): the launch record's door. GrantLaunch takes the instance's scope
+/// (profile, app, scope, ROM) and is root only; Roms.HeldChanged is an argument-less public
+/// signal (experimental), so an app learns that it holds more, never what another holds.
+#[test]
+fn grant_launch_names_the_scope_and_held_changed_carries_nothing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let served = served_xml(&roms(core(&dir)));
+    let interfaces = parse(&served).expect("the served XML parses");
+    assert_eq!(interfaces[ROMS]["signal HeldChanged"], "()", "no arguments");
+    let contract = parse(&read_contract(FILE)).expect("the contract parses");
+    assert_eq!(
+        contract[MANAGE]["method GrantLaunch"],
+        "(in:s, in:s, in:s, in:s, out:s)"
+    );
+    let xml = read_contract(FILE);
+    let element = |tag: &str, name: &str| {
+        let start = xml
+            .find(&format!("<{tag} name=\"{name}\""))
+            .expect("declared");
+        let body = &xml[start..];
+        body[..body.find(&format!("</{tag}>")).expect("closed")].to_owned()
+    };
+    let held = element("signal", "HeldChanged");
+    assert!(
+        held.contains("\"org.ruyaos.Stability\" value=\"experimental\""),
+        "{held}"
+    );
+    let grant = element("method", "GrantLaunch");
+    let names: Vec<&str> = grant
+        .split("<arg name=\"")
+        .skip(1)
+        .filter_map(|a| a.split('"').next())
+        .collect();
+    assert_eq!(names, ["profile_id", "app_id", "scope", "rom_id", "status"]);
+    assert!(
+        grant.contains("\"org.ruyaos.Caller\" value=\"root\""),
+        "{grant}"
+    );
+    assert!(
+        !grant.contains("org.ruyaos.Stability"),
+        "Manage stays internal"
+    );
+}
+
 /// The (key, signature) pairs of the record block `name` of `file`.
 fn block(file: &str, name: &str) -> BTreeSet<(String, String)> {
     let records = parse_records(&read_contract(file)).expect("the contract parses");
@@ -432,6 +476,8 @@ fn every_rom_member_documents_its_statuses() {
         ),
         (MANAGE, "ListAccessRequests", &[Ok, NotAllowed, Failed]),
         (MANAGE, "HeldOpen", &[Ok, NotAllowed, Failed]),
+        // RUY-1455: the launch record; a live record's scope is "invalid-argument", no swap.
+        (MANAGE, "GrantLaunch", &[Ok, InvalidArgument, NotAllowed]),
         (
             MANAGE,
             "AnswerManage",

@@ -4,7 +4,8 @@ python3 through /run/host) or unsandboxed as a profile user, and talks to org.ru
 minimal client in vm_dbus.py (next to this script). Every line it writes is "<word> <details>":
 
   app LOG       Register; then what the instance holds, "held <status> <entry ids>" (Roms.ListRoms
-                "held", a ROM a launch grant gave it, RUY-1414); then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
+                "held", a ROM its launch record gave it, RUY-1414; again after each Roms.HeldChanged,
+                RUY-1455); then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
                 services), each "refused <what> <error name>" or "REACHED <what> <reply>"; when roms.json is
                 beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307); then
                 "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
@@ -216,6 +217,9 @@ def app(log_path):
         if iface.startswith("org.freedesktop.DBus"):
             continue  # the bus's own NameAcquired and the like
         log.write("signal %s.%s %d\n" % (iface, member, u64(body)))
+        if iface == ROMS and member == "HeldChanged":
+            # The launch record bound after the first call (RUY-1455): what the instance holds now.
+            log.write("held %s\n" % held(bus))
         if iface == LIFECYCLE and member == "Stopping":
             try:
                 log.write("savedone %s\n" % bus.call(DEST, PATH, LIFECYCLE, "SaveDone", []))

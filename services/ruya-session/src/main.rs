@@ -13,7 +13,7 @@ use ruya_session::dbus::{
     SessionIface, Shared, SharedUsage, BUS_NAME, OBJECT_PATH,
 };
 use ruya_session::directory::ProfileSnapshot;
-use ruya_session::lifecycle::{platform_notify, Link, NOTIFY_SLACK};
+use ruya_session::lifecycle::{platform_grant, platform_notify, Link, NOTIFY_SLACK};
 use ruya_session::profile_scan::Trigger;
 use ruya_session::session::{LifecycleNotice, Session, SAVE_WAIT};
 use ruya_session::spawner::{
@@ -230,7 +230,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         ruya_session::lifecycle::run(
             session.clone(),
             notices,
-            Link::new(platform_notify(connection.clone()), NOTIFY_SLACK),
+            Link::new(
+                platform_notify(connection.clone()),
+                platform_grant(connection.clone()),
+                NOTIFY_SLACK,
+            ),
         );
         // Apps that kept running through a restart are taken over, and play runs that never
         // ended (crash, power cut) end at their last heartbeat, before the name is taken: the

@@ -38,6 +38,18 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
+    <!-- The console started the scenario app `app` ("" the default app) with the ROM entry
+         `rom_id` ("" for none): exactly Manage.GrantLaunch with that app's id and scope in the
+         scenario's profile, through the same code, with the same answer. The "held after a launch
+         grant" fixture (RUY-1455): the app then holds that ROM (Roms.ListRoms "held"); when it had
+         called already, its connections get Roms.HeldChanged. A second Launch of an app whose
+         record lives is "invalid-argument"; Fire "ended" ends it. -->
+    <method name="Launch">
+      <arg name="app" type="s" direction="in"/>
+      <arg name="rom_id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- Makes `profile_id` (one of the scenario's profiles) the active one, as Profiles1 does on
          a console when another player signs in. "ok", "invalid-argument". -->
     <method name="SwitchProfile">

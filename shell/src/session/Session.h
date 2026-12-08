@@ -101,8 +101,8 @@ public:
     Q_INVOKABLE void mockSleep();
     Q_INVOKABLE void mockWake();
     // "freeze <instance>", "thaw <instance>", "stop <instance>", "kill <instance>", "forward steam:<appid>"
-    // (a Steam game handed to the running Steam) and "grant <entry-id> <appId>" (Platform1's GrantLaunch
-    // before a ROM's app starts) in the order they were asked.
+    // (a Steam game handed to the running Steam) and "grant <entry-id> <appId> <instance>" (the launch
+    // record's GrantLaunch once a ROM's app runs, RUY-1455) in the order they were asked.
     Q_INVOKABLE QStringList mockCalls() const;
 
 signals:

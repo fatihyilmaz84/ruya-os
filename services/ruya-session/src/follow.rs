@@ -355,7 +355,9 @@ pub fn deliver(sink: &dyn Sink, event: UnitEvent, now: Instant) -> Delivered {
         let mut scopes = scopes_of(sink);
         let poke = match &event {
             UnitEvent::Exited { unit, .. } | UnitEvent::ExecFailed { unit } => scopes.user_of(unit),
-            UnitEvent::Started { .. } | UnitEvent::ChildStarted { .. } => None,
+            UnitEvent::Started { .. }
+            | UnitEvent::ChildStarted { .. }
+            | UnitEvent::Identified { .. } => None,
         };
         let passed = scopes.on_unit_event(event, now);
         (passed, scopes.take_sweeps(), poke)
@@ -1446,8 +1448,9 @@ mod tests {
     // RUY-1250: the scopes of launched runs follow the same connection's signals.
 
     use crate::scope::tests::{
-        child, child_started, exited as run_exited, launch_failed, scope_show, starting_unit,
-        steam_unit, unit_show, APP, ATTACHED, GAME, ID, SCOPE, STEAM, STEAM_UNIT, UNIT,
+        child, child_started, exited as run_exited, identified, launch_failed, scope_show,
+        starting_unit, steam_unit, unit_show, APP, ATTACHED, GAME, ID, SCOPE, STEAM, STEAM_UNIT,
+        UNIT,
     };
     use crate::scope::{CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
 
@@ -1542,14 +1545,18 @@ mod tests {
         // comes (RUY-1495: from the signals alone, the unit was read before READY).
         ready(&mut link, true);
         up(&mut link, scope_show(SCOPE, 1001, None));
-        assert!(drain(&mut w, &mut link, &sink).is_empty());
+        assert_eq!(drain(&mut w, &mut link, &sink), [identified(UNIT, SCOPE)]);
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
         // The front end ends first: its end is held while the game runs.
         assert!(
             deliver(&sink, run_exited(0), link.now()).held,
             "held for the scope"
         );
-        assert!(sink.sent.borrow().is_empty());
+        assert_eq!(
+            *sink.sent.borrow(),
+            [identified(UNIT, SCOPE)],
+            "nothing but the attach: the end is held"
+        );
         // The game quits: the scope's UnitRemoved hands the end on, once, with a sweep.
         removed(&mut link, SCOPE);
         assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(0)]);
@@ -1708,7 +1715,10 @@ READY=1"
             [GAME]
         );
         answer_probes(&mut link, &sink);
-        assert_eq!(*sink.sent.borrow(), [child_started(1100, false)]);
+        assert_eq!(
+            *sink.sent.borrow(),
+            [identified(STEAM_UNIT, ATTACHED), child_started(1100, false)]
+        );
         // The game quits: the child ends CHILD_GRACE after its last scope went, not before and
         // with no look in between.
         removed(&mut link, GAME);
@@ -1766,7 +1776,10 @@ READY=1"
         }
         answer_probes(&mut link, &sink);
         assert_eq!(link.mgr.probed, [GAME, GAME]);
-        assert_eq!(*sink.sent.borrow(), [child_started(1100, false)]);
+        assert_eq!(
+            *sink.sent.borrow(),
+            [identified(STEAM_UNIT, ATTACHED), child_started(1100, false)]
+        );
     }
 
     /// Without the connection the scope ends, which no signal tells: what the next look (within
@@ -1823,7 +1836,12 @@ READY=1"
         assert_eq!(link.spawns, looks, "no look once connected");
         assert_eq!(
             *sink.sent.borrow(),
-            [run_exited(3), run_exited(0)],
+            [
+                identified(UNIT, SCOPE),
+                run_exited(3),
+                identified(UNIT, SCOPE),
+                run_exited(0)
+            ],
             "no end lost or doubled"
         );
     }
@@ -1974,7 +1992,7 @@ READY=1"
         link.signal(changed(SCOPE, Some("inactive"), None, None));
         link.signal(changed(SCOPE, Some("active"), None, None));
         ready(&mut link, true);
-        assert!(drain(&mut w, &mut link, &sink).is_empty());
+        assert_eq!(drain(&mut w, &mut link, &sink), [identified(UNIT, SCOPE)]);
         assert_eq!(sink.runs().scope_of(UNIT).as_deref(), Some(SCOPE));
         // The Stop: the unit ends first, its end is held while the scope is stopped.
         assert!(deliver(&sink, run_exited(15), link.now()).held);

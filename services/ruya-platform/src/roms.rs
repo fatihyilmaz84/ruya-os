@@ -579,6 +579,9 @@ pub enum Notice {
     Requested(Pending),
     /// `Manage.AccessClosed(request)`, to the shell: the request ended without its answer.
     Closed(String),
+    /// `HeldChanged`, unicast to `names`, the instance's connections: a launch record bound to it
+    /// after its first call gave it its ROM ([`grant_launch`]).
+    HeldChanged { names: Vec<String> },
 }
 
 #[derive(Debug)]
@@ -591,13 +594,14 @@ enum Out {
     },
     Requested(Pending),
     Closed(String),
+    HeldChanged(Instance),
 }
 
 impl Outgoing for Out {
     fn response_to(&self) -> Option<&str> {
         match self {
             Out::Response { request, .. } => Some(request),
-            Out::Requested(_) | Out::Closed(_) => None,
+            Out::Requested(_) | Out::Closed(_) | Out::HeldChanged(_) => None,
         }
     }
 }
@@ -800,8 +804,35 @@ pub fn drain(door: &mut Platform) -> Vec<Notice> {
             },
             Out::Requested(p) => Notice::Requested(p),
             Out::Closed(r) => Notice::Closed(r),
+            Out::HeldChanged((profile, scope)) => Notice::HeldChanged {
+                names: door.names_of(&profile, &scope),
+            },
         })
         .collect()
+}
+
+/// `Manage.GrantLaunch` (the adapter checked the caller is root): the launch record
+/// (`Platform::grant_launch`). When it bound at once and gave the instance its ROM, every
+/// identified connection of the instance is told (`HeldChanged`, with the next [`drain`]).
+pub fn grant_launch(
+    door: &mut Platform,
+    profile: &str,
+    app_id: &str,
+    scope: &str,
+    rom_id: &str,
+    now: Instant,
+) -> Status {
+    match door.grant_launch(profile, app_id, scope, rom_id, now) {
+        Ok(true) => {
+            if let Ok(roms) = handler(door) {
+                roms.outbox
+                    .push(Out::HeldChanged((profile.to_owned(), scope.to_owned())));
+            }
+            Status::Ok
+        }
+        Ok(false) => Status::Ok,
+        Err(status) => status,
+    }
 }
 
 /// `RequestRomAccess` sent its reply with `request`'s id: the request's response may go out with
@@ -1645,6 +1676,12 @@ mod tests {
             drain(&mut self.door())
         }
 
+        /// `Manage.GrantLaunch` of p1's instance `instance` of `app` with the ROM `rom`.
+        fn launch(&self, app: &str, instance: &str, rom: &str) -> Status {
+            let scope = crate::door::tests::scope_of(app, instance);
+            grant_launch(&mut self.door(), "p1", app, &scope, rom, self.now)
+        }
+
         fn answer(&self, request: &str, choice: &str, ids: &[String]) -> Status {
             block_on(answer_access(
                 &self.core,
@@ -2300,14 +2337,11 @@ mod tests {
         assert_eq!(t.gd.calls(), 0);
     }
 
-    /// A launch grant opens its ROM and no other, with no lookup for the other.
+    /// A launch record's ROM opens, and no other, with no lookup for the other.
     #[test]
-    fn a_pending_launch_grant_opens_only_its_rom() {
+    fn a_launch_record_opens_only_its_rom() {
         let (t, apps) = setup(&[(1, APP, "1")]);
-        assert_eq!(
-            t.door().grant_launch("p1", APP, &entry(2), t.now),
-            Status::Ok
-        );
+        assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
         let set = t.open(&apps[0], &entry(2)).expect("its rom");
         assert_eq!(
             member_names(&set),
@@ -2318,6 +2352,36 @@ mod tests {
         assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::NotAllowed));
         assert_eq!(t.gd.calls(), 1, "no grant at all: no GameData1 call");
         assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+        assert!(
+            t.notices().is_empty(),
+            "bound at its first call: nobody to tell"
+        );
+    }
+
+    /// ADR-048 A15.4 (RUY-1455): a record that comes after the instance's first call binds at once
+    /// and every identified connection of that instance, and none other, is told `HeldChanged`;
+    /// the instance then lists and opens its ROM. Another instance of the same app, started by
+    /// the console or not, holds nothing and hears nothing.
+    #[test]
+    fn a_late_launch_record_binds_and_tells_its_instance_only() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "1"), (1, APP, "2")]);
+        for a in &apps {
+            assert_eq!(t.list(a, "held").expect("held").len(), 0);
+        }
+        assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
+        let mut names = vec![apps[0].name.clone(), apps[1].name.clone()];
+        names.sort();
+        assert_eq!(t.notices(), [Notice::HeldChanged { names }]);
+        assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+        assert_eq!(t.list(&apps[1], "held").expect("held").len(), 1);
+        assert!(t.list(&apps[2], "held").expect("held").is_empty());
+        assert_eq!(t.open(&apps[2], &entry(2)).err(), Some(Status::NotAllowed));
+        drop(t.open(&apps[0], &entry(2)).expect("its rom"));
+        // A launch without a ROM, and a refused second record, tell nobody.
+        assert_eq!(t.launch(APP, "2", ""), Status::Ok);
+        assert_eq!(t.launch(APP, "1", &entry(3)), Status::InvalidArgument);
+        assert!(t.notices().is_empty());
+        assert!(t.open(&apps[0], &entry(3)).is_err(), "no swap of the ROM");
     }
 
     // ---- D1a criterion 5: time, the instance's end, nagging ----
@@ -2541,7 +2605,7 @@ mod tests {
     #[test]
     fn a_held_id_whose_entry_went_is_not_found_and_any_other_not_allowed() {
         let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
-        t.door().grant_launch("p1", APP, &entry(2), t.now);
+        assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
         t.gd.remove(2);
         assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotFound));
         t.set("p1", OTHER, "roms.all", true);

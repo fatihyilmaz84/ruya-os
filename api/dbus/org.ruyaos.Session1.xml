@@ -209,17 +209,22 @@
          Library1's "no_app" and an empty origin answer "no-app" and nothing is granted or started,
          since any app may declare any system (the shell asks the player and stores the answer with
          SetPlayWith). Then, in the launch turn every Launch and LaunchItem takes, the app's checks
-         (as Launch's), Platform1.Manage GrantLaunch(profile, app, entry-id) (the ROM for the app's
-         next instance; any answer but "ok", or none within 2 s, is "failed" and nothing is started),
-         and the start: the record's `item` is the ROM. The app learns its ROM from
-         Platform1.Roms ListRoms("held") once it registered; it gets no launch argument. An app that
-         runs (or is still ending) for the profile is "already-running", with "", whatever it plays.
+         (as Launch's) and the start: the record's `item` is the ROM. Once the service identified
+         the run's instance scope it sends the run's launch record, Platform1.Manage
+         GrantLaunch(profile, app, scope, entry-id) (RUY-1455, ADR-048 A15.4; every launch sends one,
+         with "" for a launch without a ROM), so the ROM is that instance's alone. A record with the
+         ROM that Platform1 refuses (any answer but "ok", or none within 2 s) stops the run: it
+         ends with AppExited "launch-failed" after LaunchItem answered "ok" (a record without a ROM
+         that fails is logged and the app runs on). The app learns its ROM from Platform1.Roms
+         ListRoms("held"), and from Roms.HeldChanged when the record came after its first call; it
+         gets no launch argument. An app that runs (or is still ending) for the profile is
+         "already-running", with "", whatever it plays.
          Statuses: ok, invalid (a malformed item, an unknown prefix, or a bad profile id; a ROM that
          is not in the collection), unknown-app (the item's app is not installed; a Steam game:
          Steam is not; a ROM: the chosen app), unknown-profile, already-running (a Steam game also
          while Steam's own run is still ending, then with ""), no-app (a ROM), failed (as Launch's;
-         a running Steam: the forwarder could not be started; a ROM: Library1 or Platform1 failed or
-         did not answer), sleeping (ADR-051; a ROM: found by the app's checks, before GrantLaunch).
+         a running Steam: the forwarder could not be started; a ROM: Library1 failed or did not
+         answer), sleeping (ADR-051; a ROM: found by the app's checks).
          `instance` is "" unless the status is "ok", or "already-running" for a
          Steam game's child. -->
     <method name="LaunchItem">

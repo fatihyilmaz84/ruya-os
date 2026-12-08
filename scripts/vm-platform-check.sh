@@ -36,15 +36,18 @@
 # (a(ssb)); as the shell a ROM key is set, listed, cleared and gone from the list, and a key of no family
 # (bios.psx) is invalid-argument; a roms.<system> key is checked against the image's systems.toml (roms.nes
 # is ok, roms.zzzzz is invalid-argument, RUY-1295); roms.manage as the shell is not-allowed unless the signed-in profile is
-# an admin, as root it is ok; GrantLaunch is root only (the shell gets AccessDenied); a launch grant
-# given before A starts binds to A's instance (the door's journal) and is dropped when A's run ends
-# (ruya-session's NotifyLifecycle "ended", the journal's "ended, 1 grant(s) dropped").
+# an admin, as root it is ok; GrantLaunch is root only (the shell gets AccessDenied); a Launch of A makes
+# ruya-session send A's launch record once it identified A's scope ("launch record of A (rom none)", bound to
+# A's instance, RUY-1455); a second GrantLaunch for A's scope is invalid-argument, one for another instance's
+# scope of A is ok and never binds to A; A's run end drops it ("ended, 0 grant(s) dropped").
 # Mode `romlaunch` (RUY-1414, ADR-048 A13.3-4): vm-roms-check.sh seed plants its nes entries (it must be next to
 # this script); with no emulator of nes LaunchItem("rom:<id>") as the shell is "no-app"; A built as an emulator of
-# nes (x-ruya-systems in its metainfo) is Library1's only candidate, and LaunchItem is still "no-app" with no grant
-# asked of the door and A not started; after SetPlayWith system:nes A it is "ok", the door's journal has exactly one
-# "a launch grant of <id> waits", A's ListRoms("held") lists exactly that entry, ListRunning names the ROM as A's
-# item; a second LaunchItem is "already-running" with no second grant; after 14 s reported in front (ReportPresence)
+# nes (x-ruya-systems in its metainfo) is Library1's only candidate, and LaunchItem is still "no-app" with no record
+# with the ROM sent to the door and A not started; after SetPlayWith system:nes A it is "ok", A's ListRoms("held")
+# lists exactly that entry (at once, or after Roms.HeldChanged when the record, sent once ruya-session identified
+# A's scope, came after A's first call: RUY-1455), the door's journal has exactly one "launch record of A (rom
+# <id>)" bound to A's scope, ListRunning names the ROM as A's item; a second LaunchItem is "already-running" with
+# no second record; after 14 s reported in front (ReportPresence)
 # and a Stop, ListSessions names the ROM and the door logs "ended, 1 grant(s) dropped". The choices, the apps and
 # the seeded entries are removed at the end.
 # Mode `roms` (RUY-1307, ADR-048 A4 and A10): vm-roms-check.sh seed big plants its nes entries (a set, a single file and
@@ -136,6 +139,8 @@ pstore="${PLAT_PSTORE:-/var/lib/ruyaos/profiles}"
 # romlaunch, roms: the ROM seeder and the seconds between two presence reports; roms: the collection it plants in.
 roms_check="${PLAT_ROMS_CHECK:-$here/vm-roms-check.sh}"
 presence_every="${PLAT_PRESENCE_EVERY:-2}"
+# romlaunch: how many seconds A has to list its ROM (at its start, or after HeldChanged; RUY-1455).
+held_wait="${PLAT_HELD_WAIT:-30}"
 roms_coll="${PLAT_ROMS_COLL:-/var/lib/ruyaos/roms}"
 # sandbox: the console's global Flatpak override, its link in /var, the profiles' empty Flatpak user folder,
 # the fixture app that asks for every withdrawn permission, and how long Steam gets to start.
@@ -463,33 +468,48 @@ check_perm_calls() {
     [ "$out" = 's "ok"' ] && ok "roms.manage as root: ok" || bad "roms.manage as root: $out"
     out="$(busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" roms.manage 2>&1)"
     [ "$out" = 's "ok"' ] && ok "roms.manage cleared as root" || bad "ClearPermission roms.manage as root: $out"
-    out="$(manage_as_shell GrantLaunch sss "$pid" "$appa" 00112233445566778899aabbccddeeff)"
+    out="$(manage_as_shell GrantLaunch ssss "$pid" "$appa" "app-flatpak-$appa-1.scope" 00112233445566778899aabbccddeeff)"
     echo "$out" | grep -qi "access denied\|AccessDenied" && ok "GrantLaunch is root only (the shell: AccessDenied)" || bad "GrantLaunch as the shell: $out"
 }
 
-# RUY-1154 (ADR-048 A10 point 8): a launch grant binds to the instance started after it and ends with its run.
+# The door's journal since $1.
+door_since() { journalctl -b -u ruya-platform.service --since "@$1" -o cat --no-pager 2>/dev/null; }
+
+# RUY-1455 (ADR-048 A15.4): ruya-session sends the launch record of every run it started once it identified
+# the run's scope; the record is keyed by (profile, scope), never replaced, never bound to another instance, and
+# ends with the run.
 check_grant() {
-    local rom out inst t0 door n sa
-    echo "--- a launch grant ends with the instance"
+    local rom out inst t0 n sa other
+    echo "--- the launch record: after identify, keyed by the scope, ends with the instance"
     rom=00112233445566778899aabbccddeeff
     t0="$(date +%s)"
-    out="$(busctl --system call "$dest" "$opath" "$manage" GrantLaunch sss "$pid" "$appa" "$rom" 2>&1)"
-    [ "$out" = 's "ok"' ] && ok "GrantLaunch as root: ok" || { bad "GrantLaunch as root: $out"; return; }
     out="$(launch "$appa")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
-    [ -n "$inst" ] && ok "Launch A after the grant" || { bad "Launch A: $out"; return; }
+    [ -n "$inst" ] && ok "Launch A" || { bad "Launch A: $out"; return; }
     wait_line "$appa" '^listening' 30 || bad "A did not get to listening"
     sa="$(scope_of "$appa")"
-    door="$(journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>&1)"
-    echo "$door" | grep -qF "ruya-platform: $pid $sa: the launch grant of $rom is bound" && ok "the grant is bound to A's instance $sa" \
-        || bad "no 'the launch grant of $rom is bound' for '$sa' in the door's journal: $(echo "$door" | tail -3 | tr '\n' ' ')"
+    n=0; until door_since "$t0" | grep -qF "ruya-platform: $pid $sa: launch record of $appa (rom none)" || [ "$n" -ge 10 ]; do
+        sleep 1; n=$((n + 1))
+    done
+    door_since "$t0" | grep -qF "ruya-platform: $pid $sa: launch record of $appa (rom none)" \
+        && ok "ruya-session sent A's launch record for $sa" || bad "no 'launch record of $appa (rom none)' for '$sa' in the door's journal"
+    door_since "$t0" | grep -qF "ruya-platform: $pid $sa: its launch record is bound (rom none)" \
+        && ok "the record is bound to A's instance $sa" || bad "no 'its launch record is bound' for '$sa' in the door's journal: $(door_since "$t0" | tail -3 | tr '\n' ' ')"
+    out="$(busctl --system call "$dest" "$opath" "$manage" GrantLaunch ssss "$pid" "$appa" "$sa" "$rom" 2>&1)"
+    [ "$out" = 's "invalid-argument"' ] && ok "a second record for A's scope: invalid-argument (never a swap)" || bad "GrantLaunch for A's live scope: $out"
+    # Another instance's scope of the same app: its record waits for that instance, never A's.
+    other="${sa%-*}-999999.scope"
+    out="$(busctl --system call "$dest" "$opath" "$manage" GrantLaunch ssss "$pid" "$appa" "$other" "$rom" 2>&1)"
+    [ "$out" = 's "ok"' ] && ok "GrantLaunch as root for another instance of A: ok" || bad "GrantLaunch as root for $other: $out"
+    door_since "$t0" | grep -qF "ruya-platform: $pid $sa: its launch record is bound (rom $rom)" \
+        && bad "another instance's record was bound to A's $sa" || ok "another instance's record is not A's"
     stop_app "$inst" || bad "A ($inst) is still in ListRunning 15 s after Stop"
     n=0
-    while ! journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>/dev/null | grep -qF "ruya-platform: $pid $sa ended, 1 grant(s) dropped"; do
+    while ! door_since "$t0" | grep -qF "ruya-platform: $pid $sa ended, 0 grant(s) dropped"; do
         [ "$n" -ge 10 ] && break
         sleep 1; n=$((n + 1))
     done
-    journalctl -b -u ruya-platform.service --since "@$t0" -o cat --no-pager 2>/dev/null | grep -qF "ruya-platform: $pid $sa ended, 1 grant(s) dropped" \
-        && ok "A's run ended: ruya-session told the door, the grant is gone" || bad "no 'ended, 1 grant(s) dropped' for $sa in the door's journal"
+    door_since "$t0" | grep -qF "ruya-platform: $pid $sa ended, 0 grant(s) dropped" \
+        && ok "A's run ended: ruya-session told the door, the record is gone" || bad "no 'ended, 0 grant(s) dropped' for $sa in the door's journal"
 }
 
 # RUY-1414 (ADR-048 A13.3-4): Play of a ROM through Session1.LaunchItem, as the shell.
@@ -497,8 +517,8 @@ item_as_shell() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" LaunchI
 lsvc=org.ruyaos.Library1
 lpath=/org/ruyaos/Library1
 play_with_as_shell() { as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" "$@" 2>&1; }
-# The door's journal since $1: how many launch grants of ROM $2 were asked for.
-grants_since() { journalctl -b -u ruya-platform.service --since "@$1" -o cat --no-pager 2>/dev/null | grep -cF ": a launch grant of $2 waits"; }
+# The door's journal since $1: how many launch records with ROM $2 ruya-session sent (RUY-1455).
+grants_since() { door_since "$1" | grep -F ": launch record of " | grep -cF "(rom $2)"; }
 rl_item=""
 rl_clean() {
     [ -n "$rl_item" ] && {
@@ -529,7 +549,7 @@ check_romlaunch() {
     [ "$out" = "sss \"ok\" \"$appa\" \"only\"" ] && ok "Library1 PlayWith: A, origin only" || bad "PlayWith with A installed: $out (another nes emulator in the image?)"
     out="$(item_as_shell "$rl_item")"
     [ "$out" = 'ss "no-app" ""' ] && ok "LaunchItem with A the only candidate: no-app" || bad "LaunchItem with the only candidate: $out"
-    [ "$(grants_since "$t0" "$one")" = 0 ] && ok "no launch grant without the player's choice" || bad "the door was asked for a grant of $one without a choice"
+    [ "$(grants_since "$t0" "$one")" = 0 ] && ok "no launch record with the ROM without the player's choice" || bad "the door got a launch record with $one without a choice"
     [ -e "$(log_of "$appa")" ] && bad "A was started without a choice" || ok "A was not started"
 
     echo "--- the player chose A for nes: ok, granted, held"
@@ -537,20 +557,32 @@ check_romlaunch() {
     [ "$out" = 's "ok"' ] && ok "SetPlayWith system:nes A: ok" || { bad "SetPlayWith system:nes: $out"; return; }
     out="$(item_as_shell "$rl_item")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$inst" ] && ok "LaunchItem $rl_item with the choice: ok ($inst)" || { bad "LaunchItem with the choice: $out"; return; }
-    [ "$(grants_since "$t0" "$one")" = 1 ] && ok "ruya-session asked the door for one grant of $one" || bad "grants of $one asked for: $(grants_since "$t0" "$one"), want 1"
-    if wait_line "$appa" '^held ' 30; then
-        out="$(grep '^held ' "$(log_of "$appa")" | head -1)"
-        [ "$out" = "held ok $one" ] && ok "A's ListRoms(\"held\") lists exactly $one" || bad "A's ListRoms(\"held\"): '$out', want 'held ok $one'"
+    # The record goes once ruya-session identified A's scope (RUY-1455): A may have listed before it came, then
+    # HeldChanged tells it and the probe lists again.
+    if wait_line "$appa" "^held ok $one\$" "$held_wait"; then
+        ok "A's ListRoms(\"held\") lists exactly $one"
+        out="$(grep -m1 '^held ' "$(log_of "$appa")")"
+        if [ "$out" = "held ok $one" ]; then
+            ok "the record came before A's first call"
+        else
+            grep -qF "signal org.ruyaos.Platform1.Roms.HeldChanged" "$(log_of "$appa")" \
+                && ok "the record came after A's first call ('$out'): A was told HeldChanged" \
+                || bad "A holds $one without HeldChanged after its first ListRoms ('$out')"
+        fi
     else
-        bad "A did not get to ListRoms: $(tr '\n' ' ' < "$(log_of "$appa")" 2>&1)"
+        bad "A's ListRoms(\"held\"): '$(grep '^held ' "$(log_of "$appa")" 2>/dev/null | tail -1)', want 'held ok $one'"
     fi
+    [ "$(grants_since "$t0" "$one")" = 1 ] && ok "ruya-session sent the door one launch record with $one" || bad "launch records with $one: $(grants_since "$t0" "$one"), want 1"
+    sa="$(scope_of "$appa")"
+    door_since "$t0" | grep -qF "ruya-platform: $pid $sa: its launch record is bound (rom $one)" \
+        && ok "the record is bound to A's instance $sa" || bad "no '$pid $sa: its launch record is bound (rom $one)' in the door's journal"
     out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1)"
     echo "$out" | grep -qF "\"$rl_item\"" && ok "ListRunning names the ROM as A's item" || bad "ListRunning has no $rl_item: $out"
 
     echo "--- a running emulator: already-running, no second grant"
     out="$(item_as_shell "$rl_item")"
     [ "$out" = 'ss "already-running" ""' ] && ok "LaunchItem while A runs: already-running" || bad "LaunchItem while A runs: $out"
-    [ "$(grants_since "$t0" "$one")" = 1 ] && ok "still one grant" || bad "grants of $one after already-running: $(grants_since "$t0" "$one")"
+    [ "$(grants_since "$t0" "$one")" = 1 ] && ok "still one launch record" || bad "launch records with $one after already-running: $(grants_since "$t0" "$one")"
 
     echo "--- play time names the ROM, the run's end drops the grant"
     # The probe has no window: the check reports A in front, as the shell would, for 14 s (10 s count).
