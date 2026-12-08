@@ -1,38 +1,36 @@
 # Lead notes (handoff between lead sessions)
 
-The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand off at 50-60 % context; no no-op turns; keep the chat alive (root `CLAUDE.md`: never quiet for 60 min, Monitors of at most 29 min, re-armed); builders run nothing in WSL; check D: before dispatching (4b.2); clean up every merged worktree with `scripts\worktree-done.ps1`; complex and hard tickets get an Opus pre-build and code review; one image per batch, after its merges**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`). **Goals are formations** (`formation` lists them). **The context window is 400k** (50 % = 200k); a fresh lead starts at about 25 %.
+The procedure is in [`LEAD.md`](LEAD.md) (**Budgets and "Lead efficiency": hand off at 50-60 % context; no no-op turns; keep the chat alive (root `CLAUDE.md`: never quiet for 60 min, Monitors of at most 29 min, re-armed); builders run nothing in WSL; check D: before dispatching (4b.2); clean up merged worktrees with `scripts\worktree-done.ps1` or reuse them with `scripts\worktree-reuse.ps1`; complex and hard tickets get an Opus pre-build and code review; one image per batch, after its merges**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`). **Goals are formations** (`formation` lists them). **The context window is 400k** (50 % = 200k); a fresh lead starts at about 25 %.
 
-## State after lead-75 (Sonnet, 2026-12-07/08; the owner said "focus on the ROM Manager"; all lanes finished and merged; no worktree or builder left running)
+## State after lead-76 (Sonnet, 2026-12-08; owner: "focus on ROM", then asked for audio and CI help; no builder running; main pushed at 4cb76e17 plus the RUY-1410 merge, push it first)
 
-- **Review range:** 61199ad8..HEAD (HEAD = the docs commit holding this file). **Paper Plane `changes` cursor:** read `changes` from RUY-1569 on.
-- **Pushed:** run `git status -sb`; if `main` is ahead of origin, `scripts\push-main.ps1` (the Linux CI job runs when `shell/**` changed).
-- **Merged this session (all gates GREEN, 2718 QML):** RUY-1569 RM-0b frame (+1585), 1591 (importer `discs` into the index), 1590 (`discs u` served in GameData1/Platform1, `roms::discs` deleted), 1411 RM-3 Import tab (r2), 1412 RM-4 Settings tab (r2), 1592 (kit: `ControlState.once` is the one press-once rule; DialogButton, SettingRow, ToggleRow, ChoiceRow use it; `KeySender` in RuyaKitTestSupport sends real auto-repeat).
-- **Dispatch next (all unblocked):**
-  1. **RUY-1595** (Ready, simple): delete the app-local held-A guards (RM-3: RomImportPage, RomCancelDialog, RomJobRow; RM-4: RomSettingsPage forwardTo/isHeldAccept) and the shell's two private copies (RemapPage:106, TrustRow:102); install `keySender` in the shell and apps test runners.
-  2. **RM-1 RUY-1409** (needs a "Lead review before the build" comment; Sonnet normal): Systems tab and one-system grid; fold in **RUY-1587** (per-page failed sentence "ROM Manager can't load these games.", tests: Down returns to the remembered tile, ImportAvailable reply-vs-signal order, first row y 258, `pushRequested`). Name the cases in the review: which job kinds, which rows change visibility, held/dimmed/finished-while-open.
-  3. **RUY-1583** (Ready): GameHeader copy-budget test, TR "Başka eşleşme…"; before **RM-2 RUY-1410**. Shots from two lanes collide (RUY-682): run them one at a time.
-  4. RM-2 after 1409 and 1583.
-- **Plan next (the app cannot run on the console until these land):** Kit-3 RUY-1406, the manager door RUY-1390 (complex, needs the A15 chain), first-party delivery RUY-1368, `vm-rom-manager-check` RUY-1421, PW-4 RUY-1416. Each gets an Opus pre-build review.
-- **Inbox to triage:** 1588 (Try again cue, door timeout, Settings survives ListSystems failure), 1589 (Back cue at a tab root; kit SettingsPane plays Sfx.back there), 1593 (Import: cancel-card clause, age helper in the kit, StatePanel max width), 1594 (SettingRow dimmed -> blocked(), language-reactive Format, header count vs ListLocations, role hint on the door, DeleteArtwork dialog), 1586 (test-suite audit, Ready), 1584 (ChoiceRow dimmed rule), a `rom-reader` sample printing `discs`, `revert-check.ps1` has no `-Mode apps`/`kit`, `shots` summary hides the apps' result when a shell shots function loses activation.
-- **VM queue (RUY-390) and the image:** build ONE image of `main` as the first job of the next session (nothing is in flight; the services batch and RUY-1548 are unverified, no image has them), with light lanes (app-only) so gates do not fight the build. Order: reset the VM and Dell ROM collections (`/var/lib/ruyaos/gamedata/index.json`, `roms/*`; an index written before RUY-1591 has no `discs`) -> `image-chain.sh` -> `make-disk.sh qcow2` -> `smoke-test.ps1` -> `vm-roms-check` import and seed, `vm-library-check roms`, `scripts/conformance.sh` on Linux (two new `discs` cases never ran on the host) -> oci-archive update of the Dell -> Dell Hub > Suspend > wake (RUY-1548) -> `free-space.ps1`. No ISO (nothing installer or first-boot).
-- **Owner decisions:** none open. The owner (2026-12-07): ROM Manager stays QML plus a thin C++ host, no Rust.
+- **Review range:** 61199ad8..HEAD. **Paper Plane `changes` cursor:** read `changes` from RUY-1586 on.
+- **Merged (all gates GREEN, 2734 QML):** RUY-1586 audit (docs/test-audit.md, dev.ps1 stage times), 1583, 1595, 1409 RM-1, 1609, 1596, 1613 (qmltypes guard, one CMake function + lint), 1601 (CI lint repaired: **GitHub CI run 48143831322 green**, first after 9 red of 12), 1410 RM-2a (game page; kit GlideColumn, TextSheet).
+- **Image 0.0.116 (main of 12-08 morning):** CHAIN OK, smoke, vm-roms-check import/seed, vm-library-check roms, vm-store-check check/downloads, conformance 30/30 PASS. **Dell updated to 0.0.116.** Open: `vm-session-check.sh sleep` pass 2 fails (RUY-1619); Dell Hub > Suspend > wake needs a script (RUY-1620). Build chain took 164+83+32 min after a WSL hang under 3-lane load (cost ~4 h): keep lanes light while an image builds.
+- **Dispatch next:**
+  1. **RUY-1614 RM-2b** (Fix match sheet; reuse the RUY-1609 worktree: `scripts\worktree-reuse.ps1 -Worktree D:\dev\RuyaOS-worktrees\RUY-1609 -Branch t/RUY-1614-...`, record its stage table on RUY-1604 = spike criterion 2; needs a "Lead review before the build" comment, Opus pre-build if it touches the contract).
+  2. **RUY-1619** (VM sleep check pass 2, high), **RUY-1620** (dell-sleep-check.sh, high), **RUY-1416 PW-4**, **RUY-1421** (boundary checks).
+  3. Plan: RUY-1430 (VM lint python-start fakes, speed), 1598, 1603 (path-aware gate, complex), 1605 (batched merges), 1617 (worktree-new.ps1 with Git for Windows), 1621 (Badge name-language caps, with RUY-804), 1624-1626 (audio, see below), 1628 (shots flake `activeProfile`), then RUY-1390 / Kit-3 RUY-1406 / delivery 1368 (Opus pre-build each).
+- **Dell sound:** silent after the update, back after the output was re-selected to Speakers and unmuted (the owner had muted/re-selected at 19:36). Root cause unproven; no software or config difference 0.0.114 to 0.0.116 except kernel 7.3.6 to 7.3.8. If it recurs after a reboot, test `bootc rollback`. RUY-1624 (USB controller outranks HDMI?) is code-read only: its first step is a reproducing test.
+- **Paper Plane GitHub issues (EnigmaNL/PaperPlane):** #17, #18, #19 are fixed upstream (v0.35-0.37); #14 fixed in 0.37.0 but **our server is older** (summary still shows one Ready count); #15 open; #16 unreproduced. Asked the owner whether to close #17-19: no answer yet. Upgrading our server to 0.38.0 is the owner's call.
+- **Owner decisions open:** upgrade the Paper Plane server; WSL vhdx off the USB drive (RUY-957) / profile image build stages (no answer); kill the 3 old `python3.exe -` stubs (3, 6, 7 Dec) and run `worktree-done.ps1 -Leftovers -Remove` for RUY-1531 / RUY-1581 folders (the classifier denies the lead).
 
 ## Concerns (ranked)
-1. Games hang across Hub Suspend until RUY-1548 is VM- and Dell-verified (no image yet).
-2. The ROM Manager has no path to the console (Kit-3, door 1390, delivery 1368); everything is host-verified against the kit mock.
-3. Shots from parallel lanes collide (RUY-682); gates flake under load (tst_whos_playing RUY-1576, tst_quickmenu hub RUY-1567).
-4. Root `CLAUDE.md` is about 10.9 KB (budget 10) and this file is about 7 KB (budget 6): prune when next touched.
+1. Sleep rule not Dell-verified (RUY-1619, 1620); no listening check exists on the Dell.
+2. The ROM Manager has no path to the console (Kit-3, door 1390, delivery 1368, shell Delete card RUY-1367); all host-verified against the kit mock.
+3. Gates flake under load (shots `activeProfile` RUY-1628, lost activation RUY-682, tst_whos_playing RUY-1576).
+4. Root `CLAUDE.md` is about 10.9 KB (budget 10), this file about 6 KB: prune when next touched.
 
-## Process in lead-75
-- An Opus pre-build review of a contract ticket (RUY-1590) corrected the plan (a name-based disc rule miscounts a mixed m3u; ListRoms was missing): always run it on contract tickets.
-- Reviewers' blocking findings were the cases the pre-build comment did not name (rom-move jobs in the job list, a pane that needs `reflow()` when rows change visibility, a press-once rule copied three times). Name job kinds, visibility changes and "is this rule already in the kit?" next time.
-- `merge-gate.ps1 -Worktree "<quoted path>"` in the PowerShell tool, in the background; it reuses a green builder run only when `main` differs in `docs\*.md` alone, so a branch cut before other merges costs a full test (about 5-8 min).
-- `update state=Ready` refuses a description without a heading exactly `## Acceptance criteria`.
-- Merge conflicts in `rommanager_*.ts` are location lines only: take HEAD's side, the lint refreshes them. Process: none new to the rules.
+## Process in lead-76
+- A fresh worktree is cold (full `test` 3139 s); a reused one was 1564 s (RUY-1604, adopted in LEAD.md 4b). Create worktrees with `"$env:ProgramFiles\Git\cmd\git.exe" worktree add`; the PATH git writes unreadable gitdir links (RUY-1617).
+- A ticket must be Ready before a builder can claim it (the lead can `claim` with `override`). Never `update description` without resending the whole text (it replaces it; RUY-1604 was rewritten).
+- Incremental kit build left a stale qmltypes (RUY-1613, fixed): first warm gate after it was green.
+- `worktree-done.ps1` removes a merged worktree at once: do not run it "to look at usage".
+- Orphan fixture servers hold port 18197 (fixed in RUY-1601: free port + trap).
 
 ## Quality signals (one row per lead session)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-07/08 (lead-75) | 5d39aff5..HEAD | 6 merged (1569+1585 r1, 1591 r1, 1590 r1, 1592 r1, 1411 r2, 1412 r2) | 3 blocking found by review (rom-move jobs, reflow, held-A copies), all fixed; 3 spec gaps landed; about 20 filed (1587-1589, 1593-1595) | GREEN 2718 on every gate | none (image build is the next job) |
-| 2026-12-07 (lead-74) | 6cf0a84b..HEAD | 4 merged (1574, 1408 r1; 1581, 1579 r2) | 3 blocking; 8 filed | GREEN 2705, 2705, 2718 | none |
+| 2026-12-08 (lead-76) | 61199ad8..HEAD | 9 merged (1586, 1583 r2, 1595 r2, 1409 r2, 1609 r2, 1596 r2, 1613 r1, 1601 r1, 1410 r2) | 12 blocking found by review, all fixed; about 30 filed (1596-1629) | GREEN 2734 on every gate | 0.0.116: boot, roms, library, store, conformance PASS; session sleep pass 2 FAIL (1619); Dell wake not run |
+| 2026-12-07/08 (lead-75) | 5d39aff5..61199ad8 | 6 merged | 3 blocking, all fixed; about 20 filed | GREEN 2718 | none |
