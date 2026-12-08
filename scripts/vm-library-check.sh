@@ -929,10 +929,13 @@ try:
 except ValueError:
     recs = None
 why = []
+apps = [a for a in sys.argv[1:] if a]
 if recs is None:
     why.append("no ListItems reply")
+elif not apps:
+    why.append("no app id to judge")
 else:
-    for app in sys.argv[1:]:
+    for app in apps:
         want = "flatpak:" + app
         held = []
         for r in recs:
@@ -949,6 +952,14 @@ else:
             why.append("%s has the source %s" % (want, val(rec.get("source"))))
 print("FAIL: " + "; ".join(why) if why else "PASS")
 ' "$@"
+}
+
+# image_verdict <app id>...: image_judge's answer as a PASS or FAIL line (imagejudge); empty ids are ignored.
+image_verdict() {
+    local out ids
+    ids="$(echo $*)"
+    out="$(image_judge "$@")"
+    [ "$out" = PASS ] && ok "image_judge: each of $ids is listed once" || bad "image_judge: ${out#FAIL: }"
 }
 
 # image_listed <seconds> <app id>...: Rescan, then until image_judge passes; prints its last line. The
@@ -1128,8 +1139,7 @@ image)
     clean_all
     ;;
 imagejudge)
-    out="$(image_judge "${@:2}")"
-    [ "$out" = PASS ] && ok "image_judge: each of ${*:2} is listed once" || bad "image_judge: ${out#FAIL: }"
+    image_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"
     ;;
 pwjudge)
     out="$(pw_judge "${2:-}" "${3:-}" "${4:-}")"

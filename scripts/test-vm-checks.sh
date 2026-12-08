@@ -2997,6 +2997,7 @@ expect_contains "vm-library-check.sh imagejudge: an id with two installations fa
 expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)")" org.ruyaos.TestGame org.ruyaos.TestNotes)" "0 records hold flatpak:org.ruyaos.TestNotes"
 expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame steam 1)")" org.ruyaos.TestGame)" "has the source steam"
 expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" org.ruyaos.TestGame)" "no ListItems reply"
+expect_contains "vm-library-check.sh imagejudge: no id to judge fails (nothing vacuous)" "$(imj "$imok")" "no app id to judge"
 # The steam mode's unit properties are the reader's (spawner::PROFILE_SCAN_PROPERTIES), in order.
 code_props="$(sed -n '/^pub const PROFILE_SCAN_PROPERTIES/,/^];/p' "$here/../services/ruya-session/src/spawner.rs" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
 check_props="$(sed -n 's/^scan_properties="\(.*\)"$/\1/p' "$here/vm-library-check.sh") "
