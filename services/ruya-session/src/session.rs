@@ -241,18 +241,22 @@ pub enum LifecycleEvent {
     /// `NotifyLifecycle`, for the notice's one scope, with its `app_id` and `rom`. In this order
     /// with the others, so the record is ahead of the run's `Ended`.
     Launched,
+    /// The launch of an attached run has ended (ADR-048 A15 amendment e, RUY-1630): the first of
+    /// its unit's and its scope's end. Goes to Platform1 as `Manage.EndLaunch(profile, scope)`,
+    /// not as a `NotifyLifecycle`, for the notice's one scope; ahead of the run's `Ended`.
+    LaunchEnded,
 }
 
 impl LifecycleEvent {
-    /// `NotifyLifecycle`'s `event` and `value_ms`; `None` for `Launched`, which is no lifecycle
-    /// event of the app.
+    /// `NotifyLifecycle`'s `event` and `value_ms`; `None` for `Launched` and `LaunchEnded`, the
+    /// launch record's, which are no lifecycle events of the app.
     pub fn as_call(self) -> Option<(&'static str, u64)> {
         match self {
             LifecycleEvent::Background => Some(("background", 0)),
             LifecycleEvent::Resume { frozen_ms } => Some(("resume", frozen_ms)),
             LifecycleEvent::Stopping { deadline_ms } => Some(("stopping", deadline_ms)),
             LifecycleEvent::Ended => Some(("ended", 0)),
-            LifecycleEvent::Launched => None,
+            LifecycleEvent::Launched | LifecycleEvent::LaunchEnded => None,
         }
     }
 }
@@ -268,8 +272,9 @@ pub struct LifecycleNotice {
     pub event: LifecycleEvent,
     /// When the core decided it.
     pub at: Instant,
-    /// An `Ended`'s scopes (`Spawner::ended_scopes`) and a `Launched`'s one; empty for the other
-    /// events, whose scopes the sender lists when it sends them (`Session::scope_lister`).
+    /// An `Ended`'s scopes (`Spawner::ended_scopes`), a `Launched`'s and a `LaunchEnded`'s one;
+    /// empty for the other events, whose scopes the sender lists when it sends them
+    /// (`Session::scope_lister`).
     pub scopes: Vec<String>,
     /// A `Launched`'s ROM entry id, the record's `rom:<id>` item ("" for a launch without one
     /// and for the other events).
@@ -531,6 +536,32 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             at: Instant::now(),
             scopes: vec![scope],
             rom,
+        });
+    }
+
+    /// The launch of the run `unit` has ended (`UnitEvent::LaunchEnded`: its unit or its scope
+    /// ended first, ADR-048 A15 amendment e): Platform1 ends its launch record and launch ROM
+    /// (`LaunchEnded`, `Manage.EndLaunch`). For every run that attached, adopted ones too (their
+    /// record may predate this service's restart); not for a hidden one (an orphan of a removed
+    /// profile, whose records Platform1 ended with the profile).
+    fn launch_ended(&self, unit: &str, scope: String) {
+        let Some((outbox, _)) = &self.lifecycle else {
+            return;
+        };
+        let Some(inst) = self.instances.iter().find(|i| i.unit == unit) else {
+            return;
+        };
+        if inst.hidden {
+            return;
+        }
+        let _ = outbox.try_send(LifecycleNotice {
+            instance: inst.unit.clone(),
+            profile: inst.profile.clone(),
+            app_id: inst.app_id.clone(),
+            event: LifecycleEvent::LaunchEnded,
+            at: Instant::now(),
+            scopes: vec![scope],
+            rom: String::new(),
         });
     }
 
@@ -1686,6 +1717,10 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             } => self.child_started(&parent, child, &appid, started, frozen),
             UnitEvent::Identified { unit, scope } => {
                 self.identified(&unit, scope);
+                Vec::new()
+            }
+            UnitEvent::LaunchEnded { unit, scope } => {
+                self.launch_ended(&unit, scope);
                 Vec::new()
             }
         }
@@ -4696,6 +4731,73 @@ mod tests {
             unit: steam.clone(),
         });
         (s, rx, steam)
+    }
+
+    fn launch_ended(unit: &str, scope: &str) -> UnitEvent {
+        UnitEvent::LaunchEnded {
+            unit: unit.to_owned(),
+            scope: scope.to_owned(),
+        }
+    }
+
+    /// ADR-048 A15 amendment e (RUY-1630): the launch's end goes to Platform1 for the run's
+    /// scope, ahead of the run's `Ended` (the unit ended first: its end is held while a joined
+    /// process keeps the scope, so `LaunchEnded` comes alone and the `Exited` later).
+    #[test]
+    fn the_launch_end_is_told_for_its_scope_ahead_of_the_end() {
+        const SCOPE: &str = "app-flatpak-org.ruyaos.Racer-7.scope";
+        let spawner = FakeSpawner::new()
+            .with_app(APP)
+            .with_scopes(&unit_name("ruya-p1", APP), &[SCOPE]);
+        let s = Session::new(spawner, ProfileSnapshot::new(["p1".to_owned()]), vec![]);
+        let (mut s, rx) = told(s);
+        let unit = running(&mut s);
+        s.on_event(UnitEvent::Identified {
+            unit: unit.clone(),
+            scope: SCOPE.to_owned(),
+        });
+        assert_eq!(notices(&rx), [(unit.clone(), LifecycleEvent::Launched)]);
+        assert!(s.on_event(launch_ended(&unit, SCOPE)).is_empty());
+        let sent: Vec<LifecycleNotice> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].event, LifecycleEvent::LaunchEnded);
+        assert_eq!(sent[0].scopes, [SCOPE]);
+        assert_eq!(
+            (sent[0].profile.as_str(), sent[0].app_id.as_str()),
+            ("p1", APP)
+        );
+        assert_eq!(s.list().len(), 1, "the run itself goes on until its end");
+        s.on_event(exited(&unit, 0, false));
+        assert_eq!(notices(&rx), [(unit, LifecycleEvent::Ended)]);
+    }
+
+    /// An adopted run sends no grant (its record predates the restart) but does send its launch's
+    /// end; an orphan of a removed profile sends none (Platform1 ended its records with it).
+    #[test]
+    fn an_adopted_run_tells_its_launch_end_and_an_orphan_does_not() {
+        const SCOPE: &str = "app-flatpak-org.ruyaos.Racer-7.scope";
+        let spawner = FakeSpawner::new()
+            .with_app(APP)
+            .with_running("ruya-p1", APP, 1_000)
+            .with_running("ruya-p9", APP, 1_000);
+        let s = Session::new(spawner, ProfileSnapshot::new(["p1".to_owned()]), vec![]);
+        let (mut s, rx) = told(s);
+        assert_eq!(s.adopt(5_000, Instant::now(), true).len(), 1);
+        let (adopted, orphan) = (unit_name("ruya-p1", APP), unit_name("ruya-p9", APP));
+        for unit in [&adopted, &orphan] {
+            s.on_event(UnitEvent::Identified {
+                unit: unit.clone(),
+                scope: SCOPE.to_owned(),
+            });
+            s.on_event(launch_ended(unit, SCOPE));
+        }
+        let sent: Vec<(String, String, LifecycleEvent)> = std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|n| (n.instance, n.profile, n.event))
+            .collect();
+        assert_eq!(
+            sent,
+            [(adopted, "p1".to_owned(), LifecycleEvent::LaunchEnded)]
+        );
     }
 
     #[test]

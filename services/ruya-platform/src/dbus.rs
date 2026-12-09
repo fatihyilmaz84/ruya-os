@@ -392,6 +392,24 @@ impl<G: BusGameData> ManageIface<G> {
         status
     }
 
+    /// The launch record's end; the `HeldChanged` of a shrunk held set goes out as a bind's does.
+    async fn end_launch(
+        &self,
+        profile_id: &str,
+        scope: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        if self.caller(&header, conn, may_notify).await.is_none() {
+            return Status::NotAllowed.as_str().to_owned();
+        }
+        let status = answer(with(&self.core, |door| {
+            roms::end_launch(door, profile_id, scope)
+        }));
+        send_pending::<G>(&self.core, conn).await;
+        status
+    }
+
     async fn notify_lifecycle(
         &self,
         profile_id: &str,

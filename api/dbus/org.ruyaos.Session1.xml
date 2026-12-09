@@ -215,9 +215,12 @@
          with "" for a launch without a ROM), so the ROM is that instance's alone. A record with the
          ROM that Platform1 refuses (any answer but "ok", or none within 2 s) stops the run: it
          ends with AppExited "launch-failed" after LaunchItem answered "ok" (a record without a ROM
-         that fails is logged and the app runs on). The app learns its ROM from Platform1.Roms
-         ListRoms("held"), and from Roms.HeldChanged when the record came after its first call; it
-         gets no launch argument. An app that runs (or is still ending) for the profile is
+         that fails is logged and the app runs on). The record ends at the first of the run's unit
+         ending and its instance scope ending: the service sends Platform1.Manage EndLaunch(profile,
+         scope) then, also for a run it adopted after a restart (RUY-1630, ADR-048 A15 amendment e),
+         so a process kept alive in the scope never keeps the ROM. The app learns its ROM from
+         Platform1.Roms ListRoms("held"), and from Roms.HeldChanged when the record came after its
+         first call or the launch's end took it; it gets no launch argument. An app that runs (or is still ending) for the profile is
          "already-running", with "", whatever it plays.
          Statuses: ok, invalid (a malformed item, an unknown prefix, or a bad profile id; a ROM that
          is not in the collection), unknown-app (the item's app is not installed; a Steam game:

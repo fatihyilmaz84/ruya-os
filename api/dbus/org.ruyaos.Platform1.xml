@@ -7,8 +7,8 @@
   /org/ruyaos/Platform1. The crate, this contract and its tests are built (RUY-1098); the unit
   ruya-platform.service and the bus policy org.ruyaos.Platform1.conf are in the image (RUY-157:
   profile users may call only Lifecycle and Roms and receive only their signals; Manage is root
-  and ruya-shell, NotifyLifecycle and GrantLaunch root only, and Manage's signals reach no profile
-  user); scripts/vm-platform-check.sh checks it in the VM. The design is
+  and ruya-shell, NotifyLifecycle, GrantLaunch and EndLaunch root only, and Manage's signals reach
+  no profile user); scripts/vm-platform-check.sh checks it in the VM. The design is
   docs/specs/03-services-and-apps.md §4.4 and docs/developers/api-surface.md.
 
   Four interfaces:
@@ -33,8 +33,8 @@
                                     ListCapabilities, ListPermissions, SetPermission,
                                     ClearPermission, AnswerAccess, AnswerManage,
                                     ListAccessRequests and HeldOpen root or ruya-shell,
-                                    NotifyLifecycle and GrantLaunch root only (org.ruyaos.Caller
-                                    "root"). Its signals, AccessRequested, AccessClosed,
+                                    NotifyLifecycle, GrantLaunch and EndLaunch root only
+                                    (org.ruyaos.Caller "root"). Its signals, AccessRequested, AccessClosed,
                                     ManageRequested and ManageClosed, are broadcasts the bus policy
                                     lets only root and ruya-shell receive.
 
@@ -72,8 +72,9 @@
                       Profiles1's active profile is an admin
   Anything else is "invalid-argument". "Only this time" grants are not permissions: they live in
   the service's memory, per app instance, and are never written (a launch ROM comes with the
-  launch record of GrantLaunch below, keyed by (profile, scope); they end with NotifyLifecycle
-  "ended" and with the profile). Denying a key, or clearing one whose default is not
+  launch record of GrantLaunch below, keyed by (profile, scope), and ends with it: at EndLaunch,
+  NotifyLifecycle "ended" or the profile's end; the others end with NotifyLifecycle "ended" and
+  with the profile). Denying a key, or clearing one whose default is not
   "allow", ends what the app's instances hold of it at once (Lifecycle: their registrations; the
   instance grants of that key).
 
@@ -311,8 +312,10 @@
       <arg name="art" type="h" direction="out"/>
     </method>
 
-    <!-- What this instance holds this time has grown: the ROM it was started with was bound to it
-         (Manage.GrantLaunch) after its first call. Sent to this instance's connections alone
+    <!-- What this instance holds this time has changed: it grew when the ROM it was started with
+         was bound to it (Manage.GrantLaunch) after its first call, or it shrank when the launch
+         ended (Manage.EndLaunch: the console's run of it has ended, while a process of the
+         instance may still be there). Sent to this instance's connections alone
          (unicast, never broadcast), every connection the service identified as the instance, not
          only Lifecycle-registered ones. An app that reads ListRoms("held") at its start and finds
          it empty waits for this signal (and reads again) instead of retrying: the console binds
@@ -679,8 +682,9 @@
          the same app. When the service has already identified a connection of that instance, it
          binds at once and the instance's connections get Roms.HeldChanged; else it binds at the
          instance's first call. An identified instance whose app is not the record's drops it. An
-         unbound record ends after 60 s; a bound one ends with that instance (NotifyLifecycle
-         "ended") or the profile. A second GrantLaunch for a scope whose record lives is
+         unbound record ends after 60 s; any record ends at the first of EndLaunch (below: the
+         run's unit or its scope has ended), NotifyLifecycle "ended" and the end of the profile.
+         A second GrantLaunch for a scope whose record lives is
          "invalid-argument" and changes nothing (never a replacement). Nothing of it is written; a
          temporary guest gets it too. "ok", "invalid-argument" (a malformed id or scope, no such
          profile, a live record), "not-allowed" (the caller is not root). -->
@@ -690,6 +694,27 @@
       <arg name="app_id" type="s" direction="in"/>
       <arg name="scope" type="s" direction="in"/>
       <arg name="rom_id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Root only (ruya-session; ADR-048 A15 amendment e, RUY-1630): the launch of the instance
+         whose Flatpak scope is `scope` (app-flatpak-<escaped id>-<instance-id>.scope) in
+         `profile_id` has ended: ruya-session sends it at the first of the run's unit ending and
+         the instance scope ending (a process joined into the scope can keep the scope alive after
+         the game has quit, so the record never outlives the run), also for a run it adopted after
+         a restart. The launch record of (profile, scope) ends, bound or waiting, and with it the
+         launch ROM; nothing else changes: a ROM the instance holds through a pick or a "hash"
+         request (even the same id), its keys, its Lifecycle registration and its OpenRom fds
+         stay until NotifyLifecycle "ended". When that shrank the instance's held ROMs, its
+         connections get Roms.HeldChanged. Keyed by (profile, scope): the same scope name in
+         another profile is another instance and changes nothing here. Idempotent: "ok" also
+         when there is no record (already ended, never sent, or refused), and a GrantLaunch for
+         that scope is taken again after it. "ok", "invalid-argument" (a malformed profile id or
+         scope, no such profile, as GrantLaunch), "not-allowed" (the caller is not root). -->
+    <method name="EndLaunch">
+      <annotation name="org.ruyaos.Caller" value="root"/>
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="scope" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 
@@ -825,7 +850,8 @@
 
     <!-- What each running app instance was handed by OpenRom: (profile, app id, instance: its
          scope unit name, entry ids). A record ends with the instance (NotifyLifecycle "ended") or
-         its profile, not when a permission is taken back (the fds stay valid). The shell's unplug
+         its profile, not when a permission is taken back or the launch ends (EndLaunch): the fds
+         stay valid. The shell's unplug
          warning asks GameData1 which of these ids are on a drive. "ok", "not-allowed",
          "failed". -->
     <method name="HeldOpen">

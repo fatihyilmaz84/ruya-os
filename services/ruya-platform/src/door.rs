@@ -71,6 +71,12 @@ pub fn arg(s: &str, max: usize) -> Result<&str, Status> {
     limits::text(s, max).map_err(|_| Status::InvalidArgument)
 }
 
+/// The form of a scope argument that names an instance by its Flatpak scope without its app
+/// (`NotifyLifecycle`, `EndLaunch`): `app-flatpak-<...>.scope`. Only an exact key matches anything.
+pub fn is_scope_form(scope: &str) -> bool {
+    scope.starts_with("app-flatpak-") && scope.ends_with(".scope")
+}
+
 /// Runs `f` on the shared core; `None` if a panic poisoned the lock (the call answers `failed`).
 /// The adapter and the ROM door's flows (`roms.rs`) take the core this way, never across an await.
 pub fn with<R>(core: &Mutex<Platform>, f: impl FnOnce(&mut Platform) -> R) -> Option<R> {
@@ -602,6 +608,26 @@ impl Platform {
             .find(|id| id.profile == profile && id.scope == scope)
             .cloned();
         Ok(known.is_some_and(|id| self.bind_record(&id, now)))
+    }
+
+    /// `Manage.EndLaunch` (the adapter checked the caller is root): the launch of the instance
+    /// `scope` of `profile` ended (its run unit or its scope has gone first, ADR-048 A15 amendment
+    /// e): its launch record and the launch ROM end, nothing else (`Grants::launch_ended`; the
+    /// registrations end with `NotifyLifecycle` "ended"). Idempotent. `Ok(true)` when what the
+    /// instance holds shrank, so its connections are to be told (`roms::end_launch`). An unknown
+    /// profile or a malformed scope is `InvalidArgument`, as for `GrantLaunch`.
+    pub fn end_launch(&mut self, profile: &str, scope: &str) -> Result<bool, Status> {
+        self.known_profile(profile)?;
+        let scope = arg(scope, MAX_SCOPE)?;
+        if !is_scope_form(scope) {
+            return Err(Status::InvalidArgument);
+        }
+        let shrank = self.grants.launch_ended(profile, scope);
+        eprintln!(
+            "ruya-platform: {profile} {scope}: the launch ended{}",
+            if shrank { ", its rom dropped" } else { "" }
+        );
+        Ok(shrank)
     }
 
     /// `NotifyLifecycle` "ended": the instance `scope` of `profile` has gone; everything it held
@@ -1273,6 +1299,46 @@ pub(crate) mod tests {
             Err(Status::InvalidArgument),
             "a second record for a live scope is refused: no swap of the ROM"
         );
+    }
+
+    /// RUY-1630: EndLaunch's arguments are checked as GrantLaunch's (an unknown profile, a
+    /// malformed scope); a refused one ends nothing. A well-formed scope without a record is ok.
+    #[test]
+    fn a_launch_end_is_checked_and_idempotent() {
+        let mut f = World::new().door();
+        let (door, now) = (&mut f.door, f.now);
+        let scope = scope_of(APP, "8");
+        assert_eq!(door.grant_launch("p1", APP, &scope, ROM_ID, now), Ok(false));
+        let long = format!("app-flatpak-{}.scope", "x".repeat(300));
+        for (p, s) in [
+            ("p9", scope.as_str()),
+            ("", scope.as_str()),
+            ("../p1", scope.as_str()),
+            ("p1", ""),
+            ("p1", "ruya-app-ruya-p1-org.example.Racer.service"),
+            ("p1", "app-flatpak-x\n.scope"),
+            ("p1", long.as_str()),
+        ] {
+            assert_eq!(
+                door.end_launch(p, s),
+                Err(Status::InvalidArgument),
+                "{p} {s}"
+            );
+        }
+        assert_eq!(door.grants().records_len(), 1, "nothing ended");
+        assert_eq!(door.end_launch("p1", &scope_of(APP, "9")), Ok(false));
+        assert_eq!(
+            door.grants().records_len(),
+            1,
+            "another scope's record lives"
+        );
+        assert_eq!(
+            door.end_launch("p1", &scope),
+            Ok(false),
+            "unbound: no ROM held"
+        );
+        assert_eq!(door.grants().records_len(), 0);
+        assert_eq!(door.end_launch("p1", &scope), Ok(false), "twice");
     }
 
     #[test]

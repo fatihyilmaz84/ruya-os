@@ -13,7 +13,7 @@ use ruya_session::dbus::{
     SessionIface, Shared, SharedUsage, BUS_NAME, OBJECT_PATH,
 };
 use ruya_session::directory::ProfileSnapshot;
-use ruya_session::lifecycle::{platform_grant, platform_notify, Link, NOTIFY_SLACK};
+use ruya_session::lifecycle::{platform_end, platform_grant, platform_notify, Link, NOTIFY_SLACK};
 use ruya_session::profile_scan::Trigger;
 use ruya_session::session::{LifecycleNotice, Session, SAVE_WAIT};
 use ruya_session::spawner::{
@@ -233,6 +233,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             Link::new(
                 platform_notify(connection.clone()),
                 platform_grant(connection.clone()),
+                platform_end(connection.clone()),
                 NOTIFY_SLACK,
             ),
         );

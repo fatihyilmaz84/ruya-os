@@ -41,6 +41,11 @@ pub enum UnitEvent {
     /// (`scope::RunScopes`). The core reports the launch record of a run it started to Platform1
     /// (`Manage.GrantLaunch`, ADR-048 A15.4, RUY-1455).
     Identified { unit: String, scope: String },
+    /// The launch of the attached run `unit` has ended (ADR-048 A15 amendment e, RUY-1630): the
+    /// first of its unit's end and its scope `scope`'s end (`scope::RunScopes`), once per run,
+    /// ahead of the run's own end. The core tells Platform1 (`Manage.EndLaunch`), for adopted
+    /// runs too.
+    LaunchEnded { unit: String, scope: String },
     /// A Steam game's first scope appeared in the run of `parent` (ADR-041, RUY-1052): its child
     /// instance `child` (`child_name`) for Steam app `appid` starts. The child's end is an
     /// `Exited` of `child` (code 0, not signalled) once none of its scopes has existed for

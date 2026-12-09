@@ -45,6 +45,7 @@ const OPEN_ROM: &str = "org.ruyaos.Platform1.Roms.OpenRom";
 const OPEN_ART: &str = "org.ruyaos.Platform1.Roms.OpenRomArt";
 const HELD: &str = "org.ruyaos.Platform1.Roms.HeldChanged";
 const GRANT: &str = "org.ruyaos.Platform1.Manage.GrantLaunch";
+const END: &str = "org.ruyaos.Platform1.Manage.EndLaunch";
 const ANSWER: &str = "org.ruyaos.Platform1.Manage.AnswerAccess";
 /// The scenario's profiles: every app is the first one's; the second is for "not active".
 const PROFILE: &str = "p1";
@@ -621,6 +622,19 @@ impl Ctx {
         self.expect(GRANT, &got, want)
     }
 
+    /// The mock's `EndLaunch`: the launch of `app` ended, exactly Manage.EndLaunch for its scope;
+    /// "ok" expected (it is idempotent).
+    fn end_launch(&self, app: &App) -> Result<(), String> {
+        let got = self.call(
+            MOCK_BUS_NAME,
+            MOCK_PATH,
+            MOCK,
+            "EndLaunch",
+            &(app.name.as_str(),),
+        )?;
+        self.expect(END, &got, Status::Ok)
+    }
+
     /// The mock's RemoveEntry: the entry `id` leaves the collection.
     fn remove_entry(&self, id: &str) -> Result<(), String> {
         let got = self.call(MOCK_BUS_NAME, MOCK_PATH, MOCK, "RemoveEntry", &(id,))?;
@@ -1119,6 +1133,44 @@ pub const CASES: &[Case] = &[
                 ));
             }
             Ok(())
+        },
+    },
+    // ---- the launch record's end (RUY-1630, ADR-048 A15 amendment e) ----
+    Case {
+        name: "the-launch-end-takes-the-launch-rom-only",
+        covers: &[HELD, LIST_ROMS, OPEN_ROM],
+        run: |ctx| {
+            // The launch ROM goes with the launch's end, and the app is told; its registration
+            // stays (only NotifyLifecycle "ended" ends it), and a second end changes nothing.
+            let mut app = ctx.registered()?;
+            ctx.launch(&app, ONE, Status::Ok)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.end_launch(&app)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != "-" {
+                return Err(format!("ListRoms held after the launch's end: {held}"));
+            }
+            let open = format!("open-rom 0 {ONE}");
+            ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            ctx.end_launch(&app)?;
+            ctx.expect(NOTIFY, &ctx.fire(&app, "background", 0)?, Status::Ok)?;
+            // Still registered, and the second end sent nothing: Background is the next signal.
+            ctx.signal(&mut app, 0, "Background")?;
+            // The same id picked as well stays held after the launch's end, and nobody is told.
+            let mut picked = ctx.registered()?;
+            ctx.launch(&picked, SET3, Status::Ok)?;
+            ctx.signal(&mut picked, 0, "HeldChanged")?;
+            let pick = format!(r#"{{"system":"{SET3_SYSTEM}"}}"#);
+            ctx.granted(&mut picked, "pick", &pick, "once", &[SET3])?;
+            ctx.end_launch(&picked)?;
+            let held = ctx.roms(&mut picked, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != SET3 {
+                return Err(format!("ListRoms held of a picked launch ROM: {held}"));
+            }
+            ctx.opens_whole(&mut picked, SET3)?;
+            ctx.expect(NOTIFY, &ctx.fire(&picked, "background", 0)?, Status::Ok)?;
+            ctx.signal(&mut picked, 0, "Background")
         },
     },
     Case {

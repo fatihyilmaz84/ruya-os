@@ -323,6 +323,32 @@ fn grant_launch_names_the_scope_and_held_changed_carries_nothing() {
     );
 }
 
+/// RUY-1630 (ADR-048 A15 amendment e): the record's end names the instance as NotifyLifecycle
+/// does, (profile, scope), and is root only and internal like GrantLaunch.
+#[test]
+fn end_launch_names_the_instance_and_is_root_only() {
+    let contract = parse(&read_contract(FILE)).expect("the contract parses");
+    assert_eq!(contract[MANAGE]["method EndLaunch"], "(in:s, in:s, out:s)");
+    let xml = read_contract(FILE);
+    let start = xml.find("<method name=\"EndLaunch\"").expect("declared");
+    let body = &xml[start..];
+    let end = &body[..body.find("</method>").expect("closed")];
+    let names: Vec<&str> = end
+        .split("<arg name=\"")
+        .skip(1)
+        .filter_map(|a| a.split('"').next())
+        .collect();
+    assert_eq!(names, ["profile_id", "scope", "status"]);
+    assert!(
+        end.contains("\"org.ruyaos.Caller\" value=\"root\""),
+        "{end}"
+    );
+    assert!(
+        !end.contains("org.ruyaos.Stability"),
+        "Manage stays internal"
+    );
+}
+
 /// The (key, signature) pairs of the record block `name` of `file`.
 fn block(file: &str, name: &str) -> BTreeSet<(String, String)> {
     let records = parse_records(&read_contract(file)).expect("the contract parses");
@@ -478,6 +504,8 @@ fn every_rom_member_documents_its_statuses() {
         (MANAGE, "HeldOpen", &[Ok, NotAllowed, Failed]),
         // RUY-1455: the launch record; a live record's scope is "invalid-argument", no swap.
         (MANAGE, "GrantLaunch", &[Ok, InvalidArgument, NotAllowed]),
+        // RUY-1630: the record's end; idempotent "ok", an unknown profile "invalid-argument".
+        (MANAGE, "EndLaunch", &[Ok, InvalidArgument, NotAllowed]),
         (
             MANAGE,
             "AnswerManage",
