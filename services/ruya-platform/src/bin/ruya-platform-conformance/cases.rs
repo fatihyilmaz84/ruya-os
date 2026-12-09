@@ -1173,6 +1173,36 @@ pub const CASES: &[Case] = &[
             ctx.signal(&mut picked, 0, "Background")
         },
     },
+    // ---- a restart of either service (RUY-1640, ADR-048 A15 amendment k) ----
+    Case {
+        name: "the-same-launch-record-again-is-ok-and-a-late-one-is-refused",
+        covers: &[GRANT, HELD, LIST_ROMS],
+        run: |ctx| {
+            // The re-grant after a restart: the same record answers ok and tells nobody; a
+            // different one is refused and the live record stays.
+            let mut app = ctx.registered()?;
+            ctx.launch(&app, ONE, Status::Ok)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.launch(&app, ONE, Status::Ok)?;
+            ctx.launch(&app, SET3, Status::InvalidArgument)?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != ONE {
+                return Err(format!("ListRoms held after the same record again: {held}"));
+            }
+            // Nothing was told: Background is the next signal.
+            ctx.expect(NOTIFY, &ctx.fire(&app, "background", 0)?, Status::Ok)?;
+            ctx.signal(&mut app, 0, "Background")?;
+            // A grant that lands after its launch's end is refused and holds nothing.
+            ctx.end_launch(&app)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.launch(&app, ONE, Status::InvalidArgument)?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != "-" {
+                return Err(format!("ListRoms held after a late grant: {held}"));
+            }
+            Ok(())
+        },
+    },
     Case {
         name: "an-app-cancels-its-own-request-only",
         covers: &[REQUEST, CANCEL, RESPONSE],

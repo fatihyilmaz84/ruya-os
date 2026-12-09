@@ -681,13 +681,24 @@
          keyed by (profile, scope): it binds to that instance alone, never to another instance of
          the same app. When the service has already identified a connection of that instance, it
          binds at once and the instance's connections get Roms.HeldChanged; else it binds at the
-         instance's first call. An identified instance whose app is not the record's drops it. An
-         unbound record ends after 60 s; any record ends at the first of EndLaunch (below: the
-         run's unit or its scope has ended), NotifyLifecycle "ended" and the end of the profile.
-         A second GrantLaunch for a scope whose record lives is
-         "invalid-argument" and changes nothing (never a replacement). Nothing of it is written; a
-         temporary guest gets it too. "ok", "invalid-argument" (a malformed id or scope, no such
-         profile, a live record), "not-allowed" (the caller is not root). -->
+         instance's first call. An identified instance whose app is not the record's drops it. A
+         record, bound or not, has no wait limit: it ends at the first of EndLaunch (below: the
+         run's unit or its scope has ended), NotifyLifecycle "ended" and the end of the profile
+         (ADR-048 A15 amendment k.4, RUY-1640). The record is in memory only, so after a restart of
+         this service ruya-session sends it again for every run whose launch has not ended (it
+         follows this name's owner), and after a restart of ruya-session it sends it again for
+         every run it adopts (amendment k.1). The same record again (the same app and the same
+         `rom_id`, "" equal to "") is "ok" and changes nothing: no second bind, no HeldChanged
+         (amendment k.2). A record that differs in app or ROM for a scope whose record lives is
+         "invalid-argument" and changes nothing (never a replacement). Order: each call runs in a
+         task of its own here, so a GrantLaunch whose answer the sender stopped waiting for can be
+         carried out after the EndLaunch or NotifyLifecycle "ended" the sender sent behind it. A
+         scope whose launch or instance has ended therefore takes no record again: its
+         GrantLaunch is "invalid-argument" and holds nothing (the last 256 ended scopes are kept;
+         a Flatpak instance id is not reused while its instance lives, and after that only by a
+         random 32-bit draw). Nothing of it is written; a temporary guest gets it too. "ok",
+         "invalid-argument" (a malformed id or scope, no such profile, a live record that differs,
+         an ended scope), "not-allowed" (the caller is not root). -->
     <method name="GrantLaunch">
       <annotation name="org.ruyaos.Caller" value="root"/>
       <arg name="profile_id" type="s" direction="in"/>
@@ -708,8 +719,8 @@
          stay until NotifyLifecycle "ended". When that shrank the instance's held ROMs, its
          connections get Roms.HeldChanged. Keyed by (profile, scope): the same scope name in
          another profile is another instance and changes nothing here. Idempotent: "ok" also
-         when there is no record (already ended, never sent, or refused), and a GrantLaunch for
-         that scope is taken again after it. "ok", "invalid-argument" (a malformed profile id or
+         when there is no record (already ended, never sent, or refused); a GrantLaunch for that
+         scope is refused after it (GrantLaunch: order). "ok", "invalid-argument" (a malformed profile id or
          scope, no such profile, as GrantLaunch), "not-allowed" (the caller is not root). -->
     <method name="EndLaunch">
       <annotation name="org.ruyaos.Caller" value="root"/>

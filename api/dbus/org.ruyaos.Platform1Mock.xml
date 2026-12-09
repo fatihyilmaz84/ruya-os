@@ -43,7 +43,9 @@
          scenario's profile, through the same code, with the same answer. The "held after a launch
          grant" fixture (RUY-1455): the app then holds that ROM (Roms.ListRoms "held"); when it had
          called already, its connections get Roms.HeldChanged. A second Launch of an app whose
-         record lives is "invalid-argument"; EndLaunch or Fire "ended" ends it. -->
+         record lives answers "ok" and changes nothing when it has the same ROM (a re-grant after
+         a restart, RUY-1640), else "invalid-argument"; EndLaunch or Fire "ended" ends it, and a
+         Launch of that app after either is "invalid-argument" (a grant that landed late). -->
     <method name="Launch">
       <arg name="app" type="s" direction="in"/>
       <arg name="rom_id" type="s" direction="in"/>

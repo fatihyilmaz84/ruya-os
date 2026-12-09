@@ -699,7 +699,7 @@ mod tests {
                     now,
                 )
                 .expect("admitted");
-            assert_eq!(door.grant_launch("p1", APP, &scope, ROM, now), Ok(true));
+            assert_eq!(door.grant_launch("p1", APP, &scope, ROM), Ok(true));
             assert_eq!(door.end_launch("p1", &scope), Ok(true));
             assert!(!door.grants().holds_rom(&id, ROM));
             assert_eq!(door.grants().records_len(), 0);
@@ -717,13 +717,20 @@ mod tests {
             // A record that lands after its instance has gone (never identified): EndLaunch and
             // "ended" end it, whichever comes first, and both answer ok.
             let gone = instance_scope(APP, "8").expect("valid");
-            assert_eq!(door.grant_launch("p1", APP, &gone, ROM, now), Ok(false));
+            assert_eq!(door.grant_launch("p1", APP, &gone, ROM), Ok(false));
             assert!(notify(door, "p1", &gone, "ended", 0, now).is_ok());
             assert_eq!(door.grants().records_len(), 0);
             assert_eq!(door.end_launch("p1", &gone), Ok(false));
-            assert_eq!(door.grant_launch("p1", APP, &gone, ROM, now), Ok(false));
+            // RUY-1640: a grant that lands after the scope's end is refused and records nothing.
             assert_eq!(
-                door.end_launch("p1", &gone),
+                door.grant_launch("p1", APP, &gone, ROM),
+                Err(Status::InvalidArgument)
+            );
+            assert_eq!(door.grants().records_len(), 0);
+            let unbound = instance_scope(APP, "9").expect("valid");
+            assert_eq!(door.grant_launch("p1", APP, &unbound, ROM), Ok(false));
+            assert_eq!(
+                door.end_launch("p1", &unbound),
                 Ok(false),
                 "unbound: nothing held"
             );

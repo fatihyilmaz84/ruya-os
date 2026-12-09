@@ -896,14 +896,7 @@ impl MockIface {
             return Status::InvalidArgument.as_str().to_owned();
         };
         let status = with(&self.core, |door| {
-            roms::grant_launch(
-                door,
-                &self.scenario.profile,
-                &found.app_id,
-                &scope,
-                rom_id,
-                Instant::now(),
-            )
+            roms::grant_launch(door, &self.scenario.profile, &found.app_id, &scope, rom_id)
         })
         .unwrap_or(Status::Failed);
         send_pending::<MockGameData>(&self.core, conn).await;

@@ -13,7 +13,9 @@ use ruya_session::dbus::{
     SessionIface, Shared, SharedUsage, BUS_NAME, OBJECT_PATH,
 };
 use ruya_session::directory::ProfileSnapshot;
-use ruya_session::lifecycle::{platform_end, platform_grant, platform_notify, Link, NOTIFY_SLACK};
+use ruya_session::lifecycle::{
+    platform_end, platform_grant, platform_notify, watch_platform, Link, NOTIFY_SLACK,
+};
 use ruya_session::profile_scan::Trigger;
 use ruya_session::session::{LifecycleNotice, Session, SAVE_WAIT};
 use ruya_session::spawner::{
@@ -262,7 +264,12 @@ fn run() -> Result<(), Box<dyn Error>> {
                     // Before the system goes down, every app quits (RUY-888), and before it sleeps
                     // every app is frozen (ADR-051; logind, system mode).
                     follow_logind_of(&connection, &session, turn, !dev),
-                    feed_library_of(&connection, scans),
+                    futures_lite::future::zip(
+                        feed_library_of(&connection, scans),
+                        // A new owner of Platform1 gets the open launch records again (ADR-048
+                        // A15 amendment k.1).
+                        watch_platform(connection.clone(), session.clone()),
+                    ),
                 ),
             ),
         )

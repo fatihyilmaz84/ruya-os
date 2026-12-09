@@ -17,7 +17,7 @@ use ruya_flatpak::scope::{is_app_scope, unit_escape};
 use ruya_flatpak::{
     installation_for, run_command, run_owns, valid_session_app_id, EnvChange, RunCommand,
 };
-use ruya_ids::profile_of_user;
+use ruya_ids::{flatpak_item, parse_item, profile_of_user, ItemId};
 
 /// What the OS tells us about a unit. The adapter drains these from a channel into the core.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +73,9 @@ pub struct RunningUnit {
     /// The unit is frozen (`FreezerState` frozen or freezing): a Freeze of the service before its
     /// restart (T-457).
     pub frozen: bool,
+    /// The run's item, read back from the unit's `Description` (`adopted_item`, ADR-048 A15
+    /// amendment k.5): `rom:<entry-id>` for a ROM run, else `flatpak:<app_id>`.
+    pub item: String,
 }
 
 /// What one listing of the running app units saw (`Spawner::adopt_lister`).
@@ -93,13 +96,15 @@ pub type ScopeLister = Box<dyn FnOnce() -> Vec<String> + Send>;
 pub trait Spawner {
     /// Is this Flatpak application installed?
     fn is_installed(&self, app_id: &str) -> bool;
-    /// Queues the app as `user` and returns the unit name. `UnitEvent`s follow. `launch_args`
-    /// are the arguments this launch adds after the app id, to those the image lists for the app
-    /// (a `.play` game's runner choice, RUY-904).
+    /// Queues the app as `user` for the run of `item` (the Library1 item id, kept on the unit:
+    /// `unit_description`) and returns the unit name. `UnitEvent`s follow. `launch_args` are the
+    /// arguments this launch adds after the app id, to those the image lists for the app (a
+    /// `.play` game's runner choice, RUY-904).
     fn start(
         &self,
         user: &str,
         app_id: &str,
+        item: &str,
         env: &[(String, String)],
         launch_args: &[String],
     ) -> Result<String, String>;
@@ -223,10 +228,11 @@ impl<T: Spawner + ?Sized> Spawner for Box<T> {
         &self,
         user: &str,
         app_id: &str,
+        item: &str,
         env: &[(String, String)],
         launch_args: &[String],
     ) -> Result<String, String> {
-        (**self).start(user, app_id, env, launch_args)
+        (**self).start(user, app_id, item, env, launch_args)
     }
     fn stop(&self, unit: &str) -> Result<(), String> {
         (**self).stop(unit)
@@ -1014,7 +1020,39 @@ pub fn launch_command(
     app_id: &str,
     env: &[(String, String)],
 ) -> Result<Vec<String>, String> {
-    launch_command_in(user, app_id, env, DisplayMode::Wayland, &[])
+    launch_command_in(
+        user,
+        app_id,
+        &flatpak_item(app_id),
+        env,
+        DisplayMode::Wayland,
+        &[],
+    )
+}
+
+/// What a launch unit's `Description` starts with; the run's item follows (ADR-048 A15
+/// amendment k.5, RUY-1640).
+pub const ITEM_DESCRIPTION: &str = "ruya-item ";
+
+/// The `Description` of the launch unit of a run of `item` (`launch_command_in`): the one place
+/// it is built, so an adoption after a restart of this service reads the item back
+/// (`adopted_item`). The value lives exactly as long as the unit.
+pub fn unit_description(item: &str) -> String {
+    format!("{ITEM_DESCRIPTION}{item}")
+}
+
+/// The item of an adopted run of `app_id`, from its unit's `description` (ADR-048 A15 amendment
+/// k.5): what follows the exact `ITEM_DESCRIPTION` prefix when LaunchItem's parser
+/// (`ruya_ids::parse_item`) takes it and a unit can carry it: a ROM entry, or the unit's own app
+/// (`flatpak:<app_id>`; a Steam game has no unit of its own). Anything else is `flatpak:<app_id>`,
+/// what adoption gave before RUY-1640.
+pub fn adopted_item(description: &str, app_id: &str) -> String {
+    let own = flatpak_item(app_id);
+    let item = description.strip_prefix(ITEM_DESCRIPTION);
+    match item.and_then(parse_item) {
+        Some(ItemId::Rom(_)) => item.unwrap_or_default().to_owned(),
+        _ => own,
+    }
 }
 
 /// A launch argument is one plain word (it reaches `systemd-run` and the app's argv as one
@@ -1246,6 +1284,7 @@ pub const DEVICE_INPUT: &str = "--device=input";
 pub fn launch_command_in(
     user: &str,
     app_id: &str,
+    item: &str,
     env: &[(String, String)],
     mode: DisplayMode,
     app_args: &[String],
@@ -1255,6 +1294,9 @@ pub fn launch_command_in(
     }
     if !valid_session_app_id(app_id) {
         return Err(format!("not an application id: {app_id:?}"));
+    }
+    if parse_item(item).is_none() {
+        return Err(format!("not an item: {item:?}"));
     }
     if let Some(bad) = app_args.iter().find(|a| !valid_app_arg(a)) {
         return Err(format!("bad launch argument for {app_id}: {bad:?}"));
@@ -1277,6 +1319,7 @@ pub fn launch_command_in(
     args.push("--property=KillMode=control-group".to_owned());
     args.push(format!("--machine={user}@.host"));
     args.push(format!("--unit={}", unit_name(user, app_id)));
+    args.push(format!("--description={}", unit_description(item)));
     let env: Vec<EnvChange> = env
         .iter()
         .filter(|(key, _)| !run_owns(key))
@@ -1487,6 +1530,9 @@ pub struct ShowUnit {
     /// `StatusText` of a service: a launch unit's is `instance=<id>` once app-run said READY
     /// (`app_run::parse_status`, RUY-1495); "" when not set, not asked, or not a service.
     pub status_text: String,
+    /// `Description`: a launch unit's is `ruya-item <item>` (`unit_description`, read back by
+    /// `adopted_item`, ADR-048 A15 amendment k.5); "" when not asked.
+    pub description: String,
 }
 
 impl ShowUnit {
@@ -1505,7 +1551,7 @@ impl ShowUnit {
 pub const STARTED_TIMESTAMP: &str = "InactiveExitTimestamp";
 
 /// The `-p` arguments of the `systemctl show` call that `parse_show` reads.
-pub const SHOW_PROPERTIES: [&str; 9] = [
+pub const SHOW_PROPERTIES: [&str; 10] = [
     "Id",
     "LoadState",
     "ActiveState",
@@ -1515,6 +1561,7 @@ pub const SHOW_PROPERTIES: [&str; 9] = [
     "CPUUsageNSec",
     "FreezerState",
     "StatusText",
+    "Description",
 ];
 
 /// The units of a `systemctl show` output: `Key=Value` lines, a blank line between units.
@@ -1556,6 +1603,7 @@ pub fn parse_show(output: &str) -> Vec<ShowUnit> {
             "FreezerState" => cur.freezer_state = value.trim().to_owned(),
             // Split at the first `=` only: `StatusText=instance=4242` is `instance=4242`.
             "StatusText" => cur.status_text = value.to_owned(),
+            "Description" => cur.description = value.to_owned(),
             _ => {}
         }
     }
@@ -1675,6 +1723,7 @@ struct FakeState {
     adopt_gate: Option<Arc<AdoptGate>>,
     last_env: Vec<(String, String)>,
     last_launch_args: Vec<String>,
+    last_item: String,
     /// pid -> cgroup file (`process_cgroup`, T-459).
     processes: HashMap<u32, String>,
     /// uid -> user name (`user_name`).
@@ -1762,6 +1811,20 @@ impl FakeSpawner {
             app_id: app_id.to_owned(),
             started,
             frozen: false,
+            item: flatpak_item(app_id),
+        });
+        self
+    }
+
+    /// Like `with_running`, with the item its unit's `Description` gave back (`adopted_item`).
+    pub fn with_running_item(self, user: &str, app_id: &str, item: &str) -> Self {
+        self.lock().running.push(RunningUnit {
+            unit: unit_name(user, app_id),
+            user: user.to_owned(),
+            app_id: app_id.to_owned(),
+            started: 0,
+            frozen: false,
+            item: item.to_owned(),
         });
         self
     }
@@ -1774,6 +1837,7 @@ impl FakeSpawner {
             app_id: app_id.to_owned(),
             started,
             frozen: true,
+            item: flatpak_item(app_id),
         });
         self
     }
@@ -1884,6 +1948,11 @@ impl FakeSpawner {
         self.lock().last_launch_args.clone()
     }
 
+    /// The item the last `start` was given.
+    pub fn last_item(&self) -> String {
+        self.lock().last_item.clone()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, FakeState> {
         // A poisoned lock only means another thread panicked; the data is still usable.
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -1930,11 +1999,13 @@ impl Spawner for FakeSpawner {
         &self,
         user: &str,
         app_id: &str,
+        item: &str,
         env: &[(String, String)],
         launch_args: &[String],
     ) -> Result<String, String> {
         let mut state = self.lock();
         state.calls.push(format!("start {user} {app_id}"));
+        state.last_item = item.to_owned();
         state.last_env = env.to_vec();
         state.last_launch_args = launch_args.to_vec();
         if state.fail_start {
@@ -2135,6 +2206,7 @@ mod tests {
 
     use super::*;
     use ruya_flatpak::MAX_SESSION_APP_ID;
+    use ruya_ids::rom_item;
 
     fn env() -> Vec<(String, String)> {
         vec![("WAYLAND_DISPLAY".to_owned(), "wayland-0".to_owned())]
@@ -2189,6 +2261,7 @@ mod tests {
                 "--property=KillMode=control-group",
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-org.ruyaos.Racer.service",
+                "--description=ruya-item flatpak:org.ruyaos.Racer",
                 "--setenv=WAYLAND_DISPLAY=wayland-0",
                 "--",
                 "/usr/bin/ruya-session",
@@ -2224,7 +2297,9 @@ mod tests {
         ] {
             for mode in [DisplayMode::Wayland, DisplayMode::X11] {
                 for base in [env(), hostile.clone()] {
-                    let unit = launch_command_in("ruya-p1", app, &base, mode, &[]).expect("valid");
+                    let unit =
+                        launch_command_in("ruya-p1", app, &flatpak_item(app), &base, mode, &[])
+                            .expect("valid");
                     assert!(
                         !unit
                             .iter()
@@ -2295,8 +2370,15 @@ mod tests {
         // RUY-1376: the game lives in Flatpak's own scope, not in this service, so a cap on the
         // service holds nothing. The limits are the image's `app.slice` drop-in (tests/units.rs).
         for mode in [DisplayMode::Wayland, DisplayMode::X11] {
-            let args =
-                launch_command_in("ruya-p1", "org.ruyaos.Racer", &env(), mode, &[]).expect("valid");
+            let args = launch_command_in(
+                "ruya-p1",
+                "org.ruyaos.Racer",
+                &flatpak_item("org.ruyaos.Racer"),
+                &env(),
+                mode,
+                &[],
+            )
+            .expect("valid");
             assert!(
                 !args
                     .iter()
@@ -2309,7 +2391,15 @@ mod tests {
     #[test]
     fn an_x11_launch_runs_the_helper_and_cleans_up_after_it() {
         let app = "io.github.divVerent.aaaaxy";
-        let args = launch_command_in("ruya-p1", app, &env(), DisplayMode::X11, &[]).expect("valid");
+        let args = launch_command_in(
+            "ruya-p1",
+            app,
+            &flatpak_item(app),
+            &env(),
+            DisplayMode::X11,
+            &[],
+        )
+        .expect("valid");
         assert_eq!(
             args,
             [
@@ -2323,6 +2413,7 @@ mod tests {
                 "--property=KillMode=control-group",
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-io.github.divVerent.aaaaxy.service",
+                "--description=ruya-item flatpak:io.github.divVerent.aaaaxy",
                 "--setenv=WAYLAND_DISPLAY=wayland-0",
                 "--property=ExecStopPost=/usr/bin/ruya-session x11-cleanup io.github.divVerent.aaaaxy",
                 "--",
@@ -2335,7 +2426,14 @@ mod tests {
         // No PrivateTmp: Flatpak binds the host's /tmp/.X11-unix/X<n> into the sandbox.
         assert!(!args.iter().any(|a| a.contains("PrivateTmp")));
         assert_eq!(
-            launch_command_in("ruya-p1", app, &env(), DisplayMode::Wayland, &[]),
+            launch_command_in(
+                "ruya-p1",
+                app,
+                &flatpak_item(app),
+                &env(),
+                DisplayMode::Wayland,
+                &[]
+            ),
             launch_command("ruya-p1", app, &env())
         );
         // Only X11 mode cleans up after the unit.
@@ -2343,15 +2441,30 @@ mod tests {
             .expect("valid")
             .iter()
             .any(|a| a.contains("ExecStopPost")));
-        assert!(launch_command_in("ruya-p1", "../x", &env(), DisplayMode::X11, &[]).is_err());
+        assert!(launch_command_in(
+            "ruya-p1",
+            "../x",
+            &flatpak_item("../x"),
+            &env(),
+            DisplayMode::X11,
+            &[]
+        )
+        .is_err());
     }
 
     #[test]
     fn launch_arguments_follow_the_app_id_in_both_modes() {
         let steam = "com.valvesoftware.Steam";
         let gamepadui = vec!["-gamepadui".to_owned()];
-        let x11 = launch_command_in("ruya-p1", steam, &env(), DisplayMode::X11, &gamepadui)
-            .expect("valid");
+        let x11 = launch_command_in(
+            "ruya-p1",
+            steam,
+            &flatpak_item(steam),
+            &env(),
+            DisplayMode::X11,
+            &gamepadui,
+        )
+        .expect("valid");
         assert_eq!(
             x11[x11.len() - 5..],
             [
@@ -2366,8 +2479,15 @@ mod tests {
         assert!(x11.contains(&format!(
             "--property=ExecStopPost=/usr/bin/ruya-session x11-cleanup {steam}"
         )));
-        let wayland = launch_command_in("ruya-p1", steam, &env(), DisplayMode::Wayland, &gamepadui)
-            .expect("valid");
+        let wayland = launch_command_in(
+            "ruya-p1",
+            steam,
+            &flatpak_item(steam),
+            &env(),
+            DisplayMode::Wayland,
+            &gamepadui,
+        )
+        .expect("valid");
         assert_eq!(
             wayland[wayland.len() - 5..],
             [
@@ -2390,6 +2510,7 @@ mod tests {
                 launch_command_in(
                     "ruya-p1",
                     steam,
+                    &flatpak_item(steam),
                     &env(),
                     DisplayMode::X11,
                     &[bad.to_owned()]
@@ -2404,11 +2525,25 @@ mod tests {
     fn only_steam_runs_the_default_tool_step_before_it_starts() {
         let step = "--property=ExecStartPre=-/usr/bin/ruya-session steam-default-tool";
         for mode in [DisplayMode::Wayland, DisplayMode::X11] {
-            let steam = launch_command_in("ruya-p1", "com.valvesoftware.Steam", &env(), mode, &[])
-                .expect("valid");
+            let steam = launch_command_in(
+                "ruya-p1",
+                "com.valvesoftware.Steam",
+                &flatpak_item("com.valvesoftware.Steam"),
+                &env(),
+                mode,
+                &[],
+            )
+            .expect("valid");
             assert!(steam.contains(&step.to_owned()), "{mode:?}");
-            let other =
-                launch_command_in("ruya-p1", "org.other.App", &env(), mode, &[]).expect("valid");
+            let other = launch_command_in(
+                "ruya-p1",
+                "org.other.App",
+                &flatpak_item("org.other.App"),
+                &env(),
+                mode,
+                &[],
+            )
+            .expect("valid");
             assert!(
                 !other.iter().any(|a| a.contains("ExecStartPre")),
                 "{mode:?}"
@@ -3054,6 +3189,7 @@ ExecMainStatus=0
 ExecMainCode=0
 FreezerState=frozen
 StatusText=instance=4242
+Description=ruya-item rom:0123456789abcdef0123456789abcdef
 
 Id=ruya-app-ruya-p1-org.ruyaos.Puzzle.service
 LoadState=loaded
@@ -3062,6 +3198,48 @@ InactiveExitTimestamp=
 ExecMainStatus=15
 ExecMainCode=2
 ";
+
+    /// ADR-048 A15 amendment k.5 (RUY-1458, RUY-1640): the unit carries the run's item as its
+    /// `Description`, built in one place, and the adoption reads it back: the exact prefix and an
+    /// item LaunchItem's parser takes that a unit can carry (a ROM, or its own app), else the
+    /// app's `flatpak:` item.
+    #[test]
+    fn the_run_item_goes_on_the_unit_and_comes_back_at_the_adoption() {
+        const APP: &str = "org.ruyaos.Racer";
+        let rom = rom_item("0123456789abcdef0123456789abcdef");
+        let env = [("WAYLAND_DISPLAY".to_owned(), "wayland-0".to_owned())];
+        let argv = launch_command_in("ruya-p1", APP, &rom, &env, DisplayMode::Wayland, &[])
+            .expect("valid");
+        let description = format!("--description={}", unit_description(&rom));
+        assert!(argv.contains(&description), "{argv:?}");
+        assert_eq!(adopted_item(&unit_description(&rom), APP), rom);
+        let own = flatpak_item(APP);
+        assert_eq!(adopted_item(&unit_description(&own), APP), own);
+        for bad in [
+            String::new(),
+            format!("ruya-item  {rom}"),
+            format!("ruya-item{rom}"),
+            format!("Ruya-item {rom}"),
+            format!(" {}", unit_description(&rom)),
+            format!("{} ", unit_description(&rom)),
+            unit_description("rom:0123"),
+            unit_description("rom:0123456789ABCDEF0123456789ABCDEF"),
+            unit_description("steam:70"),
+            unit_description("flatpak:org.other.App"),
+            unit_description("nonsense"),
+            "ruya-app-ruya-p1-org.ruyaos.Racer.service".to_owned(),
+            "/usr/bin/ruya-session app-run org.ruyaos.Racer".to_owned(),
+        ] {
+            assert_eq!(adopted_item(&bad, APP), own, "{bad:?}");
+        }
+        // The unit only ever carries an item LaunchItem would take.
+        for bad in ["", "nonsense", "rom:0123", "steam:x"] {
+            assert!(
+                launch_command_in("ruya-p1", APP, bad, &env, DisplayMode::Wayland, &[]).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
 
     #[test]
     fn systemctl_show_blocks_are_parsed() {
@@ -3075,6 +3253,13 @@ ExecMainCode=2
         assert_eq!(units[0].status_text, "instance=4242");
         assert_eq!(units[1].status_text, "");
         assert!(SHOW_PROPERTIES.contains(&"StatusText"));
+        // RUY-1640: the run's item on its unit, read in the same call.
+        assert!(SHOW_PROPERTIES.contains(&"Description"));
+        assert_eq!(
+            units[0].description,
+            "ruya-item rom:0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(units[1].description, "");
         assert!(units[0].alive());
         assert_eq!(
             (
@@ -3119,6 +3304,7 @@ ActiveState=failed
             cpu_nsec: None,
             freezer_state: String::new(),
             status_text: String::new(),
+            description: String::new(),
         }
     }
 
@@ -3397,7 +3583,13 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         assert!(fake.is_installed("org.ruyaos.Racer"));
         assert!(!fake.is_installed("org.ruyaos.Puzzle"));
         let unit = fake
-            .start("ruya-p1", "org.ruyaos.Racer", &[], &[])
+            .start(
+                "ruya-p1",
+                "org.ruyaos.Racer",
+                "flatpak:org.ruyaos.Racer",
+                &[],
+                &[],
+            )
             .expect("start");
         fake.stop(&unit).expect("stop");
         assert_eq!(

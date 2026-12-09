@@ -138,6 +138,7 @@ pub async fn runner_args_from_library(
 mod tests {
     use super::*;
     use futures_lite::future::block_on;
+    use ruya_ids::flatpak_item;
     use std::cell::Cell;
 
     fn answer(status: &str, choice: &str) -> Result<(String, String), String> {
@@ -243,7 +244,8 @@ mod tests {
         let app = "play.com.example.hop";
         let flags = args(app, reply("ok", "bundled"));
         for mode in [DisplayMode::Wayland, DisplayMode::X11] {
-            let argv = launch_command_in("ruya-p1", app, &env, mode, &flags).expect("valid");
+            let argv = launch_command_in("ruya-p1", app, &flatpak_item(app), &env, mode, &flags)
+                .expect("valid");
             assert_eq!(argv[argv.len() - 2..], [app, "--runner=bundled"]);
         }
     }

@@ -26,6 +26,12 @@ pub const BUS_NAME: &str = "org.ruyaos.Platform1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Platform1";
 /// While Profiles1 does not answer it is asked again this often.
 const PROFILES_RETRY: Duration = Duration::from_secs(5);
+/// How long the start-up waits for the first answer of Profiles1 before it takes the name
+/// anyway (`watch_profiles`): a new owner of the name gets ruya-session's launch records at once
+/// (ADR-048 A15 amendment k.1, RUY-1640), and a record names a profile, which must be known by
+/// then. When Profiles1 does not answer in time the name is taken without the profiles: the
+/// records sent then are refused and those runs go on without one (fail closed).
+pub const PROFILES_FIRST_WAIT: Duration = Duration::from_secs(5);
 
 pub type Shared = Arc<Mutex<Platform>>;
 
@@ -400,7 +406,7 @@ impl<G: BusGameData> ManageIface<G> {
         #[zbus(connection)] conn: &Connection,
     ) -> String {
         self.launch_record(&header, conn, |door| {
-            roms::grant_launch(door, profile_id, app_id, scope, rom_id, Instant::now())
+            roms::grant_launch(door, profile_id, app_id, scope, rom_id)
         })
         .await
     }
@@ -617,14 +623,21 @@ pub async fn watch_names(connection: Connection, core: Shared) {
 /// goes to the core, which drops what a removed profile had. Until it first answered nobody is a
 /// profile (every caller is refused). A change of the active profile is logged, as
 /// ruya-notifications does (`vm-profiles-check.sh follow` reads it: nothing on the bus shows it).
-/// The ROM requests of a removed profile end: their notices are sent.
-pub async fn watch_profiles<G: BusGameData>(connection: Connection, core: Shared) {
+/// The ROM requests of a removed profile end: their notices are sent. `read` gets a message
+/// after each answer (the start-up waits for the first one before it takes the name:
+/// [`PROFILES_FIRST_WAIT`]).
+pub async fn watch_profiles<G: BusGameData>(
+    connection: Connection,
+    core: Shared,
+    read: async_channel::Sender<()>,
+) {
     ruya_profiles_client::follow(
         &connection,
         "ruya-platform",
         PROFILES_RETRY,
         true,
         |active, dir| {
+            let _ = read.try_send(());
             let (removed, switched, ended, managed) = with(&core, |door| {
                 let switched = door.active() != active;
                 let removed = door.follow_profiles(dir, &active, Instant::now());

@@ -821,9 +821,8 @@ pub fn grant_launch(
     app_id: &str,
     scope: &str,
     rom_id: &str,
-    now: Instant,
 ) -> Status {
-    match door.grant_launch(profile, app_id, scope, rom_id, now) {
+    match door.grant_launch(profile, app_id, scope, rom_id) {
         Ok(true) => {
             held_changed(door, profile, scope);
             Status::Ok
@@ -1700,7 +1699,7 @@ mod tests {
         /// `Manage.GrantLaunch` of p1's instance `instance` of `app` with the ROM `rom`.
         fn launch(&self, app: &str, instance: &str, rom: &str) -> Status {
             let scope = crate::door::tests::scope_of(app, instance);
-            grant_launch(&mut self.door(), "p1", app, &scope, rom, self.now)
+            grant_launch(&mut self.door(), "p1", app, &scope, rom)
         }
 
         fn answer(&self, request: &str, choice: &str, ids: &[String]) -> Status {
@@ -2429,9 +2428,10 @@ mod tests {
         assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotAllowed));
         assert_eq!(end_launch(&mut t.door(), "p1", &scope), Status::Ok);
         assert!(t.notices().is_empty(), "twice: nothing more");
-        // A new record for the scope is taken again.
-        assert_eq!(t.launch(APP, "1", &entry(3)), Status::Ok);
-        assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+        // RUY-1640: the ended launch's scope takes no record again (a grant that landed late).
+        assert_eq!(t.launch(APP, "1", &entry(3)), Status::InvalidArgument);
+        assert!(t.list(&apps[0], "held").expect("held").is_empty());
+        assert!(t.notices().is_empty());
     }
 
     // ---- D1a criterion 5: time, the instance's end, nagging ----

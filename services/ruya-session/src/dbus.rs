@@ -1033,6 +1033,17 @@ async fn emit_frozen(emitter: &SignalEmitter<'_>, changes: Vec<FrozenChange>) {
 
 const PROFILES_NAME: &str = "org.ruyaos.Profiles1";
 
+/// The bus's `NameOwnerChanged` of the well-known name `name`: the one rule this service follows
+/// another service's (re)start with (Profiles1, Library1, Platform1).
+pub fn owner_rule(name: &'static str) -> zbus::Result<MatchRule<'static>> {
+    MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .and_then(|b| b.arg(0, name))
+        .map(|b| b.build())
+}
+
 /// Follows the signed-in profile (T-165, ADR-004): on every `PropertiesChanged` of `Profiles1` and
 /// every change of its owner (a restart of that service), `ActiveProfile` is read again and, when
 /// it changed, the apps of the profile that left are frozen (`Session::profile_changed`) and
@@ -1053,12 +1064,7 @@ pub async fn watch_active_profile(
         .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
         .and_then(|b| b.member("PropertiesChanged"))
         .map(|b| b.build());
-    let owner = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, PROFILES_NAME))
-        .map(|b| b.build());
+    let owner = owner_rule(PROFILES_NAME);
     let (Ok(signals), Ok(owner)) = (signals, owner) else {
         return eprintln!("ruya-session: cannot follow the signed-in profile");
     };

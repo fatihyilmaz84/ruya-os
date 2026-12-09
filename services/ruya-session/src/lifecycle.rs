@@ -22,6 +22,13 @@
 //! (`Session::launch_refused`: it ends `launch-failed`); one without a ROM is logged and the run
 //! goes on (amendment (j): Platform1 down never blocks a launch without a ROM).
 //!
+//! The record survives a restart of either service (ADR-048 A15 amendment k, RUY-1640):
+//! `watch_platform` follows Platform1's owner, and on a new one the core queues one re-grant per
+//! run whose record is open (`Session::platform_owner_changed`), behind what is queued already, so
+//! a launch that ends later gets its `EndLaunch` after its re-grant; a run adopted after this
+//! service's restart sends its grant as a re-grant at its `Identified`. A re-grant
+//! (`LifecycleNotice::regrant`) that is not "ok" is only logged, with or without a ROM.
+//!
 //! The record's end goes the same way (ADR-048 A15 amendment e, RUY-1630): at the first of the
 //! run's unit ending and its scope ending (`LifecycleEvent::LaunchEnded`), one
 //! `Manage.EndLaunch(profile, scope)` (`platform_end`, `end_launch`), ahead of the run's `Ended`.
@@ -36,9 +43,9 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use zbus::Connection;
+use zbus::{Connection, MessageStream};
 
-use crate::dbus::{lock, Shared};
+use crate::dbus::{lock, owner_rule, Shared};
 use crate::runner_choice::ask_within;
 use crate::session::{LifecycleEvent, LifecycleNotice};
 use crate::spawner::ScopeLister;
@@ -183,8 +190,10 @@ impl Link {
         }
     }
 
-    /// The launch record of `notice` (a `Launched`): `GrantLaunch` for its scope. A record with
-    /// a ROM that is not "ok" stops the run (`Session::launch_refused`); one without is logged.
+    /// The launch record of `notice` (a `Launched`): `GrantLaunch` for its scope. A first grant
+    /// with a ROM that is not "ok" stops the run (`Session::launch_refused`); one without is
+    /// logged. A re-grant that is not "ok" is logged and the run goes on, with or without a ROM
+    /// (ADR-048 A15 amendment k.3).
     async fn record(&self, session: &Shared, notice: &LifecycleNotice) {
         for scope in &notice.scopes {
             let granted = grant_launch(
@@ -199,7 +208,11 @@ impl Link {
             let Err(why) = granted else {
                 continue;
             };
-            if notice.rom.is_empty() {
+            if notice.regrant {
+                eprintln!(
+                    "ruya-session: the launch record of {scope} was not taken again ({why}): it runs on"
+                );
+            } else if notice.rom.is_empty() {
                 eprintln!("ruya-session: no launch record of {scope} ({why}): it runs without one");
             } else {
                 eprintln!(
@@ -371,6 +384,34 @@ async fn join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
     })
     .await;
     outputs.into_iter().flatten().collect()
+}
+
+/// Follows Platform1's owner (`NameOwnerChanged`) for as long as the bus lasts: each new owner
+/// (a start or restart of ruya-platform) holds no launch record, so the core queues the open
+/// ones again (`Session::platform_owner_changed`, ADR-048 A15 amendment k.1). An owner that left
+/// ("") changes nothing.
+pub async fn watch_platform(connection: Connection, session: Shared) {
+    let stream = match owner_rule(PLATFORM_NAME) {
+        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
+        Err(err) => Err(err),
+    };
+    let mut owners = match stream {
+        Ok(stream) => stream,
+        Err(err) => return eprintln!("ruya-session: cannot follow Platform1's owner: {err}"),
+    };
+    while let Some(msg) = futures_lite::StreamExt::next(&mut owners).await {
+        let new = msg.ok().and_then(|m| {
+            let (_, _, new): (String, String, String) = m.body().deserialize().ok()?;
+            Some(new)
+        });
+        if new.is_some_and(|owner| !owner.is_empty()) {
+            let sent = lock(&session).platform_owner_changed();
+            eprintln!(
+                "ruya-session: Platform1 has a new owner: {sent} launch record(s) sent again"
+            );
+        }
+    }
+    eprintln!("ruya-session: the bus closed, Platform1's owner is not followed");
 }
 
 /// Starts `send_notices` on a thread of its own. When it cannot start, the outbox closes with
@@ -567,6 +608,7 @@ mod tests {
                 at: Instant::now(),
                 scopes: vec!["marker.scope".to_owned()],
                 rom: String::new(),
+                regrant: false,
             })
             .unwrap();
         let start = Instant::now();
@@ -703,6 +745,41 @@ mod tests {
         assert!(!spy.calls().iter().any(|c| c.starts_with("refuse ")));
     }
 
+    /// ADR-048 A15 amendment k.1 and k.3 (RUY-1640): after a new owner of Platform1 the run's
+    /// record goes again, behind its first grant, and the launch's end that comes later goes
+    /// after it; the re-grant is refused here, with a ROM, and the run is not stopped.
+    #[test]
+    fn a_regrant_goes_in_order_and_its_refusal_never_stops_the_run() {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn first_only() -> Reply {
+            if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+                reply("ok")
+            } else {
+                reply("invalid-argument")
+            }
+        }
+        let (seen, spy, unit, outbox, shared) =
+            launched_within(&ruya_ids::rom_item(ENTRY), first_only, NOTIFY_SLACK);
+        assert_eq!(lock(&shared).platform_owner_changed(), 1);
+        lock(&shared).on_event(UnitEvent::LaunchEnded {
+            unit: unit.clone(),
+            scope: SCOPE_A.to_owned(),
+        });
+        drained(&seen, &outbox, &unit);
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls.len(), 4, "grant, grant again, end, marker: {calls:?}");
+        assert_eq!(
+            calls[..3],
+            [grant_of(ENTRY), grant_of(ENTRY), end_of(SCOPE_A)]
+        );
+        assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+        assert!(
+            !spy.calls().iter().any(|c| c.starts_with("refuse ")),
+            "a refused re-grant stops nothing: {:?}",
+            spy.calls()
+        );
+    }
+
     /// How long after `start` the spawner was told to stop `unit` (within 10 s).
     fn stopped_after(spy: &FakeSpawner, unit: &str, start: Instant) -> Duration {
         let stop = format!("stop {unit}");
@@ -777,6 +854,7 @@ mod tests {
                 at: Instant::now(),
                 scopes: vec!["marker.scope".to_owned()],
                 rom: String::new(),
+                regrant: false,
             })
             .unwrap();
         assert_eq!(

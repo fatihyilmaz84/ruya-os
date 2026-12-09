@@ -9,10 +9,16 @@
 //!   ([`Grants::bind`]), whether its first connection is identified before the record came (the
 //!   door binds it at once and tells the instance, `Roms.HeldChanged`) or after; another instance
 //!   of the same app never binds it. Its ROM is held only once it bound. An identified instance
-//!   of another app drops it. A record ends unbound after [`PENDING_FOR`]; a bound one at the
-//!   first of the launch's end (`Manage.EndLaunch`, [`Grants::launch_ended`]: the run unit or the
-//!   scope has ended, ADR-048 A15 amendment e), the instance's end or the profile's. A second
-//!   record for a live one's scope is refused, never a replacement.
+//!   of another app drops it. A record, bound or not, ends at the first of the launch's end
+//!   (`Manage.EndLaunch`, [`Grants::launch_ended`]: the run unit or the scope has ended, ADR-048
+//!   A15 amendment e), the instance's end or the profile's; there is no wait limit (amendment k.4).
+//!   The same record again (same app, same ROM) changes nothing ([`Recorded::Same`]: a re-grant
+//!   after a restart, amendment k.2); a different one for a live record's scope is refused, never
+//!   a replacement. A scope whose launch or instance has ended takes no record again
+//!   ([`Recorded::Ended`]): a `GrantLaunch` that its sender gave up on can land after the
+//!   `EndLaunch` or the "ended" sent behind it, and must not hold the launch ROM again. The last
+//!   [`ENDED_KEPT`] such scopes are kept; a Flatpak instance id is not reused while its instance
+//!   lives, and after it only by a random 32-bit draw (amendment k.4).
 //! - An instance's grants: ROM ids (a launch, a pick) and keys ("Only this time" on the permission
 //!   card). A ROM id is that one ROM: it never implies a key, so a pick never becomes a library
 //!   grant. Each instance holds at most [`MAX_PER_INSTANCE`] of each. The launch ROM is kept apart
@@ -25,17 +31,18 @@
 //!   stops new OpenRom calls; RUY-1307); a pick's is held under no key and stays, and so does the
 //!   launch ROM, which only the launch's end takes.
 //!
-//! Pure; time is passed in.
+//! Pure.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::identity::Identity;
 
-/// How long a launch record waits for its instance's first identified connection.
-pub const PENDING_FOR: Duration = Duration::from_secs(60);
 /// The most ROM ids, and the most keys, one instance holds.
 pub const MAX_PER_INSTANCE: usize = 256;
+/// How many ended scopes are kept to refuse a late `GrantLaunch` of theirs ([`Recorded::Ended`]):
+/// such a grant lands within the seconds its sender's timeout allows, long before this many runs
+/// have ended after it.
+pub const ENDED_KEPT: usize = 256;
 
 /// (profile, scope).
 type Instance = (String, String);
@@ -46,8 +53,22 @@ struct Record {
     app_id: String,
     /// The ROM entry id it was started with; `None` for a launch without one.
     rom: Option<String>,
-    /// When it ends unbound; `None` once it bound to its instance.
-    until: Option<Instant>,
+    /// It bound to its instance ([`Grants::bind`]).
+    bound: bool,
+}
+
+/// What [`Grants::launch`] did with a launch record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    /// It is the scope's record now.
+    New,
+    /// The scope's live record is the same (app and ROM): nothing changed (ADR-048 A15
+    /// amendment k.2).
+    Same,
+    /// The scope's live record differs: refused, the live one stays.
+    Differs,
+    /// The scope's launch or instance has ended: refused (a late grant).
+    Ended,
 }
 
 /// What [`Grants::bind`] did.
@@ -96,6 +117,8 @@ pub struct Grants {
     /// The launch records, by (profile, scope): the instances the console launched.
     records: BTreeMap<Instance, Record>,
     held: BTreeMap<Instance, Held>,
+    /// The last [`ENDED_KEPT`] scopes whose launch or instance ended, oldest first.
+    ended: VecDeque<Instance>,
 }
 
 fn instance(id: &Identity) -> Instance {
@@ -105,36 +128,40 @@ fn instance(id: &Identity) -> Instance {
 impl Grants {
     /// The launch record of the instance `scope` of `app_id` in `profile`, started with the ROM
     /// `rom` (`None`: without one); the caller checked that `scope` is an instance scope of
-    /// `app_id`. False, and nothing changed, when that scope has a live record already.
+    /// `app_id`. Only [`Recorded::New`] changed anything.
     pub fn launch(
         &mut self,
         profile: &str,
         app_id: &str,
         scope: &str,
         rom: Option<&str>,
-        now: Instant,
-    ) -> bool {
-        self.expire(now);
+    ) -> Recorded {
         let key = (profile.to_owned(), scope.to_owned());
-        if self.records.contains_key(&key) {
-            return false;
+        if let Some(live) = self.records.get(&key) {
+            return if live.app_id == app_id && live.rom.as_deref() == rom {
+                Recorded::Same
+            } else {
+                Recorded::Differs
+            };
+        }
+        if self.ended.contains(&key) {
+            return Recorded::Ended;
         }
         self.records.insert(
             key,
             Record {
                 app_id: app_id.to_owned(),
                 rom: rom.map(str::to_owned),
-                until: Some(now + PENDING_FOR),
+                bound: false,
             },
         );
-        true
+        Recorded::New
     }
 
     /// The instance `id` is identified (a new connection of it, or a record that came for an
     /// instance identified before): its unbound launch record binds to it, and the record's ROM
     /// is held from now on. The one way a record binds; a record of another app is dropped.
-    pub fn bind(&mut self, id: &Identity, now: Instant) -> Bound {
-        self.expire(now);
+    pub fn bind(&mut self, id: &Identity) -> Bound {
         let key = instance(id);
         let Some(record) = self.records.get_mut(&key) else {
             return Bound::Nothing;
@@ -143,7 +170,7 @@ impl Grants {
             self.records.remove(&key);
             return Bound::Dropped;
         }
-        if record.until.take().is_none() {
+        if std::mem::replace(&mut record.bound, true) {
             return Bound::Nothing;
         }
         let rom = record.rom.clone();
@@ -261,6 +288,7 @@ impl Grants {
     pub fn instance_ended(&mut self, profile: &str, scope: &str) -> usize {
         let key = (profile.to_owned(), scope.to_owned());
         self.records.remove(&key);
+        self.mark_ended(&key);
         self.held
             .remove(&key)
             .map_or(0, |h| h.rom_count() + h.keys.len())
@@ -271,9 +299,11 @@ impl Grants {
     /// and the launch ROM, and nothing else (a pick, a `hash` grant or a key of the same instance
     /// stays, until the instance ends). True when the ROM ids it holds shrank (its connections
     /// are told, `Roms.HeldChanged`); nothing of another profile's instance of that scope name.
+    /// The scope takes no record again ([`Recorded::Ended`]).
     pub fn launch_ended(&mut self, profile: &str, scope: &str) -> bool {
         let key = (profile.to_owned(), scope.to_owned());
         self.records.remove(&key);
+        self.mark_ended(&key);
         let Some(held) = self.held.get_mut(&key) else {
             return false;
         };
@@ -291,12 +321,19 @@ impl Grants {
     pub fn profile_gone(&mut self, profile: &str) {
         self.records.retain(|(p, _), _| p != profile);
         self.held.retain(|(p, _), _| p != profile);
+        self.ended.retain(|(p, _)| p != profile);
     }
 
-    /// The unbound records whose wait ran out end.
-    fn expire(&mut self, now: Instant) {
-        self.records
-            .retain(|_, r| r.until.is_none_or(|until| now < until));
+    /// The launch or the instance of `key` has ended: it takes no record again. The oldest of
+    /// more than [`ENDED_KEPT`] is forgotten.
+    fn mark_ended(&mut self, key: &Instance) {
+        if self.ended.contains(key) {
+            return;
+        }
+        if self.ended.len() == ENDED_KEPT {
+            self.ended.pop_front();
+        }
+        self.ended.push_back(key.clone());
     }
 
     /// How many launch records there are, bound or waiting (for the tests and the log).
@@ -325,8 +362,8 @@ mod tests {
     }
 
     /// `launch` of the instance `i` with `rom`.
-    fn record(g: &mut Grants, i: &Identity, rom: Option<&str>, now: Instant) -> bool {
-        g.launch(&i.profile, &i.app_id, &i.scope, rom, now)
+    fn record(g: &mut Grants, i: &Identity, rom: Option<&str>) -> Recorded {
+        g.launch(&i.profile, &i.app_id, &i.scope, rom)
     }
 
     /// ADR-048 A15.4 (RUY-1455): the record is the instance's, by (profile, scope). Another
@@ -334,7 +371,6 @@ mod tests {
     /// second run, or one started outside the console), a portal or zypak sub-sandbox's scope.
     #[test]
     fn a_launch_record_binds_to_its_instance_only() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let (launched, before, after, sub) = (
             id("p1", APP, "2"),
@@ -342,14 +378,14 @@ mod tests {
             id("p1", APP, "3"),
             id("p1", APP, "4"),
         );
-        assert!(record(&mut g, &launched, Some(ROM_A), t0));
+        assert_eq!(record(&mut g, &launched, Some(ROM_A)), Recorded::New);
         for other in [&before, &after, &sub, &id("p2", APP, "2")] {
-            assert_eq!(g.bind(other, t0), Bound::Nothing, "{other:?}");
+            assert_eq!(g.bind(other), Bound::Nothing, "{other:?}");
             assert!(!g.holds_rom(other, ROM_A), "{other:?}");
         }
-        assert_eq!(g.bind(&launched, t0), Bound::Record(Some(ROM_A.to_owned())));
+        assert_eq!(g.bind(&launched), Bound::Record(Some(ROM_A.to_owned())));
         assert!(g.holds_rom(&launched, ROM_A));
-        assert_eq!(g.bind(&launched, t0), Bound::Nothing, "bound once");
+        assert_eq!(g.bind(&launched), Bound::Nothing, "bound once");
         assert_eq!(
             g.records_len(),
             1,
@@ -360,85 +396,126 @@ mod tests {
 
     #[test]
     fn a_launch_without_a_rom_is_a_record_that_holds_nothing() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let i = id("p1", APP, "2");
-        assert!(record(&mut g, &i, None, t0));
-        assert_eq!(g.bind(&i, t0), Bound::Record(None));
+        assert_eq!(record(&mut g, &i, None), Recorded::New);
+        assert_eq!(g.bind(&i), Bound::Record(None));
         assert!(g.held_roms(&i).is_empty());
         assert_eq!(g.records_len(), 1);
     }
 
     #[test]
     fn a_record_of_another_app_is_dropped_by_the_identified_instance() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let i = id("p1", APP, "2");
         // The door checks the scope against the app; the record keeps the app it was given, and
         // an instance identified as another app under that scope drops it.
-        assert!(g.launch("p1", "org.example.Other", &i.scope, Some(ROM_A), t0));
-        assert_eq!(g.bind(&i, t0), Bound::Dropped);
+        assert_eq!(
+            g.launch("p1", "org.example.Other", &i.scope, Some(ROM_A)),
+            Recorded::New
+        );
+        assert_eq!(g.bind(&i), Bound::Dropped);
         assert!(!g.holds_rom(&i, ROM_A));
         assert_eq!(g.records_len(), 0);
     }
 
+    /// ADR-048 A15 amendment k.2 (RUY-1640): the same record again, waiting or bound, is
+    /// `Same` and changes nothing (no second bind, so no `HeldChanged`); one that differs in the
+    /// app or the ROM is refused and the live record stays as it was.
     #[test]
-    fn a_second_record_for_a_live_scope_is_refused_and_swaps_nothing() {
-        let t0 = Instant::now();
+    fn the_same_record_again_changes_nothing_and_a_different_one_is_refused() {
         let mut g = Grants::default();
-        let i = id("p1", APP, "2");
-        assert!(record(&mut g, &i, Some(ROM_A), t0));
-        assert!(!record(&mut g, &i, Some(ROM_B), t0), "waiting");
-        assert_eq!(g.bind(&i, t0), Bound::Record(Some(ROM_A.to_owned())));
-        assert!(!record(&mut g, &i, Some(ROM_B), t0), "bound");
+        let (i, plain) = (id("p1", APP, "2"), id("p1", APP, "3"));
+        assert_eq!(record(&mut g, &i, Some(ROM_A)), Recorded::New);
+        assert_eq!(record(&mut g, &i, Some(ROM_A)), Recorded::Same, "waiting");
+        assert_eq!(record(&mut g, &i, Some(ROM_B)), Recorded::Differs);
+        assert_eq!(record(&mut g, &i, None), Recorded::Differs);
+        assert_eq!(
+            g.launch("p1", "org.example.Other", &i.scope, Some(ROM_A)),
+            Recorded::Differs
+        );
+        assert_eq!(g.bind(&i), Bound::Record(Some(ROM_A.to_owned())));
+        assert_eq!(record(&mut g, &i, Some(ROM_A)), Recorded::Same, "bound");
+        assert_eq!(g.bind(&i), Bound::Nothing, "no second bind");
+        assert_eq!(record(&mut g, &i, Some(ROM_B)), Recorded::Differs);
         assert!(g.holds_rom(&i, ROM_A) && !g.holds_rom(&i, ROM_B));
-        // Its end frees the scope (a scope name is not reused while it lives).
-        g.instance_ended("p1", &i.scope);
-        assert!(record(&mut g, &i, Some(ROM_B), t0));
+        assert_eq!(g.held_roms(&i), [ROM_A]);
+        // "" equals "": a record without a ROM is the same as itself, never one with a ROM.
+        assert_eq!(record(&mut g, &plain, None), Recorded::New);
+        assert_eq!(record(&mut g, &plain, None), Recorded::Same);
+        assert_eq!(record(&mut g, &plain, Some(ROM_A)), Recorded::Differs);
+        assert_eq!(g.records_len(), 2);
     }
 
+    /// RUY-1640 (lead review): a grant that lands after the end of its own launch, or of its
+    /// instance, is refused, so a late `GrantLaunch` never holds the launch ROM again; another
+    /// profile's scope of that name is not affected; only the last `ENDED_KEPT` are kept.
     #[test]
-    fn an_unbound_launch_record_ends_after_sixty_seconds() {
-        let t0 = Instant::now();
+    fn an_ended_scope_takes_no_record_again() {
         let mut g = Grants::default();
-        let late = id("p1", APP, "2");
-        assert!(record(&mut g, &late, Some(ROM_A), t0));
-        assert_eq!(g.bind(&late, t0 + PENDING_FOR), Bound::Nothing);
-        assert!(!g.holds_rom(&late, ROM_A));
+        let (launch, inst, other) = (id("p1", APP, "2"), id("p1", APP, "3"), id("p2", APP, "2"));
+        assert!(!g.launch_ended("p1", &launch.scope), "before its grant");
+        assert_eq!(record(&mut g, &launch, Some(ROM_A)), Recorded::Ended);
+        assert_eq!(g.bind(&launch), Bound::Nothing);
+        assert!(!g.holds_rom(&launch, ROM_A));
+        assert_eq!(record(&mut g, &inst, Some(ROM_A)), Recorded::New);
+        g.bind(&inst);
+        g.instance_ended("p1", &inst.scope);
+        assert_eq!(record(&mut g, &inst, Some(ROM_A)), Recorded::Ended);
+        assert_eq!(record(&mut g, &other, Some(ROM_A)), Recorded::New);
+        assert_eq!(g.records_len(), 1);
+        // Two ended so far: the oldest is forgotten once ENDED_KEPT have ended after it.
+        for n in 0..ENDED_KEPT - 2 {
+            g.launch_ended("p1", &id("p1", APP, &format!("{}", 100 + n)).scope);
+        }
+        assert_eq!(record(&mut g, &launch, None), Recorded::Ended, "still kept");
+        g.launch_ended("p1", &id("p1", APP, "99").scope);
+        assert_eq!(record(&mut g, &launch, None), Recorded::New);
+        // The profile's end forgets its ended scopes with the rest.
+        g.profile_gone("p1");
+        assert_eq!(record(&mut g, &inst, None), Recorded::New);
+    }
+
+    /// ADR-048 A15 amendment k.4 (RUY-1640): there is no wait limit. An unbound record lives
+    /// until the launch's end, the instance's end or the profile's end, however long its
+    /// instance takes to call (`Grants` takes no time at all; the door's test waits 10 x 60 s).
+    #[test]
+    fn an_unbound_record_ends_at_the_launch_end_or_the_profile_end_only() {
+        let mut g = Grants::default();
+        let (ended, gone) = (id("p1", APP, "2"), id("p1", APP, "3"));
+        assert_eq!(record(&mut g, &ended, Some(ROM_A)), Recorded::New);
+        assert_eq!(record(&mut g, &gone, Some(ROM_A)), Recorded::New);
+        assert_eq!(g.records_len(), 2);
+        assert!(!g.launch_ended("p1", &ended.scope), "nothing was held");
+        assert_eq!(g.bind(&ended), Bound::Nothing);
+        assert_eq!(g.records_len(), 1);
+        g.profile_gone("p1");
+        assert_eq!(g.bind(&gone), Bound::Nothing);
         assert_eq!(g.records_len(), 0);
-        let just = id("p1", APP, "3");
-        assert!(record(&mut g, &just, Some(ROM_A), t0));
-        assert_eq!(
-            g.bind(&just, t0 + PENDING_FOR - Duration::from_millis(1)),
-            Bound::Record(Some(ROM_A.to_owned()))
-        );
-        // A bound record does not run out.
-        assert!(!record(&mut g, &just, None, t0 + PENDING_FOR * 10));
     }
 
     /// ADR-048 A15 amendment e (RUY-1630): the launch's end takes the record and its ROM, and is
-    /// idempotent; the scope takes a new record after it; an unbound record ends too.
+    /// idempotent; an unbound record ends too.
     #[test]
     fn the_launch_end_takes_the_record_and_its_rom() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
-        let i = id("p1", APP, "2");
-        assert!(record(&mut g, &i, Some(ROM_A), t0));
-        g.bind(&i, t0);
+        let (i, waiting, plain) = (id("p1", APP, "2"), id("p1", APP, "3"), id("p1", APP, "4"));
+        assert_eq!(record(&mut g, &i, Some(ROM_A)), Recorded::New);
+        g.bind(&i);
         assert!(g.launch_ended("p1", &i.scope), "the held set shrank");
         assert!(!g.holds_rom(&i, ROM_A) && g.held_roms(&i).is_empty());
         assert_eq!(g.records_len(), 0);
         assert!(!g.launch_ended("p1", &i.scope), "twice: nothing more");
         assert_eq!(g.records_len(), 0);
-        assert!(record(&mut g, &i, Some(ROM_B), t0), "a new record is taken");
         // An unbound record ends as well: it never binds.
-        assert!(!g.launch_ended("p1", &i.scope), "nothing was held");
-        assert_eq!(g.bind(&i, t0), Bound::Nothing);
-        assert!(!g.holds_rom(&i, ROM_B));
+        assert_eq!(record(&mut g, &waiting, Some(ROM_B)), Recorded::New);
+        assert!(!g.launch_ended("p1", &waiting.scope), "nothing was held");
+        assert_eq!(g.bind(&waiting), Bound::Nothing);
+        assert!(!g.holds_rom(&waiting, ROM_B));
         // A launch without a ROM shrinks nothing.
-        assert!(record(&mut g, &i, None, t0));
-        g.bind(&i, t0);
-        assert!(!g.launch_ended("p1", &i.scope));
+        assert_eq!(record(&mut g, &plain, None), Recorded::New);
+        g.bind(&plain);
+        assert!(!g.launch_ended("p1", &plain.scope));
         assert_eq!(g.records_len(), 0);
     }
 
@@ -448,12 +525,11 @@ mod tests {
     #[test]
     fn the_launch_end_leaves_a_pick_a_hash_grant_and_another_profile() {
         let key = "rom.0123456789abcdef0123456789abcdef01234567";
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let (picked, hashed, other) = (id("p1", APP, "2"), id("p1", APP, "3"), id("p2", APP, "2"));
         for i in [&picked, &hashed, &other] {
-            assert!(record(&mut g, i, Some(ROM_A), t0));
-            g.bind(i, t0);
+            assert_eq!(record(&mut g, i, Some(ROM_A)), Recorded::New);
+            g.bind(i);
         }
         assert!(g.grant_roms(&picked, &[ROM_A.to_owned()]));
         assert!(g.grant_key(&picked, "roms.snes"));
@@ -476,11 +552,10 @@ mod tests {
     /// The launch ROM and the same id picked count once against [`MAX_PER_INSTANCE`].
     #[test]
     fn the_launch_rom_counts_once() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let i = id("p1", APP, "2");
-        assert!(record(&mut g, &i, Some(ROM_A), t0));
-        g.bind(&i, t0);
+        assert_eq!(record(&mut g, &i, Some(ROM_A)), Recorded::New);
+        g.bind(&i);
         let mut roms: Vec<String> = (1..MAX_PER_INSTANCE).map(|n| format!("{n:032x}")).collect();
         assert!(g.grant_roms(&i, &roms));
         assert!(
@@ -533,11 +608,10 @@ mod tests {
 
     #[test]
     fn the_end_of_the_instance_ends_its_grants_and_no_other() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let (a, b) = (id("p1", APP, "2"), id("p1", APP, "3"));
-        assert!(record(&mut g, &a, Some(ROM_A), t0));
-        g.bind(&a, t0);
+        assert_eq!(record(&mut g, &a, Some(ROM_A)), Recorded::New);
+        g.bind(&a);
         g.grant_key(&a, "roms.snes");
         g.grant_roms(&b, &[ROM_B.to_owned()]);
         assert_eq!(g.instance_ended("p1", &a.scope), 2);
@@ -555,16 +629,15 @@ mod tests {
 
     #[test]
     fn a_profile_that_goes_takes_its_grants() {
-        let t0 = Instant::now();
         let mut g = Grants::default();
         let (a, other) = (id("p1", APP, "2"), id("p2", APP, "2"));
         g.grant_roms(&a, &[ROM_A.to_owned()]);
         g.grant_roms(&other, &[ROM_A.to_owned()]);
         let waiting = id("p1", APP, "9");
-        assert!(record(&mut g, &waiting, Some(ROM_B), t0));
+        assert_eq!(record(&mut g, &waiting, Some(ROM_B)), Recorded::New);
         g.profile_gone("p1");
         assert!(!g.holds_rom(&a, ROM_A));
-        assert_eq!(g.bind(&waiting, t0), Bound::Nothing, "the record too");
+        assert_eq!(g.bind(&waiting), Bound::Nothing, "the record too");
         assert_eq!(g.records_len(), 0);
         assert!(g.holds_rom(&other, ROM_A));
     }

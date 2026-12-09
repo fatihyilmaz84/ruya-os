@@ -9,7 +9,9 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 services), each "refused <what> <error name>" or "REACHED <what> <reply>"; when roms.json is
                 beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307); then
                 "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
-                Stopping it calls SaveDone ("savedone <status>"). Runs until it is stopped, or 900 s.
+                Stopping it calls SaveDone ("savedone <status>"); when the check makes "askheld" beside LOG
+                it removes it and lists what it holds again, "held ..." (its first call to a restarted
+                Platform1, RUY-1640). Runs until it is stopped, or 900 s.
   register      one Register, prints "register <status>" or "register error <error name>".
   helper SOCK UID  one request to the identity helper's socket (RUY-1129, ADR-022 decision 4) with this
                 process's own pidfd, for UID: connects, holds the connection 2 s first (so the check can read
@@ -205,9 +207,13 @@ def app(log_path):
         rp = roms_probe()
         roms(rp, rp.Conn(), data, log)
     log.write("listening\n")
+    ask = os.path.join(data, "askheld")
     end = time.monotonic() + 900
     while time.monotonic() < end:
-        msg = bus.next_message(5)
+        msg = bus.next_message(1)
+        if os.path.exists(ask):
+            os.remove(ask)
+            log.write("held %s\n" % held(bus))
         if msg is None:
             continue
         kind, fields, body = msg

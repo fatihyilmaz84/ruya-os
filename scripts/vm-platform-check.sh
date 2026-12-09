@@ -48,7 +48,10 @@
 # lists exactly that entry (at once, or after Roms.HeldChanged when the record, sent once ruya-session identified
 # A's scope, came after A's first call: RUY-1455), the door's journal has exactly one "launch record of A (rom
 # <id>)" bound to A's scope, ListRunning names the ROM as A's item; a second LaunchItem is "already-running" with
-# no second record; after 14 s reported in front (ReportPresence), a process of the profile joined into A's scope
+# no second record; ruya-platform restarted with A live gets the record again from ruya-session, and A's first call
+# 65 s later finds the ROM held (a second bind); ruya-session restarted adopts A with rom:<id> (its unit's
+# Description) and the door logs "the same launch record of A again (rom <id>), kept" (RUY-1640, ADR-048 A15
+# amendment k); after 14 s reported in front (ReportPresence), a process of the profile joined into A's scope
 # (AttachProcessesToUnit in the user manager) and A's run unit stopped, the door logs "the launch ended, its rom
 # dropped" for A's scope, A hears HeldChanged and lists nothing, and the run is still listed (RUY-1630, ADR-048 A15
 # amendment e); after a Stop, ListSessions names the ROM and the door logs "ended, 0 grant(s) dropped". The
@@ -144,6 +147,9 @@ roms_check="${PLAT_ROMS_CHECK:-$here/vm-roms-check.sh}"
 presence_every="${PLAT_PRESENCE_EVERY:-2}"
 # romlaunch: how many seconds A has to list its ROM (at its start, or after HeldChanged; RUY-1455).
 held_wait="${PLAT_HELD_WAIT:-30}"
+# romlaunch: how many seconds A's first call waits after the restart of ruya-platform (over the 60 s an unbound
+# record waited before RUY-1640).
+restart_wait="${PLAT_RESTART_WAIT:-65}"
 roms_coll="${PLAT_ROMS_COLL:-/var/lib/ruyaos/roms}"
 # sandbox: the console's global Flatpak override, its link in /var, the profiles' empty Flatpak user folder,
 # the fixture app that asks for every withdrawn permission, and how long Steam gets to start.
@@ -591,6 +597,7 @@ check_romlaunch() {
     out="$(item_as_shell "$rl_item")"
     [ "$out" = 'ss "already-running" ""' ] && ok "LaunchItem while A runs: already-running" || bad "LaunchItem while A runs: $out"
     [ "$(grants_since "$t0" "$one")" = 1 ] && ok "still one launch record" || bad "launch records with $one after already-running: $(grants_since "$t0" "$one")"
+    romlaunch_restarts "$sa" "$t0" "$one"
 
     echo "--- play time names the ROM, the run's end drops the grant"
     # The probe has no window: the check reports A in front, as the shell would, for 14 s (10 s count).
@@ -611,6 +618,55 @@ check_romlaunch() {
     done
     door_since "$t0" | grep -qF "ruya-platform: $pid $sa ended, 0 grant(s) dropped" \
         && ok "A's run ended: nothing was left to drop" || bad "no '$pid $sa ended, 0 grant(s) dropped' in the door's journal"
+}
+
+# The door's journal since $1: how many binds of a launch record with ROM $2 (RUY-1640).
+binds_since() { door_since "$1" | grep -cF ": its launch record is bound (rom $2)"; }
+# How many of A's probe lines are a ListRoms("held").
+held_count() { grep -c '^held ' "$(log_of "$appa")" 2>/dev/null; }
+
+# RUY-1640 (ADR-048 A15 amendment k): the launch record survives a restart of either service, with A's ROM run live
+# on A's scope $1 (the journal counted from $2, the ROM $3). ruya-platform restarts: ruya-session sends the record
+# again to the new owner (a second "launch record of A (rom <id>)"), and A's first call to it, more than 60 s later
+# (the probe's "askheld"), still finds the ROM held and binds the record (no wait limit, k.4). ruya-session restarts:
+# it adopts A's run with the item its unit's Description carries (k.5), so Session1 lists rom:<id> again, and its
+# grant at the adoption's identify is the same record, which the door keeps and answers ok (k.2).
+romlaunch_restarts() {
+    local sa="$1" t0="$2" one="$3" n out before
+    echo "--- ruya-platform restarts with A's ROM run live: the record comes again and waits without a limit"
+    systemctl restart ruya-platform.service </dev/null 2>&1 | cat >/dev/null
+    n=0; until [ "$(grants_since "$t0" "$one")" = 2 ] || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
+    [ "$(grants_since "$t0" "$one")" = 2 ] && ok "ruya-session sent A's record again to the new ruya-platform" \
+        || bad "launch records with $one after the restart of ruya-platform: $(grants_since "$t0" "$one"), want 2"
+    sleep "$restart_wait"
+    before="$(held_count)"
+    touch "$(dirname "$(log_of "$appa")")/askheld"
+    n=0; until [ "$(held_count)" -gt "$before" ] || [ "$n" -ge "$held_wait" ]; do sleep 1; n=$((n + 1)); done
+    out="$(grep '^held ' "$(log_of "$appa")" 2>/dev/null | tail -1)"
+    [ "$(held_count)" -gt "$before" ] && [ "$out" = "held ok $one" ] \
+        && ok "A's first call $restart_wait s after the restart finds $one held" \
+        || bad "A's first ListRoms(\"held\") $restart_wait s after the restart of ruya-platform: '$out', want 'held ok $one'"
+    [ "$(binds_since "$t0" "$one")" = 2 ] && ok "the record sent again bound to A's instance $sa" \
+        || bad "binds of the record with $one: $(binds_since "$t0" "$one"), want 2"
+
+    echo "--- ruya-session restarts: A's run is adopted with its ROM item and the same record is kept"
+    systemctl restart ruya-session.service </dev/null 2>&1 | cat >/dev/null
+    n=0
+    until as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$rl_item\"" || [ "$n" -ge 30 ]; do
+        sleep 1; n=$((n + 1))
+    done
+    out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1)"
+    echo "$out" | grep -qF "\"$rl_item\"" && ok "Session1 lists A's adopted run with $rl_item" \
+        || bad "ListRunning after the restart of ruya-session has no $rl_item: $out"
+    n=0
+    until door_since "$t0" | grep -qF "ruya-platform: $pid $sa: the same launch record of $appa again (rom $one), kept" || [ "$n" -ge 20 ]; do
+        sleep 1; n=$((n + 1))
+    done
+    door_since "$t0" | grep -qF "ruya-platform: $pid $sa: the same launch record of $appa again (rom $one), kept" \
+        && ok "the door answered the adopted run's identical record ok and kept its own" \
+        || bad "no '$pid $sa: the same launch record of $appa again (rom $one), kept' in the door's journal"
+    [ "$(grants_since "$t0" "$one")" = 2 ] && ok "no new record: the same one" \
+        || bad "launch records with $one after the restart of ruya-session: $(grants_since "$t0" "$one"), want 2"
 }
 
 # The last two of A's probe lines that are a HeldChanged or a ListRoms("held"), joined by '|'.
