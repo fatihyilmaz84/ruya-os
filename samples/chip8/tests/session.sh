@@ -85,6 +85,16 @@ answer() {
     [ "$got" = ok ] || fail "AnswerAccess $* answered '$got', not 'ok'"
 }
 
+# launch <app> <rom-id>: the console starts the scenario app with that ROM ("" for none): the mock's
+# Launch (Platform1Mock.xml) over busctl, as no mock command does it. Waits for nothing: call it
+# after the player says it is waiting.
+launch() {
+    got=$(busctl --address="$DBUS_SESSION_BUS_ADDRESS" call org.ruyaos.Platform1Mock \
+        /org/ruyaos/Platform1Mock org.ruyaos.Platform1Mock Launch ss "$1" "$2" 2>> "$work/mock.log") ||
+        fail "the mock's Launch failed ($*)"
+    [ "$got" = 's "ok"' ] || fail "Launch $* answered '$got', not 's \"ok\"'"
+}
+
 # The collection's files: the test ROM (made from text by the Makefile), and the others.
 cp "$here/tests/test.ch8" "$work/test.ch8"
 head -c 3585 /dev/zero > "$work/big.ch8"
@@ -199,17 +209,35 @@ settle
 RUYA_MOCK_APP=other "$player" --held --headless 5 > "$work/none.log" 2>&1 || fail "the player failed holding nothing"
 has none.log "chip8: No CHIP-8 game was given to this app."
 
-# 10b. Started with nothing held (no mode): it asks for the held ROM 5 times, 600 ms apart (the
-# console may bind the launch record a few seconds late; this test does not use the mock's Launch,
-# RUY-1630), then asks the player.
+# 10b. Started by the console without a ROM (no mode; the mock's Launch with no ROM): the console
+# never sends HeldChanged, so the player waits its bound (5 s), then asks the player, who says no.
 settle
 RUYA_MOCK_APP=other "$player" --headless 5 > "$work/default.log" 2>&1 &
 player_pid=$!
+wait_for default.log "waiting up to 5 s for the console to give one"
+launch other ""
 answer deny --app org.example.Other
 finish default.log
-has default.log "(try 2 of 5 in 600 ms)"
-has default.log "(try 5 of 5 in 600 ms)"
+has default.log "chip8: No CHIP-8 game was given to this app."
 has default.log "chip8: No game was chosen, so there is nothing to play."
+lacks default.log "ROM c8"
+"$mock" fire ended 0 --app other > /dev/null 2>> "$work/mock.log" || fail "Fire ended (other) failed"
+
+# 10c. Started by the console with a ROM that it grants late: the first ListRoms holds nothing, the
+# mock's Launch binds the ROM afterwards and the console sends HeldChanged; the player reads the
+# list again on the signal and plays, without asking the player (no request is waiting). The
+# player's earlier picks end first (Fire ended), so it holds nothing when it starts.
+"$mock" fire ended 0 > /dev/null 2>> "$work/mock.log" || fail "Fire ended (player) failed"
+settle
+"$player" --headless 60 > "$work/late.log" 2>&1 &
+player_pid=$!
+wait_for late.log "waiting up to 5 s for the console to give one"
+launch player "$test_id"
+wait_for late.log "ROM $test_id: 418 bytes"
+finish late.log
+has late.log "display hash: $hash60 after 60 frames"
+lacks late.log "No game was chosen"
+"$mock" fire ended 0 > /dev/null 2>> "$work/mock.log" || fail "Fire ended (player) failed"
 
 # 11. Files that are not CHIP-8 programs: said in plain words, exit 0, nothing run.
 for case in "$big_id|That game is too big for CHIP-8 (3584 bytes at most)." \

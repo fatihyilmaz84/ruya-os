@@ -15,7 +15,7 @@ CHIP-8 is the system `chip8` of the console's `systems.toml` (the extension `.ch
 | What the guide asks | Where it is here |
 |---|---|
 | Ask for a ROM (`pick`), set up the `RomAccessResponse` match first, `cancelled` is every no | `door_pick` in `src/door.c` |
-| Take the ROM the app was started with: `ListRoms("held")`, then `OpenRom`. Started with nothing held, ask again four times, 600 ms apart, before asking the player (the launch record may bind a few seconds after start; `get_rom`; following the `HeldChanged` signal will replace it, RUY-1630; the developer mock's `Launch` makes a late record, which this sample's test does not use yet, so the retry is only tested as far as "nothing held") | `door_held`, `open_rom`, `get_rom` |
+| Take the ROM the app was started with: `ListRoms("held")`, then `OpenRom`. Started with nothing held, wait for the `HeldChanged` signal (the launch record may bind a few seconds after start), read the list again when it comes, and ask the player when 5 seconds pass without it (a launch without a ROM never gets the signal); the handler is set up before the first `ListRoms`, so a bind in between is not missed | `door_held_wait`, `door_held`, `open_rom`, `get_rom` |
 | `hash` requests (ask for a ROM you know by its SHA-1) | not demonstrated: the sample does `pick` and held; see [ROMs](../../docs/developers/roms.md) |
 | Read the member from its fd (never a path), refuse what does not fit | `open_rom` |
 | Say a plain sentence when there is no ROM, then leave with exit 0 | `show_message` in `src/main.c` |
@@ -77,13 +77,13 @@ CC0 1.0 (public domain, SPDX `CC0-1.0`): copy any file, change it, ship it, no a
 
 ## Build and test
 
-On Linux, with a C compiler, `pkg-config`, SDL3 (`SDL3-devel` on Fedora), sd-bus (`systemd-devel`) and `dbus-run-session` (`dbus-daemon`). The player's test needs the mock from this repository, built once:
+On Linux, with a C compiler, `pkg-config`, SDL3 (`SDL3-devel` on Fedora), sd-bus (`systemd-devel`), `busctl` (`systemd`; the test starts the mock's late `Launch` with it) and `dbus-run-session` (`dbus-daemon`). The player's test needs the mock from this repository, built once:
 
 ```sh
 (cd ../../services && cargo build -p ruya-platform --features dev-mock --bin ruya-platform-mock)
 make test
 ```
 
-`make test` builds the test ROM from its text, runs the machine's test (each instruction and quirk, the timers, the save and restore, the test ROM's digits and the display's hash after 60 frames, the box held at each edge with one whole box on screen after every frame), then the player headless with no Platform service (it says so and leaves with exit 0), and against the mock on a private bus: a pick answered "only this time" and the display's hash after 60 frames; the ROM it holds read again without asking, with its save restored; 30 frames, a stop and 30 more equal to 60 in one go; a damaged save falling back to the `.bak`; `Stopping` answered with a save and `SaveDone`; SIGTERM saving; the player saying no; the app stopped before the player answered; nothing held; and a ROM that is too big, empty, a two-file set, or exactly the largest size. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
+`make test` builds the test ROM from its text, runs the machine's test (each instruction and quirk, the timers, the save and restore, the test ROM's digits and the display's hash after 60 frames, the box held at each edge with one whole box on screen after every frame), then the player headless with no Platform service (it says so and leaves with exit 0), and against the mock on a private bus: a pick answered "only this time" and the display's hash after 60 frames; the ROM it holds read again without asking, with its save restored; 30 frames, a stop and 30 more equal to 60 in one go; a damaged save falling back to the `.bak`; `Stopping` answered with a save and `SaveDone`; SIGTERM saving; the player saying no; the app stopped before the player answered; nothing held; a launch with no ROM, which waits its 5 seconds and then asks the player; a launch whose ROM the mock grants late (`Launch`), which the app reads on `HeldChanged` and plays without asking; and a ROM that is too big, empty, a two-file set, or exactly the largest size. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
 
 As a Flatpak: `flatpak-builder` with `org.ruyaos.samples.Chip8.json` (it runs the machine's test; its permissions are the window, the controller, the sound and `--system-talk-name=org.ruyaos.Platform1`, nothing else; no file access).
