@@ -78,6 +78,8 @@ RomPage {
     readonly property TextSheet filesSheet: sheetSlot.item as TextSheet
     readonly property RomFixSheet fixSheet: fixSlot.item as RomFixSheet
     modal: (filesSheet !== null && filesSheet.shown) || (fixSheet !== null && fixSheet.shown)
+    // Try again stays busy until the game's own answer is in too (RUY-1645), as the system page's does for its games.
+    reading: reader.call !== 0
     onRetried: reader.reload()
     readyHints: fixSheet?.shown ? fixSheet.modalHints
         : modal ? filesSheet.modalHints

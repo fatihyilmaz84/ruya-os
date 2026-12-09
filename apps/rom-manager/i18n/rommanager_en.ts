@@ -42,7 +42,7 @@
 <context>
     <name>RomFixSheet</name>
     <message>
-        <location filename="../qml/RomFixSheet.qml" line="+84"/>
+        <location filename="../qml/RomFixSheet.qml" line="+93"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -52,18 +52,23 @@
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+64"/>
-        <location line="+162"/>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <location line="+169"/>
         <source>Search by title</source>
         <translation>Search by title</translation>
     </message>
     <message>
-        <location line="-162"/>
+        <location line="-169"/>
         <source>Your own title</source>
         <translation>Your own title</translation>
     </message>
     <message>
-        <location line="+102"/>
+        <location line="+109"/>
         <source>Which system is it?</source>
         <translation>Which system is it?</translation>
     </message>
@@ -84,6 +89,11 @@
         <translation>No game matches that. Try fewer words.</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>No systems yet.</source>
+        <translation>No systems yet.</translation>
+    </message>
+    <message>
         <location line="+1"/>
         <source>Choose another system…</source>
         <translation>Choose another system…</translation>
@@ -99,7 +109,12 @@
         <translation>Type part of the game&apos;s name</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+28"/>
+        <source>Working…</source>
+        <translation>Working…</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>%1 · %2</source>
         <comment>A candidate&apos;s second line: its region, then its system</comment>
         <translation>%1 · %2</translation>
@@ -118,7 +133,7 @@
         <translation>Details: %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
@@ -219,7 +234,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+203"/>
+        <location line="+211"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
@@ -530,7 +545,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+86"/>
+        <location line="+87"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -565,9 +580,14 @@
         <translation>Import from USB</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>The game library is busy. Try again in a moment.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait a moment, then try again.</source>
+        <translation>Wait a moment, then try again.</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -585,12 +605,12 @@
         <translation>This profile can&apos;t import games.</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-31"/>
         <source>Still no answer. Try again in a moment.</source>
         <translation>Still no answer. Try again in a moment.</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+35"/>
         <source>Something went wrong. Try again.</source>
         <translation>Something went wrong. Try again.</translation>
     </message>

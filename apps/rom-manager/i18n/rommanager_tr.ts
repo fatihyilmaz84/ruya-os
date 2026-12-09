@@ -42,7 +42,7 @@
 <context>
     <name>RomFixSheet</name>
     <message>
-        <location filename="../qml/RomFixSheet.qml" line="+84"/>
+        <location filename="../qml/RomFixSheet.qml" line="+93"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -52,18 +52,23 @@
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+64"/>
-        <location line="+162"/>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <location line="+169"/>
         <source>Search by title</source>
         <translation>Başlığa göre ara</translation>
     </message>
     <message>
-        <location line="-162"/>
+        <location line="-169"/>
         <source>Your own title</source>
         <translation>Kendi başlığınız</translation>
     </message>
     <message>
-        <location line="+102"/>
+        <location line="+109"/>
         <source>Which system is it?</source>
         <translation>Hangi sistem?</translation>
     </message>
@@ -84,6 +89,11 @@
         <translation>Eşleşen oyun yok. Daha az sözcük deneyin.</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>No systems yet.</source>
+        <translation>Henüz sistem yok.</translation>
+    </message>
+    <message>
         <location line="+1"/>
         <source>Choose another system…</source>
         <translation>Başka bir sistem seç…</translation>
@@ -99,7 +109,12 @@
         <translation>Oyunun adının bir kısmını yazın</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+28"/>
+        <source>Working…</source>
+        <translation>Çalışıyor…</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>%1 · %2</source>
         <comment>A candidate&apos;s second line: its region, then its system</comment>
         <translation>%1 · %2</translation>
@@ -118,7 +133,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+11"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
@@ -217,7 +232,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+203"/>
+        <location line="+211"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
@@ -520,7 +535,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+86"/>
+        <location line="+87"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -555,9 +570,14 @@
         <translation>USB’den içe aktar</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>The game library is busy. Try again in a moment.</source>
         <translation>Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Wait a moment, then try again.</source>
+        <translation>Biraz bekleyin, sonra yeniden deneyin.</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -575,12 +595,12 @@
         <translation>Bu profil oyun içe aktaramaz.</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-31"/>
         <source>Still no answer. Try again in a moment.</source>
         <translation>Hâlâ yanıt yok. Biraz sonra yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+35"/>
         <source>Something went wrong. Try again.</source>
         <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
     </message>

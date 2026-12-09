@@ -5,7 +5,7 @@ import RuyaKit
 // Modal on-screen keyboard, fully controller-driven. Use it for every text input; never a
 // raw TextInput without it.
 //
-//   entry.open("Profile name", "", { maxLength: 24, mask: false, layout: "text" })
+//   entry.open("Profile name", "", { maxLength: 24, mask: false, layout: "text", allowEmpty: false })
 //   onAccepted: text => ...      onCancelled: ...
 //
 // Controller (keys from ruya-inputd): D-pad moves over the keys (wraps within a row, moves
@@ -29,6 +29,8 @@ FocusScope {
     property bool mask: false
     property string layout: "text"        // "text" | "email" | "url"
     property int maxLength: 0             // 0 = unlimited
+    // Done works on an empty field (a search whose empty answer is "everything": RUY-1634); a name or a value is never empty.
+    property bool allowEmpty: false
     property bool shown: false
 
     property bool shift: false            // one-shot: applies to the next character
@@ -40,7 +42,7 @@ FocusScope {
     readonly property var rows: layoutFor(symbols, layout, ThemeSource.language)
     readonly property var focusedKey: rows[focusRow].keys[focusCol]
     readonly property string displayText: mask ? "•".repeat(text.length) : text
-    readonly property bool canFinish: text.length > 0
+    readonly property bool canFinish: allowEmpty || text.length > 0
 
     // Focus stays on the entry itself; the focused key is part of its name.
     Accessible.role: Accessible.Dialog
@@ -79,6 +81,7 @@ FocusScope {
         entry.title = title ?? ""
         entry.titleTail = o.titleTail ?? ""
         entry.maxLength = o.maxLength ?? 0
+        entry.allowEmpty = o.allowEmpty ?? false
         entry.mask = o.mask ?? false
         entry.layout = ["text", "email", "url"].includes(o.layout) ? o.layout : "text"
         entry.text = maxLength > 0 ? (initialText ?? "").slice(0, maxLength) : (initialText ?? "")
