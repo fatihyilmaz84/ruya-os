@@ -360,7 +360,7 @@ $env:QML_IMPORT_PATH = "$PWD\shell\build-kit-win"
 & "$env:ProgramFiles\CMake\bin\cmake.exe" --build apps\rom-manager\build-win --config Release --target update_translations
 ```
 
-The manifest (`apps/rom-manager/org.ruyaos.RomManager.json`) is a draft and not built until Kit-3 (RUY-1406) gives the build the extension; `services/ruya-flatpak/tests/escape.rs` reads it (no finish-arg the floor negates).
+The Flatpak manifest (`apps/rom-manager/org.ruyaos.RomManager.json`) is built only by the image build (`scripts/build.sh`, the `first-party-build` stage of `image/Containerfile`, listed in `image/flatpak/first-party`; RUY-1643): it builds the kit's extension module (`shell/kit/org.ruyaos.Platform.json`, installed into `/app/ruyaos` and exported as the bundled extension `org.ruyaos.Platform//0`) and then the app, with `KDE6Sdk//f44`, and the image installs both into its read-only `ruyaos` installation (`docs/image-packages.md`, "The ruyaos Flatpak installation"). `services/ruya-flatpak/tests/escape.rs` reads it (no finish-arg the floor negates). The image build now downloads Fedora's KDE runtime, Mesa and the SDK (about 2.3 GB, cached in the build's stage tags) and runs `flatpak-builder` inside `podman build`.
 
 ### Local checks and CI
 

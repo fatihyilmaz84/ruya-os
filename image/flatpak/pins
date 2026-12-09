@@ -1,0 +1,16 @@
+# The Flatpak refs the image's ruyaos installation is built from (ADR-015 A2.1, ADR-048 A15.6), each
+# pinned to Fedora's OCI image of it by manifest digest. One ref per line:
+#   <ref> <use> <image>
+#   ref    runtime/<id>/x86_64/<branch>
+#   use    ship   installed into /usr/lib/ruyaos/flatpak (the flatpak-platform stage) and shipped
+#          build  installed into the first-party-build stage's throwaway system installation (the SDK
+#                 flatpak-builder builds with), never shipped
+#   image  registry.fedoraproject.org/<repository>@sha256:<64 hex>: `flatpak install --image
+#          docker://<image>` pulls exactly that manifest and checks each layer against it, so another
+#          build of the ref fails the image build. The ref inside the image must be <ref>.
+# Bump: read the registry's Flatpak index (https://registry.fedoraproject.org/index/static?label:org.flatpak.ref:exists=1&architecture=amd64&os=linux&tag=latest)
+# and take the Digest of the image whose org.flatpak.ref label is the ref; the runtime and the SDK
+# move together (Fedora builds them as one release). Grammar: build-installation.sh check-pins.
+runtime/org.fedoraproject.KDE6Platform/x86_64/f44 ship registry.fedoraproject.org/f44/flatpak-kde6-runtime@sha256:2fa61fec1c4d012e838755c8af47bd3e575bdf95b3f5d63a04a7c8f953db0944
+runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 ship registry.fedoraproject.org/f44/mesa@sha256:a0ba075922e5c6e7192148240112ce23725c97867e59c5b006fe388dc75bcb63
+runtime/org.fedoraproject.KDE6Sdk/x86_64/f44 build registry.fedoraproject.org/f44/flatpak-kde6-sdk@sha256:9d167593f9cd30a53ff1d1b22a01fbdfbad587c81200edc079c5d86a5d95c2b1

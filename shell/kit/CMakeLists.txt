@@ -162,6 +162,17 @@ ruya_guard_stale_qmltypes(ruyakit CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
 include(GNUInstallDirs)
 install(FILES fonts/LICENSE-MaterialSymbols.txt fonts/OFL-Inter.txt DESTINATION share/licenses/ruyaos)
 
+# The runtime extension's tree (ADR-015 A2.2, RUY-1643): the image's flatpak-builder installs the SHARED
+# build into /app/ruyaos (org.ruyaos.Platform.json, the extension point's directory): the libraries in lib/
+# (the extension point's add-ld-path, so an app and each plugin find them), each QML module's plugin, qmldir
+# and qmltypes in qml/<URI>/ (QML_IMPORT_PATH=/app/ruyaos/qml); the QML files are compiled into the library
+# (the qmldir's `prefer :/qt/qml/...`). The shell links the STATIC module and installs none of this.
+if(RUYAKIT_SHARED)
+    install(TARGETS ruyakit LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS ruyakitplugin LIBRARY DESTINATION qml/RuyaKit RUNTIME DESTINATION qml/RuyaKit)
+    install(FILES "${CMAKE_BINARY_DIR}/RuyaKit/qmldir" "${CMAKE_BINARY_DIR}/RuyaKit/ruyakit.qmltypes" DESTINATION qml/RuyaKit)
+endif()
+
 # RuyaKitTestSupport (RUY-1568): what a Qt Quick test runner of the shell or of an app links: the
 # `windowGuard` every test's init() asks (testsupport/WindowGuard.h), the `keySender` that sends a held key's
 # auto-repeats (testsupport/KeySender.h, RUY-1592) and the theme provider with the `hooks`

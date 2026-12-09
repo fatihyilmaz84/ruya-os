@@ -42,6 +42,14 @@ target_link_libraries(ruyaplatform PRIVATE Qt6::Core Qt6::Qml Qt6::DBus)
 # Beside the kit's library and tests (one folder per config), where a test executable finds it.
 set_target_properties(ruyaplatform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 
+# Installed beside RuyaKit in the extension's tree (../CMakeLists.txt, RUY-1643): the library in lib/, the
+# module in qml/RuyaPlatform/.
+if(RUYAKIT_SHARED)
+    install(TARGETS ruyaplatform LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS ruyaplatformplugin LIBRARY DESTINATION qml/RuyaPlatform RUNTIME DESTINATION qml/RuyaPlatform)
+    install(FILES "${CMAKE_BINARY_DIR}/RuyaPlatform/qmldir" "${CMAKE_BINARY_DIR}/RuyaPlatform/ruyaplatform.qmltypes" DESTINATION qml/RuyaPlatform)
+endif()
+
 if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     # The plugin beside its qmldir in every generator (as RuyaKit's).
     set_target_properties(ruyaplatformplugin PROPERTIES

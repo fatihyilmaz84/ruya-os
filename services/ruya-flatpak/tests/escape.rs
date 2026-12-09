@@ -177,7 +177,7 @@ fn the_first_party_apps_pass_unnegated() {
             seen.push(file);
         }
     }
-    // Control: HelloGame and HelloRunner were read, and the ROM Manager's draft (RUY-1408).
+    // Control: HelloGame and HelloRunner were read, and the ROM Manager's (RUY-1408, built by RUY-1643).
     assert!(seen.len() >= 3, "manifests read: {seen:?}");
     assert!(
         seen.iter()
