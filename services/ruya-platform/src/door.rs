@@ -41,7 +41,7 @@ pub enum Gate {
 pub use ruya_users::root_or_shell as may_manage;
 
 /// Who may send lifecycle events and launch records (`NotifyLifecycle`, `GrantLaunch`,
-/// org.ruyaos.Caller "root"): root only.
+/// `EndLaunch`, org.ruyaos.Caller "root"): root only.
 pub fn may_notify(uid: u32) -> bool {
     uid == 0
 }
