@@ -3,7 +3,8 @@
   "buildsystem": "cmake-ninja",
   "subdir": "kit",
   "build-options": {
-    "prefix": "/app/ruyaos"
+    "prefix": "/app/ruyaos",
+    "libdir": "/app/ruyaos/lib"
   },
   "config-opts": [
     "-DCMAKE_BUILD_TYPE=Release",

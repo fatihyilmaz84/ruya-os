@@ -6703,7 +6703,8 @@ assert_case() { # <name> <expected message> <change to the fresh tree, a command
 assert_case "a remote left" "remotes left: fedora" ":" FAKE_REMOTES=fedora
 assert_case "a [remote section in repo/config" "[remote section" "printf '[remote \"fedora\"]\nurl=oci+https://x\n' >> \"\$fr/repo/config\""
 assert_case "an overrides/ folder" "an overrides/ folder" "mkdir \"\$fr/overrides\""
-assert_case "a leftover in repo/tmp" "repo/tmp is not empty" "mkdir \"\$fr/repo/tmp/cache\""
+assert_case "a leftover in repo/tmp" "repo/tmp is not empty" "mkdir \"\$fr/repo/tmp/staging-abc\""
+assert_case "a file in repo/tmp/cache (the empty folder itself is ostree's, RUY-1643)" "repo/tmp is not empty" "mkdir -p \"\$fr/repo/tmp/cache\"; : > \"\$fr/repo/tmp/cache/x\""
 assert_case "a leftover in .removed" ".removed is not empty" "mkdir -p \"\$fr/.removed/x\""
 assert_case "a ref nobody expects (the SDK)" "are not the expected" "mkdir -p \"\$fr/runtime/org.fedoraproject.KDE6Sdk/x86_64/f44/active\""
 assert_case "an expected ref missing" "are not the expected" "rm -rf \"\$fr/runtime/org.ruyaos.Platform\""

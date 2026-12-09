@@ -147,7 +147,10 @@ assert_installation() {
     ! grep -q '^\[remote ' "$root/repo/config" 2>/dev/null || problems+=("repo/config still has a [remote section")
     [ ! -e "$root/overrides" ] && [ ! -L "$root/overrides" ] ||
         problems+=("an overrides/ folder (an installation's own overrides are ignored, ADR-048 A15 amendment (a): none ships)")
-    [ -z "$(find "$root/repo/tmp" -mindepth 1 -print -quit 2>/dev/null)" ] || problems+=("repo/tmp is not empty")
+    # ostree re-creates the empty folder repo/tmp/cache whenever flatpak opens the repository (the
+    # asserts' own `flatpak` calls do): it is the only thing allowed there, and it stays empty.
+    [ -z "$(find "$root/repo/tmp" -mindepth 1 -not -path "$root/repo/tmp/cache" -print -quit 2>/dev/null)" ] ||
+        problems+=("repo/tmp is not empty")
     [ -z "$(find "$root/.removed" -mindepth 1 -print -quit 2>/dev/null)" ] || problems+=(".removed is not empty")
     bad="$(find "$root" ! -type l -perm /6022 -print | head -5 || true)"
     [ -z "$bad" ] || problems+=("group- or world-writable, setuid or setgid: $(echo $bad)")
