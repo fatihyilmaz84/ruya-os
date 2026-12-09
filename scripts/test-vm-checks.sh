@@ -49,7 +49,9 @@
 #                          end of the run, each can FAIL; (RUY-1414) the `romlaunch` mode: no-app with no candidate
 #                          and with the only one, one record with the ROM after the choice, the held ROM (at once or
 #                          after HeldChanged), the record's bind, the record's and the ledger's item,
-#                          already-running, the grant dropped, each can FAIL;
+#                          already-running, the grant dropped, each can FAIL; (RUY-1640) the restarts: the record
+#                          sent again to ruya-platform, held at A's late first call and bound again, the adopted
+#                          run's rom: item and its identical record kept, each can FAIL;
 #                          (RUY-1307) the `roms` mode: a refused key, no answer to the hash request, a wrong member
 #                          sha1, a set of 127, a reopen for writing, a missing id unlike an ungranted one, an fd left
 #                          in the door, a refused clear, an open after the withdrawal and a held fd that no longer
@@ -5740,6 +5742,11 @@ if tool == "systemctl":
     if "stop" in args and INST in args and st.get("joined"):
         st["unit_stopped"] = True
         save()
+    # RUY-1640: the restarts of ruya-platform and ruya-session with A's run live.
+    if "restart" in args:
+        st["platform_restarted"] = st.get("platform_restarted") or "ruya-platform.service" in args
+        st["session_restarted"] = st.get("session_restarted") or "ruya-session.service" in args
+        save()
     if "list-units" in args and "--state=active" in args and st["running"]:
         print(SCOPE + " loaded active running app")
     sys.exit(0)
@@ -5749,12 +5756,28 @@ if tool == "journalctl":
         print("ruya-platform: p1 %s: launch record of %s (rom %s)" % (SCOPE, APP_A, rom))
     if st["grants"] and "unbound" not in bugs:
         print("ruya-platform: p1 %s: its launch record is bound (rom %s)" % (SCOPE, st["grants"][0]))
+    # RUY-1640: the record sent again to the restarted ruya-platform, its bind at A's first call after the wait,
+    # and the adopted run's identical record after the restart of ruya-session (a new one with new_record).
+    if st.get("platform_restarted") and st["grants"] and "no_regrant" not in bugs:
+        print("ruya-platform: p1 %s: launch record of %s (rom %s)" % (SCOPE, APP_A, st["grants"][0]))
+        if st.get("asked") and "unbound_again" not in bugs:
+            print("ruya-platform: p1 %s: its launch record is bound (rom %s)" % (SCOPE, st["grants"][0]))
+    if st.get("session_restarted") and st["grants"]:
+        if "new_record" in bugs:
+            print("ruya-platform: p1 %s: launch record of %s (rom %s)" % (SCOPE, APP_A, st["grants"][0]))
+        elif "no_same" not in bugs:
+            print("ruya-platform: p1 %s: the same launch record of %s again (rom %s), kept" % (SCOPE, APP_A, st["grants"][0]))
     # RUY-1630: the unit stopped while a joined process keeps the scope: the launch's end takes the ROM, so the
     # instance's end drops nothing.
     if st.get("unit_stopped") and "no_end" not in bugs:
         print("ruya-platform: p1 %s: the launch ended, its rom dropped" % SCOPE)
     if st["ended"] and "ended" not in bugs:
         print("ruya-platform: p1 %s ended, %d grant(s) dropped" % (SCOPE, 0 if st.get("unit_stopped") else 1))
+    sys.exit(0)
+if tool == "touch":
+    # RUY-1640: the check's "askheld" makes A's probe call the restarted ruya-platform.
+    st["asked"] = True
+    save()
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -5797,7 +5820,8 @@ elif method == "LaunchItem":
         save()
         print('ss "ok" "%s"' % INST)
 elif method == "ListRunning":
-    item = "flatpak:" + APP_A if "item_flatpak" in bugs else st["ran"]
+    adopted_flatpak = st.get("session_restarted") and "adopted_flatpak" in bugs
+    item = "flatpak:" + APP_A if "item_flatpak" in bugs or adopted_flatpak else st["ran"]
     lost = st.get("unit_stopped") and "run_lost" in bugs
     print('aa{sv} 1 2 "instance" s "%s" "item" s "%s"' % (INST, item) if st["running"] and not lost else "aa{sv} 0")
 elif method == "Stop":
@@ -5844,11 +5868,24 @@ fi
 exit \$rc
 SHIMEOF
 chmod +x "$rl/bin/systemctl"
+# RUY-1640: the check's "askheld" beside A's probe log: the probe lists what it holds from the restarted
+# ruya-platform (nothing with FAKE_BUG=lost: the record ran out while it waited).
+cat > "$rl/bin/touch" <<SHIMEOF
+#!/bin/sh
+case "\$1" in
+*/askheld)
+    "$realpy" "$rl/fake.py" touch
+    held="0123456789abcdef0123456789abcdef"; [ "\$FAKE_BUG" = lost ] && held=""
+    printf 'held ok %s\n' "\$held" >> "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log" ;;
+*) for f in "\$@"; do : >> "\$f"; done ;;
+esac
+SHIMEOF
+chmod +x "$rl/bin/touch"
 printf '#!/bin/sh\ncase "$1" in seedids) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef" ;; seed) echo "ALL CHECKS PASSED" ;; esac\n' > "$rl/roms-check.sh"
 romlaunch() { # FAKE_BUG in the environment
     rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json" "$rl/state.json.told"
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
-        PLAT_HELD_WAIT=2 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
+        PLAT_HELD_WAIT=2 PLAT_RESTART_WAIT=0 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
 }
 out="$(romlaunch)"
 for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789abcdef0123456789abcdef with no candidate: no-app" \
@@ -5860,6 +5897,11 @@ for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789a
     "the record came after A's first call ('held ok '): A was told HeldChanged" \
     "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" "ListRunning names the ROM as A's item" \
     "LaunchItem while A runs: already-running" "still one launch record" "the ledger's session of A names rom:0123456789abcdef0123456789abcdef" \
+    "ruya-session sent A's record again to the new ruya-platform" \
+    "A's first call 0 s after the restart finds 0123456789abcdef0123456789abcdef held" \
+    "the record sent again bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "Session1 lists A's adopted run with rom:0123456789abcdef0123456789abcdef" \
+    "the door answered the adopted run's identical record ok and kept its own" "no new record: the same one" \
     "a process of the profile (4321) joined A's scope app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
     "A's run unit ended while its scope lives: the door ended the launch and its ROM" \
     "A was told HeldChanged and its ListRoms(\"held\") is empty" "A's run goes on while the joined process keeps its scope" \
@@ -5879,7 +5921,13 @@ for case in "only_grants:FAIL: LaunchItem with the only candidate" \
     "ended:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope ended, 0 grant(s) dropped'" \
     "no_join:FAIL: AttachProcessesToUnit of '0'" \
     "no_end:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
-    "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" "run_lost:FAIL: ListRunning lost"; do
+    "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" "run_lost:FAIL: ListRunning lost" \
+    "no_regrant:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-platform: 1, want 2" \
+    "lost:FAIL: A's first ListRoms(\"held\") 0 s after the restart of ruya-platform: 'held ok ', want" \
+    "unbound_again:FAIL: binds of the record with 0123456789abcdef0123456789abcdef: 1, want 2" \
+    "adopted_flatpak:FAIL: ListRunning after the restart of ruya-session has no rom:" \
+    "no_same:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the same launch record of org.ruyaos.TestPlatformA again" \
+    "new_record:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-session: 3, want 2"; do
     out="$(FAKE_BUG="${case%%:*}" romlaunch)"
     expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform romlaunch: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

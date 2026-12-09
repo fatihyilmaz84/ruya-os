@@ -51,7 +51,7 @@ const ANSWER: &str = "org.ruyaos.Platform1.Manage.AnswerAccess";
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 96;
+const APPS: usize = 128;
 /// A process name the scenario lacks: an unsandboxed caller.
 const UNSANDBOXED: &str = "unsandboxed";
 
@@ -1171,6 +1171,37 @@ pub const CASES: &[Case] = &[
             ctx.opens_whole(&mut picked, SET3)?;
             ctx.expect(NOTIFY, &ctx.fire(&picked, "background", 0)?, Status::Ok)?;
             ctx.signal(&mut picked, 0, "Background")
+        },
+    },
+    // ---- a restart of either service (RUY-1640, ADR-048 A15 amendment k) ----
+    Case {
+        name: "the-same-launch-record-again-is-ok-and-a-late-one-is-refused",
+        // GrantLaunch is root-only (not public): the case drives it through the mock's Launch.
+        covers: &[HELD, LIST_ROMS],
+        run: |ctx| {
+            // The re-grant after a restart: the same record answers ok and tells nobody; a
+            // different one is refused and the live record stays.
+            let mut app = ctx.registered()?;
+            ctx.launch(&app, ONE, Status::Ok)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.launch(&app, ONE, Status::Ok)?;
+            ctx.launch(&app, SET3, Status::InvalidArgument)?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != ONE {
+                return Err(format!("ListRoms held after the same record again: {held}"));
+            }
+            // Nothing was told: Background is the next signal.
+            ctx.expect(NOTIFY, &ctx.fire(&app, "background", 0)?, Status::Ok)?;
+            ctx.signal(&mut app, 0, "Background")?;
+            // A grant that lands after its launch's end is refused and holds nothing.
+            ctx.end_launch(&app)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.launch(&app, ONE, Status::InvalidArgument)?;
+            let held = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+            if held != "-" {
+                return Err(format!("ListRoms held after a late grant: {held}"));
+            }
+            Ok(())
         },
     },
     Case {

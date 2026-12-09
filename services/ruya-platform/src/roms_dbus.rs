@@ -747,7 +747,6 @@ mod tests {
                 APP,
                 &crate::door::tests::scope_of(APP, "1"),
                 &entry(2),
-                f.now
             ),
             Status::Ok
         );

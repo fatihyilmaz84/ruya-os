@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use async_executor::Executor;
 use ruya_platform::dbus::{
-    watch_names, watch_profiles, Checks, LifecycleIface, ManageIface, Shared, BUS_NAME, OBJECT_PATH,
+    watch_names, watch_profiles, Checks, LifecycleIface, ManageIface, Shared, BUS_NAME,
+    OBJECT_PATH, PROFILES_FIRST_WAIT,
 };
 use ruya_platform::identity::{Procfs, Users};
 use ruya_platform::procfs::SystemUsers;
@@ -130,15 +131,32 @@ fn run() -> Result<(), Box<dyn Error>> {
                 RomsManageIface::new(core.clone(), Arc::new(NoManage), after.clone(), opened),
             )
             .await?;
-        connection.request_name(BUS_NAME).await?;
-        futures_lite::future::zip(
-            futures_lite::future::zip(
-                watch_names(connection.clone(), core.clone()),
-                watch_profiles::<GameDataClient>(connection.clone(), core.clone()),
-            ),
-            watch_requests::<GameDataClient>(connection.clone(), core, wake),
-        )
+        // The name is taken once the profiles are known (or PROFILES_FIRST_WAIT passed): its new
+        // owner gets ruya-session's launch records at once, and each names a profile (RUY-1640).
+        let (read, first_read) = async_channel::bounded(1);
+        after
+            .spawn(watch_names(connection.clone(), core.clone()))
+            .detach();
+        after
+            .spawn(watch_profiles::<GameDataClient>(
+                connection.clone(),
+                core.clone(),
+                read,
+            ))
+            .detach();
+        let known = futures_lite::future::or(async { first_read.recv().await.is_ok() }, async {
+            async_io::Timer::after(PROFILES_FIRST_WAIT).await;
+            false
+        })
         .await;
+        if !known {
+            eprintln!(
+                "ruya-platform: Profiles1 did not answer in {} s: the name is taken without the profiles",
+                PROFILES_FIRST_WAIT.as_secs()
+            );
+        }
+        connection.request_name(BUS_NAME).await?;
+        watch_requests::<GameDataClient>(connection.clone(), core, wake).await;
         std::future::pending::<()>().await;
         Ok::<(), Box<dyn Error>>(())
     }))
