@@ -368,6 +368,7 @@ FocusScope {
         // One line under the rows, always reserved so the sheet keeps its height: "Working…" while a call is open, the refusal's
         // caption (which may wrap) when one was refused. Never both: a new call clears the refusal.
         Item {
+            objectName: "fixStatus"
             width: parent.width
             height: Math.max(working.implicitHeight, caption.visible ? caption.implicitHeight : 0)
 

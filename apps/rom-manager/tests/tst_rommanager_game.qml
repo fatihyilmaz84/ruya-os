@@ -990,6 +990,7 @@ Item {
             const working = child(sheet, "fixWorking")
             const panel = child(sheet, "fixSheetPanel")
             verify(!working.visible, "idle: nothing is said")
+            verify(child(sheet, "fixStatus").height >= working.height, "but its line is reserved: the sheet does not grow for it")
             const height = panel.height
             RomsManage.mockHold("Candidates", true)
             child(sheet, "fixRow_0").forceActiveFocus()
