@@ -40,9 +40,14 @@ QtObject {
     // screen is always the last drive's, just now.
     property alias importProblem: importRequest.problem
 
+    // A ListSystems is on its way (the newest call has no answer yet): the failed state's Try again is busy meanwhile
+    // (RomPage). Cleared last by the answer, after `problem` and `phase`, so a reader of it sees the state the answer left.
+    property bool reloading: false
+
     // Asks the door again; the answer replaces `phase`, `systems` and `status`. Called at start, by the failed
     // state's Try again and when EntriesChanged says the collection changed.
     function reload() {
+        reloading = true
         listCall = RomsManage.listSystems()
     }
 
@@ -98,6 +103,7 @@ QtObject {
                 library.problem = phase
                 library.phase = phase
             }
+            library.reloading = false
         }
 
         function onImportAvailableFinished(call, status, available) {

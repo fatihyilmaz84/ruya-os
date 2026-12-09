@@ -118,7 +118,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+7"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
@@ -217,7 +217,7 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+212"/>
+        <location line="+203"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
@@ -430,7 +430,7 @@
 <context>
     <name>RomJobs</name>
     <message>
-        <location filename="../qml/RomJobs.qml" line="+116"/>
+        <location filename="../qml/RomJobs.qml" line="+120"/>
         <source>just now</source>
         <translation>şimdi</translation>
     </message>
@@ -520,12 +520,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+57"/>
+        <location line="+86"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="-16"/>
+        <location line="-22"/>
         <source>No games yet. Plug in a USB drive with your game files to add them.</source>
         <translation>Henüz oyun yok. Oyun dosyalarınızın bulunduğu bir USB sürücü takarak ekleyin.</translation>
     </message>
@@ -550,7 +550,7 @@
         <translation>Başka bir profile geçin ya da bir yöneticiden izin vermesini isteyin.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+12"/>
         <source>Import from USB</source>
         <translation>USB’den içe aktar</translation>
     </message>
@@ -575,7 +575,12 @@
         <translation>Bu profil oyun içe aktaramaz.</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-28"/>
+        <source>Still no answer. Try again in a moment.</source>
+        <translation>Hâlâ yanıt yok. Biraz sonra yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>Something went wrong. Try again.</source>
         <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
     </message>
@@ -598,7 +603,7 @@
         <translation>Ayarlar</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -682,7 +687,7 @@
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>ROM Manager can&apos;t load these games.</source>
         <translation>ROM Yöneticisi bu oyunları yükleyemiyor.</translation>
     </message>

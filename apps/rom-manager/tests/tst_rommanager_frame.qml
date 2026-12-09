@@ -330,17 +330,117 @@ Item {
             verify(child(app, "librarySize").visible)
         }
 
-        // Every page has the error states: the failed panel is on the Import and Settings tabs too.
-        function test_every_tab_shows_the_failed_state() {
+        // The failed panel is on the Systems and Import tabs; the Settings tab has its own doors and stays usable
+        // (RUY-1588): its rows show, and the focus lands on the switch.
+        function test_the_failed_state_covers_systems_and_import_but_not_settings() {
             RomsManage.mockFail("ListSystems", "failed")
             const app = makeApp()
-            const tabs = child(app, "tabBar")
-            for (const title of ["Import", "Settings"]) {
-                press(Qt.Key_PageDown)
-                compare(app.page.title, title)
-                compare(app.page.condition, "failed", title)
-                compare(child(app, "stateSentence").text, "ROM Manager can't reach your game library.")
-            }
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Import")
+            compare(app.page.condition, "failed")
+            compare(child(app, "stateSentence").text, "ROM Manager can't reach your game library.")
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Settings")
+            compare(app.page.condition, "ready", "ListSystems failing leaves Settings usable")
+            verify(app.page.ready)
+            verify(child(app, "artworkRow").visible && child(app, "storageGames").visible, "its rows show")
+            tryVerify(() => child(app, "artworkRow").activeFocus, 2000, "the focus lands on the switch")
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+        }
+
+        // A library with no game (the first run) leaves Settings usable too: the artwork switch is what the first run's
+        // note points to.
+        function test_settings_stays_usable_with_an_empty_library() {
+            RomsManage.mockClear()
+            const app = makeApp()
+            tryCompare(app.page, "condition", "empty")
+            press(Qt.Key_PageDown)
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Settings")
+            compare(app.page.condition, "ready")
+            verify(child(app, "artworkRow").visible)
+        }
+
+        // Before the first ListSystems answer the frame has the ground, the bar and no page (it makes none for a state it
+        // may leave); a door that never answers is the binding's timeout, which answers "failed" (DBusDoorBackend: an
+        // error reply of the bus, the timeout among them, is the XML's "failed"): then the failed panel stands. The
+        // mock holds the reply for the first part and gives the word the binding gives on a timeout for the second.
+        function test_a_door_that_never_answers_ends_in_the_failed_panel() {
+            RomsManage.mockFail("ListSystems", "failed")
+            RomsManage.mockHold("ListSystems", true)
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080, focus: true })
+            verify(app)
+            tryCompare(registerSpy, "count", 1)
+            wait(100)
+            compare(app.page, null, "no page before the first answer")
+            verify(child(app, "tabBar").visible)
+            compare(child(app, "pageTitle").text, "")
+            verify(!findChild(app, "stateButton"), "no panel, no stale content: nothing is made yet")
+
+            RomsManage.mockHold("ListSystems", false)          // the binding's answer to a timeout
+            tryVerify(() => app.page !== null)
+            compare(app.page.condition, "failed")
+            compare(child(app, "stateDetail").text, "Details: failed")
+            verify(child(app, "stateButton").visible)
+        }
+
+        // Try again is busy while its call is open (dimmed, a second press asks nothing, no sound), and a second failure is
+        // a new answer: the caption "Still no answer" comes with it and is gone while the next call is open.
+        function test_try_again_is_busy_and_a_second_failure_is_a_new_answer() {
+            RomsManage.mockFail("ListSystems", "failed")
+            const app = makeApp()
+            const button = child(app, "stateButton")
+            const caption = child(app, "stateCaption")
+            tryVerify(() => button.activeFocus)
+            verify(!button.dimmed)
+            verify(!caption.visible, "the first failure has no caption")
+
+            RomsManage.mockHold("ListSystems", true)
+            press(Qt.Key_Return)
+            verify(button.dimmed, "busy while the call is open")
+            compare(button.Accessible.name, "Try again, unavailable")
+            verify(button.activeFocus, "the focus stays on the busy button")
+            const open = app.page.library.listCall
+            press(Qt.Key_Return)
+            compare(app.page.library.listCall, open, "a press while busy asks nothing")
+
+            RomsManage.mockHold("ListSystems", false)          // the same failure answers again
+            tryVerify(() => !button.dimmed, 2000, "the busy state clears")
+            tryVerify(() => caption.visible, 2000, "the second failure is visibly a new answer")
+            compare(caption.text, "Still no answer. Try again in a moment.")
+            compare(child(app, "stateDetail").text, "Details: failed")
+            verify(button.activeFocus)
+
+            RomsManage.mockHold("ListSystems", true)           // a third try: the caption is gone while it is open
+            press(Qt.Key_Return)
+            verify(button.dimmed)
+            verify(!caption.visible, "the old answer's caption is not shown for the new call")
+            RomsManage.mockHold("ListSystems", false)
+            tryVerify(() => caption.visible, 2000, "and it is back with the third failure")
+
+            RomsManage.mockFail("ListSystems", "")             // a good answer takes the panel and the caption away
+            press(Qt.Key_Return)
+            tryVerify(() => app.page.ready, 2000)
+            verify(!app.page.stillFailing)
+        }
+
+        // The Import tab's Try again reads the library and the jobs: it stays busy until both answered.
+        function test_try_again_on_the_import_tab_waits_for_both_doors() {
+            RomsManage.mockFail("ListSystems", "failed")
+            RomsManage.mockFail("ListJobs", "failed")
+            const app = makeApp()
+            press(Qt.Key_PageDown)
+            compare(app.page.title, "Import")
+            const button = child(app, "stateButton")
+            tryVerify(() => app.page.condition === "failed" && !app.page.inFlight)
+            RomsManage.mockHold("ListJobs", true)
+            app.page.retry()
+            tryVerify(() => !app.page.library.reloading, 2000, "the library has answered")
+            verify(app.page.retrying, "still busy: the jobs have not answered")
+            verify(button.dimmed)
+            RomsManage.mockHold("ListJobs", false)
+            tryVerify(() => !button.dimmed, 2000)
+            verify(app.page.stillFailing)
         }
 
         // A reply to an older call than the newest never replaces what the newest said.
@@ -388,6 +488,10 @@ Item {
             verify(tabs.activeFocus)
             press(Qt.Key_PageDown)
             compare(app.page.title, "Import")
+            compare(app.page.condition, "not-allowed")
+            verify(tabs.activeFocus)
+            press(Qt.Key_PageDown)                       // Settings keeps the panel for a profile the app refuses
+            compare(app.page.title, "Settings")
             compare(app.page.condition, "not-allowed")
             verify(tabs.activeFocus)
         }
@@ -503,17 +607,32 @@ Item {
             const setups = [
                 { name: "first-run", focus: "stateButton", prepare: () => RomsManage.mockClear() },
                 { name: "failed", focus: "stateButton", prepare: () => RomsManage.mockFail("ListSystems", "failed") },
-                { name: "not-allowed", focus: "tabBar", prepare: () => RomsManage.mockRole("guest") }
+                { name: "not-allowed", focus: "tabBar", prepare: () => RomsManage.mockRole("guest") },
+                // Try again answered by the same failure (RUY-1588): the caption under the button.
+                { name: "failed-again", focus: "stateButton", prepare: () => RomsManage.mockFail("ListSystems", "failed"),
+                  after: app => {
+                      tryVerify(() => child(app, "stateButton").activeFocus)
+                      press(Qt.Key_Return)
+                      tryVerify(() => app.page.stillFailing, 2000)
+                      tryVerify(() => !child(app, "stateButton").dimmed, 2000)
+                  } },
+                // ListSystems failing leaves the Settings tab usable (RUY-1588).
+                { name: "settings-library-failed", focus: "artworkRow", prepare: () => RomsManage.mockFail("ListSystems", "failed"),
+                  titles: { en: "Settings", tr: "Ayarlar" },
+                  after: app => { tryVerify(() => child(app, "stateButton").activeFocus); press(Qt.Key_PageDown); press(Qt.Key_PageDown) } }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
                     init()
                     setup.prepare()
                     const app = makeApp(size.w, size.h)
+                    if (setup.after)
+                        setup.after(app)
                     tryVerify(() => child(app, setup.focus).activeFocus, 2000, setup.name + ": the focus rests on " + setup.focus)
                     for (const lang of ["en", "tr"]) {
                         hooks.setLanguage(lang)
-                        tryCompare(app.page, "title", lang === "en" ? "Systems" : "Sistemler")
+                        const titles = setup.titles ?? { en: "Systems", tr: "Sistemler" }
+                        tryCompare(app.page, "title", titles[lang])
                         verify(child(app, setup.focus).activeFocus, "the focus stays on " + setup.focus + " across the language change")
                         if (setup.focus === "stateButton")
                             tryCompare(findChild(child(app, "stateButton"), "focusRing"), "opacity", 1)   // the ring has faded in
