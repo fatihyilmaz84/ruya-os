@@ -43,10 +43,20 @@
          scenario's profile, through the same code, with the same answer. The "held after a launch
          grant" fixture (RUY-1455): the app then holds that ROM (Roms.ListRoms "held"); when it had
          called already, its connections get Roms.HeldChanged. A second Launch of an app whose
-         record lives is "invalid-argument"; Fire "ended" ends it. -->
+         record lives is "invalid-argument"; EndLaunch or Fire "ended" ends it. -->
     <method name="Launch">
       <arg name="app" type="s" direction="in"/>
       <arg name="rom_id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The launch of the scenario app `app` ("" the default app) ended (its run unit or its
+         scope has gone): exactly Manage.EndLaunch with that app's scope in the scenario's profile,
+         through the same code, with the same answer (RUY-1630). The app no longer holds its
+         launch ROM; when that shrank what it holds, its connections get Roms.HeldChanged. Its
+         Lifecycle registration stays until Fire "ended". "ok" also when nothing was launched. -->
+    <method name="EndLaunch">
+      <arg name="app" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 

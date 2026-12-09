@@ -315,6 +315,23 @@ impl<G: BusGameData> ManageIface<G> {
         send_manage_pending(&self.core, conn).await;
         status
     }
+
+    /// A launch record call, root only (`GrantLaunch`, `EndLaunch`): `call` on the core; the
+    /// `HeldChanged` it queued (a bind that grew, an end that shrank what an instance holds) goes
+    /// out through the ROM door's outbox.
+    async fn launch_record(
+        &self,
+        header: &Header<'_>,
+        conn: &Connection,
+        call: impl FnOnce(&mut Platform) -> Status,
+    ) -> String {
+        if self.caller(header, conn, may_notify).await.is_none() {
+            return Status::NotAllowed.as_str().to_owned();
+        }
+        let status = answer(with(&self.core, call));
+        send_pending::<G>(&self.core, conn).await;
+        status
+    }
 }
 
 /// A `Manage` method's status, `failed` when the core's lock is poisoned.
@@ -372,7 +389,7 @@ impl<G: BusGameData> ManageIface<G> {
         .await
     }
 
-    /// The launch record; a late bind's `HeldChanged` goes out through the ROM door's outbox.
+    /// The launch record (`launch_record`).
     async fn grant_launch(
         &self,
         profile_id: &str,
@@ -382,14 +399,24 @@ impl<G: BusGameData> ManageIface<G> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        if self.caller(&header, conn, may_notify).await.is_none() {
-            return Status::NotAllowed.as_str().to_owned();
-        }
-        let status = answer(with(&self.core, |door| {
+        self.launch_record(&header, conn, |door| {
             roms::grant_launch(door, profile_id, app_id, scope, rom_id, Instant::now())
-        }));
-        send_pending::<G>(&self.core, conn).await;
-        status
+        })
+        .await
+    }
+
+    /// The launch record's end (`launch_record`).
+    async fn end_launch(
+        &self,
+        profile_id: &str,
+        scope: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        self.launch_record(&header, conn, |door| {
+            roms::end_launch(door, profile_id, scope)
+        })
+        .await
     }
 
     async fn notify_lifecycle(

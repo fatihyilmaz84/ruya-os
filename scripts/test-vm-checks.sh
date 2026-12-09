@@ -5597,6 +5597,9 @@ if tool == "journalctl":
         print("ruya-platform: p1 %s: its launch record is bound (rom none)" % SCOPE)
     if "bound_other" in bugs:
         print("ruya-platform: p1 %s: its launch record is bound (rom 00112233445566778899aabbccddeeff)" % SCOPE)
+    # RUY-1630: the launch's end (EndLaunch) ahead of the instance's.
+    if "no_end_launch" not in bugs:
+        print("ruya-platform: p1 %s: the launch ended" % SCOPE)
     if "ended" not in bugs:
         print("ruya-platform: p1 %s ended, 0 grant(s) dropped" % SCOPE)
     sys.exit(0)
@@ -5637,6 +5640,11 @@ elif method == "GrantLaunch":
         sys.exit(1)
     # (profile, app, scope, rom): A's scope has its live record, never swapped.
     print('s "invalid-argument"' if rest[3] == SCOPE and "swap" not in bugs else 's "ok"')
+elif method == "EndLaunch":
+    if shell and "shell_ends" not in bugs:
+        print("Call failed: Access denied")
+        sys.exit(1)
+    print('s "ok"')
 elif method == "Launch":
     # The probe's log is written by the busctl shim (a POSIX path a Windows python would not reach).
     print('ss "ok" "ruya-app-ruya-p1-%s.service"' % rest[1])
@@ -5670,6 +5678,7 @@ for want in "ListCapabilities as the shell: the five families" "SetPermission ro
     "ListPermissions lists it allowed" "a cleared key is unset again" "bios.psx is no key: invalid-argument" \
     "SetPermission roms.nes as the shell: ok" "roms.zzzzz is no system: invalid-argument" \
     "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
+    "EndLaunch is root only (the shell: AccessDenied)" "ruya-session ended A's launch (EndLaunch)" \
     "ruya-session sent A's launch record for app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
     "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
     "a second record for A's scope: invalid-argument (never a swap)" "GrantLaunch as root for another instance of A: ok" \
@@ -5683,7 +5692,8 @@ for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a 
     "bios_ok:FAIL: SetPermission bios.psx" "system_ok:FAIL: SetPermission roms.zzzzz" "manage_ok:FAIL: roms.manage as the shell, standard p1" \
     "shell_grants:FAIL: GrantLaunch as the shell" "no_record:FAIL: no 'launch record of org.ruyaos.TestPlatformA (rom none)'" \
     "bound:FAIL: no 'its launch record is bound'" "swap:FAIL: GrantLaunch for A's live scope" \
-    "bound_other:FAIL: another instance's record was bound" "ended:FAIL: no 'ended, 0 grant(s) dropped'"; do
+    "bound_other:FAIL: another instance's record was bound" "ended:FAIL: no 'ended, 0 grant(s) dropped'" \
+    "shell_ends:FAIL: EndLaunch as the shell" "no_end_launch:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the launch ended'"; do
     out="$(FAKE_BUG="${case%%:*}" perms)"
     expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -5723,6 +5733,13 @@ if tool == "flatpak":
         sys.exit(0 if st["installed"] else 1)
     sys.exit(0)
 if tool == "systemctl":
+    # RUY-1630: the joined process's pid, and the stop of A's run unit after the join.
+    if "show" in args and "MainPID" in args:
+        print("0" if "no_join" in bugs else "4321")
+        sys.exit(0)
+    if "stop" in args and INST in args and st.get("joined"):
+        st["unit_stopped"] = True
+        save()
     if "list-units" in args and "--state=active" in args and st["running"]:
         print(SCOPE + " loaded active running app")
     sys.exit(0)
@@ -5732,10 +5749,18 @@ if tool == "journalctl":
         print("ruya-platform: p1 %s: launch record of %s (rom %s)" % (SCOPE, APP_A, rom))
     if st["grants"] and "unbound" not in bugs:
         print("ruya-platform: p1 %s: its launch record is bound (rom %s)" % (SCOPE, st["grants"][0]))
+    # RUY-1630: the unit stopped while a joined process keeps the scope: the launch's end takes the ROM, so the
+    # instance's end drops nothing.
+    if st.get("unit_stopped") and "no_end" not in bugs:
+        print("ruya-platform: p1 %s: the launch ended, its rom dropped" % SCOPE)
     if st["ended"] and "ended" not in bugs:
-        print("ruya-platform: p1 %s ended, 1 grant(s) dropped" % SCOPE)
+        print("ruya-platform: p1 %s ended, %d grant(s) dropped" % (SCOPE, 0 if st.get("unit_stopped") else 1))
     sys.exit(0)
 if tool != "busctl":
+    sys.exit(0)
+if "AttachProcessesToUnit" in args:
+    st["joined"] = True
+    save()
     sys.exit(0)
 if args[1] == "get-property":
     print('s "p1"')
@@ -5773,7 +5798,8 @@ elif method == "LaunchItem":
         print('ss "ok" "%s"' % INST)
 elif method == "ListRunning":
     item = "flatpak:" + APP_A if "item_flatpak" in bugs else st["ran"]
-    print('aa{sv} 1 2 "instance" s "%s" "item" s "%s"' % (INST, item) if st["running"] else "aa{sv} 0")
+    lost = st.get("unit_stopped") and "run_lost" in bugs
+    print('aa{sv} 1 2 "instance" s "%s" "item" s "%s"' % (INST, item) if st["running"] and not lost else "aa{sv} 0")
 elif method == "Stop":
     st["running"], st["ended"] = False, True
     save()
@@ -5804,9 +5830,23 @@ if [ "\$6" = LaunchItem ] && [ "\${out#ss \"ok\"}" != "\$out" ]; then
 fi
 SHIMEOF
 chmod +x "$rl/bin/busctl"
+# RUY-1630: the stop of A's run unit after the join tells the probe HeldChanged, and it lists nothing then
+# (FAKE_BUG=held_kept: what it held before).
+cat > "$rl/bin/systemctl" <<SHIMEOF
+#!/bin/sh
+"$realpy" "$rl/fake.py" systemctl "\$@"
+rc=\$?
+if grep -q '"unit_stopped": true' "\$FAKE_STATE" 2>/dev/null && [ ! -e "\$FAKE_STATE.told" ]; then
+    : > "\$FAKE_STATE.told"
+    held=""; [ "\$FAKE_BUG" = held_kept ] && held="0123456789abcdef0123456789abcdef"
+    printf 'signal org.ruyaos.Platform1.Roms.HeldChanged -1\nheld ok %s\n' "\$held" >> "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log"
+fi
+exit \$rc
+SHIMEOF
+chmod +x "$rl/bin/systemctl"
 printf '#!/bin/sh\ncase "$1" in seedids) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef" ;; seed) echo "ALL CHECKS PASSED" ;; esac\n' > "$rl/roms-check.sh"
 romlaunch() { # FAKE_BUG in the environment
-    rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json"
+    rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json" "$rl/state.json.told"
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
         PLAT_HELD_WAIT=2 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
 }
@@ -5820,7 +5860,10 @@ for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789a
     "the record came after A's first call ('held ok '): A was told HeldChanged" \
     "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" "ListRunning names the ROM as A's item" \
     "LaunchItem while A runs: already-running" "still one launch record" "the ledger's session of A names rom:0123456789abcdef0123456789abcdef" \
-    "A's run ended: its grant was dropped" "ALL CHECKS PASSED"; do
+    "a process of the profile (4321) joined A's scope app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "A's run unit ended while its scope lives: the door ended the launch and its ROM" \
+    "A was told HeldChanged and its ListRoms(\"held\") is empty" "A's run goes on while the joined process keeps its scope" \
+    "A's run ended: nothing was left to drop" "ALL CHECKS PASSED"; do
     expect_contains "platform romlaunch: $want" "$out" "$want"
 done
 expect_lacks "platform romlaunch: no FAIL when all is well" "$out" "FAIL"
@@ -5833,7 +5876,10 @@ for case in "only_grants:FAIL: LaunchItem with the only candidate" \
     "unbound:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: its launch record is bound" \
     "item_flatpak:FAIL: ListRunning has no rom:" \
     "second_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
-    "ended:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope ended, 1 grant(s) dropped'"; do
+    "ended:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope ended, 0 grant(s) dropped'" \
+    "no_join:FAIL: AttachProcessesToUnit of '0'" \
+    "no_end:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
+    "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" "run_lost:FAIL: ListRunning lost"; do
     out="$(FAKE_BUG="${case%%:*}" romlaunch)"
     expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform romlaunch: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

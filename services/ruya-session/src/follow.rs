@@ -297,13 +297,15 @@ fn scopes_of(sink: &dyn Sink) -> MutexGuard<'_, RunScopes> {
     sink.scopes().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Runs `judge` on the scopes and hands on what it released: the sweeps first, then the ends (a
-/// child's before its parent's, in `RunScopes`' order), then the stops of the runs it could not
-/// identify (`stop_unidentified`), then the probes it asked for.
+/// Runs `judge` on the scopes and hands on what it released: the sweeps first, then the launch
+/// ends (`RunScopes::take_launch_ends`), then the ends (a child's before its parent's, in
+/// `RunScopes`' order), then the stops of the runs it could not identify (`stop_unidentified`),
+/// then the probes it asked for.
 pub fn settle(sink: &dyn Sink, judge: impl FnOnce(&mut RunScopes) -> Vec<UnitEvent>) {
     let (ended, sweeps, stops, probes) = {
         let mut scopes = scopes_of(sink);
-        let ended = judge(&mut scopes);
+        let mut ended = judge(&mut scopes);
+        ended.splice(0..0, scopes.take_launch_ends());
         (
             ended,
             scopes.take_sweeps(),
@@ -351,18 +353,28 @@ pub struct Delivered {
 /// A unit's own event on its way to the core (T-363): the end of a unit whose scope still lives
 /// is held by `RunScopes::on_unit_event` until the scope is gone.
 pub fn deliver(sink: &dyn Sink, event: UnitEvent, now: Instant) -> Delivered {
-    let (passed, sweeps, poke) = {
+    let (passed, launch_ends, sweeps, poke) = {
         let mut scopes = scopes_of(sink);
         let poke = match &event {
             UnitEvent::Exited { unit, .. } | UnitEvent::ExecFailed { unit } => scopes.user_of(unit),
             UnitEvent::Started { .. }
             | UnitEvent::ChildStarted { .. }
-            | UnitEvent::Identified { .. } => None,
+            | UnitEvent::Identified { .. }
+            | UnitEvent::LaunchEnded { .. } => None,
         };
         let passed = scopes.on_unit_event(event, now);
-        (passed, scopes.take_sweeps(), poke)
+        (
+            passed,
+            scopes.take_launch_ends(),
+            scopes.take_sweeps(),
+            poke,
+        )
     };
     sink.sweep(sweeps);
+    // The launch's end goes ahead of the run's own end (or alone, when the end is held).
+    for event in launch_ends {
+        sink.send(event);
+    }
     let held = passed.is_none();
     if let Some(event) = passed {
         sink.send(event);
@@ -1448,9 +1460,9 @@ mod tests {
     // RUY-1250: the scopes of launched runs follow the same connection's signals.
 
     use crate::scope::tests::{
-        child, child_started, exited as run_exited, identified, launch_failed, scope_show,
-        starting_unit, steam_unit, unit_show, APP, ATTACHED, GAME, ID, SCOPE, STEAM, STEAM_UNIT,
-        UNIT,
+        child, child_started, exited as run_exited, identified, launch_ended, launch_failed,
+        scope_show, starting_unit, steam_unit, unit_show, APP, ATTACHED, GAME, ID, SCOPE, STEAM,
+        STEAM_UNIT, UNIT,
     };
     use crate::scope::{CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
 
@@ -1554,8 +1566,8 @@ mod tests {
         );
         assert_eq!(
             *sink.sent.borrow(),
-            [identified(UNIT, SCOPE)],
-            "nothing but the attach: the end is held"
+            [identified(UNIT, SCOPE), launch_ended(UNIT, SCOPE)],
+            "the attach and the launch's end (RUY-1630): the run's end is held"
         );
         // The game quits: the scope's UnitRemoved hands the end on, once, with a sweep.
         removed(&mut link, SCOPE);
@@ -1838,8 +1850,10 @@ READY=1"
             *sink.sent.borrow(),
             [
                 identified(UNIT, SCOPE),
+                launch_ended(UNIT, SCOPE),
                 run_exited(3),
                 identified(UNIT, SCOPE),
+                launch_ended(UNIT, SCOPE),
                 run_exited(0)
             ],
             "no end lost or doubled"
@@ -1923,6 +1937,25 @@ READY=1"
         assert!(
             !w.step(&mut link, &sink),
             "nothing left: the caller drops the connection"
+        );
+    }
+
+    /// RUY-1630: the scope ends before the unit: its `UnitRemoved` hands the launch's end on from
+    /// the watch (`settle`), and the unit's end after it passes alone.
+    #[test]
+    fn a_scope_that_ends_first_hands_the_launch_end_on_from_the_watch() {
+        let (mut w, mut link, sink) =
+            launched(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
+        removed(&mut link, SCOPE);
+        assert_eq!(drain(&mut w, &mut link, &sink), [launch_ended(UNIT, SCOPE)]);
+        assert!(!deliver(&sink, run_exited(0), link.now()).held);
+        assert_eq!(
+            *sink.sent.borrow(),
+            [
+                identified(UNIT, SCOPE),
+                launch_ended(UNIT, SCOPE),
+                run_exited(0)
+            ]
         );
     }
 

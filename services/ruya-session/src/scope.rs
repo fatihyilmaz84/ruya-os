@@ -40,7 +40,14 @@
 //!     scope is gone, so a run ends when **both** are gone; a held end is handed on at the scope's
 //!     `UnitRemoved` (or its `inactive`/`failed`), and without the connection the scope is looked
 //!     at every second while an end is held (`ATTACH_EVERY`), so a `Stop` that needed the kill
-//!     ends well inside the wait of the `Launch` after it;
+//!     ends well inside the wait of the `Launch` after it. That held end governs Stop and Kill
+//!     only, never the launch record;
+//!   - reports the launch's end once (`UnitEvent::LaunchEnded`, `take_launch_ends`; ADR-048 A15
+//!     amendment e, RUY-1630) at the first of the unit's end and the attached scope's end (its
+//!     `UnitRemoved`, an `inactive`/`failed`, or `MAX_MISSES` failed looks): a process joined into
+//!     the scope can keep the scope alive after the game has quit, and the record must not outlive
+//!     the run. Only a run that attached reports it, adopted ones too; one whose record was
+//!     refused does not (its `Ended` ends a record that landed late);
 //!   - names the attached scope (`scope_of`, for a freeze, T-165);
 //!   - asks for the app's leftover scopes to be cleared when the run's end is handed on
 //!     (`take_sweeps`, T-435). A run can have more than one scope: an Electron app's sandboxed
@@ -174,6 +181,9 @@ struct Run {
     unidentified: Option<Stopping>,
     /// The scope has gone (or never was): nothing is held for it any more.
     done: bool,
+    /// Platform1 may hold the run's launch record: open from the attach (`Identified`) until
+    /// its end is reported once (`close_record`, ADR-048 A15 amendment e).
+    record: bool,
     unit_cpu: Option<u64>,
     /// The highest CPU reading of every scope of the app that started after the unit (the
     /// attached one, the portal's, a game's subsandbox), kept after a scope has ended.
@@ -209,12 +219,28 @@ impl Run {
     /// for `take_stops`, and its end is handed on as `ExecFailed` once `stopped` reports it.
     fn stop_as_failed(&mut self, unit: &str, stops: &mut Vec<Stop>) {
         self.done = true;
+        // A refused record is no record: its `Ended` ends one that landed late.
+        self.record = false;
         self.unidentified = Some(Stopping::Due);
         stops.push(Stop {
             unit: unit.to_owned(),
             user: self.user.clone(),
             app_id: self.app_id.clone(),
         });
+    }
+
+    /// The launch's end, at the first of the run's unit ending and its scope ending (ADR-048 A15
+    /// amendment e, RUY-1630): a process joined into the scope can keep the scope alive after the
+    /// game quit, and a record must not outlive the run. `LaunchEnded` once per attached run;
+    /// `None` when it was reported already or the run never attached.
+    fn close_record(&mut self, unit: &str) -> Option<UnitEvent> {
+        if !std::mem::take(&mut self.record) {
+            return None;
+        }
+        Some(UnitEvent::LaunchEnded {
+            unit: unit.to_owned(),
+            scope: self.scope.clone()?,
+        })
     }
 
     /// Does a live scope keep the run alive?
@@ -385,6 +411,8 @@ pub struct RunScopes {
     sweeps: Vec<Sweep>,
     stops: Vec<Stop>,
     probes: Vec<ProbeRequest>,
+    /// The launch ends (`LaunchEnded`) since the last `take_launch_ends`, in order.
+    launch_ends: Vec<UnitEvent>,
     /// The users whose manager is followed by its signals, and what it said.
     pictures: HashMap<String, Picture>,
 }
@@ -409,6 +437,7 @@ impl RunScopes {
                 waited: false,
                 unidentified: None,
                 done: false,
+                record: false,
                 unit_cpu: None,
                 scope_cpu: BTreeMap::new(),
                 seen: BTreeSet::new(),
@@ -528,6 +557,13 @@ impl RunScopes {
     /// `apply`), in that order. The caller runs them before it hands the ends on.
     pub fn take_sweeps(&mut self) -> Vec<Sweep> {
         std::mem::take(&mut self.sweeps)
+    }
+
+    /// The launch ends since the last call (`UnitEvent::LaunchEnded`, `close_record`), in order:
+    /// the caller hands them on before the ends it was given with them, so Platform1 hears
+    /// `EndLaunch` ahead of the run's `ended`.
+    pub fn take_launch_ends(&mut self) -> Vec<UnitEvent> {
+        std::mem::take(&mut self.launch_ends)
     }
 
     /// The runs judged unidentified since the last call (`look`), in that order. The caller stops
@@ -652,7 +688,8 @@ impl RunScopes {
             UnitEvent::Exited { unit, .. } | UnitEvent::ExecFailed { unit } => unit.clone(),
             UnitEvent::Started { .. }
             | UnitEvent::ChildStarted { .. }
-            | UnitEvent::Identified { .. } => return Some(event),
+            | UnitEvent::Identified { .. }
+            | UnitEvent::LaunchEnded { .. } => return Some(event),
         };
         let Some(run) = self.runs.get_mut(&unit) else {
             return Some(event);
@@ -669,6 +706,8 @@ impl RunScopes {
             return Some(failed);
         }
         if run.attached() {
+            // The unit ended first: the launch has ended, whatever keeps the scope alive.
+            self.launch_ends.extend(run.close_record(&unit));
             run.held.get_or_insert(event);
             // The scope is looked at every second from now on, not every `WATCH_EVERY`: a `Stop`
             // that needed the kill (a Force quit) must end inside `LAUNCH_WAIT`, or the launch
@@ -790,6 +829,7 @@ impl RunScopes {
         run.next_at = now + WATCH_EVERY.min(ATTACH_EVERY * 2);
         if run.attached() && run.misses >= MAX_MISSES {
             run.done = true;
+            self.launch_ends.extend(run.close_record(unit));
         }
         if run.done {
             run.end_kids(released);
@@ -1107,6 +1147,7 @@ impl RunScopes {
                 }
                 if let Some(scope) = &run.scope {
                     // Attached just now: the core reports the launch record (RUY-1455).
+                    run.record = true;
                     released.push(UnitEvent::Identified {
                         unit: unit.to_owned(),
                         scope: scope.clone(),
@@ -1129,6 +1170,7 @@ impl RunScopes {
                         run.scope_cpu.len()
                     );
                     run.done = true;
+                    self.launch_ends.extend(run.close_record(unit));
                 }
             }
         }
@@ -1218,6 +1260,15 @@ pub(crate) mod tests {
     /// The run `unit` attached `scope` (RUY-1455: the core sends its launch record).
     pub(crate) fn identified(unit: &str, scope: &str) -> UnitEvent {
         UnitEvent::Identified {
+            unit: unit.to_owned(),
+            scope: scope.to_owned(),
+        }
+    }
+
+    /// The launch of the run `unit` with the scope `scope` ended (RUY-1630: the core sends
+    /// EndLaunch).
+    pub(crate) fn launch_ended(unit: &str, scope: &str) -> UnitEvent {
+        UnitEvent::LaunchEnded {
             unit: unit.to_owned(),
             scope: scope.to_owned(),
         }
@@ -1872,6 +1923,96 @@ pub(crate) mod tests {
             unit: "ruya-app-ruya-p1-org.x.Y.service".to_owned(),
         };
         assert_eq!(scopes.on_unit_event(other.clone(), now), Some(other));
+    }
+
+    // ---- the launch's end (ADR-048 A15 amendment e, RUY-1630) ----
+
+    /// The unit ends first while a process joined into the scope keeps the scope alive: the
+    /// launch has ended at once (the record must not wait for the scope), and only once; the
+    /// run's own end is still held for the scope (Stop and Kill).
+    #[test]
+    fn the_launch_ends_with_the_unit_while_a_joined_process_keeps_the_scope() {
+        let now = t0();
+        let (mut scopes, mut mgr) = attached(now);
+        assert!(scopes.take_launch_ends().is_empty(), "not at the attach");
+        assert_eq!(scopes.on_unit_event(exited(0), now), None, "held");
+        assert_eq!(scopes.take_launch_ends(), [launch_ended(UNIT, SCOPE)]);
+        let mut at = now;
+        for _ in 0..3 {
+            at += ATTACH_EVERY;
+            assert!(round(&mut scopes, &mut mgr, at).is_empty());
+        }
+        assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+        mgr.set(gone_scope(SCOPE));
+        at += ATTACH_EVERY;
+        assert_eq!(round(&mut scopes, &mut mgr, at), [exited(0)]);
+        assert!(scopes.take_launch_ends().is_empty(), "once");
+    }
+
+    /// The scope ends first (the game quit, its front end still finishing): the launch ends at
+    /// the look that sees it, once; the unit's end then passes with nothing more.
+    #[test]
+    fn the_launch_ends_with_the_scope_when_it_goes_first() {
+        let now = t0();
+        let (mut scopes, mut mgr) = attached(now);
+        mgr.set(gone_scope(SCOPE));
+        assert!(round(&mut scopes, &mut mgr, now + WATCH_EVERY).is_empty());
+        assert_eq!(scopes.take_launch_ends(), [launch_ended(UNIT, SCOPE)]);
+        assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
+        assert!(scopes.take_launch_ends().is_empty(), "once");
+    }
+
+    /// Both ends in one look: the unit and its scope are gone together (an adopted run's watch
+    /// sees both in one listing): one launch end, ahead of the run's end.
+    #[test]
+    fn both_ends_in_one_look_end_the_launch_once() {
+        let now = t0();
+        let (mut scopes, mut mgr) = attached(now);
+        mgr.set(gone_scope(SCOPE));
+        mgr.set(gone_scope(UNIT));
+        assert!(round(&mut scopes, &mut mgr, now + WATCH_EVERY).is_empty());
+        assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
+        assert_eq!(scopes.take_launch_ends(), [launch_ended(UNIT, SCOPE)]);
+    }
+
+    /// The manager answers no look `MAX_MISSES` times while the run goes on: its scope counts as
+    /// gone, and so the launch ends; one miss fewer ends nothing.
+    #[test]
+    fn the_launch_ends_after_max_misses() {
+        let now = t0();
+        let (mut scopes, mut mgr) = attached(now);
+        mgr.down = true;
+        let mut at = now;
+        for _ in 0..MAX_MISSES - 1 {
+            at += WATCH_EVERY;
+            assert!(round(&mut scopes, &mut mgr, at).is_empty());
+            assert!(scopes.take_launch_ends().is_empty());
+        }
+        at += WATCH_EVERY;
+        assert!(round(&mut scopes, &mut mgr, at).is_empty());
+        assert_eq!(scopes.take_launch_ends(), [launch_ended(UNIT, SCOPE)]);
+        assert_eq!(scopes.on_unit_event(exited(0), at), Some(exited(0)));
+        assert!(scopes.take_launch_ends().is_empty());
+    }
+
+    /// A run that never attached has no record: its end reports no launch end, nor does one
+    /// whose record Platform1 refused (its `Ended` ends a record that landed late).
+    #[test]
+    fn a_run_that_never_attached_or_was_refused_ends_no_launch() {
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![starting_unit()]);
+        round(&mut scopes, &mut mgr, now);
+        assert_eq!(scopes.on_unit_event(exited(1), now), Some(exited(1)));
+        assert!(scopes.take_launch_ends().is_empty());
+        let (mut scopes, mut mgr) = attached(now);
+        assert!(scopes.refuse(UNIT).is_some());
+        mgr.set(gone_scope(SCOPE));
+        round(&mut scopes, &mut mgr, now + WATCH_EVERY);
+        assert_eq!(scopes.on_unit_event(exited(15), now), None, "held");
+        assert!(scopes.stopped(UNIT).is_some());
+        assert!(scopes.take_launch_ends().is_empty());
     }
 
     fn sweep() -> Sweep {

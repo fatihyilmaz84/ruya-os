@@ -9,17 +9,21 @@
 //!   ([`Grants::bind`]), whether its first connection is identified before the record came (the
 //!   door binds it at once and tells the instance, `Roms.HeldChanged`) or after; another instance
 //!   of the same app never binds it. Its ROM is held only once it bound. An identified instance
-//!   of another app drops it. A record ends unbound after [`PENDING_FOR`]; a bound one with the
-//!   instance or the profile. A second record for a live one's scope is refused, never a
-//!   replacement.
+//!   of another app drops it. A record ends unbound after [`PENDING_FOR`]; a bound one at the
+//!   first of the launch's end (`Manage.EndLaunch`, [`Grants::launch_ended`]: the run unit or the
+//!   scope has ended, ADR-048 A15 amendment e), the instance's end or the profile's. A second
+//!   record for a live one's scope is refused, never a replacement.
 //! - An instance's grants: ROM ids (a launch, a pick) and keys ("Only this time" on the permission
 //!   card). A ROM id is that one ROM: it never implies a key, so a pick never becomes a library
-//!   grant. Each instance holds at most [`MAX_PER_INSTANCE`] of each.
+//!   grant. Each instance holds at most [`MAX_PER_INSTANCE`] of each. The launch ROM is kept apart
+//!   from the others (`Held::launch`), so the launch's end takes it and nothing else: the same id
+//!   picked or matched by a `hash` request stays held.
 //! - They end with the instance (`NotifyLifecycle` "ended"), with the profile, and a key's with a
 //!   deny or a clear of that key for that app. A ROM id a `hash` request gave is held under the key
 //!   that admitted it (its `rom.<sha1>`, else `roms.<system>` or `roms.all`) and ends with a deny or a
 //!   clear of that key too (ADR-048 A4: a withdrawn grant
-//!   stops new OpenRom calls; RUY-1307); a pick's or a launch's is held under no key and stays.
+//!   stops new OpenRom calls; RUY-1307); a pick's is held under no key and stays, and so does the
+//!   launch ROM, which only the launch's end takes.
 //!
 //! Pure; time is passed in.
 
@@ -60,15 +64,30 @@ pub enum Bound {
 #[derive(Debug, Default)]
 struct Held {
     app_id: String,
-    /// Each ROM id with the key it is held under: `Some(<the admitting key>)` for a `hash` request's,
-    /// so a withdrawal of that key ends it; `None` for a pick's or a launch's, which no key ends.
+    /// The ROM of the instance's bound launch record, until the launch ends ([`Grants::launch_ended`]).
+    launch: Option<String>,
+    /// Each ROM id a request gave, with the key it is held under: `Some(<the admitting key>)` for a
+    /// `hash` request's, so a withdrawal of that key ends it; `None` for a pick's, which no key ends.
     roms: BTreeMap<String, Option<String>>,
     keys: BTreeSet<String>,
 }
 
 impl Held {
     fn is_empty(&self) -> bool {
-        self.roms.is_empty() && self.keys.is_empty()
+        self.launch.is_none() && self.roms.is_empty() && self.keys.is_empty()
+    }
+
+    fn holds_rom(&self, rom: &str) -> bool {
+        self.launch.as_deref() == Some(rom) || self.roms.contains_key(rom)
+    }
+
+    /// How many ROM ids it holds, the launch ROM counted once.
+    fn rom_count(&self) -> usize {
+        let launch_apart = self
+            .launch
+            .as_ref()
+            .is_some_and(|rom| !self.roms.contains_key(rom));
+        self.roms.len() + usize::from(launch_apart)
     }
 }
 
@@ -129,7 +148,7 @@ impl Grants {
         }
         let rom = record.rom.clone();
         if let Some(rom) = &rom {
-            self.hold(id).roms.insert(rom.clone(), None);
+            self.hold(id).launch = Some(rom.clone());
         }
         Bound::Record(rom)
     }
@@ -165,9 +184,9 @@ impl Grants {
         let new: BTreeSet<&str> = roms
             .clone()
             .map(|(r, _)| r)
-            .filter(|r| !held.roms.contains_key(*r))
+            .filter(|r| !held.holds_rom(r))
             .collect();
-        if held.roms.len() + new.len() > MAX_PER_INSTANCE {
+        if held.rom_count() + new.len() > MAX_PER_INSTANCE {
             return false;
         }
         for (rom, key) in roms {
@@ -196,7 +215,7 @@ impl Grants {
     pub fn holds_rom(&self, id: &Identity, rom: &str) -> bool {
         self.held
             .get(&instance(id))
-            .is_some_and(|h| h.roms.contains_key(rom))
+            .is_some_and(|h| h.holds_rom(rom))
     }
 
     /// Does the instance `id` hold `key` this time?
@@ -210,7 +229,10 @@ impl Grants {
     pub fn held_roms(&self, id: &Identity) -> Vec<String> {
         self.held
             .get(&instance(id))
-            .map(|h| h.roms.keys().cloned().collect())
+            .map(|h| {
+                let ids: BTreeSet<&String> = h.roms.keys().chain(&h.launch).collect();
+                ids.into_iter().cloned().collect()
+            })
             .unwrap_or_default()
     }
 
@@ -241,7 +263,28 @@ impl Grants {
         self.records.remove(&key);
         self.held
             .remove(&key)
-            .map_or(0, |h| h.roms.len() + h.keys.len())
+            .map_or(0, |h| h.rom_count() + h.keys.len())
+    }
+
+    /// The launch of the instance `scope` of `profile` ended (`Manage.EndLaunch`: its run unit or
+    /// its scope has gone first, ADR-048 A15 amendment e): its launch record, bound or waiting,
+    /// and the launch ROM, and nothing else (a pick, a `hash` grant or a key of the same instance
+    /// stays, until the instance ends). True when the ROM ids it holds shrank (its connections
+    /// are told, `Roms.HeldChanged`); nothing of another profile's instance of that scope name.
+    pub fn launch_ended(&mut self, profile: &str, scope: &str) -> bool {
+        let key = (profile.to_owned(), scope.to_owned());
+        self.records.remove(&key);
+        let Some(held) = self.held.get_mut(&key) else {
+            return false;
+        };
+        let shrank = held
+            .launch
+            .take()
+            .is_some_and(|rom| !held.roms.contains_key(&rom));
+        if held.is_empty() {
+            self.held.remove(&key);
+        }
+        shrank
     }
 
     /// The profile is gone: its launch records and held grants.
@@ -371,6 +414,85 @@ mod tests {
         );
         // A bound record does not run out.
         assert!(!record(&mut g, &just, None, t0 + PENDING_FOR * 10));
+    }
+
+    /// ADR-048 A15 amendment e (RUY-1630): the launch's end takes the record and its ROM, and is
+    /// idempotent; the scope takes a new record after it; an unbound record ends too.
+    #[test]
+    fn the_launch_end_takes_the_record_and_its_rom() {
+        let t0 = Instant::now();
+        let mut g = Grants::default();
+        let i = id("p1", APP, "2");
+        assert!(record(&mut g, &i, Some(ROM_A), t0));
+        g.bind(&i, t0);
+        assert!(g.launch_ended("p1", &i.scope), "the held set shrank");
+        assert!(!g.holds_rom(&i, ROM_A) && g.held_roms(&i).is_empty());
+        assert_eq!(g.records_len(), 0);
+        assert!(!g.launch_ended("p1", &i.scope), "twice: nothing more");
+        assert_eq!(g.records_len(), 0);
+        assert!(record(&mut g, &i, Some(ROM_B), t0), "a new record is taken");
+        // An unbound record ends as well: it never binds.
+        assert!(!g.launch_ended("p1", &i.scope), "nothing was held");
+        assert_eq!(g.bind(&i, t0), Bound::Nothing);
+        assert!(!g.holds_rom(&i, ROM_B));
+        // A launch without a ROM shrinks nothing.
+        assert!(record(&mut g, &i, None, t0));
+        g.bind(&i, t0);
+        assert!(!g.launch_ended("p1", &i.scope));
+        assert_eq!(g.records_len(), 0);
+    }
+
+    /// RUY-1630: the launch's end takes the launch ROM only. The same id picked, or matched by a
+    /// `hash` request, stays held; a key stays; another profile's end of that scope name changes
+    /// nothing of this one's.
+    #[test]
+    fn the_launch_end_leaves_a_pick_a_hash_grant_and_another_profile() {
+        let key = "rom.0123456789abcdef0123456789abcdef01234567";
+        let t0 = Instant::now();
+        let mut g = Grants::default();
+        let (picked, hashed, other) = (id("p1", APP, "2"), id("p1", APP, "3"), id("p2", APP, "2"));
+        for i in [&picked, &hashed, &other] {
+            assert!(record(&mut g, i, Some(ROM_A), t0));
+            g.bind(i, t0);
+        }
+        assert!(g.grant_roms(&picked, &[ROM_A.to_owned()]));
+        assert!(g.grant_key(&picked, "roms.snes"));
+        assert!(g.grant_hash_roms(&hashed, &[(ROM_A.to_owned(), key.to_owned())]));
+        assert!(!g.launch_ended("p2x", &picked.scope), "no such profile's");
+        assert!(!g.launch_ended("p1", &picked.scope), "still held: a pick");
+        assert!(g.holds_rom(&picked, ROM_A) && g.holds_key(&picked, "roms.snes"));
+        assert_eq!(g.held_roms(&picked), [ROM_A]);
+        assert!(!g.launch_ended("p1", &hashed.scope));
+        assert!(g.holds_rom(&hashed, ROM_A), "the hash grant stays");
+        g.withdrawn("p1", APP, key);
+        assert!(!g.holds_rom(&hashed, ROM_A), "until its key goes");
+        assert!(
+            g.holds_rom(&other, ROM_A),
+            "p2's instance keeps its launch ROM"
+        );
+        assert_eq!(g.records_len(), 1, "p2's record lives");
+    }
+
+    /// The launch ROM and the same id picked count once against [`MAX_PER_INSTANCE`].
+    #[test]
+    fn the_launch_rom_counts_once() {
+        let t0 = Instant::now();
+        let mut g = Grants::default();
+        let i = id("p1", APP, "2");
+        assert!(record(&mut g, &i, Some(ROM_A), t0));
+        g.bind(&i, t0);
+        let mut roms: Vec<String> = (1..MAX_PER_INSTANCE).map(|n| format!("{n:032x}")).collect();
+        assert!(g.grant_roms(&i, &roms));
+        assert!(
+            !g.grant_roms(&i, &[ROM_B.to_owned()]),
+            "launch + 255 is full"
+        );
+        roms.push(ROM_A.to_owned());
+        assert!(
+            g.grant_roms(&i, &roms),
+            "the launch ROM picked again is no new one"
+        );
+        assert_eq!(g.held_roms(&i).len(), MAX_PER_INSTANCE);
     }
 
     #[test]
