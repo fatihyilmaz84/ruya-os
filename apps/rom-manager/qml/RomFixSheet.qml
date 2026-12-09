@@ -17,8 +17,11 @@ import RuyaPlatform
 //
 // Every choice is exactly one `FixMatch` key: a candidate `match`, a system `system`, an own title `title`. A refused call (Candidates
 // or FixMatch) is `problem`, the status word, and `caption` (the page's words for it: its one refusal table) is drawn under the
-// rows; the sheet stays open. `ok` closes it; the page reads the entry again when EntriesChanged names it. Back closes it and the
-// focus returns to what had it. Only the newest call of each kind counts.
+// rows; the sheet stays open. While a call is open the same line under the rows says "Working…" (the line is always reserved, so
+// the sheet keeps its height: a second A on a row then does nothing, and the player sees why). `ok` closes it; the page reads the
+// entry again when EntriesChanged names it. Back goes one level up: the system list that Choose another system… opened returns
+// to the candidates (the focus on that row), anywhere else it closes the sheet and the focus returns to what had it (a FixMatch
+// call that is open holds Back until it is answered). Only the newest call of each kind counts.
 //
 //   open()        opens it for the entry (the owner binds `entryId`, `record`, `systems`)
 //   close()       closes it
@@ -61,6 +64,8 @@ FocusScope {
     property string entryFor: "search"
     // The player moved the focus: an answer coming late no longer takes it away.
     property bool moved: false
+    // The kind of row the focus lands on when the list is settled (Back from the system list: the row that opened it), else "".
+    property string landOn: ""
 
     readonly property bool needsSystem: (record.system ?? "") === ""
     readonly property int visibleRows: 6
@@ -70,7 +75,7 @@ FocusScope {
 
     readonly property var rows: {
         if (mode === "system")
-            return systems.map(s => ({ kind: "pick", id: s.id, name: s.name }))
+            return systems.length > 0 ? systems.map(s => ({ kind: "pick", id: s.id, name: s.name })) : [{ kind: "none" }]
         const out = [{ kind: "search" }]
         for (const c of candidates)
             out.push({ kind: "candidate", c: c })
@@ -80,8 +85,12 @@ FocusScope {
         return out
     }
 
+    // Back from this list returns to the candidates (the system list Choose another system… opened) instead of closing.
+    readonly property bool backGoesUp: mode === "system" && !needsSystem
+    readonly property bool busy: candidatesCall !== 0 || fixCall !== 0
+
     readonly property var modalHints: textEntry.shown ? textEntry.entryHints
-        : [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Close") }]
+        : [{ action: "accept", text: qsTr("Select") }, { action: "back", text: backGoesUp ? qsTr("Back") : qsTr("Close") }]
 
     function open() {
         returnTo = Window.activeFocusItem
@@ -91,6 +100,7 @@ FocusScope {
         answered = false
         problem = ""
         moved = false
+        landOn = ""
         shown = true
         sheet.forceActiveFocus()
         settle()
@@ -115,6 +125,7 @@ FocusScope {
         query = text
         problem = ""
         moved = false
+        landOn = ""
         candidatesCall = RomsManage.candidates(entryId, text)
     }
 
@@ -134,7 +145,9 @@ FocusScope {
             send({ match: row.c.match })
         } else if (row.kind === "system") {
             mode = "system"
+            problem = ""
             moved = false
+            landOn = ""
             settle()
         } else if (row.kind === "title") {
             openEntry("title")
@@ -143,14 +156,38 @@ FocusScope {
         }
     }
 
+    // Back: one level up. A FixMatch call that is open holds it (closing now would lose its refusal).
+    function back() {
+        if (fixCall !== 0)
+            return
+        Sfx.back()
+        if (!backGoesUp) {
+            close()
+            return
+        }
+        mode = "match"
+        problem = ""
+        moved = false
+        landOn = "system"
+        settle()
+    }
+
+    // An empty search is allowed: it asks for the best guesses again (the only way back to them after a search).
     function openEntry(which) {
         entryFor = which
         textEntry.open(which === "search" ? qsTr("Search by title") : qsTr("Your own title"),
-                       which === "search" ? query : (record.title ?? ""), { maxLength: 64 })     // 64 characters stay under the door's 256 bytes
+                       which === "search" ? query : (record.title ?? ""),
+                       { maxLength: 64, allowEmpty: which === "search" })     // 64 characters stay under the door's 256 bytes
     }
 
-    // The row the focus opens on: the first candidate (Search when there is none), the entry's own system in the system list.
+    // The row the focus opens on: the row the player came back from, else the first candidate (Search when there is none), the
+    // entry's own system in the system list.
     function firstStop() {
+        if (landOn !== "") {
+            const at = rows.findIndex(r => r.kind === landOn)
+            if (at >= 0)
+                return at
+        }
         if (mode === "system") {
             const own = rows.findIndex(r => r.id === record.system)
             return Math.max(0, own)
@@ -310,7 +347,7 @@ FocusScope {
                 label: role === "search" ? qsTr("Search by title")
                     : role === "candidate" ? modelData.c.title
                     : role === "pick" ? modelData.name
-                    : role === "none" ? qsTr("No game matches that. Try fewer words.")
+                    : role === "none" ? (sheet.mode === "system" ? qsTr("No systems yet.") : qsTr("No game matches that. Try fewer words."))
                     : role === "system" ? qsTr("Choose another system…")
                     : qsTr("Use my own title…")
                 detail: role === "search" ? qsTr("Type part of the game's name")
@@ -328,14 +365,34 @@ FocusScope {
             }
         }
 
-        Text {
-            objectName: "fixCaption"
+        // One line under the rows, always reserved so the sheet keeps its height: "Working…" while a call is open, the refusal's
+        // caption (which may wrap) when one was refused. Never both: a new call clears the refusal.
+        Item {
             width: parent.width
-            visible: sheet.caption !== "" && sheet.problem !== ""
-            wrapMode: Text.Wrap
-            text: sheet.caption
-            color: Theme.errorText
-            font.pixelSize: Theme.typeCaption * sheet.u
+            height: Math.max(working.implicitHeight, caption.visible ? caption.implicitHeight : 0)
+
+            Text {
+                id: working
+                objectName: "fixWorking"
+                width: parent.width
+                visible: sheet.busy && sheet.problem === ""
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                text: qsTr("Working…")
+                color: Theme.text
+                font.pixelSize: Theme.typeCaption * sheet.u
+            }
+
+            Text {
+                id: caption
+                objectName: "fixCaption"
+                width: parent.width
+                visible: sheet.caption !== "" && sheet.problem !== ""
+                wrapMode: Text.Wrap
+                text: sheet.caption
+                color: Theme.errorText
+                font.pixelSize: Theme.typeCaption * sheet.u
+            }
         }
     }
 
@@ -362,12 +419,7 @@ FocusScope {
     // Modal: every key stops here (a row takes its own Accept first).
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key)) {
-            ControlState.once(event, () => {
-                if (sheet.fixCall !== 0)        // a FixMatch call is open: closing now would lose its refusal
-                    return
-                Sfx.back()
-                sheet.close()
-            })
+            ControlState.once(event, sheet.back)
             return
         }
         if (event.key === Qt.Key_Down)

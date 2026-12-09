@@ -99,7 +99,8 @@ FocusScope {
     property bool retrying: false
     // The last Try again was answered with the failed state again: the caption says so.
     property bool stillFailing: false
-    // What a page reads besides the library and the jobs (the system page's games): true while a read is open.
+    // What a page reads besides the library and the jobs (the system page's games, the game page's record): true while a
+    // read is open.
     property bool reading: false
     readonly property bool inFlight: library.reloading || (jobs !== null && jobs.refreshing) || reading
     // Every answer is in: the state the answers left is settled one turn later (a page's own condition follows
@@ -156,13 +157,16 @@ FocusScope {
     readonly property string failure: library.problem !== "" || !jobs || !jobs.failed ? library.status : jobs.status
     // The caption of a refused call (04 §5.6, "the refusal caption rule"): the one table of the app's words. "" says
     // nothing; a status the page has its own words for is in `own` ({ status: sentence }, a page that knows what the
-    // player tried), "busy" is one sentence everywhere, and any other status is "Something went wrong".
+    // player tried), "busy" and "rate-limited" are one sentence each everywhere (the player can only wait: RUY-1634), and any
+    // other status is "Something went wrong".
     function refusalCaption(problem, own) {
         if (problem === "")
             return ""
         if (own !== undefined && own[problem] !== undefined)
             return own[problem]
-        return problem === "busy" ? qsTr("The game library is busy. Try again in a moment.") : wentWrong
+        if (problem === "busy")
+            return qsTr("The game library is busy. Try again in a moment.")
+        return problem === "rate-limited" ? qsTr("Wait a moment, then try again.") : wentWrong
     }
     // The caption under the first run's button and the Import tab's drive row when StartImport was refused (04 §5.6
     // "Import").

@@ -485,6 +485,34 @@ Item {
             compare(textOf(app.page, "gameSystem"), "PlayStation")
         }
 
+        // Try again stays busy until the game's own answer is in, not only the library's (RUY-1645): the button is dimmed and the
+        // press asks nothing while ListEntries is open.
+        function test_try_again_stays_busy_until_the_game_answers() {
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            tryCompare(registerSpy, "count", 1)
+            RomsManage.mockFail("ListEntries", "failed")
+            app.push("game", { entryId: gamma, title: "Gamma Saga" })
+            tryCompare(app.page, "condition", "failed")
+            const page = app.page
+            const button = child(page, "stateButton")
+            tryVerify(() => button.activeFocus && !button.dimmed && !page.inFlight)
+            RomsManage.mockHold("ListEntries", true)
+            RomsManage.mockFail("ListEntries", "")
+            press(Qt.Key_Return)
+            tryVerify(() => page.entry.call !== 0)
+            tryVerify(() => !page.library.reloading, 2000, "the library has answered")
+            verify(page.retrying, "still busy: the game has not answered")
+            verify(button.dimmed)
+            const open = page.entry.call
+            press(Qt.Key_Return)
+            compare(page.entry.call, open, "a press while busy asks nothing")
+            RomsManage.mockHold("ListEntries", false)
+            tryCompare(page.entry, "loaded", true)
+            tryCompare(page, "condition", "ready")
+            tryVerify(() => !page.retrying, 2000, "the busy state settles with the last answer")
+        }
+
         // A read refused after the game was shown keeps what is shown (04: only the first answer is the failed state) and
         // says so as a caption; the next good answer takes the caption away.
         function test_a_refused_re_read_keeps_the_game_and_says_so() {
@@ -622,10 +650,11 @@ Item {
         }
 
         // The text of a typed word on the on-screen keyboard's physical keys, then Done.
-        function typeWord(word) {
+        function typeWord(word, done) {
             for (const ch of word)
                 keyClick(ch)
-            press(Qt.Key_Return)
+            if (done !== false)
+                press(Qt.Key_Return)
         }
 
         // Fix match… opens the sheet over the page: Search by title, the candidates with the current match marked and the focus
@@ -831,7 +860,7 @@ Item {
         function test_a_refused_fix_is_a_caption_in_the_sheet() {
             const words = { "busy": "The game library is busy. Try again in a moment.",
                             "failed": "Something went wrong. Try again.",
-                            "rate-limited": "Something went wrong. Try again.",
+                            "rate-limited": "Wait a moment, then try again.",
                             "not-allowed": "Only an admin can fix a match or delete a game." }
             for (const status of Object.keys(words)) {
                 init()
@@ -895,6 +924,177 @@ Item {
             typeWord("quest")
             tryCompare(sheet, "problem", "")
             tryVerify(() => sheet.rows.map(r => r.kind).join() === "search,candidate,candidate,system,title")
+        }
+
+        // ---- RUY-1634: Back one level, Working..., the empty picker, an empty search --------------------
+
+        // Back on the system list that Choose another system… opened returns to the candidates (the focus on that row, the hint
+        // says Back); Back there closes the sheet onto Fix match….
+        function test_back_on_the_system_list_returns_to_the_candidates() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            compare(hintTexts(fixHost).join(), "Select,Close")
+            rowOf(sheet, "system").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(sheet, "mode", "system")
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus)
+            compare(hintTexts(fixHost).join(), "Select,Back", "Back goes up, it does not close")
+            press(Qt.Key_Escape)
+            tryCompare(sheet, "mode", "match")
+            verify(sheet.shown, "the sheet stays")
+            compare(child(sheet, "fixTitle").text, "Fix match")
+            compare(sheet.rows.map(r => r.kind).join(), "search,candidate,candidate,system,title", "the candidates are the ones asked for")
+            tryVerify(() => rowOf(sheet, "system").activeFocus, 2000, "the focus is on the row that opened the list")
+            compare(candidatesSpy.count, 1, "nothing is asked again")
+            compare(hintTexts(fixHost).join(), "Select,Close")
+            hooks.setLanguage("tr")
+            compare(hintTexts(fixHost).join(), "Seç,Kapat")
+            hooks.setLanguage("en")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000, "Back on the candidates closes")
+            verify(child(fixHost.page, "gameFix").activeFocus)
+        }
+
+        // An entry with no system has no candidates to return to: Back closes (the hint says Close).
+        function test_back_on_the_picker_of_an_entry_with_no_system_closes() {
+            const sheet = fixApp("e5000000000000000000000000000005")
+            compare(sheet.mode, "system")
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus)
+            compare(hintTexts(fixHost).join(), "Select,Close")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // A refusal of the system pick is gone when Back returns to the candidates (it was said about the other list).
+        function test_back_leaves_a_refusal_of_the_system_list_behind() {
+            RomsManage.mockFail("FixMatch", "busy")
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            rowOf(sheet, "system").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(sheet, "mode", "system")
+            rowOf(sheet, "pick", "Mega Drive").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryCompare(sheet, "problem", "busy")
+            press(Qt.Key_Escape)
+            tryCompare(sheet, "mode", "match")
+            compare(sheet.problem, "")
+            verify(!child(sheet, "fixCaption").visible)
+        }
+
+        // While Candidates or FixMatch is open the line under the rows says Working…; it is gone with the answer, and the sheet
+        // keeps its height (the line is reserved), so nothing jumps.
+        function test_a_call_in_flight_says_working() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            const working = child(sheet, "fixWorking")
+            const panel = child(sheet, "fixSheetPanel")
+            verify(!working.visible, "idle: nothing is said")
+            const height = panel.height
+            RomsManage.mockHold("Candidates", true)
+            child(sheet, "fixRow_0").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            typeWord("delta")
+            tryVerify(() => sheet.candidatesCall !== 0)
+            verify(working.visible, "a search is open")
+            compare(working.text, "Working…")
+            compare(working.color, Theme.text)
+            compare(panel.height, height, "the sheet did not grow")
+            hooks.setLanguage("tr")
+            compare(working.text, "Çalışıyor…")
+            hooks.setLanguage("en")
+            RomsManage.mockHold("Candidates", false)
+            tryVerify(() => !working.visible, 2000, "the answer takes it away")
+            RomsManage.mockHold("FixMatch", true)
+            tryVerify(() => sheet.list.count === 4, 2000, "the answer has fewer rows than the first")
+            tryCompare(panel, "height", height - sheet.list.rowStep, 2000, "and the sheet is one row shorter")
+            const settled = panel.height
+            rowOf(sheet, "candidate", "Delta Dungeon").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.fixCall !== 0)
+            verify(working.visible, "a FixMatch is open")
+            compare(panel.height, settled, "the sheet did not grow")
+            RomsManage.mockHold("FixMatch", false)
+            tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // A refusal replaces Working…: one line says one thing.
+        function test_a_refusal_replaces_working() {
+            RomsManage.mockFail("FixMatch", "rate-limited")
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            RomsManage.mockHold("FixMatch", true)
+            rowOf(sheet, "candidate", "Alpha Quest II").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.fixCall !== 0)
+            verify(child(sheet, "fixWorking").visible)
+            verify(!child(sheet, "fixCaption").visible)
+            RomsManage.mockHold("FixMatch", false)
+            tryCompare(sheet, "problem", "rate-limited")
+            verify(!child(sheet, "fixWorking").visible)
+            compare(child(sheet, "fixCaption").text, "Wait a moment, then try again.")
+            hooks.setLanguage("tr")
+            compare(child(sheet, "fixCaption").text, "Biraz bekleyin, sonra yeniden deneyin.")
+        }
+
+        // The picker with no system to offer says so (a message, no stop) and Back still closes.
+        function test_an_empty_system_list_says_so() {
+            const sheet = createTemporaryObject(fixComponent, host, { systems: [], record: { system: "", match: "" }, entryId: alpha })
+            verify(sheet, "the sheet was made")
+            sheet.open()
+            compare(sheet.mode, "system")
+            compare(sheet.rows.map(r => r.kind).join(), "none")
+            compare(child(sheet, "fixRow_0").label, "No systems yet.")
+            verify(!child(sheet, "fixRow_0").enabled, "a message, not a stop")
+            hooks.setLanguage("tr")
+            compare(child(sheet, "fixRow_0").label, "Henüz sistem yok.")
+            hooks.setLanguage("en")
+            press(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000, "Back closes it")
+        }
+
+        // An empty search can be finished: it asks for the best guesses again (the only way back to them but closing).
+        function test_an_empty_search_asks_for_the_best_guesses() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            child(sheet, "fixRow_0").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            typeWord("delta")
+            tryCompare(candidatesSpy, "count", 2)
+            tryVerify(() => sheet.rows.map(r => r.kind).join() === "search,candidate,system,title")
+            child(sheet, "fixRow_0").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            compare(sheet.entry.text, "delta", "the entry starts on the last query")
+            verify(sheet.entry.allowEmpty)
+            for (let i = 0; i < 5; ++i)
+                press(Qt.Key_Backspace)
+            compare(sheet.entry.text, "")
+            verify(sheet.entry.canFinish, "an empty search can be finished")
+            press(Qt.Key_Return)
+            tryCompare(candidatesSpy, "count", 3)
+            compare(candidatesSpy.signalArguments[2][1], "ok")
+            compare(sheet.query, "")
+            tryVerify(() => sheet.rows.map(r => r.kind).join() === "search,candidate,candidate,system,title", 2000, "the best guesses are back")
+            verify(!child(sheet, "fixRow_0").value, "the Search row shows no query")
+        }
+
+        // Your own title is never empty: only the search is allowed to be.
+        function test_an_own_title_cannot_be_empty() {
+            const sheet = fixApp(alpha)
+            tryCompare(candidatesSpy, "count", 1)
+            rowOf(sheet, "title").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            verify(!sheet.entry.allowEmpty)
+            for (let i = 0; i < 11; ++i)
+                press(Qt.Key_Backspace)
+            verify(!sheet.entry.canFinish)
+            press(Qt.Key_Return)
+            verify(sheet.entry.shown, "Done does nothing")
+            compare(fixSpy.count, 0)
         }
 
         // A second A while a FixMatch call is open sends nothing more.
@@ -1062,7 +1262,7 @@ Item {
                 "busy": ["The game library is busy. Try again in a moment.", "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin."],
                 "failed": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."],
                 "unavailable": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."],
-                "rate-limited": ["Something went wrong. Try again.", "Bir şeyler ters gitti. Yeniden deneyin."]
+                "rate-limited": ["Wait a moment, then try again.", "Biraz bekleyin, sonra yeniden deneyin."]
             }
             for (const status of Object.keys(words)) {
                 init()
@@ -1143,7 +1343,8 @@ Item {
 
         // The setups of the shots: Rm-game (a game), -set (a set with its Files block, -set-end scrolled to it), -gone (an incomplete set), -unid (no
         // match), -std (a profile that is no admin), -busy (a refused Delete), -files (more than six files, the block focused)
-        // -filesall (the Text sheet) and -fix, -fixempty, -fixsys (the Fix match sheet). The shell's delete card (Rm-delone, Rm-del) is the shell's: this app draws none.
+        // -filesall (the Text sheet) and -fix, -fixempty, -fixsys, -fixrefused (a refused FixMatch: the caption), -fixentry (the text entry the
+        // Search row opens) and -fixmany (more candidates than fit: six in view, the sixth peeking) (the Fix match sheet; RUY-1634). The shell's delete card (Rm-delone, Rm-del) is the shell's: this app draws none.
         // Fix match… pressed and the answer in: the sheet as the player sees it.
         function openFixForShot(app) {
             child(app, "gameFix").forceActiveFocus()
@@ -1152,6 +1353,38 @@ Item {
             tryVerify(() => sheet.shown)
             tryCompare(sheet, "opacity", 1)
             tryCompare(sheet, "candidatesCall", 0)
+            tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
+        }
+
+        // A candidate refused (the door says rate-limited): the caption under the rows.
+        function finishFixRefused(app) {
+            openFixForShot(app)
+            const sheet = child(app, "gameFixSheet")
+            press(Qt.Key_Return)
+            tryCompare(sheet, "problem", "rate-limited")
+            tryVerify(() => child(sheet, "fixCaption").visible)
+        }
+
+        // The text entry the Search row opens, with a word typed.
+        function finishFixEntry(app) {
+            openFixForShot(app)
+            const sheet = child(app, "gameFixSheet")
+            press(Qt.Key_Up)
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus)
+            press(Qt.Key_Return)
+            tryVerify(() => sheet.entry.shown)
+            typeWord("alph", false)
+            compare(sheet.entry.text, "alph")
+        }
+
+        // More candidates than six rows hold: the first is focused, the sixth row in view peeks.
+        function finishFixMany(app) {
+            openFixForShot(app)
+            const sheet = child(app, "gameFixSheet")
+            const titles = ["Alpha Quest", "Alpha Quest II", "Alpha Quest III", "Alpha Quest: Origins", "Alpha Quest Deluxe",
+                            "Alpha Quest Gold", "Alpha Quest Jr.", "Alpha Quest Advance"]
+            sheet.candidates = titles.map((t, i) => ({ match: String(i + 1).repeat(40), title: t, system: "nes", region: i % 2 === 0 ? "Europe" : "USA" }))
+            tryVerify(() => sheet.list.count === 11)
             tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
         }
 
@@ -1182,6 +1415,10 @@ Item {
                 { name: "fix", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => openFixForShot(app) },
                 { name: "fixempty", id: dump, title: "Pale Ghost", prepare: () => {}, finish: app => openFixForShot(app) },
                 { name: "fixsys", id: "e5000000000000000000000000000005", title: "mystery", prepare: () => {}, finish: app => openFixForShot(app) },
+                { name: "fixrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("FixMatch", "rate-limited"),
+                  finish: app => finishFixRefused(app) },
+                { name: "fixentry", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixEntry(app) },
+                { name: "fixmany", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixMany(app) },
                 { name: "filesall", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
                   finish: app => {
