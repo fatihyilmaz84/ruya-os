@@ -51,7 +51,7 @@ const ANSWER: &str = "org.ruyaos.Platform1.Manage.AnswerAccess";
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 96;
+const APPS: usize = 128;
 /// A process name the scenario lacks: an unsandboxed caller.
 const UNSANDBOXED: &str = "unsandboxed";
 
@@ -1176,7 +1176,8 @@ pub const CASES: &[Case] = &[
     // ---- a restart of either service (RUY-1640, ADR-048 A15 amendment k) ----
     Case {
         name: "the-same-launch-record-again-is-ok-and-a-late-one-is-refused",
-        covers: &[GRANT, HELD, LIST_ROMS],
+        // GrantLaunch is root-only (not public): the case drives it through the mock's Launch.
+        covers: &[HELD, LIST_ROMS],
         run: |ctx| {
             // The re-grant after a restart: the same record answers ok and tells nobody; a
             // different one is refused and the live record stays.
