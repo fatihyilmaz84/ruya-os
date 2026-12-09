@@ -172,7 +172,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install compilers
-        run: dnf -y install --setopt=install_weak_deps=False gcc SDL3-devel pkgconf-pkg-config mingw64-gcc mingw32-gcc cargo rust findutils make systemd-devel dbus-daemon
+        run: dnf -y install --setopt=install_weak_deps=False gcc SDL3-devel pkgconf-pkg-config mingw64-gcc mingw32-gcc cargo rust findutils make systemd-devel systemd dbus-daemon
       - name: Build and inspect the samples
         run: bash scripts/ci-samples-linux.sh
 

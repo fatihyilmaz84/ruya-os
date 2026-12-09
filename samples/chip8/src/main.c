@@ -47,7 +47,7 @@
 #define LIFECYCLE "org.ruyaos.Platform1.Lifecycle"
 
 #define SYSTEM_ID "chip8" /* the systems.toml id */
-#define HELD_TRIES 5     /* ListRoms("held") before a started app asks the player (get_rom) */
+#define HELD_WAIT_MS 5000 /* how long a started app waits for HeldChanged before it asks the player */
 #define SAFE_Y 54.0f      /* 5 % of the 1080 rows stay free at the top and bottom (docs/specs/04) */
 #define PIXEL 24.0f       /* one CHIP-8 pixel is 24 x 24 of the 1920 x 1080 canvas */
 #define FRAME_NS (1000000000ull / 60)
@@ -240,10 +240,10 @@ static void handle_pad_event(struct app *a, const SDL_Event *e)
     }
 }
 
-/* Called while the player has not answered: keeps the window alive and says what is going on. */
-static int keep_waiting(void *arg)
+/* Keeps the window alive and says what is going on (`line`) while the app waits for the console or
+ * for the player. 1 to go on, 0 when the app is told to stop. */
+static int wait_events(struct app *a, const char *line)
 {
-    struct app *a = arg;
     if (!a->headless) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -251,9 +251,34 @@ static int keep_waiting(void *arg)
                 g_terminate = 1;
             handle_pad_event(a, &e);
         }
-        draw_message(a, "Choose a game to play on the card the console shows.");
+        draw_message(a, line);
     }
     return !g_terminate && !g_stopping;
+}
+
+/* Called while the player has not answered. */
+static int keep_waiting(void *arg)
+{
+    return wait_events(arg, "Choose a game to play on the card the console shows.");
+}
+
+/* Called while the console has not given the app its game yet (door_held_wait). The first call
+ * says so on the log, once: the tests start the mock's late Launch after that line. */
+struct held_wait {
+    struct app *app;
+    const char *message; /* the last answer of door_held */
+    int told;
+};
+
+static int keep_held(void *arg)
+{
+    struct held_wait *w = arg;
+    if (!w->told) {
+        printf("chip8: %s (waiting up to %d s for the console to give one)\n", w->message, HELD_WAIT_MS / 1000);
+        fflush(stdout);
+        w->told = 1;
+    }
+    return wait_events(w->app, "Starting the game.");
 }
 
 /* Shows a plain sentence until a button, a key, SIGTERM or 15 s, then returns: the app leaves
@@ -290,30 +315,21 @@ static int get_rom(struct app *a, enum mode mode, struct door_rom *rom, char *me
         snprintf(message, cap, "There is no console to ask for a game, so there is nothing to play.");
         return 1;
     }
+    if (mode == MODE_HELD)
+        return door_held(a->bus, SYSTEM_ID, rom, message, cap) != 0;
     if (mode != MODE_PICK) {
-        int r = door_held(a->bus, SYSTEM_ID, rom, message, cap);
+        /* The console may bind the ROM the player started us with a moment after we start
+         * (docs/developers/roms.md, "Started to play a ROM"): its launch record follows the
+         * console's identify of our scope (about 1 s) and its call (up to 2 s), and it then sends
+         * HeldChanged, which door_held_wait follows (one more ListRoms per signal, not a retry
+         * loop). A launch without a ROM never gets the signal, so the wait is bounded; then the
+         * player is asked. */
+        struct held_wait waiting = {a, message, 0};
+        int r = door_held_wait(a->bus, SYSTEM_ID, HELD_WAIT_MS, keep_held, &waiting, rom, message, cap);
         if (r == 0)
             return 0;
-        if (mode == MODE_HELD)
-            return 1;
-        /* The console may bind the ROM the player started us with a moment after we start
-         * (docs/developers/roms.md, "Started to play a ROM"): ask again a few times, 600 ms apart,
-         * before asking the player: the launch record follows the console's identify of our scope
-         * (about 1 s) and its call (up to 2 s). That is 5 ListRoms calls in all, inside the burst
-         * of 10 that Register, ListRoms, RequestRomAccess and OpenRom share. Following the
-         * HeldChanged signal will replace this (RUY-1630); the developer mock's Launch makes a
-         * late launch record, which this sample's test does not use yet. */
-        for (int attempt = 2; r == DOOR_NOTHING_HELD && attempt <= HELD_TRIES; attempt++) {
-            printf("chip8: %s (try %d of %d in 600 ms)\n", message, attempt, HELD_TRIES);
-            for (int slice = 0; slice < 6; slice++) {
-                if (!keep_waiting(a))
-                    return 1; /* stopped: `message` is the last answer */
-                usleep(100000);
-            }
-            r = door_held(a->bus, SYSTEM_ID, rom, message, cap);
-            if (r == 0)
-                return 0;
-        }
+        if (r != DOOR_NOTHING_HELD)
+            return 1; /* stopped, or the console failed: `message` says why */
         printf("chip8: %s\n", message); /* nothing was given: ask */
     }
     return door_pick(a->bus, SYSTEM_ID, keep_waiting, a, rom, message, cap);

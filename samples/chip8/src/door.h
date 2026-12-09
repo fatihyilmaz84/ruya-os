@@ -36,12 +36,25 @@ int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg
               char *message, size_t cap);
 
 /* door_held's answer when the console lists no ROM of the system: `message` says so. The grant of a
- * ROM the player started the app with may be bound shortly after the app starts, so a caller that
- * was launched asks again a few times before it asks the player (src/main.c). */
+ * ROM the player started the app with may be bound shortly after the app starts (the console
+ * then sends Roms.HeldChanged), so a caller that was launched waits for it with door_held_wait
+ * before it asks the player (src/main.c). */
 #define DOOR_NOTHING_HELD 2
 
 /* Reads the ROM of `system` this instance holds already (the one a player started it with). 0,
  * DOOR_NOTHING_HELD, or 1 for every other failure. */
 int door_held(sd_bus *bus, const char *system, struct door_rom *rom, char *message, size_t cap);
+
+/* The ROM of `system` this instance was started with, waiting for the console to grant it. It sets
+ * up the HeldChanged handler first (so a record that binds between the two calls is not missed),
+ * reads the held list once and, while that holds nothing of `system`, waits at most `wait_ms` and
+ * reads it again each time the console says (Roms.HeldChanged) that the instance holds more. A
+ * launch without a ROM, or an app started some other way, never gets the signal: the wait then
+ * ends with DOOR_NOTHING_HELD and the caller asks the player (door_pick). Returns 0 with the ROM,
+ * DOOR_NOTHING_HELD when `wait_ms` passed with nothing held, or 1 for every other failure and
+ * when `keep` gave up. `keep` is called first right after the first read found nothing, then
+ * every 100 ms or so; 0 gives up. */
+int door_held_wait(sd_bus *bus, const char *system, unsigned wait_ms, door_keep_waiting keep, void *arg,
+                   struct door_rom *rom, char *message, size_t cap);
 
 #endif

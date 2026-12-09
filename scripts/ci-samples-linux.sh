@@ -13,7 +13,7 @@
 #
 # It installs nothing. Packages (the same line as the `samples` job in .github/workflows/ci.yml):
 #     gcc SDL3-devel pkgconf-pkg-config mingw64-gcc mingw32-gcc cargo rust findutils make
-#     systemd-devel dbus-daemon
+#     systemd-devel systemd dbus-daemon
 # CARGO_TARGET_DIR overrides where ruya-pack, the mock and the runner are built (default:
 # services/target-samples).
 set -eu

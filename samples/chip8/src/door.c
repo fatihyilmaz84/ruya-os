@@ -278,3 +278,61 @@ out:
     sd_bus_message_unref(reply);
     return out;
 }
+
+/* HeldChanged (no arguments): this instance holds more now, so the held list is worth reading
+ * again. The signal is addressed to our connection; sd-bus still wants the match to call us. */
+static int on_held_changed(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+    (void)m;
+    (void)ret_error;
+    *(int *)userdata = 1;
+    return 0;
+}
+
+static uint64_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+int door_held_wait(sd_bus *bus, const char *system, unsigned wait_ms, door_keep_waiting keep, void *arg,
+                   struct door_rom *rom, char *message, size_t cap)
+{
+    sd_bus_slot *slot = NULL;
+    int changed = 0, r;
+    uint64_t deadline;
+
+    /* The handler first: a record that binds between the match and the first read is read by it,
+     * and one that binds after the read comes as a signal. */
+    r = sd_bus_match_signal(bus, &slot, PLATFORM, PLATFORM_PATH, ROMS, "HeldChanged", on_held_changed, &changed);
+    if (r < 0) {
+        say(message, cap, "The console did not answer, so there is no game to play.");
+        return 1;
+    }
+    deadline = now_ms() + wait_ms;
+    r = door_held(bus, system, rom, message, cap);
+    while (r == DOOR_NOTHING_HELD) {
+        int processed;
+        if (!keep(arg)) {
+            r = 1; /* stopped: `message` is the last answer */
+            break;
+        }
+        if (now_ms() >= deadline)
+            break; /* no signal came: the caller asks the player */
+        processed = sd_bus_process(bus, NULL);
+        if (processed < 0) {
+            say(message, cap, "The console went away while it waited to give this app a game.");
+            r = 1;
+            break;
+        }
+        if (changed) {
+            changed = 0;
+            r = door_held(bus, system, rom, message, cap);
+        } else if (processed == 0) {
+            sd_bus_wait(bus, WAIT_US);
+        }
+    }
+    sd_bus_slot_unref(slot);
+    return r;
+}
