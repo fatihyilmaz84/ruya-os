@@ -318,8 +318,14 @@ int door_held_wait(sd_bus *bus, const char *system, unsigned wait_ms, door_keep_
             r = 1; /* stopped: `message` is the last answer */
             break;
         }
-        if (now_ms() >= deadline)
-            break; /* no signal came: the caller asks the player */
+        if (now_ms() >= deadline) {
+            /* A signal that came during the last wait slice is still queued: take it before asking. */
+            while (sd_bus_process(bus, NULL) > 0)
+                ;
+            if (changed)
+                r = door_held(bus, system, rom, message, cap);
+            break; /* otherwise no signal came: the caller asks the player */
+        }
         processed = sd_bus_process(bus, NULL);
         if (processed < 0) {
             say(message, cap, "The console went away while it waited to give this app a game.");
