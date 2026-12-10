@@ -156,25 +156,21 @@ COPY image/rootfs/etc/flatpak/installations.d/ruyaos.conf /etc/flatpak/installat
 COPY image/flatpak/build-installation.sh image/flatpak/pins /src/flatpak/
 RUN bash /src/flatpak/build-installation.sh platform /src/flatpak/pins /meta/flatpak-platform.list
 
-# `first-party-build`: the SDK (a `build` pin) into this stage's own system installation, never shipped,
-# then flatpak-builder on each manifest of image/flatpak/first-party into the unsigned repository /repo.
-# Only the sources the manifests read are copied (the kit, its cmake helpers, the apps).
-FROM flatpak-platform AS first-party-build
+# `first-party-tools`: flatpak-builder on top of flatpak-platform. Not part of the image: scripts/build.sh
+# runs it (`podman run --privileged`, scripts/lib-flatpak-repo.sh) before `podman build` to build the
+# extension and the apps into output/flatpak-repo, because bwrap cannot start inside `podman build`
+# (/proc/sys is read-only there). The SDK it builds with stays in a named volume, never in a layer.
+FROM flatpak-platform AS first-party-tools
 RUN dnf -y install --setopt=install_weak_deps=False flatpak-builder && dnf clean all
-RUN bash /src/flatpak/build-installation.sh sdk /src/flatpak/pins
-COPY shell/kit /src/tree/shell/kit
-COPY shell/cmake /src/tree/shell/cmake
-COPY apps /src/tree/apps
-COPY image/flatpak/first-party /src/flatpak/first-party
-RUN bash /src/flatpak/build-installation.sh build /src/flatpak/first-party /src/tree /repo
 
-# `first-party`: /repo installed from file:// (no GPG: the image's signature covers the result), remotes
+# `first-party`: output/flatpak-repo (bind-mounted, made by scripts/build.sh; a plain `podman build`
+# without it fails here) installed from file:// (no GPG: the image's signature covers the result), remotes
 # deleted, the whole installation checked (every manager-apps id installed), then /delta: only the paths
 # new or changed since flatpak-platform's list, so an app-only rebuild leaves the runtime layer as it is.
 FROM flatpak-platform AS first-party
-COPY --from=first-party-build /repo /src/repo
 COPY image/rootfs/usr/share/ruyaos/platform/manager-apps /src/manager-apps
-RUN bash /src/flatpak/build-installation.sh install /src/flatpak/pins /src/repo /src/manager-apps /meta/flatpak-platform.list /delta
+RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \
+    bash /src/flatpak/build-installation.sh install /src/flatpak/pins /src/repo /src/manager-apps /meta/flatpak-platform.list /delta
 
 # ---- OS image -----------------------------------------------------------------------
 FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}

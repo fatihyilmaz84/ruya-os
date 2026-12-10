@@ -275,8 +275,9 @@ two folders of one major (counted by the `runner.json` family and version). Toda
 
 ADR-048 A15.6 and ADR-015 A1.2/A2 (RUY-1643): the image's own read-only Flatpak installation `ruyaos`, at
 `/usr/lib/ruyaos/flatpak` (`/etc/flatpak/installations.d/ruyaos.conf`), with no remote: it updates with the OS only.
-How it is built and checked: [`01-platform.md`](specs/01-platform.md) §3 item 16; the three stages of
-`image/Containerfile` run `image/flatpak/build-installation.sh`.
+How it is built and checked: [`01-platform.md`](specs/01-platform.md) §3 item 16; `scripts/build.sh`'s pre-stage
+(`scripts/lib-flatpak-repo.sh`) and the stages `flatpak-platform` and `first-party` of `image/Containerfile` run
+`image/flatpak/build-installation.sh`.
 
 | In the installation | What | From | Size |
 |---|---|---|---|
@@ -286,9 +287,11 @@ How it is built and checked: [`01-platform.md`](specs/01-platform.md) §3 item 1
 | `org.ruyaos.RomManager//stable` | the ROM Manager (ADR-048, RUY-1408), the first app of `manager-apps` | `apps/rom-manager/org.ruyaos.RomManager.json`, built by `flatpak-builder` | to be measured (the spike's probe app was 17 KB) |
 
 **The SDK is not in the image.** `org.fedoraproject.KDE6Sdk//f44` (`registry.fedoraproject.org/f44/flatpak-kde6-sdk`,
-pinned as a `build` ref, `9d167593...c2b1`; 1529 MiB download, 5359 MiB installed) goes into the `first-party-build`
-stage's own system installation only. That stage is tagged as a build cache like every stage (`scripts/build.sh`), so
-the build host keeps it.
+pinned as a `build` ref, `9d167593...c2b1`; 1529 MiB download, 5359 MiB installed) goes only into the podman volume
+`ruyaos-flatpak-sdk-<hash of the build pins>` of `scripts/build.sh`'s pre-stage, which builds the extension and the
+apps into `output/flatpak-repo` before `podman build` (`flatpak-builder` needs bwrap, which cannot start inside
+`podman build`: its `/proc/sys` is read-only). The build host keeps the volume, so the SDK is downloaded once per pin;
+no image layer holds it.
 
 **Why the extension is built inside the app's build.** ADR-015 A2.2 puts the extension point on each app, not on the
 runtime (the runtime is Fedora's). Flatpak builds an extension only against an installed parent that declares its

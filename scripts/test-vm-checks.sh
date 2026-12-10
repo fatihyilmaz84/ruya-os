@@ -4409,7 +4409,8 @@ printf '%s\n' 'ARG X=1' 'FROM a/b:${X} AS one' 'RUN true' 'FROM c as Two' 'FROM 
 got="$(ruya_stage_names "$tmp/Containerfile.stages" | tr '\n' ' ')"
 [ "$got" = "one Two three-3 " ] && pass "stage names: 3 named, the final FROM skipped" || fail "stage names: '$got'"
 real="$(ruya_stage_names "$here/../image/Containerfile" | tr '\n' ' ')"
-expect_contains "stage names: real Containerfile" "$real" "shell-build services-build qt-dmabuf xwayland-satellite play-runners play-runners-check flatpak-platform first-party-build first-party"
+expect_contains "stage names: real Containerfile" "$real" "shell-build services-build qt-dmabuf xwayland-satellite play-runners play-runners-check flatpak-platform first-party-tools first-party"
+expect_lacks "stage names: no first-party-build stage (flatpak-builder runs in build.sh's pre-stage, RUY-1643)" "$real" "first-party-build"
 
 # RUY-1014: webp_checks wants the plugin file and a journal without "Unsupported image format".
 echo "== vm-play-check.sh: the WebP plugin (RUY-1014) =="
@@ -6757,6 +6758,77 @@ conf="$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf"
 [ "$(sed -n 's/^Path=//p' "$conf")" = /usr/lib/ruyaos/flatpak ] && grep -q '^\[Installation "ruyaos"\]$' "$conf" \
     && grep -q 'pub const IMAGE_ROOT: &str = "/usr/lib/ruyaos/flatpak";' "$here/../services/ruya-flatpak/src/lib.rs" \
     && pass "ruyaos.conf: the installation ruyaos at ruya_flatpak's IMAGE_ROOT" || fail "ruyaos.conf and ruya_flatpak's IMAGE_ROOT disagree (or no [Installation \"ruyaos\"])"
+
+# The pre-stage (lead-78 gate: bwrap cannot start inside podman build): sdk keeps a ref the SDK volume already has, install
+# names build.sh when the bind-mounted repository is missing, and the Containerfile builds nothing with flatpak-builder.
+mkdir -p "$fi_/sys/runtime/org.x.Sdk/x86_64/f44/active"
+good_pins > "$fi_/pins"
+out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
+[ "$rc" = 0 ] && expect_contains "build-installation: sdk keeps an SDK the volume already holds (no download)" "$out" "runtime/org.x.Sdk/x86_64/f44: already deployed" \
+    || fail "build-installation: sdk with a deployed SDK: exit $rc, $out"
+rm -rf "$fi_/sys"; mkdir -p "$fi_/sys"
+out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
+[ "$rc" != 0 ] && pass "build-installation: sdk installs (here: the fake flatpak's install fails) when the volume has no SDK" || fail "build-installation: sdk skipped an SDK that is not deployed: $out"
+mkdir -p "$fi_/empty-repo"
+out="$(RUYA_FLATPAK_CONF=/nonexistent bi_ install "$fi_/pins" "$fi_/empty-repo" "$fi_/manager-apps" "$fi_/base.list" "$fi_/out2")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: install without output/flatpak-repo names build.sh" "$out" "scripts/build.sh builds output/flatpak-repo before podman build" \
+    || fail "build-installation: install with an empty repository: exit $rc, $out"
+fp_stage="$(sed -n '/^FROM flatpak-platform AS first-party$/,/^FROM /p' "$cf")"
+grep -Eq '^RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \\$' <<<"$fp_stage" && grep -q 'build-installation.sh install /src/flatpak/pins /src/repo ' <<<"$fp_stage" \
+    && pass "Containerfile: the stage first-party installs from the bind-mounted output/flatpak-repo" || fail "Containerfile: the stage first-party does not bind-mount output/flatpak-repo at /src/repo"
+expect_lacks "Containerfile: no stage runs flatpak-builder or installs the SDK (build.sh's pre-stage does)" \
+    "$(grep -E 'build-installation\.sh (sdk|build) ' "$cf" || true)" "build-installation"
+expect_lacks "Containerfile: nothing copies a first-party-build stage" "$(grep -E 'first-party-build' "$cf" || true)" "first-party-build"
+ci_="$here/../.containerignore"
+[ "$(grep -nx 'output' "$ci_" | cut -d: -f1)" -lt "$(grep -nx '!output/flatpak-repo' "$ci_" | cut -d: -f1)" ] 2>/dev/null \
+    && pass ".containerignore: output/ stays out of the build context except output/flatpak-repo" || fail ".containerignore: no '!output/flatpak-repo' after 'output'"
+bs_="$here/build.sh"
+[ -n "$(grep -n '^ruya_first_party_repo ' "$bs_")" ] && [ "$(grep -n '^ruya_first_party_repo ' "$bs_" | cut -d: -f1)" -lt "$(grep -n '^podman build \\$' "$bs_" | head -1 | cut -d: -f1)" ] \
+    && pass "build.sh: the pre-stage runs before podman build" || fail "build.sh: ruya_first_party_repo is not called before podman build"
+
+# lib-flatpak-repo.sh with a fake podman: the tools stage, the privileged run with the SDK volume, the input key (an
+# unchanged tree builds nothing, a host build folder does not count, a source change rebuilds), old SDK volumes removed.
+fpr="$tmp/fp-repo"; mkdir -p "$fpr/bin" "$fpr/tree/image/flatpak" "$fpr/tree/shell/kit" "$fpr/tree/shell/cmake" "$fpr/tree/apps/x/build-win"
+cat > "$fpr/bin/podman" <<'FP'
+#!/bin/sh
+echo "podman $*" >> "$FAKE_PODMAN_LOG"
+case "$1" in
+    build) exit 0 ;;
+    image) echo sha256:fake-tools ;;
+    run) for a in "$@"; do case "$a" in *:/repo) r="${a%:/repo}"; mkdir -p "$r"; [ -n "${FAKE_NO_REPO:-}" ] || : > "$r/config" ;; esac; done ;;
+    volume) [ "$2" != ls ] || printf '%s\n' $FAKE_VOLUMES ;;
+    *) exit 3 ;;
+esac
+FP
+chmod +x "$fpr/bin/podman"
+cp "$here/../image/flatpak/pins" "$fpr/tree/image/flatpak/pins"; echo m > "$fpr/tree/image/flatpak/first-party"
+echo k > "$fpr/tree/shell/kit/k.cpp"; echo c > "$fpr/tree/shell/cmake/c.cmake"; echo a > "$fpr/tree/apps/x/a.qml"; echo 1 > "$fpr/tree/apps/x/build-win/junk"
+fp_run() { # [env assignment]: runs ruya_first_party_repo in the fake tree; the podman calls go to $fpr/log
+    : > "$fpr/log"
+    (cd "$fpr/tree" && set -o pipefail && export "${1:-X=}" FAKE_PODMAN_LOG="$fpr/log" PATH="$fpr/bin:$PATH" && source "$here/lib-flatpak-repo.sh" && ruya_first_party_repo) 2>&1
+}
+fp_vol="$(cd "$fpr/tree" && source "$here/lib-flatpak-repo.sh" && ruya_first_party_volume)"
+out="$(fp_run "FAKE_VOLUMES=ruyaos-flatpak-sdk-000000000000 other $fp_vol")"; rc=$?
+fp_log="$(cat "$fpr/log")"
+[ "$rc" = 0 ] && grep -q '^podman build --target first-party-tools .*-t localhost/ruyaos-cache:first-party-tools \.$' <<<"$fp_log" \
+    && pass "lib-flatpak-repo: builds and tags the stage first-party-tools" || fail "lib-flatpak-repo: first run: exit $rc, $out, $fp_log"
+grep -q "^podman run --rm --privileged -v $fp_vol:/var/lib/flatpak -v .*:/src/tree:ro -v .*/output/flatpak-repo:/repo localhost/ruyaos-cache:first-party-tools bash -c" <<<"$fp_log" \
+    && [ -f "$fpr/tree/output/flatpak-repo/config" ] && [ -s "$fpr/tree/output/flatpak-repo.key" ] \
+    && pass "lib-flatpak-repo: a privileged run with the SDK volume, the read-only tree and output/flatpak-repo; the key is kept" || fail "lib-flatpak-repo: the run: $fp_log"
+expect_contains "lib-flatpak-repo: the run installs the SDK and then builds" "$fp_log" 'build-installation.sh" sdk "$b/pins"'
+[[ "$fp_vol" =~ ^ruyaos-flatpak-sdk-[0-9a-f]{12}$ ]] && grep -q '^podman volume rm ruyaos-flatpak-sdk-000000000000$' <<<"$fp_log" && ! grep -q "volume rm \(other\|$fp_vol\)" <<<"$fp_log" \
+    && pass "lib-flatpak-repo: the SDK volume of an older pin is removed, the current one and others are kept" || fail "lib-flatpak-repo: volumes: '$fp_vol', $fp_log"
+echo 2 > "$fpr/tree/apps/x/build-win/junk"
+out="$(fp_run)"; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^podman run' "$fpr/log" && expect_contains "lib-flatpak-repo: unchanged inputs (a host build folder changed) build nothing" "$out" "unchanged inputs" \
+    || fail "lib-flatpak-repo: an unchanged tree ran a build: exit $rc, $out"
+echo b > "$fpr/tree/shell/kit/k.cpp"
+out="$(fp_run)"; rc=$?
+[ "$rc" = 0 ] && grep -q '^podman run' "$fpr/log" && pass "lib-flatpak-repo: a changed kit source rebuilds the repository" || fail "lib-flatpak-repo: a changed source built nothing: exit $rc, $out"
+echo c > "$fpr/tree/shell/kit/k.cpp"
+out="$(fp_run FAKE_NO_REPO=1)"; rc=$?
+[ "$rc" != 0 ] && [ ! -e "$fpr/tree/output/flatpak-repo.key" ] && expect_contains "lib-flatpak-repo: a run that leaves no repository fails" "$out" "has no repository after the build" \
+    || fail "lib-flatpak-repo: a run without a repository passed: exit $rc, $out"
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).

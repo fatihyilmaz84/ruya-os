@@ -2,8 +2,10 @@
 # The image's own Flatpak installation `ruyaos` (ADR-048 A15.6, ADR-015 A1.2 and A2; RUY-1643): the KDE
 # runtime and its GL extension from Fedora, the org.ruyaos.Platform extension and the first-party apps,
 # built at image build time into the folder that image/rootfs/etc/flatpak/installations.d/ruyaos.conf
-# names (Path=), read-only on the console and with no remote. Run by three stages of image/Containerfile;
-# the final image only copies their results (it never runs flatpak: that would write /var).
+# names (Path=), read-only on the console and with no remote. Run by two stages of image/Containerfile
+# and by the pre-stage of scripts/build.sh (scripts/lib-flatpak-repo.sh: flatpak-builder needs bwrap,
+# which cannot start inside `podman build`); the final image only copies the stages' results (it never
+# runs flatpak: that would write /var).
 #
 #   build-installation.sh check-pins <pins>
 #       only the pin file's grammar (image/flatpak/pins: `<ref> <ship|build> <image>` lines).
@@ -11,14 +13,15 @@
 #       installs every `ship` ref from Fedora's OCI image by its pinned digest into the ruyaos
 #       installation, deletes every remote, checks the installation (assert) and writes the tree's list
 #       (list) to <list>, the base the first-party stage's delta is measured against.
-#   build-installation.sh sdk <pins>                        stage first-party-build
-#       installs every `build` ref (the SDK) the same way into the stage's own system installation
-#       (/var/lib/flatpak of a stage that is never shipped).
-#   build-installation.sh build <first-party> <tree> <repo> stage first-party-build
+#   build-installation.sh sdk <pins>                        build.sh's pre-stage
+#       installs every `build` ref (the SDK) the same way into the system installation
+#       ($FLATPAK_SYSTEM_DIR, default /var/lib/flatpak: there the pre-stage's named volume, never an
+#       image layer); a ref already deployed there is kept (the volume is named by the build pins).
+#   build-installation.sh build <first-party> <tree> <repo> build.sh's pre-stage
 #       runs flatpak-builder on each manifest <first-party> names (paths under <tree>) into the
-#       unsigned local repository <repo>, then updates its summary.
+#       unsigned local repository <repo> (output/flatpak-repo), then updates its summary.
 #   build-installation.sh install <pins> <repo> <manager-apps> <list> <out>   stage first-party
-#       installs every ref of <repo> (the apps and the org.ruyaos.Platform extension) into the ruyaos
+#       (<repo> is output/flatpak-repo, bind-mounted) installs every ref of <repo> (the apps and the org.ruyaos.Platform extension) into the ruyaos
 #       installation from file:// without GPG (the image's signature covers the result), deletes every
 #       remote, checks the installation against the pins, <repo> and <manager-apps>, then writes the
 #       delta to <out>: only what is new or changed since <list>, so the runtime stays a layer of its own.
@@ -242,10 +245,14 @@ platform() {
 }
 
 sdk() {
-    local pins="$1" ref image
+    local pins="$1" ref image root="${FLATPAK_SYSTEM_DIR:-/var/lib/flatpak}"
     check_pins "$pins"
     while read -r ref image; do
-        install_image --system "$ref" "$image" /var/lib/flatpak
+        if [ -d "$root/$ref/active" ]; then
+            say "$ref: already deployed in $root"
+            continue
+        fi
+        install_image --system "$ref" "$image" "$root"
     done < <(pins_of "$pins" build)
 }
 
@@ -270,8 +277,9 @@ build() {
 install_first_party() {
     local pins="$1" repo="$2" apps="$3" list="$4" out="$5" root ref refs=()
     check_pins "$pins"
+    [ -f "$repo/config" ] ||
+        die "$repo: no Flatpak repository (scripts/build.sh builds output/flatpak-repo before podman build; a plain podman build has none)"
     root="$(installation_root)"
-    [ -d "$repo" ] || die "$repo: no repository"
     flatpak remote-add --installation="$INSTALLATION" --no-gpg-verify ruyaos-first-party "file://$repo"
     mapfile -t refs < <(flatpak remote-ls --installation="$INSTALLATION" --all --columns=ref ruyaos-first-party | LC_ALL=C sort -u)
     [ "${#refs[@]}" -gt 0 ] || die "$repo holds no ref"

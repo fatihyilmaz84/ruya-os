@@ -3,6 +3,9 @@
 # shell/ failed on a vanishing build-win temp file).
 .git
 output
+# ...except the first-party Flatpak repository that scripts/build.sh builds before podman build and the
+# stage first-party bind-mounts (RUY-1643).
+!output/flatpak-repo
 shell/build*
 apps/*/build*
 services/target

@@ -1,10 +1,10 @@
 # The first-party apps the image's ruyaos installation carries (ADR-015 A1.2, ADR-048 A15.6), one
-# flatpak-builder manifest per line, relative to the repository root, built in this order into the
-# first-party-build stage's repository. The first one carries the org.ruyaos.Platform extension as a
+# flatpak-builder manifest per line, relative to the repository root, built in this order by
+# scripts/build.sh's pre-stage into output/flatpak-repo (scripts/lib-flatpak-repo.sh). The first one carries the org.ruyaos.Platform extension as a
 # bundled extension (its add-extensions entry has "bundle": true; the module is
 # shell/kit/org.ruyaos.Platform.json), because Flatpak builds an extension only inside an installed app
 # that declares its extension point (docs/image-packages.md, "The ruyaos Flatpak installation").
 # A new app is a new line here, and its id in manager-apps if it manages ROMs; the Containerfile stays.
 # A second app builds against the extension with add-build-extensions, which needs the extension
-# installed in the build stage first: build-installation.sh does not do that yet (one app today).
+# installed in the pre-stage first: build-installation.sh does not do that yet (one app today).
 apps/rom-manager/org.ruyaos.RomManager.json

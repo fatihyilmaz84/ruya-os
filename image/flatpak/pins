@@ -3,8 +3,9 @@
 #   <ref> <use> <image>
 #   ref    runtime/<id>/x86_64/<branch>
 #   use    ship   installed into /usr/lib/ruyaos/flatpak (the flatpak-platform stage) and shipped
-#          build  installed into the first-party-build stage's throwaway system installation (the SDK
-#                 flatpak-builder builds with), never shipped
+#          build  installed by scripts/build.sh's pre-stage into the named volume
+#                 ruyaos-flatpak-sdk-<hash of the build lines> (the SDK flatpak-builder builds with),
+#                 never shipped, never in an image layer
 #   image  registry.fedoraproject.org/<repository>@sha256:<64 hex>: `flatpak install --image
 #          docker://<image>` pulls exactly that manifest and checks each layer against it, so another
 #          build of the ref fails the image build. The ref inside the image must be <ref>.
