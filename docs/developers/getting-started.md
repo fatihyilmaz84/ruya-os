@@ -34,7 +34,7 @@ The manifest says what your app is and what it may do. This is the sample's, com
 
 ```json
 {
-  "app-id": "org.ruyaos.HelloGame",
+  "app-id": "org.example.HelloGame",
   "runtime": "org.freedesktop.Platform",
   "runtime-version": "26.08",
   "sdk": "org.freedesktop.Sdk",
@@ -62,7 +62,7 @@ The manifest says what your app is and what it may do. This is the sample's, com
 }
 ```
 
-- **`app-id`**: reverse DNS of a domain you control (`org.example.MyGame`), at least three parts, no part starting with a digit, letters, digits, `_` and `-` only, at most 120 characters (what `ruya-session` accepts). The sample uses `org.ruyaos.*`, which is only for samples and tests.
+- **`app-id`**: reverse DNS of a domain you control (`org.example.MyGame`), at least three parts, no part starting with a digit, letters, digits, `_` and `-` only, at most 120 characters (what `ruya-session` accepts). The sample uses `org.example.HelloGame` (`example.org` is the domain reserved for examples: replace it with your own). Never use `org.ruyaos.*`: that prefix belongs to the apps shipped in the RuyaOS image, which the platform treats as installed with the image.
 - **`finish-args`** are the sandbox permissions. Games usually need exactly these four. Each one, and what the player is told, is in [Permissions](permissions-and-sandbox.md). Ask for nothing else.
 - Your build installs three more files that RuyaOS reads: a **desktop entry** (`share/applications/<app-id>.desktop`, with `Categories=Game;`), an **AppStream file** (`share/metainfo/<app-id>.metainfo.xml`, see [AppStream metadata](appstream-metadata.md)) and an **icon**. The sample's `Makefile` installs them.
 
@@ -71,16 +71,16 @@ The manifest says what your app is and what it may do. This is the sample's, com
 In the folder with the manifest:
 
 ```sh
-flatpak-builder --force-clean --user --install-deps-from=flathub --repo=repo build-dir org.ruyaos.HelloGame.json
+flatpak-builder --force-clean --user --install-deps-from=flathub --repo=repo build-dir org.example.HelloGame.json
 ```
 
 The first run downloads the runtime and SDK (about 1 GB). The result is a Flatpak repository in `repo/`. Check the metadata before you go on:
 
 ```sh
-appstreamcli validate --no-net data/org.ruyaos.HelloGame.metainfo.xml
+appstreamcli validate --no-net data/org.example.HelloGame.metainfo.xml
 ```
 
-(`--no-net` skips the check that your screenshot URLs exist, which is only true once you have published them.) Try the game on your own machine first: `flatpak --user remote-add --if-not-exists --no-gpg-verify hello-local repo`, `flatpak --user install hello-local org.ruyaos.HelloGame`, `flatpak run org.ruyaos.HelloGame`.
+(`--no-net` skips the check that your screenshot URLs exist, which is only true once you have published them.) Try the game on your own machine first: `flatpak --user remote-add --if-not-exists --no-gpg-verify hello-local repo`, `flatpak --user install hello-local org.example.HelloGame`, `flatpak run org.example.HelloGame`.
 
 ## 4. Get it onto a RuyaOS machine
 
@@ -97,7 +97,7 @@ On the machine, install the game **system-wide**: the console installs apps for 
 ```sh
 tar -xzf hello-repo.tgz -C /root
 flatpak remote-add --system --if-not-exists --no-gpg-verify hello-local /root/repo
-flatpak install --system -y hello-local org.ruyaos.HelloGame
+flatpak install --system -y hello-local org.example.HelloGame
 ```
 
 (`--no-gpg-verify` is for your own test repository only. The console's Store refuses unsigned remotes; see [Publishing](publishing.md).) The runtime comes from Flathub, so the machine must be online.
@@ -109,10 +109,10 @@ Sign in on the console (the first boot wizard creates a profile). Open **Games**
 Starting it: **planned** (Play, T-147 and T-164). Until then, start it the way the shell will, through the session service, from the SSH session. `p1` is a profile id (`busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles` lists them):
 
 ```sh
-runuser -u ruya-shell -- busctl --system call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 Launch ss org.ruyaos.HelloGame p1
+runuser -u ruya-shell -- busctl --system call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1 Launch ss org.example.HelloGame p1
 ```
 
-It answers `ss "ok" "ruya-app-ruya-p1-org.ruyaos.HelloGame.service"` and the game runs as the Unix user `ruya-p1` in its own systemd unit. With no display for profile apps yet the game cannot open a window: the sample prints `hello-game: SDL_Init failed: No available video device` and exits with status 1, as a real game would. `scripts/vm-sample-check.sh` runs it with SDL's dummy video driver so the lifecycle and the saves can be checked; see [Testing and debugging](testing-and-debugging.md).
+It answers `ss "ok" "ruya-app-ruya-p1-org.example.HelloGame.service"` and the game runs as the Unix user `ruya-p1` in its own systemd unit. With no display for profile apps yet the game cannot open a window: the sample prints `hello-game: SDL_Init failed: No available video device` and exits with status 1, as a real game would. `scripts/vm-sample-check.sh` runs it with SDL's dummy video driver so the lifecycle and the saves can be checked; see [Testing and debugging](testing-and-debugging.md).
 
 ## Checklist
 
