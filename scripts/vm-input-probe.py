@@ -73,6 +73,10 @@ import sys
 import threading
 import time
 
+# The check's fixture app id: under a prefix that is not org.ruyaos.* (RUY-1642), which is the image's namespace.
+FIXTURE_NS = "test.ruyaos.fixture"
+VM_CHECK_APP = FIXTURE_NS + ".VmCheck"
+
 EV_SYN, EV_KEY, EV_ABS, EV_FF, EV_UINPUT = 0, 1, 3, 0x15, 0x0101
 UI_FF_UPLOAD, UI_FF_ERASE = 1, 2
 FF_RUMBLE = 0x50
@@ -746,7 +750,7 @@ def cmd_useractive(args):
         pad.emit(EV_KEY, BTN_SOUTH, 0)
         time.sleep(0.5)
         ok("no UserActive for a press in the shell route") if count() == 0 else bad(f"{count()} UserActive in the shell route")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-3", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-3", VM_CHECK_APP, args.profile])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -865,7 +869,7 @@ def cmd_signals(args):
         pad.emit(EV_KEY, BTN_EAST, 0)
         time.sleep(0.5)
         bus.call(SVC, PATH, IFC, "StopTest", [row["id"]])
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-5", "org.ruyaos.VmCheck", args.profile]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-5", VM_CHECK_APP, args.profile]) != "ok":
             bad("SetRoute app was refused")
             return fails
         pad.emit(EV_KEY, BTN_EAST, 1)
@@ -909,7 +913,7 @@ def cmd_playing(args):
         bus = Bus()
         mon, count = signal_counter()
         time.sleep(0.5)
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-4", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-4", VM_CHECK_APP, args.profile])
         print(f"route app: {status}", flush=True)
         if status != "ok":
             print(f"FAIL: SetRoute app answered {status}", flush=True)
@@ -990,7 +994,7 @@ def cmd_startpad(args):
         before = scan_as(args.user)
         ok("before PreparePads the profile user opens no node") if before == [] else bad(f"before PreparePads: {before}")
         t = time.monotonic()
-        status = bus.call(SVC, PATH, IFC, "PreparePads", ["org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "PreparePads", [VM_CHECK_APP, args.profile])
         took = time.monotonic() - t
         ok(f"PreparePads answered ok in {took:.2f} s") if status == "ok" and took < 1.0 else bad(
             f"PreparePads answered {status} in {took:.2f} s (the shell waits 1 s)")
@@ -1007,7 +1011,7 @@ def cmd_startpad(args):
             bad(f"{args.user} cannot open pad1 at the game's start: {game.hello if game else 'no pad1'}")
             return fails
         # The game's window: the route app takes the prepared pad, the descriptor stays live.
-        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-startpad", "org.ruyaos.VmCheck", args.profile]) != "ok":
+        if bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-startpad", VM_CHECK_APP, args.profile]) != "ok":
             bad("SetRoute app")
             return fails
         same = node_by("phys", "ruya-input/pad1")[0]
@@ -1071,7 +1075,7 @@ def cmd_twopads(args):
             if joined != ("ok", 2):
                 bad(f"JoinPlayer of the other pad as {args.other}: {joined}")
                 return fails
-            status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", "org.ruyaos.VmCheck", args.profile])
+            status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", VM_CHECK_APP, args.profile])
             if status != "ok":
                 bad(f"SetRoute app: {status}")
                 return fails
@@ -1159,7 +1163,7 @@ def cmd_guide(args):
                 ok(f"before a sign-in pad {i}'s Guide gives KEY_HOMEPAGE down and up")
             else:
                 bad(f"before a sign-in pad {i}'s Guide gave {keys}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-guide", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-guide", VM_CHECK_APP, args.profile])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -1362,7 +1366,7 @@ def cmd_nodes(args):
             bad("ListDevices does not list the pad")
             return fails
         bus = Bus()
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-446", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-446", VM_CHECK_APP, args.profile])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -1592,7 +1596,7 @@ def cmd_uinput(args):
             bad("ListDevices does not list the trusted stand-in pad")
             return fails
         ok("the stand-in pad root vouched for is read as hardware")
-        bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1063", "org.ruyaos.VmCheck", args.profile])
+        bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1063", VM_CHECK_APP, args.profile])
         join_by_name(bus, NAME, args.profile)
         wait_for(lambda: node_by("phys", "ruya-input/pad1")[0], 3)
         vnode, vsys = node_by("phys", "ruya-input/pad1")
@@ -1686,7 +1690,7 @@ def cmd_twoprofiles(args):
         # Pad A signs the profile in, so it is ruya-input/pad1 (RUY-540); pad B joins as the other profile
         # (RUY-121: only a seated pad gets a virtual pad), so it is pad2.
         for route in (["locked", "", "", ""], None, ["shell", "", "", args.profile], "join",
-                      ["app", "vm-check-3", "org.ruyaos.VmCheck", args.profile]):
+                      ["app", "vm-check-3", VM_CHECK_APP, args.profile]):
             if route is None:
                 pad_a.emit(EV_KEY, BTN_SOUTH, 1)
                 pad_a.emit(EV_KEY, BTN_SOUTH, 0)
@@ -1807,7 +1811,7 @@ def cmd_players(args):
         ok("the device records name the owners (A the first profile, B the second; RUY-124)") \
             if (owners.get(a_id), owners.get(b_id)) == (args.profile, args.other) \
             else bad(f"device records' owner: {owners}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-players", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-players", VM_CHECK_APP, args.profile])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -1946,10 +1950,10 @@ def cmd_check(args):
         expect(nav.fd is not None, "the RuyaOS Navigation keyboard exists", "no RuyaOS Navigation node")
         status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "", "", args.profile])
         expect(status == "invalid", "SetRoute app without an instance is invalid", f"SetRoute app without instance: {status}")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", "org.ruyaos.VmCheck", "shell"])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", VM_CHECK_APP, "shell"])
         expect(status == "unknown-profile", "SetRoute for ruya-shell is unknown-profile", f"SetRoute for shell: {status}")
         t_route = time.monotonic()
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-1", VM_CHECK_APP, args.profile])
         expect(status == "ok", f"SetRoute app for {args.profile}: ok", f"SetRoute app: {status}")
         # RUY-121: only a seated pad gets a virtual pad; the probe's pad is player 1.
         joined = join_player(bus, rid, args.profile)
@@ -2050,7 +2054,7 @@ def cmd_check(args):
         owner, named = acl_users(vnode)
         expect(named == [args.user], f"after a udev change event the ACL names only {args.user} again", f"after change: {named}")
 
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["overlay", "vm-check-1", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["overlay", "vm-check-1", VM_CHECK_APP, args.profile])
         expect(status == "ok", "SetRoute overlay: ok", f"SetRoute overlay: {status}")
         ev = game.events()
         expect(isinstance(ev, list) and (EV_KEY, BTN_SOUTH, 0) in ev, "overlay: the held South is released (neutral)", f"virtual pad read {ev}")
@@ -2071,7 +2075,7 @@ def cmd_check(args):
         game.close()
         game = None
 
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-2", VM_CHECK_APP, args.profile])
         # The lock emptied the seats (RUY-121): the pad joins again.
         joined = join_player(bus, rid, args.profile)
         expect(status == "ok" and joined == ("ok", 1) and wait_for(lambda: node_by("phys", "ruya-input/pad1")[0], 3),
@@ -2161,7 +2165,7 @@ def cmd_seathold(args):
             bad(f"JoinPlayer(B, {args.other}) answered {status} {slot}")
             return fails
         ok(f"B ({b_id}) is seat 2")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-seathold", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-seathold", VM_CHECK_APP, args.profile])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails
@@ -2301,7 +2305,7 @@ def cmd_coop(args):
             bad(f"JoinPlayer(B, {args.other}) answered {status} {slot}")
             return fails
         ok(f"B ({b_id}) is seat 2 ({args.other})")
-        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-coop", "org.ruyaos.VmCheck", args.profile])
+        status = bus.call(SVC, PATH, IFC, "SetRoute", ["app", "vm-check-coop", VM_CHECK_APP, args.profile])
         if status != "ok":
             bad(f"SetRoute app: {status}")
             return fails

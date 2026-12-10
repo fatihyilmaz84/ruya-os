@@ -13,13 +13,16 @@
 # that the sleeper is in front (ReportPresence). It takes about three minutes (real waits of 40 s
 # and 35 s: the service counts monotonic seconds, nothing to fake).
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Session1
 path=/org/ruyaos/Session1
 ifc=org.ruyaos.Session1
 psvc=org.ruyaos.Profiles1
 ppath=/org/ruyaos/Profiles1
-rt=org.ruyaos.TestRuntime
-sleeper=org.ruyaos.TestUsageSleeper
+rt=${fixture_ns}.TestRuntime
+sleeper=${fixture_ns}.TestUsageSleeper
 remote=ruyaos-usage-test
 work=/var/lib/ruya-usage-test
 store=/var/lib/ruya-session/usage

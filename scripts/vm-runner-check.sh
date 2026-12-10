@@ -60,6 +60,9 @@
 # Host fixtures (scripts/test-vm-checks.sh): RUYA_ROOT=<dir> puts every path the check reads below
 # <dir>; the link targets in the tmpfiles file stay as written. JSON is parsed by key.
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 mode="${1:-check}"
 pack="${2:-/root/ruya-pack}"
 root="${RUYA_ROOT:-}"
@@ -166,7 +169,7 @@ run_on_display() {
     (cd "$data" && python3 -I -c "$notify_wrap_py" "$data/notify" "$data/ready" \
         unshare -n runuser -u "$user" -- env -i HOME="$data" PATH="$data/bin:$PATH" \
         XDG_RUNTIME_DIR="$data/run" WAYLAND_DISPLAY="$wayland_dir/$user" RUYA_DISPLAY_FILE="$data/display" \
-        NOTIFY_SOCKET="$data/notify" "${vars[@]}" "$session" app-run --x11 org.ruyaos.RunnerCheck 2>&1)
+        NOTIFY_SOCKET="$data/notify" "${vars[@]}" "$session" app-run --x11 ${fixture_ns}.RunnerCheck 2>&1)
 }
 
 # judge_ready <data>: app-run said READY with the instance id the check's flatpak gave (RUY-1481: what makes a

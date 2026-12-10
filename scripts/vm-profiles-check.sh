@@ -47,6 +47,9 @@
 # not-a-profile-user for `delete shell` (ruya-shell stays) and ok for a user that is gone; the
 # helper's journal has the `create` lines of the create mode.
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Profiles1
 path=/org/ruyaos/Profiles1
 # The store (RUY-1130): its own 0700 directory.
@@ -549,7 +552,7 @@ except Exception: pass' "$admin" | tr -d '\r')}"
     if [ "$(echo "$out" | field 0)" = ok ] && [ -n "$guest" ]; then pass "CreateGuest: $guest"; else fail "CreateGuest: $out"; fi
     until_ok "ruya-platform saw the new guest $guest (ListPermissions ok)" perms_say "$guest" ok
     # A temporary guest keeps nothing (ADR-048 A3, door.rs may_change): the door refuses the write for every caller.
-    out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$guest" org.ruyaos.FollowCheck lifecycle false 2>&1)"
+    out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$guest" ${fixture_ns}.FollowCheck lifecycle false 2>&1)"
     if [ "$(echo "$out" | field 0)" = not-allowed ]; then pass "SetPermission for the temporary guest $guest: not-allowed"; else fail "SetPermission for the temporary guest $guest: $out (want not-allowed)"; fi
     out="$(busctl --system --json=short call "$nsvc" "$npath" "$nsvc" Post 'ssssssssa(ss)sb' "$guest" follow-check system "" info "Follow check" "" "" 0 normal false 2>&1)"
     if [ "$(echo "$out" | field 0)" = ok ]; then pass "Post to $guest"; else fail "Post to $guest: $out"; fi
@@ -566,7 +569,7 @@ except Exception: pass' "$admin" | tr -d '\r')}"
     kept="$(echo "$out" | field 1)"
     if [ "$(echo "$out" | field 0)" = ok ] && [ -n "$kept" ]; then pass "CreateProfile: $kept"; else fail "CreateProfile: $out"; fi
     until_ok "ruya-platform saw the new profile $kept (ListPermissions ok)" perms_say "$kept" ok
-    out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$kept" org.ruyaos.FollowCheck lifecycle false 2>&1)"
+    out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$kept" ${fixture_ns}.FollowCheck lifecycle false 2>&1)"
     if [ "$(echo "$out" | field 0)" = ok ]; then pass "SetPermission for the kept profile $kept"; else fail "SetPermission for the kept profile $kept: $out"; fi
     mark
     out="$(call DeleteProfile sss "$admin" "$admin_pin" "$kept")"

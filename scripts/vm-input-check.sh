@@ -113,7 +113,7 @@
 # connection and leaves the bus, which locks the route (that is part of the check); `check` then gives
 # the route back by Lock and a new sign-in, so the shell sends its own route again. Where the shell is
 # not running, `check` skips this and works as before. `shell` (RUY-409) checks that the running shell drives the route:
-# sign-in routes `shell`, launching the Wayland test app (org.ruyaos.TestWaylandClient, which
+# sign-in routes `shell`, launching the Wayland test app (test.ruyaos.fixture.TestWaylandClient, which
 # `vm-session-check.sh display` installs) routes `app` and makes a virtual pad for a test pad, the
 # Guide opens the Hub and routes `overlay` (RUY-541: the Hub's Freeze and the Thaw keep the same virtual pad event
 # node, the overlay names the app and inputd logs no pad destroyed or made meanwhile), a kill -9 of the service gets the route again from the
@@ -141,6 +141,9 @@
 # needs the shell running and the probe next to this script; it creates the standard profile
 # "Check Pad" (no PIN) when every profile has one.
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Input1
 path=/org/ruyaos/Input1
 ifc=org.ruyaos.Input1
@@ -506,7 +509,7 @@ wait_pad1() {
 
 shell_check() {
     echo "--- the shell drives the route (RUY-409)"
-    local wclient=org.ruyaos.TestWaylandClient ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
+    local wclient=${fixture_ns}.TestWaylandClient ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1
     local suid since out inst padpid line
     suid="$(id -u ruya-shell)"
     pgrep -u ruya-shell -x ruya-shell >/dev/null || { bad "the shell is not running"; return; }
@@ -592,7 +595,7 @@ shell_check() {
 # `node_before`; returns 1 after a FAIL that leaves nothing to check (the pad stopped again). Needs the shell, the
 # Wayland test app, the probe and vm-inject-key.py in /root, like shell_check.
 hub_over_test_app() { # <pad_secs>
-    local wclient=org.ruyaos.TestWaylandClient ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1 out n=0
+    local wclient=${fixture_ns}.TestWaylandClient ssvc=org.ruyaos.Session1 spath=/org/ruyaos/Session1 out n=0
     pgrep -u ruya-shell -x ruya-shell >/dev/null || { bad "the shell is not running"; return 1; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; return 1; }
     [ -f /root/vm-inject-key.py ] || { bad "/root/vm-inject-key.py is missing: copy it there"; return 1; }
@@ -1078,7 +1081,7 @@ startpad)
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe startpad --user "ruya-$me"
     # The prepared pad is ready (its ACL set) before the game's route binds it.
     order="$(journalctl -u ruya-inputd --since "$since" --no-pager -o cat \
-        | grep -E 'pads prepared for org\.ruyaos\.VmCheck|virtual pad ruya-input/pad1 ready|prepared pads for org\.ruyaos\.VmCheck bound' \
+        | grep -E "pads prepared for ${fixture_ns//./[.]}[.]VmCheck|virtual pad ruya-input/pad1 ready|prepared pads for ${fixture_ns//./[.]}[.]VmCheck bound" \
         | awk '/pads prepared for/ {s = 1} s && /pad1 ready/ && !b {r = 1} /bound to instance/ {b = 1} END {print s + 0, r + 0, b + 0}')"
     case "$order" in
         "1 1 1") ok "journal: pads prepared, pad1 ready, then bound to the game's instance" ;;

@@ -87,6 +87,9 @@
 set -u
 self="${BASH_SOURCE[0]}"
 here="${VMT_HERE:-$(cd "$(dirname "$self")" && pwd)}"
+# The prefix of the VM checks' fixture app ids (RUY-1642): the same as every check's fixture_ns and vm-*-probe.py FIXTURE_NS, and not
+# org.ruyaos.*, the image's namespace (lint-vm-checks.ps1 refuses a fixture id there). The fake Python tools take it as @FIXTURE_NS@.
+fixture_ns=test.ruyaos.fixture
 
 # --- the runner (RUY-1393) ---------------------------------------------------------------------------
 # The file is the prelude below (the helpers and fake tools), then SECTIONS, each starting at a
@@ -497,8 +500,8 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in Input1 Library1 Session1 Store1 Update1; do
-    expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: org.ruyaos.$n signals go to root and ruya-shell only"
+for n in org.ruyaos.Input1 org.ruyaos.Library1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
+    expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: $n signals go to root and ruya-shell only"
 done
 # RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
@@ -920,7 +923,7 @@ printf '#!/bin/sh\nexec grep -a "froze" "$DROP_JOURNAL" 2>/dev/null\n' > "$tmp/d
 chmod +x "$tmp/drop-bin/flatpak" "$tmp/drop-bin/journalctl"
 rundrop() { # <script text> (DROP_* env set by the caller): runs it with the blocks sourced; prints the output and the log
     DROP_LOG="$tmp/drop.log"; : > "$DROP_LOG"
-    DROP_LOG="$DROP_LOG" PATH="$tmp/drop-bin:$PATH" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; wclient=org.ruyaos.TestWaylandClient; work='$tmp/drop-work'; REFUSED_WAIT=2; . '$dropsrc'; $1" 2>&1
+    DROP_LOG="$DROP_LOG" PATH="$tmp/drop-bin:$PATH" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; wclient=${fixture_ns}.TestWaylandClient; work='$tmp/drop-work'; REFUSED_WAIT=2; . '$dropsrc'; $1" 2>&1
     cat "$DROP_LOG"
 }
 mkdir -p "$tmp/drop-work"
@@ -973,7 +976,7 @@ TimeoutStartUSec=1min 30s
 Environment=SDL_VIDEODRIVER=wayland WAYLAND_DISPLAY=/run/ruya-wayland/ruya-p1
 UnsetEnvironment=
 StatusText=instance=2468
-ExecStart={ path=/usr/bin/ruya-session ; argv[]=/usr/bin/ruya-session app-run org.ruyaos.Test-Sleeper ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }'
+ExecStart={ path=/usr/bin/ruya-session ; argv[]=/usr/bin/ruya-session app-run '"${fixture_ns}"'.Test-Sleeper ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }'
 aup() { printf '%s\n' "$1" | bash -c ". '$unitsrc'; app_unit_problem" 2>&1; }
 out="$(aup "$unit_good")"
 [ -z "$out" ] && pass "a launch unit of app-run, started with its instance: no problem" || fail "a good launch unit was judged: $out"
@@ -984,7 +987,7 @@ out="$(aup "$(printf '%s\n' "$unit_good" | sed 's/^NotifyAccess=main/NotifyAcces
 expect_contains "NotifyAccess other than main is a problem" "$out" "NotifyAccess is 'none', not main"
 out="$(aup "$(printf '%s\n' "$unit_good" | sed 's/^TimeoutStartUSec=.*/TimeoutStartUSec=infinity/')")"
 expect_contains "an unbounded start is a problem" "$out" "TimeoutStartUSec is 'infinity', not 1min 30s"
-out="$(aup "$(printf '%s\n' "$unit_good" | sed 's#ruya-session app-run org#flatpak run --system org#; s#path=/usr/bin/ruya-session#path=/usr/bin/flatpak#')")"
+out="$(aup "$(printf '%s\n' "$unit_good" | sed 's#ruya-session app-run #flatpak run --system #; s#path=/usr/bin/ruya-session#path=/usr/bin/flatpak#')")"
 expect_contains "a unit that runs flatpak itself is a problem" "$out" "the main process is not ruya-session app-run"
 out="$(aup "$(printf '%s\n' "$unit_good" | sed 's#^Environment=.*#Environment=FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user NOTIFY_SOCKET=/run/x#; s#^UnsetEnvironment=#UnsetEnvironment=NOTIFY_SOCKET#')")"
 expect_contains "a set NOTIFY_SOCKET is a problem" "$out" "NOTIFY_SOCKET is set"
@@ -1002,11 +1005,11 @@ grep -q 'app_scope_names "$user" | grep -qxF "app-flatpak-$sleeper_unit-$run_id.
 attsrc="$tmp/exact-attach.sh"
 sed -n '/^# --- exact_attach begin/,/^# --- exact_attach end/p' "$here/vm-session-check.sh" > "$attsrc"
 [ -s "$attsrc" ] && pass "vm-session-check.sh has the exact_attach block" || fail "no exact_attach block in vm-session-check.sh"
-att_unit='ruya-app-ruya-p1-org.ruyaos.Test-Sleeper.service'
-att_scope='app-flatpak-org.ruyaos.Test\x2dSleeper-2468.scope'
+att_unit='ruya-app-ruya-p1-'"${fixture_ns}"'.Test-Sleeper.service'
+att_scope='app-flatpak-'"${fixture_ns}"'.Test\x2dSleeper-2468.scope'
 # ruya-session's journal (-o cat) as scope.rs writes it: an earlier run's attach, other units, then this run's.
-att_journal="ruya-session: $att_unit: attached app-flatpak-org.ruyaos.Test\\x2dSleeper-17.scope (active at READY)
-ruya-session: ruya-app-ruya-p1-org.ruyaos.Other.service: attached app-flatpak-org.ruyaos.Other-2468.scope (active at READY)
+att_journal="ruya-session: $att_unit: attached app-flatpak-${fixture_ns}.Test\\x2dSleeper-17.scope (active at READY)
+ruya-session: ruya-app-ruya-p1-${fixture_ns}.Other.service: attached app-flatpak-${fixture_ns}.Other-2468.scope (active at READY)
 ruya-session: $att_unit: attached $att_scope (not yet active at READY)"
 ea() { printf '%s\n' "$1" | bash -c ". '$attsrc'; exact_attach \"\$1\" \"\$2\"" _ "$2" "$3" 2>&1; }
 out="$(ea "$att_journal" "$att_unit" "$att_scope")"
@@ -1015,13 +1018,13 @@ out="$(ea "$att_journal" "$att_unit" "$att_scope")"
 out="$(ea "$(printf '%s\n' "$att_journal" | sed 's/(not yet active at READY)$/(active at READY)/')" "$att_unit" "$att_scope")"
 [ "$out" = "active at READY" ] && pass "exact_attach: active at READY" || fail "exact_attach, active at READY: $out"
 # The run attached another scope of its app (the fuzzy attach of before RUY-1495, or an Electron zygote).
-out="$(ea "$att_journal" "$att_unit" 'app-flatpak-org.ruyaos.Test\x2dSleeper-17.scope')"
+out="$(ea "$att_journal" "$att_unit" 'app-flatpak-'"${fixture_ns}"'.Test\x2dSleeper-17.scope')"
 expect_contains "exact_attach: a scope other than the StatusText's is a problem" "$out" "problem: attached $att_scope, not"
 # No id read (run_id empty): the expected name has no instance.
-out="$(ea "$att_journal" "$att_unit" 'app-flatpak-org.ruyaos.Test\x2dSleeper-.scope')"
+out="$(ea "$att_journal" "$att_unit" 'app-flatpak-'"${fixture_ns}"'.Test\x2dSleeper-.scope')"
 expect_contains "exact_attach: an empty instance id is a problem" "$out" "problem:"
-out="$(ea "$(printf '%s\n' "$att_journal" | head -2)" "ruya-app-ruya-p1-org.ruyaos.Missing.service" "$att_scope")"
-expect_contains "exact_attach: no attach line is a problem" "$out" "problem: no 'ruya-app-ruya-p1-org.ruyaos.Missing.service: attached' line"
+out="$(ea "$(printf '%s\n' "$att_journal" | head -2)" "ruya-app-ruya-p1-${fixture_ns}.Missing.service" "$att_scope")"
+expect_contains "exact_attach: no attach line is a problem" "$out" "problem: no 'ruya-app-ruya-p1-${fixture_ns}.Missing.service: attached' line"
 # The line of before RUY-1495 says nothing of READY.
 out="$(ea "ruya-session: $att_unit: attached $att_scope" "$att_unit" "$att_scope")"
 expect_contains "exact_attach: an attach line without its READY state is a problem" "$out" "does not say whether the scope was active at READY"
@@ -1058,7 +1061,7 @@ expect_contains "steam_scope_game: always undecided is ?" "$(sg stuck.scope)" "?
 
 # --- vm-session-check.sh display: the refused client (RUY-679) -------------------------------------
 # Passes on AppExited, or on the unit frozen with "its profile is not signed in"; fails on neither.
-echo '{"member":"AppExited","x":"org.ruyaos.TestWaylandClient"}' > "$tmp/drop-work/signals.log"
+echo '{"member":"AppExited","x":"'"${fixture_ns}"'.TestWaylandClient"}' > "$tmp/drop-work/signals.log"
 out="$(DROP_JOURNAL=/dev/null rundrop 'refused_client_ends ruya-app-1 0 "the client"; echo "rc=$?"')"
 expect_contains "refused client: AppExited passes" "$out" "PASS: the client ended (AppExited)"
 : > "$tmp/drop-work/signals.log"
@@ -1157,7 +1160,7 @@ runpads() { # <journal text, -o short-unix> <unit end>
 pads_down='100.000000 ruya ruya-session[9]: ruya-session: the system goes down, stopping every app first: 1 running'
 out="$(runpads "90.000000 ruya ruya-inputd[7]: ruya-inputd: virtual pad ruya-input/pad1 destroyed
 $pads_down
-101.000000 ruya ruya-inputd[7]: ruya-inputd: route overlay instance 'ruya-app-x.service' app 'org.ruyaos.TestWaylandClient' profile 'p1'
+101.000000 ruya ruya-inputd[7]: ruya-inputd: route overlay instance 'ruya-app-x.service' app '${fixture_ns}.TestWaylandClient' profile 'p1'
 105.500000 ruya ruya-inputd[7]: ruya-inputd: route shell instance '' app '' profile 'p1'
 105.600000 ruya ruya-inputd[7]: ruya-inputd: virtual pad ruya-input/pad1 destroyed" 104.250000)"
 expect_contains "judge_shutdown_pads: the pads going after the unit's end pass" "$out" "PASS: journal: no virtual pad destroyed and no route away from the game"
@@ -1223,8 +1226,8 @@ runinside() { # <unit cgroup> <slice cgroup>
     bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$limsrc'; judge_inside 'inside' '$1' '$2'; echo \"rc=\$?\"" 2>&1
 }
 slicecg='/user.slice/user-1001.slice/user@1001.service/app.slice'
-out="$(runinside "$slicecg/app-flatpak-org.ruyaos.Test\\x2dSleeper-77.scope" "$slicecg")"
-expect_contains "judge_inside: a scope below app.slice passes" "$out" "PASS: inside: $slicecg/app-flatpak-org.ruyaos.Test"
+out="$(runinside "$slicecg/app-flatpak-${fixture_ns}.Test\\x2dSleeper-77.scope" "$slicecg")"
+expect_contains "judge_inside: a scope below app.slice passes" "$out" "PASS: inside: $slicecg/app-flatpak-${fixture_ns}.Test"
 expect_contains "judge_inside: a scope below app.slice returns 0" "$out" "rc=0"
 out="$(runinside "/user.slice/user-1001.slice/user@1001.service/background.slice/x.scope" "$slicecg")"
 expect_contains "judge_inside: a scope outside app.slice fails" "$out" "FAIL: inside: /user.slice/user-1001.slice/user@1001.service/background.slice/x.scope is not below the capped slice"
@@ -1249,7 +1252,7 @@ q_pam='pam_unix(systemd-user:session): session opened for user ruya-p1(uid=1001)
 q_pam10='pam_unix(systemd-user:session): session opened for user ruya-p10(uid=1010) by ruya-p10(uid=0)'
 q_run='Started run-p48211-i48512.service - [systemd-run] /usr/bin/systemd-stdio-bridge --user.'
 q_runu='Started run-u77.service - /usr/bin/systemctl --user show.'
-q_idle='ruya-session: ruya-app-ruya-p1-org.ruyaos.Test-Sleeper.service: attached app-flatpak-org.ruyaos.Test\x2dSleeper-12.scope'
+q_idle='ruya-session: ruya-app-ruya-p1-'"${fixture_ns}"'.Test-Sleeper.service: attached app-flatpak-'"${fixture_ns}"'.Test\x2dSleeper-12.scope'
 out="$(runquiet "$q_idle" ruya-p1)"
 expect_contains "judge_quiet_link: an idle journal passes" "$out" "PASS: idle: no PAM session of ruya-p1 and no run-p unit started"
 expect_contains "judge_quiet_link: an idle journal returns 0" "$out" "rc=0"
@@ -1470,13 +1473,13 @@ expect_contains "vm-store-check.sh perms: Flatpak's order of the devices entries
     "[$(printf '[Context]\nshared=!network;\ndevices=dri;!all;input;\n' | perms_devices_of)]" '[!all dri input]'
 # RUY-1190: GetWithdrawnCounts. The check reads the test app's count out of busctl's `sa{su}` line (the app among
 # others, alone, absent, or the call failed), and times reads with the wall clock.
-papp=org.ruyaos.TestPerms
+papp=${fixture_ns}.TestPerms
 eval "$(grep '^perms_count_of()' "$here/vm-store-check.sh")"
 eval "$(grep '^perms_ms()' "$here/vm-store-check.sh")"
 expect_contains "vm-store-check.sh perms: the test app's count among others" \
-    "[$(echo 'sa{su} "ok" 3 "org.a.B" 1 "org.ruyaos.TestPerms" 2 "org.c.D" 7' | perms_count_of)]" '[2]'
+    "[$(echo 'sa{su} "ok" 3 "org.a.B" 1 "'"${fixture_ns}"'.TestPerms" 2 "org.c.D" 7' | perms_count_of)]" '[2]'
 expect_contains "vm-store-check.sh perms: the test app's count alone" \
-    "[$(echo 'sa{su} "ok" 1 "org.ruyaos.TestPerms" 1' | perms_count_of)]" '[1]'
+    "[$(echo 'sa{su} "ok" 1 "'"${fixture_ns}"'.TestPerms" 1' | perms_count_of)]" '[1]'
 expect_contains "vm-store-check.sh perms: an app that is not listed has no count" \
     "[$(echo 'sa{su} "ok" 1 "org.a.B" 4' | perms_count_of)]" '[]'
 expect_contains "vm-store-check.sh perms: a failed call has no count" \
@@ -2391,8 +2394,8 @@ runstartpad() { # <journal lines>
     FAKE_LOG="$tmp/startpad.log" FAKE_JOURNAL="$tmp/startpad.journal" CHECK_TMP="$pl/tmp" PATH="$tp/bin:$PATH" \
         bash "$pl/with/vm-input-check.sh" startpad 2>&1
 }
-sp1='ruya-inputd: pads prepared for org.ruyaos.VmCheck (ruya-p1)'
-sp2="ruya-inputd: prepared pads for org.ruyaos.VmCheck bound to instance 'vm-check-startpad'"
+sp1='ruya-inputd: pads prepared for '"${fixture_ns}"'.VmCheck (ruya-p1)'
+sp2="ruya-inputd: prepared pads for ${fixture_ns}.VmCheck bound to instance 'vm-check-startpad'"
 out="$(runstartpad "$sp1
 $c1
 $r1
@@ -2943,11 +2946,11 @@ expect_contains "vm-library-check.sh choicejudge: another choice is refused" "$(
 expect_contains "vm-library-check.sh choicejudge: a status that is not ok is refused" "$(cj 'ss "unknown" ""' system)" "FAIL: the reply is not ok with the choice system"
 # RUY-1413: PlayWith returns status, app and origin (three strings, `sss`, Library1's underscore statuses).
 pwj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" pwjudge "${@:2}" 2>&1; }
-expect_contains "vm-library-check.sh pwjudge: the system choice" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system"' ok org.ruyaos.TestEmu system)" "PASS: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: the system choice" "$(pwj 'sss "ok" "'"${fixture_ns}"'.TestEmu" "system"' ok ${fixture_ns}.TestEmu system)" "PASS: pw_judge"
 expect_contains "vm-library-check.sh pwjudge: no_app with nothing" "$(pwj 'sss "no_app" "" ""' no_app "" "")" "PASS: pw_judge"
-expect_contains "vm-library-check.sh pwjudge: another origin fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu" "system_all"' ok org.ruyaos.TestEmu system)" "FAIL: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: another origin fails" "$(pwj 'sss "ok" "'"${fixture_ns}"'.TestEmu" "system_all"' ok ${fixture_ns}.TestEmu system)" "FAIL: pw_judge"
 expect_contains "vm-library-check.sh pwjudge: Session1's dashed status is not Library1's" "$(pwj 'sss "no-app" "" ""' no_app "" "")" "FAIL: pw_judge"
-expect_contains "vm-library-check.sh pwjudge: another app fails" "$(pwj 'sss "ok" "org.ruyaos.TestEmu2" "item_all"' ok org.ruyaos.TestEmu item_all)" "FAIL: pw_judge"
+expect_contains "vm-library-check.sh pwjudge: another app fails" "$(pwj 'sss "ok" "'"${fixture_ns}"'.TestEmu2" "item_all"' ok ${fixture_ns}.TestEmu item_all)" "FAIL: pw_judge"
 # RUY-1413 round 2: the playwith mode's temporary guest is the id of an "ok" CreateGuest reply, nothing otherwise.
 gid() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" guestid 2>&1; }
 [ "$(gid 'ssu "ok" "p11" 1')" = "p11" ] && pass "vm-library-check.sh guestid: the id of an ok CreateGuest" || fail "vm-library-check.sh guestid ok: '$(gid 'ssu "ok" "p11" 1')'"
@@ -2971,7 +2974,7 @@ ij_rec() { # <id> <launch id> <confidence> <installation json>...
     printf '{"id":{"type":"s","data":"%s"},"launch":{"type":"s","data":"%s"},"confidence":{"type":"s","data":"%s"},"installations":{"type":"aa{sv}","data":[%s]}}' "$id" "$launch" "$conf" "$*"
 }
 ij() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" installjudge "${@:2}" 2>&1; }
-A=flatpak:org.ruyaos.TestGame; B=flatpak:play.org.example.hello_library
+A=flatpak:${fixture_ns}.TestGame; B=flatpak:play.org.example.hello_library
 linked="$(ij_list "$(ij_rec "$A" "$A" confirmed "$(ij_inst "$B" false)" "$(ij_inst "$A" true)")")"
 apart="$(ij_list "$(ij_rec "$A" "$A" single "$(ij_inst "$A" true)")" "$(ij_rec "$B" "$B" single "$(ij_inst "$B" true)")")"
 expect_contains "vm-library-check.sh installjudge linked: one game, the Flatpak preferred and launched" "$(ij "$linked" linked "$A" "$B" "$A")" "PASS: install_judge linked"
@@ -2994,13 +2997,13 @@ im_rec() { # <flatpak id> <source> <installations: 1 or 2>
     printf '{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"%s"},"installations":{"type":"aa{sv}","data":[%s]}}' "$id" "$2" "$insts"
 }
 imj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" imagejudge "${@:2}" 2>&1; }
-imok="$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)" "$(im_rec org.ruyaos.TestNotes flatpak 1)")"
-expect_contains "vm-library-check.sh imagejudge: each id once passes" "$(imj "$imok" org.ruyaos.TestGame org.ruyaos.TestNotes)" "PASS: image_judge: each of org.ruyaos.TestGame org.ruyaos.TestNotes is listed once"
-expect_contains "vm-library-check.sh imagejudge: an id listed twice (once per installation) fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)" "$(im_rec org.ruyaos.TestGame flatpak 1)")" org.ruyaos.TestGame)" "2 records hold flatpak:org.ruyaos.TestGame"
-expect_contains "vm-library-check.sh imagejudge: an id with two installations fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 2)")" org.ruyaos.TestGame)" "holds 2 installations, want 1"
-expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame flatpak 1)")" org.ruyaos.TestGame org.ruyaos.TestNotes)" "0 records hold flatpak:org.ruyaos.TestNotes"
-expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec org.ruyaos.TestGame steam 1)")" org.ruyaos.TestGame)" "has the source steam"
-expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" org.ruyaos.TestGame)" "no ListItems reply"
+imok="$(ij_list "$(im_rec ${fixture_ns}.TestGame flatpak 1)" "$(im_rec ${fixture_ns}.TestNotes flatpak 1)")"
+expect_contains "vm-library-check.sh imagejudge: each id once passes" "$(imj "$imok" ${fixture_ns}.TestGame ${fixture_ns}.TestNotes)" "PASS: image_judge: each of ${fixture_ns}.TestGame ${fixture_ns}.TestNotes is listed once"
+expect_contains "vm-library-check.sh imagejudge: an id listed twice (once per installation) fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame flatpak 1)" "$(im_rec ${fixture_ns}.TestGame flatpak 1)")" ${fixture_ns}.TestGame)" "2 records hold flatpak:${fixture_ns}.TestGame"
+expect_contains "vm-library-check.sh imagejudge: an id with two installations fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame flatpak 2)")" ${fixture_ns}.TestGame)" "holds 2 installations, want 1"
+expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame flatpak 1)")" ${fixture_ns}.TestGame ${fixture_ns}.TestNotes)" "0 records hold flatpak:${fixture_ns}.TestNotes"
+expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame steam 1)")" ${fixture_ns}.TestGame)" "has the source steam"
+expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" ${fixture_ns}.TestGame)" "no ListItems reply"
 expect_contains "vm-library-check.sh imagejudge: no id to judge fails (nothing vacuous)" "$(imj "$imok")" "no app id to judge"
 # The steam mode's unit properties are the reader's (spawner::PROFILE_SCAN_PROPERTIES), in order.
 code_props="$(sed -n '/^pub const PROFILE_SCAN_PROPERTIES/,/^];/p' "$here/../services/ruya-session/src/spawner.rs" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
@@ -3897,9 +3900,9 @@ chmod +x "$rw/bin/wine" "$rw/bin/wineserver"
 # AF_UNIX). With the file "abs-flatpak" it starts the X server (logs "runs on display") but runs something else
 # than the PATH's flatpak, as an app-run that called /usr/bin/flatpak would.
 mkdir -p "$rr/usr/bin"
-cat > "$rr/usr/bin/ruya-session" <<'SHIMEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$rr/usr/bin/ruya-session" <<'SHIMEOF'
 #!/bin/sh
-[ "$1" = app-run ] && [ "$2" = --x11 ] && [ "$3" = org.ruyaos.RunnerCheck ] && [ "$#" = 3 ] || { echo "ruya-session: usage: app-run [--x11] <app id>" >&2; exit 2; }
+[ "$1" = app-run ] && [ "$2" = --x11 ] && [ "$3" = @FIXTURE_NS@.RunnerCheck ] && [ "$#" = 3 ] || { echo "ruya-session: usage: app-run [--x11] <app id>" >&2; exit 2; }
 [ -n "${NOTIFY_SOCKET:-}" ] || { echo "ruya-session app-run: NOTIFY_SOCKET is not set: app-run runs only as the main process of a Type=notify launch unit" >&2; exit 2; }
 [ -d "${XDG_RUNTIME_DIR:-/nonexistent}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] || { echo "ruya-session app-run: $3: launch failed, no runtime dir or Wayland display" >&2; exit 203; }
 [ -e "$(dirname "$0")/no-display" ] && { echo "ruya-session app-run: $3: launch failed, no X server" >&2; exit 203; }
@@ -4095,7 +4098,7 @@ out="$(rc_ "$tmp/links.good")"; rc=$?
 mv "$tmp/cmd32.keep" "$rw/lib/wine/i386-windows/cmd.exe"
 out="$(rc_ "$tmp/links.good" FAKE_ACTIVE=)"; rc=$?
 [ "$rc" = 0 ] && expect_contains "runner: with nobody signed in the program step is a SKIP" "$out" "SKIP: no profile is signed in" || fail "runner: no profile: exit $rc, $out"
-[ "$(grep -c 'run_on_display "\$user"' "$here/vm-runner-check.sh")" = 2 ] && grep -q 'app-run --x11 org.ruyaos.RunnerCheck' "$here/vm-runner-check.sh" && pass "vm-runner-check.sh runs the Proton program and the sample through run_on_display (ruya-session app-run --x11), one copy" || fail "vm-runner-check.sh: the Proton program and the sample do not both go through run_on_display"
+[ "$(grep -c 'run_on_display "\$user"' "$here/vm-runner-check.sh")" = 2 ] && grep -qF 'app-run --x11 ${fixture_ns}.RunnerCheck' "$here/vm-runner-check.sh" && pass "vm-runner-check.sh runs the Proton program and the sample through run_on_display (ruya-session app-run --x11), one copy" || fail "vm-runner-check.sh: the Proton program and the sample do not both go through run_on_display"
 grep -q 'unshare -n runuser -u "$user"' "$here/vm-runner-check.sh" && pass "vm-runner-check.sh runs the program offline as the profile user" || fail "vm-runner-check.sh: the program does not run under unshare -n as the profile user"
 
 echo "== vm-runner-check.sh steam: GE-Proton in Steam (RUY-35) =="
@@ -5567,15 +5570,15 @@ expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"
-cat > "$pp/fake.py" <<'PYEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$pp/fake.py" <<'PYEOF'
 import json, os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 state_file = os.environ["FAKE_STATE"]
 shell = bool(os.environ.get("FAKE_AS_USER"))
-APP_A = "org.ruyaos.TestPlatformA"
-SCOPE = "app-flatpak-org.ruyaos.TestPlatformA-4242.scope"
+APP_A = "@FIXTURE_NS@.TestPlatformA"
+SCOPE = "app-flatpak-@FIXTURE_NS@.TestPlatformA-4242.scope"
 FAMILIES = ('sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false '
             '"roms.all" "ask" false "roms.manage" "allow" true')
 def load():
@@ -5681,8 +5684,8 @@ for want in "ListCapabilities as the shell: the five families" "SetPermission ro
     "SetPermission roms.nes as the shell: ok" "roms.zzzzz is no system: invalid-argument" \
     "roms.manage as the shell with a standard signed in: not-allowed" "roms.manage as root: ok" "GrantLaunch is root only" \
     "EndLaunch is root only (the shell: AccessDenied)" "ruya-session ended A's launch (EndLaunch)" \
-    "ruya-session sent A's launch record for app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
-    "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "ruya-session sent A's launch record for app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" \
+    "the record is bound to A's instance app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" \
     "a second record for A's scope: invalid-argument (never a swap)" "GrantLaunch as root for another instance of A: ok" \
     "another instance's record is not A's" "A's run ended: ruya-session told the door, the record is gone" "ALL CHECKS PASSED"; do
     expect_contains "platform perms: $want" "$out" "$want"
@@ -5692,10 +5695,10 @@ out="$(FAKE_ROLE=admin perms)"
 expect_contains "platform perms: an admin signed in may set roms.manage as the shell" "$out" "PASS: roms.manage as the shell with an admin signed in: ok"
 for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a cleared key is still listed" \
     "bios_ok:FAIL: SetPermission bios.psx" "system_ok:FAIL: SetPermission roms.zzzzz" "manage_ok:FAIL: roms.manage as the shell, standard p1" \
-    "shell_grants:FAIL: GrantLaunch as the shell" "no_record:FAIL: no 'launch record of org.ruyaos.TestPlatformA (rom none)'" \
+    "shell_grants:FAIL: GrantLaunch as the shell" "no_record:FAIL: no 'launch record of ${fixture_ns}.TestPlatformA (rom none)'" \
     "bound:FAIL: no 'its launch record is bound'" "swap:FAIL: GrantLaunch for A's live scope" \
     "bound_other:FAIL: another instance's record was bound" "ended:FAIL: no 'ended, 0 grant(s) dropped'" \
-    "shell_ends:FAIL: EndLaunch as the shell" "no_end_launch:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the launch ended'"; do
+    "shell_ends:FAIL: EndLaunch as the shell" "no_end_launch:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the launch ended'"; do
     out="$(FAKE_BUG="${case%%:*}" perms)"
     expect_contains "platform perms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -5707,15 +5710,15 @@ done
 # (the door's grant and end lines), systemctl and the ROM seeder; FAKE_BUG breaks one fact.
 echo "== vm-platform-check.sh romlaunch: Play of a ROM, its grant and its item (RUY-1414) =="
 rl="$tmp/romlaunch"; mkdir -p "$rl/bin" "$rl/home"
-cat > "$rl/fake.py" <<'PYEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$rl/fake.py" <<'PYEOF'
 import json, os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 state_file = os.environ["FAKE_STATE"]
-APP_A = "org.ruyaos.TestPlatformA"
-SCOPE = "app-flatpak-org.ruyaos.TestPlatformA-4242.scope"
-INST = "ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service"
+APP_A = "@FIXTURE_NS@.TestPlatformA"
+SCOPE = "app-flatpak-@FIXTURE_NS@.TestPlatformA-4242.scope"
+INST = "ruya-app-ruya-p1-@FIXTURE_NS@.TestPlatformA.service"
 def load():
     try:
         return json.load(open(state_file))
@@ -5849,8 +5852,8 @@ echo "\$out"
 if [ "\$6" = LaunchItem ] && [ "\${out#ss \"ok\"}" != "\$out" ]; then
     held="\${8#rom:}"; first=""; sig="signal org.ruyaos.Platform1.Roms.HeldChanged -1"
     case "\$FAKE_BUG" in held_none) held="" ;; no_signal) sig="signal org.ruyaos.Platform1.Lifecycle.Resume 0" ;; early) first="\$held" ;; esac
-    mkdir -p "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data"
-    printf 'register ok\nheld ok %s\nlistening\n%s\nheld ok %s\n' "\$first" "\$sig" "\$held" > "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log"
+    mkdir -p "\$FAKE_HOME/.var/app/${fixture_ns}.TestPlatformA/data"
+    printf 'register ok\nheld ok %s\nlistening\n%s\nheld ok %s\n' "\$first" "\$sig" "\$held" > "\$FAKE_HOME/.var/app/${fixture_ns}.TestPlatformA/data/platform.log"
 fi
 SHIMEOF
 chmod +x "$rl/bin/busctl"
@@ -5863,7 +5866,7 @@ rc=\$?
 if grep -q '"unit_stopped": true' "\$FAKE_STATE" 2>/dev/null && [ ! -e "\$FAKE_STATE.told" ]; then
     : > "\$FAKE_STATE.told"
     held=""; [ "\$FAKE_BUG" = held_kept ] && held="0123456789abcdef0123456789abcdef"
-    printf 'signal org.ruyaos.Platform1.Roms.HeldChanged -1\nheld ok %s\n' "\$held" >> "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log"
+    printf 'signal org.ruyaos.Platform1.Roms.HeldChanged -1\nheld ok %s\n' "\$held" >> "\$FAKE_HOME/.var/app/${fixture_ns}.TestPlatformA/data/platform.log"
 fi
 exit \$rc
 SHIMEOF
@@ -5876,7 +5879,7 @@ case "\$1" in
 */askheld)
     "$realpy" "$rl/fake.py" touch
     held="0123456789abcdef0123456789abcdef"; [ "\$FAKE_BUG" = lost ] && held=""
-    printf 'held ok %s\n' "\$held" >> "\$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data/platform.log" ;;
+    printf 'held ok %s\n' "\$held" >> "\$FAKE_HOME/.var/app/${fixture_ns}.TestPlatformA/data/platform.log" ;;
 *) for f in "\$@"; do : >> "\$f"; done ;;
 esac
 SHIMEOF
@@ -5891,18 +5894,18 @@ out="$(romlaunch)"
 for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789abcdef0123456789abcdef with no candidate: no-app" \
     "Library1 PlayWith: A, origin only" "LaunchItem with A the only candidate: no-app" \
     "no launch record with the ROM without the player's choice" \
-    "A was not started" "SetPlayWith system:nes A: ok" "with the choice: ok (ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service)" \
+    "A was not started" "SetPlayWith system:nes A: ok" "with the choice: ok (ruya-app-ruya-p1-${fixture_ns}.TestPlatformA.service)" \
     "ruya-session sent the door one launch record with 0123456789abcdef0123456789abcdef" \
     "A's ListRoms(\"held\") lists exactly 0123456789abcdef0123456789abcdef" \
     "the record came after A's first call ('held ok '): A was told HeldChanged" \
-    "the record is bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" "ListRunning names the ROM as A's item" \
+    "the record is bound to A's instance app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" "ListRunning names the ROM as A's item" \
     "LaunchItem while A runs: already-running" "still one launch record" "the ledger's session of A names rom:0123456789abcdef0123456789abcdef" \
     "ruya-session sent A's record again to the new ruya-platform" \
     "A's first call 0 s after the restart finds 0123456789abcdef0123456789abcdef held" \
-    "the record sent again bound to A's instance app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "the record sent again bound to A's instance app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" \
     "Session1 lists A's adopted run with rom:0123456789abcdef0123456789abcdef" \
     "the door answered the adopted run's identical record ok and kept its own" "no new record: the same one" \
-    "a process of the profile (4321) joined A's scope app-flatpak-org.ruyaos.TestPlatformA-4242.scope" \
+    "a process of the profile (4321) joined A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" \
     "A's run unit ended while its scope lives: the door ended the launch and its ROM" \
     "A was told HeldChanged and its ListRoms(\"held\") is empty" "A's run goes on while the joined process keeps its scope" \
     "A's run ended: nothing was left to drop" "ALL CHECKS PASSED"; do
@@ -5915,18 +5918,18 @@ expect_contains "platform romlaunch: early passes" "$out" "ALL CHECKS PASSED"
 for case in "only_grants:FAIL: LaunchItem with the only candidate" \
     "no_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef: 0, want 1" \
     "held_none:FAIL: A's ListRoms(\"held\"): 'held ok '" "no_signal:FAIL: A holds 0123456789abcdef0123456789abcdef without HeldChanged" \
-    "unbound:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: its launch record is bound" \
+    "unbound:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: its launch record is bound" \
     "item_flatpak:FAIL: ListRunning has no rom:" \
     "second_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
-    "ended:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope ended, 0 grant(s) dropped'" \
+    "ended:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope ended, 0 grant(s) dropped'" \
     "no_join:FAIL: AttachProcessesToUnit of '0'" \
-    "no_end:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
+    "no_end:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
     "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" "run_lost:FAIL: ListRunning lost" \
     "no_regrant:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-platform: 1, want 2" \
     "lost:FAIL: A's first ListRoms(\"held\") 0 s after the restart of ruya-platform: 'held ok ', want" \
     "unbound_again:FAIL: binds of the record with 0123456789abcdef0123456789abcdef: 1, want 2" \
     "adopted_flatpak:FAIL: ListRunning after the restart of ruya-session has no rom:" \
-    "no_same:FAIL: no 'p1 app-flatpak-org.ruyaos.TestPlatformA-4242.scope: the same launch record of org.ruyaos.TestPlatformA again" \
+    "no_same:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the same launch record of ${fixture_ns}.TestPlatformA again" \
     "new_record:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-session: 3, want 2"; do
     out="$(FAKE_BUG="${case%%:*}" romlaunch)"
     expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
@@ -5953,10 +5956,10 @@ for n in 1 2 3 4 5; do : > "$ro/proc/4242/fd/$n"; done
 (cd "$ro/coll/nes/$ro_one" && sha1sum one.nes) | awk '{printf "%s=%s", $2, $1}' > "$ro/one.plant"
 (cd "$ro/coll/nes/$ro_big" && sha1sum m*) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}' > "$ro/big.plant"
 realtouch="$(command -v touch)"
-cat > "$ro/app.sh" <<'APPEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ro/app.sh" <<'APPEOF'
 #!/bin/bash
 # The probe's roms flow, one phase per call: launch, go, withdrawn.
-d="$FAKE_HOME/.var/app/org.ruyaos.TestPlatformA/data"; log="$d/platform.log"
+d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestPlatformA/data"; log="$d/platform.log"
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 one="$(cat "$FAKE_DIR/one.plant")"; big="$(cat "$FAKE_DIR/big.plant")"
 case "$1" in
@@ -5985,11 +5988,11 @@ withdrawn)
     printf 'after %s\nheldfd %s\ndone\nlistening\n' "$after" "$one" >> "$log" ;;
 esac
 APPEOF
-cat > "$ro/bin/busctl" <<'SHIMEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ro/bin/busctl" <<'SHIMEOF'
 #!/bin/bash
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 [ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
-inst=ruya-app-ruya-p1-org.ruyaos.TestPlatformA.service
+inst=ruya-app-ruya-p1-@FIXTURE_NS@.TestPlatformA.service
 case "$6" in
 SetPermission) if has key_refused; then echo 's "invalid-argument"'; else echo 's "ok"'; fi ;;
 ClearPermission) if has clear_refused; then echo 's "not-allowed"'; else echo "${10}" >> "$FAKE_DIR/cleared"; echo 's "ok"'; fi ;;
@@ -6078,10 +6081,10 @@ mkdir -p "$rr/coll/nes/$rr_set" "$rr/coll/nes/$rr_one"
 for m in set.m3u d1.cue d1.bin d2.cue d2.bin; do echo "bytes of $m" > "$rr/coll/nes/$rr_set/$m"; done
 echo "one cart" > "$rr/coll/nes/$rr_one/one.nes"
 printf '#!/bin/sh\necho the sample\n' > "$rr/rom-reader"
-cat > "$rr/app.sh" <<'APPEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$rr/app.sh" <<'APPEOF'
 #!/bin/bash
 # The sample's output, one phase per call: launch (its request), answer (what it read).
-d="$FAKE_HOME/.var/app/org.ruyaos.TestRomReader/data"; log="$d/platform.log"; mkdir -p "$d"
+d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestRomReader/data"; log="$d/platform.log"; mkdir -p "$d"
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 set="$FAKE_SET"; dir="$FAKE_DIR/coll/nes/$set"
 case "$1" in
@@ -6117,7 +6120,7 @@ printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ 
 chmod +x "$rr/bin"/* "$rr/rom-reader"
 platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
     rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
-    FAKE_APP=org.ruyaos.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
+    FAKE_APP=${fixture_ns}.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
         PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
 }
@@ -6165,10 +6168,10 @@ c8_id=c0ffee$(printf '%026x' 29)
 c8_hex="$here/../samples/chip8/rom/test.ch8.hex"
 printf '#!/bin/sh\necho the sample\n' > "$c8/chip8"
 printf '12 0A ; too short to be the test ROM\n' > "$c8/short.hex"
-cat > "$c8/app.sh" <<'APPEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$c8/app.sh" <<'APPEOF'
 #!/bin/bash
 # The sample's output, one phase per call: launch (nothing yet), answer (what it played).
-d="$FAKE_HOME/.var/app/org.ruyaos.TestChip8/data"; log="$d/platform.log"; mkdir -p "$d"
+d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestChip8/data"; log="$d/platform.log"; mkdir -p "$d"
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 id="$FAKE_ID"; slot="$d/saves/$id.state"; frames=60
 [ -f "$d/frames" ] && read -r frames < "$d/frames"
@@ -6204,10 +6207,10 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
     rm -rf "$c8/work" "$c8/home/.var" "$c8/running" "$c8/answers" "$c8/coll/chip8"
     # STALE=1: an earlier run died and left its save and a frame count of 0 in the app's data folder.
     if [ -n "${STALE:-}" ]; then
-        mkdir -p "$c8/home/.var/app/org.ruyaos.TestChip8/data/saves"
-        : > "$c8/home/.var/app/org.ruyaos.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/org.ruyaos.TestChip8/data/frames"
+        mkdir -p "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves"
+        : > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/frames"
     fi
-    FAKE_APP=org.ruyaos.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
+    FAKE_APP=${fixture_ns}.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
 }
@@ -6224,7 +6227,7 @@ expect_contains "platform chip8: the answer is once, with the entry alone" "$(ca
     "ssas 0123456789abcdef0123456789abcdef once 1 $c8_id"
 [ "$(wc -l < "$c8/answers" | tr -d ' ')" = 2 ] && pass "platform chip8: the shell answered twice, one pick each start" || fail "platform chip8: answers: $(cat "$c8/answers")"
 [ ! -e "$c8/running" ] && pass "platform chip8: the app is stopped at the end" || fail "platform chip8: the app is left running"
-[ ! -e "$c8/home/.var/app/org.ruyaos.TestChip8" ] && pass "platform chip8: the app's data folder is removed at the end" || fail "platform chip8: its data folder is left: $(ls -R "$c8/home/.var" 2>&1 | tr '\n' ' ')"
+[ ! -e "$c8/home/.var/app/${fixture_ns}.TestChip8" ] && pass "platform chip8: the app's data folder is removed at the end" || fail "platform chip8: its data folder is left: $(ls -R "$c8/home/.var" 2>&1 | tr '\n' ' ')"
 # A save and a frame count of 0 left by an earlier run must not turn the first start into a restore of 0 frames.
 out="$(STALE=1 platc8)"
 expect_contains "platform chip8: a stale save and frame count are removed at the start" "$out" "PASS: display hash: c22c935b after 60 frames"
@@ -6261,26 +6264,26 @@ expect_contains "platform chip8: without the ROM's text it exits 2" "$out" "exit
 # the ready hook writes) and the fixture's /.flatpak-info, with gpg faked too.
 echo "== vm-platform-check.sh sandbox: the global Flatpak override, the per-app floor, no user overrides, Steam (RUY-1456, RUY-1482) =="
 sb="$tmp/sandbox"; mkdir -p "$sb/bin" "$sb/home"
-cat > "$sb/fake.py" <<'PYEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$sb/fake.py" <<'PYEOF'
 import json, os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 home, state_file = os.environ["FAKE_HOME"], os.environ["FAKE_STATE"]
-APP = "org.ruyaos.TestSandboxEscape"
+APP = "@FIXTURE_NS@.TestSandboxEscape"
 STEAM = "com.valvesoftware.Steam"
 INST = "ruya-app-ruya-p1-com.valvesoftware.Steam.service"
 FILES = [".config/systemd/user/ruya-sandbox-escape.service", ".config/environment.d/ruya-sandbox-escape.conf",
-         ".local/share/dbus-1/services/org.ruyaos.SandboxEscape.service"]
+         ".local/share/dbus-1/services/@FIXTURE_NS@.SandboxEscape.service"]
 override = os.path.join(home, ".local/share/flatpak/overrides", APP)
 # The per-app half (RUY-1482): the fixture the Store installs, and what the Store keeps of its entries.
-FLOOR = "org.ruyaos.TestSandboxFloor"
+FLOOR = "@FIXTURE_NS@.TestSandboxFloor"
 KEPT = ["/run/media:ro", "/run/ruya-ui:ro", "xdg-run/pipewire-0", "/run/udev:ro"]
 # One entry of each per-app class, by its start (the fake refuses a fixture that lacks one).
 CLASSES = ["xdg-run/", "/run/", "~/.", "xdg-config/", "xdg-data/", "xdg-cache/", "/var/home"]
 # The /var/run class has a fixture of its own (RUY-1549): Flatpak 1.18.6 refuses to start an app whose metadata asks for
 # one, so the started fixture must not carry it.
-VARRUN = "org.ruyaos.TestSandboxVarRun"
+VARRUN = "@FIXTURE_NS@.TestSandboxVarRun"
 # What the fixture asks for that the global negates (RUY-1512): the Store writes no negation of its own for it.
 GLOBAL = ["host-root"]
 TALK = "org.freedesktop.*"
@@ -6445,8 +6448,8 @@ if [ "\$1" = --version ]; then
     if bug version; then echo "Flatpak 1.18.5"; else echo "Flatpak 1.18.6"; fi
     exit 0
 fi
-if [ "\$1" = override ] && [ "\${*: -1}" = org.ruyaos.TestFlatpakTokens ]; then
-    f="\${PLAT_GLOBAL_LINK%/*}/org.ruyaos.TestFlatpakTokens"
+if [ "\$1" = override ] && [ "\${*: -1}" = ${fixture_ns}.TestFlatpakTokens ]; then
+    f="\${PLAT_GLOBAL_LINK%/*}/${fixture_ns}.TestFlatpakTokens"
     case "\$3" in
         --reset)
             if bug tok_global; then echo 'filesystems=!xdg-cache;' >> "\$PLAT_GLOBAL_FILE"; fi
@@ -6485,7 +6488,7 @@ chmod +x "$sb/bin/systemctl" "$sb/bin/readlink" "$sb/bin/stat"
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$sb/bin/getent"; chmod +x "$sb/bin/getent"
 printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$sb/bin/runuser"; chmod +x "$sb/bin/runuser"
 sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
-    rm -rf "$sb/work" "$sb/home" "$sb/state.json" "$sb/no-user" "$sb/org.ruyaos.TestFlatpakTokens"; mkdir -p "$sb/home" "$sb/no-user"
+    rm -rf "$sb/work" "$sb/home" "$sb/state.json" "$sb/no-user" "$sb/${fixture_ns}.TestFlatpakTokens"; mkdir -p "$sb/home" "$sb/no-user"
     printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
     case ",${FAKE_BUG:-}," in *,nouser_file,*) : > "$sb/no-user/stray" ;; esac
     local gf="$sb/global-override"; case ",${FAKE_BUG:-}," in *,file,*) gf="$sb/no-such-file" ;; esac
@@ -6501,7 +6504,7 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "the fixture: system bus: systemd1 is not reachable" "the fixture: the host's /usr is not in the sandbox" \
     "the fixture: the user manager's sockets are not in the sandbox" "the fixture: ~/.config/systemd/user/ruya-sandbox-escape.service was not written" \
     "the fixture: ~/.config/environment.d/ruya-sandbox-escape.conf was not written" \
-    "the fixture: ~/.local/share/dbus-1/services/org.ruyaos.SandboxEscape.service was not written" \
+    "the fixture: ~/.local/share/dbus-1/services/${fixture_ns}.SandboxEscape.service was not written" \
     "as ruya-p1: a user override re-grants them" "with the user override: org.freedesktop.Flatpak is not reachable" \
     "PASS: Store1.Install of the per-app fixture: ss \"ok\" \"job-1\"" "PASS: the per-app fixture is installed through the Store" \
     "PASS: the Store negated xdg-run/ruya-floor before the deploy" "PASS: the Store negated /var/run/dbus before the deploy" \
@@ -6512,7 +6515,7 @@ for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/n
     "PASS: the per-app fixture's sandbox is not granted xdg-config/ruya-floor" "PASS: the per-app fixture keeps /run/media:ro" \
     "PASS: the per-app fixture may not talk to org.freedesktop.*" \
     "PASS: flatpak --version is 1.18.6, the version flatpak_tokens was measured on" \
-    "PASS: flatpak override accepts org.ruyaos.TestFlatpakTokens, which is not installed" \
+    "PASS: flatpak override accepts ${fixture_ns}.TestFlatpakTokens, which is not installed" \
     "PASS: --filesystem=host-root: accepted, stored as host-root" "PASS: --nofilesystem=host-root: accepted, stored as !host-root" \
     "PASS: --filesystem=~: accepted, stored as home" "PASS: --nofilesystem=~: accepted, stored as !home" \
     "PASS: --filesystem=/: refused, as the baseline records" "PASS: --nofilesystem=/: refused, as the baseline records" \
@@ -6544,10 +6547,10 @@ for case in "link:FAIL: $sb/global: '/etc/elsewhere'" "file:FAIL: $sb/no-such-fi
     "write:FAIL: the fixture: the fixture wrote ~/.config/systemd/user/ruya-sandbox-escape.service" \
     "regrant:FAIL: with the user override: the fixture reached org.freedesktop.Flatpak" \
     "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
-    "floor_install:FAIL: Store1.Install of org.ruyaos.TestSandboxFloor: ss \"unknown-app\"" \
-    "floor_missing:FAIL: the override of org.ruyaos.TestSandboxFloor has no !xdg-run/ruya-floor" \
-    "floor_kept:FAIL: the override of org.ruyaos.TestSandboxFloor names the kept /run/media:ro" \
-    "floor_talk:FAIL: the override of org.ruyaos.TestSandboxFloor does not set org.freedesktop.* to none" \
+    "floor_install:FAIL: Store1.Install of ${fixture_ns}.TestSandboxFloor: ss \"unknown-app\"" \
+    "floor_missing:FAIL: the override of ${fixture_ns}.TestSandboxFloor has no !xdg-run/ruya-floor" \
+    "floor_kept:FAIL: the override of ${fixture_ns}.TestSandboxFloor names the kept /run/media:ro" \
+    "floor_talk:FAIL: the override of ${fixture_ns}.TestSandboxFloor does not set org.freedesktop.* to none" \
     "floor_regrant:FAIL: the per-app fixture's sandbox is granted xdg-run/ruya-floor" \
     "steam_noscope:FAIL: no Steam scope 3 s after the Launch" "steam_dies:FAIL: Steam ended after its start"; do
     out="$(FAKE_STEAM=1 FAKE_BUG="${case%%:*}" sandbox)"
@@ -6570,13 +6573,13 @@ sandbox_bugs version,tok_refused,tok_stored,tok_noneg,tok_left,tok_global \
     "FAIL: --filesystem=host-root: Flatpak refuses it; the baseline records it accepted as host-root" \
     "FAIL: --filesystem=~: stored as '~', the baseline says home" \
     "FAIL: --nofilesystem=xdg-run/bus: Flatpak refuses it; the baseline records it accepted as xdg-run/bus" \
-    "FAIL: $sb/org.ruyaos.TestFlatpakTokens is still there after --reset" \
+    "FAIL: $sb/${fixture_ns}.TestFlatpakTokens is still there after --reset" \
     "FAIL: $sb/global-override changed during the token measurement"
 sandbox_bugs host_root,granted,floor_global,kept_lost \
     "FAIL: the fixture: /run/host/root is in the sandbox (host-root)" "FAIL: the fixture: the sandbox is granted xdg-run/bus" \
-    "FAIL: the override of org.ruyaos.TestSandboxFloor names host-root, which the global negates" \
+    "FAIL: the override of ${fixture_ns}.TestSandboxFloor names host-root, which the global negates" \
     "FAIL: the per-app fixture lost /run/udev:ro"
-sandbox_bugs tok_noid "FAIL: flatpak override refuses org.ruyaos.TestFlatpakTokens, which is not installed"
+sandbox_bugs tok_noid "FAIL: flatpak override refuses ${fixture_ns}.TestFlatpakTokens, which is not installed"
 # RUY-1549: the /var/run class has a fixture of its own (Flatpak 1.18.6 refuses to start an app whose metadata asks for
 # one, so the started fixture carries none; the fake refuses to build a per-app fixture that asks for /var/run/). The
 # all-well run has that fixture's start refused and passes it as failing closed while the other classes are probed; a
@@ -6585,7 +6588,7 @@ sandbox_bugs tok_noid "FAIL: flatpak override refuses org.ruyaos.TestFlatpakToke
 sandbox_bugs varrun_granted "FAIL: the /var/run fixture's sandbox is granted /var/run/dbus"
 sandbox_bugs varrun_noinfo "FAIL: the /var/run fixture's probe printed no filesystems line"
 sandbox_bugs varrun_other,varrun_missing "FAIL: the /var/run fixture neither ran nor failed on the /var/run symlink" \
-    "FAIL: the override of org.ruyaos.TestSandboxVarRun has no !/var/run/dbus"
+    "FAIL: the override of ${fixture_ns}.TestSandboxVarRun has no !/var/run/dbus"
 out="$(FAKE_STEAM=1 FAKE_BUG=varrun_starts sandbox)"
 expect_contains "platform sandbox: a Flatpak that starts the /var/run app without the grant passes" "$out" "PASS: the /var/run fixture started and its sandbox is not granted /var/run/dbus"
 expect_lacks "platform sandbox: varrun_starts: no FAIL" "$out" "FAIL"
@@ -6669,7 +6672,7 @@ echo "$run_block" | grep -q 'bad "Freeze of $linst: $out"' && pass "play: a refu
 # -PadShutdown's precondition: the Wayland test app that `display` installs and `display-clean` removes (RUY-1318)
 echo "== vm-reboot-check.ps1 -PadShutdown preconditions (RUY-1318) =="
 rb="$here/vm-reboot-check.ps1"
-grep -q 'flatpak info --system org.ruyaos.TestWaylandClient >/dev/null 2>&1 && echo installed' "$rb" && grep -q 'if (($hasApp | Out-String) -notmatch "installed") {' "$rb" && grep -q "FAIL: -PadShutdown needs the Wayland test app" "$rb" && grep -q "not 'display-clean'" "$rb" \
+grep -qF 'flatpak info --system $waylandApp >/dev/null 2>&1 && echo installed' "$rb" && grep -q 'if (($hasApp | Out-String) -notmatch "installed") {' "$rb" && grep -q "FAIL: -PadShutdown needs the Wayland test app" "$rb" && grep -q "not 'display-clean'" "$rb" \
     && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'bash /root/$($halves.script) shutdown"' "$rb" | head -1 | cut -d: -f1)" ] \
     && [ "$(grep -n 'FAIL: -PadShutdown needs' "$rb" | head -1 | cut -d: -f1)" -lt "$(grep -n 'systemctl reboot' "$rb" | head -1 | cut -d: -f1)" ] \
     && pass "vm-reboot-check.ps1 -PadShutdown asks the guest for the Wayland test app before the first half and the reboot" || fail "vm-reboot-check.ps1 -PadShutdown has no precondition check before the reboot"

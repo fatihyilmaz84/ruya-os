@@ -58,25 +58,28 @@
 # scope and the Steam unit frozen 0 and no disconnect line in Steam's connection_log; after Resume
 # (Return on the focused card) all frozen 0. Exit 2 when Steam or its game is not running.
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Session1
 path=/org/ruyaos/Session1
 ifc=org.ruyaos.Session1
 psvc=org.ruyaos.Profiles1
 ppath=/org/ruyaos/Profiles1
-rt=org.ruyaos.TestRuntime
+rt=${fixture_ns}.TestRuntime
 # RUY-546: a dash in the id, which systemd writes as \x2d in the Flatpak scope's name
-# (app-flatpak-org.ruyaos.Test\x2dSleeper-<n>.scope). Three spellings of that name part: as a unit
+# (app-flatpak-test.ruyaos.fixture.Test\x2dSleeper-<n>.scope). Three spellings of that name part: as a unit
 # name, as a glob for systemctl (a backslash escapes in a glob, so ? stands for it) and as a regex.
-sleeper=org.ruyaos.Test-Sleeper
-sleeper_unit='org.ruyaos.Test\x2dSleeper'
-sleeper_glob='org.ruyaos.Test?x2dSleeper'
-sleeper_re='org[.]ruyaos[.]Test[\]x2dSleeper'
-crasher=org.ruyaos.TestCrasher
+sleeper=${fixture_ns}.Test-Sleeper
+sleeper_unit="${fixture_ns}.Test"'\x2dSleeper'
+sleeper_glob="${fixture_ns}.Test"'?x2dSleeper'
+sleeper_re="${fixture_ns//./[.]}"'[.]Test[\]x2dSleeper'
+crasher=${fixture_ns}.TestCrasher
 # RUY-736: a game that does not close (it and its child ignore SIGTERM).
-stubborn=org.ruyaos.TestStubborn
+stubborn=${fixture_ns}.TestStubborn
 # RUY-888: a game that saves at quit (its SIGTERM trap writes $XDG_DATA_HOME/saved and exits 0).
-saver=org.ruyaos.TestSaver
-wclient=org.ruyaos.TestWaylandClient
+saver=${fixture_ns}.TestSaver
+wclient=${fixture_ns}.TestWaylandClient
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # lib/vm-flatpak-rt.sh is under it (the queue copies it there)
 remote=ruyaos-session-test
 work=/var/lib/ruya-session-test
@@ -1479,7 +1482,7 @@ check)
 
     echo "--- Launch refusals"
     case "$(launch "$sleeper" "$pid")" in 'ss "already-running" ""') ok "a second Launch: already-running";; *) bad "second Launch";; esac
-    case "$(launch org.ruyaos.NotInstalled "$pid")" in 'ss "unknown-app" ""') ok "unknown-app";; *) bad "unknown app";; esac
+    case "$(launch ${fixture_ns}.NotInstalled "$pid")" in 'ss "unknown-app" ""') ok "unknown-app";; *) bad "unknown app";; esac
     case "$(launch "$sleeper" zz9)" in 'ss "unknown-profile" ""') ok "an unknown profile: unknown-profile";; *) bad "unknown profile";; esac
     case "$(launch "$sleeper" root)" in 'ss "unknown-profile" ""') ok "root is not a profile: unknown-profile";; *) bad "profile root";; esac
     case "$(launch "$sleeper" ruya-shell)" in 'ss "unknown-profile" ""') ok "ruya-shell is not a profile: unknown-profile";; *) bad "profile ruya-shell";; esac

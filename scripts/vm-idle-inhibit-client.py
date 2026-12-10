@@ -18,6 +18,9 @@ import socket
 import struct
 import sys
 
+# The app id of this fixture: under a prefix that is not org.ruyaos.* (RUY-1642), which is the image's namespace.
+FIXTURE_NS = "test.ruyaos.fixture"
+
 WL_DISPLAY = 1
 
 
@@ -78,7 +81,7 @@ class Wire:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--app-id", default="org.ruyaos.IdleInhibitClient")
+    ap.add_argument("--app-id", default=FIXTURE_NS + ".IdleInhibitClient")
     ap.add_argument("--subsurface", action="store_true",
                     help="create the inhibitor on a child wl_subsurface instead of the toplevel's surface")
     args = ap.parse_args()

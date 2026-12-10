@@ -55,6 +55,9 @@
 # events: only the PipeWire event checks (T-133); IDLE=60 adds the idle-process count (also part of check; samples the process list for IDLE seconds).
 # state: prints State and Primary (for the link test, see docs/dev-setup.md).
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Devices1
 path=/org/ruyaos/Devices1
 ifc=org.ruyaos.Devices1.Audio
@@ -687,8 +690,8 @@ store_svc=org.ruyaos.Store1
 store_path=/org/ruyaos/Store1
 usage_work=/var/lib/ruya-devices-usage-test
 usage_remote=ruyaos-usage-test
-usage_app=org.ruyaos.UsageTestApp
-usage_rt=org.ruyaos.UsageTestRuntime
+usage_app=${fixture_ns}.UsageTestApp
+usage_rt=${fixture_ns}.UsageTestRuntime
 
 # usage_key <key>: one number out of `busctl call ... GetSystemUsage` (prints -2 when it cannot be read).
 usage_key() {

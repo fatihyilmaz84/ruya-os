@@ -9,13 +9,16 @@
 # is active, and allowed (then undone) when one is (the service asks Profiles1 for the active one).
 # RUY-679: it removes a leftover test runtime of another check (vm-session-check) first.
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Store1
 path=/org/ruyaos/Store1
 ifc=org.ruyaos.Store1
-app=org.ruyaos.TestApp
+app=${fixture_ns}.TestApp
 # RUY-634: asks for API level 99, far above the console's: Install and Update refuse it, nothing is queued.
-fut=org.ruyaos.TestFuture
-rt=org.ruyaos.TestRuntime
+fut=${fixture_ns}.TestFuture
+rt=${fixture_ns}.TestRuntime
 remote=ruyaos-test
 work=/var/lib/ruya-store-test
 uid="$(id -u ruya-shell)"
@@ -121,11 +124,11 @@ wait_job_in() { # signals log, job-id, seconds -> prints the JobFinished line or
 wait_job() { wait_job_in "$work/signals.log" "$1" "$2"; } # job-id, seconds
 
 # --- downloads (RUY-28): bytes, rate, pause, resume, cancel over a throttled local remote
-dapp=org.ruyaos.TestDownload
-dapp2=org.ruyaos.TestDownloadTwo
+dapp=${fixture_ns}.TestDownload
+dapp2=${fixture_ns}.TestDownloadTwo
 # The SIGKILL step's app: a fresh one, so the objects it reuses can only be the ones the killed pull staged.
-dapp3=org.ruyaos.TestDownloadThree
-drt=org.ruyaos.TestDownloadRuntime
+dapp3=${fixture_ns}.TestDownloadThree
+drt=${fixture_ns}.TestDownloadRuntime
 dremote=ruyaos-dl-test
 dwork=/var/lib/ruya-store-dl-test
 dport=18086
@@ -329,8 +332,8 @@ dl_wait() {
 }
 
 # --- perms (RUY-744): the console's permission overrides, seen from inside a real sandbox
-papp=org.ruyaos.TestPerms
-prt=org.ruyaos.TestPermsRuntime
+papp=${fixture_ns}.TestPerms
+prt=${fixture_ns}.TestPermsRuntime
 premote=ruyaos-perms-test
 pwork=/var/lib/ruya-store-perms-test
 
@@ -613,7 +616,7 @@ playmanaged)
     probe_after="$(perms_probe)"
     case "$probe_after" in *"net="*) ok "the app still starts: $probe_after";; *) bad "the app no longer starts: '$probe_after'";; esac
     # The other answers are the Store's own still.
-    other="$(perms_call Update s "org.ruyaos.NoSuchApp" | store_status_of)"
+    other="$(perms_call Update s "${fixture_ns}.NoSuchApp" | store_status_of)"
     [ "$other" = unknown-app ] && ok "an unknown app is still unknown-app" || bad "Update of an unknown app: '$other'"
     # What Play1.Remove does: `flatpak uninstall`. The commit stays in the remote, so the catalogue still offers the
     # app and Install of it is still Play1's.
@@ -769,7 +772,7 @@ check)
 
     # RUY-679: another check (vm-session-check) may have left its apps and the same test runtime
     # installed, maybe without their remote; the install of $app would resolve to that orphan.
-    left="$(flatpak list --system --columns=application | grep -E '^org[.]ruyaos[.](Test|TestRuntime$)' | grep -vx "$app" | tr '\n' ' ')"
+    left="$(flatpak list --system --columns=application | grep -E "^${fixture_ns//./[.]}[.](Test|TestRuntime\$)" | grep -vx "$app" | tr '\n' ' ')"
     if [ -n "$left" ]; then
         echo "removing leftovers of other checks: $left"
         # shellcheck disable=SC2086
@@ -933,7 +936,7 @@ for r in json.load(sys.stdin)["data"][0]:
     mkdir -p "$home" && chown nobody:nobody "$home"
     echo victim > "$work/victim"
     runuser -u nobody -- sh -c "mkdir -p $home/.var/app/$app/data && touch $home/.var/app/$app/data/save.dat && ln -s $work/victim $home/.var/app/$app/data/link"
-    other="$home/.var/app/org.ruyaos.OtherApp"
+    other="$home/.var/app/${fixture_ns}.OtherApp"
     runuser -u nobody -- mkdir -p "$other"
     # RUY-1316: the test app is on branch `stable`, as most apps are; libflatpak's lookup without a branch means
     # `master`, so this remove failed on image 0.0.110.

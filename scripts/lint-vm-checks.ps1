@@ -164,6 +164,73 @@ try {
     }
 } finally { Remove-Item $hu -ErrorAction SilentlyContinue }
 
+# 1b4. No fixture app under the image's namespace (RUY-1642): ruya_flatpak::installation_for answers the image installation
+# for every org.ruyaos.* id (RUY-1368), so a fixture installed into /var under one would be launched from the wrong
+# installation. A VM check spells an org.ruyaos.* name only when it is a bus name or interface of api/dbus (every file
+# there is org.ruyaos.<Name>.xml; the name and everything below it at a dot) or an entry of scripts/vm-first-party-ids.txt
+# (a real first-party id, an annotation, an extension point); every other fixture id lives under the one prefix
+# $FixtureNs, which a file spells at most once outside its comments (its constant: fixture_ns, FIXTURE_NS, $waylandApp).
+# Escaped dots (org\.ruyaos\.X, org[.]ruyaos[.]X) count as dots, and a built name (org.ruyaos.$x) is refused.
+$FixtureNs = "test.ruyaos.fixture"
+function Get-VmFixtureIdProblems([string]$Path, [string[]]$Allowed, [hashtable]$Used) {
+    $found = New-Object System.Collections.Generic.List[string]
+    $n = 0
+    $literals = 0
+    foreach ($raw in [IO.File]::ReadAllLines($Path)) {
+        $n++
+        $l = $raw.Replace('\.', '.').Replace('[.]', '.')
+        foreach ($m in [regex]::Matches($l, '(?<![A-Za-z0-9_.$-])org\.ruyaos\.(?:[A-Za-z0-9_-]|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*)+(?:\.(?:[A-Za-z0-9_-]|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*)+)*')) {
+            $tok = $m.Value
+            $hit = @($Allowed | Where-Object { $tok -ceq $_ -or $tok.StartsWith($_ + ".", [StringComparison]::Ordinal) })
+            if ($hit.Count -eq 0) {
+                $found.Add("${n}: $tok is under the image's namespace org.ruyaos.*, where a fixture app must not live (installation_for answers the image installation): name the fixture under $FixtureNs (the file's fixture_ns), or add a real first-party id to scripts/vm-first-party-ids.txt")
+            } elseif ($Used) { foreach ($h in $hit) { $Used[$h] = $true } }
+        }
+        if ($raw -notmatch '^\s*#' -and $raw.Contains($FixtureNs)) { $literals++; if ($literals -eq 2) { $found.Add("${n}: spells $FixtureNs a second time outside a comment (one constant per file: fixture_ns, FIXTURE_NS; build every fixture id from it)") } }
+    }
+    return $found
+}
+$apiNames = @(Get-ChildItem (Join-Path $Repo "api\dbus") -Filter "org.ruyaos.*.xml" | ForEach-Object { $_.Name.Substring(0, $_.Name.Length - 4) })
+if ($apiNames.Count -eq 0) { $problems.Add("api/dbus: no org.ruyaos.*.xml (the fixture-id rule has no bus names to allow)") }
+$firstPartyFile = Join-Path $Scripts "vm-first-party-ids.txt"
+$firstParty = @([IO.File]::ReadAllLines($firstPartyFile) | Where-Object { $_ -match '^org\.ruyaos\.\S+' } | ForEach-Object { ($_ -split '\s+')[0] })
+$usedIds = @{}
+$fixtureFiles = @(Get-ChildItem $Scripts -File | Where-Object { $_.Name -match '^(vm[-_]|test-vm-checks\.sh$|play-vm-files\.sh$|sample-vm-files\.sh$)' -and $_.Extension -in ".sh", ".py", ".ps1", ".qml" }) + @(Get-ChildItem (Join-Path $Scripts "lib") -File -Filter "vm-*")
+foreach ($f in $fixtureFiles) {
+    foreach ($p in @(Get-VmFixtureIdProblems $f.FullName ($apiNames + $firstParty) $usedIds)) { $problems.Add("$($f.FullName.Substring($Repo.Length + 1) -replace '\\', '/'):$p") }
+}
+foreach ($id in $firstParty) {
+    if (-not $usedIds.ContainsKey($id)) { $problems.Add("scripts/vm-first-party-ids.txt: $id is spelled by no VM check (delete the entry)") }
+}
+# the rule on fixtures: a fixture id fails (bare, in a comment, with escaped dots, built from a variable, a name only
+# starting like an allowed one), a bus name, a name below an allowed entry and the prefix's constant pass, a second literal fails
+$fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-fixtureid-" + [guid]::NewGuid().ToString("N") + ".sh")
+try {
+    $fxCases = @(
+        @{ name = "fixture"; want = 1; lines = @('rt=org.ruyaos.TestRuntime') },
+        @{ name = "fixture-in-comment"; want = 1; lines = @('# installs org.ruyaos.TestWaylandClient') },
+        @{ name = "fixture-escaped"; want = 1; lines = @('grep -E ''pads for org\.ruyaos\.VmCheck'' x') },
+        @{ name = "fixture-bracketed"; want = 1; lines = @('grep -E ''^org[.]ruyaos[.]Test'' x') },
+        @{ name = "fixture-built"; want = 1; lines = @('app=org.ruyaos.${name}') },
+        @{ name = "fixture-with-dash"; want = 1; lines = @('sleeper=org.ruyaos.Test-Sleeper') },
+        @{ name = "two-on-a-line"; want = 2; lines = @('a=org.ruyaos.TestA b=org.ruyaos.TestB') },
+        @{ name = "bus-name"; want = 0; lines = @('svc=org.ruyaos.Session1', 'busctl call org.ruyaos.Session1 /org/ruyaos/Session1 org.ruyaos.Session1.Sub X') },
+        @{ name = "bus-name-file"; want = 0; lines = @('cp /usr/share/dbus-1/system.d/org.ruyaos.Session1.conf x') },
+        @{ name = "bus-name-only-at-a-dot"; want = 1; lines = @('app=org.ruyaos.Session1Test') },
+        @{ name = "allowed-below"; want = 0; lines = @('ext=org.ruyaos.Play.Runner.Wine11') },
+        @{ name = "allowed-only-at-a-dot"; want = 1; lines = @('ext=org.ruyaos.Play.Runnerx') },
+        @{ name = "glob"; want = 0; lines = @('ls /usr/share/dbus-1/system.d/org.ruyaos.*.conf') },
+        @{ name = "not-ours"; want = 0; lines = @('flatpak install play.org.ruyaos.Test x', 'x=notorg.ruyaos.Test') },
+        @{ name = "prefix-constant"; want = 0; lines = @('fixture_ns=test.ruyaos.fixture', 'rt=${fixture_ns}.TestRuntime', '# ids live under test.ruyaos.fixture') },
+        @{ name = "prefix-spelled-twice"; want = 1; lines = @('fixture_ns=test.ruyaos.fixture', 'app=test.ruyaos.fixture.TestApp') }
+    )
+    foreach ($c in $fxCases) {
+        [IO.File]::WriteAllText($fx, "#!/usr/bin/env bash`n" + ($c.lines -join "`n") + "`n")
+        $got = @(Get-VmFixtureIdProblems $fx @("org.ruyaos.Session1", "org.ruyaos.Play.Runner") $null).Count
+        if ($got -ne $c.want) { $problems.Add("fixture-id fixture '$($c.name)': $got finding(s), want $($c.want)") }
+    }
+} finally { Remove-Item $fx -ErrorAction SilentlyContinue }
+
 # 1c. The modes line (RUY-860): the queue reads it, so it must say what the script dispatches.
 foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
     foreach ($p in @(Get-VmModesProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }

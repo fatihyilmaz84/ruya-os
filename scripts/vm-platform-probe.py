@@ -34,6 +34,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vm_dbus import Bus, DBusError  # noqa: E402
 
+# The fixture apps of vm-platform-check.sh live under a prefix that is not org.ruyaos.* (RUY-1642), the image's namespace.
+FIXTURE_NS = "test.ruyaos.fixture"
+
 DEST = "org.ruyaos.Platform1"
 PATH = "/org/ruyaos/Platform1"
 LIFECYCLE = "org.ruyaos.Platform1.Lifecycle"
@@ -43,7 +46,7 @@ MANAGE = "org.ruyaos.Platform1.Manage"
 FORBIDDEN = [
     ("Manage.ListCapabilities", DEST, PATH, MANAGE, "ListCapabilities", []),
     ("Manage.ListPermissions", DEST, PATH, MANAGE, "ListPermissions", ["p1"]),
-    ("Manage.SetPermission", DEST, PATH, MANAGE, "SetPermission", ["p1", "org.ruyaos.TestPlatformA", "lifecycle", True]),
+    ("Manage.SetPermission", DEST, PATH, MANAGE, "SetPermission", ["p1", FIXTURE_NS + ".TestPlatformA", "lifecycle", True]),
     ("Manage.NotifyLifecycle", DEST, PATH, MANAGE, "NotifyLifecycle", ["p1", "x.scope", "resume", 0]),
     ("Profiles1.ListProfiles", "org.ruyaos.Profiles1", "/org/ruyaos/Profiles1", "org.ruyaos.Profiles1", "ListProfiles", []),
     ("Session1.ListRunning", "org.ruyaos.Session1", "/org/ruyaos/Session1", "org.ruyaos.Session1", "ListRunning", []),
