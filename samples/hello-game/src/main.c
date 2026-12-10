@@ -150,7 +150,7 @@ int main(int argc, char **argv)
 
     install_signal_handlers();
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); /* we handle SIGTERM ourselves */
-    SDL_SetAppMetadata("Hello Game", "1.0.0", "org.ruyaos.HelloGame");
+    SDL_SetAppMetadata("Hello Game", "1.0.0", "org.example.HelloGame");
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         fprintf(stderr, "hello-game: SDL_Init failed: %s\n", SDL_GetError());

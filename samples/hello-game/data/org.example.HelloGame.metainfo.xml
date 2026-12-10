@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 <component type="desktop-application">
-  <id>org.ruyaos.HelloGame</id>
+  <id>org.example.HelloGame</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>CC0-1.0</project_license>
 
@@ -15,7 +15,7 @@
     <p>Hello Game exists to show how a game for RuyaOS is put together: a controller or keyboard, full screen, safe saves and a clean stop. Its source is public domain: copy it and make your own game.</p>
   </description>
 
-  <launchable type="desktop-id">org.ruyaos.HelloGame.desktop</launchable>
+  <launchable type="desktop-id">org.example.HelloGame.desktop</launchable>
   <url type="homepage">https://github.com/fatihyilmaz84/ruya-os/tree/main/samples/hello-game</url>
   <url type="bugtracker">https://github.com/fatihyilmaz84/ruya-os/issues</url>
 

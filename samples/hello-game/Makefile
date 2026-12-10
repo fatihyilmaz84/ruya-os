@@ -18,9 +18,9 @@ test: tests/test_game.c src/game.c src/save.c
 
 install: hello-game
 >install -Dm755 hello-game $(DESTDIR)$(PREFIX)/bin/hello-game
->install -Dm644 data/org.ruyaos.HelloGame.desktop $(DESTDIR)$(PREFIX)/share/applications/org.ruyaos.HelloGame.desktop
->install -Dm644 data/org.ruyaos.HelloGame.metainfo.xml $(DESTDIR)$(PREFIX)/share/metainfo/org.ruyaos.HelloGame.metainfo.xml
->install -Dm644 data/org.ruyaos.HelloGame.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/org.ruyaos.HelloGame.svg
+>install -Dm644 data/org.example.HelloGame.desktop $(DESTDIR)$(PREFIX)/share/applications/org.example.HelloGame.desktop
+>install -Dm644 data/org.example.HelloGame.metainfo.xml $(DESTDIR)$(PREFIX)/share/metainfo/org.example.HelloGame.metainfo.xml
+>install -Dm644 data/org.example.HelloGame.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/org.example.HelloGame.svg
 
 clean:
 >rm -f hello-game test_game

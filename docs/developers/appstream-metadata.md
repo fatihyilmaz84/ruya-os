@@ -17,13 +17,13 @@ The AppStream file (`metainfo.xml`) is how the console knows your game's name, p
 
 ## A complete example
 
-This is the sample game's file (`samples/hello-game/data/org.ruyaos.HelloGame.metainfo.xml`), which passes `appstreamcli validate --no-net` (AppStream 1.1.3). The only pedantic note is that Flatpak ids contain capital letters.
+This is the sample game's file (`samples/hello-game/data/org.example.HelloGame.metainfo.xml`), which passes `appstreamcli validate --no-net` (AppStream 1.1.3). The only pedantic note is that Flatpak ids contain capital letters.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 <component type="desktop-application">
-  <id>org.ruyaos.HelloGame</id>
+  <id>org.example.HelloGame</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>CC0-1.0</project_license>
 
@@ -37,7 +37,7 @@ This is the sample game's file (`samples/hello-game/data/org.ruyaos.HelloGame.me
     <p>Hello Game exists to show how a game for RuyaOS is put together: a controller or keyboard, full screen, safe saves and a clean stop. Its source is public domain: copy it and make your own game.</p>
   </description>
 
-  <launchable type="desktop-id">org.ruyaos.HelloGame.desktop</launchable>
+  <launchable type="desktop-id">org.example.HelloGame.desktop</launchable>
   <url type="homepage">https://github.com/fatihyilmaz84/ruya-os/tree/main/samples/hello-game</url>
   <url type="bugtracker">https://github.com/fatihyilmaz84/ruya-os/issues</url>
 
@@ -175,4 +175,4 @@ Both keys take a URL (`https:` or `file:`). If a picture is missing the shell dr
 
 ## Sources
 
-Checked on 2026-11-06 (screenshots, releases, licence and categories: 2026-11-25) against: `services/ruya-store/src/appstream.rs` (which fields are read, `severity` and the age label, `x-ruya-*`, `is_app`, only untranslated text; `MAX_SCREENSHOTS`, `MAX_IMAGE_WIDTH`, `MIN_THUMB_WIDTH`, the release choice, `project_license`, `categories`); `api/dbus/org.ruyaos.Store1.xml` (the record keys); `services/ruya-library/src/flatpak.rs` (`metainfo_value`, `MAX_EXPORT_BYTES`, `declared_systems`), `services/ruya-systems/src/lib.rs` (`declared`, `MAX_DECLARED_SYSTEMS`) and `services/ruya-ids/src/lib.rs` (`valid_system_id`) for `x-ruya-systems` (2026-12-01); `shell/qml/AppDetailPage.qml` (`controllerText`, `ageText`, `categoryText`, the Information rows), `GameAbout.qml` (notes only with an update) and `ScreenshotRow.qml`/`ScreenshotViewer.qml` (`thumb` and `image`) and `StorePage.qml` (`tile` and `hero` use); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.5a; `docs/specs/02-shell.md` section 6; `docs/tasks/T-211-parental-controls-service.md` (planned age limit, unrated counts as 18+); `samples/hello-game/data/org.ruyaos.HelloGame.metainfo.xml` validated with `appstreamcli` 1.1.3 (`--no-net`, passes; pedantic: capital letters in the id).
+Checked on 2026-11-06 (screenshots, releases, licence and categories: 2026-11-25) against: `services/ruya-store/src/appstream.rs` (which fields are read, `severity` and the age label, `x-ruya-*`, `is_app`, only untranslated text; `MAX_SCREENSHOTS`, `MAX_IMAGE_WIDTH`, `MIN_THUMB_WIDTH`, the release choice, `project_license`, `categories`); `api/dbus/org.ruyaos.Store1.xml` (the record keys); `services/ruya-library/src/flatpak.rs` (`metainfo_value`, `MAX_EXPORT_BYTES`, `declared_systems`), `services/ruya-systems/src/lib.rs` (`declared`, `MAX_DECLARED_SYSTEMS`) and `services/ruya-ids/src/lib.rs` (`valid_system_id`) for `x-ruya-systems` (2026-12-01); `shell/qml/AppDetailPage.qml` (`controllerText`, `ageText`, `categoryText`, the Information rows), `GameAbout.qml` (notes only with an update) and `ScreenshotRow.qml`/`ScreenshotViewer.qml` (`thumb` and `image`) and `StorePage.qml` (`tile` and `hero` use); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.5a; `docs/specs/02-shell.md` section 6; `docs/tasks/T-211-parental-controls-service.md` (planned age limit, unrated counts as 18+); `samples/hello-game/data/org.example.HelloGame.metainfo.xml` validated with `appstreamcli` 1.1.3 (`--no-net`, passes; pedantic: capital letters in the id).

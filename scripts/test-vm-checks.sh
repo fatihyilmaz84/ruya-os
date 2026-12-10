@@ -718,8 +718,8 @@ out="$(FAKE_LOG="$tmp/flatpak.log" bash "$here/vm-sample-check.sh" check 2>&1)";
 expect_contains "the early failure is reported" "$out" "FAIL: ruya-session is not active"
 [ "$rc" = 1 ] && pass "exit status 1 is kept" || fail "exit status $rc"
 log="$(cat "$tmp/flatpak.log")"
-expect_contains "the override is reset" "$log" "override --system --reset org.ruyaos.HelloGame"
-expect_contains "the app is uninstalled" "$log" "uninstall --system -y --noninteractive org.ruyaos.HelloGame"
+expect_contains "the override is reset" "$log" "override --system --reset org.example.HelloGame"
+expect_contains "the app is uninstalled" "$log" "uninstall --system -y --noninteractive org.example.HelloGame"
 expect_contains "the remote is deleted" "$log" "remote-delete --system --force ruyaos-hello-test"
 
 #@@ section gaming
