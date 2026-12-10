@@ -204,9 +204,15 @@ function Do-Check {
 # Configures a CMake project into its build folder once: the shell's, or RuyaKit's alone (one generator,
 # one Qt, one configure line for both, RUY-1469).
 # -Defines: the project's own -D options (an app's RUYAKIT_IMPORT_DIR).
+# RUY-1660: CMake writes its warnings to stderr, also on a green configure: through Invoke-NativeCaptured
+# (no NativeCommandError block), the text printed as plain text and the exit code decides the step.
 function Initialize-CMakeBuild([string]$Label, [string]$Source, [string]$Build, [string[]]$Defines = @()) {
     if (Test-Path (Join-Path $Build "CMakeCache.txt")) { return }
-    Invoke-Native $Label { & $script:CMake -S $Source -B $Build -G "Visual Studio 18 2026" -A x64 "-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')" @Defines }
+    $cmakeArgs = @("-S", "`"$Source`"", "-B", "`"$Build`"", "-G", "`"Visual Studio 18 2026`"", "-A", "x64",
+        "`"-DCMAKE_PREFIX_PATH=$($QtDir -replace '\\','/')`"") + @($Defines | ForEach-Object { "`"$_`"" })
+    $r = Invoke-NativeCaptured $script:CMake $cmakeArgs "cmake-configure"
+    if ($r.Text) { Write-Host $r.Text }
+    Record $Label ($r.ExitCode -eq 0)
 }
 
 # -Target: one CMake target and what it needs (the `qml` fast mode builds only tst_ruyashell).
@@ -1900,6 +1906,7 @@ function Test-ScriptSelfChecks {
     Test-ShotsFilterAndRetry
     Test-StageTimesFormat
     Test-NativeCapture
+    Test-CMakeConfigureCapture
     Test-QmlNameParsing
     Test-AppLintCoverage
     Test-Duplicates
@@ -1952,6 +1959,25 @@ function Test-NativeCapture {
         -and ($global:Error.Count -eq $errBefore)
     if (-not $ok) { Write-Host "    bad: exit $($bad.ExitCode), text '$($bad.Text)'; good: exit $($good.ExitCode), text '$($good.Text)'; new errors $($global:Error.Count - $errBefore)" -ForegroundColor Yellow }
     Record "native capture self-check (stderr comes back as text and an exit code, with no error record)" $ok
+}
+
+# Self-check (RUY-1660): a configure whose CMake prints a warning on stderr stays green, shows the warning as
+# plain text and leaves no error record behind (a fresh build folder printed a NativeCommandError block).
+function Test-CMakeConfigureCapture {
+    $fx = Join-Path $Repo "output\cmake-configure-fixture"
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $fx "src") | Out-Null
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText((Join-Path $fx "src\CMakeLists.txt"), "cmake_minimum_required(VERSION 3.16)`nproject(Fixture NONE)`nmessage(WARNING `"fixture-configure-warning`")`n", $utf8)
+    $savedCMake = $script:CMake; $savedFailures = $script:Failures; $script:Failures = @()
+    $script:CMake = Find-CMake
+    $errBefore = $global:Error.Count
+    $log = Initialize-CMakeBuild "cmake configure fixture" (Join-Path $fx "src") (Join-Path $fx "build with space") @("-DFIXTURE_DEFINE=a b") 6>&1 | Out-String
+    $ok = ($script:Failures.Count -eq 0) -and ($log -match "fixture-configure-warning") -and ($global:Error.Count -eq $errBefore) `
+        -and (Test-Path (Join-Path $fx "build with space\CMakeCache.txt"))
+    $script:CMake = $savedCMake; $script:Failures = $savedFailures
+    if (-not $ok) { Write-Host "    configure log: $log; new errors $($global:Error.Count - $errBefore)" -ForegroundColor Yellow }
+    Record "cmake configure self-check (a CMake warning on stderr is plain text, the step stays green, no error record)" $ok
 }
 
 # Self-check (RUY-1223): a file with an unqualified access gives a non-zero exit code and its warning text
