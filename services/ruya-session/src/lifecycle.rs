@@ -430,7 +430,8 @@ mod tests {
     use super::*;
     use crate::dbus::DynSpawner;
     use crate::directory::ProfileSnapshot;
-    use crate::session::{LifecycleNotice, Session, Status, SAVE_WAIT};
+    use crate::rom_play::PlayChoice;
+    use crate::session::{LaunchItem, LifecycleNotice, Session, Status, SAVE_WAIT};
     use crate::spawner::{unit_name, FakeSpawner, UnitEvent};
     use std::sync::Mutex;
 
@@ -514,6 +515,15 @@ mod tests {
 
     const ENTRY: &str = "0123456789abcdef0123456789abcdef";
 
+    /// The launch of ENTRY by APP, and of APP's own item.
+    fn rom() -> LaunchItem<'static> {
+        LaunchItem::Rom(PlayChoice::made_by_a_test(APP, ENTRY))
+    }
+
+    fn own() -> LaunchItem<'static> {
+        LaunchItem::Flatpak(APP)
+    }
+
     /// One call the fake Platform1 got: a `GrantLaunch` as ("grant", profile, app, scope, rom),
     /// a `NotifyLifecycle` as ("notify", profile, scope, event, ""), an `EndLaunch` as ("end",
     /// profile, scope, "", "").
@@ -524,7 +534,7 @@ mod tests {
     /// it saw, the spawner's observer, the unit and a second sender into the outbox (for a marker
     /// behind the core's notices).
     fn launched_and_identified(
-        item: &str,
+        item: LaunchItem<'_>,
         answer: fn() -> Reply,
     ) -> (
         Seen,
@@ -538,7 +548,7 @@ mod tests {
 
     /// `launched_and_identified` with the slack `slack`; also the core.
     fn launched_within(
-        item: &str,
+        item: LaunchItem<'_>,
         answer: fn() -> Reply,
         slack: Duration,
     ) -> (
@@ -581,7 +591,7 @@ mod tests {
         let session = Session::new(spawner, ProfileSnapshot::new(["p1".to_owned()]), vec![])
             .with_lifecycle(outbox.clone(), SAVE_WAIT);
         let shared: Shared = Arc::new(Mutex::new(session));
-        let (status, unit) = lock(&shared).launch_item(APP, item, "p1", 1, &[]);
+        let (status, unit) = lock(&shared).launch_item(item, "p1", 1, &[]);
         assert_eq!(status, Status::Ok);
         lock(&shared).on_event(UnitEvent::Started { unit: unit.clone() });
         lock(&shared).on_event(UnitEvent::Identified {
@@ -632,8 +642,7 @@ mod tests {
     /// instance scope, with the ROM of its `rom:<id>` item, ahead of its `Ended`.
     #[test]
     fn the_launch_record_follows_identify_and_comes_before_the_end() {
-        let (seen, spy, unit, outbox) =
-            launched_and_identified(&ruya_ids::rom_item(ENTRY), || reply("ok"));
+        let (seen, spy, unit, outbox) = launched_and_identified(rom(), || reply("ok"));
         drained(&seen, &outbox, &unit);
         let calls = seen.lock().unwrap().clone();
         assert_eq!(calls[0], grant_of(ENTRY), "{calls:?}");
@@ -644,8 +653,7 @@ mod tests {
         );
         assert!(!spy.calls().iter().any(|c| c.starts_with("refuse ")));
         // A launch without a ROM has its record too, with "".
-        let (seen, _, unit, outbox) =
-            launched_and_identified(&ruya_ids::flatpak_item(APP), || reply("ok"));
+        let (seen, _, unit, outbox) = launched_and_identified(own(), || reply("ok"));
         drained(&seen, &outbox, &unit);
         assert_eq!(seen.lock().unwrap()[0], grant_of(""));
     }
@@ -666,12 +674,8 @@ mod tests {
             (refused, false, false),
             (down, false, false),
         ] {
-            let item = if with_rom {
-                ruya_ids::rom_item(ENTRY)
-            } else {
-                ruya_ids::flatpak_item(APP)
-            };
-            let (seen, spy, unit, outbox) = launched_and_identified(&item, answer);
+            let item = if with_rom { rom() } else { own() };
+            let (seen, spy, unit, outbox) = launched_and_identified(item, answer);
             drained(&seen, &outbox, &unit);
             let refusals: Vec<String> = spy
                 .calls()
@@ -711,8 +715,7 @@ mod tests {
     /// after the grant and ahead of what follows it in the outbox (the run's `Ended`).
     #[test]
     fn the_launch_end_goes_after_the_grant_and_ahead_of_the_end() {
-        let (seen, _, unit, outbox, shared) =
-            launched_within(&ruya_ids::rom_item(ENTRY), || reply("ok"), NOTIFY_SLACK);
+        let (seen, _, unit, outbox, shared) = launched_within(rom(), || reply("ok"), NOTIFY_SLACK);
         lock(&shared).on_event(UnitEvent::LaunchEnded {
             unit: unit.clone(),
             scope: SCOPE_A.to_owned(),
@@ -732,8 +735,7 @@ mod tests {
             Box::pin(futures_lite::future::pending())
         }
         let slack = Duration::from_millis(50);
-        let (seen, spy, unit, outbox, shared) =
-            launched_within(&ruya_ids::flatpak_item(APP), never, slack);
+        let (seen, spy, unit, outbox, shared) = launched_within(own(), never, slack);
         lock(&shared).on_event(UnitEvent::LaunchEnded {
             unit: unit.clone(),
             scope: SCOPE_A.to_owned(),
@@ -758,8 +760,7 @@ mod tests {
                 reply("invalid-argument")
             }
         }
-        let (seen, spy, unit, outbox, shared) =
-            launched_within(&ruya_ids::rom_item(ENTRY), first_only, NOTIFY_SLACK);
+        let (seen, spy, unit, outbox, shared) = launched_within(rom(), first_only, NOTIFY_SLACK);
         assert_eq!(lock(&shared).platform_owner_changed(), 1);
         lock(&shared).on_event(UnitEvent::LaunchEnded {
             unit: unit.clone(),
