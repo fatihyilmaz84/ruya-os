@@ -399,12 +399,17 @@ pub fn check_id(id: &str, official: bool) -> Result<(), (&'static str, String)> 
     if !official
         && ({
             let lower = id.to_ascii_lowercase();
-            lower.starts_with("org.ruyaos.") || lower.starts_with("play.")
+            // The image's namespace is `ruya_flatpak::IMAGE_APP_PREFIX`, the one spelling: an id
+            // under it is installed in the image's installation, so a package must not claim one.
+            lower.starts_with(ruya_flatpak::IMAGE_APP_PREFIX) || lower.starts_with("play.")
         })
     {
         return Err((
             codes::ID_RESERVED,
-            "Ids starting with org.ruyaos. or play. are reserved for RuyaOS.".into(),
+            format!(
+                "Ids starting with {} or play. are reserved for RuyaOS.",
+                ruya_flatpak::IMAGE_APP_PREFIX
+            ),
         ));
     }
     Ok(())

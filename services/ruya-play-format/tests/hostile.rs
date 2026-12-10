@@ -824,6 +824,15 @@ fn ids() {
         ("com.example.ga\u{e9}me", "id.invalid"),
         ("org.ruyaos.settings", "id.reserved"),
         ("play.com.example", "id.reserved"),
+        // The refusal follows the image's namespace, whatever its spelling (RUY-1659).
+        (
+            &format!("{}x", ruya_flatpak::IMAGE_APP_PREFIX),
+            "id.reserved",
+        ),
+        (
+            &format!("{}x", ruya_flatpak::IMAGE_APP_PREFIX.to_ascii_uppercase()),
+            "id.reserved",
+        ),
     ] {
         fx.manifest["id"] = json!(id);
         assert_rejected(check(&fx), code);
