@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.21)
 # RuyaPlatform bindings, QML with a thin C++ host. A project of its own that finds the kit as an app does in
 # the runtime extension: in an import folder (RUYAKIT_IMPORT_DIR) that holds the RuyaKit and RuyaPlatform
 # modules, here the kit's standalone SHARED build (cmake -S shell/kit; dev.ps1 passes shell\build-kit-win,
-# CI shell/build-kit; in the Flatpak /app/ruyaos/qml, Kit-3). Never add_subdirectory(shell/kit) (the kit
+# CI shell/build-kit; in the image's Flatpak build the extension's /app/ruyaos/qml, org.ruyaos.RomManager.json,
+# RUY-1643). Never add_subdirectory(shell/kit) (the kit
 # would be built a second time) and never a copy or a static kit inside the app (ADR-015 A1.1): the app
 # links the kit's shared library for its C++ API (RuyaKit::loadFonts, LanguageLoader) and loads both QML
 # modules from the import path at run time. The kit exports no CMake package, so the two libraries are
@@ -20,9 +21,10 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Quick LinguistTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # The kit's C++ API: its headers from the sources (shell/kit/src), its shared library from the build (beside
-# the import folder's modules; a multi-config generator puts it in the config's folder).
+# the import folder's modules; a multi-config generator puts it in the config's folder) or, in the installed
+# extension, from lib/ beside qml/ (shell/kit/CMakeLists.txt's install rules).
 set(RUYAKIT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../shell/kit")
-find_library(RUYAKIT_LIBRARY NAMES ruyakit PATHS "${RUYAKIT_IMPORT_DIR}" PATH_SUFFIXES Release NO_DEFAULT_PATH REQUIRED)
+find_library(RUYAKIT_LIBRARY NAMES ruyakit PATHS "${RUYAKIT_IMPORT_DIR}" "${RUYAKIT_IMPORT_DIR}/../lib" PATH_SUFFIXES Release NO_DEFAULT_PATH REQUIRED)
 add_library(RuyaKit::ruyakit UNKNOWN IMPORTED)
 set_target_properties(RuyaKit::ruyakit PROPERTIES
     IMPORTED_LOCATION "${RUYAKIT_LIBRARY}"

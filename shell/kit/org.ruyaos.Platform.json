@@ -1,0 +1,20 @@
+{
+  "name": "org.ruyaos.Platform",
+  "buildsystem": "cmake-ninja",
+  "subdir": "kit",
+  "build-options": {
+    "prefix": "/app/ruyaos",
+    "libdir": "/app/ruyaos/lib"
+  },
+  "config-opts": [
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DRUYAKIT_SHARED=ON",
+    "-DRUYAKIT_PLATFORM=ON",
+    "-DRUYAKIT_BUILD_TESTS=OFF",
+    "-DRUYAKIT_TEST_SUPPORT=OFF"
+  ],
+  "sources": [
+    { "type": "dir", "path": ".", "dest": "kit" },
+    { "type": "dir", "path": "../cmake", "dest": "cmake" }
+  ]
+}

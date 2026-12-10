@@ -1,15 +1,22 @@
 {
   "app-id": "org.ruyaos.RomManager",
-  "x-ruyaos-draft": "Draft, not built (RUY-1408): the build needs the org.ruyaos.Platform extension's QML modules and library at build time, which only Kit-3 (RUY-1406) provides; RUY-1368 builds this app into the image's ruyaos installation. Until then only services/ruya-flatpak/tests/escape.rs reads it (no finish-arg the floor negates).",
+  "branch": "stable",
   "runtime": "org.fedoraproject.KDE6Platform",
   "runtime-version": "f44",
   "sdk": "org.fedoraproject.KDE6Sdk",
   "command": "rom-manager",
+  "appstream-compose": false,
+  "build-options": {
+    "strip": true,
+    "no-debuginfo": true
+  },
   "add-extensions": {
     "org.ruyaos.Platform": {
       "directory": "ruyaos",
       "version": "0",
-      "no-autodownload": true
+      "add-ld-path": "lib",
+      "no-autodownload": true,
+      "bundle": true
     }
   },
   "finish-args": [
@@ -20,19 +27,19 @@
     "--env=QML_IMPORT_PATH=/app/ruyaos/qml"
   ],
   "modules": [
+    "../../shell/kit/org.ruyaos.Platform.json",
     {
       "name": "rom-manager",
       "buildsystem": "cmake-ninja",
+      "subdir": "apps/rom-manager",
       "config-opts": [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DROMMANAGER_BUILD_TESTS=OFF",
         "-DRUYAKIT_IMPORT_DIR=/app/ruyaos/qml"
       ],
-      "post-install": [
-        "mkdir -p /app/ruyaos"
-      ],
       "sources": [
-        { "type": "dir", "path": ".", "skip": ["build-win", "build", ".flatpak-builder", "repo"] }
+        { "type": "dir", "path": ".", "dest": "apps/rom-manager", "skip": ["build-win", "build", ".flatpak-builder", "repo"] },
+        { "type": "dir", "path": "../../shell/kit/src", "dest": "shell/kit/src" }
       ]
     }
   ]

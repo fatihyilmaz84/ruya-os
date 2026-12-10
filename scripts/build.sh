@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the RuyaOS bootc container image. Run inside Linux (Podman Machine, WSL2, VM, CI).
 #   scripts/build.sh [version]        -> localhost/ruyaos:dev
+# First the first-party Flatpak repository output/flatpak-repo (scripts/lib-flatpak-repo.sh: a
+# privileged `podman run`, the SDK kept in a named volume), which the image build installs from.
 # After a successful build, untagged images that this build did not use are removed: every build
 # leaves the previous image (~4.7 GB) and its stage images behind, and they filled the WSL disk
 # (70 GB after two days). The layers this build used stay, so the next build still hits the
@@ -15,6 +17,11 @@ version="${1:-0.0.0-dev.$(date -u +%Y%m%d%H%M)}"
 image="${IMAGE:-localhost/ruyaos:dev}"
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
+
+# The pre-stage (RUY-1643): the first-party Flatpak repository output/flatpak-repo, which the
+# Containerfile's stage first-party installs from (flatpak-builder cannot run inside podman build).
+source scripts/lib-flatpak-repo.sh
+ruya_first_party_repo 2>&1 | tee -a "$log"
 
 podman build \
     --build-arg "RUYA_VERSION=${version}" \

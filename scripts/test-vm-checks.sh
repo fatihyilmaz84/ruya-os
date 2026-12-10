@@ -4414,7 +4414,8 @@ printf '%s\n' 'ARG X=1' 'FROM a/b:${X} AS one' 'RUN true' 'FROM c as Two' 'FROM 
 got="$(ruya_stage_names "$tmp/Containerfile.stages" | tr '\n' ' ')"
 [ "$got" = "one Two three-3 " ] && pass "stage names: 3 named, the final FROM skipped" || fail "stage names: '$got'"
 real="$(ruya_stage_names "$here/../image/Containerfile" | tr '\n' ' ')"
-expect_contains "stage names: real Containerfile" "$real" "shell-build services-build qt-dmabuf xwayland-satellite play-runners play-runners-check"
+expect_contains "stage names: real Containerfile" "$real" "shell-build services-build qt-dmabuf xwayland-satellite play-runners play-runners-check flatpak-platform first-party-tools first-party"
+expect_lacks "stage names: no first-party-build stage (flatpak-builder runs in build.sh's pre-stage, RUY-1643)" "$real" "first-party-build"
 
 # RUY-1014: webp_checks wants the plugin file and a journal without "Unsupported image format".
 echo "== vm-play-check.sh: the WebP plugin (RUY-1014) =="
@@ -6734,6 +6735,203 @@ out="$(FAKE_OUTSIDE=1 rtrun "rt_init $rtd/w2 && rt_add_program $rtd/src/usr/bin/
 case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a library outside /usr fails" ;; *) fail "flatpak-rt: a library outside /usr: $out" ;; esac
 out="$(rtrun "rt_init $rtd/w3 && rt_add_tree /etc; echo rc=\$?")"
 case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a tree outside /usr fails" ;; *) fail "flatpak-rt: a tree outside /usr: $out" ;; esac
+
+#@@ section flatpak-installation
+# RUY-1643: image/flatpak/build-installation.sh, the image build's ruyaos installation (ADR-048 A15.6). The pin grammar,
+# each check of `assert` on a fake installation tree (a fake flatpak answers `remotes`), the delta layer of `delta`, and
+# the Containerfile's final stage, which copies the stages' results and never runs flatpak (that writes /var).
+echo "== build-installation.sh: the image's ruyaos Flatpak installation (RUY-1643) =="
+umask 022   # the fake trees are made as the build makes them (a umask of 002 would make every folder group-writable)
+bi="$here/../image/flatpak/build-installation.sh"
+fi_="$tmp/flatpak-inst"; mkdir -p "$fi_/bin"
+cat > "$fi_/bin/flatpak" <<'FP'
+#!/bin/sh
+case "$1" in remotes) [ -z "${FAKE_REMOTES:-}" ] || echo "$FAKE_REMOTES" ;; *) exit 3 ;; esac
+FP
+chmod +x "$fi_/bin/flatpak"
+bi_() { PATH="$fi_/bin:$PATH" bash "$bi" "$@" 2>&1; }
+out="$(bi_ check-pins "$here/../image/flatpak/pins")"; rc=$?
+[ "$rc" = 0 ] && pass "build-installation: the image's pins pass check-pins" || fail "build-installation: check-pins on image/flatpak/pins: exit $rc, $out"
+d64="$(printf 'a%.0s' $(seq 64))"
+good_pins() { printf '# c\nruntime/org.x.Platform/x86_64/f44 ship registry.fedoraproject.org/f44/rt@sha256:%s\nruntime/org.x.Sdk/x86_64/f44 build registry.fedoraproject.org/f44/sdk@sha256:%s\n' "$d64" "$d64"; }
+good_pins > "$fi_/pins"
+out="$(bi_ check-pins "$fi_/pins")"; rc=$?
+[ "$rc" = 0 ] && pass "build-installation: a ship and a build pin pass" || fail "build-installation: good pins: exit $rc, $out"
+pin_case() { # <name> <expected message> <pin file text, without its last newline>
+    printf '%s\n' "$3" > "$fi_/pins-bad"
+    out="$(bi_ check-pins "$fi_/pins-bad")"; rc=$?
+    [ "$rc" != 0 ] && expect_contains "build-installation: $1 fails check-pins" "$out" "$2" || fail "build-installation: $1 passed check-pins: $out"
+}
+ship_line="runtime/org.x.P/x86_64/f44 ship registry.fedoraproject.org/f44/rt@sha256:$d64"
+pin_case "a CR" "carriage return" "$(good_pins | sed 's/$/\r/')"
+pin_case "two fields" "not three fields" "runtime/org.x.P/x86_64/f44 ship"
+pin_case "four fields" "not three fields" "$ship_line extra"
+pin_case "an app ref" "not a runtime ref" "app/org.x.P/x86_64/f44 ship registry.fedoraproject.org/f44/rt@sha256:$d64"
+pin_case "another registry" "not a registry.fedoraproject.org image by digest" "runtime/org.x.P/x86_64/f44 ship quay.io/f44/rt@sha256:$d64"
+pin_case "a tag, no digest" "not a registry.fedoraproject.org image by digest" "runtime/org.x.P/x86_64/f44 ship registry.fedoraproject.org/f44/rt:latest"
+pin_case "an unknown use" "not ship or build" "runtime/org.x.P/x86_64/f44 keep registry.fedoraproject.org/f44/rt@sha256:$d64"
+pin_case "a ref pinned twice" "pinned twice" "$(good_pins)
+runtime/org.x.Platform/x86_64/f44 ship registry.fedoraproject.org/f44/rt@sha256:$d64"
+pin_case "no build (SDK) pin" "no build ref" "$ship_line"
+
+# A fake installation: the runtime, the extension with its two modules and libraries, the app with its extension point and
+# its empty /app/ruyaos, no remote; `current` is a folder here (Git Bash has no folder links by default).
+mk_inst() { # <root>
+    local r="$1" a="$1/app/org.ruyaos.RomManager" x="$1/runtime/org.ruyaos.Platform/x86_64/0/active/files"
+    rm -rf "$r"; mkdir -p "$r/repo/tmp" "$r/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files" \
+        "$x/qml/RuyaKit" "$x/qml/RuyaPlatform" "$x/lib" "$a/x86_64/stable/active/files/ruyaos" "$a/current/active"
+    printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$r/repo/config"
+    echo module > "$x/qml/RuyaKit/qmldir"; echo module > "$x/qml/RuyaPlatform/qmldir"
+    echo elf > "$x/lib/libruyakit.so"; echo elf > "$x/lib/libruyaplatform.so"
+    printf '[Application]\nname=org.ruyaos.RomManager\nruntime=org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Extension org.ruyaos.Platform]\ndirectory=ruyaos\nversion=0\n' \
+        > "$a/x86_64/stable/active/metadata"
+    cp "$a/x86_64/stable/active/metadata" "$a/current/active/metadata"
+}
+fr="$fi_/inst"
+printf '%s\n' runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0 app/org.ruyaos.RomManager/x86_64/stable > "$fi_/want"
+printf '# the manager door\n\norg.ruyaos.RomManager\n' > "$fi_/manager-apps"
+mk_inst "$fr"
+out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps")"; rc=$?
+[ "$rc" = 0 ] && expect_contains "build-installation: a clean installation passes assert" "$out" "3 ref(s), no remote" || fail "build-installation: a clean installation: exit $rc, $out"
+assert_case() { # <name> <expected message> <change to the fresh tree, a command line> [env assignment]
+    mk_inst "$fr"; eval "$3"
+    out="$(env ${4:-X=} PATH="$fi_/bin:$PATH" bash "$bi" assert "$fr" "$fi_/want" "$fi_/manager-apps" 2>&1)"; rc=$?
+    [ "$rc" != 0 ] && expect_contains "build-installation: assert fails on $1" "$out" "$2" || fail "build-installation: assert passed with $1: $out"
+}
+assert_case "a remote left" "remotes left: fedora" ":" FAKE_REMOTES=fedora
+assert_case "a [remote section in repo/config" "[remote section" "printf '[remote \"fedora\"]\nurl=oci+https://x\n' >> \"\$fr/repo/config\""
+assert_case "an overrides/ folder" "an overrides/ folder" "mkdir \"\$fr/overrides\""
+assert_case "a leftover in repo/tmp" "repo/tmp is not empty" "mkdir \"\$fr/repo/tmp/staging-abc\""
+assert_case "a file in repo/tmp/cache (the empty folder itself is ostree's, RUY-1643)" "repo/tmp is not empty" "mkdir -p \"\$fr/repo/tmp/cache\"; : > \"\$fr/repo/tmp/cache/x\""
+assert_case "a leftover in .removed" ".removed is not empty" "mkdir -p \"\$fr/.removed/x\""
+assert_case "a ref nobody expects (the SDK)" "are not the expected" "mkdir -p \"\$fr/runtime/org.fedoraproject.KDE6Sdk/x86_64/f44/active\""
+assert_case "an expected ref missing" "are not the expected" "rm -rf \"\$fr/runtime/org.ruyaos.Platform\""
+assert_case "an app whose runtime is not installed" "its runtime org.fedoraproject.KDE6Platform/x86_64/f45 is not installed" \
+    "sed -i 's/f44/f45/' \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/metadata\""
+assert_case "an app without the extension point" "no [Extension org.ruyaos.Platform] point" \
+    "sed -i '/^\[Extension/d' \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/metadata\""
+assert_case "a non-empty /app/ruyaos" "/app/ruyaos is not an empty folder" "echo x > \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos/f\""
+assert_case "an app without /app/ruyaos" "/app/ruyaos is not an empty folder" "rmdir \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos\""
+assert_case "an extension without libruyakit.so" "no lib/libruyakit.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyakit.so\""
+assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
+printf 'org.ruyaos.RomManager\norg.ruyaos.Other\n' > "$fi_/manager-apps2"
+mk_inst "$fr"
+out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps2")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a manager-apps id that is not installed" "$out" "org.ruyaos.Other (in manager-apps2) is not installed" || fail "build-installation: a missing manager app passed: $out"
+# Modes: only a filesystem that keeps group and world write bits can hold this fixture (the Linux CI; NTFS under Git Bash
+# shows every file 0644), so the check runs where the bits stick and says so where they do not.
+mk_inst "$fr"; chmod 0666 "$fr/repo/config"
+if [ -n "$(find "$fr/repo/config" -perm /022)" ]; then
+    out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps")"; rc=$?
+    [ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a world-writable file" "$out" "group- or world-writable" || fail "build-installation: a world-writable file passed: $out"
+else
+    echo "    note build-installation: this filesystem keeps no group or world write bits; assert's mode check is tested on Linux (CI)"
+fi
+
+# delta: only what is new or changed since the list, with the folders above it; a lost path fails.
+mk_inst "$fr"; echo old > "$fr/repo/keep"; echo old > "$fr/repo/change"
+out="$(bi_ list "$fr" > "$fi_/base.list")"; rc=$?
+[ "$rc" = 0 ] && [ "$(grep -c "^repo/keep$(printf '\t')f$(printf '\t')" "$fi_/base.list")" = 1 ] && grep -q "$(sha256sum "$fr/repo/keep" | cut -c1-64)\$" "$fi_/base.list" \
+    && pass "build-installation: list has one line per path with its SHA-256" || fail "build-installation: list: exit $rc, $out, $(head -3 "$fi_/base.list")"
+echo new > "$fr/repo/change"; mkdir -p "$fr/repo/objects/ab"; echo obj > "$fr/repo/objects/ab/cd.file"
+out="$(bi_ delta "$fr" "$fi_/base.list" "$fi_/out")"; rc=$?
+d="$fi_/out$fr"
+[ "$rc" = 0 ] && [ "$(cat "$d/repo/change" 2>/dev/null)" = new ] && [ -f "$d/repo/objects/ab/cd.file" ] \
+    && pass "build-installation: delta carries the changed and the new files" || fail "build-installation: delta: exit $rc, $out"
+[ ! -e "$d/repo/keep" ] && [ ! -e "$d/runtime" ] && [ ! -e "$d/repo/config" ] \
+    && pass "build-installation: delta leaves out what did not change (the runtime layer stays as it is)" || fail "build-installation: delta copied unchanged paths: $(cd "$d" && find . | head -20)"
+expect_contains "build-installation: delta counts the changed file, the new file and its two new folders" "$out" "delta: 4 new or changed path(s)"
+rm "$fr/repo/keep"; rm -rf "$fi_/out"
+out="$(bi_ delta "$fr" "$fi_/base.list" "$fi_/out")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: delta fails when a path of the layer below is gone" "$out" "lost paths of the layer below" || fail "build-installation: a lost path passed: exit $rc, $out"
+
+# The final stage copies the two stages' results and runs no flatpak command (bootc's /var stays the image's own).
+cf="$here/../image/Containerfile"
+final="$(sed -n "$(grep -n '^FROM ' "$cf" | tail -1 | cut -d: -f1),\$p" "$cf")"
+grep -q '^COPY --from=flatpak-platform /usr/lib/ruyaos/flatpak/ /usr/lib/ruyaos/flatpak/$' <<<"$final" && grep -q '^COPY --from=first-party /delta/ /$' <<<"$final" \
+    && pass "Containerfile: the final stage copies the runtime layer and the first-party delta" || fail "Containerfile: the final stage does not copy flatpak-platform and first-party"
+expect_lacks "Containerfile: the final stage runs no flatpak command" "$(grep -E '(^RUN|&&|;|\|)[[:space:]]*flatpak[[:space:]]' <<<"$final" || true)" "flatpak"
+conf="$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf"
+[ "$(sed -n 's/^Path=//p' "$conf")" = /usr/lib/ruyaos/flatpak ] && grep -q '^\[Installation "ruyaos"\]$' "$conf" \
+    && grep -q 'pub const IMAGE_ROOT: &str = "/usr/lib/ruyaos/flatpak";' "$here/../services/ruya-flatpak/src/lib.rs" \
+    && pass "ruyaos.conf: the installation ruyaos at ruya_flatpak's IMAGE_ROOT" || fail "ruyaos.conf and ruya_flatpak's IMAGE_ROOT disagree (or no [Installation \"ruyaos\"])"
+
+# The pre-stage (lead-78 gate: bwrap cannot start inside podman build): sdk keeps a ref the SDK volume already has, install
+# names build.sh when the bind-mounted repository is missing, and the Containerfile builds nothing with flatpak-builder.
+mkdir -p "$fi_/sys/runtime/org.x.Sdk/x86_64/f44/active"
+good_pins > "$fi_/pins"
+out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
+[ "$rc" = 0 ] && expect_contains "build-installation: sdk keeps an SDK the volume already holds (no download)" "$out" "runtime/org.x.Sdk/x86_64/f44: already deployed" \
+    || fail "build-installation: sdk with a deployed SDK: exit $rc, $out"
+rm -rf "$fi_/sys"; mkdir -p "$fi_/sys"
+out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
+[ "$rc" != 0 ] && pass "build-installation: sdk installs (here: the fake flatpak's install fails) when the volume has no SDK" || fail "build-installation: sdk skipped an SDK that is not deployed: $out"
+mkdir -p "$fi_/empty-repo"
+out="$(RUYA_FLATPAK_CONF=/nonexistent bi_ install "$fi_/pins" "$fi_/empty-repo" "$fi_/manager-apps" "$fi_/base.list" "$fi_/out2")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: install without output/flatpak-repo names build.sh" "$out" "scripts/build.sh builds output/flatpak-repo before podman build" \
+    || fail "build-installation: install with an empty repository: exit $rc, $out"
+fp_stage="$(sed -n '/^FROM flatpak-platform AS first-party$/,/^FROM /p' "$cf")"
+grep -Eq '^RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \\$' <<<"$fp_stage" && grep -q 'build-installation.sh install /src/flatpak/pins /src/repo ' <<<"$fp_stage" \
+    && pass "Containerfile: the stage first-party installs from the bind-mounted output/flatpak-repo" || fail "Containerfile: the stage first-party does not bind-mount output/flatpak-repo at /src/repo"
+bi_file="$here/../image/flatpak/build-installation.sh"
+cp_line="$(grep -n 'cp -r --no-preserve=mode "\$repo" "\$work/repo"' "$bi_file" | head -1 | cut -d: -f1)"
+ra_line="$(grep -n 'flatpak remote-add .*ruyaos-first-party' "$bi_file" | head -1 | cut -d: -f1)"
+[ -n "$cp_line" ] && [ -n "$ra_line" ] && [ "$cp_line" -lt "$ra_line" ] && grep -q 'chmod -R u=rwX,go=rX "\$work/repo"' "$bi_file" \
+    && pass "build-installation: install pulls from a copy of the repository with normal modes (WSL on NTFS writes every file 0777; the assert refuses it)" \
+    || fail "build-installation: install must copy the repository with normal modes (cp --no-preserve=mode, chmod) before remote-add"
+expect_lacks "Containerfile: no stage runs flatpak-builder or installs the SDK (build.sh's pre-stage does)" \
+    "$(grep -E 'build-installation\.sh (sdk|build) ' "$cf" || true)" "build-installation"
+expect_lacks "Containerfile: nothing copies a first-party-build stage" "$(grep -E 'first-party-build' "$cf" || true)" "first-party-build"
+ci_="$here/../.containerignore"
+[ "$(grep -nx 'output' "$ci_" | cut -d: -f1)" -lt "$(grep -nx '!output/flatpak-repo' "$ci_" | cut -d: -f1)" ] 2>/dev/null \
+    && pass ".containerignore: output/ stays out of the build context except output/flatpak-repo" || fail ".containerignore: no '!output/flatpak-repo' after 'output'"
+bs_="$here/build.sh"
+[ -n "$(grep -n '^ruya_first_party_repo ' "$bs_")" ] && [ "$(grep -n '^ruya_first_party_repo ' "$bs_" | cut -d: -f1)" -lt "$(grep -n '^podman build \\$' "$bs_" | head -1 | cut -d: -f1)" ] \
+    && pass "build.sh: the pre-stage runs before podman build" || fail "build.sh: ruya_first_party_repo is not called before podman build"
+
+# lib-flatpak-repo.sh with a fake podman: the tools stage, the privileged run with the SDK volume, the input key (an
+# unchanged tree builds nothing, a host build folder does not count, a source change rebuilds), old SDK volumes removed.
+fpr="$tmp/fp-repo"; mkdir -p "$fpr/bin" "$fpr/tree/image/flatpak" "$fpr/tree/shell/kit" "$fpr/tree/shell/cmake" "$fpr/tree/apps/x/build-win"
+cat > "$fpr/bin/podman" <<'FP'
+#!/bin/sh
+echo "podman $*" >> "$FAKE_PODMAN_LOG"
+case "$1" in
+    build) exit 0 ;;
+    image) echo sha256:fake-tools ;;
+    run) for a in "$@"; do case "$a" in *:/repo) r="${a%:/repo}"; mkdir -p "$r"; [ -n "${FAKE_NO_REPO:-}" ] || : > "$r/config" ;; esac; done ;;
+    volume) [ "$2" != ls ] || printf '%s\n' $FAKE_VOLUMES ;;
+    *) exit 3 ;;
+esac
+FP
+chmod +x "$fpr/bin/podman"
+cp "$here/../image/flatpak/pins" "$fpr/tree/image/flatpak/pins"; echo m > "$fpr/tree/image/flatpak/first-party"
+echo k > "$fpr/tree/shell/kit/k.cpp"; echo c > "$fpr/tree/shell/cmake/c.cmake"; echo a > "$fpr/tree/apps/x/a.qml"; echo 1 > "$fpr/tree/apps/x/build-win/junk"
+fp_run() { # [env assignment]: runs ruya_first_party_repo in the fake tree; the podman calls go to $fpr/log
+    : > "$fpr/log"
+    (cd "$fpr/tree" && set -o pipefail && export "${1:-X=}" FAKE_PODMAN_LOG="$fpr/log" PATH="$fpr/bin:$PATH" && source "$here/lib-flatpak-repo.sh" && ruya_first_party_repo) 2>&1
+}
+fp_vol="$(cd "$fpr/tree" && source "$here/lib-flatpak-repo.sh" && ruya_first_party_volume)"
+out="$(fp_run "FAKE_VOLUMES=ruyaos-flatpak-sdk-000000000000 other $fp_vol")"; rc=$?
+fp_log="$(cat "$fpr/log")"
+[ "$rc" = 0 ] && grep -q '^podman build --target first-party-tools .*-t localhost/ruyaos-cache:first-party-tools \.$' <<<"$fp_log" \
+    && pass "lib-flatpak-repo: builds and tags the stage first-party-tools" || fail "lib-flatpak-repo: first run: exit $rc, $out, $fp_log"
+grep -q "^podman run --rm --privileged -v $fp_vol:/var/lib/flatpak -v .*:/src/tree:ro -v .*/output/flatpak-repo:/repo localhost/ruyaos-cache:first-party-tools bash -c" <<<"$fp_log" \
+    && [ -f "$fpr/tree/output/flatpak-repo/config" ] && [ -s "$fpr/tree/output/flatpak-repo.key" ] \
+    && pass "lib-flatpak-repo: a privileged run with the SDK volume, the read-only tree and output/flatpak-repo; the key is kept" || fail "lib-flatpak-repo: the run: $fp_log"
+expect_contains "lib-flatpak-repo: the run installs the SDK and then builds" "$fp_log" 'build-installation.sh" sdk "$b/pins"'
+[[ "$fp_vol" =~ ^ruyaos-flatpak-sdk-[0-9a-f]{12}$ ]] && grep -q '^podman volume rm ruyaos-flatpak-sdk-000000000000$' <<<"$fp_log" && ! grep -q "volume rm \(other\|$fp_vol\)" <<<"$fp_log" \
+    && pass "lib-flatpak-repo: the SDK volume of an older pin is removed, the current one and others are kept" || fail "lib-flatpak-repo: volumes: '$fp_vol', $fp_log"
+echo 2 > "$fpr/tree/apps/x/build-win/junk"
+out="$(fp_run)"; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^podman run' "$fpr/log" && expect_contains "lib-flatpak-repo: unchanged inputs (a host build folder changed) build nothing" "$out" "unchanged inputs" \
+    || fail "lib-flatpak-repo: an unchanged tree ran a build: exit $rc, $out"
+echo b > "$fpr/tree/shell/kit/k.cpp"
+out="$(fp_run)"; rc=$?
+[ "$rc" = 0 ] && grep -q '^podman run' "$fpr/log" && pass "lib-flatpak-repo: a changed kit source rebuilds the repository" || fail "lib-flatpak-repo: a changed source built nothing: exit $rc, $out"
+echo c > "$fpr/tree/shell/kit/k.cpp"
+out="$(fp_run FAKE_NO_REPO=1)"; rc=$?
+[ "$rc" != 0 ] && [ ! -e "$fpr/tree/output/flatpak-repo.key" ] && expect_contains "lib-flatpak-repo: a run that leaves no repository fails" "$out" "has no repository after the build" \
+    || fail "lib-flatpak-repo: a run without a repository passed: exit $rc, $out"
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).
