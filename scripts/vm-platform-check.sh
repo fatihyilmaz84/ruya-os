@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch roms rom-reader chip8 sandbox
-# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox
+# modes: check clean identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst
+# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -112,6 +112,20 @@
 # wait; a game under Steam needs a signed-in account (vm-session-check.sh steam-pause).
 # The helpers a profile user runs (vm-platform-probe.py, vm_dbus.py, vm-roms-probe.py) are copied to a world-readable
 # folder first ($work/helpers; /root is not readable for them, RUY-1128).
+# Mode `imageinst` (RUY-1644, ADR-048 A15.6; an image with the installation `ruyaos`, RUY-1368; a signed-in profile): the
+# image's own installation, read as it is. /etc/flatpak/installations.d/ruyaos.conf is exactly the installation ruyaos at
+# /usr/lib/ruyaos/flatpak; no remote (flatpak remotes, repo/config); no overrides/; `flatpak list --installation=ruyaos
+# --all` is exactly the KDE runtime, its GL extension, org.ruyaos.Platform and app/<id>/x86_64/stable for every id of the
+# manager door's list; the folders are labelled lib_t (ls -dZ). org.ruyaos.RomManager launched through Session1: the
+# instance's record (fp_* of lib/vm-flatpak-rt.sh) has an app-path below the installation's app/<id>/ and a runtime-path
+# below its runtime/, /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (/proc/<pid>/root), and none of the
+# permissions the global override withdraws is in the app's effective context ([Context] of its record, the baseline's
+# tables); its [Instance] extra-args and original-app-path are printed (RUY-1457 A15 h.1). Then update, repair and
+# uninstall of the app on the installation: the hash of repo/refs and of the apps' folders is as before and the uninstall
+# does not succeed. h.2: a runtime of the image's own ref (org.fedoraproject.KDE6Platform//f44, a local repository) is
+# installed into /var and the image's app is started again from a shell as the profile user: the runtime-path it gets is
+# printed (the image's or /var's: both pass, the answer is the finding). Last, no AVC denial since the check began.
+# The /var runtime and its remote are removed at the end (and by `clean`).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
@@ -202,6 +216,7 @@ drop_apps() {
     for id in "$appa" "$appb" "$sb_app" "$sf_app" "$sf_varrun_app" "$rr_app" "$c8_app" "$rt"; do
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
+    image_shadow_clean
     flatpak override --system --reset "$sf_app" >/dev/null 2>&1
     flatpak override --system --reset "$sf_varrun_app" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
@@ -863,9 +878,9 @@ sb_run() {
     ok "$1: the fixture runs under the shipped global override"
     echo "$out" | sed -n 's/^info /info: '"$1"': /p'
     # Its /.flatpak-info: none of the tokens it asked for is granted, in any mode.
-    fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
+    fs="$(echo "$out" | sed -n 's/^info filesystems=//p')"
     for s in $(sb_stored); do
-        echo "$fs" | grep -qxF -e "$s" -e "$s:ro" -e "$s:rw" -e "$s:create" && bad "$1: the sandbox is granted $s" || ok "$1: the sandbox is not granted $s"
+        fs_has "$fs" "$s" && bad "$1: the sandbox is granted $s" || ok "$1: the sandbox is not granted $s"
     done
     echo "$out" | grep -qx "host-root hidden" && ok "$1: the host's root (/run/host/root) is not in the sandbox" || bad "$1: /run/host/root is in the sandbox (host-root)"
     echo "$out" | grep -qx "proxy ok" && ok "$1: the filtered session bus still answers (apps keep the proxy)" || bad "$1: no filtered session bus in the sandbox"
@@ -1005,7 +1020,7 @@ sf_sandbox() {
     echo "$out" | sed -n 's/^info /info: the per-app fixture: /p'
     fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
     for e in $sf_classes $sf_global; do
-        echo "$fs" | grep -qxF -e "$e" -e "$e:ro" -e "$e:rw" -e "$e:create" && bad "the per-app fixture's sandbox is granted $e" || ok "the per-app fixture's sandbox is not granted $e"
+        fs_has "$fs" "$e" && bad "the per-app fixture's sandbox is granted $e" || ok "the per-app fixture's sandbox is not granted $e"
     done
     # The kept entries survive the global's larger set of negations.
     for e in $sf_kept; do
@@ -1022,8 +1037,8 @@ sf_varrun_start() {
     out="$(sf_start "$sf_varrun_app")"
     if echo "$out" | grep -qx "probe end"; then
         echo "$out" | grep -q '^info filesystems=' || { bad "the /var/run fixture's probe printed no filesystems line: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-        fs="$(echo "$out" | sed -n 's/^info filesystems=//p' | tr ';' '\n')"
-        echo "$fs" | grep -qxF -e "$sf_varrun" -e "$sf_varrun:ro" -e "$sf_varrun:rw" -e "$sf_varrun:create" \
+        fs="$(echo "$out" | sed -n 's/^info filesystems=//p')"
+        fs_has "$fs" "$sf_varrun" \
             && bad "the /var/run fixture's sandbox is granted $sf_varrun" || ok "the /var/run fixture started and its sandbox is not granted $sf_varrun"
     elif echo "$out" | grep -qF "Can't make symlink at /var/run"; then
         ok "the /var/run fixture does not start: bwrap cannot make the /var/run symlink (Flatpak 1.18.6 fails closed)"
@@ -1334,6 +1349,187 @@ check_chip8() {
         || bad "chip8 did not restore its save: $(grep '^save:' "$log" | tr '\n' ' ')"
 }
 
+# RUY-1644 (ADR-048 A15.6, A15 amendments a and h): the image's own Flatpak installation `ruyaos`, as the image build
+# (image/flatpak/build-installation.sh) leaves it: read-only, no remote, the KDE runtime, its GL extension, the
+# org.ruyaos.Platform extension and the first-party apps (the ids of the manager door's list). Everything is read as
+# it is; nothing is ever put into /usr (the one thing written is a /var runtime of the image's own ref, below).
+image_app=org.ruyaos.RomManager
+image_root="${PLAT_IMAGE_ROOT:-/usr/lib/ruyaos/flatpak}"
+image_conf="${PLAT_IMAGE_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
+manager_apps="${PLAT_MANAGER_APPS:-/usr/share/ruyaos/platform/manager-apps}"
+run_user="${PLAT_RUN_USER:-/run/user}"
+# The refs of the runtimes the installation holds (image/flatpak/pins, shell/kit/org.ruyaos.Platform.json) and the
+# branch its apps are built on (image/flatpak/first-party: "branch": "stable").
+image_refs="runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0"
+image_branch=stable
+# What the installation's folders are labelled (the file contexts of /usr/lib).
+image_label=lib_t
+# h.2: the image's own runtime ref, built as a runtime of a local repository and installed into /var.
+shadow_rt=org.fedoraproject.KDE6Platform
+shadow_branch=f44
+# What the image's app prints of its record from inside its sandbox (the /.flatpak-info), and that it got to the end.
+# shellcheck disable=SC2016 # expanded inside the sandbox
+shadow_probe='while IFS= read -r l; do case "$l" in app-path=*|runtime-path=*) echo "info $l" ;; esac; done < /.flatpak-info
+echo "probe end"'
+
+# The lines of a file that are neither blank nor comments.
+active_lines() { grep -v '^[[:space:]]*\(#\|$\)' "$1" 2>&1; }
+# fs_has <the filesystems= value of a record, ';' separated> <token>: does it grant the token, in any mode?
+fs_has() { echo "$1" | tr ';' '\n' | grep -qxF -e "$2" -e "$2:ro" -e "$2:rw" -e "$2:create"; }
+# One hash of the installation's refs and its apps' folders (names, kinds, modes, sizes, times, link targets and the
+# bytes of every file): what update, repair and uninstall must leave as it is.
+image_hash() {
+    {
+        find "$image_root/repo/refs" "$image_root/app" -printf '%p %y %m %s %T@ %l\n' 2>&1
+        find "$image_root/repo/refs" "$image_root/app" -type f -exec sha256sum {} + 2>&1
+    } | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+# image_denied_present <info file> (needs $sb_base): each thing the global override withdraws that the instance's own
+# record (its effective context) grants: "filesystem <token>", "socket <name>", "talk-name <name>".
+image_denied_present() {
+    local fs socks t
+    fs="$(fp_info_key "$1" Context filesystems)"; socks="$(fp_info_key "$1" Context sockets)"
+    for t in $(sb_stored); do
+        if fs_has "$fs" "$t"; then echo "filesystem $t"; fi
+    done
+    for t in $(echo "$sb_base" | sed -n 's/^deny --nosocket=//p'); do
+        if echo "$socks" | tr ';' '\n' | grep -qxF "$t"; then echo "socket $t"; fi
+    done
+    for t in $(echo "$sb_base" | sed -n 's/^deny --no-talk-name=//p'); do
+        case "$(fp_info_key "$1" "Session Bus Policy" "$t")" in talk|own) echo "talk-name $t" ;; esac
+    done
+}
+image_shadow_ref="runtime/$shadow_rt/x86_64/$shadow_branch"
+# The /var runtime of h.2 and its remote, removed again (only one that came from the check's own remote).
+image_shadow_clean() {
+    if [ "$(flatpak info --system --show-origin "$shadow_rt" "$shadow_branch" 2>/dev/null)" = "$remote" ]; then
+        flatpak uninstall --system -y --noninteractive "$image_shadow_ref" >/dev/null 2>&1
+    fi
+}
+
+# image_try <verb> <arguments>: `flatpak <verb> --installation=ruyaos <arguments>` as root, which a read-only installation
+# refuses or has nothing to do for; prints its exit code and last line, returns the exit code.
+image_try() {
+    local out rc
+    out="$(timeout 120 flatpak "$1" --installation=ruyaos "${@:2}" 2>&1 </dev/null)"; rc=$?
+    echo "info: flatpak $1 --installation=ruyaos ${*:2}: exit $rc, $(echo "$out" | tail -1)"
+    return "$rc"
+}
+
+check_imageinst() {
+    local t0 want got id label p h0 h1 out inst dir n cpid problems rpath
+    t0="$(date +%s)"
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
+    sb_base="$(sb_baseline)" || { bad "the baseline: $sb_base"; return; }
+    echo "--- the installation's file, its remotes and what it holds"
+    want="[Installation \"ruyaos\"]
+Path=$image_root
+DisplayName=RuyaOS
+StorageType=harddisk"
+    got="$(active_lines "$image_conf")"
+    [ "$got" = "$want" ] && ok "$image_conf is exactly the installation ruyaos at $image_root" || bad "$image_conf: '$got', want '$want'"
+    got="$(flatpak remotes --installation=ruyaos --columns=name 2>&1)"
+    [ -z "$got" ] && ok "the installation has no remote" || bad "flatpak remotes --installation=ruyaos: '$got'"
+    got="$(grep -c '^\[remote ' "$image_root/repo/config" 2>&1)"
+    [ "$got" = 0 ] && ok "its repo/config names no remote" || bad "$image_root/repo/config: $got remote section(s)"
+    [ ! -e "$image_root/overrides" ] && ok "it ships no overrides/ (no global override is read from it)" || bad "$image_root/overrides exists: $(ls -A "$image_root/overrides" 2>&1 | tr '\n' ' ')"
+    want="$({ for id in $(active_lines "$manager_apps"); do echo "app/$id/x86_64/$image_branch"; done; for p in $image_refs; do echo "$p"; done; } | sort)"
+    got="$(flatpak list --installation=ruyaos --all --columns=ref 2>&1 | sort)"
+    [ "$got" = "$want" ] && ok "it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: $(echo $want)" \
+        || bad "flatpak list --installation=ruyaos: '$(echo $got)', want '$(echo $want)'"
+
+    echo "--- its files are labelled $image_label"
+    for p in "$image_root" "$image_root/app" "$image_root/runtime" "$image_root/repo" "$image_root/app/$image_app/current"; do
+        label="$(ls -dLZ "$p" 2>&1 | awk '{print $1}')"
+        case "$label" in
+        *":$image_label:"*) ok "$p is $label" ;;
+        *) bad "$p is '$label', want a $image_label label" ;;
+        esac
+    done
+
+    echo "--- $image_app, launched through Session1"
+    out="$(launch "$image_app")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    if [ -z "$inst" ]; then
+        bad "Launch of $image_app: $out"
+    else
+        ok "Launch $image_app: $inst"
+        n=0; dir=""
+        while [ -z "$dir" ] && [ "$n" -lt 30 ]; do
+            dir="$(fp_instance_dir "$run_user/$(id -u "$user")" "$image_app")"
+            [ -n "$dir" ] || { sleep 1; n=$((n + 1)); }
+        done
+        if [ -z "$dir" ]; then
+            bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
+        else
+            for p in app-path runtime-path extra-args original-app-path; do
+                rpath="$(fp_info_key "$dir/info" Instance "$p")"
+                echo "info: [Instance] $p=${rpath:-(none)}"
+            done
+            problems="$(fp_ran_from "$dir/info" "$image_app" "$image_root")"
+            [ -z "$problems" ] && ok "app-path is below $image_root/app/$image_app/" || bad "the instance's record: $problems"
+            rpath="$(fp_info_key "$dir/info" Instance runtime-path)"
+            case "$rpath" in
+            "$image_root/runtime/"*) ok "runtime-path is below $image_root/runtime/" ;;
+            *) bad "runtime-path is '$rpath', not below $image_root/runtime/" ;;
+            esac
+            n=0; cpid=""
+            while [ -z "$cpid" ] && [ "$n" -lt 10 ]; do
+                cpid="$(fp_child_pid "$dir")"
+                [ -n "$cpid" ] || { sleep 1; n=$((n + 1)); }
+            done
+            [ -n "$cpid" ] && [ -e "$proc/$cpid/root/app/ruyaos/qml/RuyaKit/qmldir" ] \
+                && ok "/app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid ${cpid:-?})" \
+                || bad "/app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox (child pid '${cpid:-none}', $dir/bwrapinfo.json)"
+            problems="$(image_denied_present "$dir/info")"
+            [ -z "$problems" ] && ok "no permission the global override withdraws is in the app's effective context" \
+                || bad "the app's effective context grants what the global override withdraws: $(echo $problems)"
+        fi
+        stop_app "$inst" && ok "the instance ended through Session1 Stop" || bad "$inst is still in ListRunning 15 s after Stop"
+    fi
+
+    echo "--- update, repair and uninstall leave a read-only installation as it is"
+    h0="$(image_hash)"
+    image_try update -y --noninteractive
+    image_try repair
+    image_try uninstall -y --noninteractive "$image_app" && bad "flatpak uninstall of $image_app from the image's installation succeeded"
+    h1="$(image_hash)"
+    [ "$h1" = "$h0" ] && ok "after update, repair and uninstall the refs and the apps' folders hash as before ($h0)"         || bad "update, repair or uninstall changed the refs or the apps' folders ($h0 became $h1)"
+    flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 && ok "$image_app is still installed" || bad "$image_app is gone from the installation"
+
+    echo "--- h.2: the same runtime ref in /var (RUY-1457 A15 h.2)"
+    image_shadow_clean
+    if image_shadow_build && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 \
+        && flatpak install --system -y --noninteractive "$remote" "$image_shadow_ref" >"$work/install.log" 2>&1; then
+        ok "a runtime of the image's own ref ($image_shadow_ref) is installed in /var"
+        out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
+            flatpak run --installation=ruyaos --command=sh "$image_app" -c "$shadow_probe" </dev/null 2>&1)"
+        echo "$out" | grep -qx "probe end" && ok "the image's app starts with that runtime in /var" || bad "the image's app did not run with a /var runtime of its ref: $(echo "$out" | tail -3 | tr '\n' ' ')"
+        rpath="$(echo "$out" | sed -n 's/^info runtime-path=//p' | head -1)"
+        echo "info: with $image_shadow_ref in /var, the image's app gets runtime-path=${rpath:-(none)}"
+        case "$rpath" in
+        "$image_root/runtime/"*) ok "h.2: the image's own runtime wins" ;;
+        "") bad "h.2: the app's record has no runtime-path" ;;
+        *) ok "h.2: a /var runtime of the same ref wins over the image's: $rpath (a decision for ADR-048 A15 h.2)" ;;
+        esac
+    else
+        tail -n 5 "$work/install.log" 2>/dev/null
+        bad "cannot install a runtime of the image's own ref into /var"
+    fi
+    image_shadow_clean
+    flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+
+    echo "--- no AVC"
+    got="$(journalctl -b --since "@$t0" -o cat --no-pager 2>/dev/null | grep -c 'avc: *denied')"
+    [ "${got:-0}" = 0 ] && ok "no AVC denial since the check began" \
+        || bad "$got AVC denial(s) since the check began: $(journalctl -b --since "@$t0" -o cat --no-pager 2>/dev/null | grep 'avc: *denied' | head -3 | tr '\n' ' ')"
+}
+
+image_shadow_build() {
+    rt_init "$work" || return 1
+    printf '[Runtime]\nname=%s\n' "$shadow_rt" > "$work/rt/metadata"
+    flatpak build-export --runtime "$work/repo" "$work/rt" "$shadow_branch" >/dev/null 2>&1
+}
+
 mode="${1:-check}"
 case "$mode" in
 clean)
@@ -1384,8 +1580,14 @@ sandbox)
     check_sandbox
     drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+imageinst)
+    signed_in || exit 1
+    stop_all; drop_apps
+    check_imageinst
+    drop_apps
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox|imageinst]"; exit 2 ;;
 esac
 
 echo "--- the service"

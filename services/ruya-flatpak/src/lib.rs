@@ -150,12 +150,20 @@ impl Installation {
     }
 }
 
+/// The namespace reserved for the apps the image ships (ADR-048 A15.6): an id that starts with it
+/// is an app of the image's installation, never of the system installation. `installation_for`
+/// is the only reader; a fixture or a store app under it would be run from the image.
+pub const IMAGE_APP_PREFIX: &str = "org.ruyaos.";
+
 /// The installation `app_id` is run from and read in (ADR-048 A15.6): the one place that decides
-/// it. Today the system installation for every id: the image installation `ruyaos` does not exist
-/// yet, and naming it would stop every `org.ruyaos.*` app. RUY-1368 creates it and makes this
-/// `Installation::Image` for the `org.ruyaos.*` ids.
-pub fn installation_for(_app_id: &str) -> Installation {
-    Installation::System
+/// it. `Installation::Image` for the ids under `IMAGE_APP_PREFIX`, `Installation::System` for every
+/// other id (`org.ruyaos` without the dot and `org.ruyaosx.*` included).
+pub fn installation_for(app_id: &str) -> Installation {
+    if app_id.starts_with(IMAGE_APP_PREFIX) {
+        Installation::Image
+    } else {
+        Installation::System
+    }
 }
 
 /// A change to a child's environment: a value to set, or `None` to remove the variable.
@@ -297,18 +305,37 @@ mod tests {
     }
 
     #[test]
-    fn every_id_runs_from_the_system_installation_until_the_image_has_its_own() {
-        // RUY-1368 creates the image installation `ruyaos` and turns the org.ruyaos.* answer to
-        // `Installation::Image` (ADR-048 A15.6); until then `--installation=ruyaos` would stop
-        // every org.ruyaos.* app, the VM checks' fixtures included.
+    fn the_reserved_namespace_runs_from_the_image_installation() {
+        // ADR-048 A15.6: every id under `org.ruyaos.` is an app of the image's installation.
         for id in [
             "org.ruyaos.RomManager",
             "org.ruyaos.Test",
+            "org.ruyaos.Platform.Ext",
+        ] {
+            assert_eq!(installation_for(id), Installation::Image, "{id}");
+        }
+    }
+
+    #[test]
+    fn every_other_id_runs_from_the_system_installation() {
+        // Third-party and `.play` ids, a fixture namespace, and the near misses of the prefix: no
+        // dot after `ruyaos`, a longer word, another case.
+        for id in [
+            "org.example.Racer",
             "com.valvesoftware.Steam",
             "play.com.example.hop",
+            "test.ruyaos.fixture.Racer",
+            "org.ruyaos",
+            "org.ruyaosx.Y",
+            "org.RuyaOS.Racer",
+            "com.org.ruyaos.Racer",
         ] {
             assert_eq!(installation_for(id), Installation::System, "{id}");
         }
+    }
+
+    #[test]
+    fn the_installations_name_their_option_and_root() {
         assert_eq!(Installation::System.option(), "--system");
         assert_eq!(Installation::Image.option(), "--installation=ruyaos");
         assert_eq!(Installation::System.root(), Path::new("/var/lib/flatpak"));

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean kill restart security shutdown shutdown-verify sleep steam-pause
+# modes: check clean display display-clean duplicate-id kill restart security shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
@@ -7,7 +7,7 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|shutdown|shutdown-verify|sleep|security|display|display-clean|clean|steam-pause]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
 # `sleep` (ADR-051, RUY-1548) checks ruya-session's sleep delay lock, then suspends twice through logind
 # (busctl Suspend) with the shell up and the saver running: stage_sleep moves the VM's no-suspend file
 # (vm-no-suspend.cred) aside and makes systemd-suspend.service run a stub in place of systemd-sleep; the
@@ -23,6 +23,12 @@
 # previous boot's journal: ruya-session stopped the game before the shutdown and saw it end, the game
 # wrote its file, and there is no SIGKILL of the profile's manager and no "Cannot stop frozen unit".
 # Like `restart` they need a profile; `shutdown` installs the test apps, `shutdown-verify` removes them.
+# `duplicate-id` (RUY-1644, ADR-048 A15.6; needs an image with the installation `ruyaos` and a profile, like `restart`)
+# installs into /var, from a local repository, a fixture under the id of the image's own app ($image_app), launches
+# that id through Session1 and reads the instance's record (lib/vm-flatpak-rt.sh, fp_*): PASS when its app-path is
+# below the image installation's app/<id>/ (the image's copy runs, not the one in /var), the fixture's marker file was
+# never written, and Library1's ListItems holds the id once, with the image copy's title (dup_listed). Removes the
+# fixture and its remote at the end; the image's app is never touched.
 # `kill` (RUY-736) runs a test app that ignores SIGTERM (it and a child it forks): Stop leaves it running,
 # Kill ends it within 2 s with AppExited "killed" (no "Failed to kill unit" line: the gone unit is not
 # named), Kill is refused while nobody is signed in, and without Kill the 30 s backstop ends it (about
@@ -79,10 +85,17 @@ crasher=${fixture_ns}.TestCrasher
 stubborn=${fixture_ns}.TestStubborn
 # RUY-888: a game that saves at quit (its SIGTERM trap writes $XDG_DATA_HOME/saved and exits 0).
 saver=${fixture_ns}.TestSaver
+# RUY-1644 (`duplicate-id`): the image's own app (image/flatpak/first-party) the /var fixture takes the id of, and the file
+# that names the installation's folder (ADR-048 A15.6; its Path= is ruya_flatpak's IMAGE_ROOT).
+image_app=org.ruyaos.RomManager
+image_conf="${SESSION_IMAGE_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
+run_user="${SESSION_RUN_USER:-/run/user}"   # a profile's runtime folder is $run_user/<uid> (overridable for test-vm-checks.sh)
+lsvc=org.ruyaos.Library1
+lpath=/org/ruyaos/Library1
 wclient=${fixture_ns}.TestWaylandClient
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # lib/vm-flatpak-rt.sh is under it (the queue copies it there)
 remote=ruyaos-session-test
-work=/var/lib/ruya-session-test
+work="${SESSION_WORK:-/var/lib/ruya-session-test}"
 uid="$(id -u ruya-shell)"
 fail=0
 ok() { echo "PASS: $*"; }
@@ -693,7 +706,8 @@ build_repo() {
     for spec in "$sleeper|i=0; while [ \$i -lt 50000 ]; do i=\$((i + 1)); done; exec sleep 3000" \
                 "$crasher|sleep 1; exit 3" \
                 "$stubborn|trap '' TERM; sleep 3005 & exec sleep 3006" \
-                "$saver|trap 'echo saved > \"\$XDG_DATA_HOME/saved\"; exit 0' TERM; echo up > \"\$XDG_DATA_HOME/started\"; sleep 3007 & wait"; do
+                "$saver|trap 'echo saved > \"\$XDG_DATA_HOME/saved\"; exit 0' TERM; echo up > \"\$XDG_DATA_HOME/started\"; sleep 3007 & wait" \
+                "$image_app|echo ran > \"\$XDG_DATA_HOME/duplicate-id-ran\"; exec sleep 3010"; do
         id="${spec%%|*}"; body="${spec#*|}"
         mkdir -p "$work/$id/files/bin" "$work/$id/var"
         printf '#!/bin/sh\n%s\n' "$body" > "$work/$id/files/bin/run"; chmod 755 "$work/$id/files/bin/run"
@@ -745,12 +759,16 @@ wait_shell() {
     wait_report bad "${4:-shell journal: $1}" "$n" "$3"
     return 1
 }
-# profile_and_test_apps (`kill`, `shutdown`, `sleep`): sets $pid and $user to the last profile and installs
-# the command-line test apps when the saver (the last of them) is missing; exits when either fails.
-profile_and_test_apps() {
+# last_profile (`duplicate-id` and profile_and_test_apps): sets $pid and $user to the last profile; exits when there is none.
+last_profile() {
     pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
     [ -n "$pid" ] && ok "profile $pid" || { bad "no profile: run 'check' on an empty store first"; exit 1; }
     user="ruya-$pid"
+}
+# profile_and_test_apps (`kill`, `shutdown`, `sleep`): sets $pid and $user to the last profile and installs
+# the command-line test apps when the saver (the last of them) is missing; exits when either fails.
+profile_and_test_apps() {
+    last_profile
     if ! flatpak info --system "$saver" >/dev/null 2>&1; then
         build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
         flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
@@ -805,6 +823,43 @@ judge_sleep() {
     [ -n "$woke" ] && [ "$woke" -gt "$stub" ] && ok "$1: ruya-session saw the wake" || bad "$1: no 'the system woke up' line after the stub"
 }
 # --- sleep_stage end
+
+# --- dup_listed begin (test-vm-checks.sh sources these lines)
+# dup_listed <app id> <title>: a Library1 ListItems reply (busctl --json=short) on stdin, judged for an id that two
+# installations hold (the image's and /var's, RUY-1644). Prints PASS when exactly one record holds flatpak:<app id>
+# (as its id or as an installation's), that record has exactly one installation and its title is <title>, the image
+# copy's name; FAIL: <why> otherwise.
+dup_listed() {
+    python3 -I -c '
+import json, sys
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+except ValueError:
+    recs = None
+want = "flatpak:" + sys.argv[1]
+why = []
+if recs is None:
+    why.append("no ListItems reply")
+else:
+    held = []
+    for r in recs:
+        installs = [{k: val(x) for k, x in i.items()} for i in (val(r.get("installations")) or [])]
+        if val(r.get("id")) == want or any(i.get("id") == want for i in installs):
+            held.append((r, installs))
+    if len(held) != 1:
+        why.append("%d records hold %s" % (len(held), want))
+    else:
+        rec, installs = held[0]
+        if len(installs) != 1:
+            why.append("%s holds %d installations, want 1" % (want, len(installs)))
+        if val(rec.get("title")) != sys.argv[2]:
+            why.append("%s is titled %r, the image copy is %r" % (want, val(rec.get("title")), sys.argv[2]))
+print("FAIL: " + "; ".join(why) if why else "PASS")
+' "$1" "$2"
+}
+# --- dup_listed end
 
 case "${1:-check}" in
 security)
@@ -1345,8 +1400,71 @@ display-clean)
     drop_test_apps "$wclient" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work" /root/vm-display-instance /root/vm-display-other
     ;;
+duplicate-id)
+    # RUY-1644 (ADR-048 A15.6): an id the image's installation `ruyaos` holds is also installed in /var, from a local
+    # repository: Session1 runs the image's copy, and Library1 lists the id once.
+    echo "--- an image app's id installed in /var as well"
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; exit 1; }
+    image_root="$(sed -n 's/^Path=//p' "$image_conf" 2>/dev/null)"
+    [ -n "$image_root" ] && flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 \
+        && ok "$image_app is installed in the image's installation ($image_root)" \
+        || { bad "$image_app is not in the image's installation ($image_conf '$image_root'): an image with RUY-1368's installation is needed"; exit 1; }
+    image_title="$(flatpak list --installation=ruyaos --app --columns=application,name | awk -F'\t' -v a="$image_app" '$1 == a { print $2 }')"
+    last_profile
+    home="$(getent passwd "$user" | cut -d: -f6)"
+    ran="$home/.var/app/$image_app/data/duplicate-id-ran"
+    rundir="$run_user/$(id -u "$user")"
+    out="$(sign_in "$pid")"
+    case "$out" in 'suu "ok"'*) ok "$pid signed in";; *) bad "SwitchTo $pid: $out"; exit 1;; esac
+    systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
+    mkdir -p "$work"
+    build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$image_app" >/tmp/ruya-flatpak-install.log 2>&1 \
+        && ok "$image_app installed in /var as well (a fixture, marker file $ran)" \
+        || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the /var copy failed"; drop_test_apps "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1; exit 1; }
+    flatpak info --system "$image_app" >/dev/null 2>&1 && flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 \
+        && ok "both installations hold $image_app" || bad "the id is not held by both installations: nothing to decide between"
+    rm -f "$ran"
+    out="$(launch "$image_app" "$pid")"; inst="$(echo "$out" | unit_of)"
+    if [ -n "$inst" ]; then
+        ok "Launch $image_app: $inst"
+        n=0; dir=""
+        while [ -z "$dir" ] && [ "$n" -lt 30 ]; do
+            dir="$(fp_instance_dir "$rundir" "$image_app")"
+            [ -n "$dir" ] || { sleep 1; n=$((n + 1)); }
+        done
+        if [ -z "$dir" ]; then
+            bad "no instance record of $image_app under $rundir/.flatpak in 30 s (the app ended first? ruya-session: $(journalctl -u ruya-session -b --no-pager -o cat -n 3 | tr '\n' ' '))"
+        else
+            echo "info: app-path=$(fp_info_key "$dir/info" Instance app-path)"
+            echo "info: runtime-path=$(fp_info_key "$dir/info" Instance runtime-path)"
+            problems="$(fp_ran_from "$dir/info" "$image_app" "$image_root")"
+            [ -z "$problems" ] && ok "the instance ran from the image's copy: app-path is below $image_root/app/$image_app/" \
+                || bad "the instance did not run from the image's copy: $problems"
+        fi
+        [ ! -e "$ran" ] && ok "the /var copy never ran (no $ran)" || bad "the /var copy ran: $ran exists"
+        stop_app "$inst" >/dev/null
+    else
+        bad "Launch of $image_app: $out"
+    fi
+
+    echo "--- Library1 lists the id once, as the image's copy"
+    as_shell busctl --system call "$lsvc" "$lpath" "$lsvc" Rescan >/dev/null 2>&1
+    n=0; verdict=""
+    while :; do
+        verdict="$(as_shell busctl --system --json=short call "$lsvc" "$lpath" "$lsvc" ListItems | dup_listed "$image_app" "$image_title")"
+        [ "$verdict" = PASS ] || [ "$n" -ge 30 ] && break
+        sleep 1; n=$((n + 1))
+    done
+    [ "$verdict" = PASS ] && ok "ListItems holds flatpak:$image_app once, titled '$image_title' (the image copy's name)" || bad "ListItems: ${verdict#FAIL: }"
+
+    drop_test_apps "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 && ok "the image's copy of $image_app is still there" || bad "$image_app is gone from the image's installation"
+    rm -rf "$work"
+    ;;
 clean)
-    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     rm -rf "$work"
     ;;
 check)
