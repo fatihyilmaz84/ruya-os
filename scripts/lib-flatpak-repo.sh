@@ -24,7 +24,7 @@ RUYA_FP_VOLUME_PREFIX=ruyaos-flatpak-sdk-
 
 # ruya_first_party_inputs: one "<sha256>  <path>" line per input file, sorted by path.
 ruya_first_party_inputs() {
-    find shell/kit shell/cmake apps image/flatpak -path 'apps/*/build*' -prune -o -type f -print0 |
+    find shell/kit shell/cmake apps image/flatpak scripts/lib-flatpak-repo.sh -path 'apps/*/build*' -prune -o -type f -print0 |
         LC_ALL=C sort -z | xargs -0 -r sha256sum --
 }
 

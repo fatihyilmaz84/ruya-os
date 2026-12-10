@@ -6870,6 +6870,12 @@ out="$(RUYA_FLATPAK_CONF=/nonexistent bi_ install "$fi_/pins" "$fi_/empty-repo" 
 fp_stage="$(sed -n '/^FROM flatpak-platform AS first-party$/,/^FROM /p' "$cf")"
 grep -Eq '^RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \\$' <<<"$fp_stage" && grep -q 'build-installation.sh install /src/flatpak/pins /src/repo ' <<<"$fp_stage" \
     && pass "Containerfile: the stage first-party installs from the bind-mounted output/flatpak-repo" || fail "Containerfile: the stage first-party does not bind-mount output/flatpak-repo at /src/repo"
+bi_file="$here/../image/flatpak/build-installation.sh"
+cp_line="$(grep -n 'cp -r --no-preserve=mode "\$repo" "\$work/repo"' "$bi_file" | head -1 | cut -d: -f1)"
+ra_line="$(grep -n 'flatpak remote-add .*ruyaos-first-party' "$bi_file" | head -1 | cut -d: -f1)"
+[ -n "$cp_line" ] && [ -n "$ra_line" ] && [ "$cp_line" -lt "$ra_line" ] && grep -q 'chmod -R u=rwX,go=rX "\$work/repo"' "$bi_file" \
+    && pass "build-installation: install pulls from a copy of the repository with normal modes (WSL on NTFS writes every file 0777; the assert refuses it)" \
+    || fail "build-installation: install must copy the repository with normal modes (cp --no-preserve=mode, chmod) before remote-add"
 expect_lacks "Containerfile: no stage runs flatpak-builder or installs the SDK (build.sh's pre-stage does)" \
     "$(grep -E 'build-installation\.sh (sdk|build) ' "$cf" || true)" "build-installation"
 expect_lacks "Containerfile: nothing copies a first-party-build stage" "$(grep -E 'first-party-build' "$cf" || true)" "first-party-build"

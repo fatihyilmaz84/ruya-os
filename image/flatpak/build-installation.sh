@@ -280,6 +280,14 @@ install_first_party() {
     [ -f "$repo/config" ] ||
         die "$repo: no Flatpak repository (scripts/build.sh builds output/flatpak-repo before podman build; a plain podman build has none)"
     root="$(installation_root)"
+    # The repository is an archive repo: a file's mode lives in the object's content, never in the
+    # object file's own mode. A build that made it on a filesystem without Unix modes (WSL on NTFS:
+    # every file rwxrwxrwx) would still hand those modes to the installation's metadata objects, and
+    # the assert below refuses them. A copy with normal modes (the repository is a few MB) is the one
+    # place that makes the result independent of where the pre-stage wrote it.
+    cp -r --no-preserve=mode "$repo" "$work/repo"
+    chmod -R u=rwX,go=rX "$work/repo"
+    repo="$work/repo"
     flatpak remote-add --installation="$INSTALLATION" --no-gpg-verify ruyaos-first-party "file://$repo"
     mapfile -t refs < <(flatpak remote-ls --installation="$INSTALLATION" --all --columns=ref ruyaos-first-party | LC_ALL=C sort -u)
     [ "${#refs[@]}" -gt 0 ] || die "$repo holds no ref"
