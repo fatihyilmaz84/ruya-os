@@ -1113,7 +1113,7 @@ grep -q 'until ! running | grep -q' "$here/vm-session-check.sh" \
 # restart/check/kill clean up the display check's app too: it needs the runtime they remove. RUY-736:
 # and the stubborn app of `kill` (installed from the same remote). RUY-888: and the saver of `shutdown`.
 for c in 'vm-session-check.sh'; do
-    [ "$(grep -c 'drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt"' "$here/$c")" -ge 6 ]         && pass "$c: every full cleanup also removes the display check's app, the stubborn app and the saver (RUY-708, RUY-736, RUY-888)" || fail "$c: a cleanup leaves $wclient, $stubborn or $saver, which keeps the runtime installed"
+    [ "$(grep -c 'drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" \("$image_app" \)\?"$rt"' "$here/$c")" -ge 6 ]         && pass "$c: every full cleanup also removes the display check's app, the stubborn app and the saver (RUY-708, RUY-736, RUY-888)" || fail "$c: a cleanup leaves $wclient, $stubborn or $saver, which keeps the runtime installed"
 done
 [ "$(grep -c 'drop_test_apps "$wclient" "$sleeper" "$crasher" "$rt"' "$here/vm-session-check.sh")" -eq 0 ] \
     && pass "vm-session-check.sh: no cleanup without the stubborn app (RUY-736)" || fail "vm-session-check.sh: a cleanup leaves the stubborn app installed"
