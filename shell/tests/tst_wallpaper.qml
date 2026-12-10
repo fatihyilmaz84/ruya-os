@@ -688,10 +688,16 @@ Item {
             verify(find("wallpaperAddUsb").activeFocus)
             keyClick(Qt.Key_Return)
             compare(find("wallpaperPicker").mode, "usb")
+            // RUY-1661: opening the picker and the plug each ask for a scan on a worker thread, and the
+            // one from before the plug lands an empty list; Accept on an empty list does nothing, so the
+            // hint stays "Choose a picture...". Wait for the drive's pictures, then for the answer.
+            tryVerify(() => find("wallpaperPicker").entries.length === 4, 5000, "the drive's pictures are listed")
             keyClick(Qt.Key_Return)
+            tryCompare(copySpy, "count", 2, 5000)
+            compare(copySpy.signalArguments[1][0], "limit")
             tryCompare(Wallpapers, "copyState", "idle", 5000)
             compare(find("wallpaperPicker").mode, "usb", "stays on the drive's pictures")
-            compare(find("wallpaperMessage").text, "You can keep up to 12 wallpapers. Delete one first.")
+            tryCompare(find("wallpaperMessage"), "text", "You can keep up to 12 wallpapers. Delete one first.")
             compare(find("wallpaperMessage").visible, true)
             verify(find("wallpaperGrid").activeFocus)
             verify(toastTexts().includes("Could not add the wallpaper"))
