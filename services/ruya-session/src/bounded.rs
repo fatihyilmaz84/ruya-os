@@ -119,9 +119,11 @@ mod tests {
                 let chunk = vec![b'x'; 1024];
                 let mut out = std::io::stdout().lock();
                 for _ in 0..300 {
-                    // A reader that stopped at its cap closes the pipe: end quietly.
+                    // A reader that stopped at its cap closed the pipe: leave without libtest's summary.
+                    // Returning would let libtest write it to the closed stdout and print "error: io error
+                    // when listing tests: BrokenPipe" on the inherited stderr (RUY-1228).
                     if out.write_all(&chunk).is_err() {
-                        return;
+                        std::process::exit(0);
                     }
                 }
                 let _ = out.flush();

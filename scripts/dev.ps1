@@ -251,7 +251,12 @@ function Do-Rust {
         }
     }
     Step "Rust: tests"
-    Invoke-Native "cargo test" { cargo test --features ruya-platform/dev-mock --locked -q }
+    # RUY-1228: cargo and the test binaries it runs write to stderr on a green run too (a test that re-invokes its
+    # own binary as a child, a warning): through Invoke-NativeCaptured, so PowerShell 5.1 never wraps those lines
+    # in NativeCommandError records in a redirected log. The text is printed as plain text, the exit code decides.
+    $test = Invoke-NativeCaptured (Get-Command cargo).Source @("test", "--features", "ruya-platform/dev-mock", "--locked", "-q") "cargo-test"
+    if ($test.Text) { Write-Host $test.Text }
+    Record "cargo test" ($test.ExitCode -eq 0)
     # The supply-chain workflow's own command (RUY-1395: a new advisory reached main first on GitHub).
     # It fetches the advisory database, so it runs only where cargo-deny is installed (RUY-19).
     if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
