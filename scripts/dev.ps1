@@ -228,6 +228,13 @@ function Do-Rust {
         Step "Rust: cargo deny (advisories, licenses, sources, bans)"
         # A failed fetch (offline, a flaky network) must not read as an advisory: when the first run fails,
         # run once more against the cached database. Still red means a real finding; green is labelled.
+        # RUY-1653: yank flags come from the crates.io index cache, which `check` does not refresh: with a stale
+        # cache a yanked crate read "advisories ok" here and failed in CI (RUY-1651). Fetch the index (and the
+        # advisory database) first; a failed fetch is a warning, `check` below still decides.
+        cargo deny fetch all
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "    cargo deny fetch failed (offline?): a crate yanked since the last fetch is not covered" -ForegroundColor Yellow
+        }
         $denyArgs = @("--locked", "check", "advisories", "licenses", "sources", "bans")
         cargo deny @denyArgs
         $denyOk = ($LASTEXITCODE -eq 0)
