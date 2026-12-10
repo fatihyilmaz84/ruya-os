@@ -23,7 +23,7 @@ use crate::usage::{DayRow, EndReason, SessionRecord, SystemZone, MAX_LIST};
 use crate::usage_store::FileStore;
 use crate::usage_tracker::{clear_route, may_read, Attention, ClearRoute, LiveApp, Tracker};
 use ruya_flatpak::installation_for;
-use ruya_ids::{parse_item, rom_item, valid_profile_id, ItemId};
+use ruya_ids::{parse_item, valid_profile_id, ItemId};
 
 pub const BUS_NAME: &str = "org.ruyaos.Session1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/Session1";
@@ -745,7 +745,7 @@ impl SessionIface {
                 entry,
                 profile,
                 unix_now(),
-                ask_play_with(connection, profile, &rom_item(entry)),
+                |item| async move { ask_play_with(connection, profile, &item).await },
                 |app| async move { self.ready_to_launch(&app, profile, connection).await },
             )
             .await;

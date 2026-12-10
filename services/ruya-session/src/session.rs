@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::directory::ProfileDirectory;
+use crate::rom_play::PlayChoice;
 use crate::spawner::{
     app_env, unit_app_id, with_pulse_server, AdoptLister, Listing, ScopeLister, Spawner, UnitEvent,
 };
@@ -70,6 +71,17 @@ impl<F: Fn() -> Instant> Clock for F {
     fn now(&self) -> Instant {
         self()
     }
+}
+
+/// What `Session::launch_item` launches: the app and the item its record carries, together, so
+/// they cannot disagree. A ROM takes the [`PlayChoice`] that `rom_play::decide` alone makes (a
+/// choice the player stored, RUY-1414), so no other road leads to a launch with a ROM (RUY-1663).
+#[derive(Debug)]
+pub enum LaunchItem<'a> {
+    /// The app's own item, `flatpak:<app_id>`.
+    Flatpak(&'a str),
+    /// The ROM `rom:<entry-id>` and the app that plays it.
+    Rom(PlayChoice),
 }
 
 /// The memory reclaim of one freeze (T-466).
@@ -673,7 +685,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         unix: i64,
         launch_args: &[String],
     ) -> (Status, String) {
-        self.launch_item(app_id, &flatpak_item(app_id), profile, unix, launch_args)
+        self.launch_item(LaunchItem::Flatpak(app_id), profile, unix, launch_args)
     }
 
     /// Everything `launch_item` checks before it starts anything (RUY-1414): the profile's Unix
@@ -716,20 +728,23 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         Ok(user)
     }
 
-    /// Launches `app_id` as `profile` for the Library1 item `item` (its own `flatpak:<app_id>`, or
-    /// the ROM `rom:<entry-id>` it plays, ADR-048 A13.3): the record carries `item`, so play time
-    /// and now-playing name it. The checks are `check_launch`'s. Returns the status and the
+    /// Launches the app of `item` as `profile` (an app's own `flatpak:<app_id>`, or the ROM
+    /// `rom:<entry-id>` the app the player chose plays, ADR-048 A13.3): the record carries the
+    /// item, so play time and now-playing name it. The checks are `check_launch`'s. Returns the status and the
     /// instance name ("" unless the status is `Ok`). `unix` is the wall clock in seconds, for the
     /// `started` field. `launch_args` follow the app id (`Spawner::start`); the adapter asks for
     /// them before it takes the lock.
     pub fn launch_item(
         &mut self,
-        app_id: &str,
-        item: &str,
+        item: LaunchItem<'_>,
         profile: &str,
         unix: i64,
         launch_args: &[String],
     ) -> (Status, String) {
+        let (app_id, item) = match &item {
+            LaunchItem::Flatpak(app_id) => (*app_id, flatpak_item(app_id)),
+            LaunchItem::Rom(choice) => (choice.app_id(), choice.item().to_owned()),
+        };
         let user = match self.check_launch(app_id, profile) {
             Ok(user) => user,
             Err(status) => return (status, String::new()),
@@ -743,13 +758,13 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 Err(err) => eprintln!("ruya-session: no sound server for {user}: {err}"),
             }
         }
-        match self.spawner.start(&user, app_id, item, &env, launch_args) {
+        match self.spawner.start(&user, app_id, &item, &env, launch_args) {
             Ok(unit) => {
                 self.instances.push(Instance {
                     unit: unit.clone(),
                     user: user.clone(),
                     app_id: app_id.to_owned(),
-                    item: item.to_owned(),
+                    item,
                     parent: String::new(),
                     freeze_own: self.spawner.may_freeze(app_id),
                     profile: profile.to_owned(),
@@ -4884,7 +4899,14 @@ mod tests {
         }
         let s = Session::new(spawner, ProfileSnapshot::new(["p1".to_owned()]), vec![]);
         let (mut s, rx) = told(s);
-        let first = s.launch_item(rom_app, &rom_item(ENTRY), "p1", 100, &[]).1;
+        let first = s
+            .launch_item(
+                LaunchItem::Rom(PlayChoice::made_by_a_test(rom_app, ENTRY)),
+                "p1",
+                100,
+                &[],
+            )
+            .1;
         let second = s.launch(APP, "p1", 100, &[]).1;
         let ended = s.launch(ended_app, "p1", 100, &[]).1;
         let refused = s.launch(refused_app, "p1", 100, &[]).1;
@@ -4971,7 +4993,12 @@ mod tests {
             ProfileSnapshot::new(["p1".to_owned()]),
             vec![],
         );
-        s.launch_item(APP, &rom_item(ENTRY), "p1", 100, &[]);
+        s.launch_item(
+            LaunchItem::Rom(PlayChoice::made_by_a_test(APP, ENTRY)),
+            "p1",
+            100,
+            &[],
+        );
         assert_eq!(s.spawner.last_item(), rom_item(ENTRY));
         s.launch(PUZZLE, "p1", 100, &[]);
         assert_eq!(s.spawner.last_item(), flatpak_item(PUZZLE));

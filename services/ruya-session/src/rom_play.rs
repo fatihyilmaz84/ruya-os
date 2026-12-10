@@ -13,8 +13,10 @@
 //!
 //! [`RomLauncher::launch`] is the order: Library1's answer, then what every launch does before its
 //! turn (the profiles, a stopping run of the app, the runner choice), then in the launch turn the
-//! core's checks (`Session::check_launch`) and the spawn (`Session::launch_item` with the item
-//! `rom:<entry-id>`). Platform1 is not asked here: once the run is identified, its launch record
+//! core's checks (`Session::check_launch`) and the spawn (`Session::launch_item` with the
+//! [`PlayChoice`], whose item is `rom:<entry-id>`). The type is the guard: `LaunchItem::Rom` takes
+//! a [`PlayChoice`], which has private fields and no constructor but [`decide`], so a second road
+//! to a launch with a ROM does not compile (RUY-1663). Platform1 is not asked here: once the run is identified, its launch record
 //! with the ROM goes to Platform1 (`Manage.GrantLaunch(profile, app, scope, rom)`, `lifecycle.rs`,
 //! ADR-048 A15.4, RUY-1455), and a refused one stops the run (`launch-failed`). The app learns
 //! its ROM from `Roms.ListRoms("held")`, and from `Roms.HeldChanged` when the record came after
@@ -27,7 +29,7 @@ use zbus::Connection;
 
 use crate::dbus::{lock, LaunchTurn, Shared};
 use crate::runner_choice::{ask_within, LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
-use crate::session::Status;
+use crate::session::{LaunchItem, Status};
 use ruya_flatpak::valid_session_app_id;
 use ruya_ids::rom_item;
 
@@ -42,15 +44,59 @@ const CHOSEN_ORIGINS: [&str; 4] = ["item_all", "item", "system_all", "system"];
 /// can become by declaring the system (lead-63, A13.3).
 const UNCHOSEN_ORIGINS: [&str; 1] = ["only"];
 
-/// What Play of a ROM does with Library1's `PlayWith` reply (or why there is none): the app to
-/// launch, or Session1's refusal. Pure, and the only rule that leads to a launch with a ROM.
+/// The launch of a ROM that [`decide`] allowed: the app the player chose and the item
+/// `rom:<entry-id>` it plays. The fields are private and [`decide`] is the only code that builds
+/// one, so `Session::launch_item` (`LaunchItem::Rom`) cannot be reached with an app that no choice
+/// of the player named, nor with an item that is not the one Library1 was asked about (the app id
+/// and the item travel together, they cannot disagree).
+///
+/// Outside this module a value cannot be built:
+///
+/// ```compile_fail,E0451
+/// use ruya_session::rom_play::PlayChoice;
+/// let _ = PlayChoice {
+///     app: "org.example.Emu".to_owned(),
+///     item: "rom:0123456789abcdef0123456789abcdef".to_owned(),
+/// };
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlayChoice {
+    app: String,
+    item: String,
+}
+
+impl PlayChoice {
+    /// The app that plays the ROM.
+    pub fn app_id(&self) -> &str {
+        &self.app
+    }
+
+    /// The item id `rom:<entry-id>` of the ROM it plays.
+    pub fn item(&self) -> &str {
+        &self.item
+    }
+
+    /// A choice for a test of the core (`session.rs`, `lifecycle.rs`), which launches a ROM item
+    /// without Library1. Compiled in tests only: production code has [`decide`] alone.
+    #[cfg(test)]
+    pub fn made_by_a_test(app: &str, entry: &str) -> Self {
+        Self {
+            app: app.to_owned(),
+            item: rom_item(entry),
+        }
+    }
+}
+
+/// What Play of the ROM `entry` does with Library1's `PlayWith` reply (or why there is none): the
+/// launch, or Session1's refusal. Pure, and the only rule that leads to a launch with a ROM (the
+/// only code that builds a [`PlayChoice`]).
 ///
 /// - "ok" with a chosen origin and an app id Session1 may launch: that app;
 /// - "ok" with the origin `only` or "", and `no_app`: `no-app` (the player is asked);
 /// - `unknown` (no such ROM in the collection) and `invalid`: `invalid`;
 /// - `failed`, any other status, an origin Library1 does not define, an app id that is not one,
 ///   a failed call or no answer in time: `failed`.
-pub fn decide(reply: Result<PlayWithReply, String>) -> Result<String, Status> {
+pub fn decide(entry: &str, reply: Result<PlayWithReply, String>) -> Result<PlayChoice, Status> {
     let (status, app, origin) = match reply {
         Ok(reply) => reply,
         Err(why) => {
@@ -79,7 +125,10 @@ pub fn decide(reply: Result<PlayWithReply, String>) -> Result<String, Status> {
         eprintln!("ruya-session: Library1 PlayWith answered the app {app:?}");
         return Err(Status::Failed);
     }
-    Ok(app)
+    Ok(PlayChoice {
+        app,
+        item: rom_item(entry),
+    })
 }
 
 /// `Library1.PlayWith(profile, item)` over `connection`: (status, app, origin).
@@ -113,35 +162,38 @@ pub struct RomLauncher<'a> {
 impl RomLauncher<'_> {
     /// `LaunchItem("rom:<entry>", profile)`: the status and the instance ("" unless "ok").
     ///
-    /// `play_with` is Library1's answer, waited for at most `limit`; `ready(app)` is what every
-    /// launch does before its turn (the profiles read again, a stopping run of the app waited
-    /// for) and gives the launch arguments, `Err` for "failed". The checks and the spawn happen in
-    /// one turn, which every `Launch` and `LaunchItem` takes: a second Play of a ROM for the same
-    /// app finds the first one's run there and is "already-running".
-    pub async fn launch<R, RF>(
+    /// `ask(item)` is Library1's answer for the item `rom:<entry>`, waited for at most `limit`;
+    /// `ready(app)` is what every launch does before its turn (the profiles read again, a stopping
+    /// run of the app waited for) and gives the launch arguments, `Err` for "failed". The checks
+    /// and the spawn happen in one turn, which every `Launch` and `LaunchItem` takes: a second Play
+    /// of a ROM for the same app finds the first one's run there and is "already-running".
+    pub async fn launch<A, AF, R, RF>(
         &self,
         entry: &str,
         profile: &str,
         unix: i64,
-        play_with: impl Future<Output = zbus::Result<PlayWithReply>>,
+        ask: A,
         ready: R,
     ) -> (Status, String)
     where
+        A: FnOnce(String) -> AF,
+        AF: Future<Output = zbus::Result<PlayWithReply>>,
         R: FnOnce(String) -> RF,
         RF: Future<Output = Result<Vec<String>, ()>>,
     {
-        let app = match decide(ask_within(self.limit, play_with).await) {
-            Ok(app) => app,
+        let asked = ask(rom_item(entry));
+        let choice = match decide(entry, ask_within(self.limit, asked).await) {
+            Ok(choice) => choice,
             Err(status) => return (status, String::new()),
         };
-        let Ok(launch_args) = ready(app.clone()).await else {
+        let Ok(launch_args) = ready(choice.app_id().to_owned()).await else {
             return (Status::Failed, String::new());
         };
         let _turn = self.turn.lock().await;
-        if let Err(status) = lock(self.session).check_launch(&app, profile) {
+        if let Err(status) = lock(self.session).check_launch(choice.app_id(), profile) {
             return (status, String::new());
         }
-        lock(self.session).launch_item(&app, &rom_item(entry), profile, unix, &launch_args)
+        lock(self.session).launch_item(LaunchItem::Rom(choice), profile, unix, &launch_args)
     }
 }
 
@@ -166,25 +218,44 @@ mod tests {
     #[test]
     fn only_a_choice_the_player_made_launches() {
         for origin in ["item_all", "item", "system_all", "system"] {
-            assert_eq!(
-                decide(reply("ok", EMU, origin)),
-                Ok(EMU.to_owned()),
-                "{origin}"
-            );
+            let choice = decide(ENTRY, reply("ok", EMU, origin)).expect(origin);
+            assert_eq!(choice.app_id(), EMU, "{origin}");
+            assert_eq!(choice.item(), format!("rom:{ENTRY}"), "{origin}");
         }
         // The single candidate is a suggestion: the player is asked (lead-63, A13.3).
-        assert_eq!(decide(reply("ok", EMU, "only")), Err(Status::NoApp));
-        assert_eq!(decide(reply("ok", EMU, "")), Err(Status::NoApp));
-        assert_eq!(decide(reply("no_app", "", "")), Err(Status::NoApp));
-        assert_eq!(decide(reply("unknown", "", "")), Err(Status::Invalid));
-        assert_eq!(decide(reply("invalid", "", "")), Err(Status::Invalid));
-        assert_eq!(decide(reply("failed", "", "")), Err(Status::Failed));
-        assert_eq!(decide(reply("not_allowed", "", "")), Err(Status::Failed));
+        assert_eq!(decide(ENTRY, reply("ok", EMU, "only")), Err(Status::NoApp));
+        assert_eq!(decide(ENTRY, reply("ok", EMU, "")), Err(Status::NoApp));
+        assert_eq!(decide(ENTRY, reply("no_app", "", "")), Err(Status::NoApp));
+        assert_eq!(
+            decide(ENTRY, reply("unknown", "", "")),
+            Err(Status::Invalid)
+        );
+        assert_eq!(
+            decide(ENTRY, reply("invalid", "", "")),
+            Err(Status::Invalid)
+        );
+        assert_eq!(decide(ENTRY, reply("failed", "", "")), Err(Status::Failed));
+        assert_eq!(
+            decide(ENTRY, reply("not_allowed", "", "")),
+            Err(Status::Failed)
+        );
         // An origin Library1 does not define, or an app id Session1 may not launch.
-        assert_eq!(decide(reply("ok", EMU, "player")), Err(Status::Failed));
-        assert_eq!(decide(reply("ok", "", "system")), Err(Status::Failed));
-        assert_eq!(decide(reply("ok", "../x", "system")), Err(Status::Failed));
-        assert_eq!(decide(Err("no answer".to_owned())), Err(Status::Failed));
+        assert_eq!(
+            decide(ENTRY, reply("ok", EMU, "player")),
+            Err(Status::Failed)
+        );
+        assert_eq!(
+            decide(ENTRY, reply("ok", "", "system")),
+            Err(Status::Failed)
+        );
+        assert_eq!(
+            decide(ENTRY, reply("ok", "../x", "system")),
+            Err(Status::Failed)
+        );
+        assert_eq!(
+            decide(ENTRY, Err("no answer".to_owned())),
+            Err(Status::Failed)
+        );
         assert_eq!(Status::NoApp.as_str(), "no-app");
     }
 
@@ -231,8 +302,8 @@ mod tests {
             turn: &c.turn,
             limit,
         };
-        let play_with = async move { answer.map_err(zbus::Error::Failure) };
-        block_on(launcher.launch(ENTRY, profile, 7, play_with, |_| async { Ok(Vec::new()) }))
+        let ask = |_item: String| async move { answer.map_err(zbus::Error::Failure) };
+        block_on(launcher.launch(ENTRY, profile, 7, ask, |_| async { Ok(Vec::new()) }))
     }
 
     #[test]
@@ -253,6 +324,25 @@ mod tests {
             ),
             (instance.as_str(), EMU, format!("rom:{ENTRY}").as_str())
         );
+    }
+
+    #[test]
+    fn library1_is_asked_about_the_item_that_is_then_launched() {
+        let c = console();
+        let launcher = RomLauncher {
+            session: &c.shared,
+            turn: &c.turn,
+            limit: LIMIT,
+        };
+        let asked = Mutex::new(Vec::new());
+        let ask = |item: String| {
+            asked.lock().unwrap().push(item);
+            async { Ok(("ok".to_owned(), EMU.to_owned(), "item".to_owned())) }
+        };
+        let got = block_on(launcher.launch(ENTRY, "p1", 7, ask, |_| async { Ok(Vec::new()) }));
+        assert_eq!(got.0, Status::Ok);
+        assert_eq!(*asked.lock().unwrap(), [format!("rom:{ENTRY}")]);
+        assert_eq!(lock(&c.shared).list()[0].item, format!("rom:{ENTRY}"));
     }
 
     #[test]
@@ -327,7 +417,7 @@ mod tests {
             turn: &c.turn,
             limit: Duration::from_millis(50),
         };
-        let silent = futures_lite::future::pending::<zbus::Result<PlayWithReply>>();
+        let silent = |_item: String| futures_lite::future::pending::<zbus::Result<PlayWithReply>>();
         let got = block_on(launcher.launch(ENTRY, "p1", 7, silent, |_| async { Ok(Vec::new()) }));
         assert_eq!(got.0, Status::Failed);
         assert!(c.starts().is_empty());
@@ -348,10 +438,11 @@ mod tests {
             async_io::Timer::after(Duration::from_millis(30)).await;
             Ok(Vec::new())
         };
-        let answer = || async { Ok(("ok".to_owned(), EMU.to_owned(), "system".to_owned())) };
+        let answer =
+            |_item: String| async { Ok(("ok".to_owned(), EMU.to_owned(), "system".to_owned())) };
         let (first, second) = block_on(futures_lite::future::zip(
-            launcher.launch(ENTRY, "p1", 7, answer(), ready),
-            launcher.launch(other, "p1", 7, answer(), ready),
+            launcher.launch(ENTRY, "p1", 7, answer, ready),
+            launcher.launch(other, "p1", 7, answer, ready),
         ));
         let mut statuses = [first.0, second.0];
         statuses.sort_by_key(|s| s.as_str());
