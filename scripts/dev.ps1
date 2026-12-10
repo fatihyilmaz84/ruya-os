@@ -133,6 +133,30 @@ function Invoke-Native([string]$Name, [scriptblock]$Block) {
     Record $Name ($LASTEXITCODE -eq 0)
 }
 
+# Runs a native tool whose stderr is its normal log (qmllint, cargo deny) and returns { ExitCode, Text }.
+# RUY-582: no 2>&1 on the native exe, so PowerShell 5.1 never wraps stderr in NativeCommandError records
+# (a green run printed a stack trace around every warning, RUY-1657). Both streams go to files under
+# output\ (<Tag>.out.txt, <Tag>.err.txt) and come back as one text, so the caller prints the report into
+# the log (RUY-1223: a run redirected to a file keeps it) and takes the verdict from the exit code.
+# -ArgumentList: one string per argument, already quoted where it has a space. Runs in the current location.
+function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag) {
+    $dir = Join-Path $Repo "output"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $outFile = Join-Path $dir "$Tag.out.txt"
+    $errFile = Join-Path $dir "$Tag.err.txt"
+    $p = Start-Process $Exe -ArgumentList $ArgumentList -WorkingDirectory (Get-Location).Path `
+        -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    $text = ([IO.File]::ReadAllText($outFile) + [IO.File]::ReadAllText($errFile)).TrimEnd()
+    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text }
+}
+
+# One cargo-deny call: its report goes into the log, the exit code is returned.
+function Invoke-CargoDeny([string[]]$DenyArgs) {
+    $r = Invoke-NativeCaptured (Get-Command cargo).Source (@("deny") + $DenyArgs) "cargo-deny"
+    if ($r.Text) { Write-Host $r.Text }
+    return $r.ExitCode
+}
+
 # The real CMake. devkitPro (MSYS2) puts its own cmake first on PATH, and that one can't drive the
 # Visual Studio generator, so never trust PATH: %ProgramFiles%\CMake, then the copy Visual Studio
 # ships, then whatever PATH has.
@@ -231,17 +255,16 @@ function Do-Rust {
         # RUY-1653: yank flags come from the crates.io index cache, which `check` does not refresh: with a stale
         # cache a yanked crate read "advisories ok" here and failed in CI (RUY-1651). Fetch the index (and the
         # advisory database) first; a failed fetch is a warning, `check` below still decides.
-        cargo deny fetch all
-        if ($LASTEXITCODE -ne 0) {
+        # RUY-1657: cargo-deny logs to stderr (warnings on a green run too): Invoke-CargoDeny keeps it out of
+        # PowerShell's error records and prints it as plain text.
+        if ((Invoke-CargoDeny @("fetch", "all")) -ne 0) {
             Write-Host "    cargo deny fetch failed (offline?): a crate yanked since the last fetch is not covered" -ForegroundColor Yellow
         }
         $denyArgs = @("--locked", "check", "advisories", "licenses", "sources", "bans")
-        cargo deny @denyArgs
-        $denyOk = ($LASTEXITCODE -eq 0)
+        $denyOk = ((Invoke-CargoDeny $denyArgs) -eq 0)
         if (-not $denyOk) {
             Write-Host "    cargo deny failed with a fresh database fetch: checking against the cached advisory database" -ForegroundColor Yellow
-            cargo deny --offline --locked check advisories licenses sources bans
-            $denyOk = ($LASTEXITCODE -eq 0)
+            $denyOk = ((Invoke-CargoDeny (@("--offline") + $denyArgs)) -eq 0)
             if ($denyOk) {
                 Write-Host "    cargo deny: green against the CACHED advisory database (the fetch failed: offline? an advisory published since is not covered)" -ForegroundColor Yellow
             }
@@ -1876,6 +1899,7 @@ function Test-ScriptSelfChecks {
     Step "Shots filter and retry self-check (RUY-511)"
     Test-ShotsFilterAndRetry
     Test-StageTimesFormat
+    Test-NativeCapture
     Test-QmlNameParsing
     Test-AppLintCoverage
     Test-Duplicates
@@ -1911,18 +1935,23 @@ function Test-StageTimesFormat {
 
 # Runs qmllint on one target (a .qml file, or "@<response file>") and returns the exit code and the whole
 # report. --max-warnings 0: without it qmllint exits 0 even when it reports warnings.
-# RUY-582: no 2>&1 on the native exe, so PowerShell 5.1 never wraps stderr in NativeCommandError records.
-# RUY-1223: both streams go to files under output\ and come back as text, so the caller can print the
-# report into the log (qmllint's Info/Warning lines go to stderr, which a redirected run would lose).
+# Through Invoke-NativeCaptured (RUY-582, RUY-1223): qmllint's Info/Warning lines go to stderr.
 function Invoke-QmlLint([string]$Target) {
-    $dir = Join-Path $Repo "output"
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $outFile = Join-Path $dir "qmllint.out.txt"
-    $errFile = Join-Path $dir "qmllint.err.txt"
-    $p = Start-Process (Get-Command qmllint).Source -ArgumentList @("--max-warnings", "0", "`"$Target`"") `
-        -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-    $text = ([IO.File]::ReadAllText($outFile) + [IO.File]::ReadAllText($errFile)).TrimEnd()
-    [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text }
+    Invoke-NativeCaptured (Get-Command qmllint).Source @("--max-warnings", "0", "`"$Target`"") "qmllint"
+}
+
+# Self-check (RUY-1657): a tool that writes to stderr and exits non-zero comes back as its text and its exit
+# code, a quiet one as an empty text; and neither leaves an error record behind (PowerShell 5.1 would wrap
+# a native stderr line in a NativeCommandError record, `cargo deny` printed a stack trace around its warnings).
+function Test-NativeCapture {
+    $ps = (Get-Command powershell).Source
+    $errBefore = $global:Error.Count
+    $bad = Invoke-NativeCaptured $ps @("-NoProfile", "-Command", "`"[Console]::Error.WriteLine('deny-fixture finding'); exit 3`"") "native-capture-selfcheck"
+    $good = Invoke-NativeCaptured $ps @("-NoProfile", "-Command", "`"exit 0`"") "native-capture-selfcheck"
+    $ok = ($bad.ExitCode -eq 3) -and ($bad.Text -eq "deny-fixture finding") -and ($good.ExitCode -eq 0) -and (-not $good.Text) `
+        -and ($global:Error.Count -eq $errBefore)
+    if (-not $ok) { Write-Host "    bad: exit $($bad.ExitCode), text '$($bad.Text)'; good: exit $($good.ExitCode), text '$($good.Text)'; new errors $($global:Error.Count - $errBefore)" -ForegroundColor Yellow }
+    Record "native capture self-check (stderr comes back as text and an exit code, with no error record)" $ok
 }
 
 # Self-check (RUY-1223): a file with an unqualified access gives a non-zero exit code and its warning text
