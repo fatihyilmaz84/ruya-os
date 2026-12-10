@@ -77,7 +77,7 @@ CC0 1.0 (public domain, SPDX `CC0-1.0`): copy any file, change it, ship it, no a
 
 ## Build and test
 
-On Linux, with a C compiler, `pkg-config`, SDL3 (`SDL3-devel` on Fedora), sd-bus (`systemd-devel`), `busctl` (`systemd`; the test starts the mock's late `Launch` with it) and `dbus-run-session` (`dbus-daemon`). The player's test needs the mock from this repository, built once:
+On Linux, with a C compiler, `pkg-config`, SDL3 (`SDL3-devel` on Fedora), sd-bus (`systemd-devel`) and `dbus-run-session` (`dbus-daemon`). The player's test needs the mock from this repository, built once:
 
 ```sh
 (cd ../../services && cargo build -p ruya-platform --features dev-mock --bin ruya-platform-mock)

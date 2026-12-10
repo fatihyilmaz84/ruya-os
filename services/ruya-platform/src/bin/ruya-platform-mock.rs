@@ -9,6 +9,7 @@
 //!     ruya-platform-mock --scenario <file> [--state <dir>]    serve (until killed)
 //!     ruya-platform-mock wait [<seconds>]                      wait until a mock serves (default 10)
 //!     ruya-platform-mock fire <event> [<value_ms>] [--app <name>]
+//!     ruya-platform-mock launch <app> <rom-id>                 "" for no ROM; not `ok`: exit 1
 //!     ruya-platform-mock switch-profile <profile-id>
 //!     ruya-platform-mock fault <Register|SaveDone> [<status>]  no status: the real answer again
 //!     ruya-platform-mock answer <always|once|deny|cancel> [<entry-id>...] [--app <app-id>] [--wait <seconds>]
@@ -17,7 +18,7 @@
 //!     ruya-platform-mock remove-entry <entry-id>               the entry leaves the collection
 //!
 //! `fire`, `switch-profile`, `fault`, `answer` and `remove-entry` print the answer and exit 0 once
-//! the mock answered.
+//! the mock answered; `launch` prints it too, and exits 1 when it is not `ok`.
 
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -34,6 +35,7 @@ const MOCK_INTERFACE: &str = "org.ruyaos.Platform1Mock";
 const USAGE: &str = "usage: ruya-platform-mock --scenario <file> [--state <dir>]
        ruya-platform-mock wait [<seconds>]
        ruya-platform-mock fire <background|resume|stopping> [<value_ms>] [--app <name>]
+       ruya-platform-mock launch <app> <rom-id>
        ruya-platform-mock switch-profile <profile-id>
        ruya-platform-mock fault <Register|SaveDone> [<status>]
        ruya-platform-mock answer <always|once|deny|cancel> [<entry-id>...] [--app <app-id>] [--wait <seconds>]
@@ -45,6 +47,7 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("wait") => wait(&args[1..]),
         Some("fire") => fire(&args[1..]),
+        Some("launch") => launch(&args[1..]),
         Some("switch-profile") if args.len() == 2 => control("SwitchProfile", (args[1].as_str(),)),
         Some("fault") if (2..=3).contains(&args.len()) => control(
             "Fault",
@@ -115,6 +118,27 @@ fn fire(args: &[String]) -> Result<(), Box<dyn Error>> {
         _ => return Err(USAGE.into()),
     };
     control("Fire", (app.as_str(), event, value_ms))
+}
+
+/// The console starting the scenario app `<app>` with the ROM entry `<rom-id>` ("" for none): the
+/// control interface's `Launch` (RUY-1646), so a test needs no busctl. For the app's current run, as
+/// `Fire` is. Prints the answer, and fails when it is not `ok`.
+fn launch(args: &[String]) -> Result<(), Box<dyn Error>> {
+    let (app, rom_id) = launch_args(args)?;
+    let status = control_status("Launch", (app, rom_id))?;
+    println!("{status}");
+    if status != "ok" {
+        return Err(format!("Launch {app} {rom_id:?} answered {status:?}, not \"ok\"").into());
+    }
+    Ok(())
+}
+
+/// `<app> <rom-id>`: both given, the ROM id may be empty.
+fn launch_args(args: &[String]) -> Result<(&str, &str), Box<dyn Error>> {
+    match args {
+        [app, rom_id] => Ok((app.as_str(), rom_id.as_str())),
+        _ => Err(USAGE.into()),
+    }
 }
 
 /// The player's answer to a waiting ROM request, without a shell (sample tests, RUY-1307): Manage
@@ -202,6 +226,15 @@ fn control<B>(member: &str, body: B) -> Result<(), Box<dyn Error>>
 where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
+    println!("{}", control_status(member, body)?);
+    Ok(())
+}
+
+/// Calls `member` of the control interface and returns its status.
+fn control_status<B>(member: &str, body: B) -> Result<String, Box<dyn Error>>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
     futures_lite::future::block_on(async {
         let conn = Connection::session().await?;
         if !mock_runs(&conn).await? {
@@ -216,9 +249,7 @@ where
                 &body,
             )
             .await?;
-        let status: String = reply.body().deserialize()?;
-        println!("{status}");
-        Ok(())
+        Ok(reply.body().deserialize()?)
     })
 }
 
@@ -383,5 +414,35 @@ mod serve {
              /proc); its control commands work anywhere"
                 .into(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::launch_args;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn launch_takes_an_app_and_a_rom_id_and_the_id_may_be_empty() {
+        assert_eq!(
+            launch_args(&args(&["player", "00112233"])).unwrap(),
+            ("player", "00112233")
+        );
+        assert_eq!(launch_args(&args(&["other", ""])).unwrap(), ("other", ""));
+    }
+
+    #[test]
+    fn launch_refuses_any_other_number_of_arguments() {
+        let bad_calls: [&[&str]; 3] = [&[], &["player"], &["player", "id", "more"]];
+        for bad in bad_calls {
+            let err = launch_args(&args(bad)).unwrap_err().to_string();
+            assert!(
+                err.contains("ruya-platform-mock launch <app> <rom-id>"),
+                "{err}"
+            );
+        }
     }
 }

@@ -86,13 +86,11 @@ answer() {
 }
 
 # launch <app> <rom-id>: the console starts the scenario app with that ROM ("" for none): the mock's
-# Launch (Platform1Mock.xml) over busctl, as no mock command does it. Waits for nothing: call it
-# after the player says it is waiting.
+# `launch` (its Launch, Platform1Mock.xml). Waits for nothing: call it after the player says it is
+# waiting.
 launch() {
-    got=$(busctl --address="$DBUS_SESSION_BUS_ADDRESS" call org.ruyaos.Platform1Mock \
-        /org/ruyaos/Platform1Mock org.ruyaos.Platform1Mock Launch ss "$1" "$2" 2>> "$work/mock.log") ||
-        fail "the mock's Launch failed ($*)"
-    [ "$got" = 's "ok"' ] || fail "Launch $* answered '$got', not 's \"ok\"'"
+    got=$("$mock" launch "$1" "$2" 2>> "$work/mock.log") || fail "the mock's launch failed ($*)"
+    [ "$got" = ok ] || fail "Launch $* answered '$got', not 'ok'"
 }
 
 # The collection's files: the test ROM (made from text by the Makefile), and the others.
