@@ -34,7 +34,7 @@ $ShellOnly = 'DeviceSettings|Input|Audio|Session|Store|Shell|KeyRouter|Display|S
 $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
 # (f) A kit file named exactly like one of them (case-insensitive: a Windows checkout does not tell input.qml from Input.qml).
 $ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-$ImportRe =[regex]'(?m)^\s*import\s+RuyaShell\b'
+$ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)

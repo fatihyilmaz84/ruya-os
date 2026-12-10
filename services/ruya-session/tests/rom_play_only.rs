@@ -17,8 +17,15 @@ use std::path::PathBuf;
 
 use ruya_contract_test::unit_files::repo_file;
 
-/// The non-test code lines of every `src/*.rs`: (file name, line).
-fn code_lines() -> Vec<(String, String)> {
+/// What to do when a test below fails on a harmless edit.
+const UPDATE: &str = concat!(
+    "rename or reflow: update the expected text here; ",
+    "a new road for a ROM item must go through RomLauncher::launch/decide"
+);
+
+/// The non-test code of every `src/*.rs` with comments left out and white space collapsed (a
+/// rustfmt reflow or a renamed local must not matter): (file name, text).
+fn sources() -> Vec<(String, String)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir).expect("src folder") {
@@ -26,14 +33,29 @@ fn code_lines() -> Vec<(String, String)> {
         if path.extension().is_some_and(|e| e == "rs") {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(&path).expect("source file");
-            for line in non_test(&text).lines() {
-                if !line.trim_start().starts_with("//") {
-                    out.push((name.clone(), line.to_owned()));
-                }
-            }
+            out.push((name, code_only(&text)));
         }
     }
+    out.sort();
     out
+}
+
+/// The text before the first test module, comment lines out, white space collapsed.
+fn code_only(text: &str) -> String {
+    non_test(text)
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The `len` characters of `text` that follow the first `needle` (the call's arguments).
+fn after(text: &str, needle: &str, len: usize) -> String {
+    let at = text.find(needle).expect("the call is there") + needle.len();
+    text[at..].chars().take(len).collect()
 }
 
 /// A file's text before its first test module.
@@ -70,50 +92,60 @@ fn block<'a>(text: &'a str, from: &str) -> &'a str {
 #[test]
 fn launch_item_for_a_rom_is_launch_rom_which_asks_library1() {
     let dbus = repo_file("services/ruya-session/src/dbus.rs");
-    let dbus = non_test(&dbus);
-    let arms: Vec<&str> = dbus
-        .lines()
-        .filter(|l| l.contains("ItemId::Rom"))
-        .map(str::trim)
-        .collect();
+    let flat = code_only(&dbus);
     assert_eq!(
-        arms,
-        ["Some(ItemId::Rom(entry)) => self.launch_rom(entry, profile, connection).await,"],
-        "dbus.rs names a ROM item in one place only: the LaunchItem arm that is launch_rom"
+        flat.matches("ItemId::Rom").count(),
+        1,
+        "dbus.rs names a ROM item in one place only, LaunchItem's arm: {UPDATE}"
     );
-    let launch_rom = block(dbus, "async fn launch_rom(");
-    for needed in [
-        "RomLauncher {",
-        "ask_play_with(connection, profile, &rom_item(entry))",
-    ] {
+    assert!(
+        after(&flat, "ItemId::Rom", 80).contains("self.launch_rom("),
+        "LaunchItem's ROM arm is launch_rom: {UPDATE}"
+    );
+    let launch_rom = block(non_test(&dbus), "async fn launch_rom(");
+    let launch_rom = launch_rom.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needed in ["RomLauncher {", "ask_play_with(", "&rom_item("] {
         assert!(
             launch_rom.contains(needed),
-            "launch_rom asks Library1 through the RomLauncher: {needed:?} is missing from\n{launch_rom}"
+            "launch_rom asks Library1 through the RomLauncher, {needed:?} is missing ({UPDATE}):
+{launch_rom}"
         );
     }
     assert!(
         !launch_rom.contains("launch_item(") && !launch_rom.contains("launch_app("),
-        "launch_rom starts nothing itself:\n{launch_rom}"
+        "launch_rom starts nothing itself ({UPDATE}):
+{launch_rom}"
     );
 }
 
 #[test]
 fn session_launch_item_has_two_callers_and_the_rom_one_follows_decide() {
-    let mut calls: Vec<(String, String)> = code_lines()
-        .into_iter()
-        .filter(|(_, l)| l.contains("launch_item(") && !l.contains("fn launch_item("))
-        .map(|(f, l)| (f, l.trim().to_owned()))
-        .collect();
-    calls.sort();
-    let flatpak = "self.launch_item(app_id, &flatpak_item(app_id), profile, unix, launch_args)";
-    let rom = "lock(self.session).launch_item(&app, &rom_item(entry), profile, unix, &launch_args)";
+    let mut callers: Vec<(String, String)> = Vec::new();
+    for (file, text) in sources() {
+        let n = text.matches(".launch_item(").count();
+        assert!(
+            n <= 1,
+            "{file} calls launch_item {n} times, one call per file ({UPDATE})"
+        );
+        if n == 1 {
+            callers.push((file, after(&text, ".launch_item(", 80)));
+        }
+    }
+    let files: Vec<&str> = callers.iter().map(|(f, _)| f.as_str()).collect();
     assert_eq!(
-        calls,
-        [
-            ("rom_play.rs".to_owned(), rom.to_owned()),
-            ("session.rs".to_owned(), flatpak.to_owned())
-        ],
-        "Session::launch_item is called from the Flatpak launch and from RomLauncher only"
+        files,
+        ["rom_play.rs", "session.rs"],
+        "Session::launch_item is called from RomLauncher and the Flatpak launch only ({UPDATE})"
+    );
+    assert!(
+        callers[0].1.contains("&rom_item(") && callers[0].1.contains("&app"),
+        "RomLauncher passes the decided `app` and a ROM item ({UPDATE}): {}",
+        callers[0].1
+    );
+    assert!(
+        callers[1].1.contains("&flatpak_item("),
+        "the Flatpak launch passes a Flatpak item ({UPDATE}): {}",
+        callers[1].1
     );
     // In RomLauncher::launch the app is the answer of `decide` and nothing else.
     let play = repo_file("services/ruya-session/src/rom_play.rs");
@@ -124,33 +156,33 @@ fn session_launch_item_has_two_callers_and_the_rom_one_follows_decide() {
             "let app = match decide(ask_within(self.limit, play_with).await) { ",
             "Ok(app) => app, Err(status) => return (status, String::new()), };"
         ))
-        .expect("RomLauncher::launch takes the app from decide's answer; a refusal returns");
+        .unwrap_or_else(|| {
+            panic!("RomLauncher::launch takes the app from decide's answer ({UPDATE}): {flat}")
+        });
     let started = flat
         .find(".launch_item(")
-        .expect("RomLauncher::launch starts the run");
+        .unwrap_or_else(|| panic!("RomLauncher::launch starts the run ({UPDATE}): {flat}"));
     assert!(
         decided < started,
-        "the app is decided before the run starts: {flat}"
+        "the app is decided before the run starts ({UPDATE}): {flat}"
     );
     assert_eq!(
-        flat.matches("let app").count(),
+        flat.matches("let app =").count(),
         1,
-        "the app comes from `decide` only: {flat}"
+        "the app comes from `decide` only ({UPDATE}): {flat}"
     );
 }
 
 #[test]
 fn only_the_launcher_and_the_ask_make_a_rom_item() {
-    let mut users: Vec<String> = code_lines()
+    let users: Vec<String> = sources()
         .into_iter()
-        .filter(|(_, l)| l.contains("rom_item("))
+        .filter(|(_, text)| text.contains("rom_item("))
         .map(|(f, _)| f)
         .collect();
-    users.sort();
-    users.dedup();
     assert_eq!(
         users,
         ["dbus.rs", "rom_play.rs"],
-        "a ROM item is made where Play of a ROM asks Library1 and starts the run, nowhere else"
+        "a ROM item is made where Play of a ROM asks Library1 and starts the run, nowhere else ({UPDATE})"
     );
 }
