@@ -72,7 +72,7 @@ use crate::follow::{
 };
 use crate::scope::{ChildScopes, ProbeRequest, RunScopes, Stop, Sweep};
 use crate::spawner::{
-    active_app_scopes, any_swap, app_scopes, cancel_reclaim_command, child_command,
+    active_app_scopes, adopted_item, any_swap, app_scopes, cancel_reclaim_command, child_command,
     control_command, control_groups_command, flatpak_app_installed, kill_command,
     launch_command_in, list_scopes_command, park_audio_command, parse_control_groups,
     parse_profile_users, parse_show, pulse_start_command, reclaim_amount, reclaim_command,
@@ -726,6 +726,7 @@ impl Spawner for SystemdSpawner {
         &self,
         user: &str,
         app_id: &str,
+        item: &str,
         env: &[(String, String)],
         launch_args: &[String],
     ) -> Result<String, String> {
@@ -752,7 +753,7 @@ impl Spawner for SystemdSpawner {
         let mut app_args = table.args(app_id);
         // What this launch adds, such as a .play game's runner choice (RUY-904).
         app_args.extend(launch_args.iter().cloned());
-        let args = launch_command_in(user, app_id, env, mode, &app_args)?;
+        let args = launch_command_in(user, app_id, item, env, mode, &app_args)?;
         let unit = unit_name(user, app_id);
         self.gate
             .units
@@ -1029,9 +1030,12 @@ fn list_running_apps(gate: &Gate, adopt_failed: &std::sync::atomic::AtomicBool) 
             mine.push(RunningUnit {
                 unit: show.id,
                 user: user.clone(),
-                app_id,
                 started: show.entered,
                 frozen: matches!(show.freezer_state.as_str(), "frozen" | "freezing"),
+                // The run's item, from the `Description` this listing read (ADR-048 A15
+                // amendment k.5): a ROM run stays the ROM's.
+                item: adopted_item(&show.description, &app_id),
+                app_id,
             });
         }
         if mine.is_empty() {
@@ -1392,6 +1396,7 @@ impl UserLink {
             cpu_nsec: None,
             freezer_state: text("FreezerState"),
             status_text,
+            description: text("Description"),
         };
         Ok(if show.alive() {
             Probe::Alive(show)

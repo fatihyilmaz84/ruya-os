@@ -21,6 +21,19 @@
 //! that is not "ok" (any other status, a failed call, no answer in time) stops the run
 //! (`Session::launch_refused`: it ends `launch-failed`); one without a ROM is logged and the run
 //! goes on (amendment (j): Platform1 down never blocks a launch without a ROM).
+//!
+//! The record survives a restart of either service (ADR-048 A15 amendment k, RUY-1640):
+//! `watch_platform` follows Platform1's owner, and on a new one the core queues one re-grant per
+//! run whose record is open (`Session::platform_owner_changed`), behind what is queued already, so
+//! a launch that ends later gets its `EndLaunch` after its re-grant; a run adopted after this
+//! service's restart sends its grant as a re-grant at its `Identified`. A re-grant
+//! (`LifecycleNotice::regrant`) that is not "ok" is only logged, with or without a ROM.
+//!
+//! The record's end goes the same way (ADR-048 A15 amendment e, RUY-1630): at the first of the
+//! run's unit ending and its scope ending (`LifecycleEvent::LaunchEnded`), one
+//! `Manage.EndLaunch(profile, scope)` (`platform_end`, `end_launch`), ahead of the run's `Ended`.
+//! It is bounded by the slack like the grant, so a Platform1 that is down costs at most that
+//! much ahead of the notices behind it; an answer other than "ok" is only logged.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -30,9 +43,9 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use zbus::Connection;
+use zbus::{Connection, MessageStream};
 
-use crate::dbus::{lock, Shared};
+use crate::dbus::{lock, owner_rule, Shared};
 use crate::runner_choice::ask_within;
 use crate::session::{LifecycleEvent, LifecycleNotice};
 use crate::spawner::ScopeLister;
@@ -50,23 +63,35 @@ pub type Reply = Pin<Box<dyn Future<Output = zbus::Result<String>> + Send>>;
 /// `NotifyLifecycle(profile_id, scope, event, value_ms)`: Platform1 (`platform_notify`) or a fake.
 pub type Notify = Arc<dyn Fn(String, String, &'static str, u64) -> Reply + Send + Sync>;
 
+/// One call of `member` of Platform1's `Manage` over `connection` with the arguments `body`:
+/// its status. The one way this service calls Platform1 (root-only members; this service is root).
+fn manage_call<B>(connection: Connection, member: &'static str, body: B) -> Reply
+where
+    B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
+{
+    Box::pin(async move {
+        connection
+            .call_method(
+                Some(PLATFORM_NAME),
+                PLATFORM_PATH,
+                Some(MANAGE_INTERFACE),
+                member,
+                &body,
+            )
+            .await?
+            .body()
+            .deserialize::<String>()
+    })
+}
+
 /// `Manage.NotifyLifecycle` over `connection` (root-only in Platform1; this service is root).
 pub fn platform_notify(connection: Connection) -> Notify {
     Arc::new(move |profile, scope, event, value_ms| {
-        let connection = connection.clone();
-        Box::pin(async move {
-            connection
-                .call_method(
-                    Some(PLATFORM_NAME),
-                    PLATFORM_PATH,
-                    Some(MANAGE_INTERFACE),
-                    "NotifyLifecycle",
-                    &(profile.as_str(), scope.as_str(), event, value_ms),
-                )
-                .await?
-                .body()
-                .deserialize::<String>()
-        })
+        manage_call(
+            connection.clone(),
+            "NotifyLifecycle",
+            (profile, scope, event, value_ms),
+        )
     })
 }
 
@@ -77,25 +102,11 @@ pub type Grant = Arc<dyn Fn(String, String, String, String) -> Reply + Send + Sy
 /// root): the launch record of an identified instance scope, with its ROM.
 pub fn platform_grant(connection: Connection) -> Grant {
     Arc::new(move |profile, app_id, scope, rom_id| {
-        let connection = connection.clone();
-        Box::pin(async move {
-            connection
-                .call_method(
-                    Some(PLATFORM_NAME),
-                    PLATFORM_PATH,
-                    Some(MANAGE_INTERFACE),
-                    "GrantLaunch",
-                    &(
-                        profile.as_str(),
-                        app_id.as_str(),
-                        scope.as_str(),
-                        rom_id.as_str(),
-                    ),
-                )
-                .await?
-                .body()
-                .deserialize::<String>()
-        })
+        manage_call(
+            connection.clone(),
+            "GrantLaunch",
+            (profile, app_id, scope, rom_id),
+        )
     })
 }
 
@@ -123,27 +134,66 @@ pub async fn grant_launch(
     }
 }
 
+/// `EndLaunch(profile_id, scope)`: Platform1 (`platform_end`) or a fake.
+pub type End = Arc<dyn Fn(String, String) -> Reply + Send + Sync>;
+
+/// `Manage.EndLaunch` over `connection` (root-only in Platform1; this service is root): the
+/// launch of an instance scope has ended (ADR-048 A15 amendment e).
+pub fn platform_end(connection: Connection) -> End {
+    Arc::new(move |profile, scope| manage_call(connection.clone(), "EndLaunch", (profile, scope)))
+}
+
+/// One `EndLaunch` of the launch of `scope` in `profile`, for at most `limit`: `Ok` only when
+/// Platform1 answered "ok"; its other status, a failed call or no answer in time is the sentence
+/// for the journal.
+pub async fn end_launch(
+    end: &End,
+    limit: Duration,
+    profile: &str,
+    scope: &str,
+) -> Result<(), String> {
+    match ask_within(limit, end(profile.to_owned(), scope.to_owned())).await {
+        Ok(status) if status == "ok" => Ok(()),
+        Ok(status) => Err(format!("Platform1 answered \"{status}\"")),
+        Err(why) => Err(why),
+    }
+}
+
 /// The way to Platform1: the calls, their slack, and whether a failure was logged yet.
 #[derive(Clone)]
 pub struct Link {
     notify: Notify,
     grant: Grant,
+    end: End,
     slack: Duration,
     warned: Arc<AtomicBool>,
 }
 
 impl Link {
-    pub fn new(notify: Notify, grant: Grant, slack: Duration) -> Self {
+    pub fn new(notify: Notify, grant: Grant, end: End, slack: Duration) -> Self {
         Link {
             notify,
             grant,
+            end,
             slack,
             warned: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// The launch record of `notice` (a `Launched`): `GrantLaunch` for its scope. A record with
-    /// a ROM that is not "ok" stops the run (`Session::launch_refused`); one without is logged.
+    /// The end of the launch of `notice` (a `LaunchEnded`): `EndLaunch` for its scope. Nothing
+    /// waits on it but the notices behind it; an answer other than "ok" is logged.
+    async fn record_end(&self, notice: &LifecycleNotice) {
+        for scope in &notice.scopes {
+            if let Err(why) = end_launch(&self.end, self.slack, &notice.profile, scope).await {
+                eprintln!("ruya-session: the launch end of {scope} was not taken ({why})");
+            }
+        }
+    }
+
+    /// The launch record of `notice` (a `Launched`): `GrantLaunch` for its scope. A first grant
+    /// with a ROM that is not "ok" stops the run (`Session::launch_refused`); one without is
+    /// logged. A re-grant that is not "ok" is logged and the run goes on, with or without a ROM
+    /// (ADR-048 A15 amendment k.3).
     async fn record(&self, session: &Shared, notice: &LifecycleNotice) {
         for scope in &notice.scopes {
             let granted = grant_launch(
@@ -158,7 +208,11 @@ impl Link {
             let Err(why) = granted else {
                 continue;
             };
-            if notice.rom.is_empty() {
+            if notice.regrant {
+                eprintln!(
+                    "ruya-session: the launch record of {scope} was not taken again ({why}): it runs on"
+                );
+            } else if notice.rom.is_empty() {
                 eprintln!("ruya-session: no launch record of {scope} ({why}): it runs without one");
             } else {
                 eprintln!(
@@ -204,6 +258,10 @@ pub async fn send_notices(session: Shared, notices: Receiver<LifecycleNotice>, l
     while let Ok(notice) = notices.recv().await {
         if notice.event == LifecycleEvent::Launched {
             link.record(&session, &notice).await;
+            continue;
+        }
+        if notice.event == LifecycleEvent::LaunchEnded {
+            link.record_end(&notice).await;
             continue;
         }
         if notice.event == LifecycleEvent::Ended {
@@ -328,6 +386,34 @@ async fn join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
     outputs.into_iter().flatten().collect()
 }
 
+/// Follows Platform1's owner (`NameOwnerChanged`) for as long as the bus lasts: each new owner
+/// (a start or restart of ruya-platform) holds no launch record, so the core queues the open
+/// ones again (`Session::platform_owner_changed`, ADR-048 A15 amendment k.1). An owner that left
+/// ("") changes nothing.
+pub async fn watch_platform(connection: Connection, session: Shared) {
+    let stream = match owner_rule(PLATFORM_NAME) {
+        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
+        Err(err) => Err(err),
+    };
+    let mut owners = match stream {
+        Ok(stream) => stream,
+        Err(err) => return eprintln!("ruya-session: cannot follow Platform1's owner: {err}"),
+    };
+    while let Some(msg) = futures_lite::StreamExt::next(&mut owners).await {
+        let new = msg.ok().and_then(|m| {
+            let (_, _, new): (String, String, String) = m.body().deserialize().ok()?;
+            Some(new)
+        });
+        if new.is_some_and(|owner| !owner.is_empty()) {
+            let sent = lock(&session).platform_owner_changed();
+            eprintln!(
+                "ruya-session: Platform1 has a new owner: {sent} launch record(s) sent again"
+            );
+        }
+    }
+    eprintln!("ruya-session: the bus closed, Platform1's owner is not followed");
+}
+
 /// Starts `send_notices` on a thread of its own. When it cannot start, the outbox closes with
 /// the receiver, and the core tells nothing and stops at once.
 pub fn run(session: Shared, notices: Receiver<LifecycleNotice>, link: Link) {
@@ -421,7 +507,7 @@ mod tests {
         run(
             shared.clone(),
             notices,
-            Link::new(notify, no_grant(), slack),
+            Link::new(notify, no_grant(), no_end(), slack),
         );
         (shared, unit, spy, outbox)
     }
@@ -429,12 +515,14 @@ mod tests {
     const ENTRY: &str = "0123456789abcdef0123456789abcdef";
 
     /// One call the fake Platform1 got: a `GrantLaunch` as ("grant", profile, app, scope, rom),
-    /// a `NotifyLifecycle` as ("notify", profile, scope, event, "").
+    /// a `NotifyLifecycle` as ("notify", profile, scope, event, ""), an `EndLaunch` as ("end",
+    /// profile, scope, "", "").
     type Seen = Arc<Mutex<Vec<[String; 5]>>>;
 
     /// APP launched for p1 with `item` and identified with SCOPE_A, the record sent through a
-    /// Platform1 whose `GrantLaunch` answers `answer()`: what it saw, the spawner's observer, the
-    /// unit and a second sender into the outbox (for a marker behind the core's notices).
+    /// Platform1 whose `GrantLaunch` answers `answer()` and whose `EndLaunch` answers "ok": what
+    /// it saw, the spawner's observer, the unit and a second sender into the outbox (for a marker
+    /// behind the core's notices).
     fn launched_and_identified(
         item: &str,
         answer: fn() -> Reply,
@@ -443,6 +531,22 @@ mod tests {
         FakeSpawner,
         String,
         async_channel::Sender<LifecycleNotice>,
+    ) {
+        let (seen, spy, unit, outbox, _) = launched_within(item, answer, NOTIFY_SLACK);
+        (seen, spy, unit, outbox)
+    }
+
+    /// `launched_and_identified` with the slack `slack`; also the core.
+    fn launched_within(
+        item: &str,
+        answer: fn() -> Reply,
+        slack: Duration,
+    ) -> (
+        Seen,
+        FakeSpawner,
+        String,
+        async_channel::Sender<LifecycleNotice>,
+        Shared,
     ) {
         let seen: Seen = Arc::default();
         let log = seen.clone();
@@ -463,6 +567,13 @@ mod tests {
                 .push(["grant".into(), profile, app, scope, rom]);
             answer()
         });
+        let log = seen.clone();
+        let end: End = Arc::new(move |profile, scope| {
+            log.lock()
+                .unwrap()
+                .push(["end".into(), profile, scope, String::new(), String::new()]);
+            reply("ok")
+        });
         let fake = FakeSpawner::new().with_app(APP);
         let spy = fake.observer();
         let spawner: DynSpawner = Box::new(fake);
@@ -477,8 +588,12 @@ mod tests {
             unit: unit.clone(),
             scope: SCOPE_A.to_owned(),
         });
-        run(shared, notices, Link::new(notify, grant, NOTIFY_SLACK));
-        (seen, spy, unit, outbox)
+        run(
+            shared.clone(),
+            notices,
+            Link::new(notify, grant, end, slack),
+        );
+        (seen, spy, unit, outbox, shared)
     }
 
     /// Queues an `Ended` of "marker.scope" behind everything sent so far and waits for it: what
@@ -493,6 +608,7 @@ mod tests {
                 at: Instant::now(),
                 scopes: vec!["marker.scope".to_owned()],
                 rom: String::new(),
+                regrant: false,
             })
             .unwrap();
         let start = Instant::now();
@@ -576,6 +692,94 @@ mod tests {
         Arc::new(|_, _, _, _| Box::pin(async { Err(zbus::Error::Failure("unexpected".into())) }))
     }
 
+    /// A Platform1 whose `EndLaunch` no test here expects.
+    fn no_end() -> End {
+        Arc::new(|_, _| Box::pin(async { Err(zbus::Error::Failure("unexpected".into())) }))
+    }
+
+    fn end_of(scope: &str) -> [String; 5] {
+        [
+            "end".into(),
+            "p1".into(),
+            scope.into(),
+            String::new(),
+            String::new(),
+        ]
+    }
+
+    /// ADR-048 A15 amendment e (RUY-1630): the launch's end goes as `EndLaunch(profile, scope)`,
+    /// after the grant and ahead of what follows it in the outbox (the run's `Ended`).
+    #[test]
+    fn the_launch_end_goes_after_the_grant_and_ahead_of_the_end() {
+        let (seen, _, unit, outbox, shared) =
+            launched_within(&ruya_ids::rom_item(ENTRY), || reply("ok"), NOTIFY_SLACK);
+        lock(&shared).on_event(UnitEvent::LaunchEnded {
+            unit: unit.clone(),
+            scope: SCOPE_A.to_owned(),
+        });
+        drained(&seen, &outbox, &unit);
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3, "grant, end, marker: {calls:?}");
+        assert_eq!(calls[0], grant_of(ENTRY));
+        assert_eq!(calls[1], end_of(SCOPE_A));
+    }
+
+    /// A grant without a ROM that got no answer in time (it may land late) leaves the run going,
+    /// and its launch's end is still sent, so Platform1 ends a record that landed.
+    #[test]
+    fn a_launch_end_follows_a_grant_that_timed_out() {
+        fn never() -> Reply {
+            Box::pin(futures_lite::future::pending())
+        }
+        let slack = Duration::from_millis(50);
+        let (seen, spy, unit, outbox, shared) =
+            launched_within(&ruya_ids::flatpak_item(APP), never, slack);
+        lock(&shared).on_event(UnitEvent::LaunchEnded {
+            unit: unit.clone(),
+            scope: SCOPE_A.to_owned(),
+        });
+        drained(&seen, &outbox, &unit);
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls[0], grant_of(""));
+        assert_eq!(calls[1], end_of(SCOPE_A), "{calls:?}");
+        assert!(!spy.calls().iter().any(|c| c.starts_with("refuse ")));
+    }
+
+    /// ADR-048 A15 amendment k.1 and k.3 (RUY-1640): after a new owner of Platform1 the run's
+    /// record goes again, behind its first grant, and the launch's end that comes later goes
+    /// after it; the re-grant is refused here, with a ROM, and the run is not stopped.
+    #[test]
+    fn a_regrant_goes_in_order_and_its_refusal_never_stops_the_run() {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn first_only() -> Reply {
+            if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+                reply("ok")
+            } else {
+                reply("invalid-argument")
+            }
+        }
+        let (seen, spy, unit, outbox, shared) =
+            launched_within(&ruya_ids::rom_item(ENTRY), first_only, NOTIFY_SLACK);
+        assert_eq!(lock(&shared).platform_owner_changed(), 1);
+        lock(&shared).on_event(UnitEvent::LaunchEnded {
+            unit: unit.clone(),
+            scope: SCOPE_A.to_owned(),
+        });
+        drained(&seen, &outbox, &unit);
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls.len(), 4, "grant, grant again, end, marker: {calls:?}");
+        assert_eq!(
+            calls[..3],
+            [grant_of(ENTRY), grant_of(ENTRY), end_of(SCOPE_A)]
+        );
+        assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+        assert!(
+            !spy.calls().iter().any(|c| c.starts_with("refuse ")),
+            "a refused re-grant stops nothing: {:?}",
+            spy.calls()
+        );
+    }
+
     /// How long after `start` the spawner was told to stop `unit` (within 10 s).
     fn stopped_after(spy: &FakeSpawner, unit: &str, start: Instant) -> Duration {
         let stop = format!("stop {unit}");
@@ -650,6 +854,7 @@ mod tests {
                 at: Instant::now(),
                 scopes: vec!["marker.scope".to_owned()],
                 rom: String::new(),
+                regrant: false,
             })
             .unwrap();
         assert_eq!(

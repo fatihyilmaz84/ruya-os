@@ -323,6 +323,22 @@ Item {
             verify(entry.canFinish)
         }
 
+        // An entry opened with allowEmpty finishes on an empty field (RUY-1634: a search whose empty answer is "everything"); the
+        // option does not stay set for the next opening.
+        function test_allow_empty_finishes_an_empty_field() {
+            openEntry("Search", "", { allowEmpty: true })
+            verify(entry.canFinish)
+            keyClick(Qt.Key_Menu)
+            compare(acceptedSpy.count, 1)
+            compare(acceptedSpy.signalArguments[0][0], "")
+            verify(!entry.shown)
+            openEntry("Name", "")
+            verify(!entry.canFinish, "the next opening is a name again")
+            keyClick(Qt.Key_Menu)
+            compare(acceptedSpy.count, 1)
+            verify(entry.shown)
+        }
+
         // A held A that opened the keyboard (or is held on a key) acts once: the auto-repeats type nothing.
         function test_a_held_accept_types_one_key() {
             openEntry("Name", "", {})

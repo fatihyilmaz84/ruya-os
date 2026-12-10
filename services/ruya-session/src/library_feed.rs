@@ -15,6 +15,7 @@ use async_channel::{Receiver, Sender};
 use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::bounded::run_capped;
+use crate::dbus::owner_rule;
 use crate::profile_scan::{Action, Planner, Trigger};
 use crate::runner_choice::{ask_within, LIBRARY_IFACE, LIBRARY_NAME, LIBRARY_PATH};
 use crate::spawner::profile_scan_command;
@@ -171,12 +172,7 @@ fn scan(profile: &str) -> Option<String> {
 
 /// Library1's new owners (`NameOwnerChanged`) and its `ProfileScanWanted`, as triggers.
 async fn watch_library(connection: Connection, triggers: Sender<Trigger>) {
-    let owner = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, LIBRARY_NAME))
-        .map(|b| b.build());
+    let owner = owner_rule(LIBRARY_NAME);
     let wanted = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(LIBRARY_NAME)

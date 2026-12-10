@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use ruya_ids::valid_profile_id;
 
-use crate::door::{arg, Gate, Platform};
+use crate::door::{arg, is_scope_form, Gate, Platform};
 use crate::identity::{Caller, Identity};
 use crate::limits::{MAX_EVENT, MAX_PROFILE_ID, MAX_SCOPE};
 use crate::registry::Handler;
@@ -330,8 +330,7 @@ pub fn notify(
     let profile = arg(profile, MAX_PROFILE_ID)?;
     let scope = arg(scope, MAX_SCOPE)?;
     let event = Event::parse(arg(event, MAX_EVENT)?, value_ms)?;
-    let scope_form = scope.starts_with("app-flatpak-") && scope.ends_with(".scope");
-    if !valid_profile_id(profile) || !scope_form {
+    if !valid_profile_id(profile) || !is_scope_form(scope) {
         return Err(Status::InvalidArgument);
     }
     if event == Event::Ended {
@@ -682,6 +681,61 @@ mod tests {
             let mut f = w.door();
             assert_eq!(register(&mut f.door, &a.caller(), f.now), Status::Ok);
             (f, a, instance_scope(APP, "7").expect("valid"))
+        }
+
+        /// RUY-1630 (ADR-048 A15 amendment e): the launch's end takes the record and its ROM,
+        /// never the registration: only "ended" ends that. Both answer ok in either order, and
+        /// after a record that landed late (a GrantLaunch whose sender gave up on its answer).
+        #[test]
+        fn the_launch_end_leaves_the_registration_to_ended() {
+            const ROM: &str = "00112233445566778899aabbccddeeff";
+            let (mut f, a, scope) = registered_app();
+            let (door, now) = (&mut f.door, f.now);
+            let id = door
+                .admit(
+                    &a.caller(),
+                    super::super::INTERFACE,
+                    Gate::ActiveProfile,
+                    now,
+                )
+                .expect("admitted");
+            assert_eq!(door.grant_launch("p1", APP, &scope, ROM), Ok(true));
+            assert_eq!(door.end_launch("p1", &scope), Ok(true));
+            assert!(!door.grants().holds_rom(&id, ROM));
+            assert_eq!(door.grants().records_len(), 0);
+            assert_eq!(
+                notify(door, "p1", &scope, "background", 0, now).map(|n| n.names),
+                Ok(vec![a.name.clone()]),
+                "still registered"
+            );
+            assert!(notify(door, "p1", &scope, "ended", 0, now).is_ok());
+            assert_eq!(
+                notify(door, "p1", &scope, "background", 0, now).map(|n| n.names),
+                Err(Status::NotRegistered)
+            );
+            assert_eq!(door.end_launch("p1", &scope), Ok(false), "after ended");
+            // A record that lands after its instance has gone (never identified): EndLaunch and
+            // "ended" end it, whichever comes first, and both answer ok.
+            let gone = instance_scope(APP, "8").expect("valid");
+            assert_eq!(door.grant_launch("p1", APP, &gone, ROM), Ok(false));
+            assert!(notify(door, "p1", &gone, "ended", 0, now).is_ok());
+            assert_eq!(door.grants().records_len(), 0);
+            assert_eq!(door.end_launch("p1", &gone), Ok(false));
+            // RUY-1640: a grant that lands after the scope's end is refused and records nothing.
+            assert_eq!(
+                door.grant_launch("p1", APP, &gone, ROM),
+                Err(Status::InvalidArgument)
+            );
+            assert_eq!(door.grants().records_len(), 0);
+            let unbound = instance_scope(APP, "9").expect("valid");
+            assert_eq!(door.grant_launch("p1", APP, &unbound, ROM), Ok(false));
+            assert_eq!(
+                door.end_launch("p1", &unbound),
+                Ok(false),
+                "unbound: nothing held"
+            );
+            assert_eq!(door.grants().records_len(), 0);
+            assert!(notify(door, "p1", &gone, "ended", 0, now).is_ok());
         }
 
         #[test]

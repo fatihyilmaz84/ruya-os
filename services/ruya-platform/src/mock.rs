@@ -896,14 +896,24 @@ impl MockIface {
             return Status::InvalidArgument.as_str().to_owned();
         };
         let status = with(&self.core, |door| {
-            roms::grant_launch(
-                door,
-                &self.scenario.profile,
-                &found.app_id,
-                &scope,
-                rom_id,
-                Instant::now(),
-            )
+            roms::grant_launch(door, &self.scenario.profile, &found.app_id, &scope, rom_id)
+        })
+        .unwrap_or(Status::Failed);
+        send_pending::<MockGameData>(&self.core, conn).await;
+        status.as_str().to_owned()
+    }
+
+    /// `EndLaunch`: the launch of the scenario app `app` ended (Manage's EndLaunch for that app's
+    /// scope, through the same code and with the same answer).
+    async fn end_launch(&self, app: &str, #[zbus(connection)] conn: &Connection) -> String {
+        let scope = arg_or_empty(app, MAX_APP_ID)
+            .ok()
+            .and_then(|a| self.scenario.scope_of(a));
+        let Some(scope) = scope else {
+            return Status::InvalidArgument.as_str().to_owned();
+        };
+        let status = with(&self.core, |door| {
+            roms::end_launch(door, &self.scenario.profile, &scope)
         })
         .unwrap_or(Status::Failed);
         send_pending::<MockGameData>(&self.core, conn).await;

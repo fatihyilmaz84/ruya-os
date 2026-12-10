@@ -580,7 +580,8 @@ pub enum Notice {
     /// `Manage.AccessClosed(request)`, to the shell: the request ended without its answer.
     Closed(String),
     /// `HeldChanged`, unicast to `names`, the instance's connections: a launch record bound to it
-    /// after its first call gave it its ROM ([`grant_launch`]).
+    /// after its first call gave it its ROM ([`grant_launch`]), or the launch's end took it
+    /// ([`end_launch`]).
     HeldChanged { names: Vec<String> },
 }
 
@@ -820,18 +821,37 @@ pub fn grant_launch(
     app_id: &str,
     scope: &str,
     rom_id: &str,
-    now: Instant,
 ) -> Status {
-    match door.grant_launch(profile, app_id, scope, rom_id, now) {
+    match door.grant_launch(profile, app_id, scope, rom_id) {
         Ok(true) => {
-            if let Ok(roms) = handler(door) {
-                roms.outbox
-                    .push(Out::HeldChanged((profile.to_owned(), scope.to_owned())));
-            }
+            held_changed(door, profile, scope);
             Status::Ok
         }
         Ok(false) => Status::Ok,
         Err(status) => status,
+    }
+}
+
+/// `Manage.EndLaunch` (the adapter checked the caller is root): the launch record and its ROM end
+/// (`Platform::end_launch`). When what the instance holds shrank, every identified connection of
+/// it is told (`HeldChanged`, with the next [`drain`]), as when it grew.
+pub fn end_launch(door: &mut Platform, profile: &str, scope: &str) -> Status {
+    match door.end_launch(profile, scope) {
+        Ok(true) => {
+            held_changed(door, profile, scope);
+            Status::Ok
+        }
+        Ok(false) => Status::Ok,
+        Err(status) => status,
+    }
+}
+
+/// What the instance `scope` of `profile` holds changed: its connections are told with the next
+/// [`drain`] (`HeldChanged`).
+fn held_changed(door: &mut Platform, profile: &str, scope: &str) {
+    if let Ok(roms) = handler(door) {
+        roms.outbox
+            .push(Out::HeldChanged((profile.to_owned(), scope.to_owned())));
     }
 }
 
@@ -1679,7 +1699,7 @@ mod tests {
         /// `Manage.GrantLaunch` of p1's instance `instance` of `app` with the ROM `rom`.
         fn launch(&self, app: &str, instance: &str, rom: &str) -> Status {
             let scope = crate::door::tests::scope_of(app, instance);
-            grant_launch(&mut self.door(), "p1", app, &scope, rom, self.now)
+            grant_launch(&mut self.door(), "p1", app, &scope, rom)
         }
 
         fn answer(&self, request: &str, choice: &str, ids: &[String]) -> Status {
@@ -2382,6 +2402,36 @@ mod tests {
         assert_eq!(t.launch(APP, "1", &entry(3)), Status::InvalidArgument);
         assert!(t.notices().is_empty());
         assert!(t.open(&apps[0], &entry(3)).is_err(), "no swap of the ROM");
+    }
+
+    /// ADR-048 A15 amendment e (RUY-1630): `EndLaunch` takes the launch ROM from the instance,
+    /// and its connections hear `HeldChanged` (the held set shrank); a second one, or one for the
+    /// same scope name in another profile, answers ok and changes nothing of p1's.
+    #[test]
+    fn the_launch_end_takes_the_rom_and_tells_its_instance() {
+        let (t, apps) = setup(&[(1, APP, "1"), (2, APP, "1")]);
+        let scope = crate::door::tests::scope_of(APP, "1");
+        assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
+        t.notices();
+        assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+        assert_eq!(end_launch(&mut t.door(), "p2", &scope), Status::Ok);
+        assert!(t.notices().is_empty(), "p2's end of that scope name");
+        assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+        assert_eq!(end_launch(&mut t.door(), "p1", &scope), Status::Ok);
+        assert_eq!(
+            t.notices(),
+            [Notice::HeldChanged {
+                names: vec![apps[0].name.clone()]
+            }]
+        );
+        assert!(t.list(&apps[0], "held").expect("held").is_empty());
+        assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotAllowed));
+        assert_eq!(end_launch(&mut t.door(), "p1", &scope), Status::Ok);
+        assert!(t.notices().is_empty(), "twice: nothing more");
+        // RUY-1640: the ended launch's scope takes no record again (a grant that landed late).
+        assert_eq!(t.launch(APP, "1", &entry(3)), Status::InvalidArgument);
+        assert!(t.list(&apps[0], "held").expect("held").is_empty());
+        assert!(t.notices().is_empty());
     }
 
     // ---- D1a criterion 5: time, the instance's end, nagging ----
