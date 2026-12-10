@@ -6814,10 +6814,10 @@ assert_case "a non-empty /app/ruyaos" "/app/ruyaos is not an empty folder" "echo
 assert_case "an app without /app/ruyaos" "/app/ruyaos is not an empty folder" "rmdir \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos\""
 assert_case "an extension without libruyakit.so" "no lib/libruyakit.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyakit.so\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
-printf 'org.ruyaos.RomManager\norg.ruyaos.Other\n' > "$fi_/manager-apps2"
+printf 'org.ruyaos.RomManager\ntest.ruyaos.fixture.Other\n' > "$fi_/manager-apps2"
 mk_inst "$fr"
 out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps2")"; rc=$?
-[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a manager-apps id that is not installed" "$out" "org.ruyaos.Other (in manager-apps2) is not installed" || fail "build-installation: a missing manager app passed: $out"
+[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a manager-apps id that is not installed" "$out" "test.ruyaos.fixture.Other (in manager-apps2) is not installed" || fail "build-installation: a missing manager app passed: $out"
 # Modes: only a filesystem that keeps group and world write bits can hold this fixture (the Linux CI; NTFS under Git Bash
 # shows every file 0644), so the check runs where the bits stick and says so where they do not.
 mk_inst "$fr"; chmod 0666 "$fr/repo/config"

@@ -16,6 +16,7 @@
 org.ruyaos.Caller        the D-Bus annotation that marks a method root-only or shell-only (api/dbus/*.xml)
 org.ruyaos.Play.Launcher the first-party extension point that carries the .play launcher (ADR-048, docs/specs/05-play-packages.md)
 org.ruyaos.Play.Runner   the first-party extension point of the .play runners and the runners below it (org.ruyaos.Play.Runner.Wine11)
-org.ruyaos.HelloGame     samples/hello-game, the sample vm-sample-check.sh builds and installs: still under the reserved prefix (RUY-1642 follow-up: it moves with its docs)
+org.ruyaos.RomManager    the first-party app the image's ruyaos installation ships (image/flatpak/first-party, RUY-1643): the installation fixtures of test-vm-checks.sh name it
+org.ruyaos.Platform      the first-party runtime extension (org.ruyaos.Platform, ref runtime/org.ruyaos.Platform/x86_64/0) the same installation ships (RUY-1643)
 org.ruyaos.SpikeGamedata a system bus name of the RUY-1152 ROM-fd spike's stand-in (policy in scripts/spikes/rom-fd/spike-check.sh), served by vm-roms-probe.py: a bus name, not an app id
 org.ruyaos.SpikeDoor     the same spike's second stand-in bus name
