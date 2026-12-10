@@ -102,6 +102,12 @@ Item {
         }
         function part(name) { return findChild(sheet(), name) }
         function rowOf(id) { return findChild(sheet(), "centreRow_" + id) }
+        // The row of the item with that title, once the list has built it: a ListView creates its delegates
+        // lazily, so under load the last rows of a long centre are not there at once (RUY-1580).
+        function rowTitled(title) {
+            tryVerify(() => rowOf(idOf(title)) !== null, 5000, "the centre builds the row of " + title)
+            return rowOf(idOf(title))
+        }
         function itemTitled(title) { return NotificationCentre.items.find(i => i.title === title) }
         function idOf(title) {
             const it = itemTitled(title)
@@ -234,8 +240,7 @@ Item {
             verify(!find("bellBadge").visible, "the badge empties")
             compare(findChild(sheet(), "centreNewCount").text, "2 new")
             verify(findChild(sheet(), "centreNewCount").visible, "it fits before Clear all in English")
-            tryVerify(() => rowOf(idOf("Update ready")) !== null)
-            verify(findChild(rowOf(idOf("Update ready")), "notificationDot").visible, "a new item keeps its dot")
+            verify(findChild(rowTitled("Update ready"), "notificationDot").visible, "a new item keeps its dot")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !centreOpen())
             tryVerify(() => bellFocused(), 2000, "Back goes Home, the focus on the bell")
@@ -262,14 +267,14 @@ Item {
             compare(keys[1], "n:" + idOf("Restarting in 2 minutes"))
             compare(keys[2], "cap:new")
             tryVerify(() => rowFocused("Restarting in 2 minutes"), 2000, "the focus lands on the first pinned item")
-            const pinned = rowOf(idOf("Restarting in 2 minutes"))
+            const pinned = rowTitled("Restarting in 2 minutes")
             verify(findChild(pinned, "notificationPin").visible, "a pinned item shows the pin")
             verify(!findChild(pinned, "notificationDot").visible)
             verify(hintText().indexOf("Clear") < 0, "no Clear on a pinned item: " + hintText())
-            compare(findChild(rowOf(idOf("Just now")), "notificationTime").text, "Just now")
-            compare(findChild(rowOf(idOf("Two minutes ago")), "notificationTime").text, "2 min ago")
-            compare(findChild(rowOf(idOf("Three hours ago")), "notificationTime").text, TimeZone.formatClock(tc.t0 - 3 * 3600000))
-            compare(findChild(rowOf(idOf("Yesterday's")), "notificationTime").text, "Yesterday")
+            compare(findChild(rowTitled("Just now"), "notificationTime").text, "Just now")
+            compare(findChild(rowTitled("Two minutes ago"), "notificationTime").text, "2 min ago")
+            compare(findChild(rowTitled("Three hours ago"), "notificationTime").text, TimeZone.formatClock(tc.t0 - 3 * 3600000))
+            compare(findChild(rowTitled("Yesterday's"), "notificationTime").text, "Yesterday")
             // The pinned item cannot be cleared: Start does nothing to it.
             keyClick(Qt.Key_Menu)
             wait(50)
@@ -286,7 +291,7 @@ Item {
             post("Drive inserted", tc.t0, { source: "devices", actions: [{ id: "settings:storage", label: "Open Settings" }] }, "STICK")
             openCentre()
             tryVerify(() => rowFocused("Drive inserted"))
-            const row = findChild(rowOf(idOf("Drive inserted")), "notificationRow")
+            const row = findChild(rowTitled("Drive inserted"), "notificationRow")
             verify(row.expanded, "the focused row shows its actions")
             compare(findChild(row, "notificationAction_0").color, Theme.primaryFill)
             compare(hintText(), "accept Select, options Clear, back Back, tabPrev_tabNext Sections")
@@ -379,12 +384,12 @@ Item {
             dropToasts()                                         // the toasts only: the keyed state stays
             openCentre()
             tryVerify(() => rowFocused(longTitle))
-            const pinned = findChild(rowOf(idOf(longTitle)), "notificationRow")
+            const pinned = findChild(rowTitled(longTitle), "notificationRow")
             const title = findChild(pinned, "notificationTitle")
             tryVerify(() => title.lineCount === 2, 2000, "two lines: " + title.lineCount)
             verify(!title.truncated, "a pinned title is not cut")
             verify(pinned.height > 112 * tc.shell.u, "the row grew: " + pinned.height)
-            const plainTitle = findChild(findChild(rowOf(idOf("Plain " + longTitle)), "notificationRow"), "notificationTitle")
+            const plainTitle = findChild(findChild(rowTitled("Plain " + longTitle), "notificationRow"), "notificationTitle")
             compare(plainTitle.lineCount, 1, "an ordinary row stays one line")
             verify(plainTitle.truncated, "and elides")
         }
@@ -405,7 +410,7 @@ Item {
             openCentre()
             tryVerify(() => rowFocused("Match found"))
             compare(hintText(), "accept Select, left_right Choose, options Clear, back Back, tabPrev_tabNext Sections")
-            const row = findChild(rowOf(idOf("Match found")), "notificationRow")
+            const row = findChild(rowTitled("Match found"), "notificationRow")
             compare(row.pick, 0)
             keyClick(Qt.Key_Right)
             tryCompare(row, "pick", 1)
@@ -536,7 +541,7 @@ Item {
             clearToasts()
             openCentre()
             tryVerify(() => rowFocused(markup))
-            const row = rowOf(idOf(markup))
+            const row = rowTitled(markup)
             for (const name of ["notificationTitle", "notificationBody"]) {
                 const t = findChild(row, name)
                 compare(t.textFormat, Text.PlainText, name)
