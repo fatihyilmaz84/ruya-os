@@ -1845,7 +1845,7 @@ function Test-KitBoundary {
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1")
     Record "kit boundary lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-kit-boundary.ps1") -SelfTest
-    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename and a source in both modules are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
+    Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename, a source in both modules and a kit file named like a shell singleton are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
 }
 
 # RUY-1613: every QML module of C++ types calls ruya_guard_stale_qmltypes (the Visual Studio generator skips
