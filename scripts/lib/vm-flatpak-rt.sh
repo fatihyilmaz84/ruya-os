@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The test runtime of the VM checks' Flatpak fixtures (RUY-1515), sourced by vm-platform-check.sh,
 # vm-session-check.sh, vm-x11-check.sh and scripts/spikes/rom-fd/spike-check.sh: one place that builds it.
+# Below it, the readers of a running instance's record (fp_*, RUY-1644).
 # A fixture carries what it runs. It never reaches the image's /usr through the host-os filesystem token, because the
 # image's global override denies that token (ADR-048 A15 (i) point 5) and lint-vm-checks.ps1 refuses it.
 #
@@ -70,4 +71,39 @@ rt_add_python() {
 rt_export() {
     printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rt" "$rt" "$rt" > "$RT_WORK/rt/metadata"
     flatpak build-export --runtime "$RT_WORK/repo" "$RT_WORK/rt" stable >/dev/null 2>&1
+}
+
+# The record Flatpak keeps of a running instance (RUY-1644, ADR-048 A15.6): $XDG_RUNTIME_DIR/.flatpak/<instance>/info is
+# the /.flatpak-info the sandbox sees, with the paths it was started from, and bwrapinfo.json beside it names the
+# sandbox's first process. Read from the host, as root, by the checks that ask which installation an app ran from
+# (vm-session-check.sh duplicate-id, vm-platform-check.sh imageinst).
+#   fp_instance_dir <runtime dir> <app id>    the newest running instance's folder ($1/.flatpak/<instance>), nothing when none
+#   fp_info_key <info file> <section> <key>   a key's value ("" when the section or the key is not there)
+#   fp_child_pid <instance folder>            the sandbox's process id (bwrapinfo.json's child-pid), "" until bwrap has written it
+#   fp_ran_from <info file> <app id> <root>   problems, one a line, with where the instance's app was started from:
+#                                             nothing when its app-path is below <root>/app/<app id>/ (the installation's root)
+fp_instance_dir() {
+    local f
+    for f in $(ls -1t "$1"/.flatpak/*/info 2>/dev/null); do
+        if [ "$(fp_info_key "$f" Application name)" = "$2" ]; then dirname "$f"; return 0; fi
+    done
+    return 0
+}
+
+fp_info_key() {
+    awk -v s="[$2]" -v k="$3" '/^\[/ { in_s = ($0 == s); next } in_s && index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$1" 2>/dev/null
+}
+
+fp_child_pid() {
+    sed -n 's/.*"child-pid" *: *\([0-9][0-9]*\).*/\1/p' "$1/bwrapinfo.json" 2>/dev/null | head -1
+}
+
+fp_ran_from() {
+    local app_path
+    app_path="$(fp_info_key "$1" Instance app-path)"
+    case "$app_path" in
+    "$3/app/$2/"*) ;;
+    "") echo "the instance record has no app-path" ;;
+    *) echo "app-path is '$app_path', not below $3/app/$2/" ;;
+    esac
 }

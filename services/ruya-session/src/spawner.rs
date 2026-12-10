@@ -2343,24 +2343,27 @@ mod tests {
 
     #[test]
     fn a_run_names_the_installation_its_app_comes_from() {
-        // ADR-048 A15.6: `--installation=ruyaos` exactly for the ids `installation_for` gives the
-        // image installation (none until RUY-1368 creates it: ruya_flatpak pins that answer).
-        for app in [
-            "org.ruyaos.Racer",
-            "org.ruyaos.RomManager",
-            "com.valvesoftware.Steam",
-            "play.com.example.hop",
+        // ADR-048 A15.6: `--installation=ruyaos` exactly for the ids under the image's namespace,
+        // `--system` for every other id, and never both options.
+        for (app, option) in [
+            ("org.ruyaos.Racer", "--installation=ruyaos"),
+            ("org.ruyaos.RomManager", "--installation=ruyaos"),
+            ("com.valvesoftware.Steam", "--system"),
+            ("play.com.example.hop", "--system"),
+            ("test.ruyaos.fixture.Racer", "--system"),
         ] {
             let args = crate::app_run::flatpak_command(app, &[], &[])
                 .expect("valid")
                 .argv;
             let run = args.iter().position(|a| a == "run").expect("flatpak run");
             assert_eq!(args[run + 1], installation_for(app).option(), "{app}");
-            // Today: every id from the system installation, no other installation named.
-            assert_eq!(args[run + 1], "--system", "{app}");
-            assert!(
-                !args.iter().any(|a| a.starts_with("--installation")),
-                "{app}"
+            assert_eq!(args[run + 1], option, "{app}");
+            assert_eq!(
+                args.iter()
+                    .filter(|a| *a == "--system" || a.starts_with("--installation"))
+                    .count(),
+                1,
+                "{app}: {args:?}"
             );
         }
     }

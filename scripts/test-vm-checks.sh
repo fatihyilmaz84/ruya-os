@@ -6933,6 +6933,337 @@ out="$(fp_run FAKE_NO_REPO=1)"; rc=$?
 [ "$rc" != 0 ] && [ ! -e "$fpr/tree/output/flatpak-repo.key" ] && expect_contains "lib-flatpak-repo: a run that leaves no repository fails" "$out" "has no repository after the build" \
     || fail "lib-flatpak-repo: a run without a repository passed: exit $rc, $out"
 
+#@@ section image-installation
+# RUY-1644 (ADR-048 A15.6): the readers of a running instance's record (lib/vm-flatpak-rt.sh fp_*), and the two checks that
+# ask which installation an app ran from: vm-session-check.sh duplicate-id (an image app's id installed in /var as well:
+# the image's copy runs, Library1 lists it once) and vm-platform-check.sh imageinst (the installation's file, remotes,
+# refs and labels, the Platform1 launch of the image app, read-only update/repair/uninstall, a /var runtime of the same
+# ref, no AVC). One fake over flatpak, busctl, systemd-run, journalctl, getent, id and ls (-dLZ) and a fake image
+# installation on disk; FAKE_BUG breaks one fact.
+echo "== the image's installation: fp_* readers, vm-session-check.sh duplicate-id, vm-platform-check.sh imageinst (RUY-1644) =="
+ii="$tmp/imginst"; mkdir -p "$ii/bin" "$ii/run/1001/.flatpak" "$ii/proc" "$ii/work" "$ii/swork" "$ii/home" "$ii/state"
+ii_app=org.ruyaos.RomManager
+printf '%s' "$ii" > "$ii/shown.path"
+ii_root="$ii/root"
+mkdir -p "$ii_root/repo/refs/heads/app/$ii_app/x86_64" "$ii_root/app/$ii_app/x86_64/stable/c0/files/bin" "$ii_root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files"
+echo c0 > "$ii_root/repo/refs/heads/app/$ii_app/x86_64/stable"; echo x > "$ii_root/app/$ii_app/x86_64/stable/c0/files/bin/rom-manager"
+printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$ii_root/repo/config"
+# The conf and the manager door's list are the repository's own files (the checks read them as the image has them).
+sed "s|^Path=.*|Path=$ii_root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$ii/ruyaos.conf"
+cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-apps"
+cat > "$ii/fake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+ii = os.environ["FAKE_II"]
+root = ii + "/root"
+# What the fake prints is the checks' own path (a native python on Windows rewrites an environment path to C:/...).
+shown = open(ii + "/shown.path").read()
+APP = "org.ruyaos.RomManager"
+REMOTE_PLAT, REMOTE_SESS = "ruya-platform-test", "ruyaos-session-test"
+SHADOW = "runtime/org.fedoraproject.KDE6Platform/x86_64/f44"
+line = " ".join(args)
+def flag(name):
+    return os.path.exists(ii + "/state/" + name)
+def set_flag(name, on):
+    path = ii + "/state/" + name
+    if on:
+        open(path, "w").write("1")
+    elif os.path.exists(path):
+        os.remove(path)
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(text)
+if tool == "flatpak":
+    verb = args[0]
+    image = "--installation=ruyaos" in args
+    if verb == "list":
+        if image and "--columns=ref" in args:
+            refs = ["runtime/org.fedoraproject.KDE6Platform/x86_64/f44", "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44",
+                    "runtime/org.ruyaos.Platform/x86_64/0", "app/%s/x86_64/stable" % APP]
+            if "list_missing" in bugs:
+                refs.pop(1)
+            if "list_extra" in bugs:
+                refs.append("runtime/org.example.Extra/x86_64/1")
+            print("\n".join(refs))
+        elif image:
+            print(APP + "\tROM Manager")
+        elif flag("dup"):
+            print(APP + "\t" + REMOTE_SESS)
+        sys.exit(0)
+    if verb == "remotes":
+        if "remote" in bugs:
+            print("ruyaos-remote")
+        sys.exit(0)
+    if verb == "update":
+        if "mutate" in bugs:
+            put(root + "/repo/refs/heads/new", "x")
+        print("Nothing to do.")
+        sys.exit(0)
+    if verb == "repair":
+        print("error: Failed to ostree fsck: Read-only file system")
+        sys.exit(1)
+    if verb == "uninstall" and image:
+        if "uninstall_ok" in bugs:
+            os.remove("%s/app/%s/x86_64/stable/c0/files/bin/rom-manager" % (root, APP))
+            sys.exit(0)
+        print("error: Failed to remove %s: Read-only file system" % APP)
+        sys.exit(1)
+    if verb == "uninstall":
+        if "leftover" not in bugs:
+            set_flag("dup", False)
+        set_flag("shadow", False) if SHADOW in args else None
+        sys.exit(0)
+    if verb == "info":
+        if image:
+            sys.exit(1 if "no_app" in bugs or "no_image" in bugs else 0)
+        if "--show-origin" in args:
+            if flag("shadow"):
+                print(REMOTE_PLAT)
+                sys.exit(0)
+            sys.exit(1)
+        sys.exit(0 if flag("dup") and args[-1] == APP else 1)
+    if verb == "install":
+        if SHADOW in args:
+            if "shadow_fail" in bugs:
+                print("error: no such remote")
+                sys.exit(1)
+            set_flag("shadow", True)
+        elif APP in args:
+            if "install_fail" in bugs:
+                sys.exit(1)
+            set_flag("dup", True)
+        sys.exit(0)
+    sys.exit(0)  # remote-add, remote-delete, build-export, build-finish, override
+if tool == "systemd-run":
+    # h.2: the image's app started as the profile user, printing its record from inside the sandbox.
+    if "probe_dead" in bugs:
+        print("error: bwrap: no runtime")
+        sys.exit(1)
+    for p in ['"/run"', '"/var/run"', '"/usr/share/ruyaos/flatpak/no-user"']:
+        print("F: Not replacing %s with tmpfs, as it is reserved" % p)
+    runtime = shown + "/root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files"
+    if flag("shadow") and "shadow_loses" not in bugs:
+        runtime = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files"
+    print("info app-path=%s/root/app/%s/x86_64/stable/c0/files" % (shown, APP))
+    print("info runtime-path=" + runtime)
+    print("probe end")
+    sys.exit(0)
+if tool == "busctl":
+    if "get-property" in args:
+        print('s "p1"')
+    elif "ListProfiles" in args:
+        print('a(ssssb) 1 "p1" "Player One" "#aabbcc" "admin" true')
+    elif "SwitchTo" in args:
+        print('suu "ok" 0 0')
+    elif "Launch" in args:
+        if "launch_fail" in bugs:
+            print('ss "launch-failed" ""')
+            sys.exit(0)
+        n = int(open(ii + "/state/n").read()) + 1 if flag("n") else 1
+        put(ii + "/state/n", str(n))
+        inst = "%09d" % (100000000 + n)
+        unit = "ruya-app-ruya-p1-%s.service" % APP
+        put(ii + "/state/running", unit)
+        app_path = "%s/root/app/%s/x86_64/stable/c0/files" % (shown, APP)
+        runtime = "%s/root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files" % shown
+        if "app_var" in bugs or "dup_ran" in bugs:
+            app_path = "/var/lib/flatpak/app/%s/x86_64/stable/c9/files" % APP
+        if "runtime_var" in bugs:
+            runtime = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files"
+        sockets = "wayland;" + ("session-bus;" if "ctx_socket" in bugs else "")
+        fs = ("host;" if "ctx_host" in bugs else "") + "/run/ruya-ui:ro;"
+        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, sockets, fs)
+        if "ctx_talk" in bugs:
+            text += "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"
+        if "no_record" not in bugs:
+            put("%s/run/1001/.flatpak/%s/info" % (ii, inst), text)
+            if "no_child" not in bugs:
+                put("%s/run/1001/.flatpak/%s/bwrapinfo.json" % (ii, inst), '{\n  "pid": 4241,\n  "child-pid": 4242\n}\n')
+                if "no_qmldir" not in bugs:
+                    put(ii + "/proc/4242/root/app/ruyaos/qml/RuyaKit/qmldir", "module RuyaKit\n")
+        if "dup_ran" in bugs:
+            put(ii + "/home/.var/app/%s/data/duplicate-id-ran" % APP, "ran\n")
+        print('ss "ok" "%s"' % unit)
+    elif "Stop" in args:
+        if "stop_stuck" not in bugs:
+            set_flag("running", False)
+            base = ii + "/run/1001/.flatpak"
+            for d in os.listdir(base):
+                for f in os.listdir(base + "/" + d):
+                    os.remove(base + "/" + d + "/" + f)
+                os.rmdir(base + "/" + d)
+        print('s "ok"')
+    elif "ListRunning" in args:
+        print('aa{sv} 1 1 "instance" s "%s"' % open(ii + "/state/running").read() if flag("running") else "aa{sv} 0")
+    elif "ListItems" in args:
+        def s(v):
+            return {"type": "s", "data": v}
+        title = APP if "dup_wrongtitle" in bugs else "ROM Manager"
+        inst = [{"id": s("flatpak:" + APP), "source": s("flatpak")}]
+        if "dup_twoinst" in bugs:
+            inst.append({"id": s("flatpak:" + APP), "source": s("flatpak")})
+        rec = {"id": s("flatpak:" + APP), "title": s(title), "source": s("flatpak"), "installations": {"type": "aa{sv}", "data": inst}}
+        recs = [rec] + ([dict(rec)] if "dup_two" in bugs else [])
+        print(json.dumps({"type": "aa{sv}", "data": [recs]}))
+    sys.exit(0)
+if tool == "journalctl":
+    if "-b" in args and "--since" in args and "avc" in bugs:
+        print("type=AVC msg=audit(1.2:3): avc:  denied  { read } for  pid=1 comm=\"flatpak\" name=\"app\" scontext=a tcontext=b tclass=dir")
+    sys.exit(0)
+if tool == "getent":
+    print("ruya-p1:x:1001:1001:RuyaOS profile:%s/home:/usr/sbin/nologin" % shown)
+    sys.exit(0)
+if tool == "id":
+    print("1001")
+    sys.exit(0)
+if tool == "ls":
+    # ls -dLZ <path>: the SELinux label first. Anything else is the real ls.
+    if "-dLZ" in args:
+        p = args[-1]
+        print("%s %s" % ("system_u:object_r:unlabeled_t:s0" if "label" in bugs and p.endswith("/app") else "system_u:object_r:lib_t:s0", p))
+        sys.exit(0)
+    os.execv(os.environ["FAKE_REAL_LS"], ["ls"] + args)
+PYEOF
+for t in flatpak busctl systemd-run journalctl getent ls; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$ii/fake.py" "$t" > "$ii/bin/$t"; chmod +x "$ii/bin/$t"
+done
+# id -u <the profile user> is 1001 (the guest has the user, a host does not); anything else is the real id.
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$ii/bin/id"
+printf '#!/bin/sh\nexit 0\n' > "$ii/bin/ldd"
+chmod +x "$ii/bin/id" "$ii/bin/ldd"
+ii_env() { # <command...>: runs it with the fake image installation
+    env FAKE_II="$ii" FAKE_REAL_LS="$(command -v ls)" RT_SRC_ROOT="$rtroot/src" \
+        PLAT_IMAGE_ROOT="$ii_root" PLAT_IMAGE_CONF="$ii/ruyaos.conf" PLAT_MANAGER_APPS="$ii/manager-apps" PLAT_RUN_USER="$ii/run" PLAT_PROC="$ii/proc" PLAT_WORK="$ii/work" \
+        SESSION_IMAGE_CONF="$ii/ruyaos.conf" SESSION_WORK="$ii/swork" SESSION_RUN_USER="$ii/run" \
+        PATH="$ii/bin:$shims:$PATH" "$@" 2>&1
+}
+ii_reset() { rm -rf "$ii/state" "$ii/run/1001/.flatpak" "$ii/home/.var" "$ii/proc/4242"; mkdir -p "$ii/state" "$ii/run/1001/.flatpak"; }
+
+# --- the fp_* readers of lib/vm-flatpak-rt.sh
+fpd="$tmp/fp"; mkdir -p "$fpd/.flatpak/100" "$fpd/.flatpak/200" "$fpd/.flatpak/300"
+printf '[Application]\nname=org.example.One\n\n[Instance]\napp-path=/usr/lib/ruyaos/flatpak/app/org.example.One/x86_64/stable/c/files\nruntime-path=/r\n' > "$fpd/.flatpak/100/info"
+printf '[Application]\nname=org.example.Two\n\n[Instance]\napp-path=/var/lib/flatpak/app/org.example.Two/x86_64/stable/c/files\nextra-args=--foo\n\n[Context]\nfilesystems=host;/run/x:ro;\n' > "$fpd/.flatpak/200/info"
+printf '[Application]\nname=org.example.One\n\n[Instance]\napp-path=/var/lib/flatpak/app/org.example.One/x86_64/stable/c/files\n' > "$fpd/.flatpak/300/info"
+printf '{\n  "pid": 7,\n  "child-pid": 4242\n}\n' > "$fpd/.flatpak/200/bwrapinfo.json"
+touch -d '2026-01-01 00:00:00' "$fpd/.flatpak/100/info" "$fpd/.flatpak/200/info"; touch -d '2026-01-02 00:00:00' "$fpd/.flatpak/300/info"
+fp() { ( . "$here/lib/vm-flatpak-rt.sh"; "$@" ); }
+[ "$(fp fp_instance_dir "$fpd" org.example.Two)" = "$fpd/.flatpak/200" ] && pass "fp_instance_dir: the folder of the app's instance" || fail "fp_instance_dir of org.example.Two: '$(fp fp_instance_dir "$fpd" org.example.Two)'"
+[ "$(fp fp_instance_dir "$fpd" org.example.One)" = "$fpd/.flatpak/300" ] && pass "fp_instance_dir: the newest of two instances of an app" || fail "fp_instance_dir of org.example.One: '$(fp fp_instance_dir "$fpd" org.example.One)'"
+[ -z "$(fp fp_instance_dir "$fpd" org.example.Thr)" ] && [ -z "$(fp fp_instance_dir "$tmp/nowhere" org.example.One)" ] && pass "fp_instance_dir: nothing for an app that does not run or a folder that is not there" || fail "fp_instance_dir answered for an app that does not run"
+[ -z "$(fp fp_instance_dir "$fpd" org.example)" ] && pass "fp_instance_dir: an id that only starts like another's is not it" || fail "fp_instance_dir matched a prefix of an id"
+[ "$(fp fp_info_key "$fpd/.flatpak/200/info" Instance extra-args)" = "--foo" ] && [ "$(fp fp_info_key "$fpd/.flatpak/200/info" Context filesystems)" = 'host;/run/x:ro;' ] \
+    && pass "fp_info_key: a key of a section, with its value as it is" || fail "fp_info_key: a value is not read"
+[ -z "$(fp fp_info_key "$fpd/.flatpak/100/info" Instance extra-args)" ] && [ -z "$(fp fp_info_key "$fpd/.flatpak/100/info" Context app-path)" ] && [ -z "$(fp fp_info_key "$tmp/none" Instance x)" ] \
+    && pass "fp_info_key: nothing for a key of another section, a key that is not there or a file that is not there" || fail "fp_info_key answered for a key it does not have"
+[ "$(fp fp_child_pid "$fpd/.flatpak/200")" = 4242 ] && [ -z "$(fp fp_child_pid "$fpd/.flatpak/100")" ] && pass "fp_child_pid: bwrapinfo.json's child-pid, nothing before it is written" || fail "fp_child_pid: '$(fp fp_child_pid "$fpd/.flatpak/200")'"
+img=/usr/lib/ruyaos/flatpak
+[ -z "$(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One $img)" ] && pass "fp_ran_from: an app-path below the installation's app/<id>/ is no problem" || fail "fp_ran_from: a good record is a problem: $(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One $img)"
+out="$(fp fp_ran_from "$fpd/.flatpak/300/info" org.example.One $img)"
+expect_contains "fp_ran_from: an app-path in /var is a problem" "$out" "app-path is '/var/lib/flatpak/app/org.example.One/x86_64/stable/c/files', not below $img/app/org.example.One/"
+expect_contains "fp_ran_from: another installation's root is not the app's" "$(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One /var/lib/flatpak)" "not below /var/lib/flatpak/app/org.example.One/"
+printf '[Instance]\nruntime-path=/r\n' > "$fpd/noapp.info"
+expect_contains "fp_ran_from: a record with no app-path is a problem" "$(fp fp_ran_from "$fpd/noapp.info" org.example.One $img)" "the instance record has no app-path"
+expect_contains "fp_ran_from: a missing file is a problem" "$(fp fp_ran_from "$tmp/none" org.example.One $img)" "the instance record has no app-path"
+expect_contains "fp_ran_from: a sibling app's folder is not the app's" "$(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.On $img)" "not below $img/app/org.example.On/"
+
+# --- dup_listed (vm-session-check.sh): the judge of Library1's ListItems for an id two installations hold
+dlsrc="$tmp/duplisted.sh"
+sed -n '/^# --- dup_listed begin/,/^# --- dup_listed end/p' "$here/vm-session-check.sh" > "$dlsrc"
+[ -s "$dlsrc" ] && pass "vm-session-check.sh has the dup_listed block" || fail "no dup_listed block in vm-session-check.sh"
+dl() { # <app id> <title>: a ListItems reply on stdin
+    bash -c ". '$dlsrc'; dup_listed \"\$1\" \"\$2\"" _ "$1" "$2"
+}
+jl() { # <reply JSON of ListItems built by the fake>
+    FAKE_II="$ii" FAKE_BUG="$1" "$realpy" "$ii/fake.py" busctl --json=short call x y z ListItems
+}
+[ "$(jl "" | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')" = PASS ] && pass "dup_listed: one record, one installation, the image copy's title" || fail "dup_listed on a good reply: $(jl "" | dl org.ruyaos.RomManager "ROM Manager")"
+for case in "dup_two:2 records hold flatpak:org.ruyaos.RomManager" "dup_twoinst:holds 2 installations, want 1" "dup_wrongtitle:is titled 'org.ruyaos.RomManager', the image copy is 'ROM Manager'"; do
+    out="$(jl "${case%%:*}" | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
+    expect_contains "dup_listed: ${case%%:*} FAILs" "$out" "FAIL: "
+    expect_contains "dup_listed: ${case%%:*} says why" "$out" "${case#*:}"
+done
+out="$(printf '{"type":"aa{sv}","data":[[]]}' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
+expect_contains "dup_listed: no record at all FAILs" "$out" "0 records hold flatpak:org.ruyaos.RomManager"
+out="$(echo 'not json' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
+expect_contains "dup_listed: no ListItems reply FAILs" "$out" "FAIL: no ListItems reply"
+
+# --- vm-session-check.sh duplicate-id
+dupid() { ii_reset; ii_env bash "$here/vm-session-check.sh" duplicate-id; }
+out="$(dupid)"
+for want in "PASS: $ii_app is installed in the image's installation ($ii_root)" "PASS: profile p1" "PASS: p1 signed in" "PASS: repository built" "PASS: both installations hold $ii_app" \
+    "PASS: the instance ran from the image's copy: app-path is below $ii_root/app/$ii_app/" "PASS: the /var copy never ran" "PASS: ListItems holds flatpak:$ii_app once, titled 'ROM Manager'" \
+    "PASS: the image's copy of $ii_app is still there" "info: app-path=$ii_root/app/$ii_app/x86_64/stable/c0/files"; do
+    expect_contains "duplicate-id: $want" "$out" "$want"
+done
+expect_lacks "duplicate-id: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$ii/state/dup" ] && pass "duplicate-id: the /var copy is uninstalled at the end" || fail "duplicate-id: the /var copy is still installed"
+for case in "no_image:FAIL: $ii_app is not in the image's installation" "install_fail:FAIL: flatpak install of the /var copy failed" \
+    "launch_fail:FAIL: Launch of $ii_app" "no_record:FAIL: no instance record of $ii_app" "app_var:FAIL: the instance did not run from the image's copy: app-path is '/var/lib/flatpak/app/$ii_app/" \
+    "dup_ran:FAIL: the /var copy ran" "dup_two:FAIL: ListItems: 2 records hold flatpak:$ii_app" "dup_twoinst:FAIL: ListItems: flatpak:$ii_app holds 2 installations" \
+    "dup_wrongtitle:FAIL: ListItems: flatpak:$ii_app is titled" "leftover:FAIL: still installed from ruyaos-session-test: $ii_app"; do
+    ii_reset
+    out="$(FAKE_BUG="${case%%:*}" ii_env bash "$here/vm-session-check.sh" duplicate-id)"
+    expect_contains "duplicate-id: ${case%%:*} FAILs" "$out" "${case#*:}"
+done
+grep -q 'fp_ran_from "\$dir/info" "\$image_app" "\$image_root"' "$here/vm-session-check.sh" && grep -q 'dup_listed "\$image_app" "\$image_title"' "$here/vm-session-check.sh" \
+    && pass "duplicate-id judges with fp_ran_from and dup_listed" || fail "vm-session-check.sh duplicate-id does not use fp_ran_from and dup_listed"
+
+# --- vm-platform-check.sh imageinst
+imginst() { ii_reset; ii_env bash "$here/vm-platform-check.sh" imageinst; }
+out="$(imginst)"
+for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_root" "PASS: the installation has no remote" "PASS: its repo/config names no remote" "PASS: it ships no overrides/" \
+    "PASS: it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: app/$ii_app/x86_64/stable runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0" \
+    "PASS: $ii_root is system_u:object_r:lib_t:s0" "PASS: $ii_root/app/$ii_app/current is system_u:object_r:lib_t:s0" "PASS: Launch $ii_app: ruya-app-ruya-p1-$ii_app.service" \
+    "info: [Instance] app-path=$ii_root/app/$ii_app/x86_64/stable/c0/files" "info: [Instance] extra-args=(none)" "info: [Instance] original-app-path=(none)" \
+    "PASS: app-path is below $ii_root/app/$ii_app/" "PASS: runtime-path is below $ii_root/runtime/" "PASS: /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid 4242)" \
+    "PASS: no permission the global override withdraws is in the app's effective context" "PASS: the instance ended through Session1 Stop" \
+    "info: flatpak update --installation=ruyaos -y --noninteractive: exit 0, Nothing to do." "info: flatpak repair --installation=ruyaos : exit 1, error: Failed to ostree fsck: Read-only file system" \
+    "PASS: after update, repair and uninstall the refs and the apps' folders hash as before" "PASS: $ii_app is still installed" \
+    "PASS: a runtime of the image's own ref (runtime/org.fedoraproject.KDE6Platform/x86_64/f44) is installed in /var" "PASS: the image's app starts with that runtime in /var" \
+    "info: with runtime/org.fedoraproject.KDE6Platform/x86_64/f44 in /var, the image's app gets runtime-path=/var/lib/flatpak/runtime/" "PASS: h.2: a /var runtime of the same ref wins over the image's" \
+    "PASS: no AVC denial since the check began" "ALL CHECKS PASSED"; do
+    expect_contains "platform imageinst: $want" "$out" "$want"
+done
+expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$ii/state/shadow" ] && pass "platform imageinst: the /var runtime is removed at the end" || fail "platform imageinst: the /var runtime is still installed"
+out="$(FAKE_BUG=shadow_loses imginst)"
+expect_contains "platform imageinst: an image runtime that wins is recorded as well" "$out" "PASS: h.2: the image's own runtime wins"
+for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'" "list_missing:FAIL: flatpak list --installation=ruyaos: '" "list_extra:FAIL: flatpak list --installation=ruyaos: '" \
+    "label:FAIL: $ii_root/app is 'system_u:object_r:unlabeled_t:s0', want a lib_t label" "launch_fail:FAIL: Launch of $ii_app" "no_record:FAIL: no instance record of $ii_app" \
+    "app_var:FAIL: the instance's record: app-path is '/var/lib/flatpak/app/$ii_app/" "runtime_var:FAIL: runtime-path is '/var/lib/flatpak/runtime/" "no_qmldir:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox" \
+    "no_child:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox (child pid 'none'" "ctx_host:FAIL: the app's effective context grants what the global override withdraws: filesystem host" \
+    "ctx_socket:FAIL: the app's effective context grants what the global override withdraws: socket session-bus" "ctx_talk:FAIL: the app's effective context grants what the global override withdraws: talk-name org.freedesktop.Flatpak" \
+    "stop_stuck:FAIL: ruya-app-ruya-p1-$ii_app.service is still in ListRunning 15 s after Stop" "mutate:FAIL: update, repair or uninstall changed the refs or the apps' folders" \
+    "uninstall_ok:FAIL: flatpak uninstall of $ii_app from the image's installation succeeded" "no_app:FAIL: $ii_app is gone from the installation" "shadow_fail:FAIL: cannot install a runtime of the image's own ref into /var" \
+    "probe_dead:FAIL: the image's app did not run with a /var runtime of its ref" "avc:FAIL: 1 AVC denial(s) since the check began"; do
+    out="$(FAKE_BUG="${case%%:*}" imginst)"
+    expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# What a file of the installation can say wrong: the conf, the repo's remote, an overrides folder.
+cp "$ii/ruyaos.conf" "$ii/ruyaos.conf.good"
+printf 'Priority=1\n' >> "$ii/ruyaos.conf"
+expect_contains "platform imageinst: a conf with another key FAILs" "$(imginst)" "FAIL: $ii/ruyaos.conf: '"
+cp "$ii/ruyaos.conf.good" "$ii/ruyaos.conf"
+printf '[remote "origin"]\nurl=x\n' >> "$ii_root/repo/config"
+expect_contains "platform imageinst: a remote in repo/config FAILs" "$(imginst)" "FAIL: $ii_root/repo/config: 1 remote section(s)"
+printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$ii_root/repo/config"
+mkdir -p "$ii_root/overrides"; echo '[Context]' > "$ii_root/overrides/global"
+expect_contains "platform imageinst: an overrides folder FAILs" "$(imginst)" "FAIL: $ii_root/overrides exists"
+rm -rf "$ii_root/overrides"
+# The script's own constants are the repository's: the conf (the good run above reads the repository's file with its Path
+# line moved, so its other lines are the ones the script expects), the root, the refs and the apps' branch.
+grep -q '^image_root="${PLAT_IMAGE_ROOT:-/usr/lib/ruyaos/flatpak}"$' "$here/vm-platform-check.sh" && grep -q '^pub const IMAGE_ROOT: &str = "/usr/lib/ruyaos/flatpak";$' "$here/../services/ruya-flatpak/src/lib.rs" \
+    && pass "platform imageinst: its image root is ruya_flatpak's IMAGE_ROOT" || fail "vm-platform-check.sh image_root and ruya_flatpak's IMAGE_ROOT disagree"
+for ref in runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44; do
+    grep -q "^$ref ship " "$here/../image/flatpak/pins" && grep -qF "$ref" "$here/vm-platform-check.sh" && pass "platform imageinst: the ref $ref is one of image/flatpak/pins (ship)" || fail "platform imageinst: $ref is not a shipped pin the script names"
+done
+grep -q '"org.ruyaos.Platform": {' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" && grep -q '"version": "0"' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" && grep -q '"branch": "stable"' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" \
+    && grep -q 'runtime/org.ruyaos.Platform/x86_64/0' "$here/vm-platform-check.sh" && grep -q '^image_branch=stable$' "$here/vm-platform-check.sh" \
+    && pass "platform imageinst: the extension's version and the apps' branch are the manifests'" || fail "platform imageinst: the extension ref or the apps' branch differ from the manifests"
+
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).
 echo "$fails" > "$VMT_RESULT"
