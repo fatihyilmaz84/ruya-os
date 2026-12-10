@@ -232,7 +232,7 @@ mod serve {
     use async_executor::Executor;
     use ruya_platform::dbus::{watch_names, BUS_NAME, OBJECT_PATH};
     use ruya_platform::mock::{
-        self, LinuxProcesses, MockGameData, Scenario, APP_ENV, MOCK_BUS_NAME, MOCK_PATH,
+        self, Instances, LinuxProcesses, MockGameData, Scenario, APP_ENV, MOCK_BUS_NAME, MOCK_PATH,
     };
     use ruya_platform::roms_dbus::watch_requests;
     use ruya_platform::store::Store;
@@ -252,9 +252,9 @@ mod serve {
         let scenario_file = scenario_file.ok_or(super::USAGE)?;
         let text = std::fs::read_to_string(&scenario_file)
             .map_err(|e| format!("{}: {e}", scenario_file.display()))?;
-        let scenario = Arc::new(
+        let scenario = Arc::new(Instances::new(
             Scenario::parse(&text).map_err(|e| format!("{}: {e}", scenario_file.display()))?,
-        );
+        ));
         // A member's `file` is relative to the scenario file's folder.
         let base = scenario_file
             .parent()
@@ -299,7 +299,7 @@ mod serve {
     }
 
     fn serve(
-        scenario: Arc<Scenario>,
+        scenario: Arc<Instances>,
         state: &std::path::Path,
         base: &std::path::Path,
     ) -> Result<(), Box<dyn Error>> {
