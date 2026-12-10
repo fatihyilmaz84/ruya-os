@@ -21,8 +21,9 @@
 #        CAP_DAC_READ_SEARCH (open_by_handle_at opens a file by handle past any mount hiding), its
 #        SystemCallFilter= is an allow list naming neither @privileged nor open_by_handle_at (as
 #        written; the VM check reads systemd's expansion of the groups);
-#   3. no unit but the owner has a BindPaths= or BindReadOnlyPaths= source at, above or below the path
-#      or an alias (a bind would show the directory somewhere else);
+#   3. no unit but the owner has a BindPaths= or BindReadOnlyPaths= source, or a ReadWritePaths= entry,
+#      at, above or below the path or an alias (a bind would show the directory somewhere else, a
+#      ReadWritePaths= would open it for writing: RUY-1421, ruya-romfetch@ writes nothing of the ROMs);
 #   4. the owner unit exists and does not hide it;
 #   5. when the entry names a "user" (ADR-049: ruya-profiles holds the PIN hashes as its own user), the
 #      owner unit runs as that user (its last User=), its CapabilityBoundingSet= is empty (set, and the
@@ -40,6 +41,9 @@
 #   7. every "no_exec" entry (unit, source, reason: a helper that parses somebody else's bytes, the ROM
 #      import helper ruya-romimport@, RUY-1309) has a reason and its unit in systemd/system, and its
 #      source passes rule 6's two checks: it starts no program and makes itself non-dumpable.
+#   8. when the entry has "private_network": true (the ROM collection's owner ruya-gamedata, whose
+#      only network is the helper ruya-romfetch@, ADR-048 A14, RUY-1421), the owner's last
+#      PrivateNetwork= is yes, a drop-in counted (unset or no: it could reach the network).
 # A new root unit is covered without a list to edit: it fails here until it carries the line.
 # -SelfTest proves each rule on a temporary tree.
 #
@@ -225,6 +229,11 @@ function Find-PrivateStateProblems([string]$root) {
                 }
             }
         }
+        if ($e.private_network -eq $true -and $ownerUnit.Count -gt 0) {
+            # Rule 8: the owner has no network (its last PrivateNetwork= is yes, a drop-in counted).
+            $net = Get-Last (Get-ServiceSettings $ownerUnit[0].FullName) "PrivateNetwork"
+            if ($net -notmatch '^(yes|true|1|on)$') { $out.Add("$($owner): PrivateNetwork= is $(if ($net) { "'$net'" } else { 'unset' }), want yes as the last assignment (the owner of $path has no network)") }
+        }
         if ($e.source) {
             # Rule 6: the owner starts no program and is not dumpable.
             foreach ($p in @(Get-SourceProblems $root ([string]$e.source) $owner "the owner of $path runs none (ADR-049)")) { $out.Add($p) }
@@ -237,11 +246,14 @@ function Find-PrivateStateProblems([string]$root) {
                 if (@($hidden | Where-Object { Test-Covers $_.TrimStart('-').TrimStart('+') $path }).Count -gt 0) { $out.Add("$($u.Name): hides its own private state $path") }
                 continue
             }
-            foreach ($key in "BindPaths", "BindReadOnlyPaths") {
+            foreach ($key in "BindPaths", "BindReadOnlyPaths", "ReadWritePaths") {
                 foreach ($b in @(Get-PathList $settings $key)) {
                     $src = ($b.TrimStart('-').TrimStart('+') -split ':')[0]
                     foreach ($p in @($path) + $aliases) {
-                        if ((Test-Covers $src $p) -or (Test-Covers $p $src)) { $out.Add("$($u.Name): $key=$b shows $p somewhere else ($owner's alone)") }
+                        if ((Test-Covers $src $p) -or (Test-Covers $p $src)) {
+                            $what = $(if ($key -eq "ReadWritePaths") { "makes $p writable" } else { "shows $p somewhere else" })
+                            $out.Add("$($u.Name): $key=$b $what ($owner's alone)")
+                        }
                     }
                 }
             }
@@ -310,6 +322,10 @@ if ($SelfTest) {
         & $unit "ruya-inverted.service" @("CapabilityBoundingSet=~CAP_SYS_ADMIN", $hide)
         & $unit "ruya-stale.service" @("CapabilityBoundingSet=", $hide)
         & $unit "ruya-bind.service" @("User=ruya-bind", "BindReadOnlyPaths=/var/lib/x:/mnt/x")
+        # Rule 3 (RUY-1421): a ReadWritePaths= or BindPaths= at or below the path is reported; a sibling folder is not.
+        & $unit "ruya-rw.service" @("User=ruya-rw", "ReadWritePaths=/var/lib/x/secret/sub")
+        & $unit "ruya-bindrw.service" @("User=ruya-bindrw", "BindPaths=/var/lib/x/secret:/mnt/x")
+        & $unit "ruya-rwsibling.service" @("User=ruya-rwsibling", "ReadWritePaths=/var/lib/x/secretstage /var/lib/y")
         # Ambient capabilities: CAP_SYS_PTRACE reads (and, in the bounding set, is unlisted); "~" holds all it does not name.
         & $unit "ruya-ambptrace.service" @("User=ruya-a", "AmbientCapabilities=CAP_SYS_PTRACE", "CapabilityBoundingSet=CAP_SYS_PTRACE")
         & $unit "ruya-ambtilde.service" @("User=ruya-a", "AmbientCapabilities=~CAP_CHOWN", "CapabilityBoundingSet=")
@@ -321,12 +337,12 @@ if ($SelfTest) {
         & $unit "ruya-dacpriv.service" @("CapabilityBoundingSet=CAP_DAC_READ_SEARCH", $hide, "SystemCallFilter=@system-service @privileged")
         & $unit "ruya-dacobh.service" @("CapabilityBoundingSet=CAP_DAC_READ_SEARCH", $hide, "SystemCallFilter=@system-service open_by_handle_at")
         & $unit "ruya-dacdeny.service" @("CapabilityBoundingSet=CAP_DAC_READ_SEARCH", $hide, "SystemCallFilter=~@mount")
-        $want = @("ruya-allcaps.service", "ruya-bind.service", "ruya-caps.service", "ruya-caps.service", "ruya-caps.service", "ruya-inverted.service", "ruya-noalias.service", "ruya-optional.service", "ruya-ptrace.service", "ruya-reset.service", "ruya-reset.service", "ruya-root.service", "ruya-root.service", "ruya-rootuser.service", "ruya-stale.service",
+        $want = @("ruya-allcaps.service", "ruya-bind.service", "ruya-bindrw.service", "ruya-rw.service", "ruya-caps.service", "ruya-caps.service", "ruya-caps.service", "ruya-inverted.service", "ruya-noalias.service", "ruya-optional.service", "ruya-ptrace.service", "ruya-reset.service", "ruya-reset.service", "ruya-root.service", "ruya-root.service", "ruya-rootuser.service", "ruya-stale.service",
             "ruya-ambptrace.service", "ruya-ambtilde.service", "ruya-ambtilde.service", "ruya-dacnofilter.service", "ruya-dacpriv.service", "ruya-dacobh.service", "ruya-dacdeny.service") | Sort-Object
         $hits = @(Find-PrivateStateProblems $tmp)
         $got = @($hits | ForEach-Object { ($_ -split ':')[0] } | Sort-Object)
         $ok = (($got -join ',') -eq ($want -join ','))
-        Write-Host ("    self-test units (root, User=root, a reading capability, ambient CAP_SYS_PTRACE and a '~' ambient list, '-' path, a reset drop-in, no /sysroot, all or CAP_SYS_PTRACE or ~CAP_SYS_ADMIN caps unlisted, a stale exception, a bind above, CAP_DAC_READ_SEARCH without a filter or with @privileged, open_by_handle_at or a deny list; not a folder above, another user, DynamicUser, a '~' ambient list without a reading cap, the owner, a listed exception, a filter that takes the call out again): {0}" -f $(if ($ok) { "ok" } else { "WRONG: " + ($hits -join ' | ') }))
+        Write-Host ("    self-test units (root, User=root, a reading capability, ambient CAP_SYS_PTRACE and a '~' ambient list, '-' path, a reset drop-in, no /sysroot, all or CAP_SYS_PTRACE or ~CAP_SYS_ADMIN caps unlisted, a stale exception, a bind above, a BindPaths= or ReadWritePaths= at or below, CAP_DAC_READ_SEARCH without a filter or with @privileged, open_by_handle_at or a deny list; not a folder above, a sibling folder in ReadWritePaths=, another user, DynamicUser, a '~' ambient list without a reading cap, the owner, a listed exception, a filter that takes the call out again): {0}" -f $(if ($ok) { "ok" } else { "WRONG: " + ($hits -join ' | ') }))
         if (-not $ok) { $failed = $true }
 
         # The owner hiding its own state, a wrong tmpfiles mode, a missing owner and an exception that names no unit.
@@ -395,6 +411,34 @@ if ($SelfTest) {
             Write-Host ("    self-test no_exec rule 7, {0}: {1}" -f $c.Name, $(if ($ok) { "ok" } else { "WRONG: " + ($got -join ' | ') }))
             if (-not $ok) { $failed = $true }
         }
+
+        # Rule 8 (RUY-1421): an owner of a "private_network" entry keeps PrivateNetwork=yes as its last assignment.
+        [IO.File]::WriteAllText((Join-Path $tmp "image/security-baseline.json"), $baselineText.Replace('"user": "x-owner",', '"user": "x-owner", "private_network": true,'))
+        [IO.File]::WriteAllLines((Join-Path $tmpd "x.conf"), @("d /var/lib/x/secret 0700 x-owner x-owner -"))
+        [IO.File]::WriteAllLines((Join-Path $srcDir "main.rs"), $goodMain)
+        $netCases = @(
+            @{ Name = "yes"; Owner = ($goodOwner + @("PrivateNetwork=yes")); Want = "" },
+            @{ Name = "true"; Owner = ($goodOwner + @("PrivateNetwork=true")); Want = "" },
+            @{ Name = "unset"; Owner = $goodOwner; Want = "ruya-owner.service: PrivateNetwork= is unset, want yes*" },
+            @{ Name = "no"; Owner = ($goodOwner + @("PrivateNetwork=no")); Want = "ruya-owner.service: PrivateNetwork= is 'no', want yes*" },
+            @{ Name = "yes then no"; Owner = ($goodOwner + @("PrivateNetwork=yes", "PrivateNetwork=no")); Want = "ruya-owner.service: PrivateNetwork= is 'no', want yes*" },
+            @{ Name = "no then yes"; Owner = ($goodOwner + @("PrivateNetwork=no", "PrivateNetwork=yes")); Want = "" }
+        )
+        foreach ($c in $netCases) {
+            & $unit "ruya-owner.service" $c.Owner
+            $got = @(Find-PrivateStateProblems $tmp | Where-Object { $_ -like "ruya-owner.service: *" })
+            $ok = $(if ($c.Want) { $got.Count -eq 1 -and $got[0] -like $c.Want } else { $got.Count -eq 0 })
+            Write-Host ("    self-test owner rule 8, PrivateNetwork={0}: {1}" -f $c.Name, $(if ($ok) { "ok" } else { "WRONG: " + ($got -join ' | ') }))
+            if (-not $ok) { $failed = $true }
+        }
+        # A drop-in that turns the network on again counts (systemd reads it last).
+        & $unit "ruya-owner.service" ($goodOwner + @("PrivateNetwork=yes"))
+        New-Item -ItemType Directory -Force (Join-Path $sys "ruya-owner.service.d") | Out-Null
+        [IO.File]::WriteAllLines((Join-Path $sys "ruya-owner.service.d/10-net.conf"), @("[Service]", "PrivateNetwork=no"))
+        $got = @(Find-PrivateStateProblems $tmp | Where-Object { $_ -like "ruya-owner.service: *" })
+        $ok = ($got.Count -eq 1 -and $got[0] -like "ruya-owner.service: PrivateNetwork= is 'no', want yes*")
+        Write-Host ("    self-test owner rule 8, a drop-in with PrivateNetwork=no: {0}" -f $(if ($ok) { "ok" } else { "WRONG: " + ($got -join ' | ') }))
+        if (-not $ok) { $failed = $true }
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
     if ($failed) { exit 1 }
 }
