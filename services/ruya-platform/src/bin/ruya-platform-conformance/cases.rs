@@ -1002,12 +1002,18 @@ pub const CASES: &[Case] = &[
         run: |ctx| {
             let app = ctx.registered()?;
             ctx.expect(NOTIFY, &ctx.fire(&app, "ended", 0)?, Status::Ok)?;
+            // The mock's Fire now names the app's next run (a new instance, never registered), so
+            // the ended registration is asked for by its own scope (`App.scope`, the first run's):
+            // forgotten, and a second end of it changes nothing.
+            let ended = |event: &str| ctx.notify(PROFILE, &app.scope, event, 0);
+            ctx.expect(NOTIFY, &ended("background")?, Status::NotRegistered)?;
+            ctx.expect(NOTIFY, &ended("ended")?, Status::Ok)?;
+            // The next run is another instance: it holds no registration either.
             ctx.expect(
                 NOTIFY,
                 &ctx.fire(&app, "background", 0)?,
                 Status::NotRegistered,
-            )?;
-            ctx.expect(NOTIFY, &ctx.fire(&app, "ended", 0)?, Status::Ok)
+            )
         },
     },
     Case {
@@ -1419,6 +1425,8 @@ pub const CASES: &[Case] = &[
                 return Err(format!("ListRoms nes discs: {discs}, expected {ONE}:1"));
             }
             ctx.expect(NOTIFY, &ctx.fire(&once, "ended", 0)?, Status::Ok)?;
+            // The peer already called, so its connection keeps its identity (the door caches it
+            // per unique name): these are the ended instance's own calls.
             ctx.roms(&mut once, "list 0 nes", LIST_ROMS, Status::NotAllowed)?;
             ctx.roms(&mut once, &open, OPEN_ROM, Status::NotAllowed)?;
             Ok(())
