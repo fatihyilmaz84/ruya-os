@@ -30,7 +30,10 @@
          scenario's default app), in the scenario's profile: exactly Manage.NotifyLifecycle with
          that app's scope ("background" with `value_ms` 0, "resume" with the frozen time,
          "stopping" with the deadline, "ended" with 0), through the same code, with the same
-         answer. -->
+         answer. An "ended" the service took ends the app's run (RUY-1652): the app's next run is
+         a new instance, the same app id with another instance id and so another scope, and every
+         later call for that app (identification of its processes, Launch, EndLaunch, Fire) is
+         for that instance. Every other app keeps its scope. -->
     <method name="Fire">
       <arg name="app" type="s" direction="in"/>
       <arg name="event" type="s" direction="in"/>
@@ -44,8 +47,10 @@
          grant" fixture (RUY-1455): the app then holds that ROM (Roms.ListRoms "held"); when it had
          called already, its connections get Roms.HeldChanged. A second Launch of an app whose
          record lives answers "ok" and changes nothing when it has the same ROM (a re-grant after
-         a restart, RUY-1640), else "invalid-argument"; EndLaunch or Fire "ended" ends it, and a
-         Launch of that app after either is "invalid-argument" (a grant that landed late). -->
+         a restart, RUY-1640), else "invalid-argument"; EndLaunch ends it, and a Launch of that
+         app after it is "invalid-argument" (a grant that landed late). Fire "ended" ends the
+         app's run, so the Launch after it is for the app's next run, a new instance (RUY-1652):
+         "ok" as for a first start; a grant for the ended run's own scope stays refused. -->
     <method name="Launch">
       <arg name="app" type="s" direction="in"/>
       <arg name="rom_id" type="s" direction="in"/>

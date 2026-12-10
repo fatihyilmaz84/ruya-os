@@ -8,6 +8,8 @@
 //! are the image's `systems.toml` ([`image_systems`]). A process says which scenario app it is
 //! with `RUYA_MOCK_APP=<name>` in its environment (none: the scenario's `default_app`); a name the
 //! scenario lacks is an unsandboxed caller (`not-an-app`). Every caller is the scenario's `profile` (the session bus has one user).
+//! An app is one instance until it ends (`Fire` "ended"); its next run is a new instance
+//! ([`Instances`]).
 //! [`MockIface`] is the control interface, `api/dbus/org.ruyaos.Platform1Mock.xml`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -38,6 +40,7 @@ use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shar
 use crate::door::{arg, with, Directory};
 use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
 use crate::identity::{FileError, Procfs, Reply, Users};
+use crate::lifecycle::Event;
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
@@ -298,20 +301,93 @@ impl Scenario {
         )
     }
 
-    /// The app `name` names ("" the default app).
-    pub fn app(&self, name: &str) -> Option<&ScenarioApp> {
-        let name = if name.is_empty() {
+    /// The name in `apps` that `name` names ("" the default app); `None` when there is none.
+    pub fn key_of<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        let key = if name.is_empty() {
             self.default_app.as_deref()?
         } else {
             name
         };
-        self.apps.get(name)
+        self.apps.contains_key(key).then_some(key)
     }
 
-    /// The instance scope of the app `name` ("" the default app).
-    pub fn scope_of(&self, name: &str) -> Option<String> {
-        let app = self.app(name)?;
-        instance_scope(&app.app_id, &app.instance)
+    /// The app `key` (a name in `apps`) in its `run`th run: run 0 is the file's own instance, and
+    /// every later run is another instance of the same app (`<instance><run>`: digits, so still an
+    /// instance id), as a console's next start of an app is a new instance with a new scope.
+    pub fn app_at(&self, key: &str, run: u32) -> Option<ScenarioApp> {
+        let app = self.apps.get(key)?;
+        let instance = match run {
+            0 => app.instance.clone(),
+            n => format!("{}{n}", app.instance),
+        };
+        Some(ScenarioApp {
+            app_id: app.app_id.clone(),
+            instance,
+        })
+    }
+}
+
+impl ScenarioApp {
+    /// The scope of this app's instance; `None` when the file's ids are not ones.
+    pub fn scope(&self) -> Option<String> {
+        instance_scope(&self.app_id, &self.instance)
+    }
+}
+
+/// The scenario and which run each of its apps is in. The scenario's apps are one instance each;
+/// an app that ended (`Fire` "ended") starts its next run as a new instance, so a record kept for
+/// the ended instance (its tombstone, ADR-048 A15 amendment k) never meets the next run. Every
+/// reader of "which instance is this app" (identification, `Launch`, `EndLaunch`, `Fire`) asks
+/// here, so they cannot disagree.
+pub struct Instances {
+    scenario: Scenario,
+    /// The run of each app, by its name in `apps`; absent: run 0.
+    runs: Mutex<BTreeMap<String, u32>>,
+}
+
+impl std::ops::Deref for Instances {
+    type Target = Scenario;
+
+    fn deref(&self) -> &Scenario {
+        &self.scenario
+    }
+}
+
+impl Instances {
+    pub fn new(scenario: Scenario) -> Instances {
+        Instances {
+            scenario,
+            runs: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// The app `key` (a name in `apps`, exactly) in its current run.
+    pub fn app_named(&self, key: &str) -> Option<ScenarioApp> {
+        let run = self
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .copied()
+            .unwrap_or(0);
+        self.scenario.app_at(key, run)
+    }
+
+    /// The app `name` names ("" the default app) in its current run.
+    pub fn app(&self, name: &str) -> Option<ScenarioApp> {
+        self.app_named(self.scenario.key_of(name)?)
+    }
+
+    /// The app `name` names ended: its next run is a new instance.
+    pub fn end_run(&self, name: &str) {
+        if let Some(key) = self.scenario.key_of(name) {
+            let mut runs = self
+                .runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let run = runs.entry(key.to_owned()).or_insert(0);
+            *run = run.saturating_add(1);
+        }
     }
 }
 
@@ -347,24 +423,24 @@ pub fn mock_app_path(app_id: &str) -> String {
 /// `.flatpak-info` and sits in its instance's scope under its own uid's user manager; any other
 /// process has no `.flatpak-info` (an unsandboxed caller). The pidfd is the real one.
 pub struct ScenarioProcfs {
-    scenario: Arc<Scenario>,
+    scenario: Arc<Instances>,
     processes: Box<dyn Processes>,
 }
 
 impl ScenarioProcfs {
-    pub fn new(scenario: Arc<Scenario>, processes: Box<dyn Processes>) -> ScenarioProcfs {
+    pub fn new(scenario: Arc<Instances>, processes: Box<dyn Processes>) -> ScenarioProcfs {
         ScenarioProcfs {
             scenario,
             processes,
         }
     }
 
-    /// The scenario app the process `pid` is, `None` for an unsandboxed one.
-    fn app_of(&self, pid: u32) -> Option<&ScenarioApp> {
+    /// The scenario app the process `pid` is (in its current run), `None` for an unsandboxed one.
+    fn app_of(&self, pid: u32) -> Option<ScenarioApp> {
         let environ = self.processes.environ(pid).ok()?;
         match env_value(&environ, APP_ENV) {
             Some(name) => {
-                let app = self.scenario.apps.get(name);
+                let app = self.scenario.app_named(name);
                 if app.is_none() {
                     eprintln!(
                         "ruya-platform-mock: pid {pid}: {APP_ENV}={name} is no app of the scenario: not an app"
@@ -413,7 +489,7 @@ impl Kernel for ScenarioProcfs {
     fn open_cgroup(&self, pid: u32) -> Result<InMemory, FileError> {
         let app = self.app_of(pid).ok_or(FileError::Missing)?;
         let owner = self.processes.uid(pid).map_err(|_| FileError::Failed)?;
-        let scope = instance_scope(&app.app_id, &app.instance).ok_or(FileError::Failed)?;
+        let scope = app.scope().ok_or(FileError::Failed)?;
         let cgroup =
             format!("0::/user.slice/user-{owner}.slice/user@{owner}.service/app.slice/{scope}\n");
         Ok(InMemory::new(owner, cgroup.into_bytes()))
@@ -463,7 +539,7 @@ pub const IMAGE_MANAGER_APPS: &str =
 /// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed), the
 /// image's systems and the image's manager apps.
 pub fn core(
-    scenario: Arc<Scenario>,
+    scenario: Arc<Instances>,
     processes: Box<dyn Processes>,
     store: Store,
 ) -> Result<Shared, RegistryError> {
@@ -758,7 +834,7 @@ impl Objects {
     /// `after` runs the ROM door's work after a reply (the binary runs it).
     pub fn new(
         core: Shared,
-        scenario: Arc<Scenario>,
+        scenario: Arc<Instances>,
         gd: Arc<MockGameData>,
         after: Arc<Executor<'static>>,
     ) -> Objects {
@@ -782,7 +858,7 @@ impl Objects {
 /// `org.ruyaos.Platform1Mock` (module doc).
 pub struct MockIface {
     core: Shared,
-    scenario: Arc<Scenario>,
+    scenario: Arc<Instances>,
     faults: Faults,
     gd: Arc<MockGameData>,
 }
@@ -790,7 +866,7 @@ pub struct MockIface {
 impl MockIface {
     pub fn new(
         core: Shared,
-        scenario: Arc<Scenario>,
+        scenario: Arc<Instances>,
         faults: Faults,
         gd: Arc<MockGameData>,
     ) -> MockIface {
@@ -831,6 +907,57 @@ impl MockIface {
         }
     }
 
+    /// The name and the current instance scope of the scenario app `app` ("" the default app).
+    fn named(&self, app: &str) -> Option<(String, ScenarioApp, String)> {
+        let name = arg_or_empty(app, MAX_APP_ID).ok()?;
+        let found = self.scenario.app(name)?;
+        let scope = found.scope()?;
+        Some((name.to_owned(), found, scope))
+    }
+
+    /// `Fire`: `notify` sends the event for the app's current scope and answers as
+    /// `NotifyLifecycle` does. An "ended" it took ends the app's run: its next run is a new
+    /// instance with a new scope (`Instances`), as a console's next start of an app is.
+    async fn fire_with<F: std::future::Future<Output = Status>>(
+        &self,
+        app: &str,
+        event: &str,
+        value_ms: u64,
+        notify: impl FnOnce(String) -> F,
+    ) -> Status {
+        let Some((name, _, scope)) = self.named(app) else {
+            return Status::InvalidArgument;
+        };
+        let status = notify(scope).await;
+        if status == Status::Ok && Event::parse(event, value_ms) == Ok(Event::Ended) {
+            self.scenario.end_run(&name);
+        }
+        status
+    }
+
+    /// `Launch` without the signals: GrantLaunch for the app's current scope.
+    fn grant(&self, app: &str, rom_id: &str) -> Status {
+        let Some((_, found, scope)) = self.named(app) else {
+            return Status::InvalidArgument;
+        };
+        with(&self.core, |door| {
+            roms::grant_launch(door, &self.scenario.profile, &found.app_id, &scope, rom_id)
+        })
+        .unwrap_or(Status::Failed)
+    }
+
+    /// `EndLaunch` without the signals: Manage's EndLaunch for the app's current scope. The
+    /// instance lives on (its Lifecycle registration stays), so its run does not end.
+    fn finish(&self, app: &str) -> Status {
+        let Some((_, _, scope)) = self.named(app) else {
+            return Status::InvalidArgument;
+        };
+        with(&self.core, |door| {
+            roms::end_launch(door, &self.scenario.profile, &scope)
+        })
+        .unwrap_or(Status::Failed)
+    }
+
     fn set_fault(&self, member: &str, status: &str) -> Status {
         let (Ok(member), Ok(status)) = (arg(member, MAX_STATUS), arg_or_empty(status, MAX_STATUS))
         else {
@@ -862,20 +989,17 @@ impl MockIface {
         value_ms: u64,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        let scope = arg_or_empty(app, MAX_APP_ID)
-            .ok()
-            .and_then(|a| self.scenario.scope_of(a));
-        let Some(scope) = scope else {
-            return Status::InvalidArgument.as_str().to_owned();
-        };
-        notify_lifecycle::<MockGameData>(
-            &self.core,
-            conn,
-            &self.scenario.profile,
-            &scope,
-            event,
-            value_ms,
-        )
+        self.fire_with(app, event, value_ms, |scope| async move {
+            notify_lifecycle::<MockGameData>(
+                &self.core,
+                conn,
+                &self.scenario.profile,
+                &scope,
+                event,
+                value_ms,
+            )
+            .await
+        })
         .await
         .as_str()
         .to_owned()
@@ -889,16 +1013,7 @@ impl MockIface {
         rom_id: &str,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        let named = arg_or_empty(app, MAX_APP_ID)
-            .ok()
-            .and_then(|a| Some((self.scenario.app(a)?, self.scenario.scope_of(a)?)));
-        let Some((found, scope)) = named else {
-            return Status::InvalidArgument.as_str().to_owned();
-        };
-        let status = with(&self.core, |door| {
-            roms::grant_launch(door, &self.scenario.profile, &found.app_id, &scope, rom_id)
-        })
-        .unwrap_or(Status::Failed);
+        let status = self.grant(app, rom_id);
         send_pending::<MockGameData>(&self.core, conn).await;
         status.as_str().to_owned()
     }
@@ -906,16 +1021,7 @@ impl MockIface {
     /// `EndLaunch`: the launch of the scenario app `app` ended (Manage's EndLaunch for that app's
     /// scope, through the same code and with the same answer).
     async fn end_launch(&self, app: &str, #[zbus(connection)] conn: &Connection) -> String {
-        let scope = arg_or_empty(app, MAX_APP_ID)
-            .ok()
-            .and_then(|a| self.scenario.scope_of(a));
-        let Some(scope) = scope else {
-            return Status::InvalidArgument.as_str().to_owned();
-        };
-        let status = with(&self.core, |door| {
-            roms::end_launch(door, &self.scenario.profile, &scope)
-        })
-        .unwrap_or(Status::Failed);
+        let status = self.finish(app);
         send_pending::<MockGameData>(&self.core, conn).await;
         status.as_str().to_owned()
     }
@@ -976,7 +1082,7 @@ mod tests {
     }
 
     fn world() -> (ScenarioProcfs, ScenarioUsers) {
-        let scenario = Arc::new(Scenario::parse(SCENARIO).expect("valid"));
+        let scenario = Arc::new(Instances::new(Scenario::parse(SCENARIO).expect("valid")));
         let mut p = FakeProcesses::default();
         p.0.insert(10, (b"HOME=/home/dev\0PATH=/usr/bin\0".to_vec(), 1000));
         p.0.insert(11, (b"RUYA_MOCK_APP=other\0".to_vec(), 1000));
@@ -1041,7 +1147,7 @@ mod tests {
         s.default_app = None;
         let mut p = FakeProcesses::default();
         p.0.insert(10, (Vec::new(), 1000));
-        let procfs = ScenarioProcfs::new(Arc::new(s), Box::new(p));
+        let procfs = ScenarioProcfs::new(Arc::new(Instances::new(s)), Box::new(p));
         let Ok(Reply::Files(files)) = procfs.caller_files(110, 1000) else {
             panic!("the files of pid 10");
         };
@@ -1130,17 +1236,112 @@ mod tests {
 
     #[test]
     fn scopes_and_the_default_app() {
-        let s = Scenario::parse(SCENARIO).expect("valid");
+        let s = Instances::new(Scenario::parse(SCENARIO).expect("valid"));
+        let scope_of = |name: &str| s.app(name).and_then(|app| app.scope());
         assert_eq!(s.active(), "p1");
         assert_eq!(
-            s.scope_of("").as_deref(),
+            scope_of("").as_deref(),
             Some("app-flatpak-org.ruyaos.samples.PlatformDemo-1.scope")
         );
         assert_eq!(
-            s.scope_of("other").as_deref(),
+            scope_of("other").as_deref(),
             Some("app-flatpak-org.example.Other-22.scope")
         );
-        assert_eq!(s.scope_of("nope"), None);
+        assert_eq!(scope_of("nope"), None);
+    }
+
+    /// RUY-1652: an app that ended starts its next run as a new instance: another scope, the
+    /// same app id; every other app keeps its scope; the first run's ids are the file's own.
+    #[test]
+    fn an_ended_app_runs_again_as_a_new_instance() {
+        let s = Instances::new(Scenario::parse(SCENARIO).expect("valid"));
+        let scope_of = |name: &str| s.app(name).and_then(|app| app.scope()).expect("an app");
+        let (first, other) = (scope_of(""), scope_of("other"));
+        assert_eq!(first, "app-flatpak-org.ruyaos.samples.PlatformDemo-1.scope");
+        // "" and the default app's own name are one app.
+        s.end_run("");
+        let second = scope_of("");
+        assert_ne!(second, first);
+        assert_eq!(scope_of("demo"), second);
+        assert_eq!(
+            s.app("").map(|a| a.app_id),
+            Some("org.ruyaos.samples.PlatformDemo".to_owned())
+        );
+        assert_eq!(scope_of("other"), other, "another app's run does not move");
+        // Every run is its own instance, and a name the scenario lacks ends nothing.
+        s.end_run("demo");
+        s.end_run("nope");
+        let third = scope_of("");
+        assert!(third != first && third != second);
+        assert_eq!(scope_of("other"), other);
+        // The process-to-identity step sees the same instance as `Launch`.
+        let procfs = ScenarioProcfs::new(
+            Arc::new(Instances::new(Scenario::parse(SCENARIO).expect("valid"))),
+            Box::new(FakeProcesses::default()),
+        );
+        procfs.scenario.end_run("other");
+        let named = procfs.scenario.app_named("other").expect("an app");
+        assert_eq!(
+            named.instance, "221",
+            "an app's second run: <instance><run>"
+        );
+        assert_eq!(procfs.scenario.app("other"), Some(named));
+    }
+
+    /// RUY-1652: chip8's session.sh step 10c through the mock's own code: the player's picks end
+    /// (`Fire` "ended"), then the console starts it again with a ROM. The run that ended stays
+    /// ended: a late grant for its scope is refused, a grant for the next run is `ok`.
+    #[test]
+    fn a_launch_after_the_app_ended_is_a_new_instance() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let owned = mock(&dir);
+        let m = &owned;
+        let fire = |event: &str, value_ms: u64| {
+            futures_lite::future::block_on(m.fire_with("", event, value_ms, |scope| async move {
+                with(&m.core, |door| {
+                    crate::lifecycle::notify(
+                        door,
+                        &m.scenario.profile,
+                        &scope,
+                        event,
+                        value_ms,
+                        Instant::now(),
+                    )
+                    .map(|_| Status::Ok)
+                    .unwrap_or_else(|status| status)
+                })
+                .unwrap_or(Status::Failed)
+            }))
+        };
+        let first = m.named("").expect("the default app").2;
+        assert_eq!(m.grant("", ONE), Status::Ok);
+        assert_eq!(m.grant("", SET), Status::InvalidArgument, "never swapped");
+        // The launch ends and the instance lives on: a Launch of it is still refused.
+        assert_eq!(m.finish(""), Status::Ok);
+        assert_eq!(m.grant("", ONE), Status::InvalidArgument);
+        assert_eq!(m.named("").expect("the app").2, first);
+        // An event that is not "ended" does not move the run either.
+        assert_eq!(fire("background", 0), Status::NotRegistered);
+        assert_eq!(m.named("").expect("the app").2, first);
+        assert_eq!(fire("ended", 5), Status::InvalidArgument, "a bad ended");
+        assert_eq!(m.named("").expect("the app").2, first);
+        // The ended run: its next one is another instance, and the console may start it.
+        assert_eq!(fire("ended", 0), Status::Ok);
+        let second = m.named("").expect("the default app").2;
+        assert_ne!(second, first);
+        assert_eq!(
+            m.grant("", ONE),
+            Status::Ok,
+            "the next run is a new instance"
+        );
+        // The ended run's own scope stays refused (a grant that lands late for it).
+        let app = m.scenario.app("").expect("the default app");
+        let late = with(&m.core, |door| {
+            roms::grant_launch(door, &m.scenario.profile, &app.app_id, &first, ONE)
+        });
+        assert_eq!(late, Some(Status::InvalidArgument));
+        // And a scenario app the file lacks is no app.
+        assert_eq!(m.grant("nope", ONE), Status::InvalidArgument);
     }
 
     /// A scenario with entries: a 3-member m3u set whose primary is its first disc, a single file
@@ -1171,7 +1372,7 @@ mod tests {
     }
 
     fn mock(dir: &tempfile::TempDir) -> MockIface {
-        let scenario = Arc::new(Scenario::parse(SCENARIO).expect("valid"));
+        let scenario = Arc::new(Instances::new(Scenario::parse(SCENARIO).expect("valid")));
         let store = Store::open(&dir.path().join("platform")).expect("opens");
         let core =
             core(scenario.clone(), Box::new(FakeProcesses::default()), store).expect("registers");
