@@ -273,6 +273,60 @@ mod tests {
         }
     }
 
+    /// RUY-1421 (the architect's check 2): a key is `^(system|item):` and nothing else. Every
+    /// string made of a prefix, a body and a tail (the shapes a caller could mistake for a key: a
+    /// bare ROM item, another item kind, a doubled prefix, another case, white space around) is
+    /// tried; what parses starts with one of the two prefixes, and only the two keys that are
+    /// well formed parse.
+    #[test]
+    fn a_key_starts_with_system_or_item_and_nothing_else_parses() {
+        let prefixes = [
+            "",
+            " ",
+            "system:",
+            " system:",
+            "\nsystem:",
+            "item:",
+            " item:",
+            "rom:",
+            "flatpak:",
+            "steam:",
+            "System:",
+            "ITEM:",
+            "item:item:",
+            "system:system:",
+            "item:system:",
+            "system:item:",
+        ];
+        let bodies = [
+            "psx",
+            ROM,
+            "flatpak:org.example.App",
+            "steam:220",
+            "../psx",
+            "",
+        ];
+        let tails = ["", "\n", " ", "\0"];
+        let mut parsed = Vec::new();
+        for prefix in prefixes {
+            for body in bodies {
+                for tail in tails {
+                    let key = format!("{prefix}{body}{tail}");
+                    if parse_key(&key).is_some() {
+                        assert!(
+                            key.starts_with(SYSTEM_KEY) || key.starts_with(ITEM_KEY),
+                            "{key:?} parses but is not ^(system|item):"
+                        );
+                        parsed.push(key);
+                    }
+                }
+            }
+        }
+        parsed.sort();
+        parsed.dedup();
+        assert_eq!(parsed, [item_key(ROM), system_key("psx")]);
+    }
+
     #[test]
     fn candidates_are_the_flatpak_apps_that_declare_the_system_by_name() {
         let mut steam = app("x.y.Z", "Steam thing", &["psx"]);

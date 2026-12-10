@@ -14,7 +14,9 @@
 #   (e) an app under apps/ (RUY-1408) that reaches the shell instead of the kit: a .qml/.js file that imports
 #       RuyaShell, a .h/.cpp that includes a shell header (named like a header under shell/src or
 #       shell/compositor, or a path through shell/src), or a file (.qml, .js, .h, .cpp) named like one under
-#       shell/qml, shell/src or shell/kit: a copy (main.cpp excepted, every program has its own).
+#       shell/qml, shell/src or shell/kit: a copy (main.cpp excepted, every program has its own);
+#   (f) a kit file (.qml, .js, .h, .cpp) whose name is one of the shell-only singletons (DeviceSettings,
+#       Input, Audio, Session, Store, ...): RUY-1421; (c) already refuses a name that exists in both trees.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -30,6 +32,8 @@ param(
 # The shell's singletons the kit must never read (lead-58/64): its settings, services and routing.
 $ShellOnly = 'DeviceSettings|Input|Audio|Session|Store|Shell|KeyRouter|Display|SoundThemes|SoundPlayer|IdleClock|Library'
 $MemberRe = [regex]('(?<![\w.])(' + $ShellOnly + ')\s*\.\s*[A-Za-z_]')
+# (f) A kit file named exactly like one of them (case-insensitive: a Windows checkout does not tell input.qml from Input.qml).
+$ShellOnlyNameRe = [regex]::new('^(' + $ShellOnly + ')$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
@@ -117,6 +121,13 @@ function Invoke-Lint([string]$repo) {
             $findings.Add("$(Get-Rel $f.FullName $repo): $($f.Name) is also $($shellNames[$f.Name]); one copy, in the kit")
         }
     }
+    # (f) no kit file is named like a shell-only singleton (DeviceSettings, Input, Audio, Session, Store, ...):
+    # the name would read as the host's own object where an app imports the kit (RUY-1421, lead-60).
+    foreach ($f in ($kitFiles | Where-Object { $_.Extension -in @(".qml", ".js", ".h", ".cpp") })) {
+        if ($ShellOnlyNameRe.IsMatch($f.BaseName)) {
+            $findings.Add("$(Get-Rel $f.FullName $repo): $($f.Name) is named like the shell singleton $($f.BaseName); the kit's names say what the thing is (InputSource, not Input)")
+        }
+    }
     $shellCMake = Join-Path $shell "CMakeLists.txt"
     $kitCMake = Join-Path $kit "CMakeLists.txt"
     if ((Test-Path $shellCMake) -and (Test-Path $kitCMake)) {
@@ -190,6 +201,8 @@ if ($SelfTest) {
         "a duplicate basename" = @({ Write-Fx "shell/qml/Tok.qml" "import QtQuick`nQtObject {}`n" }, 'Tok\.qml is also shell/qml/Tok\.qml')
         "a QtNetwork include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <QNetworkReply>`n" }, 'includes QNetworkReply, a QtNetwork or QtDBus header')
         "a QtDBus include in the kit" = @({ Write-Fx "shell/kit/src/Bad.h" "#include <QtDBus/qdbusconnection.h>`n" }, 'includes QtDBus/qdbusconnection\.h, a QtNetwork or QtDBus header')
+        "a kit file named like a shell singleton" = @({ Write-Fx "shell/kit/qml/Input.qml" "import QtQuick`nQtObject {}`n" }, '^shell/kit/qml/Input\.qml: Input\.qml is named like the shell singleton Input')
+        "a kit header named like a shell singleton, in another case" = @({ Write-Fx "shell/kit/src/session.h" "#pragma once`n" }, '^shell/kit/src/session\.h: session\.h is named like the shell singleton session')
         "a source in both CMake modules" = @({ Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell QML_FILES qml/Page.qml kit/qml/Tok.qml)`n" }, 'lists shell/kit/qml/Tok\.qml, a source of the RuyaKit module')
         "an app that imports RuyaShell" = @({ Write-Fx "apps/demo/qml/Bad.qml" "import QtQuick`nimport RuyaShell`nItem {}`n" }, '^apps/demo/qml/Bad\.qml:2: imports RuyaShell')
         "an app that includes a shell header" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"DeviceSettings.h`"`n" }, '^apps/demo/src/Bad\.cpp:1: includes the shell header DeviceSettings\.h')
