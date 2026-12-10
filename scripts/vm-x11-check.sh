@@ -13,9 +13,9 @@
 # a copy of the guest's python3 in the test runtime), installs it system-wide, and drives Session1 as ruya-shell.
 # Like `vm-session-check.sh display` it needs a profile with no PIN or PIN 1234 that signs in (vm-goto.ps1 home
 # makes "Player One"), and it creates a second profile ("Check Other") when there is only one (deleted by `clean`).
-#   org.ruyaos.TestX11Client / TestX11Second  x11-only (--socket=x11, no wayland): vm-x11-client.py window, which
+#   test.ruyaos.fixture.TestX11Client / TestX11Second  x11-only (--socket=x11, no wayland): vm-x11-client.py window, which
 #                                             maps a window and stays until Stop
-#   org.ruyaos.TestX11Both                    --socket=x11 and --socket=wayland, sleeps: must stay on Wayland
+#   test.ruyaos.fixture.TestX11Both                    --socket=x11 and --socket=wayland, sleeps: must stay on Wayland
 # Steps, all in `check`:
 #   both       a game declaring x11 and wayland has no X server, an app-run without --x11 and its Wayland socket
 #              (RUY-457, RUY-1481)
@@ -39,16 +39,19 @@
 # The standing form of the isolation assertions is vm-security-check.sh (x11 step). Host tests of the probe client
 # and of the helpers below: scripts/test-vm-checks.sh. A FAIL makes the exit status 1.
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 svc=org.ruyaos.Session1
 path=/org/ruyaos/Session1
 ifc=org.ruyaos.Session1
 psvc=org.ruyaos.Profiles1
 ppath=/org/ruyaos/Profiles1
-rt=org.ruyaos.TestX11Runtime
-xapp=org.ruyaos.TestX11Client
-xapp2=org.ruyaos.TestX11Second
-both=org.ruyaos.TestX11Both
+rt=${fixture_ns}.TestX11Runtime
+xapp=${fixture_ns}.TestX11Client
+xapp2=${fixture_ns}.TestX11Second
+both=${fixture_ns}.TestX11Both
 remote=ruyaos-x11-test
 work=/var/lib/ruya-x11-test
 sdir=/tmp/.X11-unix

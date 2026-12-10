@@ -119,6 +119,9 @@
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 here="$(cd "$(dirname "$0")" && pwd)"
 dest=org.ruyaos.Platform1
 opath=/org/ruyaos/Platform1
@@ -129,9 +132,9 @@ psvc=org.ruyaos.Profiles1
 ppath=/org/ruyaos/Profiles1
 # The door's own user (ADR-047), the one peer the identity helper answers.
 door_user=ruya-platform
-rt=org.ruyaos.TestPlatformRuntime
-appa=org.ruyaos.TestPlatformA
-appb=org.ruyaos.TestPlatformB
+rt=${fixture_ns}.TestPlatformRuntime
+appa=${fixture_ns}.TestPlatformA
+appb=${fixture_ns}.TestPlatformB
 remote=ruya-platform-test
 # Under /var/lib, as vm-store-check.sh's work folders are: ruya-store has PrivateTmp=yes, so a fixture repository under
 # /var/tmp is not there for Store1.Install (RUY-1549: "unknown-app", "No cached summary").
@@ -164,19 +167,19 @@ for c in "$here/security-baseline.json" "$here/../image/security-baseline.json" 
 done
 # The id Flatpak's answer to each baseline token is measured on: a system override of an app that is never installed
 # (never `global`), removed again by a trap.
-tok_app=org.ruyaos.TestFlatpakTokens
-sb_app=org.ruyaos.TestSandboxEscape
+tok_app=${fixture_ns}.TestFlatpakTokens
+sb_app=${fixture_ns}.TestSandboxEscape
 # The per-app half (RUY-1482): its fixture, installed through Store1 from a signed remote of its own.
-sf_app=org.ruyaos.TestSandboxFloor
+sf_app=${fixture_ns}.TestSandboxFloor
 sf_remote=ruya-sandbox-floor-test
 # rom-reader (RUY-1308): the sample samples/rom-reader, built on a Linux host and copied next to this script.
-rr_app=org.ruyaos.TestRomReader
+rr_app=${fixture_ns}.TestRomReader
 rr_bin="${PLAT_ROM_READER:-$here/rom-reader}"
 # How long rom-reader gets to ask and to finish (the host tests shorten it).
 rr_wait="${PLAT_RR_WAIT:-60}"
 # chip8 (RUY-1534): the sample samples/chip8 and the text of its test ROM, both next to this script; the display's
 # hash after 60 frames and the ROM's size are the test ROM's (tests/test-core.c, tests/session.sh).
-c8_app=org.ruyaos.TestChip8
+c8_app=${fixture_ns}.TestChip8
 c8_bin="${PLAT_CHIP8:-$here/chip8}"
 c8_hex="${PLAT_CHIP8_HEX:-$here/test.ch8.hex}"
 c8_wait="${PLAT_C8_WAIT:-60}"
@@ -716,7 +719,7 @@ romlaunch_joined() {
 
 # RUY-1456 (ADR-048 A15.2, amendment (a), (c), (f)): the sandbox floor, its global half.
 # What the fixture app reports from inside its sandbox (the test runtime's sh and busctl), one line each.
-sb_files=".config/systemd/user/ruya-sandbox-escape.service .config/environment.d/ruya-sandbox-escape.conf .local/share/dbus-1/services/org.ruyaos.SandboxEscape.service"
+sb_files=".config/systemd/user/ruya-sandbox-escape.service .config/environment.d/ruya-sandbox-escape.conf .local/share/dbus-1/services/${fixture_ns}.SandboxEscape.service"
 # shellcheck disable=SC2016 # expanded inside the sandbox
 sb_probe='ping() { busctl "$@" org.freedesktop.DBus.Peer Ping >/dev/null 2>&1 && echo reached || echo refused; }
 for n in org.freedesktop.Flatpak org.freedesktop.systemd1; do echo "session $n $(ping --user call "$n" /)"; done
@@ -890,7 +893,7 @@ sf_classes="xdg-run/ruya-floor /run/user ~/.config/ruya-floor xdg-config/ruya-fl
 # any /var/run/<sub> (bwrap: Can't make symlink at /var/run: existing destination is ../run), the Store's negation or
 # not. That fails closed, but it would take the probe of every other class with it, so the class is asked by a second
 # fixture (sf_varrun_app) and checked by the Store's override and by its start (refused, or started without the grant).
-sf_varrun_app=org.ruyaos.TestSandboxVarRun
+sf_varrun_app=${fixture_ns}.TestSandboxVarRun
 sf_varrun="/var/run/dbus"
 sf_global="host-root"
 sf_kept="/run/media:ro /run/ruya-ui:ro xdg-run/pipewire-0 /run/udev:ro"

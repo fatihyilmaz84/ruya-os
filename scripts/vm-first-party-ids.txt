@@ -1,0 +1,21 @@
+# The org.ruyaos.* names a VM check script may spell out that are not a D-Bus name of api/dbus (RUY-1642).
+#
+# org.ruyaos.* is the image's namespace: ruya_flatpak::installation_for answers the image installation for every id
+# in it (RUY-1368), so a test fixture installed into /var under such an id would be launched from the wrong
+# installation. Every fixture app of a VM check therefore lives under test.ruyaos.fixture (the `fixture_ns` of each
+# check, FIXTURE_NS of its probes), and lint-vm-checks.ps1 fails a scripts/vm-*, vm_*, test-vm-checks.sh or
+# scripts/lib/vm-* file that spells an org.ruyaos.* name which is neither
+#   - a bus name or interface of api/dbus/org.ruyaos.<Name>.xml (org.ruyaos.Session1 and everything below it), nor
+#   - an entry of this file (the name itself, or anything below it at a dot: org.ruyaos.Play.Runner covers
+#     org.ruyaos.Play.Runner.Wine11).
+# Escaped dots (org\.ruyaos\.X, org[.]ruyaos[.]X) count as dots, and a built name (org.ruyaos.$x) is refused.
+#
+# An entry is a real first-party id, an annotation or an extension point, never a fixture. Line format: the name,
+# spaces, the reason. An entry no script uses is a lint finding: delete it with its last user.
+
+org.ruyaos.Caller        the D-Bus annotation that marks a method root-only or shell-only (api/dbus/*.xml)
+org.ruyaos.Play.Launcher the first-party extension point that carries the .play launcher (ADR-048, docs/specs/05-play-packages.md)
+org.ruyaos.Play.Runner   the first-party extension point of the .play runners and the runners below it (org.ruyaos.Play.Runner.Wine11)
+org.ruyaos.HelloGame     samples/hello-game, the sample vm-sample-check.sh builds and installs: still under the reserved prefix (RUY-1642 follow-up: it moves with its docs)
+org.ruyaos.SpikeGamedata a system bus name of the RUY-1152 ROM-fd spike's stand-in (policy in scripts/spikes/rom-fd/spike-check.sh), served by vm-roms-probe.py: a bus name, not an app id
+org.ruyaos.SpikeDoor     the same spike's second stand-in bus name

@@ -102,14 +102,17 @@
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
+# The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
+# (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
+fixture_ns=test.ruyaos.fixture
 svc=org.ruyaos.Library1
 path=/org/ruyaos/Library1
 ifc=org.ruyaos.Library1
 store=org.ruyaos.Store1
 spath=/org/ruyaos/Store1
-game=org.ruyaos.TestGame
-notes=org.ruyaos.TestNotes
-rt=org.ruyaos.TestRuntime
+game=${fixture_ns}.TestGame
+notes=${fixture_ns}.TestNotes
+rt=${fixture_ns}.TestRuntime
 remote=ruyaos-libtest
 work=/var/lib/ruya-library-test
 fail=0
@@ -817,9 +820,9 @@ pw_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
 # guest_id: the id of an "ok" CreateGuest reply (busctl's text) on stdin, nothing otherwise.
 guest_id() { sed -n 's/^ssu "ok" "\(p[0-9][0-9]*\)" [0-9][0-9]*$/\1/p'; }
 pw_guest=""
-emu=org.ruyaos.TestEmu
-emu2=org.ruyaos.TestEmu2
-emubad=org.ruyaos.TestEmuBad
+emu=${fixture_ns}.TestEmu
+emu2=${fixture_ns}.TestEmu2
+emubad=${fixture_ns}.TestEmuBad
 pw_profile=""
 pw_item=""
 pw_clean() {
@@ -856,7 +859,7 @@ playwith_check() {
 
     echo "--- candidates and resolution"
     out="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" PlayWithCandidates ss "$me" "$pw_item")"
-    apps="$(echo "$out" | grep -o '"org\.ruyaos\.TestEmu[A-Za-z0-9]*"' | tr -d '"' | sort | tr '\n' ' ')"
+    apps="$(echo "$out" | grep -o "\"${fixture_ns//./[.]}[.]TestEmu[A-Za-z0-9]*\"" | tr -d '"' | sort | tr '\n' ' ')"
     [ "$apps" = "$emu $emu2 " ] && ok "PlayWithCandidates: exactly the two emulators that declare nes (the malformed value is none)" || bad "PlayWithCandidates: '$apps' ($out)"
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge no_app "" "")"
     [ "$out" = PASS ] && ok "PlayWith: no_app with two candidates and no choice" || bad "PlayWith before a choice: $out"
