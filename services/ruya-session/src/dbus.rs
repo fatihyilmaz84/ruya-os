@@ -1503,6 +1503,37 @@ mod tests {
         assert_eq!((status, instance.as_str()), (Status::AlreadyRunning, ""));
     }
 
+    #[test]
+    fn a_launch_after_a_stop_of_a_starting_app_goes_through_once_its_unit_started_and_ended() {
+        // RUY-1666: the Stop came before the unit existed; its `Started` arrives (the core sends
+        // the stop again), then the app ends, and the waiting launch is let through.
+        let spawner: DynSpawner = Box::new(FakeSpawner::new().with_app(APP));
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let shared: Shared = Arc::new(Mutex::new(Session::new(spawner, dir, Vec::new())));
+        let (_, unit) = launch_app(&shared, 1);
+        assert_eq!(lock(&shared).stop(&unit, Instant::now()), Status::Ok);
+        let events = shared.clone();
+        let old = unit.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            lock(&events).on_event(UnitEvent::Started { unit: old.clone() });
+            std::thread::sleep(Duration::from_millis(100));
+            lock(&events).on_event(UnitEvent::Exited {
+                unit: old,
+                code: 0,
+                signaled: false,
+            });
+        });
+        assert!(futures_lite::future::block_on(wait_while_stopping(
+            &shared,
+            APP,
+            "p1",
+            Duration::from_secs(5)
+        )));
+        t.join().unwrap_or_else(|_| panic!("events"));
+        assert_eq!(launch_app(&shared, 2).0, Status::Ok);
+    }
+
     // ---- StopAll: the system goes down (RUY-888) ---------------------------------------------
 
     /// p1's Racer, frozen (its profile left).
