@@ -250,7 +250,9 @@
          register (or without Platform1), else when it calls SaveDone or at the deadline, never
          later (03 "Stop's save wait"). The
          30 s count from the SIGTERM; "ok" means the stop was taken on, a SIGTERM that then fails
-         is logged and the backstop's kill follows. A child instance
+         is logged and the backstop's kill follows. An app that is still starting has no unit to
+         signal yet: the stop (or kill) is sent again when its unit appears, so it takes effect
+         then (RUY-1666). A child instance
          (ADR-041) is only its own scopes; a parent's children are stopped first, then the parent. A
          Steam game still starting (LaunchItem, no scope yet) is ended by the service alone: it is
          "stopping", and AppExited "quit" (exit code -1) follows within a second; a parent's Stop

@@ -1747,6 +1747,24 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     return Vec::new();
                 }
                 inst.reached_running = true;
+                if inst.state == State::Stopping {
+                    // The Stop or Kill went out before the transient unit was loaded and hit
+                    // nothing (`Spawner::start` returns before `systemd-run` ran): send it again
+                    // now the unit exists. A stop that reached an activating unit cancelled its
+                    // start, so no `Started` follows it and this is never reached then. The grace
+                    // stays counted from the first Stop (`stop_asked`).
+                    let sent = if inst.kill_sent {
+                        Some(("killing", self.spawner.kill(&inst.unit)))
+                    } else if inst.stop_asked.is_some() {
+                        Some(("stopping", self.spawner.stop(&inst.unit)))
+                    } else {
+                        // A lifecycle save wait is still out: its own `send_stop` comes later.
+                        None
+                    };
+                    if let Some((what, Err(err))) = sent {
+                        eprintln!("ruya-session: {what} {} again failed: {err}", inst.unit);
+                    }
+                }
                 if inst.state == State::Starting {
                     inst.state = State::Running;
                 }
@@ -3257,6 +3275,107 @@ mod tests {
         assert_eq!(reason(s.on_event(exited(&unit, 0, false))), (0, "quit"));
     }
 
+    /// How often the spawner was asked for `what` (`"stop"` or `"kill"`) of `unit`.
+    fn asked(s: &Session<FakeSpawner, ProfileSnapshot>, what: &str, unit: &str) -> usize {
+        let call = format!("{what} {unit}");
+        s.spawner.calls().iter().filter(|c| **c == call).count()
+    }
+
+    #[test]
+    fn a_stop_before_the_unit_exists_is_sent_again_when_it_starts() {
+        // RUY-1666: `systemctl stop` of a transient unit not yet loaded hits nothing.
+        let mut s = session();
+        let (_, unit) = s.launch(APP, "p1", 0, &[]);
+        assert_eq!(s.stop(&unit, Instant::now()), Status::Ok);
+        assert_eq!(asked(&s, "stop", &unit), 1);
+        assert_eq!(
+            s.on_event(UnitEvent::Started { unit: unit.clone() }).len(),
+            1
+        );
+        assert_eq!(asked(&s, "stop", &unit), 2, "re-sent now the unit exists");
+        assert_eq!(asked(&s, "kill", &unit), 0);
+        assert_eq!(s.list()[0].state, State::Stopping);
+        assert_eq!(reason(s.on_event(exited(&unit, 0, false))), (0, "quit"));
+        assert!(s.list().is_empty());
+    }
+
+    #[test]
+    fn a_kill_before_the_unit_exists_is_sent_again_when_it_starts() {
+        let mut s = session();
+        let (_, unit) = s.launch(APP, "p1", 0, &[]);
+        let t0 = Instant::now();
+        assert_eq!(s.stop(&unit, t0), Status::Ok);
+        // The grace passes before the unit shows up: the backstop kills the (absent) unit.
+        s.tick(t0 + STOP_GRACE);
+        assert_eq!(asked(&s, "kill", &unit), 1);
+        assert_eq!(
+            s.on_event(UnitEvent::Started { unit: unit.clone() }).len(),
+            1
+        );
+        assert_eq!(asked(&s, "kill", &unit), 2, "the kill is re-sent");
+        assert_eq!(asked(&s, "stop", &unit), 1, "not the stop");
+        assert_eq!(s.list()[0].state, State::Stopping);
+        assert_eq!(reason(s.on_event(exited(&unit, 9, true))), (9, "killed"));
+    }
+
+    #[test]
+    fn a_kill_without_a_stop_before_the_unit_exists_is_sent_again_when_it_starts() {
+        let mut s = session();
+        let (_, unit) = s.launch(APP, "p1", 0, &[]);
+        assert_eq!(s.kill(&unit, None, Instant::now()), Status::Ok);
+        assert_eq!(asked(&s, "kill", &unit), 1);
+        s.on_event(UnitEvent::Started { unit: unit.clone() });
+        assert_eq!(asked(&s, "kill", &unit), 2);
+        assert_eq!(asked(&s, "stop", &unit), 0);
+    }
+
+    #[test]
+    fn a_running_app_that_was_stopped_gets_no_second_stop_from_a_repeated_started() {
+        let mut s = session();
+        let unit = running(&mut s);
+        assert_eq!(s.stop(&unit, Instant::now()), Status::Ok);
+        assert_eq!(asked(&s, "stop", &unit), 1);
+        assert!(s
+            .on_event(UnitEvent::Started { unit: unit.clone() })
+            .is_empty());
+        assert_eq!(asked(&s, "stop", &unit), 1);
+        assert_eq!(asked(&s, "kill", &unit), 0);
+    }
+
+    /// A service restarted while `ruya-p1` and `ruya-p9` run Racer and only p1 is a profile any
+    /// more: the session, the time of its `adopt`, and what it took in (p1's run; p9's is stopped
+    /// and stays hidden).
+    fn adopted_with_an_orphan() -> (
+        Session<FakeSpawner, ProfileSnapshot>,
+        Instant,
+        Vec<RunningApp>,
+    ) {
+        let spawner = FakeSpawner::new()
+            .with_app(APP)
+            .with_running("ruya-p1", APP, 1_000)
+            .with_running("ruya-p9", APP, 1_000);
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let mut s = Session::new(spawner, dir, vec![]);
+        let t0 = Instant::now();
+        let adopted = s.adopt(5_000, t0, true);
+        (s, t0, adopted)
+    }
+
+    #[test]
+    fn an_adopted_or_hidden_instance_is_never_sent_a_stop_again() {
+        let (mut s, t0, _) = adopted_with_an_orphan();
+        let adopted = unit_name("ruya-p1", APP);
+        let orphan = unit_name("ruya-p9", APP);
+        assert_eq!(s.stop(&adopted, t0), Status::Ok);
+        assert_eq!(asked(&s, "stop", &adopted), 1);
+        assert_eq!(asked(&s, "stop", &orphan), 1, "stopped by the adoption");
+        for unit in [&adopted, &orphan] {
+            s.on_event(UnitEvent::Started { unit: unit.clone() });
+        }
+        assert_eq!(asked(&s, "stop", &adopted), 1);
+        assert_eq!(asked(&s, "stop", &orphan), 1);
+    }
+
     const PUZZLE: &str = "org.ruyaos.Puzzle";
 
     /// A service that restarts while `ruya-p1` runs Racer and `ruya-p2` runs Puzzle.
@@ -3383,14 +3502,7 @@ mod tests {
 
     #[test]
     fn a_unit_of_a_profile_that_is_gone_is_stopped_and_stays_unseen() {
-        let spawner = FakeSpawner::new()
-            .with_app(APP)
-            .with_running("ruya-p1", APP, 1_000)
-            .with_running("ruya-p9", APP, 1_000);
-        let dir = ProfileSnapshot::new(["p1".to_owned()]);
-        let mut s = Session::new(spawner, dir, vec![]);
-        let t0 = Instant::now();
-        let adopted = s.adopt(5_000, t0, true);
+        let (mut s, t0, adopted) = adopted_with_an_orphan();
         let orphan = unit_name("ruya-p9", APP);
         assert_eq!(adopted.len(), 1);
         assert_eq!(adopted[0].profile, "p1");
@@ -5098,6 +5210,21 @@ mod tests {
         assert_eq!(s.spawner.calls().last(), Some(&format!("stop {unit}")));
         assert_eq!(s.saved(&unit, t1), Status::UnknownInstance, "settled once");
         killed_at(&mut s, &unit, t1 + STOP_GRACE);
+    }
+
+    #[test]
+    fn a_started_while_the_save_wait_is_out_sends_nothing_and_the_saved_still_stops_it() {
+        // RUY-1666: the SIGTERM of this stop has not gone yet, so there is nothing to send again.
+        let (mut s, rx) = told(session());
+        let (_, unit) = s.launch(APP, "p1", 0, &[]);
+        let t0 = Instant::now();
+        assert_eq!(s.stop(&unit, t0), Status::Ok);
+        assert_eq!(notices(&rx), [(unit.clone(), STOPPING)]);
+        s.on_event(UnitEvent::Started { unit: unit.clone() });
+        assert_eq!(asked(&s, "stop", &unit), 0);
+        assert_eq!(asked(&s, "kill", &unit), 0);
+        assert_eq!(s.saved(&unit, t0), Status::Ok);
+        assert_eq!(asked(&s, "stop", &unit), 1);
     }
 
     #[test]
