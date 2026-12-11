@@ -6704,6 +6704,9 @@ sed -n '/^display-clean)/,/^clean)/p' "$here/vm-session-check.sh" | grep -q 'dro
     && pass "vm-session-check.sh display-clean really drops the test app (why -PadShutdown must not follow it)" || fail "vm-session-check.sh display-clean no longer drops the Wayland test app: the -PadShutdown message is stale"
 grep -q 'ORDER MATTERS' "$here/vm-queue.ps1" && grep -q 'Get-QueueOrderWarnings \$Checks' "$here/vm-queue.ps1" && grep -q 'Get-CheckResult \$code' "$here/vm-queue.ps1" && ! grep -q '^function Keyline' "$here/vm-queue.ps1" \
     && pass "vm-queue.ps1 documents the order, warns about it and takes its verdict and key line from the library (lint-vm-checks.ps1 tests those)" || fail "vm-queue.ps1: order warning, result mapping or key line is not wired"
+# RUY-1667: the empty-store checks are ordered first (lint-vm-checks.ps1 tests Get-QueueOrder) and the sign-in waits for the first other check.
+grep -q '^\$Checks = @(Get-QueueOrder \$Checks \$PSScriptRoot)' "$here/vm-queue.ps1" && grep -q 'if (-not \$signedIn -and -not (Get-CheckNeedsNoProfile \$c \$PSScriptRoot))' "$here/vm-queue.ps1" \
+    && pass "vm-queue.ps1 orders the empty-store checks first and signs in before the first other check" || fail "vm-queue.ps1: the no-profile order or the sign-in after it is not wired"
 
 #@@ section flatpak-rt
 # RUY-1515: scripts/lib/vm-flatpak-rt.sh, the test runtime every Flatpak fixture builds (no --filesystem=host-os): sh and
