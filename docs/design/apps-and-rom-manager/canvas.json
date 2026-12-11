@@ -1,0 +1,670 @@
+{
+"v": 3,
+"createdOnFiles": {
+"v": 1,
+"at": "2026-11-24T00:30:00Z"
+},
+"title": "RuyaOS Apps & ROM Manager",
+"launch": {
+"view": "canvas"
+},
+"pages": [],
+"boards": {
+"Main.dc.html": {
+"x": 0,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · default (focus: first tile)"
+},
+"Apps-rom.dc.html": {
+"x": 2000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · ROM Manager focused"
+},
+"Apps-running.dc.html": {
+"x": 4000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · a running app (first, A Resume)"
+},
+"Apps-menu.dc.html": {
+"x": 6000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · Options menu: Resume, Close app"
+},
+"Apps-many.dc.html": {
+"x": 8000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · many apps (third row peeks)"
+},
+"Apps-empty.dc.html": {
+"x": 10000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · empty"
+},
+"Apps-daylight.dc.html": {
+"x": 12000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · Daylight"
+},
+"Apps-tr.dc.html": {
+"x": 14000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · Turkish"
+},
+"Apps-tr-menu.dc.html": {
+"x": 16000,
+"y": 0,
+"w": 1920,
+"h": 1080,
+"title": "Apps · Turkish, Options menu"
+},
+"Apps-720.dc.html": {
+"x": 0,
+"y": 1500,
+"w": 1280,
+"h": 720,
+"title": "Apps · default 720p"
+},
+"Apps-running-720.dc.html": {
+"x": 1360,
+"y": 1500,
+"w": 1280,
+"h": 720,
+"title": "Apps · running 720p"
+},
+"Apps-empty-720.dc.html": {
+"x": 2720,
+"y": 1500,
+"w": 1280,
+"h": 720,
+"title": "Apps · empty 720p"
+},
+"Apps-tr-720.dc.html": {
+"x": 4080,
+"y": 1500,
+"w": 1280,
+"h": 720,
+"title": "Apps · Turkish 720p"
+},
+"Game.dc.html": {
+"x": 0,
+"y": 2600,
+"w": 1920,
+"h": 1080,
+"title": "ROM game page · Play focused, gear beside it"
+},
+"Game-gear.dc.html": {
+"x": 2000,
+"y": 2600,
+"w": 1920,
+"h": 1080,
+"title": "ROM game page · gear focused"
+},
+"Game-none.dc.html": {
+"x": 4000,
+"y": 2600,
+"w": 1920,
+"h": 1080,
+"title": "ROM game page · nothing installed plays it"
+},
+"Game-bios.dc.html": {
+"x": 6000,
+"y": 2600,
+"w": 1920,
+"h": 1080,
+"title": "ROM game page · the emulator needs a missing BIOS"
+},
+"Game-tr.dc.html": {
+"x": 8000,
+"y": 2600,
+"w": 1920,
+"h": 1080,
+"title": "ROM game page · Turkish"
+},
+"Opt.dc.html": {
+"x": 0,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Game options · Play with: the system default"
+},
+"Opt-override.dc.html": {
+"x": 2000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Game options · a per-game override"
+},
+"Opt-none.dc.html": {
+"x": 4000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Game options · nothing installed (Store)"
+},
+"Opt-bios.dc.html": {
+"x": 6000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Game options · BIOS missing"
+},
+"Opt-multi.dc.html": {
+"x": 8000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Game options · .play + Flatpak installations"
+},
+"Pick.dc.html": {
+"x": 10000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Play with picker · emulators and a recomp"
+},
+"Pick-bios.dc.html": {
+"x": 12000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Play with picker · apps that need a BIOS"
+},
+"Pick-multi.dc.html": {
+"x": 14000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Play with picker · installations"
+},
+"Opt-tr.dc.html": {
+"x": 16000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Game options · Turkish"
+},
+"Pick-tr.dc.html": {
+"x": 18000,
+"y": 3800,
+"w": 1920,
+"h": 1080,
+"title": "Play with picker · Turkish"
+},
+"Game-720.dc.html": {
+"x": 0,
+"y": 5200,
+"w": 1280,
+"h": 720,
+"title": "ROM game page 720p"
+},
+"Opt-720.dc.html": {
+"x": 1360,
+"y": 5200,
+"w": 1280,
+"h": 720,
+"title": "Game options 720p"
+},
+"Pick-720.dc.html": {
+"x": 2720,
+"y": 5200,
+"w": 1280,
+"h": 720,
+"title": "Play with picker 720p"
+},
+"Rm-systems.dc.html": {
+"x": 0,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Systems"
+},
+"Rm-system.dc.html": {
+"x": 2000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · one system's games"
+},
+"Rm-default.dc.html": {
+"x": 4000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · default app for a system"
+},
+"Rm-game.dc.html": {
+"x": 6000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · a game (identified)"
+},
+"Rm-unid.dc.html": {
+"x": 8000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · a game not identified"
+},
+"Rm-import.dc.html": {
+"x": 10000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Import from USB (found)"
+},
+"Rm-importing.dc.html": {
+"x": 12000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · importing"
+},
+"Rm-nodrive.dc.html": {
+"x": 14000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Import, no drive"
+},
+"Rm-settings.dc.html": {
+"x": 16000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Settings (artwork on by default)"
+},
+"Rm-empty.dc.html": {
+"x": 18000,
+"y": 6300,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · first run, empty"
+},
+"Rm-systems-tr.dc.html": {
+"x": 0,
+"y": 7700,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Turkish, Systems"
+},
+"Rm-game-tr.dc.html": {
+"x": 2000,
+"y": 7700,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Turkish, a game"
+},
+"Rm-settings-tr.dc.html": {
+"x": 4000,
+"y": 7700,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Turkish, Settings"
+},
+"Rm-empty-tr.dc.html": {
+"x": 6000,
+"y": 7700,
+"w": 1920,
+"h": 1080,
+"title": "ROM Manager · Turkish, first run"
+},
+"Rm-systems-720.dc.html": {
+"x": 8000,
+"y": 7700,
+"w": 1280,
+"h": 720,
+"title": "ROM Manager · Systems 720p"
+},
+"Rm-game-720.dc.html": {
+"x": 9360,
+"y": 7700,
+"w": 1280,
+"h": 720,
+"title": "ROM Manager · a game 720p"
+},
+"Req-pick.dc.html": {
+"x": 0,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "In-game ROM picker · one game for a system (Snes9x)"
+},
+"Req-empty.dc.html": {
+"x": 2000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "In-game ROM picker · no games for that system"
+},
+"Req-bios.dc.html": {
+"x": 4000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "In-game ROM picker · BIOS missing; a 3-disc set is one row"
+},
+"Req-perm.dc.html": {
+"x": 6000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "Permission · a recomp asks for one ROM by fingerprint (first time)"
+},
+"Req-versions.dc.html": {
+"x": 8000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "By fingerprint · several matching versions"
+},
+"Req-missing.dc.html": {
+"x": 10000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "By fingerprint · you don't have this game"
+},
+"Req-multi.dc.html": {
+"x": 12000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "Collection · several games (multi-select)"
+},
+"Req-library.dc.html": {
+"x": 14000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "Library access · one system's library (list and open, live)"
+},
+"Req-guest.dc.html": {
+"x": 16000,
+"y": 9300,
+"w": 1920,
+"h": 1080,
+"title": "Permission · a guest profile (no Always)"
+},
+"Req-pick-tr.dc.html": {
+"x": 0,
+"y": 10700,
+"w": 1920,
+"h": 1080,
+"title": "Turkish · in-game ROM picker"
+},
+"Req-perm-tr.dc.html": {
+"x": 2000,
+"y": 10700,
+"w": 1920,
+"h": 1080,
+"title": "Turkish · permission"
+},
+"Req-missing-tr.dc.html": {
+"x": 4000,
+"y": 10700,
+"w": 1920,
+"h": 1080,
+"title": "Turkish · you don't have this game"
+},
+"Req-pick-720.dc.html": {
+"x": 6000,
+"y": 10700,
+"w": 1280,
+"h": 720,
+"title": "In-game ROM picker 720p"
+},
+"Req-perm-720.dc.html": {
+"x": 7360,
+"y": 10700,
+"w": 1280,
+"h": 720,
+"title": "Permission 720p"
+},
+"Req-multi-720.dc.html": {
+"x": 8720,
+"y": 10700,
+"w": 1280,
+"h": 720,
+"title": "Collection 720p"
+},
+"Req-all.dc.html": {
+"x": 0,
+"y": 12100,
+"w": 1920,
+"h": 1080,
+"title": "Library access · all ROMs (412 games, 9 systems)"
+},
+"Req-all-guest.dc.html": {
+"x": 2000,
+"y": 12100,
+"w": 1920,
+"h": 1080,
+"title": "Library access · a guest (Only this time at most)"
+},
+"Privacy.dc.html": {
+"x": 4000,
+"y": 12100,
+"w": 1920,
+"h": 1080,
+"title": "Settings > Privacy > the app: one row per ROM scope"
+},
+"Req-all-tr.dc.html": {
+"x": 6000,
+"y": 12100,
+"w": 1920,
+"h": 1080,
+"title": "Turkish · all ROMs"
+},
+"Privacy-tr.dc.html": {
+"x": 8000,
+"y": 12100,
+"w": 1920,
+"h": 1080,
+"title": "Turkish · Privacy rows"
+},
+"Req-all-720.dc.html": {
+"x": 10000,
+"y": 12100,
+"w": 1280,
+"h": 720,
+"title": "All ROMs 720p"
+},
+"Privacy-720.dc.html": {
+"x": 11360,
+"y": 12100,
+"w": 1280,
+"h": 720,
+"title": "Privacy rows 720p"
+}
+},
+"order": [
+"Main.dc.html",
+"Apps-rom.dc.html",
+"Apps-running.dc.html",
+"Apps-menu.dc.html",
+"Apps-many.dc.html",
+"Apps-empty.dc.html",
+"Apps-daylight.dc.html",
+"Apps-tr.dc.html",
+"Apps-tr-menu.dc.html",
+"Apps-720.dc.html",
+"Apps-running-720.dc.html",
+"Apps-empty-720.dc.html",
+"Apps-tr-720.dc.html",
+"Game.dc.html",
+"Game-gear.dc.html",
+"Game-none.dc.html",
+"Game-bios.dc.html",
+"Game-tr.dc.html",
+"Opt.dc.html",
+"Opt-override.dc.html",
+"Opt-none.dc.html",
+"Opt-bios.dc.html",
+"Opt-multi.dc.html",
+"Pick.dc.html",
+"Pick-bios.dc.html",
+"Pick-multi.dc.html",
+"Opt-tr.dc.html",
+"Pick-tr.dc.html",
+"Game-720.dc.html",
+"Opt-720.dc.html",
+"Pick-720.dc.html",
+"Rm-systems.dc.html",
+"Rm-system.dc.html",
+"Rm-default.dc.html",
+"Rm-game.dc.html",
+"Rm-unid.dc.html",
+"Rm-import.dc.html",
+"Rm-importing.dc.html",
+"Rm-nodrive.dc.html",
+"Rm-settings.dc.html",
+"Rm-empty.dc.html",
+"Rm-systems-tr.dc.html",
+"Rm-game-tr.dc.html",
+"Rm-settings-tr.dc.html",
+"Rm-empty-tr.dc.html",
+"Rm-systems-720.dc.html",
+"Rm-game-720.dc.html",
+"Req-pick.dc.html",
+"Req-empty.dc.html",
+"Req-bios.dc.html",
+"Req-perm.dc.html",
+"Req-versions.dc.html",
+"Req-missing.dc.html",
+"Req-multi.dc.html",
+"Req-library.dc.html",
+"Req-guest.dc.html",
+"Req-pick-tr.dc.html",
+"Req-perm-tr.dc.html",
+"Req-missing-tr.dc.html",
+"Req-pick-720.dc.html",
+"Req-perm-720.dc.html",
+"Req-multi-720.dc.html",
+"Req-all.dc.html",
+"Req-all-guest.dc.html",
+"Privacy.dc.html",
+"Req-all-tr.dc.html",
+"Privacy-tr.dc.html",
+"Req-all-720.dc.html",
+"Privacy-720.dc.html"
+],
+"notes": {
+"rowA": {
+"x": 0,
+"y": -300,
+"text": "Apps section (RUY-1150) · top bar as RUY-1136: no shade, ink per item, the bell the last section",
+"kind": "title1",
+"maxW": 17920
+},
+"rowB": {
+"x": 0,
+"y": 1200,
+"text": "Apps section · 720p (u = 2/3)",
+"kind": "title1",
+"maxW": 5360
+},
+"rowC": {
+"x": 0,
+"y": 2300,
+"text": "A ROM game's page: Play, and the gear beside it (RUY-838)",
+"kind": "title1",
+"maxW": 9920
+},
+"rowD": {
+"x": 0,
+"y": 3500,
+"text": "Game options: one Play with row, one picker (RUY-838 + RUY-1148)",
+"kind": "title1",
+"maxW": 19920
+},
+"rowE": {
+"x": 0,
+"y": 4900,
+"text": "Game page and Play with · 720p",
+"kind": "title1",
+"maxW": 4000
+},
+"rowF": {
+"x": 0,
+"y": 6000,
+"text": "ROM Manager app (RUY-118 / RUY-1148): sandboxed, RuyaKit, same tokens",
+"kind": "title1",
+"maxW": 19920
+},
+"rowG": {
+"x": 0,
+"y": 7400,
+"text": "ROM Manager · Turkish and 720p",
+"kind": "title1",
+"maxW": 10640
+},
+"adr1": {
+"x": 20000,
+"y": 6300,
+"text": "Waits on the ROM ADR (RUY-1148): where ROMs are stored and who writes them (Settings > Storage row); BIOS folder, hash lists and the legal words (BIOS rows, the BIOS warnings); the identification database (Matched as, Database facts); the artwork source and its terms (the artwork note names no source yet); who walks the USB drive (the app asks the OS; Import tab); archives and multi-disc on import; consent for the first RequestRom per app and system.",
+"w": 520,
+"fill": "orange"
+},
+"adr2": {
+"x": 20000,
+"y": 3800,
+"text": "Lead to confirm: the .play runner stays on the Compatibility page (a row on this screen), not inside the Play with picker. Play with answers WHICH program or copy starts the game (an app for a ROM, an installation); the runner is HOW a .play installation runs, and Compatibility has more than a choice (Try the bundled runner, versions, Tested with).",
+"w": 520,
+"fill": "yellow"
+},
+"rowH": {
+"x": 0,
+"y": 9000,
+"text": "In-game ROM picker (RUY-1148, RUY-1025): the shell's dialog over a frozen emulator or recomp",
+"kind": "title1",
+"maxW": 17920
+},
+"rowI": {
+"x": 0,
+"y": 10400,
+"text": "In-game ROM picker · Turkish and 720p",
+"kind": "title1",
+"maxW": 10000
+},
+"adr3": {
+"x": 18000,
+"y": 9300,
+"text": "Waits on the ADR (RUY-1148/1025): the widened RequestRom (by system, by hash, several, a whole system, disc sets) and its status strings; how a disc set is handed (one m3u + files); the permission key per app and system and where Privacy shows it; BIOS handed by the same door or not; age ratings for managed profiles (parental controls, later).",
+"w": 520,
+"fill": "orange"
+},
+"rowJ": {
+"x": 0,
+"y": 11800,
+"text": "ROM library access (RUY-1148): one ROM, a system's library, all ROMs; withdraw in Privacy",
+"kind": "title1",
+"maxW": 12640
+}
+},
+"designSystems": [
+{
+"title": "RuyaOS Dreamglass",
+"namespace": "ruya",
+"artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+"version": null,
+"copiedAt": "2026-11-24T00:30:00Z"
+}
+]
+}

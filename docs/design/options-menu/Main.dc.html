@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Options menu · Games · 1080p</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.om-screen{position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--background)}
+.mi{font-family:"Material Symbols Rounded";font-weight:400;font-style:normal;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 0;font-variation-settings:"FILL" 0,"wght" 400,"opsz" 40;flex:0 0 auto}
+.is-focus .mi,.mi.f{font-variation-settings:"FILL" 1,"wght" 400,"opsz" 40}
+.abs{position:absolute}
+.om-topnav{position:absolute;left:96px;top:54px}
+.om-status{position:absolute;right:96px;top:54px;gap:16px;padding:0 36px 0 16px}
+.om-status .rw-avatar{width:48px;height:48px;font-size:26px;font-weight:600}
+.card{position:absolute;border-radius:18px}
+.card .art{position:absolute;left:0;top:0;right:0;border-radius:18px;overflow:hidden}
+.card .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:var(--text)}
+.card .fade{position:absolute;left:0;right:0;bottom:0;height:50%;background:linear-gradient(180deg,transparent,var(--artCaptionFade))}
+.card .ttl{position:absolute;left:16px;right:16px;bottom:16px;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cap{position:absolute;left:0;right:0;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .pill{position:absolute;right:8px;top:8px;background:var(--toastBackground);color:var(--toastSuccess);box-shadow:none}
+.card.lift{transform:scale(1.08);z-index:3}
+.om-sheet.rw-glass{position:absolute;width:560px;border-radius:32px;padding:36px 16px 16px;z-index:20}
+.om-title{font-size:34px;font-weight:600;line-height:41px;padding:0 36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.om-rows{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.om-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:16px;height:76px;border-radius:38px;padding:0 36px;font-size:30px;font-family:var(--font-sans);color:var(--text)}
+.om-row .lbl{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.om-div{height:1px;background:var(--glassBorder);margin:0 36px}
+.om-empty{font-size:30px;line-height:36px;padding:16px 36px 20px}
+.om-note{font-size:24px;line-height:30px;padding:16px 36px 0}
+.om-hold{position:absolute;width:76px;height:76px;border-radius:50%;background:var(--glassOpaque);display:flex;align-items:center;justify-content:center;z-index:5}
+.om-hold svg{position:absolute;left:0;top:0}
+.om-hold circle{fill:none;stroke-width:4px}
+.om-hold .trk{stroke:var(--glassBorder)}
+.om-hold .arc{stroke:var(--focusRing);stroke-linecap:round;stroke-dasharray:136 227;transform:rotate(-90deg);transform-origin:38px 38px}
+.om-hold-pill{left:50%;top:50%;margin:-38px 0 0 -38px;color:var(--text)}
+.om-hide{visibility:hidden}
+.buttons.om-stack{flex-direction:column;align-self:stretch;gap:16px}
+.om-stack .rw-btn{width:100%}
+.om-center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:30}
+.om-1l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.om-warn{display:flex;align-items:flex-start;gap:16px;max-width:900px;text-align:left;font-size:30px;line-height:36px;color:var(--warningText)}
+.om-warn .mi{color:var(--warningText)}
+.om-btn{border:0;margin:0;box-sizing:border-box;font-family:var(--font-sans)}
+.om-pin{position:absolute;left:0;right:0;top:166px;display:flex;flex-direction:column;align-items:center;gap:24px;z-index:30}
+.om-dots{display:flex;gap:16px}
+.om-dots i{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--text)}
+.om-dots i.on{background:var(--text)}
+.om-keys{display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:20px;width:400px}
+.om-key{width:120px;height:120px;border-radius:50%;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:600}
+.om-key.act{font-size:34px}
+.om-key.is-focus{background:var(--keyFocusFill) !important}
+.om-hints{position:absolute;left:96px;top:986px}
+.om-cats{position:absolute;left:96px;top:170px;width:520px;display:flex;flex-direction:column;gap:8px}
+.om-pane{position:absolute;left:680px;top:170px;width:1144px;height:792px;border-radius:32px;padding:48px;display:flex;flex-direction:column;gap:16px}
+</style>
+</helmet>
+<div class="rw rw-screen om-screen" data-theme="{{theme}}">
+  <sc-if value="{{isHome}}" hint-placeholder-val="{{false}}"><div class="rw-backdrop art"></div></sc-if>
+  <sc-if value="{{notHome}}" hint-placeholder-val="{{true}}"><div class="rw-backdrop"></div></sc-if>
+
+  <div class="rw-glass strong rw-pillbar rw-shadow-pill om-topnav">
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="4"><span class="{{n.cls}}">{{n.label}}</span></sc-for>
+    <span class="{{gearCls}}"><span class="mi">&#xe8b8;</span></span>
+  </div>
+  <div class="rw-glass strong rw-pillbar rw-shadow-pill om-status">
+    <span class="rw-avatar" style="background: var(--tileSettings)">{{avatar}}</span>
+    <span class="t-body">{{profile}}</span>
+    <span class="t-body">20:41</span>
+  </div>
+
+  <sc-if value="{{isGamesPage}}" hint-placeholder-val="{{true}}">
+    <div class="abs t-title" style="left: 96px; top: 170px">{{S.games}}</div>
+    <div class="abs" style="left: 96px; top: 254px; display: flex; gap: 16px">
+      <span class="rw-cat is-selected"><span class="lbl">{{S.all}}</span></span>
+      <span class="rw-cat">Flatpak</span>
+      <span class="rw-cat">Steam</span>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isStore}}" hint-placeholder-val="{{false}}">
+    <div class="abs t-title" style="left: 96px; top: 170px">{{S.store}}</div>
+    <div class="abs" style="left: 96px; top: 250px; display: flex; gap: 24px">
+      <span class="rw-btn secondary">{{S.search}}</span>
+      <span class="rw-btn secondary">{{S.showAll}}</span>
+    </div>
+    <div class="abs t-headline" style="left: 96px; top: 350px">{{S.games}}</div>
+    <div class="abs t-headline" style="left: 96px; top: 664px">{{S.installed}}</div>
+  </sc-if>
+
+  <sc-if value="{{isHome}}" hint-placeholder-val="{{false}}">
+    <div class="abs t-caption w-demi" style="left: 96px; top: 300px; text-transform: uppercase; letter-spacing: .04em">{{S.eyebrow}}</div>
+    <div class="abs" style="left: 96px; top: 330px; font-size: 96px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15">Starfall Drift</div>
+    <div class="abs t-body" style="left: 96px; top: 452px">{{S.homeMeta}}</div>
+    <div class="abs" style="left: 96px; top: 530px; display: flex; gap: 24px">
+      <span class="{{heroPrimaryCls}}" style="position: relative"><span class="{{heroLabelCls}}">{{S.resume}}</span><sc-if value="{{heroHold}}" hint-placeholder-val="{{false}}"><span class="om-hold om-hold-pill" aria-hidden="true"><svg width="76" height="76" viewBox="0 0 76 76"><circle class="trk" cx="38" cy="38" r="36"></circle><circle class="arc" cx="38" cy="38" r="36"></circle></svg><span class="mi">&#xe5d3;</span></span></sc-if></span>
+      <span class="rw-btn secondary">{{S.details}}</span>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isDevice}}" hint-placeholder-val="{{false}}">
+    <div class="om-cats">
+      <sc-for list="{{cats}}" as="c" hint-placeholder-count="8"><span class="{{c.cls}}"><span class="lbl">{{c.label}}</span></span></sc-for>
+    </div>
+    <div class="rw-glass om-pane">
+      <div class="rw-row rw-glass"><span class="lbl">{{S.confirmButton}}</span><span class="val">{{S.asOnPad}}</span></div>
+      <div class="rw-row is-selected"><span class="mi">&#xea28;</span><div class="two"><span class="lbl">DualSense Wireless Controller</span><span class="det">{{S.padDetail1}}</span></div></div>
+      <div class="rw-row rw-glass"><span class="mi">&#xea28;</span><div class="two"><span class="lbl">Xbox Wireless Controller</span><span class="det">USB</span></div></div>
+      <div class="rw-row rw-glass"><span class="lbl">{{S.pairNew}}</span></div>
+      <div class="rw-row rw-glass"><span class="lbl">{{S.controlsInGames}}</span></div>
+    </div>
+  </sc-if>
+
+  <sc-for list="{{cards}}" as="c" hint-placeholder-count="8">
+    <div class="{{c.cls}}" style="left: {{c.x}}px; top: {{c.y}}px; width: {{c.w}}px; height: {{c.h}}px; box-shadow: {{c.shadow}}">
+      <div class="art" style="height: {{c.h}}px; background: {{c.bg}}">
+        <div class="ini">{{c.initial}}</div>
+        <sc-if value="{{c.inside}}" hint-placeholder-val="{{true}}"><div class="fade"></div><div class="ttl">{{c.title}}</div></sc-if>
+      </div>
+      <sc-if value="{{c.below}}" hint-placeholder-val="{{false}}"><div class="cap" style="top: {{c.capY}}px">{{c.title}}</div></sc-if>
+      <sc-if value="{{c.running}}" hint-placeholder-val="{{false}}"><span class="rw-badge pill">{{S.running}}</span></sc-if>
+    </div>
+  </sc-for>
+
+  <sc-if value="{{isPress}}" hint-placeholder-val="{{false}}">
+    <div class="om-hold" style="left: {{hold.x}}px; top: {{hold.y}}px" aria-hidden="true">
+      <svg width="76" height="76" viewBox="0 0 76 76"><circle class="trk" cx="38" cy="38" r="36"></circle><circle class="arc" cx="38" cy="38" r="36"></circle></svg>
+      <span class="mi">&#xe5d3;</span>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{menuShown}}" hint-placeholder-val="{{true}}">
+    <div class="rw-glass opaque rw-shadow-panel om-sheet" style="left: {{menu.x}}px; top: {{menu.y}}px" role="menu" aria-label="{{menu.label}}">
+      <div class="om-title">{{menu.title}}</div>
+      <sc-if value="{{menu.hasRows}}" hint-placeholder-val="{{true}}">
+        <div class="om-rows">
+          <sc-for list="{{menu.rows}}" as="r" hint-placeholder-count="5">
+            <sc-if value="{{r.isDiv}}" hint-placeholder-val="{{false}}"><div class="om-div" role="separator"></div></sc-if>
+            <sc-if value="{{r.isRow}}" hint-placeholder-val="{{true}}"><button type="button" class="{{r.cls}}" role="menuitem"><span class="mi">{{r.glyph}}</span><span class="lbl">{{r.label}}</span></button></sc-if>
+          </sc-for>
+        </div>
+      </sc-if>
+      <sc-if value="{{menu.empty}}" hint-placeholder-val="{{false}}"><div class="om-empty">{{S.empty}}</div></sc-if>
+      <sc-if value="{{menu.note}}" hint-placeholder-val="{{false}}"><div class="om-note">{{S.storeDown}}</div></sc-if>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isConfirm}}" hint-placeholder-val="{{false}}">
+    <div class="rw-scrim" style="z-index: 29"></div>
+    <div class="om-center">
+      <div class="rw-dialog" style="width: 1020px">
+        <div class="t-title om-1l" style="max-width: 900px">{{confirmTitle}}</div>
+        <sc-if value="{{dataOff}}" hint-placeholder-val="{{true}}"><div class="t-body dim" style="max-width: 900px">{{S.keep}}</div></sc-if>
+        <sc-if value="{{dataOn}}" hint-placeholder-val="{{false}}"><div class="om-warn"><span class="mi">&#xf083;</span><span>{{S.warn}}</span></div></sc-if>
+        <div class="{{toggleRowCls}}" style="width: 900px"><span class="lbl" style="text-align: left">{{S.toggle}}</span><span class="{{toggleCls}}"><i></i></span></div>
+        <div class="{{buttonsCls}}">
+          <button type="button" class="{{cancelCls}}">{{S.cancel}}</button>
+          <button type="button" class="om-btn rw-btn dlg danger">{{goLabel}}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isPin}}" hint-placeholder-val="{{false}}">
+    <div class="rw-scrim" style="z-index: 29"></div>
+    <div class="om-pin">
+      <div class="t-title">{{S.pinTitle}}</div>
+      <div class="om-dots"><i class="on"></i><i class="on"></i><i></i><i></i></div>
+      <div style="height: 36px"></div>
+      <div class="om-keys">
+        <sc-for list="{{keys}}" as="k" hint-placeholder-count="12"><span class="{{k.cls}}">{{k.label}}</span></sc-for>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isDone}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="left: 1224px; top: 158px; z-index: 10">
+      <div class="rw-toast success rw-shadow-panel"><span class="badge"><span class="mi">&#xf0be;</span></span><span class="txt"><span class="title">{{doneToast}}</span></span><span class="timer" style="width: 62%"></span></div>
+    </div>
+  </sc-if>
+
+  <div class="rw-hints om-hints">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="2">
+      <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"surface":{"editor":"enum","options":["games","gamesflip","home","store","device"],"default":"games"},"state":{"editor":"enum","options":["menu","press","herohold","empty","error","confirm","confirmdata","confirmstack","pin","done"],"default":"menu"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"row":{"editor":"int","min":0,"max":7,"default":0},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const surface = this.props.surface ?? 'games';
+    const state = this.props.state ?? 'menu';
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const focusRow = Number(this.props.row ?? 0);
+    const E = {
+      games: 'Games', all: 'All', store: 'Store', search: 'Search', showAll: 'Show all apps', installed: 'Installed',
+      eyebrow: 'Continue playing', homeMeta: 'Running · 1 h 20 min', running: 'Running', home: 'Home', media: 'Media', settings: 'Settings',
+      play: 'Play', resume: 'Resume', closeGame: 'Close game', details: 'Details', activity: 'Your activity', compat: 'Compatibility',
+      controls: 'Game controls', hide: 'Hide from Home', uninstall: 'Uninstall…', update: 'Update',
+      padSettings: 'Controller settings', buttonTest: 'Button test', rename: 'Rename…', disconnect: 'Disconnect', forget: 'Forget…',
+      empty: 'No options for this yet.', storeDown: 'Store options are unavailable right now.',
+      select: 'Select', close: 'Close', options: 'Options', sections: 'Sections', cancel: 'Cancel', open: 'Open', back: 'Back',
+      confirmTitle: 'Uninstall %1?', keep: 'Saved data stays on this console.',
+      warn: 'Saved data of every profile is deleted too. This can’t be undone.', toggle: 'Also delete saved data',
+      go: 'Uninstall', goData: 'Uninstall and delete data', pinTitle: 'Enter an admin’s PIN', doneToast: '%1 was uninstalled.',
+      menuLabel: 'Options for %1', confirmButton: 'Confirm button', asOnPad: 'As on the controller', padDetail1: 'Bluetooth · Battery 62 %',
+      pairNew: 'Pair a new controller', controlsInGames: 'Controls in games',
+      cats: ['My profile', 'Manage profiles', 'Network', 'Bluetooth', 'Controllers', 'Display & motion', 'Audio', 'Storage'],
+      profile: 'Ada', avatar: 'A'
+    };
+    const T = {
+      games: 'Oyunlar', all: 'Tümü', store: 'Mağaza', search: 'Ara', showAll: 'Tüm uygulamaları göster', installed: 'Yüklü',
+      eyebrow: 'Oynamaya devam et', homeMeta: 'Çalışıyor · 1 sa 20 dk', running: 'Çalışıyor', home: 'Ana ekran', media: 'Medya', settings: 'Ayarlar',
+      play: 'Oyna', resume: 'Devam et', closeGame: 'Oyunu kapat', details: 'Ayrıntılar', activity: 'Etkinliğiniz', compat: 'Uyumluluk',
+      controls: 'Oyun kontrolleri', hide: 'Ana ekrandan gizle', uninstall: 'Kaldır…', update: 'Güncelle',
+      padSettings: 'Kontrolcü ayarları', buttonTest: 'Düğme testi', rename: 'Yeniden adlandır…', disconnect: 'Bağlantıyı kes', forget: 'Unut…',
+      empty: 'Bunun için henüz seçenek yok.', storeDown: 'Mağaza seçenekleri şu anda kullanılamıyor.',
+      select: 'Seç', close: 'Kapat', options: 'Seçenekler', sections: 'Bölümler', cancel: 'İptal', open: 'Aç', back: 'Geri',
+      confirmTitle: '%1 kaldırılsın mı?', keep: 'Kayıtlı veriler bu konsolda kalır.',
+      warn: 'Tüm profillerin kayıtlı verileri de silinir. Bu geri alınamaz.', toggle: 'Kayıtlı verileri de sil',
+      go: 'Kaldır', goData: 'Kaldır ve verileri sil', pinTitle: 'Bir yöneticinin PIN’ini girin', doneToast: '%1 kaldırıldı.',
+      menuLabel: '%1 seçenekleri', confirmButton: 'Onay düğmesi', asOnPad: 'Kontrolcüdeki gibi', padDetail1: 'Bluetooth · Pil %62',
+      pairNew: 'Yeni kontrolcü eşle', controlsInGames: 'Oyunlardaki kontroller',
+      cats: ['Profilim', 'Profilleri yönet', 'Ağ', 'Bluetooth', 'Kontrolcüler', 'Ekran ve hareket', 'Ses', 'Depolama'],
+      profile: 'Ada', avatar: 'A'
+    };
+    const S = lang === 'tr' ? T : E;
+    const g = (cp) => String.fromCodePoint(cp);
+    const GL = { play: 0xe037, resume: 0xe037, closeGame: 0xe5cd, details: 0xe88e, activity: 0xe26b, compat: 0xe429, controls: 0xea28,
+      hide: 0xe8f5, uninstall: 0xe872, update: 0xf090, padSettings: 0xe8b8, buttonTest: 0xea28, rename: 0xe3c9, disconnect: 0xe16f, forget: 0xe872 };
+
+    const isPress = state === 'press', isConfirm = state === 'confirm' || state === 'confirmdata' || state === 'confirmstack', isPin = state === 'pin', isDone = state === 'done';
+    const heroHold = state === 'herohold';
+    const isHome = surface === 'home', isStore = surface === 'store', isDevice = surface === 'device';
+    const isGamesPage = surface === 'games' || surface === 'gamesflip';
+    const longTitle = 'The Long Road to Ember Hollow: Director’s Cut';
+    const focusTitle = state === 'empty' ? 'Harbor Lights' : (lang === 'tr' ? longTitle : 'Lumen Caves');
+
+    // Cards (AppArt fallback: a two-stop tint from the id hash and the initial).
+    const hues = [212, 168, 28, 8, 262, 196, 140, 320, 48];
+    const art = (i) => 'linear-gradient(135deg, hsl(' + hues[i % 9] + ', 55%, 42%), hsl(' + hues[i % 9] + ', 55%, 18%))';
+    const glow = (i) => '0 14px 34px rgba(0, 0, 0, 0.6), 0 0 60px hsla(' + hues[i % 9] + ', 70%, 50%, 0.55)';
+    let cards = [];
+    let anchor = null;
+    let focusIdx = -1;
+    if (isGamesPage) {
+      let titles = ['Starfall Drift', focusTitle, 'Harbor Lights', 'Copper Valley', 'Night Signal', 'Paper Orbit', 'Tidewater', 'Glass Garden'];
+      if (state === 'empty') titles[2] = 'Lumen Caves';
+      if (isDone) titles = ['Starfall Drift', 'Harbor Lights', 'Copper Valley', 'Night Signal', 'Paper Orbit', 'Tidewater', 'Glass Garden', 'Echo Fields'];
+      focusIdx = surface === 'gamesflip' ? 3 : 1;
+      cards = titles.map((t, i) => ({ x: 124 + (i % 4) * 424, y: 380 + Math.floor(i / 4) * 249, w: 400, h: 225, title: t, hue: i + (isDone && i >= 1 ? 1 : 0) }));
+    } else if (isHome) {
+      focusIdx = heroHold ? -1 : 0;
+      cards = ['Starfall Drift', 'Lumen Caves', 'Harbor Lights', 'Copper Valley', 'Night Signal'].map((t, i) => ({ x: 96 + i * 344, y: 782, w: 320, h: 180, title: t, hue: i }));
+    } else if (isStore) {
+      focusIdx = 2;
+      const names = ['Starfall Drift', 'Lumen Caves', 'Night Signal', 'Paper Orbit', 'Tidewater', 'Glass Garden', 'Harbor Lights', 'Copper Valley', 'Echo Fields', 'Moss Run', 'Kite Story', 'Ferry Night'];
+      cards = names.map((t, i) => ({ x: 96 + (i % 6) * 312, y: i < 6 ? 400 : 714, w: 288, h: 162, title: t, hue: i + 2, below: true }));
+    }
+    const lifted = !isConfirm && !isPin;
+    cards = cards.map((c, i) => {
+      const focused = i === focusIdx;
+      const ringed = focused && (isPress || isDone);
+      const anchored = focused && !ringed && lifted;
+      const isLift = ringed || anchored;
+      return {
+        x: c.x, y: c.y, w: c.w, h: c.h, title: c.title, initial: c.title.charAt(0), bg: art(c.hue),
+        inside: !c.below, below: !!c.below, capY: c.h + 12,
+        running: isHome && i === 0,
+        cls: 'card' + (isLift ? ' lift' : '') + (ringed ? ' ring-out' : ''),
+        shadow: isLift ? glow(c.hue) : 'none'
+      };
+    });
+    if (focusIdx >= 0 && cards[focusIdx]) {
+      const c = cards[focusIdx];
+      anchor = { x: c.x, y: c.y, w: c.w, h: c.h + (c.below ? 72 : 0) };
+    }
+
+    // Rows per surface (the target list of 02 §1.7).
+    const DIV = { div: true };
+    let keys = [];
+    let note = false;
+    if (state === 'empty') keys = [];
+    else if (state === 'error') { keys = ['play', 'activity', 'compat', 'controls', 'hide']; note = true; }
+    else if (surface === 'games') keys = ['play', 'details', 'activity', 'compat', 'controls', 'hide', DIV, 'uninstall'];
+    else if (surface === 'gamesflip') keys = ['play', 'details', 'activity', 'controls', 'hide', DIV, 'uninstall'];
+    else if (isHome) keys = ['resume', 'closeGame', 'details', 'activity', 'controls', 'hide'];
+    else if (isStore) keys = ['play', 'update', 'details', DIV, 'uninstall'];
+    else if (isDevice) keys = ['padSettings', 'buttonTest', 'rename', 'disconnect', DIV, 'forget'];
+    let n = 0, divs = 0;
+    const rows = keys.map((k) => {
+      if (k === DIV) { divs++; return { isDiv: true, isRow: false }; }
+      const idx = n++;
+      return { isDiv: false, isRow: true, glyph: g(GL[k]), label: S[k], cls: 'om-row' + (idx === focusRow ? ' is-focus' : '') };
+    });
+    const menuShown = state === 'menu' || state === 'empty' || state === 'error';
+    const titleText = isDevice ? 'DualSense Wireless Controller' : isHome ? 'Starfall Drift' : isStore ? 'Night Signal' : focusTitle;
+    const h = 36 + 41 + 16 + (n ? n * 76 + (n - 1) * 8 : 0) + divs * 9 + (note ? 16 + 60 : 0) + (state === 'empty' ? 56 : 0) + 16;
+    const W = 560, top = 54, bottom = 1080 - 54 - 64;
+    let mx = 1920 - 96 - W, my = Math.round((top + bottom) / 2 - h / 2);
+    if (!isDevice && anchor) {
+      const gx = anchor.w * 0.04, gy = anchor.h * 0.04, out = 4 + 7 + 24;
+      let x = anchor.x + anchor.w + gx + out;
+      if (x + W > 1920 - 96) x = anchor.x - gx - out - W;
+      if (x >= 96) {
+        mx = Math.round(x);
+        my = Math.round(Math.max(top, Math.min(anchor.y - gy, bottom - h)));
+      }
+    }
+    const menu = { x: mx, y: my, title: titleText, label: S.menuLabel.replace('%1', titleText), rows: rows, hasRows: n > 0, empty: state === 'empty', note: note };
+
+    const hold = anchor ? { x: Math.round(anchor.x + anchor.w / 2 - 38), y: Math.round(anchor.y + anchor.h / 2 - 38) } : { x: 0, y: 0 };
+
+    const nav = [S.home, S.games, S.media, S.store].map((l, i) => ({ label: l, cls: 'rw-navpill' + (((i === 0 && isHome) || (i === 1 && isGamesPage) || (i === 3 && isStore)) ? ' current' : '') }));
+    const gearCls = 'rw-navpill' + (isDevice ? ' current' : '');
+    const cats = S.cats.map((l, i) => ({ label: l, cls: 'rw-cat' + (i === 4 ? ' is-selected' : '') }));
+
+    const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    let hints;
+    if (menuShown && state !== 'empty') hints = [{ glyphs: [glyph('A')], text: S.select }, { glyphs: [glyph('B')], text: S.close }];
+    else if (state === 'empty') hints = [{ glyphs: [glyph('B')], text: S.close }];
+    else if (isConfirm) hints = [{ glyphs: [glyph('A')], text: S.select }, { glyphs: [glyph('B')], text: S.cancel }];
+    else if (isPin) hints = [{ glyphs: [glyph('B')], text: S.cancel }];
+    else hints = [{ glyphs: [glyph('A')], text: S.select }, { glyphs: [glyph('Start')], text: S.options }, { glyphs: [glyph('LB'), glyph('RB')], text: S.sections }];
+
+    // Only the name is elided, so the question survives (the PinPad title rule, 04 §5).
+    const name = lang === 'tr' ? 'The Long Road to…' : focusTitle;
+    const dataOn = state === 'confirmdata' || state === 'confirmstack';
+    const keysPad = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Del', '0', 'OK'].map((l) => ({ label: l, cls: 'om-key' + (l.length > 1 ? ' act' : '') + (l === '5' ? ' is-focus' : '') }));
+
+    return {
+      S: S, theme: theme, isHome: isHome, notHome: !isHome, isStore: isStore, isDevice: isDevice, isGamesPage: isGamesPage,
+      nav: nav, gearCls: gearCls, cats: cats, profile: S.profile, avatar: S.avatar,
+      cards: cards, isPress: isPress, hold: hold, menuShown: menuShown, menu: menu,
+      isConfirm: isConfirm, dataOn: dataOn, dataOff: !dataOn, confirmTitle: S.confirmTitle.replace('%1', name),
+      toggleRowCls: 'rw-row rw-glass' + (dataOn && state !== 'confirmstack' ? ' is-focus' : ''), toggleCls: 'rw-toggle' + (dataOn ? ' on' : ''),
+      cancelCls: 'om-btn rw-btn dlg cancel secondary' + (dataOn && state !== 'confirmstack' ? '' : ' is-focus'), goLabel: dataOn ? S.goData : S.go,
+      buttonsCls: 'buttons' + (state === 'confirmstack' ? ' om-stack' : ''),
+      heroHold: heroHold, heroPrimaryCls: 'rw-btn primary' + (heroHold ? ' is-focus' : ''), heroLabelCls: heroHold ? 'om-hide' : '',
+      isPin: isPin, keys: keysPad, isDone: isDone, doneToast: S.doneToast.replace('%1', 'Lumen Caves'), hints: hints
+    };
+  }
+}
+</script>
+</body>
+</html>

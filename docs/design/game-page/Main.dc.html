@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game page · not installed · 1080p</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.gp-screen{position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--background);color:var(--text)}
+.mi{font-family:"Material Symbols Rounded";font-weight:400;font-style:normal;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 0;font-variation-settings:"FILL" 0,"wght" 400,"opsz" 40;flex:0 0 auto}
+.mi.f{font-variation-settings:"FILL" 1,"wght" 400,"opsz" 40}
+.mi.s28{font-size:28px;width:28px}
+.abs{position:absolute}
+.gp-title{position:absolute;left:96px;top:164px;width:1728px;line-height:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gp-clip{position:absolute;left:0;top:258px;width:1920px;height:704px;overflow:hidden}
+.gp-col{display:flex;flex-direction:column;gap:64px;width:1728px;margin-left:96px}
+.gp-head{display:flex;gap:64px;align-items:flex-start;min-height:396px}
+.gp-left{width:960px;display:flex;flex-direction:column;flex:0 0 auto}
+.gp-badges{display:flex;gap:8px;height:36px}
+.gp-badges .rw-badge{text-transform:uppercase}
+.gp-dev{margin-top:16px;line-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gp-ctrl{margin-top:8px;display:flex;gap:8px;align-items:center;height:40px}
+.gp-sum{margin-top:16px;line-height:40px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gp-acts{margin-top:32px;display:flex;gap:24px}
+.gp-btn{border:0;margin:0;box-sizing:border-box;padding:0 48px;min-width:280px;font-family:inherit;font-size:34px;font-weight:600;white-space:nowrap}
+.gp-btn.dim{background:color-mix(in srgb, var(--primaryFill) 40%, transparent) !important}
+.gp-btn.dim .lb{opacity:.4}
+.gp-noplay{margin-top:32px;width:960px}
+.gp-prog{margin-top:16px;width:960px}
+.gp-line{margin-top:16px;font-size:24px;line-height:30px}
+.gp-line + .gp-line{margin-top:8px}
+.gp-line.warn{color:var(--warningText)}
+.gp-art{width:704px;height:396px;border-radius:18px;position:relative;overflow:hidden;flex:0 0 auto}
+.gp-art .ini,.gp-pic .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:160px;font-weight:300;color:var(--text)}
+.gp-h{font-size:34px;font-weight:600;line-height:41px;margin-bottom:16px;white-space:nowrap}
+.gp-act{height:176px;box-sizing:border-box;padding:36px;border-radius:32px;display:flex;align-items:center;gap:36px}
+.gp-stat{width:300px;flex:0 0 auto}
+.gp-stat .v{font-size:48px;font-weight:600;line-height:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gp-stat .l{font-size:24px;line-height:30px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gp-chart{margin-left:auto;width:560px;flex:0 0 auto}
+.gp-chart .cap{font-size:24px;line-height:30px}
+.gp-bars{display:flex;align-items:flex-end;gap:8px;height:66px;margin-top:8px}
+.gp-bars i{flex:1 1 0;border-radius:5px}
+.gp-chev{margin-right:-20px}
+.gp-actmsg{font-size:30px;line-height:40px;flex:1 1 auto}
+.gp-shots{display:flex;gap:24px;width:max-content;padding:2px 0}
+.gp-shot{width:400px;height:225px;border-radius:18px;flex:0 0 auto;position:relative;overflow:hidden}
+.gp-shot.lift{transform:scale(1.08);z-index:3;overflow:visible}
+.gp-shot .hz,.gp-pic .hz{position:absolute;left:0;right:0;bottom:0;height:38%;background:linear-gradient(180deg, transparent, rgba(0,0,0,.35));border-radius:0 0 18px 18px}
+.gp-shim{position:absolute;inset:0;border-radius:18px;background:linear-gradient(100deg, transparent 30%, rgba(255,255,255,.085) 50%, transparent 70%)}
+.gp-flat{border-radius:32px;padding:24px 36px;box-sizing:border-box;position:relative}
+.gp-about{max-width:1200px;font-size:30px;line-height:40px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.gp-about.c4{-webkit-line-clamp:4}
+.gp-newh{max-width:1200px;margin-top:24px;font-size:30px;line-height:40px;font-weight:600}
+.gp-more{margin-top:16px;display:flex;align-items:center;gap:8px;font-size:30px;font-weight:600;line-height:40px}
+.gp-perms{display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:24px;row-gap:8px}
+.gp-perm{display:flex;align-items:center;gap:16px;height:44px;font-size:30px;white-space:nowrap}
+.gp-perm .warn{color:var(--warningText)}
+.gp-facts{display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:24px}
+.gp-facts .val{max-width:470px;overflow:hidden;text-overflow:ellipsis}
+.gp-rows{display:flex;flex-direction:column;gap:16px}
+.gp-act-row{width:852px}
+.rw-row{position:relative}
+.rw-row.flat{background:transparent}
+.rw-row.flat::before,.rw-row.flat::after{display:none}
+.rw-row.flat.rule::after{display:block;content:"";position:absolute;left:36px;right:36px;top:auto;bottom:0;height:1px;background:var(--glassBorder);box-shadow:none;border-radius:0}
+.rw-row.flat.is-focus::after{display:none}
+.rw-row.act{justify-content:center;font-weight:600}
+.rw-row.msg{gap:16px}
+.gp-rate{display:flex;align-items:center;gap:36px;width:852px}
+.gp-rate .big{font-size:64px;font-weight:300;line-height:1}
+.gp-stars{display:flex;gap:4px}
+.gp-tag{position:absolute;right:36px;top:24px;padding:4px 16px;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:20px;font-weight:600}
+.gp-pic{position:absolute;left:194px;top:54px;width:1532px;height:862px;border-radius:18px;overflow:hidden;z-index:30}
+.gp-fail{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:16px;background:var(--glassOpaque)}
+.gp-arrow{position:absolute;top:447px;width:76px;height:76px;border-radius:50%;background:var(--glassOpaque);box-shadow:inset 0 0 0 1px var(--glassBorder);display:flex;align-items:center;justify-content:center;z-index:30}
+.gp-count{position:absolute;left:0;right:0;top:932px;text-align:center;font-size:24px;line-height:30px;z-index:30}
+.gp-dots{position:absolute;left:0;right:0;top:932px;display:flex;justify-content:center;gap:12px;z-index:30;margin-left:120px}
+.gp-sheet{position:absolute;left:312px;top:54px;width:1296px;height:908px;box-sizing:border-box;border-radius:32px;padding:48px;z-index:30;display:flex;flex-direction:column;gap:24px}
+.gp-sheet .body{font-size:30px;line-height:40px;overflow:hidden;flex:1 1 auto;-webkit-mask-image:linear-gradient(180deg,#000 85%,transparent);mask-image:linear-gradient(180deg,#000 85%,transparent)}
+.gp-hints{position:absolute;left:96px;top:986px}
+.gp-z{z-index:29}
+.gp-old-art{position:absolute;left:96px;top:258px;width:560px;height:315px;border-radius:18px;overflow:hidden}
+.gp-old-btn{position:absolute;left:96px;top:597px;width:560px;height:76px;border-radius:38px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:600;background:var(--focusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+.gp-old-info{position:absolute;left:704px;top:258px;width:1120px;display:flex;flex-direction:column;gap:16px}
+.gp-soon{position:absolute;left:0;right:0;top:500px;text-align:center}
+</style>
+</helmet>
+<div class="rw rw-screen gp-screen" data-theme="{{theme}}">
+  <div class="rw-backdrop"></div>
+  <div class="t-title gp-title">{{title}}</div>
+
+  <sc-if value="{{isBeforeStore}}" hint-placeholder-val="{{false}}">
+    <div class="gp-old-art" style="background: {{artBg}}"><div class="ini" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 120px; font-weight: 300">{{initial}}</div></div>
+    <div class="gp-old-btn">{{S.install}}</div>
+    <div class="gp-old-info">
+      <div class="t-body">{{dev}}</div>
+      <div style="display: flex; gap: 16px"><span class="rw-badge info" style="text-transform: uppercase">{{S.community}}</span><span class="rw-badge" style="text-transform: uppercase">{{S.ages12}}</span></div>
+      <div class="t-caption">{{S.ctrlFull}}</div>
+      <div class="t-caption" style="max-width: 1100px">{{summary}}</div>
+      <div class="t-headline w-demi" style="margin-top: 16px">{{S.perms}}</div>
+      <div class="t-caption">{{S.pNet}}</div>
+      <div class="t-caption">{{S.pSound}}</div>
+      <div class="t-caption">{{S.pPad}}</div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isBeforeHome}}" hint-placeholder-val="{{false}}">
+    <div class="gp-soon t-headline">{{S.soon}}</div>
+  </sc-if>
+
+  <sc-if value="{{isPage}}" hint-placeholder-val="{{true}}">
+    <div class="gp-clip">
+      <div class="gp-col">
+        <sc-if value="{{showHead}}" hint-placeholder-val="{{true}}">
+          <div class="gp-head">
+            <div class="gp-left">
+              <div class="gp-badges"><sc-for list="{{badges}}" as="b" hint-placeholder-count="2"><span class="{{b.cls}}">{{b.t}}</span></sc-for></div>
+              <sc-if value="{{hasDev}}" hint-placeholder-val="{{true}}"><div class="t-body gp-dev">{{dev}}</div></sc-if>
+              <sc-if value="{{hasCtrl}}" hint-placeholder-val="{{true}}"><div class="gp-ctrl"><span class="mi">&#xea28;</span><span class="t-caption">{{ctrl}}</span></div></sc-if>
+              <sc-if value="{{hasSummary}}" hint-placeholder-val="{{true}}"><div class="t-body gp-sum">{{summary}}</div></sc-if>
+              <sc-if value="{{hasButtons}}" hint-placeholder-val="{{true}}">
+                <div class="gp-acts"><sc-for list="{{buttons}}" as="b" hint-placeholder-count="1"><button type="button" class="{{b.cls}}"><span class="lb">{{b.t}}</span></button></sc-for></div>
+              </sc-if>
+              <sc-if value="{{hasNoPlay}}" hint-placeholder-val="{{false}}"><div class="rw-row flat msg gp-noplay"><span class="mi">&#xe88e;</span><span class="lbl">{{S.steamStart}}</span></div></sc-if>
+              <sc-if value="{{hasProgress}}" hint-placeholder-val="{{false}}"><div class="rw-track gp-prog"><i style="width: 42%"></i></div></sc-if>
+              <sc-for list="{{status}}" as="l" hint-placeholder-count="1"><div class="{{l.cls}}">{{l.t}}</div></sc-for>
+            </div>
+            <div class="gp-art" style="background: {{artBg}}"><div class="hz"></div><div class="ini">{{initial}}</div></div>
+          </div>
+        </sc-if>
+
+        <sc-for list="{{sections}}" as="s" hint-placeholder-count="2">
+          <div>
+            <div class="gp-h">{{s.heading}}</div>
+            <sc-if value="{{s.isActivity}}" hint-placeholder-val="{{false}}">
+              <div class="{{s.blockCls}}">
+                <sc-for list="{{s.stats}}" as="st" hint-placeholder-count="3"><div class="gp-stat"><div class="v">{{st.v}}</div><div class="l">{{st.l}}</div></div></sc-for>
+                <sc-if value="{{s.hasMsg}}" hint-placeholder-val="{{false}}"><div class="gp-actmsg">{{s.msg}}</div></sc-if>
+                <sc-if value="{{s.hasChart}}" hint-placeholder-val="{{true}}">
+                  <div class="gp-chart"><div class="cap">{{S.last30}}</div><div class="gp-bars"><sc-for list="{{s.bars}}" as="b" hint-placeholder-count="30"><i style="height: {{b.h}}px; background: {{b.c}}; opacity: {{b.o}}"></i></sc-for></div></div>
+                  <span class="mi gp-chev">&#xe5cc;</span>
+                </sc-if>
+              </div>
+            </sc-if>
+            <sc-if value="{{s.isShots}}" hint-placeholder-val="{{false}}">
+              <div class="gp-shots"><sc-for list="{{s.shots}}" as="c" hint-placeholder-count="5"><div class="{{c.cls}}" style="background: {{c.bg}}; box-shadow: {{c.shadow}}"><div class="hz"></div><sc-if value="{{c.loading}}" hint-placeholder-val="{{false}}"><div class="gp-shim"></div></sc-if></div></sc-for></div>
+            </sc-if>
+            <sc-if value="{{s.isAbout}}" hint-placeholder-val="{{false}}">
+              <div class="{{s.blockCls}}">
+                <div class="gp-about">{{s.text}}</div>
+                <sc-if value="{{s.hasNew}}" hint-placeholder-val="{{false}}"><div class="gp-newh">{{s.newHead}}</div><div class="gp-about c4">{{s.newText}}</div></sc-if>
+                <sc-if value="{{s.more}}" hint-placeholder-val="{{true}}"><div class="gp-more">{{S.more}}<span class="mi">&#xe5cc;</span></div></sc-if>
+              </div>
+            </sc-if>
+            <sc-if value="{{s.isRatings}}" hint-placeholder-val="{{false}}">
+              <div class="rw-glass gp-flat" style="width: 852px">
+                <div class="gp-rate"><span class="big">4.3</span><div><div class="gp-stars"><span class="mi f">&#xe838;</span><span class="mi f">&#xe838;</span><span class="mi f">&#xe838;</span><span class="mi f">&#xe838;</span><span class="mi">&#xe839;</span></div><div class="t-caption" style="margin-top: 8px">{{S.rateCount}}</div></div></div>
+                <span class="gp-tag">{{S.proposed}}</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{s.isPerms}}" hint-placeholder-val="{{false}}">
+              <div class="{{s.blockCls}}"><div class="gp-perms"><sc-for list="{{s.perms}}" as="p" hint-placeholder-count="3"><div class="gp-perm"><sc-if value="{{p.risky}}" hint-placeholder-val="{{false}}"><span class="rw-badge warning" style="text-transform: uppercase">{{S.highRisk}}</span></sc-if><span class="{{p.cls}}">{{p.t}}</span></div></sc-for></div></div>
+            </sc-if>
+            <sc-if value="{{s.isFacts}}" hint-placeholder-val="{{false}}">
+              <div class="gp-facts"><sc-for list="{{s.facts}}" as="f" hint-placeholder-count="6"><div class="{{f.cls}}"><span class="lbl">{{f.l}}</span><span class="val">{{f.v}}</span></div></sc-for></div>
+            </sc-if>
+            <div class="gp-rows">
+              <sc-for list="{{s.msgs}}" as="m" hint-placeholder-count="0"><div class="rw-row flat msg"><span class="mi">&#xe88e;</span><span class="lbl">{{m.t}}</span></div></sc-for>
+              <sc-for list="{{s.acts}}" as="a" hint-placeholder-count="0"><div class="{{a.cls}}"><span>{{a.t}}</span></div></sc-for>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isViewer}}" hint-placeholder-val="{{false}}">
+    <div class="rw-scrim gp-z"></div>
+    <div class="gp-pic" style="background: {{picBg}}"><div class="hz"></div>
+      <sc-if value="{{picFail}}" hint-placeholder-val="{{false}}"><div class="gp-fail"><span class="mi">&#xe88e;</span><span class="t-body">{{S.picFail}}</span></div></sc-if>
+    </div>
+    <sc-if value="{{picPrev}}" hint-placeholder-val="{{true}}"><div class="gp-arrow" style="left: 96px"><span class="mi">&#xe5cb;</span></div></sc-if>
+    <sc-if value="{{picNext}}" hint-placeholder-val="{{true}}"><div class="gp-arrow" style="left: 1748px"><span class="mi">&#xe5cc;</span></div></sc-if>
+    <div class="gp-count">{{picCount}}</div>
+  </sc-if>
+
+  <sc-if value="{{isSheet}}" hint-placeholder-val="{{false}}">
+    <div class="rw-scrim gp-z"></div>
+    <div class="rw-glass opaque rw-shadow-panel gp-sheet">
+      <div class="t-title one-line">{{title}}</div>
+      <div class="body">{{sheetText}}</div>
+    </div>
+  </sc-if>
+
+  <div class="rw-hints gp-hints">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="2">
+      <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"view":{"editor":"enum","options":["page","beforestore","beforehome"],"default":"page"},"state":{"editor":"enum","options":["notinstalled","installed","installing","update","running","steam","app","guest","empty","error","loading"],"default":"notinstalled"},"from":{"editor":"enum","options":["top","activity","shots","about","ratings","perms","info","manage"],"default":"top"},"focus":{"editor":"text","default":"primary"},"overlay":{"editor":"enum","options":["none","viewer","viewerfail","sheet"],"default":"none"},"shot":{"editor":"int","min":0,"max":4,"default":1},"ratings":{"editor":"boolean","default":false},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const view = this.props.view ?? 'page';
+    const state = this.props.state ?? 'notinstalled';
+    const from = this.props.from ?? 'top';
+    const focus = this.props.focus ?? 'primary';
+    const overlay = this.props.overlay ?? 'none';
+    const shot = Number(this.props.shot ?? 1);
+    const showRatings = !!this.props.ratings;
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const E = {
+      install: 'Install', play: 'Play', open: 'Open', resume: 'Resume', update: 'Update', closeGame: 'Close game', closeApp: 'Close app',
+      downloading: 'Downloading…', tryAgain: 'Try again', uninstall: 'Uninstall…',
+      dlLine: 'Download 1.2 GB · 3.4 GB on disk', keepsGoing: '42 % · It keeps going if you leave this page.',
+      updReady: 'Update ready: version 1.5.0', updAdds: 'The update adds: Accesses all devices', adminUpd: 'An admin’s PIN is needed to update this app.',
+      storeDown: 'Store details are unavailable right now.', steamFrom: 'Installed through Steam', steamStart: 'Start this game from Steam for now.',
+      steamNote: 'Play time for Steam games is not counted yet.', closeFirst: 'Close the game to uninstall it.',
+      community: 'Community', ages12: 'Ages 12+', allAges: 'All ages', notRated: 'Not rated', running: 'Running', updBadge: 'Update ready', steam: 'Steam',
+      ctrlFull: 'Full controller support', ctrlPartial: 'Partial controller support', ctrlNone: 'Needs a keyboard or mouse',
+      activity: 'Your activity', shots: 'Screenshots', about: 'About', ratingsH: 'Ratings', perms: 'This app can', info: 'Information', manage: 'Manage',
+      timePlayed: 'Time played', lastPlayed: 'Last played', timesPlayed: 'Times played', timeUsed: 'Time used', lastUsed: 'Last used', timesOpened: 'Times opened',
+      last30: 'Last 30 days', notPlayed: 'You have not played this yet. When you do, the time you spend shows up here.',
+      today: 'Today', yesterday: 'Yesterday', daysAgo3: '3 days ago', h357: '3 h 57 min', h1240: '12 h 40 min',
+      fDev: 'Developer', fSource: 'Source', fVersion: 'Version', fUpdated: 'Updated', fDl: 'Download size', fInst: 'Installed size', fDisk: 'Size on disk',
+      fLic: 'Licence', fCat: 'Categories', fAge: 'Age rating', fCtrl: 'Controller', fId: 'App ID', fSteamId: 'Steam app ID',
+      vSource: 'Community', vSourceLib: 'Flatpak', vDate: '3 Nov 2026', vCat: 'Adventure, Puzzle', vCatApp: 'Audio & video, Player',
+      pNet: 'Uses the network', pSound: 'Plays sound', pPad: 'Uses game controllers', pHome: 'Reads and writes files in your home folder', highRisk: 'High risk', noPerms: 'No special permissions.',
+      loading: 'Loading…', more: 'More', whatsNew: 'What’s new in 1.5.0', picFail: 'Couldn’t load this picture.', of: '%1 of %2',
+      rateCount: '212 ratings · from ODRS', proposed: 'Proposed · owner decision', soon: 'Coming soon',
+      select: 'Select', back: 'Back', view: 'View', seeAll: 'See all', browse: 'Browse', close: 'Close', scroll: 'Scroll', read: 'Read',
+      sumGame: 'Light your way through glowing caverns, solve tide puzzles and map a hidden underground sea.',
+      sumApp: 'Plays your films, music and photos from USB drives and your home network.',
+      aboutGame: 'Lumen Caves is a calm exploration game about light and water. You carry a lantern into a cave system that floods and drains with the tide, and every room changes as the water moves. Rearrange crystals to bend the light, wake sleeping creatures that glow in the dark and open new paths for the next low tide. There is no combat and no timer: you can stop anywhere and pick up where you left off. The full game has six regions, more than 120 rooms and a free-roaming mode after the ending. It is fully playable with a controller, supports two players on one screen, and has options for larger text, reduced motion and colour-blind friendly crystals.',
+      aboutApp: 'Open Player plays films, music and photos from USB drives and shares on your home network. It remembers where you stopped and picks up subtitles next to the film.',
+      newText: 'Adds a photo mode and two new rooms in the Tidal Library, and fixes a crash when a controller disconnects during a save.'
+    };
+    const T = {
+      install: 'Kur', play: 'Oyna', open: 'Aç', resume: 'Devam et', update: 'Güncelle', closeGame: 'Oyunu kapat', closeApp: 'Uygulamayı kapat',
+      downloading: 'İndiriliyor…', tryAgain: 'Yeniden dene', uninstall: 'Kaldır…',
+      dlLine: 'İndirme 1,2 GB · Diskte 3,4 GB', keepsGoing: '%42 · Bu sayfadan çıksanız da sürer.',
+      updReady: 'Güncelleme hazır: sürüm 1.5.0', updAdds: 'Güncelleme şunları ekliyor: Tüm cihazlara erişir', adminUpd: 'Bu uygulamayı güncellemek için bir yöneticinin PIN’i gerekir.',
+      storeDown: 'Mağaza ayrıntıları şu anda kullanılamıyor.', steamFrom: 'Steam üzerinden kuruldu', steamStart: 'Bu oyunu şimdilik Steam’den başlatın.',
+      steamNote: 'Steam oyunlarının oynama süresi henüz sayılmıyor.', closeFirst: 'Kaldırmak için önce oyunu kapatın.',
+      community: 'Topluluk', ages12: '12+ yaş ve üzeri', allAges: 'Her yaş', notRated: 'Derecelendirilmemiş', running: 'Çalışıyor', updBadge: 'Güncelleme hazır', steam: 'Steam',
+      ctrlFull: 'Tam kumanda desteği', ctrlPartial: 'Kısmi kumanda desteği', ctrlNone: 'Klavye veya fare gerekir',
+      activity: 'Etkinliğiniz', shots: 'Ekran görüntüleri', about: 'Hakkında', ratingsH: 'Puanlar', perms: 'Bu uygulama şunları yapabilir', info: 'Bilgiler', manage: 'Yönet',
+      timePlayed: 'Oynama süresi', lastPlayed: 'Son oynama', timesPlayed: 'Oynama sayısı', timeUsed: 'Kullanım süresi', lastUsed: 'Son kullanım', timesOpened: 'Açılma sayısı',
+      last30: 'Son 30 gün', notPlayed: 'Bunu henüz oynamadınız. Oynadığınızda harcadığınız süre burada görünür.',
+      today: 'Bugün', yesterday: 'Dün', daysAgo3: '3 gün önce', h357: '3 sa 57 dk', h1240: '12 sa 40 dk',
+      fDev: 'Geliştirici', fSource: 'Kaynak', fVersion: 'Sürüm', fUpdated: 'Güncellenme', fDl: 'İndirme boyutu', fInst: 'Kurulu boyut', fDisk: 'Diskteki boyut',
+      fLic: 'Lisans', fCat: 'Kategoriler', fAge: 'Yaş sınırı', fCtrl: 'Kumanda', fId: 'Uygulama kimliği', fSteamId: 'Steam uygulama kimliği',
+      vSource: 'Topluluk', vSourceLib: 'Flatpak', vDate: '3 Kas 2026', vCat: 'Macera, Bulmaca', vCatApp: 'Ses ve video, Oynatıcı',
+      pNet: 'Ağı kullanır', pSound: 'Ses çalar', pPad: 'Oyun kumandalarını kullanır', pHome: 'Ana klasörünüzdeki dosyaları okur ve yazar', highRisk: 'Yüksek risk', noPerms: 'Özel bir izni yok.',
+      loading: 'Yükleniyor…', more: 'Devamı', whatsNew: '1.5.0 sürümündeki yenilikler', picFail: 'Bu resim yüklenemedi.', of: '%1 / %2',
+      rateCount: '212 puan · ODRS’den', proposed: 'Öneri · sahibin kararı', soon: 'Yakında',
+      select: 'Seç', back: 'Geri', view: 'Görüntüle', seeAll: 'Tümünü gör', browse: 'Gözat', close: 'Kapat', scroll: 'Kaydır', read: 'Oku',
+      sumGame: 'Parlayan mağaralarda yolunuzu aydınlatın, gelgit bulmacalarını çözün ve gizli bir yeraltı denizinin haritasını çıkarın.',
+      sumApp: 'Filmlerinizi, müziğinizi ve fotoğraflarınızı USB sürücülerden ve ev ağınızdan oynatır.',
+      aboutGame: 'Lumen Caves, ışık ve su üzerine sakin bir keşif oyunu. Gelgitle dolup boşalan bir mağara sistemine elinizde bir fenerle giriyorsunuz; su hareket ettikçe her oda değişiyor. Işığı bükmek için kristalleri yeniden dizin, karanlıkta parlayan uyuyan yaratıkları uyandırın ve bir sonraki alçak gelgit için yeni yollar açın. Dövüş ve süre sınırı yok: istediğiniz yerde durup kaldığınız yerden devam edebilirsiniz. Oyunda altı bölge, 120’den fazla oda ve sonun ardından serbest dolaşma modu var. Tamamen kumandayla oynanır, aynı ekranda iki oyuncuyu destekler; daha büyük yazı, azaltılmış hareket ve renk körlüğüne uygun kristal seçenekleri sunar.',
+      aboutApp: 'Open Player, USB sürücülerdeki ve ev ağınızdaki filmleri, müzikleri ve fotoğrafları oynatır. Kaldığınız yeri hatırlar ve filmin yanındaki altyazıları bulur.',
+      newText: 'Fotoğraf modu ve Gelgit Kütüphanesi’nde iki yeni oda ekler; kayıt sırasında kumandanın bağlantısı koptuğunda oluşan çökmeyi giderir.'
+    };
+    const S = lang === 'tr' ? T : E;
+
+    const isSteam = state === 'steam', isApp = state === 'app', isEmpty = state === 'empty', isError = state === 'error', isLoading = state === 'loading';
+    const installed = ['installed', 'update', 'running', 'app', 'guest', 'empty', 'error', 'loading', 'steam'].indexOf(state) >= 0;
+    const guest = state === 'guest';
+    const longTitle = 'The Long Road to Ember Hollow: Director’s Cut';
+    let title = 'Lumen Caves', hue = 196, dev = 'Tiny Lantern Studio';
+    if (isSteam) { title = 'Copper Valley'; hue = 28; }
+    if (isApp) { title = 'Open Player'; hue = 262; dev = 'Open Media Collective'; }
+    if (isEmpty) { title = 'Harbor Lights'; hue = 8; dev = ''; }
+    if (lang === 'tr' && !isSteam && !isApp && !isEmpty) title = longTitle;
+    const art = (h, l1, l2) => 'linear-gradient(135deg, hsl(' + h + ', 55%, ' + l1 + '%), hsl(' + h + ', 55%, ' + l2 + '%))';
+    const artBg = art(hue, 42, 16);
+
+    // Header
+    const badge = (t, kind) => ({ t: t, cls: 'rw-badge' + (kind ? ' ' + kind : '') });
+    let badges = [];
+    if (isSteam) badges = [badge(S.steam, '')];
+    else if (isEmpty) badges = [badge(S.community, 'info'), badge(S.notRated, '')];
+    else if (isError) badges = [];
+    else badges = [badge(S.community, 'info'), badge(isApp ? S.allAges : S.ages12, '')];
+    if (state === 'running') badges.push(badge(S.running, 'success'));
+    if (state === 'update') badges.push(badge(S.updBadge, 'info'));
+    const devText = isSteam ? S.steamFrom : dev;
+    const hasDev = !isError && devText !== '';
+    const ctrl = isApp ? S.ctrlPartial : isEmpty ? S.ctrlNone : S.ctrlFull;
+    const hasCtrl = !isSteam && !isError;
+    const summary = isApp ? S.sumApp : S.sumGame;
+    const hasSummary = !isSteam && !isEmpty && !isError;
+    const btn = (t, kind, id) => ({ t: t, cls: 'rw-btn gp-btn ' + kind + (focus === id ? ' is-focus' : '') + (kind === 'primary dim' ? '' : '') });
+    let buttons = [];
+    if (state === 'notinstalled') buttons = [btn(S.install, 'primary', 'primary')];
+    else if (state === 'installing') buttons = [{ t: S.downloading, cls: 'rw-btn gp-btn primary dim' + (focus === 'primary' ? ' is-focus' : '') }];
+    else if (state === 'update') buttons = [btn(S.play, 'primary', 'primary'), btn(S.update, 'secondary', 'secondary')];
+    else if (state === 'running') buttons = [btn(S.resume, 'primary', 'primary'), btn(S.closeGame, 'secondary', 'secondary')];
+    else if (isApp) buttons = [btn(S.open, 'primary', 'primary')];
+    else if (isError) buttons = [btn(S.play, 'primary', 'primary'), btn(S.tryAgain, 'secondary', 'secondary')];
+    else if (!isSteam) buttons = [btn(S.play, 'primary', 'primary')];
+    const line = (t, warn) => ({ t: t, cls: 'gp-line' + (warn ? ' warn' : '') });
+    let status = [];
+    if (state === 'notinstalled') status = [line(S.dlLine)];
+    if (state === 'installing') status = [line(S.keepsGoing)];
+    if (state === 'update') status = [line(S.updReady), line(S.updAdds, true), line(S.adminUpd)];
+    if (isError) status = [line(S.storeDown)];
+
+    // Sections
+    const sec = (id, heading, extra) => Object.assign({ id: id, heading: heading, isActivity: false, isShots: false, isAbout: false, isRatings: false, isPerms: false, isFacts: false,
+      msgs: [], acts: [], facts: [], perms: [], shots: [], stats: [], bars: [], hasChart: false, hasMsg: false, more: false, hasNew: false }, extra);
+    const strip = [0, 0, 22, 40, 0, 0, 0, 35, 66, 12, 0, 0, 30, 0, 0, 52, 20, 0, 0, 0, 45, 60, 0, 18, 0, 0, 38, 0, 25, 55];
+    const bars = strip.map((v, i) => ({ h: v > 0 ? v : 4, c: i === 29 ? 'var(--primaryFill)' : 'var(--text)', o: i === 29 ? 1 : (v > 0 ? 0.7 : 0.45) }));
+    const sections = [];
+    const played = !isEmpty && state !== 'notinstalled' && state !== 'installing';
+    if (!guest && !isSteam && (played || isEmpty)) {
+      if (played) {
+        sections.push(sec('activity', S.activity, { isActivity: true, hasChart: true, bars: bars,
+          blockCls: 'rw-glass gp-act' + (focus === 'activity' ? ' is-focus' : ''),
+          stats: isApp ? [{ v: S.h1240, l: S.timeUsed }, { v: S.yesterday, l: S.lastUsed }, { v: '23', l: S.timesOpened }]
+                       : [{ v: S.h357, l: S.timePlayed }, { v: S.today, l: S.lastPlayed }, { v: '7', l: S.timesPlayed }] }));
+      } else {
+        sections.push(sec('activity', S.activity, { isActivity: true, hasMsg: true, msg: S.notPlayed, blockCls: 'rw-glass gp-act' }));
+      }
+    }
+    const hasStore = !isSteam && !isError && !isEmpty;
+    if (hasStore) {
+      const hues = [196, 210, 168, 230, 186];
+      const shots = hues.map((h, i) => {
+        const f = focus === 'shot' + i;
+        return { bg: isLoading ? 'var(--glass)' : art(h, 30 + (i % 3) * 6, 12), loading: isLoading, cls: 'gp-shot' + (f ? ' lift ring-out' : ''),
+                 shadow: f ? '0 14px 34px rgba(0, 0, 0, 0.6), 0 0 60px hsla(' + h + ', 70%, 50%, 0.55)' : 'none' };
+      });
+      sections.push(sec('shots', S.shots, { isShots: true, shots: isLoading ? shots.slice(0, 4) : shots }));
+      const aboutFocus = focus === 'about';
+      sections.push(sec('about', S.about, { isAbout: true, text: isApp ? S.aboutApp : S.aboutGame, more: !isApp,
+        hasNew: state === 'update', newHead: S.whatsNew, newText: S.newText,
+        blockCls: 'gp-flat' + (aboutFocus ? ' is-focus' : '') }));
+      if (showRatings) sections.push(sec('ratings', S.ratingsH, { isRatings: true }));
+    }
+    if (!isSteam && !isError) {
+      const P = (t, risky) => ({ t: t, risky: !!risky, cls: risky ? 'warn' : '' });
+      let perms = isApp ? [P(S.pNet), P(S.pSound), P(S.pHome)] : [P(S.pNet), P(S.pSound), P(S.pPad)];
+      const pcls = 'gp-flat' + (focus === 'perms' ? ' is-focus' : '');
+      if (isEmpty) sections.push(sec('perms', S.perms, { msgs: [{ t: S.noPerms }] }));
+      else if (isLoading) sections.push(sec('perms', S.perms, { msgs: [{ t: S.loading }] }));
+      else sections.push(sec('perms', S.perms, { isPerms: true, perms: perms, blockCls: pcls }));
+    }
+    // Information
+    const F = (l, v) => ({ l: l, v: v });
+    let facts;
+    if (isSteam) facts = [F(S.fSource, 'Steam'), F(S.fSteamId, '1145360'), F(S.lastPlayed, S.daysAgo3)];
+    else if (isError) facts = [F(S.fSource, S.vSourceLib), F(S.lastPlayed, S.today), F(S.fId, 'io.example.LumenCaves')];
+    else if (isEmpty) facts = [F(S.fSource, S.vSource), F(S.fDisk, lang === 'tr' ? '640 MB' : '640 MB'), F(S.fAge, S.notRated), F(S.fCtrl, S.ctrlNone), F(S.fId, 'org.harbor.Lights')];
+    else {
+      facts = [F(S.fDev, dev), F(S.fSource, S.vSource), F(S.fVersion, state === 'update' ? '1.4.2' : (isApp ? '0.9.1' : '1.4.2')), F(S.fUpdated, S.vDate)];
+      if (state === 'notinstalled' || state === 'installing') { facts.push(F(S.fDl, lang === 'tr' ? '1,2 GB' : '1.2 GB')); facts.push(F(S.fInst, lang === 'tr' ? '3,4 GB' : '3.4 GB')); }
+      else facts.push(F(S.fDisk, lang === 'tr' ? '3,4 GB' : '3.4 GB'));
+      facts.push(F(S.fLic, isApp ? 'GPL-3.0-or-later' : 'MIT'));
+      facts.push(F(S.fCat, isApp ? S.vCatApp : S.vCat));
+      facts.push(F(S.fAge, isApp ? S.allAges : S.ages12));
+      facts.push(F(S.fCtrl, isApp ? S.ctrlPartial : S.ctrlFull));
+      facts.push(F(S.fId, isApp ? 'org.openmedia.Player' : 'io.example.LumenCaves'));
+    }
+    facts = facts.map((f, i) => ({ l: f.l, v: f.v, cls: 'rw-row flat rule' + (focus === 'fact' + i ? ' is-focus' : '') }));
+    const infoMsgs = isSteam ? [{ t: S.steamNote }] : [];
+    if (isLoading) sections.push(sec('info', S.info, { msgs: [{ t: S.loading }] }));
+    else sections.push(sec('info', S.info, { isFacts: true, facts: facts, msgs: infoMsgs }));
+    if (installed && !isSteam && !isError) {
+      if (state === 'running') sections.push(sec('manage', S.manage, { msgs: [{ t: S.closeFirst }] }));
+      else sections.push(sec('manage', S.manage, { acts: [{ t: S.uninstall, cls: 'rw-row rw-glass act gp-act-row' + (focus === 'act0' ? ' is-focus' : '') }] }));
+    }
+
+    let shown = sections;
+    let showHead = true;
+    if (from !== 'top') {
+      const i = sections.findIndex((s) => s.id === from);
+      shown = i >= 0 ? sections.slice(i) : sections;
+      showHead = false;
+    }
+
+    // Overlays
+    const isViewer = overlay === 'viewer' || overlay === 'viewerfail';
+    const vh = [196, 210, 168, 230, 186][shot] ?? 196;
+    const picBg = art(vh, 34, 12);
+    const isSheet = overlay === 'sheet';
+
+    // Hints
+    const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    const B = { glyphs: [glyph('B')], text: S.back };
+    let hints;
+    if (view === 'beforehome') hints = [B];
+    else if (isViewer) hints = [{ glyphs: [glyph('◀'), glyph('▶')], text: S.browse }, { glyphs: [glyph('B')], text: S.close }];
+    else if (isSheet) hints = [{ glyphs: [glyph('B')], text: S.close }];
+    else if (focus === 'activity') hints = [{ glyphs: [glyph('A')], text: S.seeAll }, B];
+    else if (focus.indexOf('shot') === 0) hints = [{ glyphs: [glyph('A')], text: S.view }, B];
+    else if (focus === 'about') hints = [{ glyphs: [glyph('A')], text: S.read }, B];
+    else if (focus.indexOf('fact') === 0 || focus === 'perms' || focus === 'none') hints = [B];
+    else hints = [{ glyphs: [glyph('A')], text: S.select }, B];
+
+    return {
+      S: S, theme: theme, title: title, artBg: artBg, initial: title.charAt(0), dev: devText, summary: summary, ctrl: ctrl,
+      isBeforeStore: view === 'beforestore', isBeforeHome: view === 'beforehome', isPage: view === 'page',
+      showHead: showHead, badges: badges, hasDev: hasDev, hasCtrl: hasCtrl, hasSummary: hasSummary,
+      hasButtons: buttons.length > 0, buttons: buttons, hasNoPlay: isSteam, hasProgress: state === 'installing', status: status,
+      sections: shown,
+      isViewer: isViewer, picBg: picBg, picFail: overlay === 'viewerfail', picPrev: shot > 0, picNext: shot < 4,
+      picCount: S.of.replace('%1', String(shot + 1)).replace('%2', '5'),
+      isSheet: isSheet, sheetText: S.aboutGame,
+      hints: hints
+    };
+  }
+}
+</script>
+</body>
+</html>
