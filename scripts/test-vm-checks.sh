@@ -355,7 +355,8 @@ sec="$tmp/sec"; mkdir -p "$sec/bin" "$sec/units"
 touch "$sec/units/ruya-aaa.service" "$sec/units/ruya-bbb@.service"
 # The door as its own user (RUY-1137, ADR-047): the units step holds it to its User=, busrecv lets it hear what it follows.
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' > "$sec/units/ruya-platform.service"
-# RUY-1310: ruya-library, a follower as its own user, hears GameData1's EntriesChanged (the shipped GameData1.conf).
+# RUY-1310: ruya-library, a follower as its own user, hears GameData1's EntriesChanged (the shipped GameData1.conf);
+# RUY-1677: so does ruya-platform, with JobChanged and ImportAvailableChanged (the manager door's follower).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-library\nExecStart=/x\n' > "$sec/units/ruya-library.service"
 # RUY-1384: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged (the shipped Devices1.conf).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-gamedata\nExecStart=/x\n' > "$sec/units/ruya-gamedata.service"
@@ -368,6 +369,9 @@ cat > "$sec/baseline.json" <<'JSONEOF'
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"},
+   {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
  "unconfined": [{"process": "ruya-odd", "reason": "t"}, {"process": "ruya-notifications", "reason": "t"}],
@@ -510,9 +514,9 @@ expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signa
 expect_contains "the shipped Profiles1 policy: root, ruya-shell and the two signals ruya-platform follows" "$out" \
     "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
 expect_contains "the door's unit runs as its baseline user" "$out" "PASS: unit ruya-platform.service runs as ruya-platform"
-# RUY-1310: ruya-library, a follower that is not root, hears exactly GameData1's EntriesChanged.
-expect_contains "the shipped GameData1 policy: root, ruya-shell and the one signal ruya-library follows" "$out" \
-    "PASS: busrecv: org.ruyaos.GameData1 signals go to root and ruya-shell; followers hear only ruya-library org.ruyaos.GameData1.EntriesChanged"
+# RUY-1310, RUY-1677: ruya-library hears exactly GameData1's EntriesChanged, ruya-platform exactly the three it follows.
+expect_contains "the shipped GameData1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
+    "PASS: busrecv: org.ruyaos.GameData1 signals go to root and ruya-shell; followers hear only ruya-library org.ruyaos.GameData1.EntriesChanged, ruya-platform org.ruyaos.GameData1.EntriesChanged, ruya-platform org.ruyaos.GameData1.ImportAvailableChanged, ruya-platform org.ruyaos.GameData1.JobChanged"
 mkdir -p "$sec/bus"
 mutate_bus() { # name, file, sed script: a copy of the shipped policies with one file changed
     rm -rf "$sec/bus/$1"; mkdir -p "$sec/bus/$1"; cp "$busgood"/org.ruyaos.*.conf "$sec/bus/$1/"
