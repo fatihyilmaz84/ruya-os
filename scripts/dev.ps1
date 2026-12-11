@@ -10,6 +10,7 @@
 #   .\scripts\dev.ps1 shell     # shell checks only (build, token lint, qmllint, Qt Quick tests)
 #   .\scripts\dev.ps1 test -Shards 4    # the offscreen Qt Quick tests in 4 processes at a time (default 3)
 #   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
+#   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
 # Qt location: $env:RUYA_QT_DIR, default D:\dev\Qt\6.10.3\msvc2022_64.
@@ -31,7 +32,10 @@ param(
     # qml only (RUY-1448): run the named test files N times in a row (one build), stop at the first red,
     # end with `qml repeat: N runs, P passed, F failed`. The proof for "passes 20 in a row alone".
     [ValidateRange(1, 1000)]
-    [int]$Repeat = 1
+    [int]$Repeat = 1,
+    # qml and shots only (RUY-1649): an app's folder name under apps\ (rom-manager). The test names are then that
+    # app's apps\<App>\tests files and only its runner runs; `shots -App x` with no name takes all of its screenshots.
+    [string]$App = ""
 )
 
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
@@ -2065,11 +2069,11 @@ function Build-RuyaKitModule {
 
 # Runs one Qt Quick test executable offscreen on the mock services, prints the failures and totals of its log
 # and records the run under -Label (the kit's runners, an app's).
-function Invoke-OffscreenTestExe([string]$Exe, [string]$Log, [string]$Label) {
+function Invoke-OffscreenTestExe([string]$Exe, [string]$Log, [string]$Label, [string[]]$RunnerArgs = @()) {
     $saved = @{ QPA = $env:QT_QPA_PLATFORM; Services = $env:RUYA_SERVICES }
     $env:QT_QPA_PLATFORM = "offscreen"; $env:RUYA_SERVICES = "mock"
     try {
-        & $Exe -o "$Log,txt" | Out-Null
+        & $Exe -o "$Log,txt" @RunnerArgs | Out-Null
         $code = $LASTEXITCODE
     } finally {
         $env:QT_QPA_PLATFORM = $saved.QPA; $env:RUYA_SERVICES = $saved.Services
@@ -2176,10 +2180,16 @@ function Resolve-QmlTestFiles([string[]]$Names, [string]$Dir = (Join-Path $Repo 
         $path = Join-Path $Dir "$base.qml"
         if ($base -and (Test-Path -LiteralPath $path)) { $files += $path }
         elseif ($NoRecord) { $files += "unknown:$base" }
-        else { Write-Host "    no such test file: shell\tests\$base.qml" -ForegroundColor Red; Record "test file $n" $false }
+        else { Write-Host "    no such test file: $($Dir.Replace("$Repo\", ''))\$base.qml" -ForegroundColor Red; Record "test file $n" $false }
     }
     return $files
 }
+
+# RUY-1649: the app row of $Apps for `-App <folder under apps\>`, $null when none is named like that.
+function Get-AppRow([string]$Name) {
+    return @($Apps | Where-Object { (Split-Path -Leaf $_.Dir) -eq $Name.Trim() })[0]
+}
+function Get-AppTestDir($AppRow) { return (Join-Path (Join-Path $Repo $AppRow.Dir) "tests") }
 
 function Test-QmlNameParsing {
     $dir = Join-Path $Repo "output\qml-names-fixture"
@@ -2196,6 +2206,13 @@ function Test-QmlNameParsing {
         $commaString -eq "tst_a.qml,tst_b.qml" -and $suffix -eq "tst_a.qml,tst_c.qml" -and $unknown -eq "tst_a.qml,unknown:tst_zz"
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
     Record "qml test names self-check (several names, a comma list passed as an array, a comma string, .qml suffixes, an unknown name)" $ok
+    # RUY-1649: -App names an app by its folder under apps\; its test names resolve in that app's tests folder.
+    $row = Get-AppRow "rom-manager"
+    $appFile = if ($row) { @(Resolve-QmlTestFiles @("tst_rommanager_game.qml") (Get-AppTestDir $row) -NoRecord)[0] } else { "" }
+    $appUnknown = if ($row) { @(Resolve-QmlTestFiles @("tst_zz") (Get-AppTestDir $row) -NoRecord)[0] } else { "" }
+    $okApp = $row -and $row.Test -eq "tst_rommanager" -and $appFile -eq (Join-Path $Repo "apps\rom-manager\tests\tst_rommanager_game.qml") -and
+        $appUnknown -eq "unknown:tst_zz" -and -not (Get-AppRow "no-such-app") -and -not (Get-AppRow "ROM Manager")
+    Record "qml -App self-check (an app by its apps\ folder name, its tests folder, an unknown app and an unknown file)" $okApp
 }
 
 $PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
@@ -2208,10 +2225,25 @@ if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots") {
     Write-Host "Only 'qml' and 'shots' take test file names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
 }
+# RUY-1649: -App names an app by its folder under apps\: `qml` and `shots` then take that app's test files.
+$AppRow = $null
+$NamedTestsDir = Join-Path $Repo "shell\tests"
+if ($App) {
+    if ($Command -ne "qml" -and $Command -ne "shots") {
+        Write-Host "-App only applies to 'qml' and 'shots': .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game" -ForegroundColor Red
+        exit 2
+    }
+    $AppRow = Get-AppRow $App
+    if (-not $AppRow) {
+        Write-Host "No such app: $App. Apps: $((@($Apps | ForEach-Object { Split-Path -Leaf $_.Dir })) -join ', ')" -ForegroundColor Red
+        exit 2
+    }
+    $NamedTestsDir = Get-AppTestDir $AppRow
+}
 # RUY-511: `shots tst_x` runs only those files' screenshot functions; an unknown name stops at once.
 $ShotFiles = @()
 if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
-    $testDir = Join-Path $Repo "shell\tests"
+    $testDir = $NamedTestsDir
     $sel = Resolve-ShotsFilter $TestNames $testDir
     if ($sel.Unknown.Count -gt 0) {
         Write-Host "No such test file: $($sel.Unknown -join ', '). Test files:" -ForegroundColor Red
@@ -2236,17 +2268,33 @@ switch ($Command) {
     "qml" {
         Write-Host $PartialBanner -ForegroundColor Yellow
         if ($TestNames.Count -eq 0) { Write-Host "Name at least one test file: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red; exit 2 }
-        $files = @(Resolve-QmlTestFiles $TestNames)
+        $files = @(Resolve-QmlTestFiles $TestNames $NamedTestsDir)
         if ($script:Failures.Count -eq 0) {
-            Remove-Item (Join-Path $ShellBuild "ruya-qmltest-*.txt") -ErrorAction SilentlyContinue
-            Do-Build "tst_ruyashell"
+            if ($AppRow) {
+                # RUY-1649: an app's runner, built on the kit's build as `test` and `shots` do.
+                Use-Qt
+                Step "Build the kit and $($AppRow.Name)"
+                Build-RuyaKitModule
+                if ($LASTEXITCODE -eq 0) { Use-KitLibraries; Build-Apps }
+            } else {
+                Remove-Item (Join-Path $ShellBuild "ruya-qmltest-*.txt") -ErrorAction SilentlyContinue
+                Do-Build "tst_ruyashell"
+            }
             if ($script:Failures.Count -eq 0) {
                 $runs = 0
                 for ($i = 1; $i -le $Repeat -and $script:Failures.Count -eq 0; $i++) {
                     $runs++
                     foreach ($f in $files) {
                         Step "Qt Quick tests (offscreen): $([IO.Path]::GetFileName($f)) only$(if ($Repeat -gt 1) { " (run $i of $Repeat)" })"
-                        Run-QmlTests $null $f
+                        if ($AppRow) {
+                            $build = Get-AppBuild $AppRow
+                            $base = [IO.Path]::GetFileNameWithoutExtension($f)
+                            $log = Join-Path $build "ruya-$($AppRow.Test)-$base.txt"
+                            Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue      # a stale log is never read as this run's
+                            Invoke-OffscreenTestExe (Join-Path $build "Release\$($AppRow.Test).exe") $log "$($AppRow.Name) tests ($base only)" @("-input", $f)
+                        } else {
+                            Run-QmlTests $null $f
+                        }
                     }
                 }
                 if ($Repeat -gt 1) {
@@ -2266,7 +2314,7 @@ switch ($Command) {
     }
     "shots" {
         if (Test-SessionLocked) { Stop-SessionLocked } else {
-            Do-Build
+            if ($AppRow) { Use-Qt } else { Do-Build }      # -App: the shell is not built, only the kit and that app
             # One shots run per desktop: two builders' windows (parallel worktrees, LEAD.md 4b) would
             # take each other's activation. A run killed while holding the lock counts as released.
             $shotsLock = New-Object System.Threading.Mutex($false, "Local\RuyaOS-shots")
@@ -2288,20 +2336,24 @@ switch ($Command) {
                     else {
                         # Start empty: a screenshot no test writes any more must not be reviewed as current.
                         # A filtered run keeps the others' PNGs: only the ones its functions write are replaced.
-                        if ($ShotFiles.Count -eq 0) { Remove-Item (Join-Path $Repo "output\shell-shots\*.png") -ErrorAction SilentlyContinue }
-                        Step "Qt Quick tests with screenshots"
-                        Run-QmlTests (Join-Path $Repo "output\shell-shots") $null $ShotFiles
+                        if ($ShotFiles.Count -eq 0 -and -not $AppRow) { Remove-Item (Join-Path $Repo "output\shell-shots\*.png") -ErrorAction SilentlyContinue }
+                        if (-not $AppRow) {
+                            Step "Qt Quick tests with screenshots"
+                            Run-QmlTests (Join-Path $Repo "output\shell-shots") $null $ShotFiles
+                        }
                         # The apps' screenshots (RUY-1408), into the same folder, on an unfiltered run (a file
-                        # filter names shell\tests files).
-                        if ($ShotFiles.Count -eq 0) {
-                            Step "App screenshots (apps\*, built on the kit's build)"
+                        # filter names shell\tests files). RUY-1649: -App runs only that app's, all of its
+                        # screenshot functions or the files named.
+                        if ($ShotFiles.Count -eq 0 -or $AppRow) {
+                            Step "App screenshots ($(if ($AppRow) { "apps\$(Split-Path -Leaf $AppRow.Dir)" } else { "apps\*" }), built on the kit's build)"
                             Build-RuyaKitModule
                             if ($LASTEXITCODE -eq 0) {
                                 Use-KitLibraries
                                 Build-Apps
                                 foreach ($app in $Apps) {
-                                    Run-QmlTests (Join-Path $Repo "output\shell-shots") $null @() -Exe (Join-Path (Get-AppBuild $app) "Release\$($app.Test).exe") `
-                                        -TestDir (Join-Path (Join-Path $Repo $app.Dir) "tests") -Label "$($app.Name) tests"
+                                    if ($AppRow -and $app -ne $AppRow) { continue }
+                                    Run-QmlTests (Join-Path $Repo "output\shell-shots") $null $ShotFiles -Exe (Join-Path (Get-AppBuild $app) "Release\$($app.Test).exe") `
+                                        -TestDir (Get-AppTestDir $app) -Label "$($app.Name) tests"
                                 }
                             }
                         }

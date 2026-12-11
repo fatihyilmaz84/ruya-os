@@ -13,7 +13,8 @@
 #
 #   .\scripts\revert-check.ps1 -File shell\src\usage\Usage.cpp -Old 'if (profile != activeProfile())' -New 'if (false)'
 # -Test tst_usage[,tst_x]: step 2 runs only those test files (`dev.ps1 qml`) instead of `dev.ps1 shell`,
-# much faster; name the file that holds the new test, since nothing else runs.
+# much faster; name the file that holds the new test, since nothing else runs. A -File under apps\<app>\ runs
+# `dev.ps1 qml -App <app>`, so -Test names that app's test files (RUY-1649).
 # -Mode docs: step 2 is `dev.ps1 docs` (text and dev-docs lints, api-changelog, script self-checks incl. the translation and bus-policy lints), for a mutation of
 # a lint or a scripts\*.ps1 file; -Mode vmchecks: step 2 is `bash scripts/test-vm-checks.sh`, for a scripts\vm-*.sh
 # mutation (bash is lib-bash.ps1's Find-Bash, printed on a "runs with" line, never the first `bash` on PATH); -Mode vmlint: step 2 is `scripts\lint-vm-checks.ps1 -Quick` alone (RUY-1217: every section but the
@@ -130,6 +131,7 @@ $repoCommands = @{
     vmlint   = @{ Label = "scripts\lint-vm-checks.ps1 -Quick"; Exe = $null; Run = { & (Join-Path $PSScriptRoot "lint-vm-checks.ps1") -Quick } }
 }
 $rust = [bool]$crate -and -not $cmdMode
+$appName = if ($rel -match '^apps\\([^\\]+)\\') { $Matches[1] } else { $null }
 # RUY-1221: the lines of a repoCommands child that say WHY it failed, so a CAUGHT shows its reason. The two real
 # children print their findings in two shapes (read from the scripts, not guessed): test-vm-checks.sh prints
 # "    FAIL <what>" per failed assertion (lint-vm-checks.ps1 echoes them, indented further), and lint-vm-checks.ps1
@@ -196,9 +198,12 @@ try {
             } finally { Pop-Location }
             $logs = @()
         } elseif ($Test.Count -gt 0) {
-            Write-Host "== mutated ${File}; building and testing only $($Test -join ', ') (dev.ps1 qml) =="
+            Write-Host "== mutated ${File}; building and testing only $($Test -join ', ') (dev.ps1 qml$(if ($appName) { " -App $appName" })) =="
             # *>&1: dev.ps1 reports with Write-Host (the information stream), which 2>&1 does not capture.
-            $out = & (Join-Path $PSScriptRoot "dev.ps1") qml @Test *>&1 | Out-String -Width 4096
+            # RUY-1649: a file of apps\<app>\ names that app's test files (dev.ps1 qml -App); its logs are not the shell's,
+            # so only the child's exit code (dev.ps1 deletes the log before each run) judges it.
+            $appSplat = if ($appName) { @{ App = $appName } } else { @{} }
+            $out = & (Join-Path $PSScriptRoot "dev.ps1") qml @Test @appSplat *>&1 | Out-String -Width 4096
             $childExit = $LASTEXITCODE
             $logs = $qmlLogs
         } else {
@@ -254,7 +259,7 @@ try {
     $buildBroke = (-not $cmdMode) -and -not $aborted -and (($out -match 'FAILED: cmake') -or ($rust -and $out -match 'could not compile'))
     if (-not $rust -and -not $cmdMode) { $badName = (-not $aborted) -and ($out -match 'no such test file') }
     if ($badName) {
-        if (-not $rust) { Write-Host "a -Test name is not a file in shell\tests: nothing was tested" }
+        if (-not $rust) { Write-Host "a -Test name is not a file in $(if ($appName) { "apps\$appName\tests" } else { 'shell\tests' }): nothing was tested" }
     } elseif ($buildBroke) {
         # Checked before the failures: `dev.ps1 shell` still runs the previous binary after a failed build.
         Write-Host "the mutated source did not build: that proves nothing about the tests. Choose a mutation that compiles."
@@ -275,6 +280,8 @@ try {
         Write-Host "== restored ${File} =="
     } elseif ($rust) {
         Write-Host "== restored ${File} (cargo rebuilds it on the next run) =="
+    } elseif ($appName) {
+        Write-Host "== restored ${File} (the app's build takes it on the next run) =="
     } else {
         Write-Host "== restored ${File}; rebuilding =="
         & (Join-Path $PSScriptRoot "dev.ps1") build 2>&1 | Out-Null
