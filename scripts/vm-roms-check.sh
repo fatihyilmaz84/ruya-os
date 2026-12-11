@@ -13,8 +13,9 @@
 #            ListSystems answers ok with at least 10 systems; prints its exposure (vm-security-check.sh
 #            holds it to the baseline)
 #   policy   root and ruya-shell may call ListSystems; ruya-platform may call ListEntries and OpenEntry
-#            (an answer from the service, not AccessDenied) and not ListSystems, CountEntries or
-#            EntriesOn (the shell's, RUY-1313; root and ruya-shell get an answer); ruya-library may call
+#            (an answer from the service, not AccessDenied), ListJobs, CancelJob and ImportAvailable (the
+#            manager door's, RUY-1677) and not ListSystems, CountEntries, EntriesOn, Import or Delete
+#            (the shell's, RUY-1313; root and ruya-shell get an answer); ruya-library may call
 #            ListEntries and none of the other four (RUY-144, Library1's ROM items); the signed-in profile's
 #            user is AccessDenied; a sandbox's bus (xdg-dbus-proxy with Flatpak's filter for an app whose
 #            one bus permission is --system-talk-name=org.ruyaos.Platform1) answers ServiceUnknown
@@ -333,6 +334,17 @@ check_policy() {
     expect "ruya-platform may not call CountEntries (the shell's)" "$out" 'Access denied|AccessDenied'
     out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" EntriesOn sas internal 0)"
     expect "ruya-platform may not call EntriesOn (the shell's)" "$out" 'Access denied|AccessDenied'
+    # RUY-1677: the manager door's jobs and drive (its method_callers); CancelJob with no profile changes nothing.
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListJobs)"
+    expect "ruya-platform may call ListJobs (its allow-list)" "$out" '^sa\(sa\{sv\}\) "ok"'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" CancelJob ssb job-0 "" false)"
+    expect "ruya-platform may call CancelJob (no profile: refused by the service)" "$out" '^s "(not-allowed|not-found)"$'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ImportAvailable)"
+    expect "ruya-platform may call ImportAvailable (its allow-list)" "$out" '^sb "ok" (true|false)$'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' vol p1 0)"
+    expect "ruya-platform may not call Import (the shell's)" "$out" 'Access denied|AccessDenied'
+    out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$(id_of 99)")"
+    expect "ruya-platform may not call Delete (the shell's)" "$out" 'Access denied|AccessDenied'
     # RUY-144: ruya-library reads the collection for Library1 with ListEntries, and nothing else.
     out="$(as ruya-library busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 0 0 1)"
     expect "ruya-library may call ListEntries (its allow-list)" "$out" '^saa\{sv\} "ok"'

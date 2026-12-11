@@ -333,8 +333,10 @@
     <!-- The manager door (ADR-048 A12, A12.1, A12.2; RUY-1364, RUY-1365): the ROM Manager app
          reads and changes the console's one ROM collection. INTERNAL until it opens (RUY-1390):
          untagged, not in image/security-baseline.json "public_bus_doors", and the bus policy lets
-         no profile user call it. Every forwarded member answers "failed" until GameData1 serves
-         its manage methods (RUY-1366; ADR-048 A12.2 point 6).
+         no profile user call it. The forwarded members are GameData1's (RUY-1366; RUY-1677 wires
+         them and the signals): GameData1's own refusals map to these statuses, and anything it
+         answers that is no status of its header, or a call that fails on the bus, is "failed"
+         (never "unavailable", ADR-048 A12.2 point 6).
 
          Who gets in, on every member and in this order, before any argument is read: the
          caller's identity (as Lifecycle and Roms) and its rate; its profile is the active one;

@@ -1,25 +1,27 @@
 //! The manager door on D-Bus (`org.ruyaos.Platform1.RomsManage`, ADR-048 A12.2, RUY-1365): a thin
 //! adapter over the pure core (`roms_manage.rs`). It converts the bus's types, calls the core and
 //! sends what the core's outbox holds ([`send_manage_notices`]). The interface is served untagged
-//! and closed: the bus policy lets no profile user call it until it opens (RUY-1390), and
-//! [`NoManage`] answers every forwarded call `failed` until GameData1 serves its manage methods
-//! (RUY-1366, A12.2 point 6). Two orders matter here and nowhere else:
+//! and closed: the bus policy lets no profile user call it until it opens (RUY-1390). Its
+//! forwarded members go to GameData1 through the one client (`roms_dbus::GameDataClient`, its
+//! `GameDataManage` here, RUY-1677), and what GameData1 announces reaches the apps through one
+//! follower ([`watch_gamedata`] reads it off the bus, [`follow_gamedata`] runs
+//! `roms_manage::Follower` and sends its signals). Two orders matter here and nowhere else:
 //! - A request (`StartImport`, `Delete`) replies with its id first; the core keeps its
 //!   `ManageResponse` back until that reply was sent (`roms_manage::replied`, through zbus's
 //!   `ResponseDispatchNotifier`), whoever drains the outbox.
 //! - A dict or a value argument is converted (bounded, then copied: `limits::MANAGE_ARGS`) only
 //!   once the core admitted the caller ([`Unread`]): the order bucket, admit, cap, copy, parse.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
 use async_executor::Executor;
+use serde::de::DeserializeOwned;
 use zbus::message::Header;
-use zbus::names::BusName;
 use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
-use zbus::zvariant::{OwnedValue, Value};
-use zbus::{interface, Connection};
+use zbus::zvariant::{OwnedValue, Type, Value};
+use zbus::{interface, Connection, MatchRule, MessageStream};
 
 use crate::dbus::{as_app, AppCall, ManageIfaceSignals, Shared, OBJECT_PATH};
 use crate::door::with;
@@ -28,63 +30,281 @@ use crate::gamedata::{
 };
 use crate::limits::MANAGE_ARGS;
 use crate::roms::{ArgValue, Args};
-use crate::roms_dbus::{arg_value, args_dict, args_within, Dict};
-use crate::roms_manage::{self, Asked, ManagePending, Notice, Unread};
+use crate::roms_dbus::{
+    answered as gamedata_answered, arg_value, args_dict, args_within, unicast, Dict,
+    GameDataClient, GAMEDATA_NAME, GAMEDATA_PATH,
+};
+use crate::roms_manage::{
+    self, Announced, Asked, Change, Follower, ManagePending, Notice, Signal, Unread,
+};
 use crate::Status;
 
 /// A record the manager door serves, as the bus carries it (`a{sv}`).
 pub type ManageRecord = Record<OwnedValue>;
 
-/// GameData1's manager side the adapter serves from: [`NoManage`] until GameData1 serves it.
+/// GameData1's manager side the adapter serves from: the bus client, or the developer mock's
+/// collection.
 pub trait BusManage: GameDataManage<Value = OwnedValue> + Send + Sync + 'static {}
 impl<T: GameDataManage<Value = OwnedValue> + Send + Sync + 'static> BusManage for T {}
 
-/// GameData1's manage methods before GameData1 serves them (RUY-1366): every forwarded call is
-/// `failed`, never `unavailable`, which in Platform1 means "the drive is absent" (A12.2 point 6).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoManage;
+// ---- GameData1's manage methods on the bus (the one client, `roms_dbus::GameDataClient`) ----
 
-impl GameDataManage for NoManage {
+/// GameData1's reply `(status, value)`: the value when "ok", else its status; a reply of another
+/// shape is `failed` (fail closed).
+fn reply_value<T: DeserializeOwned + Type>(
+    member: &str,
+    reply: &zbus::Message,
+) -> Result<T, GameDataStatus> {
+    let (status, value): (String, T) = reply.body().deserialize().map_err(|err| {
+        eprintln!("ruya-platform: GameData1.{member}: not its shape: {err}");
+        GameDataStatus::Failed
+    })?;
+    gamedata_answered(member, &status)?;
+    Ok(value)
+}
+
+/// GameData1's reply `(status)`.
+fn reply_status(member: &str, reply: &zbus::Message) -> Result<(), GameDataStatus> {
+    let status: String = reply.body().deserialize().map_err(|err| {
+        eprintln!("ruya-platform: GameData1.{member}: not its shape: {err}");
+        GameDataStatus::Failed
+    })?;
+    gamedata_answered(member, &status)
+}
+
+/// `ManageList`'s filter as GameData1 takes it: the keys that are set.
+fn manage_filter_dict(filter: &ManageFilter) -> HashMap<&'static str, Value<'static>> {
+    let mut dict = HashMap::new();
+    for (key, value) in [
+        ("system", &filter.system),
+        ("location", &filter.location),
+        ("state", &filter.state),
+    ] {
+        if let Some(value) = value {
+            dict.insert(key, Value::from(value.clone()));
+        }
+    }
+    if let Some(ids) = &filter.ids {
+        dict.insert("ids", Value::from(ids.clone()));
+    }
+    dict
+}
+
+/// `FixMatch`'s fix as GameData1 takes it: its one key.
+fn fix_dict(fix: &Fix) -> HashMap<&'static str, Value<'static>> {
+    let (key, value) = match fix {
+        Fix::Match(m) => ("match", m),
+        Fix::System(s) => ("system", s),
+        Fix::Title(t) => ("title", t),
+    };
+    HashMap::from([(key, Value::from(value.clone()))])
+}
+
+/// `CancelJob`'s arguments in GameData1's order: the job, then the actor the door identified
+/// (its profile and whether Profiles1 names it an admin; A12.2 point 1), never a value of the
+/// app's.
+fn cancel_job_args<'a>(job: &'a str, actor: &'a Actor) -> (&'a str, &'a str, bool) {
+    (job, actor.profile.as_str(), actor.admin)
+}
+
+impl GameDataManage for GameDataClient {
     type Value = OwnedValue;
 
     async fn manage_list(
         &self,
-        _filter: &ManageFilter,
-        _offset: u32,
-        _limit: u32,
+        filter: &ManageFilter,
+        offset: u32,
+        limit: u32,
     ) -> Result<Vec<ManageRecord>, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+        let body = (manage_filter_dict(filter), offset, limit);
+        reply_value("ManageList", &self.call("ManageList", &body).await?)
     }
     async fn manage_systems(&self) -> Result<Vec<SystemCount>, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+        reply_value("ManageSystems", &self.call("ManageSystems", &()).await?)
     }
-    async fn candidates(
-        &self,
-        _id: &str,
-        _query: &str,
-    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+    async fn candidates(&self, id: &str, query: &str) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        reply_value("Candidates", &self.call("Candidates", &(id, query)).await?)
     }
-    async fn fix_match(&self, _id: &str, _fix: &Fix) -> Result<(), GameDataStatus> {
-        Err(GameDataStatus::Failed)
+    async fn fix_match(&self, id: &str, fix: &Fix) -> Result<(), GameDataStatus> {
+        reply_status(
+            "FixMatch",
+            &self.call("FixMatch", &(id, fix_dict(fix))).await?,
+        )
     }
     async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+        reply_value("GetSettings", &self.call("GetSettings", &()).await?)
     }
-    async fn set_setting(&self, _setting: Setting) -> Result<(), GameDataStatus> {
-        Err(GameDataStatus::Failed)
+    async fn set_setting(&self, setting: Setting) -> Result<(), GameDataStatus> {
+        let body = match setting {
+            Setting::Artwork(on) => ("artwork", Value::from(on)),
+        };
+        reply_status("SetSetting", &self.call("SetSetting", &body).await?)
     }
     async fn list_jobs(&self) -> Result<Vec<(String, ManageRecord)>, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+        reply_value("ListJobs", &self.call("ListJobs", &()).await?)
     }
-    async fn cancel_job(&self, _id: &str, _actor: &Actor) -> Result<(), GameDataStatus> {
-        Err(GameDataStatus::Failed)
+    async fn cancel_job(&self, id: &str, actor: &Actor) -> Result<(), GameDataStatus> {
+        let body = cancel_job_args(id, actor);
+        reply_status("CancelJob", &self.call("CancelJob", &body).await?)
     }
     async fn import_available(&self) -> Result<bool, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+        reply_value("ImportAvailable", &self.call("ImportAvailable", &()).await?)
     }
     async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
-        Err(GameDataStatus::Failed)
+        reply_value("ListLocations", &self.call("ListLocations", &()).await?)
+    }
+}
+
+// ---- following GameData1 (A12.2 point 5) ----
+
+/// One of GameData1's signals as the follower takes it; `None` for another member or a body not
+/// of its shape (logged).
+fn announced_of(msg: &zbus::Message) -> Option<Announced<OwnedValue>> {
+    let header = msg.header();
+    let member = header.member()?.as_str().to_owned();
+    let body = msg.body();
+    let read = match member.as_str() {
+        "EntriesChanged" => body
+            .deserialize::<(Vec<String>, Vec<String>, Vec<String>)>()
+            .map(|(added, removed, changed)| Announced::EntriesChanged {
+                added,
+                removed,
+                changed,
+            }),
+        "JobChanged" => body
+            .deserialize::<(String, ManageRecord)>()
+            .map(|(owner, job)| Announced::JobChanged { owner, job }),
+        "ImportAvailableChanged" => body
+            .deserialize::<bool>()
+            .map(Announced::ImportAvailableChanged),
+        _ => return None,
+    };
+    read.map_err(|err| eprintln!("ruya-platform: GameData1.{member}: not its shape: {err}"))
+        .ok()
+}
+
+/// Reads what GameData1 announces off the bus into `to`, for as long as the bus is up: its
+/// EntriesChanged, JobChanged and ImportAvailableChanged (the three the bus policy lets this user
+/// receive: `signal_followers`) and a new owner of its name (`Restarted`). Both matches are set up
+/// before anything is read, so nothing between them is missed.
+pub async fn watch_gamedata(
+    connection: Connection,
+    to: async_channel::Sender<Announced<OwnedValue>>,
+) {
+    let owner = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .and_then(|b| b.arg(0, GAMEDATA_NAME))
+        .map(|b| b.build());
+    let signals = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(GAMEDATA_NAME)
+        .and_then(|b| b.path(GAMEDATA_PATH))
+        .and_then(|b| b.interface(GAMEDATA_NAME))
+        .map(|b| b.build());
+    let owner = match owner {
+        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
+        Err(err) => Err(err),
+    };
+    let signals = match signals {
+        Ok(rule) => MessageStream::for_match_rule(rule, &connection, None).await,
+        Err(err) => Err(err),
+    };
+    let new_owner = async {
+        let mut stream = match owner {
+            Ok(stream) => stream,
+            Err(err) => {
+                return eprintln!(
+                    "ruya-platform: cannot follow GameData1's restarts, the manager apps are not told: {err}"
+                )
+            }
+        };
+        while let Some(msg) = futures_lite::StreamExt::next(&mut stream).await {
+            let new = msg.ok().and_then(|m| {
+                m.body()
+                    .deserialize::<(String, String, String)>()
+                    .ok()
+                    .map(|(_, _, new)| new)
+            });
+            if new.is_some_and(|new| !new.is_empty())
+                && to.send(Announced::Restarted).await.is_err()
+            {
+                return;
+            }
+        }
+    };
+    let announced = async {
+        let mut stream = match signals {
+            Ok(stream) => stream,
+            Err(err) => {
+                return eprintln!(
+                    "ruya-platform: cannot follow GameData1's signals, the manager apps are not told: {err}"
+                )
+            }
+        };
+        while let Some(msg) = futures_lite::StreamExt::next(&mut stream).await {
+            let Some(announced) = msg.ok().as_ref().and_then(announced_of) else {
+                continue;
+            };
+            if to.send(announced).await.is_err() {
+                return;
+            }
+        }
+    };
+    futures_lite::future::zip(new_owner, announced).await;
+}
+
+/// Sends `signals`, each to its connections alone (unicast: the message names its destination).
+pub async fn send_signals(conn: &Connection, signals: Vec<Signal<OwnedValue>>) {
+    for signal in signals {
+        let Ok(emitter) = SignalEmitter::new(conn, OBJECT_PATH) else {
+            continue;
+        };
+        for (name, to) in unicast(&emitter, &signal.names) {
+            let sent = match &signal.change {
+                Change::Entries([added, removed, changed]) => {
+                    to.entries_changed(added, removed, changed).await
+                }
+                Change::Job(job) => to.job_changed(job).await,
+                Change::ImportAvailable(available) => to.import_available_changed(*available).await,
+            };
+            if let Err(err) = sent {
+                eprintln!("ruya-platform: a RomsManage signal not sent to {name}: {err}");
+            }
+        }
+    }
+}
+
+/// The manager door's one follower of GameData1 (`roms_manage::Follower`), for as long as
+/// `announced` is open: each announcement as it comes, a held job change when its interval is
+/// over, each sent to the admitted manager apps of that moment. `gd` is asked only when
+/// GameData1's name has a new owner (the re-read).
+pub async fn follow_gamedata<M: BusManage>(
+    conn: Connection,
+    core: Shared,
+    gd: Arc<M>,
+    announced: async_channel::Receiver<Announced<OwnedValue>>,
+) {
+    let mut follower = Follower::default();
+    loop {
+        let next = follower.next_due();
+        let came = futures_lite::future::or(async { Some(announced.recv().await) }, async {
+            match next {
+                Some(at) => {
+                    async_io::Timer::at(at).await;
+                    None
+                }
+                None => std::future::pending().await,
+            }
+        })
+        .await;
+        let signals = match came {
+            Some(Ok(a)) => follower.take(&core, &*gd, a, Instant::now()).await,
+            Some(Err(_)) => return,
+            None => follower.due(&core, Instant::now()),
+        };
+        send_signals(&conn, signals).await;
     }
 }
 
@@ -133,11 +353,7 @@ pub async fn send_manage_notices(conn: &Connection, notices: Vec<Notice>) {
                 status,
                 job,
             } => {
-                for name in names {
-                    let Ok(dest) = BusName::try_from(name.as_str()) else {
-                        continue;
-                    };
-                    let to = emitter.clone().set_destination(dest);
+                for (name, to) in unicast(&emitter, names) {
                     let sent = to.manage_response(request, status.as_str(), job).await;
                     if let Err(err) = sent {
                         eprintln!("ruya-platform: ManageResponse not sent to {name}: {err}");
@@ -402,8 +618,9 @@ impl<M: BusManage> RomsManageIface<M> {
         job: &str,
     ) -> zbus::Result<()>;
 
-    /// Declared; sent once ruya-platform follows GameData1's EntriesChanged (RUY-1366), through
-    /// `roms_manage::entries_changed` to `roms_manage::recipients`.
+    /// GameData1's EntriesChanged passed on ([`follow_gamedata`]) through
+    /// `roms_manage::entries_changed` to `roms_manage::recipients`; all three empty after a
+    /// restart of GameData1 ("list again").
     #[zbus(signal)]
     pub async fn entries_changed(
         emitter: &SignalEmitter<'_>,
@@ -412,8 +629,8 @@ impl<M: BusManage> RomsManageIface<M> {
         changed: &[String],
     ) -> zbus::Result<()>;
 
-    /// Declared; sent once ruya-platform follows GameData1's JobChanged (RUY-1366), paced by
-    /// `roms_manage::JobPacer` and rebuilt per recipient (`roms_manage::served_job`).
+    /// GameData1's JobChanged passed on ([`follow_gamedata`]), paced by `roms_manage::JobPacer`
+    /// and rebuilt per recipient's profile (`roms_manage::served_job`).
     #[zbus(signal)]
     pub async fn job_changed(
         emitter: &SignalEmitter<'_>,
@@ -424,7 +641,8 @@ impl<M: BusManage> RomsManageIface<M> {
     #[zbus(signal)]
     pub async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
-    /// Declared; sent once ruya-platform follows GameData1's ImportAvailableChanged (RUY-1366).
+    /// GameData1's ImportAvailableChanged passed on ([`follow_gamedata`]); also after a restart
+    /// of GameData1, with what ImportAvailable answers then.
     #[zbus(signal)]
     pub async fn import_available_changed(
         emitter: &SignalEmitter<'_>,
@@ -435,6 +653,7 @@ impl<M: BusManage> RomsManageIface<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gamedata::RecordValue;
     use crate::limits::{MAX_PAGE, MAX_QUERY};
 
     fn owned(v: Value<'_>) -> OwnedValue {
@@ -476,24 +695,159 @@ mod tests {
         );
     }
 
-    /// Until GameData1 serves its manage methods every forwarded call is `failed`, never
-    /// `unavailable` (ADR-048 A12.2 point 6).
+    /// A message with `body`, as GameData1's reply or signal carries it (a bus-less stand-in: the
+    /// client reads only the body, and the follower the member too).
+    fn message<B: serde::Serialize + zbus::zvariant::DynamicType>(
+        member: &str,
+        body: &B,
+    ) -> zbus::Message {
+        zbus::Message::signal(GAMEDATA_PATH, GAMEDATA_NAME, member)
+            .expect("a message")
+            .build(body)
+            .expect("built")
+    }
+
+    /// RUY-1677: the client maps each of GameData1's statuses to its own (`ok` gives the value),
+    /// and a status GameData1's header lacks, or a reply of another shape, is `failed` (fail
+    /// closed); the door maps those on (`roms_manage::forwarded`).
     #[test]
-    fn no_manage_answers_failed() {
-        use futures_lite::future::block_on;
-        let actor = Actor {
-            profile: "p1".into(),
-            admin: true,
-        };
-        let failed = Err(GameDataStatus::Failed);
-        assert_eq!(block_on(NoManage.list_jobs()).map(|_| ()), failed);
-        assert_eq!(block_on(NoManage.cancel_job("j", &actor)), failed);
-        assert_eq!(block_on(NoManage.import_available()).map(|_| ()), failed);
-        assert_eq!(block_on(NoManage.list_locations()).map(|_| ()), failed);
-        assert_eq!(block_on(NoManage.get_settings()).map(|_| ()), failed);
+    fn the_client_maps_gamedata1s_statuses_and_fails_closed() {
+        for status in GameDataStatus::ALL {
+            let jobs: Vec<(String, ManageRecord)> = vec![("p1".into(), ManageRecord::new())];
+            let read: Result<Vec<(String, ManageRecord)>, _> =
+                reply_value("ListJobs", &message("ListJobs", &(status.as_str(), jobs)));
+            match status {
+                GameDataStatus::Ok => assert_eq!(read.map(|j| j[0].0.clone()), Ok("p1".into())),
+                other => assert_eq!(read.map(|_| ()), Err(other), "{other:?}"),
+            }
+            let only = reply_status("CancelJob", &message("CancelJob", &(status.as_str(),)));
+            let want = if status == GameDataStatus::Ok {
+                Ok(())
+            } else {
+                Err(status)
+            };
+            assert_eq!(only, want, "{status:?}");
+        }
         assert_eq!(
-            block_on(NoManage.manage_list(&ManageFilter::default(), 0, 1)).map(|_| ()),
-            failed
+            reply_status("CancelJob", &message("CancelJob", &("rate-limited",))),
+            Err(GameDataStatus::Failed),
+            "a status GameData1's header lacks"
         );
+        let wrong: Result<bool, _> = reply_value(
+            "ImportAvailable",
+            &message("ImportAvailable", &("ok", 1u32)),
+        );
+        assert_eq!(
+            wrong,
+            Err(GameDataStatus::Failed),
+            "a reply of another shape"
+        );
+        let available: Result<bool, _> = reply_value(
+            "ImportAvailable",
+            &message("ImportAvailable", &("ok", true)),
+        );
+        assert_eq!(available, Ok(true));
+    }
+
+    /// RUY-1677: CancelJob goes to GameData1 as (job, profile, admin), GameData1.xml's order and
+    /// types, the actor being the door's ([`Actor`], from Profiles1), never an argument of the
+    /// app's (RomsManage's CancelJob takes the job alone).
+    #[test]
+    fn cancel_job_sends_the_doors_actor_in_gamedata1s_order() {
+        let actor = Actor {
+            profile: "p2".into(),
+            admin: false,
+        };
+        let args = cancel_job_args("job-7", &actor);
+        assert_eq!(args, ("job-7", "p2", false));
+        let gamedata =
+            ruya_contract_test::parse(include_str!("../../../api/dbus/org.ruyaos.GameData1.xml"))
+                .expect("parses");
+        let want = &gamedata["org.ruyaos.GameData1"]["method CancelJob"];
+        fn signature_of<T: Type>(_: &T) -> String {
+            T::SIGNATURE.to_string()
+        }
+        let ins: Vec<String> = signature_of(&args)
+            .trim_start_matches('(')
+            .trim_end_matches(')')
+            .chars()
+            .map(|c| format!("in:{c}"))
+            .collect();
+        assert_eq!(*want, format!("({}, out:s)", ins.join(", ")));
+        let platform =
+            ruya_contract_test::parse(include_str!("../../../api/dbus/org.ruyaos.Platform1.xml"))
+                .expect("parses");
+        assert_eq!(
+            platform["org.ruyaos.Platform1.RomsManage"]["method CancelJob"], "(in:s, out:s)",
+            "the app names the job only"
+        );
+    }
+
+    /// RUY-1677: the follower reads GameData1's three signals by member; another member is not
+    /// announced.
+    #[test]
+    fn gamedata1s_signals_are_read_by_member() {
+        let ids = |s: &str| vec![s.to_owned()];
+        match announced_of(&message(
+            "EntriesChanged",
+            &(ids("a"), ids("r"), Vec::<String>::new()),
+        )) {
+            Some(Announced::EntriesChanged {
+                added,
+                removed,
+                changed,
+            }) => assert_eq!((added, removed, changed), (ids("a"), ids("r"), vec![])),
+            other => panic!("{other:?}"),
+        }
+        let job: ManageRecord = [("id".to_owned(), owned(Value::from("job-1")))].into();
+        match announced_of(&message("JobChanged", &("p1", job))) {
+            Some(Announced::JobChanged { owner, job }) => {
+                assert_eq!(owner, "p1");
+                assert_eq!(job["id"].text(), Some("job-1"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            announced_of(&message("ImportAvailableChanged", &(true,))),
+            Some(Announced::ImportAvailableChanged(true))
+        ));
+        assert!(announced_of(&message("Other", &(true,))).is_none());
+        assert!(
+            announced_of(&message("JobChanged", &(true,))).is_none(),
+            "not its shape"
+        );
+    }
+
+    /// RUY-1677: `ManageList`'s filter and `FixMatch`'s fix reach GameData1 with the keys its
+    /// XML names, only the ones set.
+    #[test]
+    fn the_filter_and_the_fix_carry_their_keys() {
+        let filter = ManageFilter {
+            system: Some("snes".into()),
+            ids: Some(vec!["x".into()]),
+            location: None,
+            state: Some("unidentified".into()),
+        };
+        let keys: BTreeMap<_, _> = manage_filter_dict(&filter)
+            .into_iter()
+            .map(|(k, v)| (k, v.value_signature().to_string()))
+            .collect();
+        assert_eq!(
+            keys,
+            BTreeMap::from([
+                ("ids", "as".into()),
+                ("state", "s".into()),
+                ("system", "s".into())
+            ])
+        );
+        assert!(manage_filter_dict(&ManageFilter::default()).is_empty());
+        for (fix, key) in [
+            (Fix::Match("m".into()), "match"),
+            (Fix::System("nes".into()), "system"),
+            (Fix::Title("t".into()), "title"),
+        ] {
+            let dict = fix_dict(&fix);
+            assert_eq!(dict.keys().copied().collect::<Vec<_>>(), [key]);
+        }
     }
 }

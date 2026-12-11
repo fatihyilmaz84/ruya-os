@@ -4856,8 +4856,12 @@ if tool == "busctl":
             print('ss "not-found" ""')
         else:
             print('ss "ok" "job-1"')
+    elif member in ("ListJobs", "CancelJob", "ImportAvailable") and who == "ruya-platform" and "platform_jobs_denied" in bugs:
+        print(denied)
     elif member == "ImportAvailable":
         print('sb "ok" %s' % ("false" if "unavailable" in bugs else "true"))
+    elif member == "ListJobs" and "--json=short" not in args:
+        print('sa(sa{sv}) "ok" 0')
     elif member == "ListJobs":
         rec = {"id": var("s", "job-1"), "kind": var("s", "rom-import"), "state": var("s", "finished"),
                "status": var("s", "failed" if "job_failed" in bugs else "ok"), "reason": var("s", "no-space" if "job_failed" in bugs else ""),
@@ -5178,7 +5182,9 @@ for want in "PASS: root may call ListSystems" "PASS: ruya-shell may call ListSys
     "PASS: a sandbox cannot reach GameData1" "PASS: ruya-shell may call CountEntries" "PASS: ruya-shell may call EntriesOn" \
     "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform may not call EntriesOn" \
     "PASS: ruya-library may call ListEntries" "PASS: ruya-library may not call CountEntries" "PASS: ruya-library may not call EntriesOn" \
-    "PASS: ruya-library may not call OpenEntry" "PASS: ruya-library may not call ListSystems" "ALL CHECKS PASSED"; do
+    "PASS: ruya-library may not call OpenEntry" "PASS: ruya-library may not call ListSystems" \
+    "PASS: ruya-platform may call ListJobs" "PASS: ruya-platform may call CancelJob" "PASS: ruya-platform may call ImportAvailable" \
+    "PASS: ruya-platform may not call Import" "PASS: ruya-platform may not call Delete" "ALL CHECKS PASSED"; do
     expect_contains "roms policy: $want" "$out" "$want"
 done
 expect_lacks "roms policy: no FAIL when all is well" "$out" "FAIL"
@@ -5186,7 +5192,10 @@ for case in "platform_all:FAIL: ruya-platform may not call ListSystems" "profile
     "platform_denied:FAIL: ruya-platform may call ListEntries" "sandbox_reaches:FAIL: a sandbox cannot reach GameData1" \
     "platform_shell_only:FAIL: ruya-platform may not call CountEntries" \
     "library_denied:FAIL: ruya-library may call ListEntries" "library_shell_only:FAIL: ruya-library may not call CountEntries" \
-    "library_open:FAIL: ruya-library may not call OpenEntry" "library_all:FAIL: ruya-library may not call ListSystems"; do
+    "library_open:FAIL: ruya-library may not call OpenEntry" "library_all:FAIL: ruya-library may not call ListSystems" \
+    "platform_jobs_denied:FAIL: ruya-platform may call ListJobs" "platform_jobs_denied:FAIL: ruya-platform may call CancelJob" \
+    "platform_jobs_denied:FAIL: ruya-platform may call ImportAvailable" \
+    "platform_import:FAIL: ruya-platform may not call Import" "platform_delete:FAIL: ruya-platform may not call Delete"; do
     out="$(FAKE_BUG="${case%%:*}" roms policy)"
     expect_contains "roms policy: ${case%%:*} FAILs" "$out" "${case#*:}"
 done

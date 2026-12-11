@@ -10,16 +10,21 @@ use ruya_contract_test::{
     parse_records, read_contract, record_signatures, served_xml,
 };
 use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
-use ruya_platform::gamedata::{Entry, Filter, GameData, GameDataStatus};
+use ruya_platform::gamedata::{
+    Actor, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting,
+    SystemCount,
+};
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::registry::Registry;
 use ruya_platform::roms::{ArgValue, Args, Pending, REQUEST_KEYS, ROM_KEYS};
-use ruya_platform::roms_dbus::{request_record, BusFd, Dict, RomsIface};
+use ruya_platform::roms_dbus::{request_record, BusFd, Dict, GameDataClient, RomsIface};
 use ruya_platform::roms_manage::{
     ManagePending, Table, CANDIDATE_KEYS, ENTRY_KEYS, JOB_KEYS, LOCATION_KEYS, MANAGE_REQUEST_KEYS,
     SETTINGS_KEYS,
 };
-use ruya_platform::roms_manage_dbus::{manage_request_record, NoManage, RomsManageIface};
+use ruya_platform::roms_manage_dbus::{
+    manage_request_record, BusManage, ManageRecord, RomsManageIface,
+};
 use ruya_platform::store::Store;
 use ruya_platform::{Platform, Status};
 
@@ -91,14 +96,64 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
 const ROMS_MANAGE_NOT_BUILT: &[&str] =
     &["Move", "AddLocation", "RemoveLocation", "Play", "OpenArt"];
 
-fn roms_manage(core: Shared) -> RomsManageIface<NoManage> {
+/// A GameData1 manager side that answers nothing: the interface's shape does not depend on it.
+struct NoManage;
+
+impl GameDataManage for NoManage {
+    type Value = zbus::zvariant::OwnedValue;
+
+    async fn manage_list(
+        &self,
+        _: &ManageFilter,
+        _: u32,
+        _: u32,
+    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn manage_systems(&self) -> Result<Vec<SystemCount>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn candidates(&self, _: &str, _: &str) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn fix_match(&self, _: &str, _: &Fix) -> Result<(), GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn set_setting(&self, _: Setting) -> Result<(), GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn list_jobs(&self) -> Result<Vec<(String, ManageRecord)>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn cancel_job(&self, _: &str, _: &Actor) -> Result<(), GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn import_available(&self) -> Result<bool, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+}
+
+/// RomsManage over `gd`, as `main.rs` and the mock build it.
+fn roms_manage<M: BusManage>(core: Shared, gd: Arc<M>) -> RomsManageIface<M> {
     let (wake, _) = async_channel::bounded(1);
-    RomsManageIface::new(
-        core,
-        Arc::new(NoManage),
-        Arc::new(async_executor::Executor::new()),
-        wake,
-    )
+    RomsManageIface::new(core, gd, Arc::new(async_executor::Executor::new()), wake)
+}
+
+/// The service's own door (`main.rs`, RUY-1677): RomsManage over the GameData1 client, the one
+/// client of both ROM doors. A bus-less test cannot build the client (it holds a bus
+/// connection), so this holds the type: the client is a `BusManage` and the interface over it is
+/// a zbus interface. Its members are generated from the one `#[interface]` impl whatever the
+/// GameData1 behind it, and `assert_serves` compares them over a fake here and over the mock's
+/// collection (`the_mock_serves_the_contract_and_its_control_interface`).
+#[allow(dead_code)]
+fn the_services_door(core: Shared, conn: zbus::Connection) -> impl zbus::object_server::Interface {
+    roms_manage(core, Arc::new(GameDataClient::new(conn)))
 }
 
 #[test]
@@ -116,7 +171,11 @@ fn platform1_matches_the_contract() {
         &[],
     );
     assert_serves(FILE, &roms(core.clone()), roms_not_built());
-    assert_serves(FILE, &roms_manage(core), ROMS_MANAGE_NOT_BUILT);
+    assert_serves(
+        FILE,
+        &roms_manage(core, Arc::new(NoManage)),
+        ROMS_MANAGE_NOT_BUILT,
+    );
     assert_interfaces_are(
         FILE,
         &["org.ruyaos.Platform1.Lifecycle", ROMS, ROMS_MANAGE, MANAGE],

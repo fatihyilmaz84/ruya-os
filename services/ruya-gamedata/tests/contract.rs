@@ -268,9 +268,9 @@ fn no_method_caller_may_call_a_shell_only_method() {
         }
     }
     // Control: the library's ListEntries (RUY-144), the ROM door's two, the manager door's six
-    // forwarded reads (RUY-1366) and its FixMatch (RUY-1399) are there, so the loop did look at
-    // the table.
-    assert_eq!(listed_gamedata, 10);
+    // forwarded reads (RUY-1366), its FixMatch (RUY-1399) and its ListJobs, CancelJob and
+    // ImportAvailable (RUY-1677) are there, so the loop did look at the table.
+    assert_eq!(listed_gamedata, 13);
 }
 
 fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {

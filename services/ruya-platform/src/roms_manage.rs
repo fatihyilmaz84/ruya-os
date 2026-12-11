@@ -30,9 +30,10 @@
 //!   serves is rebuilt from its table ([`served_record`] over the (key, signature) constants
 //!   below, A12.2 point 2): another key, or a key of another signature, is dropped. A job's `mine`
 //!   is the door's own (the job's owner is the caller's profile), never GameData1's.
-//! - **Signals** (A12.2 point 5): `EntriesChanged` carries at most [`MAX_PAGE`] ids
-//!   ([`entries_changed`]), `JobChanged` at most two a second per job with its final state always
-//!   sent ([`JobPacer`]), each only to [`recipients`].
+//! - **Signals** (A12.2 point 5): the one [`Follower`] of GameData1 passes its announcements on:
+//!   `EntriesChanged` carries at most [`MAX_PAGE`] ids ([`entries_changed`]), `JobChanged` at most
+//!   two a second per job with its final state always sent ([`JobPacer`]), each only to
+//!   [`recipients`]; a new owner of GameData1's name makes it re-read.
 //!
 //! The forwarded flows take the core's lock only between the GameData1 calls, never across one.
 
@@ -1194,6 +1195,201 @@ impl<V: RecordValue> JobPacer<V> {
     /// When the next held change is due, for the adapter's timer.
     pub fn next_due(&self) -> Option<Instant> {
         self.pace.next_due()
+    }
+}
+
+// ---- following GameData1 (A12.2 point 5, RUY-1677) ----
+
+/// What GameData1 announced, as the door's one follower takes it: its three signals, and a new
+/// owner of its bus name (ruya-gamedata started again). The service reads them off the bus
+/// (`roms_manage_dbus::watch_gamedata`), the developer mock's collection makes them itself.
+#[derive(Debug)]
+pub enum Announced<V> {
+    EntriesChanged {
+        added: Vec<String>,
+        removed: Vec<String>,
+        changed: Vec<String>,
+    },
+    /// `JobChanged(owner, job)`: GameData1's record, with the profile that started the job.
+    JobChanged {
+        owner: String,
+        job: Record<V>,
+    },
+    ImportAvailableChanged(bool),
+    /// GameData1's name has a new owner: whatever the door passed on may be out of date.
+    Restarted,
+}
+
+/// One RomsManage signal as the door sends it.
+#[derive(Debug, PartialEq)]
+pub enum Change<V> {
+    /// `EntriesChanged(added, removed, changed)`, as [`entries_changed`] made it.
+    Entries([Vec<String>; 3]),
+    /// `JobChanged(job)`: the record rebuilt for the recipients' profile ([`served_job`]).
+    Job(Record<V>),
+    ImportAvailable(bool),
+}
+
+/// A signal to the connections `names`, each its own unicast copy (a RomsManage signal is never
+/// broadcast).
+#[derive(Debug, PartialEq)]
+pub struct Signal<V> {
+    pub names: Vec<String>,
+    pub change: Change<V>,
+}
+
+/// What the follower passes on, before it knows to whom.
+enum Told<V> {
+    Entries([Vec<String>; 3]),
+    Job(String, Record<V>),
+    ImportAvailable(bool),
+}
+
+/// `record` with every value copied ([`RecordValue::duplicate`]; a value that cannot be copied is
+/// left out).
+fn copy_of<V: RecordValue>(record: &Record<V>) -> Record<V> {
+    record
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.duplicate()?)))
+        .collect()
+}
+
+/// Each of `told` as the signals to send now: to [`recipients`], read once, and nothing at all
+/// when nobody is admitted (no copy, no permission read beyond the gate's). A job goes to each
+/// profile's recipients rebuilt for that profile (its `mine`); a job of a kind the door does not
+/// serve goes to no one.
+fn fan_out<V: RecordValue>(door: &mut Platform, told: Vec<Told<V>>) -> Vec<Signal<V>> {
+    if told.is_empty() {
+        return Vec::new();
+    }
+    let to = recipients(door);
+    if to.is_empty() {
+        return Vec::new();
+    }
+    let mut by_profile: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for r in &to {
+        by_profile
+            .entry(r.profile.as_str())
+            .or_default()
+            .push(r.name.clone());
+    }
+    let all: Vec<String> = to.iter().map(|r| r.name.clone()).collect();
+    let mut signals = Vec::new();
+    for t in told {
+        match t {
+            Told::Entries(lists) => signals.push(Signal {
+                names: all.clone(),
+                change: Change::Entries(lists),
+            }),
+            Told::ImportAvailable(available) => signals.push(Signal {
+                names: all.clone(),
+                change: Change::ImportAvailable(available),
+            }),
+            Told::Job(owner, record) => {
+                for (profile, names) in &by_profile {
+                    if let Some(job) = served_job(&owner, copy_of(&record), profile) {
+                        signals.push(Signal {
+                            names: names.clone(),
+                            change: Change::Job(job),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    signals
+}
+
+/// The manager door's one follower of GameData1 (A12.2 point 5): it takes what GameData1
+/// announced ([`Announced`]) and answers the RomsManage signals to send now, each only to
+/// [`recipients`] at that moment: `EntriesChanged` through [`entries_changed`] (ids only, at most
+/// [`MAX_PAGE`], else "list again"), `JobChanged` through the one [`JobPacer`] (the held ones come
+/// out of [`Follower::due`] at [`Follower::next_due`]) and rebuilt per profile, and
+/// `ImportAvailableChanged` as it came. On a new owner of GameData1's name it re-reads: what was
+/// held of the old owner's jobs is dropped, one `ImportAvailable` and one `ListJobs` are asked, and
+/// the recipients hear "list again", what `ImportAvailable` answers now and each listed job
+/// through the pacer (a finished one at once). The jobs are GameData1's alone, so the pacer keys
+/// them by GameData1's own id: no job of Store1 or Play1 reaches it ("job-<n>" ids collide across
+/// those services; a view that merges them keys by (service, id)). Its state is the follower
+/// task's own, never the core's: the core's lock is taken only to find the recipients, never
+/// across a GameData1 call.
+pub struct Follower<V> {
+    jobs: JobPacer<V>,
+}
+
+impl<V> Default for Follower<V> {
+    fn default() -> Self {
+        Follower {
+            jobs: JobPacer::default(),
+        }
+    }
+}
+
+impl<V: RecordValue> Follower<V> {
+    /// What `announced` makes the door send now (`now`: when it came).
+    pub async fn take<G: GameDataManage<Value = V>>(
+        &mut self,
+        core: &Mutex<Platform>,
+        gd: &G,
+        announced: Announced<V>,
+        now: Instant,
+    ) -> Vec<Signal<V>> {
+        let told = match announced {
+            Announced::EntriesChanged {
+                added,
+                removed,
+                changed,
+            } => vec![Told::Entries(entries_changed(added, removed, changed))],
+            Announced::JobChanged { owner, job } => self
+                .jobs
+                .offer(owner, job, now)
+                .map(|(owner, job)| Told::Job(owner, job))
+                .into_iter()
+                .collect(),
+            Announced::ImportAvailableChanged(available) => {
+                vec![Told::ImportAvailable(available)]
+            }
+            Announced::Restarted => {
+                // Nobody to tell (no manager app runs, the usual case): no GameData1 call.
+                self.jobs = JobPacer::default();
+                if with(core, |door| recipients(door).is_empty()).unwrap_or(true) {
+                    return Vec::new();
+                }
+                self.reread(gd, now).await
+            }
+        };
+        with(core, |door| fan_out(door, told)).unwrap_or_default()
+    }
+
+    /// GameData1 started again (the old owner's held changes are gone): one `ImportAvailable`
+    /// and one `ListJobs` (a read that fails tells nothing of its kind; "list again" goes anyway).
+    async fn reread<G: GameDataManage<Value = V>>(&mut self, gd: &G, now: Instant) -> Vec<Told<V>> {
+        let mut told = vec![Told::Entries(Default::default())];
+        if let Ok(available) = gd.import_available().await {
+            told.push(Told::ImportAvailable(available));
+        }
+        for (owner, job) in gd.list_jobs().await.unwrap_or_default() {
+            if let Some((owner, job)) = self.jobs.offer(owner, job, now) {
+                told.push(Told::Job(owner, job));
+            }
+        }
+        told
+    }
+
+    /// The held job changes whose interval is over at `now`, as the signals to send now.
+    pub fn due(&mut self, core: &Mutex<Platform>, now: Instant) -> Vec<Signal<V>> {
+        let told: Vec<Told<V>> = self
+            .jobs
+            .due(now)
+            .into_iter()
+            .map(|(owner, job)| Told::Job(owner, job))
+            .collect();
+        with(core, |door| fan_out(door, told)).unwrap_or_default()
+    }
+
+    /// When the next held job change is due, for the follower's timer.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.jobs.next_due()
     }
 }
 
@@ -2805,6 +3001,288 @@ mod tests {
             None,
             "not a served kind"
         );
+    }
+
+    // ---- the forwarded calls and the follower (RUY-1677) ----
+
+    /// Each of the ten forwarded calls maps every GameData1 status (A12 point 7, A12.2 point 6):
+    /// its refusals stay what they are, `ok` gives the call's value or `ok`, and a GameData1
+    /// failure is `failed`, never `unavailable`.
+    #[test]
+    fn each_forwarded_call_maps_gamedata1s_statuses() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let c = apps[0].caller();
+        let fix: Args = [("title".to_owned(), ArgValue::Str("T".into()))].into();
+        let mut at = t.now;
+        let mut call = |status: GameDataStatus| -> Vec<Status> {
+            *t.gd.fail.lock().expect("fake") = Some(status).filter(|s| *s != GameDataStatus::Ok);
+            let mut got = Vec::new();
+            let mut next = || {
+                at += Duration::from_secs(1);
+                at
+            };
+            let st = |r: Result<(), Status>| r.err().unwrap_or(Status::Ok);
+            got.push(st(block_on(list_entries(
+                &t.core,
+                &t.gd,
+                &c,
+                &Args::new(),
+                0,
+                10,
+                next(),
+            ))
+            .map(|_| ())));
+            got.push(st(
+                block_on(list_systems(&t.core, &t.gd, &c, next())).map(|_| ())
+            ));
+            got.push(st(block_on(candidates(
+                &t.core,
+                &t.gd,
+                &c,
+                &entry(1),
+                "",
+                next(),
+            ))
+            .map(|_| ())));
+            got.push(block_on(fix_match(
+                &t.core,
+                &t.gd,
+                &c,
+                &entry(1),
+                &fix,
+                next(),
+            )));
+            got.push(st(
+                block_on(get_settings(&t.core, &t.gd, &c, next())).map(|_| ())
+            ));
+            got.push(block_on(set_setting(
+                &t.core,
+                &t.gd,
+                &c,
+                "artwork",
+                &ArgValue::Bool(false),
+                next(),
+            )));
+            got.push(st(
+                block_on(list_jobs(&t.core, &t.gd, &c, next())).map(|_| ())
+            ));
+            got.push(block_on(cancel_job(&t.core, &t.gd, &c, "job-1", next())));
+            got.push(st(
+                block_on(import_available(&t.core, &t.gd, &c, next())).map(|_| ())
+            ));
+            got.push(st(
+                block_on(list_locations(&t.core, &t.gd, &c, next())).map(|_| ())
+            ));
+            got
+        };
+        for (gamedata, door) in [
+            (GameDataStatus::Ok, Status::Ok),
+            (GameDataStatus::InvalidArgument, Status::InvalidArgument),
+            (GameDataStatus::NotFound, Status::NotFound),
+            (GameDataStatus::NotAllowed, Status::NotAllowed),
+            (GameDataStatus::Busy, Status::Busy),
+            (GameDataStatus::Failed, Status::Failed),
+        ] {
+            assert_eq!(call(gamedata), [door; 10], "{gamedata:?}");
+        }
+        assert_eq!(
+            GameDataStatus::ALL.len(),
+            6,
+            "every status of GameData1 is above"
+        );
+    }
+
+    /// The actor CancelJob names is Profiles1's word on the profile, read when the app calls
+    /// (A12.2 point 1): an admin made standard cancels as a standard profile from then on.
+    #[test]
+    fn cancel_jobs_admin_bit_follows_profiles1() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let c = apps[0].caller();
+        assert_eq!(
+            block_on(cancel_job(&t.core, &t.gd, &c, "job-1", t.now)),
+            Status::Ok
+        );
+        let now = t.now;
+        t.door().follow_profiles(
+            Directory::of([("p1", "standard"), ("p2", "standard")], ["g1"]),
+            "p1",
+            now,
+        );
+        assert_eq!(
+            block_on(cancel_job(&t.core, &t.gd, &c, "job-1", t.now)),
+            Status::Ok
+        );
+        assert_eq!(
+            t.gd.calls(),
+            ["CancelJob job-1 p1 true", "CancelJob job-1 p1 false"]
+        );
+    }
+
+    fn take(
+        t: &T,
+        f: &mut Follower<FakeValue>,
+        a: Announced<FakeValue>,
+        now: Instant,
+    ) -> Vec<Signal<FakeValue>> {
+        block_on(f.take(&t.core, &t.gd, a, now))
+    }
+
+    fn ids(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{i:032x}")).collect()
+    }
+
+    /// The follower passes GameData1's EntriesChanged to the recipients alone, at most 500 ids
+    /// else "list again", and with no recipient sends nothing (A12.2 point 5).
+    #[test]
+    fn the_follower_sends_entries_to_the_recipients_alone_and_lists_again_above_500() {
+        let (t, apps) = setup(&[(1, MANAGER, "1"), (1, MANAGER, "2"), (1, APP, "3")]);
+        let mut f = Follower::default();
+        let changed = |n| Announced::EntriesChanged {
+            added: ids(n),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        };
+        assert!(
+            take(&t, &mut f, changed(3), t.now).is_empty(),
+            "nobody registered"
+        );
+        register(&t, &[&apps[0], &apps[2]]);
+        assert_eq!(
+            take(&t, &mut f, changed(3), t.now),
+            [Signal {
+                names: vec![apps[0].name.clone()],
+                change: super::Change::Entries([ids(3), vec![], vec![]]),
+            }],
+            "the registered manager alone"
+        );
+        assert_eq!(
+            take(&t, &mut f, changed(501), t.now),
+            [Signal {
+                names: vec![apps[0].name.clone()],
+                change: super::Change::Entries(Default::default()),
+            }],
+            "501 ids: list again"
+        );
+        assert_eq!(
+            take(&t, &mut f, Announced::ImportAvailableChanged(true), t.now),
+            [Signal {
+                names: vec![apps[0].name.clone()],
+                change: super::Change::ImportAvailable(true),
+            }]
+        );
+        t.deny("p1", MANAGER);
+        assert!(
+            take(&t, &mut f, changed(1), t.now).is_empty(),
+            "admitted at send time"
+        );
+        assert!(t.gd.calls().is_empty(), "no GameData1 call");
+    }
+
+    /// The state of the job a signal carries, and its `mine`.
+    fn sent_job(signals: &[Signal<FakeValue>]) -> Vec<(String, FakeValue)> {
+        signals
+            .iter()
+            .filter_map(|s| match &s.change {
+                super::Change::Job(j) => Some((
+                    j["state"].text().unwrap_or_default().to_owned(),
+                    j["mine"].clone(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The follower paces JobChanged (two a second per job, the held one when its interval is
+    /// over, the final state at once) and rebuilds it for the recipients' profile (A12.2 point 5).
+    #[test]
+    fn the_follower_paces_job_changes_and_always_sends_the_final_state() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        register(&t, &[&apps[0]]);
+        let mut f = Follower::default();
+        let ms = |n: u64| t.now + Duration::from_millis(n);
+        let changed = |owner: &str, state: &str| Announced::JobChanged {
+            owner: owner.into(),
+            job: job("job-1", state),
+        };
+        let mine = FakeValue::Bool(true);
+        assert_eq!(
+            sent_job(&take(&t, &mut f, changed("p1", "running"), ms(0))),
+            [("running".to_owned(), mine.clone())]
+        );
+        assert!(
+            take(&t, &mut f, changed("p1", "paused"), ms(100)).is_empty(),
+            "held"
+        );
+        assert_eq!(f.next_due(), Some(ms(500)));
+        assert!(f.due(&t.core, ms(499)).is_empty());
+        assert_eq!(
+            sent_job(&f.due(&t.core, ms(500))),
+            [("paused".to_owned(), mine.clone())],
+            "the held one when its interval is over"
+        );
+        assert!(take(&t, &mut f, changed("p1", "running"), ms(600)).is_empty());
+        assert_eq!(
+            sent_job(&take(&t, &mut f, changed("p1", "finished"), ms(700))),
+            [("finished".to_owned(), mine)],
+            "the final state at once"
+        );
+        assert!(f.due(&t.core, ms(5000)).is_empty() && f.next_due().is_none());
+        assert_eq!(
+            sent_job(&take(
+                &t,
+                &mut f,
+                Announced::JobChanged {
+                    owner: "p2".into(),
+                    job: job("job-2", "running")
+                },
+                ms(800)
+            )),
+            [("running".to_owned(), FakeValue::Bool(false))],
+            "another profile's job is not mine"
+        );
+    }
+
+    /// A new owner of GameData1's name makes the follower re-read: what it held of the old
+    /// owner's jobs goes, one ImportAvailable and one ListJobs are asked, and the recipients hear
+    /// "list again", the drive's state and every listed job; with no recipient nothing is asked.
+    #[test]
+    fn a_new_owner_of_gamedata1_makes_the_follower_reread() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let mut f = Follower::default();
+        let ms = |n: u64| t.now + Duration::from_millis(n);
+        assert!(take(&t, &mut f, Announced::Restarted, ms(0)).is_empty());
+        assert!(t.gd.calls().is_empty(), "nobody to tell: no GameData1 call");
+        register(&t, &[&apps[0]]);
+        let changed = |state: &str| Announced::JobChanged {
+            owner: "p1".into(),
+            job: job("job-1", state),
+        };
+        take(&t, &mut f, changed("running"), ms(0));
+        assert!(
+            take(&t, &mut f, changed("paused"), ms(100)).is_empty(),
+            "held"
+        );
+        *t.gd.jobs.lock().expect("fake") = vec![("p1".into(), job("job-9", "queued"))];
+        let signals = take(&t, &mut f, Announced::Restarted, ms(200));
+        assert_eq!(t.gd.calls(), ["ImportAvailable", "ListJobs"]);
+        let changes: Vec<&super::Change<FakeValue>> = signals.iter().map(|s| &s.change).collect();
+        assert_eq!(changes.len(), 3, "{signals:?}");
+        assert_eq!(
+            *changes[0],
+            super::Change::Entries(Default::default()),
+            "list again"
+        );
+        assert_eq!(*changes[1], super::Change::ImportAvailable(true));
+        assert_eq!(
+            sent_job(&signals),
+            [("queued".to_owned(), FakeValue::Bool(true))]
+        );
+        assert!(
+            signals.iter().all(|s| s.names == [apps[0].name.clone()]),
+            "to the recipients alone"
+        );
+        assert_eq!(f.next_due(), None, "the old owner's held change is gone");
+        assert!(f.due(&t.core, ms(5000)).is_empty());
     }
 
     #[test]
