@@ -35,7 +35,7 @@ param(
     [int]$Repeat = 1,
     # qml and shots only (RUY-1649): an app's folder name under apps\ (rom-manager). The test names are then that
     # app's apps\<App>\tests files and only its runner runs; `shots -App x` with no name takes all of its screenshots.
-    [string]$App = ""
+    [Alias("App")][string]$AppFolder = ""
 )
 
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
@@ -2228,14 +2228,14 @@ if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots") {
 # RUY-1649: -App names an app by its folder under apps\: `qml` and `shots` then take that app's test files.
 $AppRow = $null
 $NamedTestsDir = Join-Path $Repo "shell\tests"
-if ($App) {
+if ($AppFolder) {
     if ($Command -ne "qml" -and $Command -ne "shots") {
         Write-Host "-App only applies to 'qml' and 'shots': .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game" -ForegroundColor Red
         exit 2
     }
-    $AppRow = Get-AppRow $App
+    $AppRow = Get-AppRow $AppFolder
     if (-not $AppRow) {
-        Write-Host "No such app: $App. Apps: $((@($Apps | ForEach-Object { Split-Path -Leaf $_.Dir })) -join ', ')" -ForegroundColor Red
+        Write-Host "No such app: $AppFolder. Apps: $((@($Apps | ForEach-Object { Split-Path -Leaf $_.Dir })) -join ', ')" -ForegroundColor Red
         exit 2
     }
     $NamedTestsDir = Get-AppTestDir $AppRow
@@ -2314,7 +2314,8 @@ switch ($Command) {
     }
     "shots" {
         if (Test-SessionLocked) { Stop-SessionLocked } else {
-            if ($AppRow) { Use-Qt } else { Do-Build }      # -App: the shell is not built, only the kit and that app
+            # -App: only the shell's test runner (the display probe below is its window), not the whole shell.
+            if ($AppRow) { Do-Build "tst_ruyashell" } else { Do-Build }
             # One shots run per desktop: two builders' windows (parallel worktrees, LEAD.md 4b) would
             # take each other's activation. A run killed while holding the lock counts as released.
             $shotsLock = New-Object System.Threading.Mutex($false, "Local\RuyaOS-shots")
