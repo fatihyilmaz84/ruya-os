@@ -491,5 +491,6 @@
       "path": "/run/ruya-ui",
       "reason": "ADR-015 A2.3's console data for apps (0750 ruya-shell plus a per-profile ACL, files only, no socket or bus): kept read-only with what lies below it, any writable spelling negated (ADR-048 A15 amendment (g))"
     }
-  ]
+  ],
+  "flatpak_shared_extension_points": ["org.freedesktop.Platform.GL"]
 }

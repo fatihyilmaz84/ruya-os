@@ -6852,6 +6852,47 @@ else
     echo "    note build-installation: this filesystem keeps no group or world write bits; assert's mode check is tested on Linux (CI)"
 fi
 
+# RUY-1668 (ADR-048 A15 amendment (l).6 and (m)): the reserved refs, re-derived from the tree by `assert <root> <refs>
+# <manager-apps> <reserved-refs> <baseline>`. The fixture's runtime declares an owned point (org.fedoraproject.Platform.GL)
+# and the shared one (org.freedesktop.Platform.GL, the baseline's flatpak_shared_extension_points), as Fedora's
+# KDE6Platform//f44 does; the app declares org.ruyaos.Platform.
+bl_="$here/../image/security-baseline.json"
+mk_reserved_inst() {
+    mk_inst "$fr"
+    printf '[Runtime]\nname=org.fedoraproject.KDE6Platform\n\n[Extension org.fedoraproject.Platform.GL]\ndirectory=lib64/GL\nversions=f44;1.4\n\n[Extension org.freedesktop.Platform.GL@shared]\ndirectory=lib64/GL\nversion=1.4\n' \
+        > "$fr/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/metadata"
+    printf '[Runtime]\nname=org.ruyaos.Platform\n' > "$fr/runtime/org.ruyaos.Platform/x86_64/0/active/metadata"
+}
+printf '%s\n' "flathub org.freedesktop.Platform.GL." "name org.fedoraproject.KDE6Platform" "name org.fedoraproject.Platform.GL" "name org.ruyaos.Platform" \
+    "name org.ruyaos.RomManager" "prefix org.fedoraproject.Platform.GL." "prefix org.ruyaos.Platform." > "$fi_/reserved-refs"
+mk_reserved_inst
+out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps" "$fi_/reserved-refs" "$bl_")"; rc=$?
+[ "$rc" = 0 ] && pass "build-installation: the reserved refs the tree makes pass assert (names, owned prefixes, the shared point as flathub)" || fail "build-installation: good reserved refs: exit $rc, $out"
+reserved_case() { # <name> <expected message> <change to the fresh tree or the file, a command line>
+    mk_reserved_inst; cp "$fi_/reserved-refs" "$fi_/reserved-refs.case"; eval "$3"
+    out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps" "$fi_/reserved-refs.case" "$bl_")"; rc=$?
+    [ "$rc" != 0 ] && expect_contains "build-installation: assert fails on $1" "$out" "$2" || fail "build-installation: assert passed with $1: $out"
+}
+reserved_case "a reserved line missing" "reserved-refs.case lacks: prefix org.ruyaos.Platform." "sed -i '/^prefix org.ruyaos.Platform.\$/d' \"\$fi_/reserved-refs.case\""
+reserved_case "an extra reserved line" "reserved-refs.case has lines the tree does not make: name org.example.Extra" "echo 'name org.example.Extra' >> \"\$fi_/reserved-refs.case\""
+reserved_case "an owned point not in the file" "reserved-refs.case lacks: name org.ruyaos.Platform.Extra,prefix org.ruyaos.Platform.Extra." \
+    "printf '\n[Extension org.ruyaos.Platform.Extra]\ndirectory=x\n' >> \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/metadata\""
+reserved_case "unsorted reserved lines" "is not the tree's sorted LF lines" "LC_ALL=C sort -r \"\$fi_/reserved-refs\" > \"\$fi_/reserved-refs.case\""
+reserved_case "a foreign extension point (neither owned nor shared)" "declares the extension point org.example.X, which the image neither owns" \
+    "printf '\n[Extension org.example.X]\ndirectory=x\n' >> \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/metadata\""
+mk_reserved_inst
+printf '{"flatpak_shared_extension_points": []}\n' > "$fi_/baseline-noshared.json"
+out="$(bi_ assert "$fr" "$fi_/want" "$fi_/manager-apps" "$fi_/reserved-refs" "$fi_/baseline-noshared.json")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on the GL point when the baseline does not share it" "$out" "declares the extension point org.freedesktop.Platform.GL, which the image neither owns" \
+    || fail "build-installation: an unshared foreign point passed: $out"
+mk_reserved_inst; mkdir -p "$fr/runtime/org.freedesktop.Platform/x86_64/24.08/active"; printf '[Runtime]\nname=org.freedesktop.Platform\n' > "$fr/runtime/org.freedesktop.Platform/x86_64/24.08/active/metadata"
+{ cat "$fi_/want"; echo runtime/org.freedesktop.Platform/x86_64/24.08; } > "$fi_/want-foreign"
+out="$(bi_ assert "$fr" "$fi_/want-foreign" "$fi_/manager-apps" "$fi_/reserved-refs" "$bl_")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: assert fails on a ref outside the owned namespaces" "$out" "runtime/org.freedesktop.Platform/x86_64/24.08: a ref outside org.ruyaos. and org.fedoraproject." \
+    || fail "build-installation: a foreign ref passed: $out"
+grep -q '^RESERVED_REFS=/usr/share/ruyaos/flatpak/reserved-refs$' "$bi" && grep -q '^pub const RESERVED_REFS: &str = "/usr/share/ruyaos/flatpak/reserved-refs";$' "$here/../services/ruya-flatpak/src/reserved.rs" \
+    && pass "build-installation: writes the reserved refs where ruya_flatpak::reserved::RESERVED_REFS reads them" || fail "build-installation's RESERVED_REFS and ruya_flatpak::reserved::RESERVED_REFS disagree"
+
 # delta: only what is new or changed since the list, with the folders above it; a lost path fails.
 mk_inst "$fr"; echo old > "$fr/repo/keep"; echo old > "$fr/repo/change"
 out="$(bi_ list "$fr" > "$fi_/base.list")"; rc=$?
@@ -6879,6 +6920,8 @@ conf="$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf"
 [ "$(sed -n 's/^Path=//p' "$conf")" = /usr/lib/ruyaos/flatpak ] && grep -q '^\[Installation "ruyaos"\]$' "$conf" \
     && grep -q 'pub const IMAGE_ROOT: &str = "/usr/lib/ruyaos/flatpak";' "$here/../services/ruya-flatpak/src/lib.rs" \
     && pass "ruyaos.conf: the installation ruyaos at ruya_flatpak's IMAGE_ROOT" || fail "ruyaos.conf and ruya_flatpak's IMAGE_ROOT disagree (or no [Installation \"ruyaos\"])"
+[ "$(grep -c '^Priority=' "$conf")" = 1 ] && grep -qx 'Priority=10' "$conf" \
+    && pass "ruyaos.conf: Priority=10, above the default installation's 0 (ADR-048 A15 amendment (l).6)" || fail "ruyaos.conf: not exactly one Priority=10 line"
 
 # The pre-stage (lead-78 gate: bwrap cannot start inside podman build): sdk keeps a ref the SDK volume already has, install
 # names build.sh when the bind-mounted repository is missing, and the Containerfile builds nothing with flatpak-builder.
@@ -6891,7 +6934,7 @@ rm -rf "$fi_/sys"; mkdir -p "$fi_/sys"
 out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
 [ "$rc" != 0 ] && pass "build-installation: sdk installs (here: the fake flatpak's install fails) when the volume has no SDK" || fail "build-installation: sdk skipped an SDK that is not deployed: $out"
 mkdir -p "$fi_/empty-repo"
-out="$(RUYA_FLATPAK_CONF=/nonexistent bi_ install "$fi_/pins" "$fi_/empty-repo" "$fi_/manager-apps" "$fi_/base.list" "$fi_/out2")"; rc=$?
+out="$(RUYA_FLATPAK_CONF=/nonexistent bi_ install "$fi_/pins" "$fi_/empty-repo" "$fi_/manager-apps" "$fi_/base.list" "$fi_/out2" "$here/../image/security-baseline.json")"; rc=$?
 [ "$rc" != 0 ] && expect_contains "build-installation: install without output/flatpak-repo names build.sh" "$out" "scripts/build.sh builds output/flatpak-repo before podman build" \
     || fail "build-installation: install with an empty repository: exit $rc, $out"
 fp_stage="$(sed -n '/^FROM flatpak-platform AS first-party$/,/^FROM /p' "$cf")"
@@ -6978,6 +7021,9 @@ printf '[Desktop Entry]\nName=ROM Manager\nName[de]=ROM-Verwaltung\nExec=rom-man
 # The conf and the manager door's list are the repository's own files (the checks read them as the image has them).
 sed "s|^Path=.*|Path=$ii_root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$ii/ruyaos.conf"
 cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-apps"
+# The reserved refs as the image build writes them for the fake's installation (RUY-1668).
+printf '%s\n' "flathub org.freedesktop.Platform.GL." "name org.fedoraproject.KDE6Platform" "name org.fedoraproject.Platform.GL" "name org.fedoraproject.Platform.GL.default" \
+    "name org.ruyaos.Platform" "name org.ruyaos.RomManager" "prefix org.fedoraproject.Platform.GL." "prefix org.ruyaos.Platform." > "$ii/reserved-refs"
 cat > "$ii/fake.py" <<'PYEOF'
 import json, os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
@@ -6990,6 +7036,8 @@ shown = open(ii + "/shown.path").read()
 APP = "org.ruyaos.RomManager"
 REMOTE_PLAT, REMOTE_SESS = "ruya-platform-test", "ruyaos-session-test"
 SHADOW = "runtime/org.fedoraproject.KDE6Platform/x86_64/f44"
+# (l).6, RUY-1668: the image's own GL driver ref, shadowed in /var by the check; its commits in each installation.
+EXT, EXT_ID, EXT_IMG, EXT_VAR = "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44", "org.fedoraproject.Platform.GL.default", "c7img", "c8var"
 line = " ".join(args)
 def flag(name):
     return os.path.exists(ii + "/state/" + name)
@@ -7045,7 +7093,21 @@ if tool == "flatpak":
         if "leftover" not in bugs:
             set_flag("dup", False)
         set_flag("shadow", False) if SHADOW in args else None
+        set_flag("ext", False) if EXT in args else None
         sys.exit(0)
+    if verb == "info" and "-c" in args and EXT in args:
+        if image:
+            print(EXT_IMG)
+        elif flag("ext"):
+            print(EXT_VAR)
+        else:
+            sys.exit(1)
+        sys.exit(0)
+    if verb == "info" and "--show-origin" in args and EXT_ID in args:
+        if flag("ext"):
+            print(REMOTE_PLAT)
+            sys.exit(0)
+        sys.exit(1)
     if verb == "info":
         if image:
             sys.exit(1 if "no_app" in bugs or "no_image" in bugs else 0)
@@ -7056,6 +7118,12 @@ if tool == "flatpak":
             sys.exit(1)
         sys.exit(0 if flag("dup") and args[-1] == APP else 1)
     if verb == "install":
+        if EXT in args:
+            if "ext_fail" in bugs:
+                print("error: no such remote")
+                sys.exit(1)
+            set_flag("ext", True)
+            sys.exit(0)
         if SHADOW in args:
             if "shadow_fail" in bugs:
                 print("error: no such remote")
@@ -7067,6 +7135,19 @@ if tool == "flatpak":
             set_flag("dup", True)
         sys.exit(0)
     sys.exit(0)  # remote-add, remote-delete, build-export, build-finish, override
+if tool == "systemd-run" and "runtime-extensions" in line:
+    # (l).6: the image's app started as the profile user, printing its extensions and whether the /var copy's marker is
+    # mounted: the /var copy wins when the conf puts ruyaos below the default installation (FAKE_BUG ext_wins: always,
+    # ext_never: never).
+    if "ext_dead" in bugs:
+        print("error: bwrap: no extension")
+        sys.exit(1)
+    prio = [l for l in open(ii + "/ruyaos.conf").read().splitlines() if l.startswith("Priority=")]
+    var = flag("ext") and "ext_never" not in bugs and ("ext_wins" in bugs or prio == ["Priority=-1"])
+    print("info runtime-extensions=%s=%s;org.ruyaos.Platform=c3" % (EXT_ID, EXT_VAR if var else EXT_IMG))
+    print("marker present" if var else "marker absent")
+    print("probe end")
+    sys.exit(0)
 if tool == "systemd-run":
     # h.2: the image's app started as the profile user, printing its record from inside the sandbox.
     if "probe_dead" in bugs:
@@ -7186,6 +7267,7 @@ chmod +x "$ii/bin/id" "$ii/bin/ldd"
 ii_env() { # <command...>: runs it with the fake image installation
     env FAKE_II="$ii" FAKE_REAL_LS="$(command -v ls)" RT_SRC_ROOT="$rtroot/src" \
         PLAT_IMAGE_ROOT="$ii_root" PLAT_IMAGE_CONF="$ii/ruyaos.conf" PLAT_MANAGER_APPS="$ii/manager-apps" PLAT_RUN_USER="$ii/run" PLAT_PROC="$ii/proc" PLAT_WORK="$ii/work" PLAT_BIN="$ii/bin/ruya-platform" \
+        PLAT_RESERVED_REFS="$ii/reserved-refs" \
         SESSION_IMAGE_CONF="$ii/ruyaos.conf" SESSION_WORK="$ii/swork" SESSION_RUN_USER="$ii/run" \
         PATH="$ii/bin:$shims:$PATH" "$@" 2>&1
 }
@@ -7280,9 +7362,19 @@ for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_roo
     "PASS: after update, repair and uninstall the refs and the apps' folders hash as before" "PASS: $ii_app is still installed" \
     "PASS: a runtime of the image's own ref (runtime/org.fedoraproject.KDE6Platform/x86_64/f44) is installed in /var" "PASS: the image's app starts with that runtime in /var" \
     "info: with runtime/org.fedoraproject.KDE6Platform/x86_64/f44 in /var, the image's app gets runtime-path=/var/lib/flatpak/runtime/" "PASS: h.2: a /var runtime of the same ref wins over the image's" \
+    "PASS: every line is 'name <id>', 'prefix <id>.' or 'flathub <id>.'" "PASS: every ref of the installation has its name line" \
+    "PASS: the shared GL point comes from flathub only (flathub org.freedesktop.Platform.GL.)" "PASS: the owned GL point is reserved with its prefix" \
+    "PASS: a fake runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 with a marker is installed in /var (commit c8var; the image's is c7img)" \
+    "info: Priority=10: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img;org.ruyaos.Platform=c3" \
+    "PASS: with Priority=10 the image's app mounts the image's org.fedoraproject.Platform.GL.default (c7img) and not the /var copy" \
+    "info: control, Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var;org.ruyaos.Platform=c3" \
+    "PASS: control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow)" "PASS: $ii/ruyaos.conf is restored (Priority=10)" \
     "PASS: no AVC denial since the check began" "ALL CHECKS PASSED"; do
     expect_contains "platform imageinst: $want" "$out" "$want"
 done
+[ ! -e "$ii/state/ext" ] && pass "platform imageinst: the /var extension is removed at the end" || fail "platform imageinst: the /var extension is still installed"
+[ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
+    && pass "platform imageinst: the conf is as before, no saved copy left" || fail "platform imageinst: the conf changed or its saved copy is left"
 expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$ii/state/shadow" ] && pass "platform imageinst: the /var runtime is removed at the end" || fail "platform imageinst: the /var runtime is still installed"
 out="$(FAKE_BUG=shadow_loses imginst)"
@@ -7296,7 +7388,11 @@ for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'
     "stop_stuck:FAIL: ruya-app-ruya-p1-$ii_app.service is still in ListRunning 15 s after Stop" "mutate:FAIL: update, repair or uninstall changed the refs or the apps' folders" \
     "uninstall_ok:FAIL: flatpak uninstall of $ii_app from the image's installation succeeded" "no_app:FAIL: $ii_app is gone from the installation" "shadow_fail:FAIL: cannot install a runtime of the image's own ref into /var" \
     "probe_dead:FAIL: the image's app did not run with a /var runtime of its ref" "avc:FAIL: 1 AVC denial(s) since the check began" \
-    "keys_refused:FAIL: the manager door's key rule refuses the launch's [Instance] keys: keys: refused (extra-args) (exit 1)"; do
+    "keys_refused:FAIL: the manager door's key rule refuses the launch's [Instance] keys: keys: refused (extra-args) (exit 1)" \
+    "ext_fail:FAIL: cannot install a fake runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 into /var" \
+    "ext_wins:FAIL: with Priority=10 the image's app mounts 'c8var present' (commit and marker), want 'c7img absent'" \
+    "ext_never:FAIL: control: with Priority=-1 the image's app mounts 'c7img absent', want 'c8var present'" \
+    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var"; do
     out="$(FAKE_BUG="${case%%:*}" imginst)"
     expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7305,7 +7401,22 @@ done
 cp "$ii/ruyaos.conf" "$ii/ruyaos.conf.good"
 printf 'Priority=1\n' >> "$ii/ruyaos.conf"
 expect_contains "platform imageinst: a conf with another key FAILs" "$(imginst)" "FAIL: $ii/ruyaos.conf: '"
+grep -v '^Priority=' "$ii/ruyaos.conf.good" > "$ii/ruyaos.conf"
+expect_contains "platform imageinst: a conf without Priority=10 FAILs" "$(imginst)" "FAIL: $ii/ruyaos.conf: '"
 cp "$ii/ruyaos.conf.good" "$ii/ruyaos.conf"
+# The shipped reserved refs: missing, a line of no known form, a ref without its name line, no shared GL line.
+cp "$ii/reserved-refs" "$ii/reserved-refs.good"
+rm "$ii/reserved-refs"
+expect_contains "platform imageinst: no reserved refs FAILs" "$(imginst)" "FAIL: $ii/reserved-refs is missing"
+{ cat "$ii/reserved-refs.good"; echo "reserve org.x.Y"; } > "$ii/reserved-refs"
+expect_contains "platform imageinst: a reserved line of no known form FAILs" "$(imginst)" "FAIL: $ii/reserved-refs: 1 line(s) of no known form"
+grep -v '^name org.ruyaos.RomManager$' "$ii/reserved-refs.good" > "$ii/reserved-refs"
+expect_contains "platform imageinst: a ref without its name line FAILs" "$(imginst)" "FAIL: $ii/reserved-refs lacks the name line of: org.ruyaos.RomManager"
+grep -v '^flathub ' "$ii/reserved-refs.good" > "$ii/reserved-refs"
+expect_contains "platform imageinst: no flathub line for the shared GL point FAILs" "$(imginst)" "FAIL: $ii/reserved-refs has no 'flathub org.freedesktop.Platform.GL.' line"
+cp "$ii/reserved-refs.good" "$ii/reserved-refs"
+grep -q '^reserved_file="${PLAT_RESERVED_REFS:-/usr/share/ruyaos/flatpak/reserved-refs}"$' "$here/vm-platform-check.sh" \
+    && pass "platform imageinst: reads the reserved refs where ruya_flatpak::reserved::RESERVED_REFS is" || fail "vm-platform-check.sh reserved_file is not RESERVED_REFS"
 printf '[remote "origin"]\nurl=x\n' >> "$ii_root/repo/config"
 expect_contains "platform imageinst: a remote in repo/config FAILs" "$(imginst)" "FAIL: $ii_root/repo/config: 1 remote section(s)"
 printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$ii_root/repo/config"

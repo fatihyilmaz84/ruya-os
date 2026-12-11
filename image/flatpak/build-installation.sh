@@ -20,19 +20,29 @@
 #   build-installation.sh build <first-party> <tree> <repo> build.sh's pre-stage
 #       runs flatpak-builder on each manifest <first-party> names (paths under <tree>) into the
 #       unsigned local repository <repo> (output/flatpak-repo), then updates its summary.
-#   build-installation.sh install <pins> <repo> <manager-apps> <list> <out>   stage first-party
+#   build-installation.sh install <pins> <repo> <manager-apps> <list> <out> <baseline>   stage first-party
 #       (<repo> is output/flatpak-repo, bind-mounted) installs every ref of <repo> (the apps and the org.ruyaos.Platform extension) into the ruyaos
 #       installation from file:// without GPG (the image's signature covers the result), deletes every
-#       remote, checks the installation against the pins, <repo> and <manager-apps>, then writes the
-#       delta to <out>: only what is new or changed since <list>, so the runtime stays a layer of its own.
-#   build-installation.sh assert <root> <refs> [<manager-apps>]
+#       remote, writes the reserved refs (below), checks the installation against the pins, <repo>,
+#       <manager-apps> and the reserved refs, then writes the delta to <out>: only what is new or
+#       changed since <list>, so the runtime stays a layer of its own, and the reserved refs to
+#       <out>/usr/share/ruyaos/flatpak/reserved-refs.
+#   build-installation.sh assert <root> <refs> [<manager-apps> [<reserved-refs> <baseline>]]
 #       the checks alone, on any tree (scripts/test-vm-checks.sh runs them on host fixtures): no
 #       remote, no [remote section in repo/config, no overrides/ folder (an installation's own
 #       overrides are ignored, ADR-048 A15 amendment (a)), nothing in repo/tmp or .removed, nothing
 #       group- or world-writable, setuid or setgid, exactly the refs of the file <refs> installed, each
 #       app's runtime installed; with an org.ruyaos.Platform ref, its two QML modules and libraries,
 #       and every app's extension point and empty /app/ruyaos mountpoint; every id of <manager-apps>
-#       installed.
+#       installed; <reserved-refs> is exactly what the tree makes (re-derived, never read back).
+#
+# The reserved refs (ADR-048 A15 amendment (l).6 and (m), RUY-1668; read by ruya_flatpak::reserved,
+# which ruya-store holds every deploy to): sorted LF lines, made from the tree. `name <id>` for every
+# ref of the installation; for every extension point an app or runtime of it declares
+# ([Extension <id>] in its metadata), `name <id>` and `prefix <id>.` when the image owns it (under
+# org.ruyaos. or org.fedoraproject.), `flathub <id>.` when <baseline> (image/security-baseline.json)
+# lists it in flatpak_shared_extension_points; any other point, or a ref outside the owned
+# namespaces, fails the build and is named (reserving it would refuse it to every store app).
 #   build-installation.sh list <root>
 #   build-installation.sh delta <root> <list> <out>
 #       the tree's list (path, type, mode, owner, link target, SHA-256), and the delta of <root> since
@@ -44,6 +54,8 @@ umask 022
 CONF="${RUYA_FLATPAK_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 INSTALLATION=ruyaos
 EXTENSION=org.ruyaos.Platform
+# Where the console reads the reserved refs (ruya_flatpak::reserved::RESERVED_REFS).
+RESERVED_REFS=/usr/share/ruyaos/flatpak/reserved-refs
 TAB="$(printf '\t')"
 NL='
 '
@@ -142,8 +154,46 @@ installed_refs() {
 # ids_of <manager-apps>: the ids (lines that are not blank and not comments).
 ids_of() { grep -Ev '^(#.*|[[:space:]]*)$' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true; }
 
+# shared_points <baseline>: security-baseline.json's flatpak_shared_extension_points, one per line.
+shared_points() {
+    [ -f "$1" ] || die "$1: no such file"
+    python3 -I -c 'import json, sys
+sys.stdout.reconfigure(newline="\n")
+points = json.load(open(sys.argv[1], encoding="utf-8")).get("flatpak_shared_extension_points")
+if not isinstance(points, list) or not all(isinstance(p, str) for p in points):
+    sys.exit("no list of strings flatpak_shared_extension_points")
+for p in points:
+    print(p)' "$1" || die "$1: cannot read flatpak_shared_extension_points"
+}
+
+# owned <id>: is it in a namespace the image owns (its refs and extension points)?
+owned() { case "$1" in org.ruyaos.* | org.fedoraproject.*) return 0 ;; *) return 1 ;; esac; }
+
+# reserved_lines <root> <baseline>: the reserved refs the tree makes (the comment at the top).
+reserved_lines() {
+    local root="$1" shared ref id point
+    shared="$(shared_points "$2")"
+    : > "$work/reserved.lines"
+    while read -r ref; do
+        id="${ref#*/}"; id="${id%%/*}"
+        owned "$id" || die "$ref: a ref outside org.ruyaos. and org.fedoraproject. (reserving it would refuse it to every store app, ADR-048 A15 amendment (m))"
+        [ -f "$root/$ref/active/metadata" ] || die "$ref: no metadata"
+        echo "name $id" >> "$work/reserved.lines"
+        while read -r point; do
+            if owned "$point"; then
+                printf 'name %s\nprefix %s.\n' "$point" "$point" >> "$work/reserved.lines"
+            elif grep -Fqx -e "$point" <<<"$shared"; then
+                echo "flathub $point." >> "$work/reserved.lines"
+            else
+                die "$ref declares the extension point $point, which the image neither owns (org.ruyaos., org.fedoraproject.) nor shares (security-baseline.json flatpak_shared_extension_points): ADR-048 A15 amendment (m)"
+            fi
+        done < <(sed -n 's/^\[Extension \([^]@]*\)\(@[^]]*\)\{0,1\}\]$/\1/p' "$root/$ref/active/metadata")
+    done < <(installed_refs "$root")
+    LC_ALL=C sort -u "$work/reserved.lines"
+}
+
 assert_installation() {
-    local root="$1" want="$2" apps="${3:-}" problems=() remotes bad got wantlist ref id meta rt ext d
+    local root="$1" want="$2" apps="${3:-}" reserved="${4:-}" baseline="${5:-}" problems=() remotes bad got wantlist ref id meta rt ext d
     [ -d "$root/repo" ] || die "$root: no Flatpak installation (no repo/)"
     remotes="$(flatpak remotes --installation="$INSTALLATION" --show-disabled --columns=name)"
     [ -z "$remotes" ] || problems+=("remotes left: $(echo $remotes)")
@@ -186,6 +236,17 @@ assert_installation() {
         while read -r id; do
             [ -f "$root/app/$id/current/active/metadata" ] || problems+=("$id (in $(basename "$apps")) is not installed")
         done < <(ids_of "$apps")
+    fi
+    if [ -n "$reserved" ]; then
+        [ -f "$reserved" ] || die "$reserved: no such file"
+        reserved_lines "$root" "$baseline" > "$work/reserved.want"
+        if ! cmp -s "$work/reserved.want" "$reserved"; then
+            got="$(LC_ALL=C comm -23 "$work/reserved.want" <(LC_ALL=C sort -u "$reserved"))"
+            [ -z "$got" ] || problems+=("$(basename "$reserved") lacks: $(echo "$got" | tr '\n' ',' | sed 's/,$//')")
+            got="$(LC_ALL=C comm -13 "$work/reserved.want" <(LC_ALL=C sort -u "$reserved"))"
+            [ -z "$got" ] || problems+=("$(basename "$reserved") has lines the tree does not make: $(echo "$got" | tr '\n' ',' | sed 's/,$//')")
+            [ "${#problems[@]}" -gt 0 ] || problems+=("$(basename "$reserved") is not the tree's sorted LF lines")
+        fi
     fi
     if [ "${#problems[@]}" -gt 0 ]; then
         printf 'build-installation: %s: %s\n' "$root" "${problems[@]}" >&2
@@ -275,7 +336,7 @@ build() {
 }
 
 install_first_party() {
-    local pins="$1" repo="$2" apps="$3" list="$4" out="$5" root ref refs=()
+    local pins="$1" repo="$2" apps="$3" list="$4" out="$5" baseline="$6" root ref refs=()
     check_pins "$pins"
     [ -f "$repo/config" ] ||
         die "$repo: no Flatpak repository (scripts/build.sh builds output/flatpak-repo before podman build; a plain podman build has none)"
@@ -304,8 +365,13 @@ install_first_party() {
     drop_remotes
     clean_tmp "$root"
     { pins_of "$pins" ship | cut -d' ' -f1; printf '%s\n' "${refs[@]}"; } > "$work/want"
-    assert_installation "$root" "$work/want" "$apps"
+    reserved_lines "$root" "$baseline" > "$work/reserved-refs"
+    assert_installation "$root" "$work/want" "$apps" "$work/reserved-refs" "$baseline"
     delta "$root" "$list" "$out"
+    mkdir -p "$out$(dirname "$RESERVED_REFS")"
+    cp "$work/reserved-refs" "$out$RESERVED_REFS"
+    chmod 0644 "$out$RESERVED_REFS"
+    say "$RESERVED_REFS: $(grep -c . "$out$RESERVED_REFS") line(s)"
 }
 
 [ "$#" -ge 1 ] || die "usage: build-installation.sh check-pins|platform|sdk|build|install|assert|list|delta ..."
@@ -315,8 +381,8 @@ case "$cmd:$#" in
     platform:2) platform "$@" ;;
     sdk:1) sdk "$@" ;;
     build:3) build "$@" ;;
-    install:5) install_first_party "$@" ;;
-    assert:2 | assert:3) assert_installation "$@" ;;
+    install:6) install_first_party "$@" ;;
+    assert:2 | assert:3 | assert:5) assert_installation "$@" ;;
     list:1) list_tree "$1" ;;
     delta:3) delta "$@" ;;
     *) die "unknown command or wrong number of arguments: $cmd ($# argument(s))" ;;
