@@ -9,6 +9,7 @@
 pub mod escape;
 pub mod installation;
 pub mod oars;
+pub mod reserved;
 pub mod scope;
 
 use std::path::Path;

@@ -9,7 +9,9 @@
 //! returns when the transaction has ended. The `ready` signal (resolved, nothing fetched or
 //! deployed yet) sends the metadata the app is about to deploy the same way and waits for the
 //! caller's `ready` to answer (`Flatpak::run`: the sandbox floor is written before the deploy,
-//! ADR-048 A15 amendment (b)).
+//! ADR-048 A15 amendment (b)). Before that, the signal's handler holds every operation to the
+//! image's reserved refs (`reserved_refusal`, read from `ruya_flatpak::reserved::RESERVED_REFS`
+//! once per transaction; ADR-048 A15 amendment (l).6 and (m)).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,9 +22,10 @@ use libflatpak::{gio, glib};
 
 use crate::app::{valid_branch, valid_commit, valid_remote_name};
 use crate::flatpak::{
-    classify_error, installed_ref_of, metadata_to_check, Cancel, FlatpakError, InstalledRef,
-    Operation, Phase, Progress, Ready, ResolvedOp, Tally,
+    classify_error, installed_ref_of, metadata_to_check, reserved_refusal, Cancel, FlatpakError,
+    InstalledRef, Operation, Phase, Progress, Ready, ResolvedOp, Tally,
 };
+use ruya_flatpak::reserved::{ReservedRefs, RESERVED_REFS};
 use ruya_flatpak::valid_app_id;
 
 /// libflatpak's progress signals at most this often (milliseconds); the service samples once a
@@ -123,6 +126,10 @@ fn resolved(operation: &libflatpak::TransactionOperation) -> ResolvedOp {
             .get_ref()
             .map(|r| r.to_string())
             .unwrap_or_default(),
+        remote: operation
+            .remote()
+            .map(|r| r.to_string())
+            .unwrap_or_default(),
         // Anything but an uninstall (an unknown type too) may deploy.
         deploys: !matches!(operation.operation_type(), Type::Uninstall),
         skipped: operation.is_skipped(),
@@ -166,6 +173,9 @@ fn transact(
     let first_error: Rc<RefCell<Option<glib::Error>>> = Rc::default();
     // Why the ready hook stopped the transaction (run() then only says it was aborted).
     let ready_error: Rc<RefCell<Option<String>>> = Rc::default();
+    // The image's reserved refs, read once per transaction; a file that cannot be read refuses
+    // every deploy (`reserved_refusal`).
+    let reserved = read_reserved();
     {
         let tally = tally.clone();
         let tx = tx.clone();
@@ -174,14 +184,16 @@ fn transact(
         transaction.connect_ready(move |t| {
             let operations = t.operations();
             let ops: Vec<ResolvedOp> = operations.iter().map(resolved).collect();
-            let answer = metadata_to_check(&app, &ops).and_then(|metadata| {
-                let (answer_tx, answer_rx) = mpsc::channel();
-                tx.send(Report::Ready(metadata, answer_tx))
-                    .map_err(|_| "the transaction's caller is gone".to_owned())?;
-                answer_rx
-                    .recv()
-                    .map_err(|_| "the transaction's caller did not answer".to_owned())?
-            });
+            let answer = reserved_refusal(reserved.as_ref().map_err(String::as_str), &ops)
+                .and_then(|()| metadata_to_check(&app, &ops))
+                .and_then(|metadata| {
+                    let (answer_tx, answer_rx) = mpsc::channel();
+                    tx.send(Report::Ready(metadata, answer_tx))
+                        .map_err(|_| "the transaction's caller is gone".to_owned())?;
+                    answer_rx
+                        .recv()
+                        .map_err(|_| "the transaction's caller did not answer".to_owned())?
+                });
             if let Err(reason) = answer {
                 *ready_error.borrow_mut() = Some(reason);
                 return false;
@@ -257,6 +269,13 @@ fn transact(
             Err(mapped(first.as_ref().unwrap_or(&err)))
         }
     }
+}
+
+/// The image's reserved refs (`ruya_flatpak::reserved`), or why they cannot be read.
+fn read_reserved() -> Result<ReservedRefs, String> {
+    let text =
+        std::fs::read_to_string(RESERVED_REFS).map_err(|e| format!("{RESERVED_REFS}: {e}"))?;
+    ReservedRefs::parse(&text).map_err(|e| format!("{RESERVED_REFS}: {e}"))
 }
 
 /// The full ref of the installed app `id` ("app/<id>/<arch>/<branch>"), whatever its branch

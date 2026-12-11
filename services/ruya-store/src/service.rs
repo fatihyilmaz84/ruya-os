@@ -4512,6 +4512,141 @@ directory=launcher
         assert!(s.flatpak.override_writes().is_empty());
     }
 
+    // ---- The image's reserved refs (RUY-1668, ADR-048 A15 amendment (l).6 and (m)) ----
+
+    /// The reserved refs as the image build writes them: the image's refs and owned points, and
+    /// the shared GL point from Flathub only.
+    const RESERVED: &str = "flathub org.freedesktop.Platform.GL.\n\
+                            name org.fedoraproject.KDE6Platform\n\
+                            name org.fedoraproject.Platform.GL\n\
+                            name org.ruyaos.Platform\n\
+                            prefix org.fedoraproject.Platform.GL.\n\
+                            prefix org.ruyaos.Platform.\n";
+
+    /// The job of `queued` failed naming `reference`, and nothing of it was deployed or written.
+    fn refused(s: &Store<FakeFlatpak>, queued: (Status, String), reference: &str) {
+        let (status, detail) = job_end(s, queued);
+        assert_eq!(status, Some(JobStatus::Failed), "{detail}");
+        assert!(
+            detail.contains(reference),
+            "the refused ref is named: {detail}"
+        );
+        assert!(
+            s.flatpak.override_writes().is_empty(),
+            "no floor before the refusal"
+        );
+    }
+
+    #[test]
+    fn an_install_that_pulls_a_reserved_extension_is_refused() {
+        // Name form: the runtime dependency is the image's org.ruyaos.Platform.
+        let dep = "runtime/org.ruyaos.Platform/x86_64/0";
+        let s = floor_store(
+            fake()
+                .with_reserved(RESERVED)
+                .with_related(ESCAPER, dep, "ruyaos"),
+        );
+        let job = s.install(ESCAPER, &mut none);
+        refused(&s, job, dep);
+        assert!(!s.get_app(ESCAPER).1.installed, "nothing was deployed");
+        // Prefix form: a related extension mounted at an owned point.
+        let ext = "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44";
+        let s = floor_store(
+            fake()
+                .with_reserved(RESERVED)
+                .with_related(ESCAPER, ext, "ruyaos"),
+        );
+        let job = s.install(ESCAPER, &mut none);
+        refused(&s, job, ext);
+        assert!(!s.get_app(ESCAPER).1.installed);
+    }
+
+    #[test]
+    fn an_install_of_a_reserved_app_id_is_refused() {
+        let s = store(
+            fake()
+                .with_app("ruyaos", "org.ruyaos.Platform.Tools", 1)
+                .with_reserved(RESERVED),
+        );
+        let job = s.install("org.ruyaos.Platform.Tools", &mut none);
+        refused(&s, job, "app/org.ruyaos.Platform.Tools/x86_64/stable");
+        assert!(!s.get_app("org.ruyaos.Platform.Tools").1.installed);
+    }
+
+    #[test]
+    fn an_update_that_pulls_a_reserved_runtime_is_refused() {
+        let rt = "runtime/org.fedoraproject.KDE6Platform/x86_64/f44";
+        let s = floor_store(
+            fake()
+                .with_installed("ruyaos", ESCAPER, 1)
+                .with_update(ESCAPER)
+                .with_reserved(RESERVED)
+                .with_related(ESCAPER, rt, "ruyaos"),
+        );
+        let before = s.flatpak.commit_of(ESCAPER);
+        let job = s.update(ESCAPER, &mut none);
+        refused(&s, job, rt);
+        assert_eq!(
+            s.flatpak.commit_of(ESCAPER),
+            before,
+            "the update deployed nothing"
+        );
+        // A rollback is an update too: the same refusal.
+        let job = s.rollback(ESCAPER, "abcdef123456", &mut none);
+        refused(&s, job, rt);
+    }
+
+    #[test]
+    fn a_shared_points_driver_comes_from_flathub_only() {
+        let nvidia = "runtime/org.freedesktop.Platform.GL.nvidia-x/x86_64/1.4";
+        let s = store(
+            fake()
+                .with_reserved(RESERVED)
+                .with_related("org.other.Tool", nvidia, "flathub")
+                .with_related("org.ruya.Racer", nvidia, "ruyaos"),
+        );
+        let job = s.install("org.other.Tool", &mut none);
+        assert_eq!(job_end(&s, job), (Some(JobStatus::Ok), String::new()));
+        let job = s.install("org.ruya.Racer", &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(
+            detail.contains(nvidia)
+                && detail.contains("from ruyaos")
+                && detail.contains("flathub only"),
+            "{detail}"
+        );
+        assert!(!s.get_app("org.ruya.Racer").1.installed);
+    }
+
+    #[test]
+    fn an_unrelated_install_passes_the_reserved_refs() {
+        let s = floor_store(fake().with_reserved(RESERVED).with_related(
+            ESCAPER,
+            "runtime/org.freedesktop.Platform/x86_64/24.08",
+            "ruyaos",
+        ));
+        let job = s.install(ESCAPER, &mut none);
+        assert_eq!(job_end(&s, job), (Some(JobStatus::Ok), String::new()));
+        assert!(s.get_app(ESCAPER).1.installed);
+    }
+
+    #[test]
+    fn without_the_reserved_refs_nothing_deploys_but_an_uninstall_runs() {
+        let s = floor_store(
+            fake()
+                .with_installed("ruyaos", STREAM, 1)
+                .with_reserved_unreadable(),
+        );
+        let job = s.install(ESCAPER, &mut none);
+        let (status, detail) = job_end(&s, job);
+        assert_eq!(status, Some(JobStatus::Failed));
+        assert!(detail.contains("reserved refs cannot be read"), "{detail}");
+        assert!(!s.get_app(ESCAPER).1.installed);
+        let job = s.uninstall(STREAM, false, &mut none);
+        assert_eq!(job_end(&s, job).0, Some(JobStatus::Ok));
+    }
+
     #[test]
     fn an_app_without_escapes_gets_no_override_written() {
         let s = store(

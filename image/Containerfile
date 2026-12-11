@@ -166,11 +166,15 @@ RUN dnf -y install --setopt=install_weak_deps=False flatpak-builder && dnf clean
 # `first-party`: output/flatpak-repo (bind-mounted, made by scripts/build.sh; a plain `podman build`
 # without it fails here) installed from file:// (no GPG: the image's signature covers the result), remotes
 # deleted, the whole installation checked (every manager-apps id installed), then /delta: only the paths
-# new or changed since flatpak-platform's list, so an app-only rebuild leaves the runtime layer as it is.
+# new or changed since flatpak-platform's list, so an app-only rebuild leaves the runtime layer as it is,
+# and the reserved refs ruya-store holds every deploy to (/usr/share/ruyaos/flatpak/reserved-refs, made
+# from the tree and the baseline's flatpak_shared_extension_points with python3; ADR-048 A15 (m)).
 FROM flatpak-platform AS first-party
+RUN dnf -y install --setopt=install_weak_deps=False python3 && dnf clean all
 COPY image/rootfs/usr/share/ruyaos/platform/manager-apps /src/manager-apps
+COPY image/security-baseline.json /src/security-baseline.json
 RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \
-    bash /src/flatpak/build-installation.sh install /src/flatpak/pins /src/repo /src/manager-apps /meta/flatpak-platform.list /delta
+    bash /src/flatpak/build-installation.sh install /src/flatpak/pins /src/repo /src/manager-apps /meta/flatpak-platform.list /delta /src/security-baseline.json
 
 # ---- OS image -----------------------------------------------------------------------
 FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}

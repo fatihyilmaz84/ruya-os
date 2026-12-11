@@ -124,8 +124,15 @@
 # uninstall of the app on the installation: the hash of repo/refs and of the apps' folders is as before and the uninstall
 # does not succeed. h.2: a runtime of the image's own ref (org.fedoraproject.KDE6Platform//f44, a local repository) is
 # installed into /var and the image's app is started again from a shell as the profile user: the runtime-path it gets is
-# printed (the image's or /var's: both pass, the answer is the finding). Last, no AVC denial since the check began.
-# The /var runtime and its remote are removed at the end (and by `clean`).
+# printed (the image's or /var's: both pass, the answer is the finding). ADR-048 A15 amendment (l).6 (RUY-1668): the
+# shipped /usr/share/ruyaos/flatpak/reserved-refs has its three line forms only and a `name` line for every ref of the
+# installation and the shared GL point's `flathub` line; an owned extension ref of the image (a fake
+# org.fedoraproject.Platform.GL.default//f44 with a marker file) is installed into /var, bypassing the store on purpose,
+# and the image's app is started with it: with Priority=10 its [Instance] runtime-extensions (printed raw) holds the
+# image's commit of that ref and the marker is not in the sandbox; a control run with ruyaos.conf at Priority=-1 (below
+# the default installation) holds the /var commit and the marker (the case can see a shadow; Flatpak 1.18.6 lists the
+# extra installations before the default one, so a tie would not); the conf is restored. Last, no AVC denial since the
+# check began. The /var runtime and extension and their remote are removed at the end (and by `clean`).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
@@ -1425,7 +1432,8 @@ check_imageinst() {
     want="[Installation \"ruyaos\"]
 Path=$image_root
 DisplayName=RuyaOS
-StorageType=harddisk"
+StorageType=harddisk
+Priority=10"
     got="$(active_lines "$image_conf")"
     [ "$got" = "$want" ] && ok "$image_conf is exactly the installation ruyaos at $image_root" || bad "$image_conf: '$got', want '$want'"
     got="$(flatpak remotes --installation=ruyaos --columns=name 2>&1)"
@@ -1518,10 +1526,99 @@ StorageType=harddisk"
     image_shadow_clean
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
 
+    check_reserved_file
+    check_image_ext
+
     echo "--- no AVC"
     got="$(journalctl -b --since "@$t0" -o cat --no-pager 2>/dev/null | grep -c 'avc: *denied')"
     [ "${got:-0}" = 0 ] && ok "no AVC denial since the check began" \
         || bad "$got AVC denial(s) since the check began: $(journalctl -b --since "@$t0" -o cat --no-pager 2>/dev/null | grep 'avc: *denied' | head -3 | tr '\n' ' ')"
+}
+
+# (l).6, RUY-1668: an owned extension ref of the image, shadowed in /var.
+shadow_ext=org.fedoraproject.Platform.GL.default
+shadow_ext_ref="runtime/$shadow_ext/x86_64/f44"
+shadow_marker=ruyaos-shadow-marker
+reserved_file="${PLAT_RESERVED_REFS:-/usr/share/ruyaos/flatpak/reserved-refs}"
+# What the image's app prints from inside its sandbox: its record's runtime-extensions, and whether the /var copy's marker
+# is where the GL extension is mounted (directory=lib64/GL, subdirectories: lib64/GL/default).
+# shellcheck disable=SC2016 # expanded inside the sandbox
+ext_probe='while IFS= read -r l; do case "$l" in runtime-extensions=*) echo "info $l" ;; esac; done < /.flatpak-info
+[ -e /usr/lib64/GL/default/ruyaos-shadow-marker ] && echo "marker present" || echo "marker absent"
+echo "probe end"'
+# The /var extension (only one from the check's own remote) and the conf as the image ships it. The control run's copy of
+# the conf is kept next to it, outside $work (h.2's rt_init empties that), under a name Flatpak does not read (not *.conf);
+# the conf is written in place (same inode and SELinux label).
+image_conf_saved="$image_conf.ruya-check-saved"
+image_ext_clean() {
+    if [ "$(flatpak info --system --show-origin "$shadow_ext" f44 2>/dev/null)" = "$remote" ]; then
+        flatpak uninstall --system -y --noninteractive "$shadow_ext_ref" >/dev/null 2>&1
+    fi
+    if [ -f "$image_conf_saved" ]; then cat "$image_conf_saved" > "$image_conf" && rm -f "$image_conf_saved"; fi
+}
+# image_ext_run <label>: the image's app started as the profile user. Prints the raw runtime-extensions of its record as
+# an info line, then on the last line "<its commit of the extension> <present|absent>" (the marker), or "dead <why>".
+image_ext_run() {
+    local out ext
+    out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
+        flatpak run --installation=ruyaos --command=sh "$image_app" -c "$ext_probe" </dev/null 2>&1)"
+    echo "$out" | grep -qx "probe end" || { echo "dead $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    ext="$(echo "$out" | sed -n 's/^info runtime-extensions=//p' | head -1)"
+    echo "info: $1: [Instance] runtime-extensions=${ext:-(none)}"
+    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$shadow_ext=//p" | head -1) $(echo "$out" | sed -n 's/^marker //p' | head -1)"
+}
+check_reserved_file() {
+    local got ref bad_lines
+    echo "--- the reserved refs the image ships ($reserved_file)"
+    [ -f "$reserved_file" ] || { bad "$reserved_file is missing (ruya-store refuses every deploy without it)"; return; }
+    bad_lines="$(grep -cv -e '^name [A-Za-z0-9_.-]*$' -e '^prefix [A-Za-z0-9_.-]*\.$' -e '^flathub [A-Za-z0-9_.-]*\.$' "$reserved_file")"
+    [ "$bad_lines" = 0 ] && ok "every line is 'name <id>', 'prefix <id>.' or 'flathub <id>.'" || bad "$reserved_file: $bad_lines line(s) of no known form"
+    got=""
+    for ref in $(flatpak list --installation=ruyaos --all --columns=ref 2>/dev/null); do
+        ref="${ref#*/}"; ref="${ref%%/*}"
+        grep -qx "name $ref" "$reserved_file" || got="$got $ref"
+    done
+    [ -z "$got" ] && ok "every ref of the installation has its name line" || bad "$reserved_file lacks the name line of:$got"
+    grep -qx "flathub org.freedesktop.Platform.GL." "$reserved_file" && ok "the shared GL point comes from flathub only (flathub org.freedesktop.Platform.GL.)" \
+        || bad "$reserved_file has no 'flathub org.freedesktop.Platform.GL.' line"
+    grep -qx "prefix org.fedoraproject.Platform.GL." "$reserved_file" && ok "the owned GL point is reserved with its prefix" \
+        || bad "$reserved_file has no 'prefix org.fedoraproject.Platform.GL.' line"
+}
+check_image_ext() {
+    local img var got
+    echo "--- (l).6: an owned extension ref of the image in /var (RUY-1668)"
+    image_ext_clean
+    img="$(flatpak info --installation=ruyaos -c "$shadow_ext_ref" 2>/dev/null)"
+    [ -n "$img" ] || { bad "the installation has no $shadow_ext_ref"; return; }
+    rm -rf "$work/ext" "$work/ext-repo"; mkdir -p "$work/ext/files" "$work/ext/var"
+    echo marker > "$work/ext/files/$shadow_marker"
+    printf '[Runtime]\nname=%s\n' "$shadow_ext" > "$work/ext/metadata"
+    if flatpak build-export --runtime "$work/ext-repo" "$work/ext" f44 >/dev/null 2>&1 \
+        && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/ext-repo" >/dev/null 2>&1 \
+        && flatpak install --system -y --noninteractive "$remote" "$shadow_ext_ref" >"$work/ext-install.log" 2>&1; then
+        var="$(flatpak info --system -c "$shadow_ext_ref" 2>/dev/null)"
+        ok "a fake $shadow_ext_ref with a marker is installed in /var (commit $var; the image's is $img)"
+        got="$(image_ext_run "Priority=10")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
+        case "$got" in
+        "$img absent") ok "with Priority=10 the image's app mounts the image's $shadow_ext ($img) and not the /var copy" ;;
+        dead*) bad "the image's app did not run with $shadow_ext_ref in /var: ${got#dead }" ;;
+        *) bad "with Priority=10 the image's app mounts '$got' (commit and marker), want '$img absent': the /var copy shadows the image's" ;;
+        esac
+        cp "$image_conf" "$image_conf_saved"
+        { grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; } > "$image_conf"
+        got="$(image_ext_run "control, Priority=-1")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
+        image_ext_clean
+        case "$got" in
+        "$var present") ok "control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow)" ;;
+        *) bad "control: with Priority=-1 the image's app mounts '$got', want '$var present': the case cannot see a shadow" ;;
+        esac
+        grep -qx 'Priority=10' "$image_conf" && ok "$image_conf is restored (Priority=10)" || bad "$image_conf was not restored"
+    else
+        tail -n 5 "$work/ext-install.log" 2>/dev/null
+        bad "cannot install a fake $shadow_ext_ref into /var"
+    fi
+    image_ext_clean
+    flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
 }
 
 image_shadow_build() {
@@ -1533,7 +1630,7 @@ image_shadow_build() {
 mode="${1:-check}"
 case "$mode" in
 clean)
-    drop_apps; echo "removed the Platform1 test apps"; exit 0 ;;
+    image_ext_clean; drop_apps; echo "removed the Platform1 test apps"; exit 0 ;;
 identity)
     put_helpers; signed_in; check_identity; check_door_user
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
