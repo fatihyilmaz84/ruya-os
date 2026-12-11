@@ -6,9 +6,11 @@
 //!
 //! - **Who gets in**, in this order on every call: the caller's identity and rate
 //!   (`Platform::identify_caller`, the active profile only), the admission list (the app ids of
-//!   [`MANAGER_APPS_FILE`], [`ManagerApps`]) and the installation (the instance's `app-path` lies
-//!   under [`IMAGE_APPS`]`/<id>/`, A12.2 point 3), never a guest (temporary, or a kept profile
-//!   with the guest role), then `roms.manage` (allowed while unset; an admin may deny it per
+//!   [`MANAGER_APPS_FILE`], [`ManagerApps`]), the launch (a live launch record of that app for the
+//!   instance's (profile, scope), `Grants::launched`: the binding, ADR-048 A15.5 and amendment
+//!   k.6) and the instance's `[Instance]` keys ([`instance_keys_refusal`]: the image's
+//!   installation, the console's context options, no `--app-path` and the like; amendment l),
+//!   never a guest (temporary, or a kept profile with the guest role), then `roms.manage` (allowed while unset; an admin may deny it per
 //!   profile), then the role ([`Op::admin_only`]), and only then the arguments: an app that is not
 //!   admitted learns nothing of what it sent. Every refusal is `not-allowed`. The same gate, its
 //!   rate aside, runs again for every signal at send time ([`recipients`]).
@@ -40,7 +42,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ruya_flatpak::valid_app_id;
+use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
 use ruya_ids::valid_entry_id;
 use ruya_systems::Systems;
 
@@ -50,7 +52,7 @@ use crate::gamedata::{
     Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, RecordValue, Setting,
     SystemCount,
 };
-use crate::identity::{Caller, Identity};
+use crate::identity::{parse_flatpak_info, Caller, Identity, InstanceKeys};
 use crate::limits::{
     MAX_CANDIDATES, MAX_JOB_ID, MAX_MATCH, MAX_PAGE, MAX_QUERY, MAX_REQUEST, MAX_ROM_ID,
     MAX_SETTING, REQUEST_FOR,
@@ -67,9 +69,14 @@ pub const INTERFACE: &str = "org.ruyaos.Platform1.RomsManage";
 /// apps only in v1).
 pub const MANAGER_APPS_FILE: &str = "/usr/share/ruyaos/platform/manager-apps";
 
-/// The image's read-only Flatpak installation's apps (`/etc/flatpak/installations.d/ruyaos.conf`):
-/// a manager app is admitted only when its instance runs from `<this>/<its id>/` (A12.2 point 3).
+/// The image's read-only Flatpak installation's apps (`/etc/flatpak/installations.d/ruyaos.conf`,
+/// `ruya_flatpak::IMAGE_ROOT`): a manager app is admitted only when its instance runs from
+/// `<this>/<its id>/` (ADR-048 A15 amendment l.4).
 pub const IMAGE_APPS: &str = "/usr/lib/ruyaos/flatpak/app";
+
+/// The image's installation's runtimes: a manager app's instance must run with a runtime from
+/// below it (ADR-048 A15 amendment l.4).
+pub const IMAGE_RUNTIMES: &str = "/usr/lib/ruyaos/flatpak/runtime";
 
 /// The console's own collection, the one location of v1 (A12.1 point 1).
 pub const INTERNAL: &str = "internal";
@@ -441,13 +448,115 @@ impl Setting {
 
 // ---- the gate ----
 
-/// Does the instance run from the image's installation of its own id (A12.2 point 3)? Its
-/// `app-path` as a string (no `..`, `identity.rs`), never a look at the file system.
-fn installed_in_image(who: &Identity) -> bool {
-    let root = format!("{IMAGE_APPS}/{}/", who.app_id);
-    who.app_path
-        .as_deref()
-        .is_some_and(|path| path.starts_with(&root))
+/// Why the `[Instance]` keys of an instance of `app_id` do not admit it to the manager door, the
+/// name of the first key that fails; `None` when they all pass (ADR-048 A15.5 as amended by l.2-4).
+/// Strings only, never a look at the file system: `app-path` lies under
+/// [`IMAGE_APPS`]`/<app_id>/` and `runtime-path` under [`IMAGE_RUNTIMES`]`/` (both without `..`,
+/// `identity.rs`); `original-app-path` and `original-runtime-path` are absent (an empty value is
+/// there); `extra-args` is what a console launch records (`ruya_flatpak::launch_extra_args`);
+/// `devel`, `build` and `sandbox` are absent or `false`. Defence in depth: a plain
+/// `flatpak run --installation=ruyaos --device=input <id>` passes every one of them, and only
+/// its missing launch record refuses it ([`admits`]).
+pub fn instance_keys_refusal(app_id: &str, keys: &InstanceKeys) -> Option<&'static str> {
+    let app_root = format!("{IMAGE_APPS}/{app_id}/");
+    let runtime_root = format!("{IMAGE_RUNTIMES}/");
+    let under = |path: &Option<String>, root: &str| {
+        path.as_deref().is_some_and(|path| path.starts_with(root))
+    };
+    let unset = |flag: &Option<String>| matches!(flag.as_deref(), None | Some("false"));
+    if !under(&keys.app_path, &app_root) {
+        Some("app-path")
+    } else if !under(&keys.runtime_path, &runtime_root) {
+        Some("runtime-path")
+    } else if keys.original_app_path.is_some() {
+        Some("original-app-path")
+    } else if keys.original_runtime_path.is_some() {
+        Some("original-runtime-path")
+    } else if !launch_extra_args(keys.extra_args.as_deref()) {
+        Some("extra-args")
+    } else if !unset(&keys.devel) {
+        Some("devel")
+    } else if !unset(&keys.build) {
+        Some("build")
+    } else if !unset(&keys.sandbox) {
+        Some("sandbox")
+    } else {
+        None
+    }
+}
+
+/// Is the instance `who` one the console launched from the image's installation (ADR-048 A15.5
+/// as amended by l)? A live launch record of its app for its (profile, scope)
+/// (`Grants::launched`: the binding), and its `[Instance]` keys ([`instance_keys_refusal`]).
+fn launched_from_image(door: &Platform, who: &Identity) -> bool {
+    door.grants().launched(who) && instance_keys_refusal(&who.app_id, &who.instance).is_none()
+}
+
+/// `ruya-platform --check-instance` (vm-platform-check.sh imageinst, ADR-048 A15 amendment l.5):
+/// the `.flatpak-info` `info` judged by the manager door's own key rule, without the launch
+/// record. One line per key the rule reads (`<key>=<value>`, `(none)` when absent, the raw
+/// `extra-args` as written) and a last line, `keys: admitted` or `keys: refused (<key>)`; the
+/// bool is the verdict. A file that is no `.flatpak-info` is `keys: refused (flatpak-info)`.
+pub fn check_instance(info: &[u8]) -> (String, bool) {
+    let Some(info) = parse_flatpak_info(info) else {
+        return ("keys: refused (flatpak-info)\n".to_owned(), false);
+    };
+    let k = &info.instance;
+    let mut out = format!("app={}\ninstance-id={}\n", info.app_id, info.instance_id);
+    for (key, value) in [
+        ("app-path", &k.app_path),
+        ("runtime-path", &k.runtime_path),
+        ("original-app-path", &k.original_app_path),
+        ("original-runtime-path", &k.original_runtime_path),
+        ("extra-args", &k.extra_args),
+        ("devel", &k.devel),
+        ("build", &k.build),
+        ("sandbox", &k.sandbox),
+    ] {
+        out.push_str(&format!("{key}={}\n", value.as_deref().unwrap_or("(none)")));
+    }
+    let refusal = instance_keys_refusal(&info.app_id, k);
+    match refusal {
+        None => out.push_str("keys: admitted\n"),
+        Some(key) => out.push_str(&format!("keys: refused ({key})\n")),
+    }
+    (out, refusal.is_none())
+}
+
+/// The `.flatpak-info` of a console launch of the image app `app_id` as instance `instance_id`,
+/// as Flatpak writes it for Session1's run (ADR-048 A15 amendment l): `app-path` below
+/// [`IMAGE_APPS`]`/<app_id>/`, `runtime-path` below [`IMAGE_RUNTIMES`], `extra-args` of
+/// `ruya_flatpak::RUN_CONTEXT_ARGS`, nothing else. `changes` set an `[Instance]` key
+/// (`Some(value)`) or remove one (`None`). The developer mock serves it (with no change) and the
+/// tests start from it; never a judge, that is [`instance_keys_refusal`].
+pub fn image_launch_info(
+    app_id: &str,
+    instance_id: &str,
+    changes: &[(&str, Option<&str>)],
+) -> String {
+    let mut keys: Vec<(String, String)> = vec![
+        ("instance-id".into(), instance_id.into()),
+        (
+            "app-path".into(),
+            format!("{IMAGE_APPS}/{app_id}/x86_64/stable/c0ffee/files"),
+        ),
+        (
+            "runtime-path".into(),
+            format!("{IMAGE_RUNTIMES}/org.fedoraproject.KDE6Platform/x86_64/f44/c0ffee/files"),
+        ),
+        ("extra-args".into(), recorded_extra_args(RUN_CONTEXT_ARGS)),
+    ];
+    for (key, value) in changes {
+        keys.retain(|(k, _)| k != key);
+        if let Some(value) = value {
+            keys.push(((*key).to_owned(), (*value).to_owned()));
+        }
+    }
+    let mut text = format!("[Application]\nname={app_id}\n\n[Instance]\n");
+    for (key, value) in keys {
+        text.push_str(&format!("{key}={value}\n"));
+    }
+    text
 }
 
 /// Is the identified caller `who` admitted for `op` (`None`: a read, `CancelJob` or a signal)?
@@ -457,7 +566,7 @@ fn admits(door: &Platform, who: &Identity, op: Option<Op>) -> Result<(), Status>
     if who.profile != door.active() {
         return Err(Status::NotAllowed);
     }
-    if !door.is_manager_app(&who.app_id) || !installed_in_image(who) {
+    if !door.is_manager_app(&who.app_id) || !launched_from_image(door, who) {
         return Err(Status::NotAllowed);
     }
     // Before the key: with its default allow a guest would pass it.
@@ -1002,8 +1111,9 @@ pub struct Recipient {
 
 /// Who a RomsManage signal goes to now: every connection registered for its lifecycle events
 /// (`Lifecycle.Register`, the opt-in) whose instance passes the gate again ([`admits`], the rate
-/// aside): a listed app from the image's installation, of the active profile, no guest, its
-/// `roms.manage` allowed. An app that is not listed costs no permission read.
+/// aside): a listed app the console launched from the image's installation, of the active
+/// profile, no guest, its `roms.manage` allowed. An app that is not listed, or whose launch has
+/// ended, costs no permission read.
 pub fn recipients(door: &mut Platform) -> Vec<Recipient> {
     let names = crate::lifecycle::registered(door);
     names
@@ -1116,34 +1226,42 @@ mod tests {
         )
     }
 
-    /// Apps of `(n, app, instance)`, each installed in the image's installation; profile `pg1` is
-    /// uid 1004 (the temporary guest).
+    /// Changes to an app's `[Instance]` keys (`image_launch_info`): a key set, or removed (`None`).
+    type Change<'a> = (&'a str, Option<&'a str>);
+    /// One app of [`setup_with`]: `(n, app, instance, changes)`.
+    type AppSpec<'a> = (u32, &'a str, &'a str, &'a [Change<'a>]);
+
+    /// The `[Instance]` key changes of one app of [`setup_with`]: none, a console launch's record.
+    const AS_LAUNCHED: &[Change<'_>] = &[];
+
+    /// Apps of `(n, app, instance)` of profile `p<n>` (n 4: the temporary guest `g1`, uid 1004),
+    /// each launched by the console from the image's installation: its `.flatpak-info` is
+    /// [`image_launch_info`] and the door has its launch record (`GrantLaunch`).
     fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
-        let installed: Vec<(u32, &str, &str, String)> = apps
+        let with: Vec<_> = apps
             .iter()
-            .map(|(n, a, i)| {
-                (
-                    *n,
-                    *a,
-                    *i,
-                    format!("{IMAGE_APPS}/{a}/x86_64/stable/c0ffee/files"),
-                )
-            })
+            .map(|(n, a, i)| (*n, *a, *i, AS_LAUNCHED))
             .collect();
-        let with: Vec<(u32, &str, &str, &str)> = installed
-            .iter()
-            .map(|(n, a, i, p)| (*n, *a, *i, p.as_str()))
-            .collect();
-        setup_at(&with)
+        setup_with(&with, true)
     }
 
-    /// Apps of `(n, app, instance, app-path)` ("": no app-path).
-    fn setup_at(apps: &[(u32, &str, &str, &str)]) -> (T, Vec<App>) {
+    /// The profile of the apps of `n`.
+    fn profile_of(n: u32) -> String {
+        if n == 4 {
+            "g1".to_owned()
+        } else {
+            format!("p{n}")
+        }
+    }
+
+    /// Apps of `(n, app, instance, changes)`: their `.flatpak-info` is [`image_launch_info`] with
+    /// those changes to its `[Instance]` keys, and each has its launch record when `launched`.
+    fn setup_with(apps: &[AppSpec<'_>], launched: bool) -> (T, Vec<App>) {
         let mut w = World::new();
         w.users.0.insert(1004, "ruya-g1".into());
-        let apps = apps
+        let made = apps
             .iter()
-            .map(|(n, a, i, p)| w.app_at(*n, a, i, p))
+            .map(|(n, a, i, changes)| w.app_with(*n, a, i, changes))
             .collect();
         let f = w.door();
         let mut door = f
@@ -1162,12 +1280,29 @@ mod tests {
             now: f.now,
             _dir: f.dir,
         };
-        (t, apps)
+        if launched {
+            for (n, a, i, _) in apps {
+                assert_eq!(t.launch(*n, a, i), Ok(false), "{a} {i}");
+            }
+        }
+        (t, made)
     }
 
     impl T {
         fn door(&self) -> std::sync::MutexGuard<'_, Platform> {
             self.core.lock().expect("core")
+        }
+
+        /// `Manage.GrantLaunch` of the instance `instance` of `app` in the profile of `n`.
+        fn launch(&self, n: u32, app: &str, instance: &str) -> Result<bool, Status> {
+            let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
+            self.door().grant_launch(&profile_of(n), app, &scope, "")
+        }
+
+        /// `Manage.EndLaunch` of the instance `instance` of `app` in the profile of `n`.
+        fn end_launch(&self, n: u32, app: &str, instance: &str) {
+            let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
+            assert_eq!(self.door().end_launch(&profile_of(n), &scope), Ok(false));
         }
 
         fn active(&self, profile: &str) {
@@ -1372,35 +1507,222 @@ mod tests {
         );
     }
 
-    /// A listed id that does not run from the image's installation of that id is refused before
-    /// its arguments are read, on every member (A12.2 point 3): no app-path, a user install, a
-    /// look-alike id's folder, the installation's root itself. Nothing reaches GameData1.
+    /// Each `[Instance]` key that is not a console launch's from the image's installation, as
+    /// `(the key instance_keys_refusal names, the key changed, its value: None removes it)`
+    /// (ADR-048 A15.5 as amended by l.2-4).
+    fn refused_keys() -> Vec<(&'static str, &'static str, Option<String>)> {
+        let var_app = format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files");
+        let var_rt = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files";
+        let ctx = |extra: &str| format!("--device=input;{extra};--usb-list=;--usb-list=;");
+        vec![
+            ("app-path", "app-path", None),
+            ("app-path", "app-path", Some(var_app)),
+            (
+                "app-path",
+                "app-path",
+                Some(format!(
+                    "/home/ruya-p1/.local/share/flatpak/app/{MANAGER}/current"
+                )),
+            ),
+            (
+                "app-path",
+                "app-path",
+                Some(format!(
+                    "{IMAGE_APPS}/{MANAGER}.Evil/x86_64/stable/c0ffee/files"
+                )),
+            ),
+            (
+                "app-path",
+                "app-path",
+                Some(format!("{IMAGE_APPS}/{MANAGER}")),
+            ),
+            (
+                "app-path",
+                "app-path",
+                Some(format!(
+                    "{IMAGE_APPS}/org.example.Racer/x86_64/stable/c0ffee/files"
+                )),
+            ),
+            (
+                "app-path",
+                "app-path",
+                Some(format!(
+                    "/x{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files"
+                )),
+            ),
+            (
+                "app-path",
+                "app-path",
+                Some(format!(
+                    "{IMAGE_APPS}/{MANAGER}/../../../../var/lib/flatpak/app/{MANAGER}/x"
+                )),
+            ),
+            ("runtime-path", "runtime-path", None),
+            ("runtime-path", "runtime-path", Some(var_rt.to_owned())),
+            (
+                "runtime-path",
+                "runtime-path",
+                Some(IMAGE_RUNTIMES.to_owned()),
+            ),
+            (
+                "runtime-path",
+                "runtime-path",
+                Some(format!(
+                    "{IMAGE_RUNTIMES}x/org.example.Platform/x86_64/1/c/files"
+                )),
+            ),
+            (
+                "runtime-path",
+                "runtime-path",
+                Some(format!("{IMAGE_RUNTIMES}/../../../../{var_rt}")),
+            ),
+            (
+                "original-app-path",
+                "original-app-path",
+                Some("/home/x".into()),
+            ),
+            (
+                "original-app-path",
+                "original-app-path",
+                Some(String::new()),
+            ),
+            (
+                "original-runtime-path",
+                "original-runtime-path",
+                Some("/usr".into()),
+            ),
+            (
+                "original-runtime-path",
+                "original-runtime-path",
+                Some(String::new()),
+            ),
+            ("extra-args", "extra-args", None),
+            ("extra-args", "extra-args", Some(String::new())),
+            ("extra-args", "extra-args", Some(ctx("--filesystem=host"))),
+            ("extra-args", "extra-args", Some(ctx("--env=LD_PRELOAD=/x"))),
+            (
+                "extra-args",
+                "extra-args",
+                Some(ctx("--socket=session-bus")),
+            ),
+            (
+                "extra-args",
+                "extra-args",
+                Some(ctx("--talk-name=org.freedesktop.Flatpak")),
+            ),
+            (
+                "extra-args",
+                "extra-args",
+                Some("--device=all;--usb-list=;--usb-list=;".into()),
+            ),
+            ("devel", "devel", Some("true".into())),
+            ("build", "build", Some("true".into())),
+            ("sandbox", "sandbox", Some("true".into())),
+            ("sandbox", "sandbox", Some("1".into())),
+        ]
+    }
+
+    /// The installation's folders the rule names are ruya_flatpak's image installation's.
     #[test]
-    fn a_listed_id_outside_the_image_installation_is_not_allowed() {
-        let mine = format!("{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files");
-        let elsewhere = [
-            String::new(),
-            format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files"),
-            format!("/home/ruya-p1/.local/share/flatpak/app/{MANAGER}/current"),
-            format!("{IMAGE_APPS}/{MANAGER}.Evil/x86_64/stable/c0ffee/files"),
-            format!("{IMAGE_APPS}/{MANAGER}"),
-            format!("{IMAGE_APPS}/org.example.Racer/x86_64/stable/c0ffee/files"),
-            format!("/x{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files"),
-        ];
-        let mut apps: Vec<(u32, &str, &str, &str)> = vec![(1, MANAGER, "1", mine.as_str())];
-        let instances: Vec<String> = (0..elsewhere.len()).map(|n| (n + 2).to_string()).collect();
-        for (path, instance) in elsewhere.iter().zip(&instances) {
-            apps.push((1, MANAGER, instance, path));
+    fn the_image_folders_are_the_image_installations() {
+        let root = ruya_flatpak::IMAGE_ROOT;
+        assert_eq!(IMAGE_APPS, format!("{root}/app"));
+        assert_eq!(IMAGE_RUNTIMES, format!("{root}/runtime"));
+    }
+
+    /// `ruya-platform --check-instance` (vm-platform-check.sh imageinst): every key the rule
+    /// reads, raw, and the rule's verdict; a record of another run is refused with its key.
+    #[test]
+    fn check_instance_prints_each_key_and_the_rules_verdict() {
+        let (out, ok) = check_instance(image_launch_info(MANAGER, "77", &[]).as_bytes());
+        assert!(ok, "{out}");
+        let want = format!(
+            "app={MANAGER}\ninstance-id=77\n\
+             app-path={IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files\n\
+             runtime-path={IMAGE_RUNTIMES}/org.fedoraproject.KDE6Platform/x86_64/f44/c0ffee/files\n\
+             original-app-path=(none)\noriginal-runtime-path=(none)\n\
+             extra-args=--device=input;--usb-list=;--usb-list=;\n\
+             devel=(none)\nbuild=(none)\nsandbox=(none)\nkeys: admitted\n"
+        );
+        assert_eq!(out, want);
+        let (out, ok) = check_instance(
+            image_launch_info(MANAGER, "77", &[("original-app-path", Some(""))]).as_bytes(),
+        );
+        assert!(!ok);
+        assert!(out.contains("\noriginal-app-path=\n"), "{out}");
+        assert!(
+            out.ends_with("keys: refused (original-app-path)\n"),
+            "{out}"
+        );
+        let (out, ok) = check_instance(b"not a flatpak-info");
+        assert!(!ok);
+        assert_eq!(out, "keys: refused (flatpak-info)\n");
+    }
+
+    /// ADR-048 A15.5 as amended by l.2-4: a console launch's keys pass; each other key is
+    /// refused and named; `false` flags and a reordered `extra-args` pass.
+    #[test]
+    fn the_instance_key_rule_names_each_refusal() {
+        let keys = |changes: &[(&str, Option<&str>)]| {
+            crate::identity::parse_flatpak_info(image_launch_info(MANAGER, "1", changes).as_bytes())
+                .expect("a flatpak-info")
+                .instance
+        };
+        assert_eq!(instance_keys_refusal(MANAGER, &keys(&[])), None);
+        assert_eq!(
+            instance_keys_refusal(
+                MANAGER,
+                &keys(&[
+                    ("devel", Some("false")),
+                    ("build", Some("false")),
+                    ("sandbox", Some("false")),
+                    (
+                        "extra-args",
+                        Some("--usb-list=;--device=input;--usb-list=;")
+                    ),
+                ])
+            ),
+            None,
+            "false flags and another order pass"
+        );
+        assert_eq!(
+            instance_keys_refusal(APP, &keys(&[])),
+            Some("app-path"),
+            "the app path of another id"
+        );
+        for (want, key, value) in refused_keys() {
+            assert_eq!(
+                instance_keys_refusal(MANAGER, &keys(&[(key, value.as_deref())])),
+                Some(want),
+                "{key}={value:?}"
+            );
         }
-        let (t, apps) = setup_at(&apps);
+    }
+
+    /// A launched listed id whose `[Instance]` keys are not a console launch's from the image's
+    /// installation is refused before its arguments are read, on every member: one refusal per
+    /// key (`refused_keys`), the launch record there for each. Nothing reaches GameData1.
+    #[test]
+    fn each_refused_instance_key_is_not_allowed_on_every_member() {
+        let rows = refused_keys();
+        let instances: Vec<String> = (0..rows.len()).map(|n| (n + 2).to_string()).collect();
+        let changes: Vec<[(&str, Option<&str>); 1]> = rows
+            .iter()
+            .map(|(_, key, value)| [(*key, value.as_deref())])
+            .collect();
+        let mut apps: Vec<AppSpec<'_>> = vec![(1, MANAGER, "1", AS_LAUNCHED)];
+        for (change, instance) in changes.iter().zip(&instances) {
+            apps.push((1, MANAGER, instance, change));
+        }
+        let (t, apps) = setup_with(&apps, true);
         let bad = vec!["../x".to_owned()];
         let wrong_fix: Args = [("nonsense".to_owned(), ArgValue::Other)].into();
-        for (a, path) in apps[1..].iter().zip(&elsewhere) {
+        for (a, row) in apps[1..].iter().zip(&rows) {
             let c = a.caller();
             assert_eq!(
                 t.ask(a, Asked::Delete(&bad)),
                 Err(Status::NotAllowed),
-                "{path:?}"
+                "{row:?}"
             );
             assert_eq!(
                 t.ask(a, Asked::StartImport(&wrong_fix)),
@@ -1440,8 +1762,171 @@ mod tests {
         assert_eq!(
             t.ask(&apps[0], Asked::Delete(&bad)),
             Err(Status::InvalidArgument),
-            "the installed one's arguments are read"
+            "the launched one's arguments are read"
         );
+    }
+
+    /// ADR-048 A15.5, amendments k.6 and l.4: the binding is the launch record. Every key passes
+    /// (a plain `flatpak run --installation=ruyaos --device=input` reproduces them all), and the
+    /// instance is refused until the console's record of it comes: no record, a record of
+    /// another app (dropped when the instance is identified), another instance's record, a
+    /// record of the instance's scope in another profile; then GrantLaunch admits it, EndLaunch
+    /// refuses it again.
+    #[test]
+    fn the_keys_pass_and_without_its_launch_record_the_instance_is_refused() {
+        let (t, apps) = setup_with(
+            &[
+                (1, MANAGER, "1", AS_LAUNCHED),
+                (1, MANAGER, "2", AS_LAUNCHED),
+                (1, MANAGER, "3", AS_LAUNCHED),
+            ],
+            false,
+        );
+        let refused = |a: &App, why: &str| {
+            assert_eq!(t.jobs(a).err(), Some(Status::NotAllowed), "{why}");
+            assert_eq!(
+                t.ask(a, Asked::StartImport(&import())),
+                Err(Status::NotAllowed),
+                "{why}"
+            );
+        };
+        refused(&apps[0], "no record: a plain flatpak run");
+        // A record of another app under the scope: the identified instance drops it.
+        let scope = ruya_flatpak::scope::instance_scope(MANAGER, "2").expect("valid");
+        assert_eq!(
+            t.door().grant_launch("p1", APP, &scope, ""),
+            Err(Status::InvalidArgument),
+            "the scope is not an instance scope of that app"
+        );
+        // Another instance's record, and the scope's record in another profile.
+        assert_eq!(t.launch(1, MANAGER, "3"), Ok(false));
+        assert_eq!(t.launch(2, MANAGER, "1"), Ok(false));
+        refused(&apps[0], "another instance's record, another profile's");
+        assert!(
+            t.jobs(&apps[2]).is_ok(),
+            "the launched instance is admitted"
+        );
+        // Its own record: admitted without being identified again; its launch's end: refused.
+        assert_eq!(t.launch(1, MANAGER, "1"), Ok(false));
+        assert!(t.jobs(&apps[0]).is_ok(), "launched");
+        assert!(t.ask(&apps[0], Asked::StartImport(&import())).is_ok());
+        t.end_launch(1, MANAGER, "1");
+        assert_eq!(t.jobs(&apps[0]).err(), Some(Status::NotAllowed), "ended");
+    }
+
+    /// ADR-048 A15 amendment l.7, at the host level: each impersonation is a new instance and
+    /// scope the console did not launch, so it has no launch record. Its `[Instance]` keys as
+    /// that run writes them, most of which pass the key rule (the core case: a plain
+    /// `flatpak run --installation=ruyaos --device=input`, `--command`, the portal's `Spawn`
+    /// without `--host`, a D-Bus activation), some of which do not (`--env`, `--runtime` from
+    /// /var, `--app-path`, `--usr-path`, `--devel`, `--sandbox`, the portal's empty app); every
+    /// one is refused. A store app's portal `Spawn` is the store app's own id, not listed. The
+    /// genuine Session1-launched instance stays admitted throughout. (`flatpak-spawn --host`
+    /// runs outside every instance scope: identity refuses it, `identity.rs`.)
+    #[test]
+    fn every_impersonation_is_refused_and_the_launched_instance_stays_admitted() {
+        let ctx = |extra: &str| format!("--device=input;{extra};--usb-list=;--usb-list=;");
+        let env = ctx("--env=LD_PRELOAD=/tmp/x.so");
+        let var_rt = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files";
+        let cases: Vec<(&str, Vec<Change<'_>>)> = vec![
+            ("(i) a plain run, every key passes", vec![]),
+            ("(ii) --command, every key passes", vec![]),
+            ("(iv) portal Spawn without --host, every key passes", vec![]),
+            ("(vi) a D-Bus activation, every key passes", vec![]),
+            ("(ii) --env", vec![("extra-args", Some(env.as_str()))]),
+            (
+                "(ii) --runtime from /var",
+                vec![("runtime-path", Some(var_rt))],
+            ),
+            (
+                "(ii) --app-path",
+                vec![("original-app-path", Some("/home/x/app"))],
+            ),
+            (
+                "(ii) --usr-path",
+                vec![("original-runtime-path", Some("/home/x/usr"))],
+            ),
+            ("(ii) --devel", vec![("devel", Some("true"))]),
+            ("(ii) --sandbox", vec![("sandbox", Some("true"))]),
+            (
+                "(iv) portal Spawn, empty app",
+                vec![("original-app-path", Some(""))],
+            ),
+            (
+                "(iv) portal Spawn --sandbox",
+                vec![("sandbox", Some("true"))],
+            ),
+            // (v): a store app's portal Spawn is identified as the store app (below).
+            ("(v) a store app's portal Spawn", vec![]),
+        ];
+        let instances: Vec<String> = (0..cases.len()).map(|n| (n + 2).to_string()).collect();
+        let mut apps: Vec<AppSpec<'_>> = vec![(1, MANAGER, "1", AS_LAUNCHED)];
+        for ((why, changes), instance) in cases.iter().zip(&instances) {
+            let id = if why.starts_with("(v)") { APP } else { MANAGER };
+            apps.push((1, id, instance, changes));
+        }
+        let (t, apps) = setup_with(&apps, false);
+        assert_eq!(t.launch(1, MANAGER, "1"), Ok(false), "Session1's launch");
+        let store_instance = &instances[cases.len() - 1];
+        assert_eq!(
+            t.launch(1, APP, store_instance),
+            Ok(false),
+            "the store app's own launch"
+        );
+        register(&t, &apps.iter().collect::<Vec<_>>());
+        for (a, (why, _)) in apps[1..].iter().zip(&cases) {
+            assert_eq!(t.jobs(a).err(), Some(Status::NotAllowed), "{why}");
+            assert_eq!(
+                t.ask(a, Asked::StartImport(&import())),
+                Err(Status::NotAllowed),
+                "{why}"
+            );
+        }
+        assert!(t.jobs(&apps[0]).is_ok(), "the launcher stays admitted");
+        assert_eq!(
+            names(&t),
+            [apps[0].name.clone()],
+            "signals: the launcher alone"
+        );
+        assert_eq!(
+            t.door().grants().records_len(),
+            2,
+            "no impersonation made a record"
+        );
+    }
+
+    /// A record whose app is not the identified instance's is dropped when the instance is
+    /// identified, and admits nothing.
+    #[test]
+    fn a_record_of_another_app_is_dropped_and_admits_nothing() {
+        const OTHER: &str = "org.ruyaos.Other";
+        let (t, apps) = setup_with(&[(1, MANAGER, "1", AS_LAUNCHED)], false);
+        // GrantLaunch checks the scope against the app; a record that reached the scope for
+        // another app (the grants' own rule) is dropped by the identified instance.
+        let scope = ruya_flatpak::scope::instance_scope(MANAGER, "1").expect("valid");
+        t.door().grants_mut().launch("p1", OTHER, &scope, None);
+        assert_eq!(t.jobs(&apps[0]).err(), Some(Status::NotAllowed));
+        assert_eq!(t.door().grants().records_len(), 0, "dropped");
+        assert_eq!(t.jobs(&apps[0]).err(), Some(Status::NotAllowed));
+    }
+
+    /// ADR-048 A15 amendment k.6: after a restart of Platform1 its records are gone; until
+    /// ruya-session's re-grant comes, a manager instance is refused `not-allowed` and skipped by
+    /// the signals, and once it comes the instance is admitted again without being identified
+    /// again (its connection's identity is kept, the record binds at once).
+    #[test]
+    fn after_a_restart_the_manager_is_refused_until_the_regrant() {
+        let (t, apps) = setup_with(&[(1, MANAGER, "1", AS_LAUNCHED)], false);
+        register(&t, &[&apps[0]]);
+        assert_eq!(t.jobs(&apps[0]).err(), Some(Status::NotAllowed));
+        assert!(names(&t).is_empty(), "the signals skip it");
+        assert!(
+            t.door().knows(&apps[0].name),
+            "identified before the re-grant"
+        );
+        assert_eq!(t.launch(1, MANAGER, "1"), Ok(false), "the re-grant");
+        assert!(t.jobs(&apps[0]).is_ok(), "admitted");
+        assert_eq!(names(&t), [apps[0].name.clone()]);
     }
 
     /// Counts its reads: the adapter's dict or value, converted only when read.
@@ -1472,19 +1957,23 @@ mod tests {
     }
 
     /// A dict or a value argument is not even converted before the caller is admitted (the order
-    /// bucket, admit, cap, copy, parse): an unlisted app, a listed one outside the installation
-    /// and a guest cost no copy; an admitted one's arguments are read.
+    /// bucket, admit, cap, copy, parse): an unlisted app, a listed one outside the installation,
+    /// one whose launch ended and a guest cost no copy; an admitted one's arguments are read.
     #[test]
     fn no_argument_is_read_before_admission() {
         let outside = format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files");
-        let installed = format!("{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files");
-        let racer = format!("{IMAGE_APPS}/{APP}/x86_64/stable/c0ffee/files");
-        let (t, apps) = setup_at(&[
-            (1, APP, "1", &racer),
-            (1, MANAGER, "2", &outside),
-            (3, MANAGER, "3", &installed),
-            (1, MANAGER, "4", &installed),
-        ]);
+        let (t, apps) = setup_with(
+            &[
+                (1, APP, "1", AS_LAUNCHED),
+                (1, MANAGER, "2", &[("app-path", Some(outside.as_str()))]),
+                (3, MANAGER, "3", AS_LAUNCHED),
+                (1, MANAGER, "4", AS_LAUNCHED),
+                (1, MANAGER, "5", AS_LAUNCHED),
+            ],
+            true,
+        );
+        // Its launch ended: no record.
+        t.end_launch(1, MANAGER, "5");
         let arg = Counted::default();
         let try_all = |a: &App| {
             let c = a.caller();
@@ -1495,6 +1984,7 @@ mod tests {
         };
         try_all(&apps[0]);
         try_all(&apps[1]);
+        try_all(&apps[4]);
         t.active("p3");
         try_all(&apps[2]);
         assert_eq!(arg.reads(), 0, "refused before any read");
@@ -2188,22 +2678,26 @@ mod tests {
             .collect()
     }
 
-    /// A signal goes only to registered connections of listed, installed apps that pass the gate
-    /// again when it is sent (A12.2 point 5): not an unregistered one, not another app, not one
-    /// outside the installation, and no longer after a deny, a profile switch or as a guest.
+    /// A signal goes only to registered connections of listed apps the console launched from
+    /// the image's installation that pass the gate again when it is sent (A12.2 point 5): not an
+    /// unregistered one, not another app, not one outside the installation, not one whose launch
+    /// ended, and no longer after a deny, a profile switch or as a guest.
     #[test]
     fn signals_go_to_registered_admitted_instances_at_send_time() {
         let outside = format!("/var/lib/flatpak/app/{MANAGER}/x86_64/stable/c0ffee/files");
-        let installed = format!("{IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files");
-        let racer = format!("{IMAGE_APPS}/{APP}/x86_64/stable/c0ffee/files");
-        let (t, apps) = setup_at(&[
-            (1, MANAGER, "1", &installed),
-            (1, MANAGER, "2", &installed),
-            (1, APP, "3", &racer),
-            (1, MANAGER, "4", &outside),
-            (3, MANAGER, "5", &installed),
-        ]);
-        register(&t, &[&apps[0], &apps[2], &apps[3]]);
+        let (t, apps) = setup_with(
+            &[
+                (1, MANAGER, "1", AS_LAUNCHED),
+                (1, MANAGER, "2", AS_LAUNCHED),
+                (1, APP, "3", AS_LAUNCHED),
+                (1, MANAGER, "4", &[("app-path", Some(outside.as_str()))]),
+                (3, MANAGER, "5", AS_LAUNCHED),
+                (1, MANAGER, "6", AS_LAUNCHED),
+            ],
+            true,
+        );
+        register(&t, &[&apps[0], &apps[2], &apps[3], &apps[5]]);
+        t.end_launch(1, MANAGER, "6");
         assert_eq!(
             recipients(&mut t.door()),
             [Recipient {

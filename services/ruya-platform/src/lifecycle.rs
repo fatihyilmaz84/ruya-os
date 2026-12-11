@@ -379,7 +379,7 @@ mod tests {
             scope: ruya_flatpak::scope::instance_scope(app, instance).expect("valid"),
             uid: 1001,
             profile: profile.into(),
-            app_path: None,
+            instance: Default::default(),
         }
     }
 

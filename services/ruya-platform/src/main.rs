@@ -7,6 +7,12 @@
 //! `roms.<system>` keys exist, and `RUYA_PLATFORM_MANAGER_APPS` the admission list of the manager
 //! door (`/usr/share/ruyaos/platform/manager-apps`).
 //! Off Linux nobody can be identified, so every app call is refused.
+//!
+//! `ruya-platform --check-instance` serves nothing: it reads a `.flatpak-info` on standard input
+//! (at most `ruya_keyfile::MAX_BYTES`), prints each `[Instance]` key the manager door's admission
+//! reads and the door's own verdict on them (`roms_manage::check_instance`; the launch record is
+//! not asked) and exits 0 when they pass, 1 when not (vm-platform-check.sh imageinst, ADR-048 A15
+//! amendment l.5).
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -22,7 +28,7 @@ use ruya_platform::identity::{Procfs, Users};
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
-use ruya_platform::roms_manage::{ManagerApps, MANAGER_APPS_FILE};
+use ruya_platform::roms_manage::{check_instance, ManagerApps, MANAGER_APPS_FILE};
 use ruya_platform::roms_manage_dbus::{NoManage, RomsManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
@@ -30,10 +36,34 @@ use ruya_systems::{Systems, SYSTEMS_FILE};
 
 const DEFAULT_DIR: &str = "/var/lib/ruyaos/platform";
 
+/// The argument of `--check-instance`.
+const CHECK_INSTANCE: &str = "--check-instance";
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(CHECK_INSTANCE) {
+        std::process::exit(run_check_instance());
+    }
     if let Err(err) = run() {
         eprintln!("ruya-platform: fatal: {err}");
         std::process::exit(1);
+    }
+}
+
+/// `--check-instance`: the exit status (0 the keys pass, 1 they do not, 2 no input).
+fn run_check_instance() -> i32 {
+    use std::io::Read;
+    let mut info = Vec::new();
+    let limit = ruya_keyfile::MAX_BYTES as u64 + 1;
+    if let Err(err) = std::io::stdin().take(limit).read_to_end(&mut info) {
+        eprintln!("ruya-platform: {CHECK_INSTANCE}: standard input: {err}");
+        return 2;
+    }
+    let (report, admitted) = check_instance(&info);
+    print!("{report}");
+    if admitted {
+        0
+    } else {
+        1
     }
 }
 

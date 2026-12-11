@@ -1264,13 +1264,6 @@ fn unit_env_args(env: &[EnvChange]) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// Every app gets the input devices in its sandbox (RUY-837, 06 §1 and §3), whatever its manifest
-/// asks: many games ask only `devices=dri`, and then `/dev/input` does not exist for them, so no
-/// pad can reach them. What opens there is still ruya-inputd's choice: every pad's node is closed
-/// to the profile users except the profile's own virtual pads (their ACL names only that user).
-/// Flatpak 1.15.6 or newer (the image has 1.18).
-pub const DEVICE_INPUT: &str = "--device=input";
-
 /// `launch_command` for either display mode. The unit's main process is `ruya-session app-run
 /// [--x11] <app_id> [app_args]` (`app_run`, ADR-048 A15.3): a `Type=notify` unit with
 /// `NotifyAccess=main` and `TimeoutStartSec=90`, started when app-run says `READY=1` with the

@@ -180,6 +180,17 @@ impl Grants {
         Bound::Record(rom)
     }
 
+    /// Is the instance `id` a launched scope now: does (profile, scope) have a live launch record
+    /// of `id`'s own app (ADR-048 A15.4-5, amendments k.6 and l.4)? The manager door's binding: a
+    /// run the console did not start has none, whatever its `.flatpak-info` says. Read-only; the
+    /// record binds when the instance is identified ([`Grants::bind`], which drops one of another
+    /// app), and it ends with the launch, the instance or the profile.
+    pub fn launched(&self, id: &Identity) -> bool {
+        self.records
+            .get(&instance(id))
+            .is_some_and(|record| record.app_id == id.app_id)
+    }
+
     fn hold(&mut self, id: &Identity) -> &mut Held {
         self.held.entry(instance(id)).or_insert_with(|| Held {
             app_id: id.app_id.clone(),
@@ -357,7 +368,7 @@ mod tests {
             scope: ruya_flatpak::scope::instance_scope(app, instance).expect("valid"),
             uid: 1001,
             profile: profile.to_owned(),
-            app_path: None,
+            instance: Default::default(),
         }
     }
 
@@ -392,6 +403,44 @@ mod tests {
             "the bound record stays: a launched scope"
         );
         assert!(!g.holds_rom(&after, ROM_A), "visible only to its instance");
+    }
+
+    /// ADR-048 A15 amendment k.6 and l.4: `launched` is a live record of the instance's own app,
+    /// bound or waiting, and nothing else: no record, another instance's, another profile's,
+    /// another app's, one whose launch, instance or profile ended.
+    #[test]
+    fn launched_is_a_live_record_of_the_instances_own_app() {
+        let mut g = Grants::default();
+        let i = id("p1", APP, "2");
+        assert!(!g.launched(&i), "no record");
+        assert_eq!(record(&mut g, &i, None), Recorded::New);
+        assert!(g.launched(&i), "waiting");
+        for other in [
+            id("p1", APP, "3"),
+            id("p2", APP, "2"),
+            id("p1", "org.example.Other", "2"),
+        ] {
+            assert!(!g.launched(&other), "{other:?}");
+        }
+        assert_eq!(g.bind(&i), Bound::Record(None));
+        assert!(g.launched(&i), "bound");
+        g.launch_ended("p1", &i.scope);
+        assert!(!g.launched(&i), "the launch ended");
+        let j = id("p1", APP, "5");
+        assert_eq!(record(&mut g, &j, Some(ROM_A)), Recorded::New);
+        g.instance_ended("p1", &j.scope);
+        assert!(!g.launched(&j), "the instance ended");
+        let k = id("p2", APP, "6");
+        assert_eq!(record(&mut g, &k, None), Recorded::New);
+        g.profile_gone("p2");
+        assert!(!g.launched(&k), "the profile is gone");
+        // A record of another app under the scope is not this app's launch.
+        let l = id("p1", APP, "7");
+        assert_eq!(
+            g.launch("p1", "org.example.Other", &l.scope, None),
+            Recorded::New
+        );
+        assert!(!g.launched(&l));
     }
 
     #[test]

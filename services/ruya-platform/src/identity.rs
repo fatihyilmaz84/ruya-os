@@ -74,11 +74,34 @@ pub struct Identity {
     pub scope: String,
     pub uid: u32,
     pub profile: String,
-    /// The `.flatpak-info` `[Instance] app-path`: where the app's files are installed, as Flatpak
-    /// wrote it for this instance; `None` when absent or holding a `..` component. Read as a
-    /// string only, never looked up in the file system (the manager door's admission, ADR-048
-    /// A12.2 point 3).
+    /// What the `.flatpak-info` `[Instance]` says of how the instance was run, for the manager
+    /// door's admission (`roms_manage`, ADR-048 A15.5 as amended by l).
+    pub instance: InstanceKeys,
+}
+
+/// The `[Instance]` keys of a `.flatpak-info` the manager door's admission reads (ADR-048 A15
+/// amendment l.2-4), as strings only, never looked up in the file system. Read here, in the one
+/// read of the file; what they must be is the door's (`roms_manage`). The instance id is not one
+/// of them: [`identify`] ties it to the caller's cgroup scope for every caller (l.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstanceKeys {
+    /// `app-path`: where the app's files are, as Flatpak wrote it for this instance; `None` when
+    /// absent or holding a `..` component.
     pub app_path: Option<String>,
+    /// `runtime-path`: where the runtime's files are; `None` as for `app_path`.
+    pub runtime_path: Option<String>,
+    /// `original-app-path` (`--app-path`, the portal's `app-fd` or empty app), raw: `Some` when
+    /// the key is there, an empty value included.
+    pub original_app_path: Option<String>,
+    /// `original-runtime-path` (`--usr-path`, the portal's `usr-fd`), raw as `original_app_path`.
+    pub original_runtime_path: Option<String>,
+    /// `extra-args`, raw (Flatpak's serialisation of the command-line context,
+    /// `ruya_flatpak::launch_extra_args`).
+    pub extra_args: Option<String>,
+    /// `devel`, `build` and `sandbox`, raw (GKeyFile booleans).
+    pub devel: Option<String>,
+    pub build: Option<String>,
+    pub sandbox: Option<String>,
 }
 
 /// Why a caller is not taken for an app (the reply is always `not-an-app`; this is for the log
@@ -132,26 +155,34 @@ impl fmt::Display for NotAnApp {
 pub struct FlatpakInfo {
     pub app_id: String,
     pub instance_id: String,
-    /// `[Instance] app-path` (see [`Identity::app_path`]).
-    pub app_path: Option<String>,
+    /// Its other `[Instance]` keys (see [`InstanceKeys`]).
+    pub instance: InstanceKeys,
 }
 
-/// The app id, instance id and app path of a `.flatpak-info`, or `None` (GKeyFile's own reading,
-/// as `flatpak run` writes it; the app id must be valid and the instance id digits). The app path
-/// is a string the door compares, nothing more: one with a `..` component is taken as absent.
+/// The app id, instance id and the other `[Instance]` keys of a `.flatpak-info`, or `None`
+/// (GKeyFile's own reading, as `flatpak run` writes it; the app id must be valid and the instance
+/// id digits). The paths are strings the door compares, nothing more: one with a `..` component
+/// is taken as absent; every other key is kept as it is written.
 pub fn parse_flatpak_info(bytes: &[u8]) -> Option<FlatpakInfo> {
     let text = std::str::from_utf8(bytes).ok()?;
     let info = Keyfile::parse_lenient(text).ok()?;
     let app = info.get("Application", "name")?;
     let instance = info.get("Instance", "instance-id")?;
-    let app_path = info
-        .get("Instance", "app-path")
-        .filter(|path| !path.split('/').any(|part| part == ".."))
-        .map(str::to_owned);
+    let raw = |key: &str| info.get("Instance", key).map(str::to_owned);
+    let path = |key: &str| raw(key).filter(|path| !path.split('/').any(|part| part == ".."));
     (valid_app_id(app) && valid_instance_id(instance)).then(|| FlatpakInfo {
         app_id: app.to_owned(),
         instance_id: instance.to_owned(),
-        app_path,
+        instance: InstanceKeys {
+            app_path: path("app-path"),
+            runtime_path: path("runtime-path"),
+            original_app_path: raw("original-app-path"),
+            original_runtime_path: raw("original-runtime-path"),
+            extra_args: raw("extra-args"),
+            devel: raw("devel"),
+            build: raw("build"),
+            sandbox: raw("sandbox"),
+        },
     })
 }
 
@@ -187,7 +218,7 @@ pub fn identify(
     let FlatpakInfo {
         app_id,
         instance_id,
-        app_path,
+        instance,
     } = parse_flatpak_info(&info).ok_or(NotAnApp::BadFlatpakInfo)?;
     let scope = instance_scope(&app_id, &instance_id).ok_or(NotAnApp::BadFlatpakInfo)?;
     let cgroup = files.cgroup.map_err(|_| NotAnApp::WrongScope)?;
@@ -208,7 +239,7 @@ pub fn identify(
         scope,
         uid,
         profile: profile.to_owned(),
-        app_path,
+        instance,
     })
 }
 
@@ -382,7 +413,10 @@ mod tests {
                 scope: "app-flatpak-org.example.Racer-77.scope".into(),
                 uid: UID,
                 profile: "p1".into(),
-                app_path: Some(format!("/var/lib/flatpak/app/{APP}")),
+                instance: InstanceKeys {
+                    app_path: Some(format!("/var/lib/flatpak/app/{APP}")),
+                    ..InstanceKeys::default()
+                },
             })
         );
     }
@@ -397,7 +431,7 @@ mod tests {
             if let Some(path) = path {
                 text.push_str(&format!("app-path={path}\n"));
             }
-            parse_flatpak_info(text.as_bytes()).map(|info| info.app_path)
+            parse_flatpak_info(text.as_bytes()).map(|info| info.instance.app_path)
         };
         let image = "/usr/lib/ruyaos/flatpak/app/org.example.Racer/x86_64/stable/abc/files";
         assert_eq!(with(Some(image)), Some(Some(image.to_owned())));
@@ -415,7 +449,88 @@ mod tests {
                 .into(),
         );
         let id = run(&procfs, &users, &caller()).expect("still an app");
-        assert_eq!(id.app_path, None);
+        assert_eq!(id.instance.app_path, None);
+    }
+
+    /// `[Instance]` with `extra` lines after the ids: its keys as `parse_flatpak_info` reads them.
+    fn keys(extra: &str) -> InstanceKeys {
+        let text =
+            format!("[Application]\nname=org.example.Racer\n\n[Instance]\ninstance-id=77\n{extra}");
+        parse_flatpak_info(text.as_bytes())
+            .expect("still a flatpak-info")
+            .instance
+    }
+
+    /// ADR-048 A15 amendment l.3-4: each key the manager door reads, present and absent.
+    #[test]
+    fn each_instance_key_is_read_present_or_absent() {
+        assert_eq!(keys(""), InstanceKeys::default(), "all absent");
+        let full = keys(
+            "app-path=/a/files\nruntime-path=/r/files\noriginal-app-path=/o\n\
+             original-runtime-path=/u\nextra-args=--device=input;--usb-list=;--usb-list=;\n\
+             devel=true\nbuild=false\nsandbox=true\n",
+        );
+        assert_eq!(
+            full,
+            InstanceKeys {
+                app_path: Some("/a/files".into()),
+                runtime_path: Some("/r/files".into()),
+                original_app_path: Some("/o".into()),
+                original_runtime_path: Some("/u".into()),
+                extra_args: Some("--device=input;--usb-list=;--usb-list=;".into()),
+                devel: Some("true".into()),
+                build: Some("false".into()),
+                sandbox: Some("true".into()),
+            }
+        );
+        // A key of another group is not the instance's.
+        let text = "[Application]\nname=org.example.Racer\nextra-args=--x;\n[Instance]\ninstance-id=77\n[Context]\noriginal-app-path=/o\n";
+        assert_eq!(
+            parse_flatpak_info(text.as_bytes())
+                .expect("parses")
+                .instance,
+            InstanceKeys::default()
+        );
+    }
+
+    /// An empty value is a present key: `original-app-path=` is there (the portal's empty app),
+    /// an empty `extra-args` is not absent. `extra-args` is raw: its backslashes stay for the
+    /// door's predicate to refuse.
+    #[test]
+    fn an_empty_value_is_present_and_values_are_raw() {
+        let k = keys("original-app-path=\noriginal-runtime-path=\nextra-args=\ndevel=\n");
+        assert_eq!(k.original_app_path.as_deref(), Some(""));
+        assert_eq!(k.original_runtime_path.as_deref(), Some(""));
+        assert_eq!(k.extra_args.as_deref(), Some(""));
+        assert_eq!(k.devel.as_deref(), Some(""));
+        let escaped = keys("extra-args=--usb-list=!1234\\:5678\\;;\n");
+        assert_eq!(
+            escaped.extra_args.as_deref(),
+            Some("--usb-list=!1234\\:5678\\;;")
+        );
+    }
+
+    /// `runtime-path` takes the same `..` filter as `app-path`: with one it is absent.
+    #[test]
+    fn a_runtime_path_with_dot_dot_is_absent() {
+        let good = "/usr/lib/ruyaos/flatpak/runtime/org.example.Platform/x86_64/1/abc/files";
+        assert_eq!(
+            keys(&format!("runtime-path={good}\n"))
+                .runtime_path
+                .as_deref(),
+            Some(good)
+        );
+        for bad in [
+            "/usr/lib/ruyaos/flatpak/runtime/../../../../var/lib/flatpak/runtime/x",
+            "/usr/lib/ruyaos/flatpak/runtime/..",
+            "..",
+        ] {
+            assert_eq!(
+                keys(&format!("runtime-path={bad}\n")).runtime_path,
+                None,
+                "{bad}"
+            );
+        }
     }
 
     #[test]
@@ -608,6 +723,29 @@ mod tests {
         let (mut procfs, users) = world();
         procfs.processes.get_mut(&PID).expect("set").cgroup = Ok(cgroup(UID, APP, "78"));
         assert_eq!(run(&procfs, &users, &caller()), Err(NotAnApp::WrongScope));
+    }
+
+    /// ADR-048 A15 amendment l.3: a caller in any cgroup but its instance's scope is refused,
+    /// which covers a `flatpak run` that got no scope (it goes on without one when systemd
+    /// refuses): the app's service unit, the user manager's own cgroup, a session scope.
+    #[test]
+    fn a_caller_outside_any_instance_scope_is_refused() {
+        for path in [
+            "user.slice/user-1001.slice/user@1001.service/app.slice/ruya-app-ruya-p1-org.example.Racer.service",
+            "user.slice/user-1001.slice/user@1001.service/init.scope",
+            "user.slice/user-1001.slice/user@1001.service/app.slice",
+            "user.slice/user-1001.slice/session-3.scope",
+            "user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-org.example.Racer-.scope",
+        ] {
+            let (mut procfs, users) = world();
+            procfs.processes.get_mut(&PID).expect("set").cgroup =
+                Ok(format!("0::/{path}\n").into_bytes());
+            assert_eq!(
+                run(&procfs, &users, &caller()),
+                Err(NotAnApp::WrongScope),
+                "{path}"
+            );
+        }
     }
 
     #[test]

@@ -191,8 +191,8 @@ pub fn run_owns(key: &str) -> bool {
 /// option> <options> <app_id> <args>`, with `env`, then `FLATPAK_USER_DIR=NO_USER_DIR` and
 /// `NOTIFY_SOCKET` removed (an entry of `env` for either is dropped, so no caller changes them).
 /// No service writes `flatpak run` itself (`scripts/lint-shared-homes.ps1`). `options` are the
-/// caller's own (`--device=input`); the id is checked here (`check_app_id`), so it is never read
-/// as an option.
+/// caller's own (a console launch's: [`RUN_CONTEXT_ARGS`] and its instance-id descriptor); the
+/// id is checked here (`check_app_id`), so it is never read as an option.
 pub fn run_command(
     app_id: &str,
     installation: Installation,
@@ -217,6 +217,71 @@ pub fn run_command(
     env.push((USER_DIR_VAR.to_owned(), Some(NO_USER_DIR.to_owned())));
     env.push((NOTIFY_VAR.to_owned(), None));
     Ok(RunCommand { argv, env })
+}
+
+/// The context options of a console launch (ADR-048 A15 amendment l.1): the one list ruya-session's
+/// `app-run` passes to `run_command` and the one [`launch_extra_args`] compares a recorded run
+/// with. Every app gets the input devices in its sandbox (RUY-837, 06 §1 and §3), whatever its
+/// manifest asks: many games ask only `devices=dri`, and then `/dev/input` does not exist for
+/// them, so no pad can reach them. What opens there is still ruya-inputd's choice: every pad's
+/// node is closed to the profile users except the profile's own virtual pads (their ACL names
+/// only that user). Flatpak 1.15.6 or newer (the image has 1.18).
+pub const RUN_CONTEXT_ARGS: &[&str] = &["--device=input"];
+
+/// The USB list entry Flatpak's `flatpak_context_to_args` always ends `[Instance] extra-args`
+/// with, twice (the enumerable list, then the hidden one); empty, it grants nothing.
+const EMPTY_USB_LIST: &str = "--usb-list=";
+/// How many empty USB lists [`launch_extra_args`] drops.
+const USB_LISTS: usize = 2;
+
+/// Is `recorded`, the raw `[Instance] extra-args` of a `.flatpak-info` (`None`: absent), what a
+/// console launch records (ADR-048 A15 amendment l.2)? `[Instance] extra-args` is not the run's
+/// argv: Flatpak parses the command-line context and writes it back out, each option ended by
+/// `;`, then its two USB lists. An allow-list that fails closed at every step: absent is refused;
+/// any backslash is refused (GKeyFile's escaping: a non-empty USB list always holds an escaped
+/// `;`); the last `;`-separated element must be empty and is dropped, and any other empty one is
+/// refused; at most two entries exactly `--usb-list=` are dropped; what remains must equal
+/// [`RUN_CONTEXT_ARGS`] as a set, with no entry twice. Order is not compared: Flatpak writes each
+/// option group from a hash table. Bound to Flatpak's own serialisation on purpose (l.5: the image
+/// pins Flatpak).
+pub fn launch_extra_args(recorded: Option<&str>) -> bool {
+    let Some(text) = recorded else {
+        return false;
+    };
+    if text.contains('\\') {
+        return false;
+    }
+    let Some(entries) = text.strip_suffix(';') else {
+        return false;
+    };
+    let mut usb_lists = 0;
+    let mut options = std::collections::BTreeSet::new();
+    for entry in entries.split(';') {
+        if entry.is_empty() {
+            return false;
+        }
+        if entry == EMPTY_USB_LIST && usb_lists < USB_LISTS {
+            usb_lists += 1;
+            continue;
+        }
+        if !options.insert(entry) {
+            return false;
+        }
+    }
+    options.len() == RUN_CONTEXT_ARGS.len() && RUN_CONTEXT_ARGS.iter().all(|o| options.contains(o))
+}
+
+/// What Flatpak 1.18 writes in `[Instance] extra-args` for a run with the context options
+/// `context` and no USB list (ADR-048 A15 amendment l): each option ended by `;`, then its two
+/// empty USB lists. For the records the developer mock and the tests write of a console launch
+/// (`recorded_extra_args(RUN_CONTEXT_ARGS)`); never a judge, that is [`launch_extra_args`].
+pub fn recorded_extra_args(context: &[&str]) -> String {
+    let mut text: String = context.iter().map(|o| format!("{o};")).collect();
+    for _ in 0..USB_LISTS {
+        text.push_str(EMPTY_USB_LIST);
+        text.push(';');
+    }
+    text
 }
 
 #[cfg(test)]
@@ -433,6 +498,89 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    /// What the first VM run of the image's installation measured (0.0.117, RUY-1457): a Session1
+    /// launch of org.ruyaos.RomManager with `--device=input --instance-id-fd=3`.
+    const MEASURED: &str = "--device=input;--usb-list=;--usb-list=;";
+
+    /// ADR-048 A15 amendment l.2 and l.7: the predicate's table.
+    #[test]
+    fn launch_extra_args_admits_exactly_a_console_launchs_record() {
+        assert!(launch_extra_args(Some(MEASURED)), "the measured string");
+        for (accepted, why) in [
+            (
+                "--usb-list=;--usb-list=;--device=input;",
+                "reordered: order is not compared",
+            ),
+            ("--device=input;--usb-list=;", "one empty USB list"),
+            ("--device=input;", "no USB list"),
+        ] {
+            assert!(launch_extra_args(Some(accepted)), "{why}: {accepted:?}");
+        }
+        for (refused, why) in [
+            ("", "an empty string"),
+            (";", "one empty element"),
+            (
+                "--device=input;--usb-list=;--usb-list=;--usb-list=;",
+                "three USB lists",
+            ),
+            (
+                "--device=input;--usb-list=a;--usb-list=;",
+                "a non-empty USB list",
+            ),
+            (
+                "--device=input;--usb-list=;--usb-list=!1234\\:5678\\;;",
+                "a hidden USB list, escaped",
+            ),
+            ("--device=all;--usb-list=;--usb-list=;", "--device=all"),
+            (
+                "--device=input;--device=all;--usb-list=;--usb-list=;",
+                "another device",
+            ),
+            (
+                "--device=input;--filesystem=host;--usb-list=;--usb-list=;",
+                "a --filesystem",
+            ),
+            (
+                "--device=input;--env=LD_PRELOAD=/x;--usb-list=;--usb-list=;",
+                "an --env",
+            ),
+            (
+                "--device=input;--socket=session-bus;--usb-list=;--usb-list=;",
+                "a --socket",
+            ),
+            ("--device=input;--usb-list=;--usb-list=", "no terminator"),
+            ("--device=input", "no terminator, no USB list"),
+            ("--device=input\\;;--usb-list=;--usb-list=;", "a backslash"),
+            (
+                "--device=input;--device=input;--usb-list=;--usb-list=;",
+                "a duplicate entry",
+            ),
+            (
+                "--device=input;;--usb-list=;--usb-list=;",
+                "an empty element inside",
+            ),
+            ("--usb-list=;--usb-list=;", "no context option"),
+            (" --device=input;--usb-list=;--usb-list=;", "a space"),
+        ] {
+            assert!(!launch_extra_args(Some(refused)), "{why}: {refused:?}");
+        }
+        assert!(!launch_extra_args(None), "absent");
+    }
+
+    /// The writer of a launch's record and the predicate agree, and give the measured string.
+    #[test]
+    fn a_console_launch_records_the_measured_string() {
+        assert_eq!(recorded_extra_args(RUN_CONTEXT_ARGS), MEASURED);
+        assert!(launch_extra_args(Some(&recorded_extra_args(
+            RUN_CONTEXT_ARGS
+        ))));
+        assert!(!launch_extra_args(Some(&recorded_extra_args(&[
+            "--device=input",
+            "--share=network"
+        ]))));
+        assert!(!launch_extra_args(Some(&recorded_extra_args(&[]))));
     }
 
     #[test]
