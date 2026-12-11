@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # modes: check clean security
+# needs: no-profile check
 # Checks the play ledger of ruya-session (org.ruyaos.Session1: ReportPresence, ListSessions,
 # GetTotals, ClearHistory, UsageChanged; T-247) inside a running VM, as root, over the system bus
 # as ruya-shell. Like vm-session-check.sh it builds a tiny local Flatpak repository (a runtime made
@@ -9,6 +10,8 @@
 # smoke-test.ps1 -Keep, then:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-usage-check.sh root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-usage-check.sh [check|security|clean]
+# `check` needs an empty profile store (it creates and deletes its own profiles): the queue runs it before it signs a
+# profile in (`# needs: no-profile`, vm-queue-lib.ps1; RUY-1667).
 # The check plays the shell: it says which profile is active (Profiles1.SwitchTo) and, every 5 s,
 # that the sleeper is in front (ReportPresence). It takes about three minutes (real waits of 40 s
 # and 35 s: the service counts monotonic seconds, nothing to fake).

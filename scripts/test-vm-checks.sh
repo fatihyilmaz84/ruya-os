@@ -1108,6 +1108,10 @@ expect_contains "wait_unit_gone: an active unit is not gone" "$out" "FAIL: u.ser
 # Every wait after a Stop in the restart mode goes through it (not through ListRunning, which hides Stopping).
 [ "$(grep -c 'wait_unit_gone "$user" "\$inst' "$here/vm-session-check.sh")" -eq 3 ] \
     && pass "vm-session-check.sh restart: the three waits after a Stop ask the unit" || fail "vm-session-check.sh restart: a wait after a Stop does not use wait_unit_gone"
+# RUY-1667: a failed LaunchItem has no unit: its stop and wait sit inside `if [ -n "$inst_item" ]` (no "Failed to mangle name").
+[ "$(grep -B1 'stop_app "\$inst_item"' "$here/vm-session-check.sh" | head -n 1)" = '    if [ -n "$inst_item" ]; then' ] \
+    && [ "$(grep -A1 'stop_app "\$inst_item"' "$here/vm-session-check.sh" | tail -n 1 | tr -d ' ')" = 'wait_unit_gone"$user""$inst_item"30' ] \
+    && pass "vm-session-check.sh restart: no stop or wait on an empty LaunchItem unit" || fail "vm-session-check.sh restart: the LaunchItem unit is stopped without a guard"
 grep -q 'until ! running | grep -q' "$here/vm-session-check.sh" \
     && fail "vm-session-check.sh: a wait on ListRunning (which hides Stopping instances) is back" || pass "vm-session-check.sh: no wait on ListRunning (RUY-1342)"
 # restart/check/kill clean up the display check's app too: it needs the runtime they remove. RUY-736:
@@ -5720,6 +5724,7 @@ state_file = os.environ["FAKE_STATE"]
 APP_A = "@FIXTURE_NS@.TestPlatformA"
 SCOPE = "app-flatpak-@FIXTURE_NS@.TestPlatformA-4242.scope"
 INST = "ruya-app-ruya-p1-@FIXTURE_NS@.TestPlatformA.service"
+CGROUP = "/user.slice/user-1001.slice/user@1001.service/app.slice/" + SCOPE
 def load():
     try:
         return json.load(open(state_file))
@@ -5739,10 +5744,19 @@ if tool == "flatpak":
         sys.exit(0 if st["installed"] else 1)
     sys.exit(0)
 if tool == "systemctl":
-    # RUY-1630: the joined process's pid, and the stop of A's run unit after the join.
+    # RUY-1630, RUY-1667: the joined process's pid, A's scope's cgroup (Flatpak's scope is not delegated, so
+    # the check writes the pid into its cgroup.procs) and the stop of A's run unit after the join.
     if "show" in args and "MainPID" in args:
-        print("0" if "no_join" in bugs else "4321")
+        print("0" if "no_pid" in bugs else "4321")
         sys.exit(0)
+    if "show" in args and "ControlGroup" in args:
+        print("" if "no_join" in bugs else CGROUP)
+        sys.exit(0)
+    if "stop" in args and INST in args:
+        try:
+            st["joined"] = open(os.environ["FAKE_CGROUP"] + CGROUP + "/cgroup.procs").read().strip() == "4321"
+        except OSError:
+            st["joined"] = False
     if "stop" in args and INST in args and st.get("joined"):
         st["unit_stopped"] = True
         save()
@@ -5784,10 +5798,6 @@ if tool == "touch":
     save()
     sys.exit(0)
 if tool != "busctl":
-    sys.exit(0)
-if "AttachProcessesToUnit" in args:
-    st["joined"] = True
-    save()
     sys.exit(0)
 if args[1] == "get-property":
     print('s "p1"')
@@ -5887,7 +5897,14 @@ SHIMEOF
 chmod +x "$rl/bin/touch"
 printf '#!/bin/sh\ncase "$1" in seedids) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef" ;; seed) echo "ALL CHECKS PASSED" ;; esac\n' > "$rl/roms-check.sh"
 romlaunch() { # FAKE_BUG in the environment
-    rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json" "$rl/state.json.told"
+    rm -rf "$rl/work" "$rl/home/.var" "$rl/state.json" "$rl/state.json.told" "$rl/cgroup"
+    # A's scope's cgroup as the kernel shows it (RUY-1667): a directory with an empty cgroup.procs, which the check
+    # writes the joined pid into (FAKE_BUG=no_cgroup_dir: the scope's cgroup is gone).
+    if [ "${FAKE_BUG:-}" != no_cgroup_dir ]; then
+        mkdir -p "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope"
+        : > "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope/cgroup.procs"
+    fi
+    FAKE_CGROUP="$rl/cgroup" PLAT_CGROUP_ROOT="$rl/cgroup" \
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
         PLAT_HELD_WAIT=2 PLAT_RESTART_WAIT=0 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
 }
@@ -5913,6 +5930,8 @@ for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789a
     expect_contains "platform romlaunch: $want" "$out" "$want"
 done
 expect_lacks "platform romlaunch: no FAIL when all is well" "$out" "FAIL"
+expect_contains "platform romlaunch: the joined pid is in A's scope's cgroup.procs" \
+    "$(cat "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope/cgroup.procs")" "4321"
 out="$(FAKE_BUG=early romlaunch)"
 expect_contains "platform romlaunch: a record before the first call is held at once" "$out" "PASS: the record came before A's first call"
 expect_contains "platform romlaunch: early passes" "$out" "ALL CHECKS PASSED"
@@ -5923,7 +5942,9 @@ for case in "only_grants:FAIL: LaunchItem with the only candidate" \
     "item_flatpak:FAIL: ListRunning has no rom:" \
     "second_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
     "ended:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope ended, 0 grant(s) dropped'" \
-    "no_join:FAIL: AttachProcessesToUnit of '0'" \
+    "no_pid:FAIL: joining pid '0' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" \
+    "no_join:FAIL: joining pid '4321' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope (cgroup '')" \
+    "no_cgroup_dir:FAIL: joining pid '4321' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope (cgroup '/user.slice" \
     "no_end:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
     "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" "run_lost:FAIL: ListRunning lost" \
     "no_regrant:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-platform: 1, want 2" \
@@ -6948,6 +6969,9 @@ ii_root="$ii/root"
 mkdir -p "$ii_root/repo/refs/heads/app/$ii_app/x86_64" "$ii_root/app/$ii_app/x86_64/stable/c0/files/bin" "$ii_root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files"
 echo c0 > "$ii_root/repo/refs/heads/app/$ii_app/x86_64/stable"; echo x > "$ii_root/app/$ii_app/x86_64/stable/c0/files/bin/rom-manager"
 printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$ii_root/repo/config"
+# The image copy's exported desktop entry: Library1's title is its Name= (RUY-1667), not what `flatpak list` prints.
+mkdir -p "$ii_root/exports/share/applications"
+printf '[Desktop Entry]\nName=ROM Manager\nName[de]=ROM-Verwaltung\nExec=rom-manager\nType=Application\n' > "$ii_root/exports/share/applications/$ii_app.desktop"
 # The conf and the manager door's list are the repository's own files (the checks read them as the image has them).
 sed "s|^Path=.*|Path=$ii_root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$ii/ruyaos.conf"
 cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-apps"
@@ -6980,15 +7004,19 @@ if tool == "flatpak":
     image = "--installation=ruyaos" in args
     if verb == "list":
         if image and "--columns=ref" in args:
-            refs = ["runtime/org.fedoraproject.KDE6Platform/x86_64/f44", "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44",
-                    "runtime/org.ruyaos.Platform/x86_64/0", "app/%s/x86_64/stable" % APP]
+            # What `flatpak list --columns=ref` really prints: id/arch/branch, with no app/ or runtime/ prefix (RUY-1667).
+            refs = ["org.fedoraproject.KDE6Platform/x86_64/f44", "org.fedoraproject.Platform.GL.default/x86_64/f44",
+                    "org.ruyaos.Platform/x86_64/0", "%s/x86_64/stable" % APP]
             if "list_missing" in bugs:
                 refs.pop(1)
             if "list_extra" in bugs:
-                refs.append("runtime/org.example.Extra/x86_64/1")
+                refs.append("org.example.Extra/x86_64/1")
+            if "list_prefixed" in bugs:
+                refs = [("app/" if r.startswith(APP) else "runtime/") + r for r in refs]
             print("\n".join(refs))
         elif image:
-            print(APP + "\tROM Manager")
+            # The installation has no appstream data: the name falls back to the id's last part (RUY-1667).
+            print(APP + "\tRomManager")
         elif flag("dup"):
             print(APP + "\t" + REMOTE_SESS)
         sys.exit(0)
@@ -7207,6 +7235,10 @@ for case in "no_image:FAIL: $ii_app is not in the image's installation" "install
     out="$(FAKE_BUG="${case%%:*}" ii_env bash "$here/vm-session-check.sh" duplicate-id)"
     expect_contains "duplicate-id: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
+mv "$ii_root/exports/share/applications/$ii_app.desktop" "$ii/desktop.away"
+ii_reset
+expect_contains "duplicate-id: an image copy without a desktop entry FAILs" "$(ii_env bash "$here/vm-session-check.sh" duplicate-id)" "FAIL: no Name= in $ii_root/exports/share/applications/$ii_app.desktop"
+mv "$ii/desktop.away" "$ii_root/exports/share/applications/$ii_app.desktop"
 grep -q 'fp_ran_from "\$dir/info" "\$image_app" "\$image_root"' "$here/vm-session-check.sh" && grep -q 'dup_listed "\$image_app" "\$image_title"' "$here/vm-session-check.sh" \
     && pass "duplicate-id judges with fp_ran_from and dup_listed" || fail "vm-session-check.sh duplicate-id does not use fp_ran_from and dup_listed"
 
@@ -7214,7 +7246,7 @@ grep -q 'fp_ran_from "\$dir/info" "\$image_app" "\$image_root"' "$here/vm-sessio
 imginst() { ii_reset; ii_env bash "$here/vm-platform-check.sh" imageinst; }
 out="$(imginst)"
 for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_root" "PASS: the installation has no remote" "PASS: its repo/config names no remote" "PASS: it ships no overrides/" \
-    "PASS: it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: app/$ii_app/x86_64/stable runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0" \
+    "PASS: it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: org.fedoraproject.KDE6Platform/x86_64/f44 org.fedoraproject.Platform.GL.default/x86_64/f44 org.ruyaos.Platform/x86_64/0 $ii_app/x86_64/stable" \
     "PASS: $ii_root is system_u:object_r:lib_t:s0" "PASS: $ii_root/app/$ii_app/current is system_u:object_r:lib_t:s0" "PASS: Launch $ii_app: ruya-app-ruya-p1-$ii_app.service" \
     "info: [Instance] app-path=$ii_root/app/$ii_app/x86_64/stable/c0/files" "info: [Instance] extra-args=(none)" "info: [Instance] original-app-path=(none)" \
     "PASS: app-path is below $ii_root/app/$ii_app/" "PASS: runtime-path is below $ii_root/runtime/" "PASS: /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid 4242)" \
@@ -7231,6 +7263,7 @@ expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
 out="$(FAKE_BUG=shadow_loses imginst)"
 expect_contains "platform imageinst: an image runtime that wins is recorded as well" "$out" "PASS: h.2: the image's own runtime wins"
 for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'" "list_missing:FAIL: flatpak list --installation=ruyaos: '" "list_extra:FAIL: flatpak list --installation=ruyaos: '" \
+    "list_prefixed:FAIL: flatpak list --installation=ruyaos: 'app/$ii_app/x86_64/stable runtime/" \
     "label:FAIL: $ii_root/app is 'system_u:object_r:unlabeled_t:s0', want a lib_t label" "launch_fail:FAIL: Launch of $ii_app" "no_record:FAIL: no instance record of $ii_app" \
     "app_var:FAIL: the instance's record: app-path is '/var/lib/flatpak/app/$ii_app/" "runtime_var:FAIL: runtime-path is '/var/lib/flatpak/runtime/" "no_qmldir:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox" \
     "no_child:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox (child pid 'none'" "ctx_host:FAIL: the app's effective context grants what the global override withdraws: filesystem host" \

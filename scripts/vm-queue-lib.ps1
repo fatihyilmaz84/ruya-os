@@ -14,18 +14,35 @@
 # after such a mode would find nobody signed in: Get-QueueOrderWarnings names the pair (RUY-1318). The lint checks every
 # named mode is in `# modes:`.
 #
+# Needs no-profile. A script whose modes need an EMPTY profile store (they create and delete their own profiles) says so,
+# `# needs: no-profile check` (RUY-1667). vm-queue.ps1 runs those checks first and signs the profile in afterwards:
+# Get-QueueOrder puts them before every other check. A mode cannot need both a profile and none (the lint checks).
+#
 # The .play files. vm-play-check.sh and vm-library-check.sh play need the sample package and
 # ruya-pack on the guest (scripts/play-vm-files.sh builds both into output\play-vm).
 
-# The one command that builds them (root: its podman and dnf steps need it). docs/dev-setup.md quotes
-# this string, and lint-vm-checks.ps1 checks that it does.
-$script:PlayCommand = "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS/scripts/play-vm-files.sh"
+# A drive path as WSL sees it: D:\dev\RuyaOS-worktrees\RUY-1 is /mnt/d/dev/RuyaOS-worktrees/RUY-1.
+function ConvertTo-WslPath([string]$Path) {
+    if ($Path -notmatch '^([A-Za-z]):[\\/]*(.*?)[\\/]*$') { throw "not a drive path: $Path" }
+    $rest = $Matches[2] -replace '\\', '/'
+    return "/mnt/$($Matches[1].ToLower())" + $(if ($rest) { "/$rest" } else { "" })
+}
+
+# The one command that builds the .play files (root: its podman and dnf steps need it), for the checkout $Repo: a queue
+# run from a worktree reads output\play-vm of that worktree, so the command must build there (RUY-1667).
+# docs/dev-setup.md quotes the command of the main checkout, and lint-vm-checks.ps1 checks that it does.
+function Get-PlayCommand([string]$Repo) {
+    return "wsl -d FedoraLinux-44 -u root bash $(ConvertTo-WslPath $Repo)/scripts/play-vm-files.sh"
+}
 
 # The C samples' binaries (RUY-1531): the image has no compiler, so scripts/sample-vm-files.sh builds samples/rom-reader
-# (vm-platform-check.sh rom-reader) and samples/chip8 (RUY-1534) into output\sample-vm. The queue copies each that exists
-# to /root/; the check itself says SKIPPED (exit 2) without its binary, so the queue never skips on their account.
-# docs/dev-setup.md quotes this string, and lint-vm-checks.ps1 checks that it does.
-$script:SampleCommand = "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS/scripts/sample-vm-files.sh"
+# (vm-platform-check.sh rom-reader) and samples/chip8 (RUY-1534) into output\sample-vm of the checkout $Repo (RUY-1667:
+# the queue copies from the checkout it runs in). The queue copies each that exists to /root/; the check itself says
+# SKIPPED (exit 2) without its binary, so the queue never skips on their account.
+# docs/dev-setup.md quotes the command of the main checkout, and lint-vm-checks.ps1 checks that it does.
+function Get-SampleCommand([string]$Repo) {
+    return "wsl -d FedoraLinux-44 -u root bash $(ConvertTo-WslPath $Repo)/scripts/sample-vm-files.sh"
+}
 
 # The modes a script lists in its `# modes:` line; $null when it has no such line.
 function Get-VmModes([string]$Path) {
@@ -40,11 +57,12 @@ function Get-VmModes([string]$Path) {
 }
 
 # The preconditions a script declares in its header, one `# needs: <keyword> <mode>... | all` line each
-# (RUY-1163). The only keyword is `profile`: the queue signs a profile in (vm-goto.ps1 home) before it runs
-# a check that lists its mode, or `all`. A line that cannot be read is not guessed at: its entry carries
+# (RUY-1163). Two keywords: `profile`: the queue signs a profile in (vm-goto.ps1 home) before it runs
+# a check that lists its mode, or `all`; `no-profile` (RUY-1667): the mode needs an empty profile store, so the queue runs
+# it before it signs the profile in (Get-QueueOrder). A line that cannot be read is not guessed at: its entry carries
 # `error`, and the lint fails on it. Returns an array of
 # @{ keyword; modes = <listed modes>; all = <bool>; error = <text or $null> } (wrap the call in @()).
-$script:VmNeedKeywords = @("profile")
+$script:VmNeedKeywords = @("profile", "no-profile")
 function Get-VmNeeds([string]$Path) {
     $found = New-Object System.Collections.Generic.List[object]
     $seen = @{}
@@ -52,7 +70,7 @@ function Get-VmNeeds([string]$Path) {
         if ($l -notmatch '^#\s*needs:\s*(.*?)\s*$') { continue }
         $t = @($Matches[1] -split '\s+' | Where-Object { $_ })
         $n = @{ keyword = ""; modes = @(); all = $false; error = $null }
-        if ($t.Count -eq 0) { $n.error = "no keyword (want '# needs: profile <mode> ...' or '# needs: profile all')" }
+        if ($t.Count -eq 0) { $n.error = "no keyword (want '# needs: profile <mode> ...' or '# needs: profile all', or the same with no-profile)" }
         else {
             $n.keyword = $t[0]
             $rest = @($t | Select-Object -Skip 1)
@@ -79,20 +97,41 @@ function Get-VmNeedsProblems([string]$Path) {
         $unlisted = @($n.modes | Where-Object { $null -eq $listed -or $_ -notin $listed })
         if ($unlisted) { $out.Add("'# needs: $($n.keyword)' names a mode that '# modes:' does not list: $($unlisted -join ' ')") }
     }
+    # a mode cannot need a signed-in profile and an empty store at once (RUY-1667)
+    $with = @(Get-VmNeeds $Path | Where-Object { $_.keyword -eq "profile" -and -not $_.error }) | Select-Object -First 1
+    $without = @(Get-VmNeeds $Path | Where-Object { $_.keyword -eq "no-profile" -and -not $_.error }) | Select-Object -First 1
+    if ($with -and $without) {
+        $both = @($listed | Where-Object { ($with.all -or $_ -in $with.modes) -and ($without.all -or $_ -in $without.modes) })
+        if ($both) { $out.Add("'# needs: profile' and '# needs: no-profile' both name: $($both -join ' ')") }
+    }
     return $out.ToArray()
 }
 
-# Does this check need a signed-in profile? $Check is "<script> [mode ...]". A bare call runs the script's
-# default mode. The one place the queue decides it: the script's own `# needs: profile` line.
-function Get-CheckNeedsProfile([string]$Check, [string]$ScriptsDir) {
+# Does this check have the need $Keyword (`profile` or `no-profile`)? $Check is "<script> [mode ...]". A bare call runs the
+# script's default mode. The one place the queue decides it: the script's own `# needs:` line.
+function Get-CheckNeeds([string]$Check, [string]$ScriptsDir, [string]$Keyword) {
     $parts = @($Check -split "\s+" | Where-Object { $_ })
     $path = Join-Path $ScriptsDir $parts[0]
     if (-not $parts[0].EndsWith(".sh") -or -not (Test-Path $path)) { return $false }
-    $need = @(Get-VmNeeds $path | Where-Object { $_.keyword -eq "profile" -and -not $_.error }) | Select-Object -First 1
+    $need = @(Get-VmNeeds $path | Where-Object { $_.keyword -eq $Keyword -and -not $_.error }) | Select-Object -First 1
     if (-not $need) { return $false }
     if ($need.all) { return $true }
     $mode = if ($parts.Count -ge 2) { $parts[1] } else { (Get-VmDispatchedModes $path).default }
     return [bool]$mode -and ($mode -in $need.modes)
+}
+
+# Does this check need a signed-in profile? ($Check is "<script> [mode ...]".)
+function Get-CheckNeedsProfile([string]$Check, [string]$ScriptsDir) { return Get-CheckNeeds $Check $ScriptsDir "profile" }
+
+# Does this check need an empty profile store (`# needs: no-profile`, RUY-1667)?
+function Get-CheckNeedsNoProfile([string]$Check, [string]$ScriptsDir) { return Get-CheckNeeds $Check $ScriptsDir "no-profile" }
+
+# The order the queue runs the checks in (RUY-1667): the checks that need an empty profile store first, the rest after
+# them, each group in the order given. vm-queue.ps1 signs the profile in between the two.
+function Get-QueueOrder([string[]]$Checks, [string]$ScriptsDir) {
+    $empty = @($Checks | Where-Object { Get-CheckNeedsNoProfile $_ $ScriptsDir })
+    $rest = @($Checks | Where-Object { -not (Get-CheckNeedsNoProfile $_ $ScriptsDir) })
+    return @($empty + $rest)
 }
 
 # The modes a script lists in its `# signs-out:` lines (RUY-1318); an empty array when it has none.
@@ -376,10 +415,10 @@ function Get-CheckSkip([string]$Check, [string]$ScriptsDir, [string]$Repo) {
     }
     $play = Get-PlayVmFiles $Repo
     if ((Test-PlayCheck $name $mode) -and -not $play.ready) {
-        return "build the sample first (output\play-vm\hello-play-native.play.zip and ruya-pack): $($script:PlayCommand)"
+        return "build the sample first (output\play-vm\hello-play-native.play.zip and ruya-pack): $(Get-PlayCommand $Repo)"
     }
     if ($name -eq "vm-play-check.sh" -and $mode -in @("launch-windows", "bundled") -and -not $play.windows) {
-        return "build the Windows sample first (output\play-vm\hello-play-wine.play.zip, needs mingw64-gcc and mingw32-gcc in WSL): $($script:PlayCommand)"
+        return "build the Windows sample first (output\play-vm\hello-play-wine.play.zip, needs mingw64-gcc and mingw32-gcc in WSL): $(Get-PlayCommand $Repo)"
     }
     return $null
 }

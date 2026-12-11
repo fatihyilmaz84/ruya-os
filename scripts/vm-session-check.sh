@@ -27,7 +27,7 @@
 # installs into /var, from a local repository, a fixture under the id of the image's own app ($image_app), launches
 # that id through Session1 and reads the instance's record (lib/vm-flatpak-rt.sh, fp_*): PASS when its app-path is
 # below the image installation's app/<id>/ (the image's copy runs, not the one in /var), the fixture's marker file was
-# never written, and Library1's ListItems holds the id once, with the image copy's title (dup_listed). Removes the
+# never written, and Library1's ListItems holds the id once, with the image copy's title (the Name= of its exported desktop entry, as Library1 reads it; dup_listed). Removes the
 # fixture and its remote at the end; the image's app is never touched.
 # `kill` (RUY-736) runs a test app that ignores SIGTERM (it and a child it forks): Stop leaves it running,
 # Kill ends it within 2 s with AppExited "killed" (no "Failed to kill unit" line: the gone unit is not
@@ -988,8 +988,11 @@ restart)
     wait_unit_gone "$user" "$inst2" 30
     out="$(launch_item "flatpak:$sleeper" "$pid")"; inst_item="$(echo "$out" | unit_of)"
     [ -n "$inst_item" ] && ok "LaunchItem flatpak:$sleeper launches as Launch does ($inst_item)" || bad "LaunchItem after the stop: $out"
-    stop_app "$inst_item" >/dev/null
-    wait_unit_gone "$user" "$inst_item" 30
+    # A failed LaunchItem has no unit: nothing to stop or wait for (its FAIL above says why; "Failed to mangle name" hid it).
+    if [ -n "$inst_item" ]; then
+        stop_app "$inst_item" >/dev/null
+        wait_unit_gone "$user" "$inst_item" 30
+    fi
 
     echo "--- Stop, then Launch at once (T-340): no already-running, no taken unit name"
     out="$(launch "$sleeper" "$pid")"; inst4="$(echo "$out" | unit_of)"
@@ -1409,7 +1412,12 @@ duplicate-id)
     [ -n "$image_root" ] && flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 \
         && ok "$image_app is installed in the image's installation ($image_root)" \
         || { bad "$image_app is not in the image's installation ($image_conf '$image_root'): an image with RUY-1368's installation is needed"; exit 1; }
-    image_title="$(flatpak list --installation=ruyaos --app --columns=application,name | awk -F'\t' -v a="$image_app" '$1 == a { print $2 }')"
+    # The title Library1 shows: the Name= of the image copy's exported desktop entry (the service's own source, flatpak.rs
+    # desktop_entry_in; `flatpak list --columns=name` falls back to the id's last part, the installation has no appstream data).
+    image_desktop="$image_root/exports/share/applications/$image_app.desktop"
+    image_title="$(sed -n 's/^Name=//p' "$image_desktop" 2>/dev/null | head -n 1)"
+    [ -n "$image_title" ] && ok "the image copy's title is '$image_title' (Name= of $image_desktop)" \
+        || { bad "no Name= in $image_desktop: the title Library1 shows cannot be told"; exit 1; }
     last_profile
     home="$(getent passwd "$user" | cut -d: -f6)"
     ran="$home/.var/app/$image_app/data/duplicate-id-ran"
