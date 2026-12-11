@@ -1,0 +1,216 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-11-12T19:20:00Z"
+ },
+ "title": "RuyaOS Controller Ownership",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Foreign pad toast · 1080p"
+  },
+  "Switch-1080.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Switch to Ada? · 1080p"
+  },
+  "Switch-game-1080.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Prompt over a running game · 1080p"
+  },
+  "Takeover-1080.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Use this controller for Player One? · 1080p"
+  },
+  "Takeover-pin-1080.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Takeover, PIN-protected profile · 1080p"
+  },
+  "Pin-error-1080.dc.html": {
+   "x": 10000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "PIN pad, wrong PIN · 1080p"
+  },
+  "Picker-1080.dc.html": {
+   "x": 12000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Unknown pad: Who's playing? · 1080p"
+  },
+  "Toast-error-1080.dc.html": {
+   "x": 0,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Error: AssignPad failed · 1080p"
+  },
+  "Toast-tr-1080.dc.html": {
+   "x": 2000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Foreign pad toast · Turkish · 1080p"
+  },
+  "Switch-tr-1080.dc.html": {
+   "x": 4000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Switch · Turkish · 1080p"
+  },
+  "Takeover-tr-1080.dc.html": {
+   "x": 6000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Takeover · Turkish · 1080p"
+  },
+  "Takeover-pin-tr-1080.dc.html": {
+   "x": 8000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Takeover with PIN · Turkish · 1080p"
+  },
+  "Pin-error-tr-1080.dc.html": {
+   "x": 10000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "PIN pad, wrong PIN · Turkish · 1080p"
+  },
+  "Takeover-ember-1080.dc.html": {
+   "x": 12000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Takeover · Ember theme · 1080p"
+  },
+  "Toast-720.dc.html": {
+   "x": 0,
+   "y": 3000,
+   "w": 1280,
+   "h": 720,
+   "title": "Foreign pad toast · 720p"
+  },
+  "Switch-720.dc.html": {
+   "x": 1360,
+   "y": 3000,
+   "w": 1280,
+   "h": 720,
+   "title": "Switch · 720p"
+  },
+  "Takeover-720.dc.html": {
+   "x": 2720,
+   "y": 3000,
+   "w": 1280,
+   "h": 720,
+   "title": "Takeover · 720p"
+  },
+  "Takeover-pin-720.dc.html": {
+   "x": 4080,
+   "y": 3000,
+   "w": 1280,
+   "h": 720,
+   "title": "Takeover with PIN · 720p"
+  },
+  "Pin-error-720.dc.html": {
+   "x": 5440,
+   "y": 3000,
+   "w": 1280,
+   "h": 720,
+   "title": "Wrong PIN · 720p"
+  },
+  "Takeover-tr-720.dc.html": {
+   "x": 6800,
+   "y": 3000,
+   "w": 1280,
+   "h": 720,
+   "title": "Takeover · Turkish · 720p"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Switch-1080.dc.html",
+  "Switch-game-1080.dc.html",
+  "Takeover-1080.dc.html",
+  "Takeover-pin-1080.dc.html",
+  "Pin-error-1080.dc.html",
+  "Picker-1080.dc.html",
+  "Toast-error-1080.dc.html",
+  "Toast-tr-1080.dc.html",
+  "Switch-tr-1080.dc.html",
+  "Takeover-tr-1080.dc.html",
+  "Takeover-pin-tr-1080.dc.html",
+  "Pin-error-tr-1080.dc.html",
+  "Takeover-ember-1080.dc.html",
+  "Toast-720.dc.html",
+  "Switch-720.dc.html",
+  "Takeover-720.dc.html",
+  "Takeover-pin-720.dc.html",
+  "Pin-error-720.dc.html",
+  "Takeover-tr-720.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -300,
+   "text": "Who drives the UI (RUY-38, 06 §11.3) · 1080p",
+   "kind": "title1",
+   "maxW": 13920
+  },
+  "t2": {
+   "x": 0,
+   "y": 1200,
+   "text": "Error, Turkish and a theme check · 1080p",
+   "kind": "title1",
+   "maxW": 13920
+  },
+  "t3": {
+   "x": 0,
+   "y": 2700,
+   "text": "720p (u = 0.667)",
+   "kind": "title1",
+   "maxW": 8080
+  },
+  "s1": {
+   "x": 14100,
+   "y": 0,
+   "w": 720,
+   "size": "m",
+   "fill": "blue",
+   "text": "Numbers live in RUY-38 (lead comment 'Design: ownership prompts'). Toast = Toasts v2 (RUY-412), info, the foreign pad's family icon in the badge. Dialogs = the Dialog card (PowerConfirm geometry) with a pad line and a 120 u avatar above the title. The prompt is answered by the pad that raised it (its glyphs in the hint bar: here an Xbox pad, A and B), the owner pads and the keyboard. Switch: Cancel has focus first. Takeover: the action has focus first (the console has no other pad), Back = Not now."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": "1794501475-74c3",
+   "copiedAt": "2026-11-12T19:20:00Z"
+  }
+ ]
+}

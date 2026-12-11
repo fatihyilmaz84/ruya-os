@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apps section and ROM Manager</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ri{font-family:var(--font-icons);font-size:40px;line-height:1;display:inline-block;width:1em;text-align:center;font-style:normal;font-weight:400;flex:0 0 auto;font-feature-settings:"liga" 0}
+.ri.f{font-family:var(--font-iconsfilled)}
+.ri.l{font-size:64px}
+.ri.s{font-size:32px}
+.warn{color:var(--warningText)}
+.err{color:var(--errorText)}
+.ok{color:var(--toastSuccess)}
+.abs{position:absolute}
+.heroart{position:absolute;inset:0;background:
+ radial-gradient(ellipse 50% 60% at 72% 30%, #d07a3a, transparent 70%),
+ radial-gradient(ellipse 60% 50% at 25% 75%, #1f3d6e, transparent 75%),
+ linear-gradient(140deg, #2b1f3f 0%, #142033 60%, #0a0f1c 100%);filter:blur(48px);transform:scale(1.1)}
+.nav{position:absolute;left:96px;top:54px;height:92px;border-radius:46px;padding:0 8px;display:flex;align-items:center;gap:4px;box-sizing:border-box}
+.nav .p{position:relative;display:flex;align-items:center;justify-content:center;height:76px;border-radius:38px;padding:0 36px;font-size:30px;white-space:nowrap}
+.nav .p.cur{background:var(--primaryFill);color:var(--onPrimary);font-weight:600}
+.nav .p.ico{padding:0;width:76px}
+.nav .p.fo{background:var(--focusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+.nbadge{position:absolute;top:-6px;right:-6px;min-width:32px;height:32px;padding:0 8px;box-sizing:border-box;border-radius:16px;background:var(--primaryFill);color:var(--onPrimary);font-size:20px;font-weight:600;display:flex;align-items:center;justify-content:center;line-height:1;box-shadow:0 0 0 1px var(--glassBorder)}
+.tray{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;gap:36px;color:var(--text)}
+.chip{display:flex;align-items:center;gap:8px;font-size:30px;white-space:nowrap}
+.prof{display:flex;align-items:center;gap:16px}
+.av{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:300;color:#f2f4f8;background:#d9483a;box-shadow:0 0 0 1px var(--glassBorder)}
+.pname{font-size:30px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clock{font-size:34px;font-weight:600}
+.ptitle{position:absolute;left:96px;top:164px;margin:0;white-space:nowrap}
+.gclip{position:absolute;left:92px;top:226px;width:1736px;height:736px;overflow:hidden}
+.grid{padding:32px;display:grid;grid-template-columns:repeat(4, 400px);gap:24px;box-sizing:border-box}
+.card{position:relative;width:400px;height:225px;border-radius:18px;overflow:hidden;flex:0 0 auto}
+.card.f{transform:scale(1.08);outline:4px solid var(--focusRing);outline-offset:7px;z-index:2;box-shadow:0 20px 50px rgba(0,0,0,calc(.45 * var(--shadowStrength)))}
+.card.pk{opacity:var(--peekOpacity)}
+.card .cc{position:absolute;left:0;right:0;bottom:0;height:72px;padding:0 20px;display:flex;align-items:center;font-size:24px;font-weight:600;color:#f2f4f8;background:linear-gradient(0deg,#05070dd9,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aicon{position:absolute;left:136px;top:26px;width:128px;height:128px;border-radius:32px;display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:700;color:#05070d;background:linear-gradient(160deg,#ffffff,#d9dde8);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.mono{position:absolute;left:0;right:0;top:20px;text-align:center;font-size:96px;font-weight:300;color:#f2f4f8}
+.cbadge{position:absolute;left:16px;top:16px;display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:18px;font-size:20px;font-weight:600;letter-spacing:.04em;background:var(--toastBackground);white-space:nowrap}
+.cbadge.run{color:var(--toastSuccess);box-shadow:inset 4px 0 0 var(--toastSuccess)}
+.cbadge.wb{color:var(--toastWarning);box-shadow:inset 4px 0 0 var(--toastWarning)}
+.t1{background:linear-gradient(150deg,#5a6fe0 0%,#2b3a8a 55%,#121838 100%)}
+.t2{background:linear-gradient(150deg,#e0735a 0%,#8a2f3a 55%,#2a1018 100%)}
+.t3{background:linear-gradient(150deg,#3fb58a 0%,#1f6a54 55%,#0c2a22 100%)}
+.t4{background:linear-gradient(150deg,#9a6fe0 0%,#4f2f8a 55%,#1d1238 100%)}
+.t5{background:linear-gradient(150deg,#e0b65a 0%,#8a6a2f 55%,#2a2010 100%)}
+.t6{background:linear-gradient(150deg,#5ab8e0 0%,#2f6a8a 55%,#10222a 100%)}
+.t7{background:linear-gradient(150deg,#e05aa8 0%,#8a2f6a 55%,#2a1022 100%)}
+.t8{background:linear-gradient(150deg,#8a94a8 0%,#4a5266 55%,#1a1e28 100%)}
+.g1{background:radial-gradient(ellipse 50% 45% at 75% 25%, #ffe08a, transparent 70%),linear-gradient(170deg,#4fb0e8 0%,#3a8a5a 50%,#1d3a2a 100%)}
+.g2{background:radial-gradient(ellipse 40% 50% at 30% 30%, #ff9a6a, transparent 70%),linear-gradient(160deg,#6a2a6a 0%,#2a1a4a 60%,#0e0a1e 100%)}
+.g3{background:radial-gradient(ellipse 40% 40% at 70% 60%, #9af0ff, transparent 70%),linear-gradient(200deg,#1a4a8a 0%,#0e2448 60%,#060c1e 100%)}
+.g4{background:radial-gradient(ellipse 45% 40% at 40% 70%, #ffd06a, transparent 70%),linear-gradient(140deg,#a83a2a 0%,#5a1e1a 60%,#1e0a08 100%)}
+.g5{background:radial-gradient(ellipse 50% 50% at 60% 30%, #c8ff9a, transparent 70%),linear-gradient(160deg,#3a7a3a 0%,#1e4a2a 60%,#0a1e10 100%)}
+.g6{background:radial-gradient(ellipse 40% 50% at 30% 40%, #ffb0e0, transparent 70%),linear-gradient(170deg,#7a4ab0 0%,#3a2a6a 60%,#140e2a 100%)}
+.g7{background:radial-gradient(ellipse 50% 40% at 70% 70%, #ffffff, transparent 60%),linear-gradient(180deg,#8ab0d0 0%,#4a6a8a 60%,#1a2a3a 100%)}
+.g8{background:radial-gradient(ellipse 40% 40% at 50% 40%, #ffa040, transparent 70%),linear-gradient(150deg,#3a2a1a 0%,#1e140a 70%,#0a0604 100%)}
+.empty{position:absolute;left:96px;right:96px;top:258px;height:704px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;text-align:center}
+.empty .msg{font-size:30px;line-height:1.3;max-width:1100px;color:var(--textDim)}
+.empty .note{font-size:24px;line-height:1.25;max-width:1100px;color:var(--text)}
+.menu{position:absolute;width:560px;border-radius:32px;padding:36px 16px 16px;box-sizing:border-box;display:flex;flex-direction:column}
+.mtitle{font-size:34px;font-weight:600;line-height:41px;height:41px;padding:0 36px;margin-bottom:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrows{display:flex;flex-direction:column;gap:8px}
+.mrow{display:flex;align-items:center;gap:16px;height:76px;border-radius:38px;padding:0 36px;font-size:30px;box-sizing:border-box;white-space:nowrap}
+.mdiv{height:1px;background:var(--glassBorder);margin:1px 36px}
+.hints{position:absolute;left:96px;top:986px}
+.hshade{position:absolute;left:0;right:0;top:898px;bottom:0;background:linear-gradient(180deg, transparent 0, color-mix(in srgb, var(--heroScrim) 70%, transparent) 44px, var(--background) 88px)}
+.hdr{position:absolute;left:96px;top:258px;width:960px;display:flex;flex-direction:column}
+.badges{display:flex;gap:8px;height:36px}
+.dev{font-size:30px;line-height:36px;margin-top:16px}
+.ctl{display:flex;align-items:center;gap:8px;height:40px;margin-top:8px;font-size:24px}
+.summ{font-size:30px;line-height:40px;margin-top:16px;max-width:960px}
+.btns{display:flex;gap:24px;margin-top:32px;align-items:center}
+.btns .rw-btn{min-width:280px;padding:0 48px;box-sizing:border-box}
+.gearb{width:84px;height:84px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);flex:0 0 auto}
+.gearb.fo{background:var(--focusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+.dimb{opacity:var(--disabledOpacity)}
+.stat{font-size:24px;line-height:29px;margin-top:16px;display:flex;align-items:center;gap:8px}
+.gart{position:absolute;left:1120px;top:258px;width:704px;height:396px;border-radius:18px;overflow:hidden}
+.sect{position:absolute;left:96px;top:718px;margin:0}
+.act{position:absolute;left:96px;top:775px;width:1728px;height:176px;border-radius:32px;display:flex;align-items:center;gap:96px;padding:0 48px;box-sizing:border-box}
+.act .k{font-size:24px}
+.act .v{font-size:48px;font-weight:600;line-height:1.2}
+.pane{position:absolute;left:96px;top:258px;width:1100px;display:flex;flex-direction:column;gap:16px}
+.rw-row .two .det.warn{color:var(--warningText)}
+.vchev{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.glabel{font-size:24px;font-weight:600;line-height:29px;margin-top:20px;padding:0 36px}
+.sheet{position:absolute;left:462px;width:996px;box-sizing:border-box}
+.sheet .sub{font-size:30px;margin-top:-8px;margin-bottom:8px}
+.prows{display:flex;flex-direction:column;gap:16px;width:900px}
+.snote{font-size:24px;line-height:29px;padding:0 36px}
+.tabs{position:absolute;left:96px;top:54px;height:92px;border-radius:46px;padding:0 8px;display:flex;align-items:center;gap:4px;box-sizing:border-box}
+.tabs .p{display:flex;align-items:center;justify-content:center;height:76px;border-radius:38px;padding:0 36px;font-size:30px;white-space:nowrap}
+.tabs .p.cur{background:var(--primaryFill);color:var(--onPrimary);font-weight:600}
+.rmcount{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;font-size:30px}
+.sclip{position:absolute;left:64px;top:226px;width:1792px;height:736px;overflow:hidden}
+.sgrid{padding:32px;display:grid;grid-template-columns:repeat(4, 400px);gap:36px;box-sizing:border-box}
+.stile{position:relative;width:400px;height:260px;border-radius:18px;overflow:hidden}
+.stile.f{transform:scale(1.08);outline:4px solid var(--focusRing);outline-offset:7px;z-index:2;box-shadow:0 20px 50px rgba(0,0,0,calc(.45 * var(--shadowStrength)))}
+.stile.pk{opacity:var(--peekOpacity)}
+.stile .fade{position:absolute;left:0;right:0;bottom:0;height:150px;background:linear-gradient(0deg,#05070dd9,transparent)}
+.stile .tx{position:absolute;left:24px;right:24px;bottom:20px;display:flex;flex-direction:column;gap:4px;color:#f2f4f8}
+.stile .nm{font-size:34px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stile .sb{font-size:24px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.defrow{position:absolute;left:96px;top:258px;width:900px}
+.scount{position:absolute;left:1032px;top:258px;height:84px;display:flex;align-items:center;font-size:30px}
+.cclip{position:absolute;left:92px;top:334px;width:1736px;height:628px;overflow:hidden}
+.facts{position:absolute;left:96px;top:775px;width:1728px;display:grid;grid-template-columns:852px 852px;column-gap:24px}
+.fact{height:84px;display:flex;align-items:center;justify-content:space-between;gap:24px;font-size:30px;box-shadow:inset 0 -1px 0 var(--glassBorder)}
+.fact .fv{max-width:470px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.ilist{position:absolute;left:96px;top:258px;width:1100px;display:flex;flex-direction:column;gap:16px}
+.isum{position:absolute;left:1360px;top:258px;width:464px;border-radius:32px;padding:48px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px}
+.isum .k{font-size:24px;font-weight:600}
+.isum .v{font-size:64px;font-weight:300;line-height:1.2;white-space:nowrap}
+.isum .l{font-size:24px;line-height:29px}
+.isum .rw-btn{width:100%;margin-top:16px}
+.ibar{position:relative;height:16px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ibar>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--text)}
+.frozen{position:absolute;inset:0;background:
+ repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 4px, transparent 4px 8px),
+ radial-gradient(ellipse 30% 30% at 50% 45%, #ffe08a, transparent 70%),
+ linear-gradient(180deg,#3a7ad0 0%,#3a7ad0 55%,#3a8a3a 55%,#1e4a1e 100%)}
+.req{position:absolute;left:312px;top:54px;width:1296px;border-radius:32px;padding:48px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px}
+.rhead{display:flex;align-items:center;gap:24px;margin-bottom:20px}
+.ricon{width:76px;height:76px;border-radius:18px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:700;color:#05070d;background:linear-gradient(160deg,#ffffff,#d9dde8)}
+.rhead .tt{font-size:34px;font-weight:600;line-height:41px}
+.rhead .st{font-size:24px;line-height:29px}
+.rrow{display:flex;align-items:center;gap:24px;height:140px;padding:16px;border-radius:32px;box-sizing:border-box;flex:0 0 auto}
+.rrow .rart{width:192px;height:108px;border-radius:18px;flex:0 0 auto;position:relative;overflow:hidden}
+.rrow .rtx{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:8px}
+.rrow .rt{font-size:30px;line-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .rl{font-size:24px;line-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow.pk{opacity:var(--peekOpacity)}
+.rfoot{display:flex;align-items:center;justify-content:space-between;margin-top:8px;font-size:30px}
+.rwarn{display:flex;align-items:center;gap:16px;font-size:24px;line-height:29px;color:var(--warningText);padding:0 16px}
+.rempty{display:flex;flex-direction:column;align-items:center;gap:36px;padding:48px 0;text-align:center}
+.rempty .msg{font-size:30px;line-height:1.3;color:var(--textDim);max-width:1000px}
+.dcard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:1300px;width:1160px;box-sizing:border-box}
+.dcard .ricon{margin-bottom:-12px}
+.dcard .dtitle{font-size:48px;font-weight:600;line-height:1.2}
+.dcard .dnote{font-size:24px;line-height:29px;color:var(--textDim)}
+.dcard .rw-btn{min-width:300px}
+</style>
+</helmet>
+<div class="rw rw-screen" data-theme="{{theme}}" style="position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+
+<div class="rw-backdrop" aria-hidden="true" style="filter:blur(48px);inset:-60px"></div>
+<sc-if value="{{isGame}}" hint-placeholder-val="{{ false }}"><div class="heroart" aria-hidden="true"></div><div class="abs" aria-hidden="true" style="inset:0;background:var(--heroScrim)"></div></sc-if>
+
+<sc-if value="{{showTopbar}}" hint-placeholder-val="{{ true }}">
+<div class="nav rw-glass strong rw-shadow-pill">
+<sc-for list="{{nav}}" as="n" hint-placeholder-count="7">
+<span class="p {{n.cls}}"><sc-if value="{{n.isIcon}}" hint-placeholder-val="{{ false }}"><span class="ri {{n.f}}">{{n.icon}}</span></sc-if><sc-if value="{{n.isText}}" hint-placeholder-val="{{ true }}">{{n.label}}</sc-if><sc-if value="{{n.hasBadge}}" hint-placeholder-val="{{ false }}"><span class="nbadge">{{n.badge}}</span></sc-if></span>
+</sc-for>
+</div>
+<div class="tray">
+<div class="chip"><span class="ri">{{ic.ds}}</span><span class="ri">{{ic.b4}}</span><span>62%</span></div>
+<div class="prof"><span class="av">P</span><span class="pname">Player One</span></div>
+<span class="clock">10:42</span>
+</div>
+</sc-if>
+
+<sc-if value="{{isApps}}" hint-placeholder-val="{{ true }}">
+<h1 class="ptitle t-title">{{c.apps}}</h1>
+<sc-if value="{{hasApps}}" hint-placeholder-val="{{ true }}">
+<div class="gclip"><div class="grid">
+<sc-for list="{{apps}}" as="a" hint-placeholder-count="8">
+<div class="card {{a.art}} {{a.cls}}">
+<span class="aicon">{{a.letter}}</span>
+<sc-if value="{{a.running}}" hint-placeholder-val="{{ false }}"><span class="cbadge run">{{c.runningB}}</span></sc-if>
+<div class="cc">{{a.name}}</div>
+</div>
+</sc-for>
+</div></div>
+</sc-if>
+<sc-if value="{{appsEmpty}}" hint-placeholder-val="{{ false }}">
+<div class="empty"><span class="msg">{{c.appsEmpty}}</span><span class="rw-btn primary is-focus">{{c.openStore}}</span></div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{isGame}}" hint-placeholder-val="{{ false }}">
+<h1 class="ptitle t-title">{{g.title}}</h1>
+<div class="hdr">
+<div class="badges"><sc-for list="{{g.badges}}" as="b" hint-placeholder-count="3"><span class="rw-badge {{b.cls}}">{{b.t}}</span></sc-for></div>
+<div class="dev">{{g.dev}}</div>
+<div class="ctl"><span class="ri">{{ic.pad}}</span><span>{{g.players}}</span></div>
+<div class="summ">{{g.summary}}</div>
+<div class="btns"><span class="rw-btn primary {{g.playCls}}"><span class="{{g.playDim}}">{{g.play}}</span></span><span class="gearb {{g.gearCls}}" aria-label="{{c.gameOptions}}"><span class="ri {{g.gearF}}">{{ic.settings}}</span></span></div>
+<sc-for list="{{g.status}}" as="s" hint-placeholder-count="1"><div class="stat {{s.cls}}"><sc-if value="{{s.icon}}" hint-placeholder-val="{{ false }}"><span class="ri s">{{s.icon}}</span></sc-if><span>{{s.t}}</span></div></sc-for>
+</div>
+<div class="gart {{g.art}}"></div>
+<h2 class="sect t-headline">{{c.activity}}</h2>
+<div class="act rw-glass">
+<div><div class="k">{{c.timePlayed}}</div><div class="v">6 h 20 min</div></div>
+<div><div class="k">{{c.lastPlayed}}</div><div class="v">{{c.yesterday}}</div></div>
+<div><div class="k">{{c.timesPlayed}}</div><div class="v">14</div></div>
+</div>
+</sc-if>
+
+<sc-if value="{{isOptions}}" hint-placeholder-val="{{ false }}">
+<h1 class="ptitle t-display">{{o.title}}</h1>
+<div class="pane">
+<sc-for list="{{o.rows}}" as="r" hint-placeholder-count="2">
+<sc-if value="{{r.isRow}}" hint-placeholder-val="{{ true }}">
+<div class="rw-row rw-glass {{r.cls}}"><div class="two"><span class="lbl">{{r.label}}</span><span class="det {{r.detCls}}">{{r.det}}</span></div><span class="vchev val {{r.valCls}}"><sc-if value="{{r.pre}}" hint-placeholder-val="{{ false }}"><span class="ri">{{r.pre}}</span></sc-if><span>{{r.val}}</span><span class="ri">{{ic.chev}}</span></span></div>
+</sc-if>
+<sc-if value="{{r.isGroup}}" hint-placeholder-val="{{ false }}"><div class="glabel">{{r.text}}</div></sc-if>
+<sc-if value="{{r.isNote}}" hint-placeholder-val="{{ false }}"><div class="rw-note">{{r.text}}</div></sc-if>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{isRm}}" hint-placeholder-val="{{ false }}">
+<div class="tabs rw-glass strong rw-shadow-pill"><sc-for list="{{rm.tabs}}" as="t" hint-placeholder-count="3"><span class="p {{t.cls}}">{{t.label}}</span></sc-for></div>
+<div class="rmcount">{{rm.count}}</div>
+<h1 class="ptitle t-title">{{rm.title}}</h1>
+
+<sc-if value="{{rm.isSystems}}" hint-placeholder-val="{{ true }}">
+<div class="sclip"><div class="sgrid">
+<sc-for list="{{rm.systems}}" as="s" hint-placeholder-count="8">
+<div class="stile {{s.art}} {{s.cls}}"><div class="fade"></div>
+<sc-if value="{{s.badge}}" hint-placeholder-val="{{ false }}"><span class="cbadge wb">{{s.badge}}</span></sc-if>
+<div class="tx"><span class="nm">{{s.name}}</span><span class="sb">{{s.sub}}</span></div></div>
+</sc-for>
+</div></div>
+</sc-if>
+
+<sc-if value="{{rm.isSystem}}" hint-placeholder-val="{{ false }}">
+<div class="defrow rw-row rw-glass {{rm.defCls}}"><span class="lbl">{{c.defaultApp}}</span><span class="vchev val"><span>Snes9x</span><span class="ri">{{ic.chev}}</span></span></div>
+<div class="scount">{{c.sysCount}}</div>
+<div class="cclip"><div class="grid">
+<sc-for list="{{rm.cards}}" as="a" hint-placeholder-count="8">
+<div class="card {{a.art}} {{a.cls}}">
+<sc-if value="{{a.mono}}" hint-placeholder-val="{{ false }}"><span class="mono">{{a.mono}}</span></sc-if>
+<sc-if value="{{a.badge}}" hint-placeholder-val="{{ false }}"><span class="cbadge wb">{{a.badge}}</span></sc-if>
+<div class="cc">{{a.name}}</div>
+</div>
+</sc-for>
+</div></div>
+</sc-if>
+
+<sc-if value="{{rm.isGame}}" hint-placeholder-val="{{ false }}">
+<div class="hdr">
+<div class="badges"><sc-for list="{{rm.g.badges}}" as="b" hint-placeholder-count="3"><span class="rw-badge {{b.cls}}">{{b.t}}</span></sc-for></div>
+<div class="dev">{{rm.g.dev}}</div>
+<div class="summ">{{rm.g.summary}}</div>
+<div class="btns"><sc-for list="{{rm.g.btns}}" as="b" hint-placeholder-count="3"><span class="rw-btn {{b.cls}}">{{b.t}}</span></sc-for></div>
+<div class="stat">{{rm.g.status}}</div>
+</div>
+<div class="gart {{rm.g.art}}"><sc-if value="{{rm.g.mono}}" hint-placeholder-val="{{ false }}"><span class="mono" style="top:120px">{{rm.g.mono}}</span></sc-if></div>
+<h2 class="sect t-headline">{{c.ident}}</h2>
+<div class="facts"><sc-for list="{{rm.g.facts}}" as="f" hint-placeholder-count="4"><div class="fact"><span>{{f.k}}</span><span class="fv {{f.cls}}">{{f.v}}</span></div></sc-for></div>
+</sc-if>
+
+<sc-if value="{{rm.isImport}}" hint-placeholder-val="{{ false }}">
+<div class="ilist">
+<sc-for list="{{rm.irows}}" as="r" hint-placeholder-count="5">
+<sc-if value="{{r.isGroup}}" hint-placeholder-val="{{ false }}"><div class="glabel">{{r.text}}</div></sc-if>
+<sc-if value="{{r.isRow}}" hint-placeholder-val="{{ true }}">
+<div class="rw-row rw-glass {{r.cls}}"><span class="ri {{r.icoCls}}">{{r.icon}}</span><div class="two"><span class="lbl">{{r.label}}</span><span class="det">{{r.det}}</span></div><sc-if value="{{r.toggle}}" hint-placeholder-val="{{ true }}"><span class="rw-toggle {{r.on}}"><i></i></span></sc-if></div>
+</sc-if>
+<sc-if value="{{r.isMsg}}" hint-placeholder-val="{{ false }}"><div class="rw-row unavailable"><span class="lbl">{{r.text}}</span></div></sc-if>
+</sc-for>
+</div>
+<div class="isum rw-glass">
+<span class="k">{{rm.sum.k}}</span><span class="v">{{rm.sum.v}}</span>
+<sc-if value="{{rm.sum.bar}}" hint-placeholder-val="{{ false }}"><div class="ibar"><i style="width:34%"></i></div></sc-if>
+<span class="l">{{rm.sum.l1}}</span><span class="l">{{rm.sum.l2}}</span>
+<span class="rw-btn {{rm.sum.btnCls}}">{{rm.sum.btn}}</span>
+</div>
+</sc-if>
+
+<sc-if value="{{rm.isNoDrive}}" hint-placeholder-val="{{ false }}">
+<div class="empty"><span class="ri l">{{ic.usb}}</span><span class="msg">{{c.noDrive}}</span></div>
+</sc-if>
+
+<sc-if value="{{rm.isSettings}}" hint-placeholder-val="{{ false }}">
+<div class="pane">
+<sc-for list="{{rm.srows}}" as="r" hint-placeholder-count="5">
+<sc-if value="{{r.isGroup}}" hint-placeholder-val="{{ false }}"><div class="glabel">{{r.text}}</div></sc-if>
+<sc-if value="{{r.isNote}}" hint-placeholder-val="{{ false }}"><div class="rw-note">{{r.text}}</div></sc-if>
+<sc-if value="{{r.isRow}}" hint-placeholder-val="{{ true }}">
+<div class="rw-row rw-glass {{r.cls}}"><span class="lbl">{{r.label}}</span><sc-if value="{{r.toggle}}" hint-placeholder-val="{{ false }}"><span class="rw-toggle {{r.on}}"><i></i></span></sc-if><sc-if value="{{r.val}}" hint-placeholder-val="{{ true }}"><span class="val {{r.valCls}}">{{r.val}}</span></sc-if></div>
+</sc-if>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{rm.isEmpty}}" hint-placeholder-val="{{ false }}">
+<div class="empty"><span class="ri l">{{ic.usb}}</span><span class="msg">{{c.rmEmpty}}</span><span class="rw-btn primary is-focus">{{c.importUsb}}</span><span class="note">{{c.artNotice}}</span></div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{isReq}}" hint-placeholder-val="{{ false }}">
+<div class="frozen" aria-hidden="true"></div>
+<div class="abs" aria-hidden="true" style="inset:0;background:var(--scrimOverlay)"></div>
+<sc-if value="{{q.sheet}}" hint-placeholder-val="{{ true }}">
+<div class="req rw-glass opaque rw-shadow-panel" role="dialog" aria-label="{{q.title}}">
+<div class="rhead"><span class="ricon">{{q.letter}}</span><div><div class="tt">{{q.title}}</div><div class="st">{{q.sub}}</div></div></div>
+<sc-if value="{{q.warn}}" hint-placeholder-val="{{ false }}"><div class="rwarn"><span class="ri s">{{ic.warn}}</span><span>{{q.warn}}</span></div></sc-if>
+<sc-if value="{{q.search}}" hint-placeholder-val="{{ true }}"><div class="rw-row rw-glass {{q.searchCls}}"><span class="lbl">{{q.search}}</span><span class="val">{{q.sort}}</span></div></sc-if>
+<sc-for list="{{q.rows}}" as="r" hint-placeholder-count="4">
+<div class="rrow rw-glass {{r.cls}}"><div class="rart {{r.art}}"><sc-if value="{{r.mono}}" hint-placeholder-val="{{ false }}"><span class="mono" style="top:8px;font-size:64px">{{r.mono}}</span></sc-if></div><div class="rtx"><span class="rt">{{r.t}}</span><span class="rl">{{r.l}}</span></div><sc-if value="{{r.check}}" hint-placeholder-val="{{ false }}"><span class="ri f">{{ic.check}}</span></sc-if></div>
+</sc-for>
+<sc-if value="{{q.empty}}" hint-placeholder-val="{{ false }}"><div class="rempty"><span class="msg">{{q.empty}}</span><div style="display:flex;gap:24px"><span class="rw-btn primary is-focus">{{c.importUsb}}</span><span class="rw-btn secondary">{{c.openRm}}</span></div></div></sc-if>
+<sc-if value="{{q.foot}}" hint-placeholder-val="{{ false }}"><div class="rfoot"><span>{{q.foot}}</span><span class="rw-btn primary {{q.footCls}}">{{q.footBtn}}</span></div></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{q.card}}" hint-placeholder-val="{{ false }}">
+<div class="dcard rw-dialog" role="dialog" aria-label="{{q.title}}">
+<span class="ricon">{{q.letter}}</span>
+<div class="dtitle">{{q.title}}</div>
+<div class="detail">{{q.detail}}</div>
+<sc-if value="{{q.size}}" hint-placeholder-val="{{ false }}"><div class="t-headline">{{q.size}}</div></sc-if>
+<sc-if value="{{q.systems}}" hint-placeholder-val="{{ false }}"><div class="dnote" style="color:var(--text);max-width:1040px">{{q.systems}}</div></sc-if>
+<div class="buttons"><sc-for list="{{q.btns}}" as="b" hint-placeholder-count="3"><span class="rw-btn dlg {{b.cls}}">{{b.t}}</span></sc-for></div>
+<sc-if value="{{q.note}}" hint-placeholder-val="{{ true }}"><div class="dnote">{{q.note}}</div></sc-if>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{showMenu}}" hint-placeholder-val="{{ false }}">
+<div class="menu rw-glass opaque rw-shadow-panel" style="left:564px;top:258px">
+<div class="mtitle">{{c.mediaPlayer}}</div>
+<div class="mrows">
+<sc-for list="{{menuRows}}" as="m" hint-placeholder-count="5">
+<sc-if value="{{m.div}}" hint-placeholder-val="{{ false }}"><div class="mdiv"></div></sc-if>
+<sc-if value="{{m.isRow}}" hint-placeholder-val="{{ true }}"><div class="mrow {{m.cls}}"><span class="ri {{m.f}}">{{m.icon}}</span><span>{{m.label}}</span></div></sc-if>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showPick}}" hint-placeholder-val="{{ false }}">
+<div class="rw-scrim"></div>
+<div class="sheet rw-glass tint rw-sheet rw-shadow-panel" style="top:{{pk.top}}px">
+<h2 class="t-title" style="margin:0">{{pk.title}}</h2>
+<div class="sub">{{pk.sub}}</div>
+<div class="prows">
+<sc-for list="{{pk.rows}}" as="r" hint-placeholder-count="4">
+<sc-if value="{{r.isRow}}" hint-placeholder-val="{{ true }}">
+<div class="rw-row rw-glass {{r.cls}}"><div class="two"><span class="lbl">{{r.label}}</span><span class="det {{r.detCls}}">{{r.det}}</span></div><sc-if value="{{r.check}}" hint-placeholder-val="{{ false }}"><span class="ri f">{{ic.check}}</span></sc-if><sc-if value="{{r.chev}}" hint-placeholder-val="{{ false }}"><span class="ri">{{ic.chev}}</span></sc-if><sc-if value="{{r.toggle}}" hint-placeholder-val="{{ false }}"><span class="rw-toggle {{r.on}}"><i></i></span></sc-if></div>
+</sc-if>
+<sc-if value="{{r.isNote}}" hint-placeholder-val="{{ false }}"><div class="snote">{{r.text}}</div></sc-if>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<div class="hshade" aria-hidden="true"></div>
+<div class="hints rw-hints">
+<sc-for list="{{hints}}" as="hn" hint-placeholder-count="3">
+<span class="rw-hint"><span class="rw-glyph {{hn.pill}}">{{hn.g}}</span><sc-if value="{{hn.g2}}" hint-placeholder-val="{{ false }}"><span class="rw-glyph pill">{{hn.g2}}</span></sc-if><span>{{hn.t}}</span></span>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"enum","options":["apps","game","options","rm","romreq","privacy"],"default":"apps"},"state":{"editor":"enum","options":["default","rom","running","menu","many","empty","gear","none","bios","override","multi","pick","pickbios","pickmulti","systems","system","defpick","game","unid","import","importing","nodrive","settings","rpick","rempty","rbios","rperm","rversions","rmissing","rmulti","rlibrary","rguest","rall","rallguest"],"default":"default"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const screen = p.screen ?? 'apps';
+    const state = p.state ?? 'default';
+    const lang = p.lang ?? 'en';
+    const theme = p.theme ?? 'dreamglass';
+    const X = (h) => String.fromCharCode(parseInt(h, 16));
+    const ic = { settings: X('e8b8'), bell: X('e7f5'), play: X('e037'), close: X('e5cd'), info: X('e88e'), chart: X('e26b'),
+      del: X('e92e'), chev: X('e5cc'), check: X('f0be'), warn: X('f083'), usb: X('e1e0'), pad: X('ea28'), ds: X('ee04'), b4: X('f09f') };
+    const T = {
+      en: { home: 'Home', games: 'Games', apps: 'Apps', media: 'Media', store: 'Store',
+        runningB: 'RUNNING', appsEmpty: 'No apps yet. Apps you install from the Store show up here.', openStore: 'Open Store',
+        mediaPlayer: 'Media Player', romManager: 'ROM Manager', pictures: 'Picture Viewer', files: 'Files', weather: 'Weather',
+        open: 'Open', resume: 'Resume', options: 'Options', back: 'Back', sections: 'Sections', select: 'Select', close: 'Close',
+        change: 'Change', play: 'Play', tabs: 'Tabs', details: 'Details', importV: 'Import', cancelV: 'Cancel',
+        closeApp: 'Close app', activity: 'Your activity', uninstall: 'Uninstall…',
+        timePlayed: 'Time played', lastPlayed: 'Last played', timesPlayed: 'Times played', yesterday: 'Yesterday',
+        gameOptions: 'Game options', players: '1–2 players', findApp: 'Find an app',
+        summary: 'Race a cartoon rally across six islands, with split screen for two players.',
+        summaryPs: 'A slow, lantern-lit dungeon crawl through a city that remembers you.',
+        stDefault: 'Plays with Snes9x, the default for Super Nintendo games.',
+        stOverride: 'Plays with bsnes, chosen for this game.',
+        stNone: 'No app on this console plays Super Nintendo games yet.',
+        stBios: 'DuckStation needs a PlayStation BIOS file. Add it in ROM Manager.',
+        playWith: 'Play with', defFor: (s) => 'Default for ' + s, thisOnly: 'This game only · default: Snes9x',
+        noneVal: 'None installed', noneDet: 'No app here plays Super Nintendo games', biosDet: 'Needs a PlayStation BIOS file',
+        biosNote: 'Add the BIOS file in ROM Manager, Settings, BIOS files. Until then the game can’t start.',
+        noneNote: 'Accept opens the Store with the apps that play Super Nintendo games.',
+        installs: '2 installations', compat: 'Compatibility', pkgDefault: 'Package default', compatDet: 'Runner for the .play copy',
+        emulator: 'Emulator', emuDefault: (s) => 'Emulator · default for ' + s, recomp: 'Made for this game’s file (recomp)',
+        needsBios: 'Emulator · needs a BIOS file that is missing', findMore: 'Find more apps in the Store',
+        findMoreDet: (s) => 'Apps that play ' + s, allProfiles: 'Use for all profiles', allProfilesDet: 'Otherwise only for Player One',
+        defaultApp: 'Default app', defForGames: (s) => 'For ' + s + ' games',
+        defNote: 'A game can still use another app: Game options in Games.',
+        playUses: '.play · version 1.4.2', flatpak: 'Flatpak', instDet: 'Installed copy',
+        systems: 'Systems', importT: 'Import', settingsT: 'Settings', count: '1,284 games · 18.4 GB',
+        sysCount: '214 games · 3 not identified', gamesN: (n) => n + ' games',
+        noApp: 'NO APP', biosMissing: 'BIOS MISSING', noAppSub: 'No app plays these yet',
+        notId: 'NOT IDENTIFIED', identified: 'IDENTIFIED', europe: 'EUROPE', snes: 'SUPER NINTENDO', ps: 'PLAYSTATION', romSrc: 'ROM MANAGER',
+        fixMatch: 'Fix match…', deleteV: 'Delete…', chooseGame: 'Choose the game…',
+        rmStatus: 'Plays with Snes9x (the default for Super Nintendo).',
+        unidSummary: 'This file is not in the list of known Super Nintendo games, so it has no name, art or info yet. It can still be played.',
+        ident: 'Identification', fFile: 'File', fSize: 'Size', fPrint: 'Fingerprint', fMatch: 'Matched as', fRegion: 'Region', fArt: 'Artwork',
+        vMatch: 'Starfall Rally (Europe)', vRegion: 'Europe', vArt: 'Downloaded', vNoMatch: 'No match', vNoArt: 'None',
+        importTitle: 'Import from USB', drive: 'SANDISK 32GB', driveDet: 'Found 51 files in 6 folders', found: 'Found on the drive',
+        snesN: 'Super Nintendo', gbaN: 'Game Boy Advance', psN: 'PlayStation', mdN: 'Mega Drive', n64N: 'Nintendo 64', gbN: 'Game Boy', smsN: 'Master System', pceN: 'PC Engine',
+        iSnes: '18 games · 42 MB', iGba: '12 games · 96 MB', iPs: '5 games · 3.1 GB', biosRow: 'BIOS files', biosRowDet: '1 for PlayStation',
+        skipped: '2 are already in your library and are skipped.', notGames: '14 files are not games and stay on the drive.',
+        toCopy: 'To copy', copyV: '3.2 GB', free: '412 GB free on this console', safe: 'The drive is not changed, and nothing on it is run.',
+        importN: 'Import 35 games', importing: 'Importing', importingV: '12 of 35', impL1: 'Checking each file and getting its art.', impL2: 'It keeps going if you leave this tab.', cancelImport: 'Cancel import',
+        noDrive: 'Plug in a USB drive with your game files. Every folder on it is searched, and nothing on it is run.',
+        dlArt: 'Download artwork and game info', dlArtNote: 'Only a fingerprint of each file is sent, never the file itself or anything about you.',
+        delArt: 'Delete downloaded artwork', biosFiles: 'BIOS files', missing: 'Missing', foundV: 'Found', storage: 'Storage', gamesK: 'Games', gamesV: '1,284 · 18.4 GB', whereK: 'Kept on', whereV: 'This console',
+        rmEmpty: 'No games yet. Plug in a USB drive with your game files, or send them from your phone with Ruya Web.',
+        importUsb: 'Import from USB', openRm: 'Open ROM Manager', artNotice: 'Artwork and game info are downloaded from the internet. You can turn this off in Settings.' },
+      tr: { home: 'Ana ekran', games: 'Oyunlar', apps: 'Uygulamalar', media: 'Medya', store: 'Mağaza',
+        runningB: 'ÇALIŞIYOR', appsEmpty: 'Henüz uygulama yok. Mağaza’dan kurduğunuz uygulamalar burada görünür.', openStore: 'Mağazayı aç',
+        mediaPlayer: 'Medya Oynatıcı', romManager: 'ROM Yöneticisi', pictures: 'Resim Görüntüleyici', files: 'Dosyalar', weather: 'Hava Durumu',
+        open: 'Aç', resume: 'Devam et', options: 'Seçenekler', back: 'Geri', sections: 'Bölümler', select: 'Seç', close: 'Kapat',
+        change: 'Değiştir', play: 'Oyna', tabs: 'Sekmeler', details: 'Ayrıntılar', importV: 'İçe aktar', cancelV: 'İptal',
+        closeApp: 'Uygulamayı kapat', activity: 'Etkinliğiniz', uninstall: 'Kaldır…',
+        timePlayed: 'Oynama süresi', lastPlayed: 'Son oynama', timesPlayed: 'Oynama sayısı', yesterday: 'Dün',
+        gameOptions: 'Oyun seçenekleri', players: '1–2 oyuncu', findApp: 'Uygulama bul',
+        summary: 'Altı ada boyunca çizgi film tadında bir rallide yarışın; iki oyuncu için bölünmüş ekran.',
+        summaryPs: 'Sizi hatırlayan bir şehirde, fener ışığında ağır ağır ilerleyen bir zindan macerası.',
+        stDefault: 'Snes9x ile oynanır; Super Nintendo oyunları için varsayılan.',
+        stOverride: 'bsnes ile oynanır; bu oyun için seçildi.',
+        stNone: 'Bu konsolda henüz Super Nintendo oyunlarını oynatan bir uygulama yok.',
+        stBios: 'DuckStation için PlayStation BIOS dosyası gerekli. ROM Yöneticisi’nden ekleyin.',
+        playWith: 'Oynatan uygulama', defFor: (s) => s + ' için varsayılan', thisOnly: 'Yalnızca bu oyun · varsayılan: Snes9x',
+        noneVal: 'Kurulu değil', noneDet: 'Burada Super Nintendo oyunlarını oynatan uygulama yok', biosDet: 'PlayStation BIOS dosyası gerekli',
+        biosNote: 'BIOS dosyasını ROM Yöneticisi’nde Ayarlar, BIOS dosyaları bölümünden ekleyin. O zamana kadar oyun başlamaz.',
+        noneNote: 'Onay tuşu, Super Nintendo oyunlarını oynatan uygulamalarla Mağaza’yı açar.',
+        installs: '2 kurulum', compat: 'Uyumluluk', pkgDefault: 'Paket varsayılanı', compatDet: '.play kopyasının çalıştırıcısı',
+        emulator: 'Emülatör', emuDefault: (s) => 'Emülatör · ' + s + ' için varsayılan', recomp: 'Bu oyunun dosyası için yapıldı (recomp)',
+        needsBios: 'Emülatör · eksik bir BIOS dosyası gerekli', findMore: 'Mağaza’da başka uygulama bul',
+        findMoreDet: (s) => s + ' oynatan uygulamalar', allProfiles: 'Tüm profillerde kullan', allProfilesDet: 'Yoksa yalnızca Player One için',
+        defaultApp: 'Varsayılan uygulama', defForGames: (s) => s + ' oyunları için',
+        defNote: 'Bir oyun yine de başka bir uygulamayla açılabilir: Oyunlar’da Oyun seçenekleri.',
+        playUses: '.play · sürüm 1.4.2', flatpak: 'Flatpak', instDet: 'Kurulu kopya',
+        systems: 'Sistemler', importT: 'İçe aktar', settingsT: 'Ayarlar', count: '1.284 oyun · 18,4 GB',
+        sysCount: '214 oyun · 3 tanınmadı', gamesN: (n) => n + ' oyun',
+        noApp: 'UYGULAMA YOK', biosMissing: 'BIOS EKSİK', noAppSub: 'Henüz oynatan uygulama yok',
+        notId: 'TANINMADI', identified: 'TANINDI', europe: 'AVRUPA', snes: 'SUPER NINTENDO', ps: 'PLAYSTATION', romSrc: 'ROM YÖNETİCİSİ',
+        fixMatch: 'Eşleşmeyi düzelt…', deleteV: 'Sil…', chooseGame: 'Oyunu seç…',
+        rmStatus: 'Snes9x ile oynanır (Super Nintendo için varsayılan).',
+        unidSummary: 'Bu dosya bilinen Super Nintendo oyunları listesinde yok; bu yüzden henüz adı, görseli ve bilgisi yok. Yine de oynanabilir.',
+        ident: 'Tanıma', fFile: 'Dosya', fSize: 'Boyut', fPrint: 'Parmak izi', fMatch: 'Eşleşen', fRegion: 'Bölge', fArt: 'Görseller',
+        vMatch: 'Starfall Rally (Avrupa)', vRegion: 'Avrupa', vArt: 'İndirildi', vNoMatch: 'Eşleşme yok', vNoArt: 'Yok',
+        importTitle: 'USB’den içe aktar', drive: 'SANDISK 32GB', driveDet: '6 klasörde 51 dosya bulundu', found: 'Sürücüde bulunanlar',
+        snesN: 'Super Nintendo', gbaN: 'Game Boy Advance', psN: 'PlayStation', mdN: 'Mega Drive', n64N: 'Nintendo 64', gbN: 'Game Boy', smsN: 'Master System', pceN: 'PC Engine',
+        iSnes: '18 oyun · 42 MB', iGba: '12 oyun · 96 MB', iPs: '5 oyun · 3,1 GB', biosRow: 'BIOS dosyaları', biosRowDet: 'PlayStation için 1',
+        skipped: '2 tanesi zaten kitaplığınızda; atlanır.', notGames: '14 dosya oyun değil ve sürücüde kalır.',
+        toCopy: 'Kopyalanacak', copyV: '3,2 GB', free: 'Bu konsolda 412 GB boş', safe: 'Sürücü değiştirilmez ve üzerindeki hiçbir şey çalıştırılmaz.',
+        importN: '35 oyunu içe aktar', importing: 'İçe aktarılıyor', importingV: '12 / 35', impL1: 'Her dosya denetleniyor ve görseli alınıyor.', impL2: 'Bu sekmeden çıksanız da devam eder.', cancelImport: 'İçe aktarmayı iptal et',
+        noDrive: 'Oyun dosyalarınızın olduğu bir USB sürücü takın. Üzerindeki her klasöre bakılır ve hiçbir şey çalıştırılmaz.',
+        dlArt: 'Görselleri ve oyun bilgilerini indir', dlArtNote: 'Her dosyanın yalnızca parmak izi gönderilir; dosyanın kendisi ya da sizinle ilgili hiçbir şey gönderilmez.',
+        delArt: 'İndirilen görselleri sil', biosFiles: 'BIOS dosyaları', missing: 'Eksik', foundV: 'Bulundu', storage: 'Depolama', gamesK: 'Oyunlar', gamesV: '1.284 · 18,4 GB', whereK: 'Saklandığı yer', whereV: 'Bu konsol',
+        rmEmpty: 'Henüz oyun yok. Oyun dosyalarınızın olduğu bir USB sürücü takın ya da Ruya Web ile telefonunuzdan gönderin.',
+        importUsb: 'USB’den içe aktar', openRm: 'ROM Yöneticisi’ni aç', artNotice: 'Görseller ve oyun bilgileri internetten indirilir. Bunu Ayarlar’dan kapatabilirsiniz.' }
+    };
+    const c = T[lang];
+    const G = (g, t, pill, g2) => ({ g, t, pill: pill ? 'pill' : '', g2: g2 || '' });
+    const S = '≡';
+    let hints = [];
+
+    // Top bar (RUY-1136): Home, Games, Apps, Media, Store, Settings (icon), the bell (icon, last).
+    const showTopbar = screen === 'apps';
+    const N = (key, label, icon) => ({ key, label, icon: icon || '', isIcon: !!icon, isText: !icon, cls: (icon ? 'ico ' : '') + (key === 'apps' ? 'cur' : ''), f: '', hasBadge: key === 'bell', badge: '3' });
+    const nav = [N('home', c.home), N('games', c.games), N('apps', c.apps), N('media', c.media), N('store', c.store), N('settings', '', ic.settings), N('bell', '', ic.bell)];
+
+    // Apps section
+    const A = (id, name, art, letter) => ({ id, name, art, letter, cls: '', running: false });
+    let apps = [A('steam', 'Steam', 't6', 'S'), A('media', c.mediaPlayer, 't2', 'M'), A('rom', c.romManager, 't1', 'R'), A('jelly', 'Jellyfin', 't4', 'J'),
+      A('pics', c.pictures, 't3', 'P'), A('snes9x', 'Snes9x', 't8', 'S'), A('duck', 'DuckStation', 't5', 'D'), A('files', c.files, 't7', 'F')];
+    if (state === 'many') apps = apps.concat([A('mgba', 'mGBA', 't3', 'm'), A('bsnes', 'bsnes', 't8', 'b'), A('weather', c.weather, 't6', 'W'),
+      A('kodi', 'Kodi', 't1', 'K'), A('vlc', 'VLC', 't5', 'V'), A('heroic', 'Heroic', 't4', 'H')]);
+    let focusApp = 0;
+    if (state === 'running' || state === 'menu') {
+      const m = apps.splice(1, 1)[0]; m.running = true; apps.unshift(m); focusApp = 0;
+    }
+    if (state === 'rom') focusApp = 2;
+    if (state === 'many') { apps.forEach((a, i) => { if (i >= 8) a.cls = 'pk'; }); focusApp = 5; }
+    apps[focusApp].cls = state === 'menu' ? 'f' : 'f';
+    const appsEmpty = state === 'empty';
+    if (screen === 'apps') {
+      if (appsEmpty) hints = [G('A', c.open), G('B', c.back), G('LB', c.sections, true, 'RB')];
+      else if (state === 'menu') hints = [G('A', c.select), G('B', c.close)];
+      else hints = [G('A', apps[focusApp].running ? c.resume : c.open), G(S, c.options, true), G('B', c.back), G('LB', c.sections, true, 'RB')];
+    }
+    const Mr = (icon, label, f) => ({ isRow: true, div: false, icon, label, cls: f ? 'is-focus' : '', f: f ? 'f' : '' });
+    const menuRows = [Mr(ic.play, c.resume, true), Mr(ic.close, c.closeApp), Mr(ic.info, c.details), Mr(ic.chart, c.activity), { isRow: false, div: true }, Mr(ic.del, c.uninstall)];
+
+    // Game page of a ROM game
+    const isPs = state === 'bios' || state === 'pickbios';
+    const g = {
+      title: isPs ? 'Ember Sigil' : 'Starfall Rally', art: isPs ? 'g2' : 'g1',
+      badges: [{ t: c.romSrc, cls: '' }, { t: isPs ? c.ps : c.snes, cls: '' }, { t: c.europe, cls: '' }],
+      dev: isPs ? 'Lowfield Works · 1998' : 'Haverford Games · 1994', players: isPs ? (lang === 'tr' ? '1 oyuncu' : '1 player') : c.players,
+      summary: isPs ? c.summaryPs : c.summary, play: c.play, playCls: 'is-focus', playDim: '', gearCls: '', gearF: '',
+      status: [{ t: c.stDefault, cls: '', icon: '' }]
+    };
+    if (screen === 'game') {
+      if (state === 'gear') { g.playCls = ''; g.gearCls = 'fo'; g.gearF = 'f'; }
+      if (state === 'none') { g.play = c.findApp; g.status = [{ t: c.stNone, cls: '', icon: '' }]; }
+      if (state === 'bios') { g.playDim = 'dimb'; g.status = [{ t: c.stBios, cls: 'warn', icon: ic.warn }]; }
+      hints = state === 'gear' ? [G('A', c.gameOptions), G('B', c.back)] : [G('A', state === 'none' ? c.findApp : c.play), G('B', c.back)];
+    }
+
+    // Game options
+    const R = (label, det, val, o) => Object.assign({ isRow: true, isNote: false, label, det, val, cls: '', detCls: '', valCls: '' }, o || {});
+    const Nt = (text) => ({ isRow: false, isNote: true, text });
+    const o = { title: 'Starfall Rally', rows: [] };
+    if (screen === 'options') {
+      if (state === 'override') o.rows = [R(c.playWith, c.thisOnly, 'bsnes', { cls: 'is-focus' })];
+      else if (state === 'none') o.rows = [R(c.playWith, c.noneDet, c.noneVal, { cls: 'is-focus' }), Nt(c.noneNote)];
+      else if (state === 'bios' || state === 'pickbios') { o.title = 'Ember Sigil'; o.rows = [R(c.playWith, c.biosDet, 'DuckStation', { cls: state === 'bios' ? 'is-focus' : '', detCls: 'warn' }), Nt(c.biosNote)]; }
+      else if (state === 'multi' || state === 'pickmulti') { o.title = 'Lantern Court'; o.rows = [R(c.playWith, c.installs, '.play 1.4.2', { cls: state === 'multi' ? 'is-focus' : '' }), R(c.compat, c.compatDet, c.pkgDefault)]; }
+      else o.rows = [R(c.playWith, c.defFor('Super Nintendo'), 'Snes9x', { cls: state === 'pick' ? '' : 'is-focus' })];
+      hints = [G('A', c.change), G('B', c.back)];
+    }
+    if (screen === 'privacy') {
+      const PV = lang === 'tr'
+        ? { grp: 'Oyunlarınız (ROM Yöneticisi)', all: 'Tüm oyunlarınız', allD: '412 oyun · 9 sistem · listeleyip açabilir', snes: 'Super Nintendo oyunları', snesD: '214 oyun · listeleyip açabilir', ps: 'PlayStation oyunları', psD: '38 oyun', always: 'Her zaman izinli', ask: 'Her seferinde sor', no: 'İzin yok',
+          note: 'Değişiklik hemen geçerli olur: RetroShelf bu oyunları artık listeleyemez ve açamaz. Kendi verilerine önceden kopyaladıkları orada kalır.' }
+        : { grp: 'Your games (ROM Manager)', all: 'All your games', allD: '412 games · 9 systems · can list and open', snes: 'Super Nintendo games', snesD: '214 games · can list and open', ps: 'PlayStation games', psD: '38 games', always: 'Always allowed', ask: 'Ask each time', no: 'Not allowed',
+          note: 'A change takes effect at once: RetroShelf can no longer list or open these games. What it already copied into its own data stays there.' };
+      o.title = 'RetroShelf';
+      o.rows = [{ isRow: false, isGroup: true, text: PV.grp },
+        R(PV.all, PV.allD, PV.always, { cls: 'is-focus', pre: X('e5cb') }), R(PV.snes, PV.snesD, PV.ask, { pre: X('e5cb') }), R(PV.ps, PV.psD, PV.no, { pre: X('e5cb') }), Nt(PV.note)];
+      hints = [G('◀▶', c.change, true), G('B', c.back)];
+    }
+
+    // Picker (Play with, and the ROM Manager's default app)
+    const P = (label, det, o2) => Object.assign({ isRow: true, isNote: false, label, det, detCls: '', cls: '', check: false, chev: false, toggle: false, on: '' }, o2 || {});
+    let pk = { title: c.playWith, sub: 'Starfall Rally · Super Nintendo', rows: [], top: 160 };
+    let showPick = false;
+    const store = (s) => P(c.findMore, c.findMoreDet(s), { chev: true });
+    const allP = P(c.allProfiles, c.allProfilesDet, { toggle: true });
+    if (screen === 'options' && state === 'pick') {
+      showPick = true;
+      pk.rows = [P('Snes9x', c.emuDefault('Super Nintendo'), { check: true, cls: 'is-focus' }), P('bsnes', c.emulator), P('Starfall Rally DX', c.recomp), store('Super Nintendo'), allP];
+      pk.top = 148;
+    }
+    if (screen === 'options' && state === 'pickbios') {
+      showPick = true; pk.sub = 'Ember Sigil · PlayStation';
+      pk.rows = [P('DuckStation', c.needsBios, { check: true, cls: 'is-focus', detCls: 'warn' }), P('Beetle PSX', c.needsBios, { detCls: 'warn' }), store('PlayStation'), allP];
+      pk.top = 198;
+    }
+    if (screen === 'options' && state === 'pickmulti') {
+      showPick = true; pk.sub = 'Lantern Court';
+      pk.rows = [P(c.playUses, c.instDet, { check: true, cls: 'is-focus' }), P(c.flatpak, c.instDet), allP];
+      pk.top = 248;
+    }
+    if (showPick) hints = [G('A', c.select), G('B', c.close)];
+
+    // ROM Manager app
+    const isRm = screen === 'rm';
+    const rmState = isRm ? (state === 'default' ? 'systems' : state) : '';
+    const tabOf = { systems: 0, system: 0, defpick: 0, game: 0, unid: 0, empty: 0, import: 1, importing: 1, nodrive: 1, settings: 2 }[rmState] ?? 0;
+    const rm = {
+      tabs: [c.systems, c.importT, c.settingsT].map((label, i) => ({ label, cls: i === tabOf ? 'cur' : '' })),
+      count: rmState === 'empty' ? '' : c.count, title: '',
+      isSystems: rmState === 'systems', isSystem: rmState === 'system' || rmState === 'defpick',
+      isGame: rmState === 'game' || rmState === 'unid', isImport: rmState === 'import' || rmState === 'importing',
+      isNoDrive: rmState === 'nodrive', isSettings: rmState === 'settings', isEmpty: rmState === 'empty',
+      systems: [], cards: [], defCls: '', g: {}, irows: [], sum: {}, srows: []
+    };
+    rm.title = { systems: c.systems, system: 'Super Nintendo', defpick: 'Super Nintendo', game: 'Starfall Rally', unid: 'sf_rally_beta(1)', import: c.importTitle, importing: c.importTitle, nodrive: c.importTitle, settings: c.settingsT, empty: c.systems }[rmState] || '';
+    const Sy = (name, n, app, art, badge) => ({ name, sub: app ? c.gamesN(n) + ' · ' + app : c.gamesN(n) + ' · ' + c.noAppSub, art, badge: badge || '', cls: '' });
+    rm.systems = [Sy(c.snesN, 214, 'Snes9x', 'g1'), Sy(c.gbaN, 126, 'mGBA', 'g5'), Sy(c.psN, 38, 'DuckStation', 'g2', c.biosMissing), Sy(c.mdN, 61, '', 'g4', c.noApp),
+      Sy(c.gbN, 88, 'mGBA', 'g7'), Sy(c.n64N, 22, 'Mupen64Plus', 'g3'), Sy(c.smsN, 40, '', 'g8', c.noApp), Sy(c.pceN, 17, 'Mednafen', 'g6')];
+    rm.systems[0].cls = 'f';
+    const Cd = (name, art, o3) => Object.assign({ name, art, cls: '', badge: '', mono: '' }, o3 || {});
+    rm.cards = [Cd('Starfall Rally', 'g1'), Cd('Crystal Keep', 'g3'), Cd('Pocket Comets', 'g6'), Cd('sf_rally_beta(1)', 't8', { badge: c.notId, mono: 'S' }),
+      Cd('Ironbark Knights', 'g4'), Cd('Moss & Mortar', 'g5'), Cd('Tidepool Tennis', 'g7'), Cd('Hollow Lantern', 'g8')];
+    rm.cards.forEach((x, i) => { if (i >= 8) x.cls = 'pk'; });
+    if (rmState === 'system') rm.cards[0].cls = 'f';
+    if (rmState === 'defpick') rm.defCls = '';
+    const F = (k, v, cls) => ({ k, v, cls: cls || '' });
+    if (rmState === 'game') rm.g = { badges: [{ t: c.snes, cls: '' }, { t: c.europe, cls: '' }, { t: c.identified, cls: 'success' }], dev: 'Haverford Games · 1994', summary: c.summary,
+      btns: [{ t: c.play, cls: 'primary is-focus' }, { t: c.fixMatch, cls: 'secondary' }, { t: c.deleteV, cls: 'secondary' }], status: c.rmStatus, art: 'g1', mono: '',
+      facts: [F(c.fFile, 'starfall-rally-eur.sfc'), F(c.fMatch, c.vMatch), F(c.fSize, '2.0 MB'), F(c.fRegion, c.vRegion), F(c.fPrint, 'SHA-1 4F1A 09C2 … C2E9'), F(c.fArt, c.vArt)] };
+    if (rmState === 'unid') rm.g = { badges: [{ t: c.snes, cls: '' }, { t: c.notId, cls: 'warning' }], dev: 'sf_rally_beta(1).sfc', summary: c.unidSummary,
+      btns: [{ t: c.play, cls: 'primary' }, { t: c.chooseGame, cls: 'secondary is-focus' }, { t: c.deleteV, cls: 'secondary' }], status: c.rmStatus, art: 't8', mono: 'S',
+      facts: [F(c.fFile, 'sf_rally_beta(1).sfc'), F(c.fMatch, c.vNoMatch, 'warn'), F(c.fSize, '2.0 MB'), F(c.fRegion, '—'), F(c.fPrint, 'SHA-1 77B0 1E4D … 90AF'), F(c.fArt, c.vNoArt)] };
+    const Ir = (icon, label, det, o4) => Object.assign({ isRow: true, isGroup: false, isMsg: false, icon, label, det, toggle: true, on: 'on', cls: '', icoCls: '' }, o4 || {});
+    const Ig = (text) => ({ isRow: false, isGroup: true, isMsg: false, text });
+    const Im = (text) => ({ isRow: false, isGroup: false, isMsg: true, text });
+    rm.irows = [Ir(ic.usb, c.drive, c.driveDet, { toggle: false }), Ig(c.found), Ir(ic.pad, c.snesN, c.iSnes), Ir(ic.pad, c.gbaN, c.iGba), Ir(ic.pad, c.psN, c.iPs), Ir(ic.info, c.biosRow, c.biosRowDet), Im(c.skipped), Im(c.notGames)];
+    rm.sum = rmState === 'importing'
+      ? { k: c.importing, v: c.importingV, bar: true, l1: c.impL1, l2: c.impL2, btn: c.cancelImport, btnCls: 'secondary is-focus' }
+      : { k: c.toCopy, v: c.copyV, bar: false, l1: c.free, l2: c.safe, btn: c.importN, btnCls: 'primary is-focus' };
+    if (rmState === 'importing') rm.irows = rm.irows.map((r) => r.isRow ? Object.assign({}, r, { cls: 'is-dim' }) : r);
+    const Sr = (label, o5) => Object.assign({ isRow: true, isGroup: false, isNote: false, label, toggle: false, on: '', val: '', valCls: '', cls: '' }, o5 || {});
+    rm.srows = [Sr(c.dlArt, { toggle: true, on: 'on', cls: 'is-focus' }), { isRow: false, isGroup: false, isNote: true, text: c.dlArtNote }, Sr(c.delArt, { val: '312 MB' }),
+      Ig(c.biosFiles), Sr(c.psN, { val: c.missing, valCls: 'warn' }), Sr(c.gbaN, { val: c.foundV }), Ig(c.storage), Sr(c.gamesK, { val: c.gamesV })];
+    if (rmState === 'defpick') {
+      showPick = true;
+      pk = { title: c.defaultApp, sub: c.defForGames('Super Nintendo'), top: 222,
+        rows: [P('Snes9x', c.emulator, { check: true, cls: 'is-focus' }), P('bsnes', c.emulator), store('Super Nintendo'), { isRow: false, isNote: true, text: c.defNote }] };
+    }
+    if (isRm) {
+      const LR = G('LB', c.tabs, true, 'RB');
+      hints = {
+        systems: [G('A', c.open), LR], system: [G('A', c.details), G(S, c.options, true), G('B', c.back), LR], defpick: [G('A', c.select), G('B', c.close)],
+        game: [G('A', c.play), G('B', c.back)], unid: [G('A', c.select), G('B', c.back)], import: [G('A', c.importV), LR], importing: [G('A', c.cancelV), LR],
+        nodrive: [LR], settings: [G('A', c.change), LR], empty: [G('A', c.importV), LR]
+      }[rmState] || [];
+    }
+
+    // In-game ROM request (the shell's dialog over a frozen app; Platform1 RequestRom, widened)
+    const isReq = screen === 'romreq';
+    const Q = {
+      en: { wantsOne: (a, s) => a + ' wants a ' + s + ' game', subOne: (a) => 'Pick one. ' + a + ' gets a read-only copy of that file, nothing else.',
+        search: 'Search Super Nintendo games', sort: 'Recently played',
+        l1: 'Europe · 2.0 MB · played yesterday', l2: 'USA · 1.5 MB · played last week', l3: 'Japan · 1.0 MB', l4: 'Not identified · 2.0 MB', l5: 'USA · 2.5 MB',
+        emptyMsg: 'You have no Super Nintendo games yet. Import them from a USB drive, or add them in ROM Manager.',
+        biosWarn: 'DuckStation also needs a PlayStation BIOS file, which is missing. Add it in ROM Manager before you play.',
+        ps1: 'Europe · 3 discs · 1.9 GB', ps2: 'USA · 1 disc · 640 MB', ps3: 'Europe · 1 disc · 512 MB',
+        which: (a, g) => a + ': which copy of ' + g + '?', whichSub: 'You have more than one version it accepts. It gets the one you pick.',
+        v1: 'Europe · the version it was made for', v2: 'USA', v3: 'USA, revision 1',
+        permT: (a, g) => 'Allow ' + a + ' to use your copy of ' + g + '?',
+        permD: (a) => a + ' gets a read-only copy of that one file. It never sees your other games or where they are kept.',
+        libT: (a, s) => 'Allow ' + a + ' to see and open your ' + s + ' games?',
+        libD: (a, s) => a + ' can list your ' + s + ' games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.',
+        libSize: '214 games · Super Nintendo',
+        allT: (a) => 'Allow ' + a + ' to see and open all your games?',
+        allD: (a) => a + ' can list all your games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.',
+        allSize: '412 games · 9 systems',
+        allSystems: 'Super Nintendo 214 · Game Boy Advance 126 · Game Boy 88 · Mega Drive 61 · Master System 40 · PlayStation 38 · Nintendo 64 22 · PC Engine 17 · and 1 more',
+        noteLib: (a) => '“Only this time” lasts until ' + a + ' closes. You can change this in Settings, Privacy, ' + a + '.',
+        noteGuestLib: (a) => 'Guests can’t keep this choice: it lasts until ' + a + ' closes.',
+        never: 'Don’t allow', once: 'Only this time', always: 'Always allow',
+        noteLater: (a) => 'You can change this in Settings, Privacy, ' + a + '.', noteGuest: 'Guests can’t keep this choice, so it is asked each time.',
+        missT: (g) => 'You don’t have ' + g, missD: (a, g) => a + ' needs your own copy of ' + g + ' (Europe or USA). Import it from a USB drive, or add it in ROM Manager.',
+        cancel: 'Cancel', multiT: (a) => a + ' wants some Super Nintendo games', multiSub: 'Choose the ones to share. It gets read-only copies of those files.',
+        chosen: (n) => n + ' chosen', share: (n) => 'Share ' + n + ' games', choose: 'Choose', unchoose: 'Remove', searchV: 'Search', allow: 'Allow' },
+      tr: { wantsOne: (a, s) => a + ' bir ' + s + ' oyunu istiyor', subOne: (a) => 'Birini seçin. ' + a + ' yalnızca o dosyanın salt okunur bir kopyasını alır.',
+        search: 'Super Nintendo oyunlarında ara', sort: 'Son oynananlar',
+        l1: 'Avrupa · 2,0 MB · dün oynandı', l2: 'ABD · 1,5 MB · geçen hafta oynandı', l3: 'Japonya · 1,0 MB', l4: 'Tanınmadı · 2,0 MB', l5: 'ABD · 2,5 MB',
+        emptyMsg: 'Henüz Super Nintendo oyununuz yok. Bir USB sürücüden içe aktarın ya da ROM Yöneticisi’nde ekleyin.',
+        biosWarn: 'DuckStation için ayrıca eksik bir PlayStation BIOS dosyası gerekli. Oynamadan önce ROM Yöneticisi’nden ekleyin.',
+        ps1: 'Avrupa · 3 disk · 1,9 GB', ps2: 'ABD · 1 disk · 640 MB', ps3: 'Avrupa · 1 disk · 512 MB',
+        which: (a, g) => a + ': ' + g + ' oyununun hangi kopyası?', whichSub: 'Kabul ettiği birden fazla sürümünüz var. Seçtiğinizi alır.',
+        v1: 'Avrupa · yapıldığı sürüm', v2: 'ABD', v3: 'ABD, 1. revizyon',
+        permT: (a, g) => a + ', ' + g + ' kopyanızı kullanabilsin mi?',
+        permD: (a) => a + ' yalnızca o dosyanın salt okunur bir kopyasını alır. Diğer oyunlarınızı ya da nerede saklandıklarını hiç görmez.',
+        libT: (a, s) => a + ' ' + s + ' oyunlarınızı görüp açabilsin mi?',
+        libD: (a, s) => a + ', ' + s + ' oyunlarınızı bilgileriyle listeleyebilir ve başlattığınızda birini açabilir; sonradan eklediklerinizi de. Nerede saklandıklarını hiç görmez.',
+        libSize: '214 oyun · Super Nintendo',
+        allT: (a) => a + ' tüm oyunlarınızı görüp açabilsin mi?',
+        allD: (a) => a + ', tüm oyunlarınızı bilgileriyle listeleyebilir ve başlattığınızda birini açabilir; sonradan eklediklerinizi de. Nerede saklandıklarını hiç görmez.',
+        allSize: '412 oyun · 9 sistem',
+        allSystems: 'Super Nintendo 214 · Game Boy Advance 126 · Game Boy 88 · Mega Drive 61 · Master System 40 · PlayStation 38 · Nintendo 64 22 · PC Engine 17 · ve 1 tane daha',
+        noteLib: (a) => '“Yalnızca bu sefer”, ' + a + ' kapanana kadar geçerlidir. Bunu Ayarlar, Gizlilik, ' + a + ' bölümünden değiştirebilirsiniz.',
+        noteGuestLib: (a) => 'Misafirler bu seçimi saklayamaz: ' + a + ' kapanana kadar geçerlidir.',
+        never: 'İzin verme', once: 'Yalnızca bu sefer', always: 'Her zaman izin ver',
+        noteLater: (a) => 'Bunu Ayarlar, Gizlilik, ' + a + ' bölümünden değiştirebilirsiniz.', noteGuest: 'Misafirler bu seçimi saklayamaz; her seferinde sorulur.',
+        missT: (g) => g + ' sizde yok', missD: (a, g) => a + ' için kendi ' + g + ' kopyanız gerekli (Avrupa ya da ABD). Bir USB sürücüden içe aktarın ya da ROM Yöneticisi’nde ekleyin.',
+        cancel: 'İptal', multiT: (a) => a + ' birkaç Super Nintendo oyunu istiyor', multiSub: 'Paylaşılacakları seçin. Yalnızca bu dosyaların salt okunur kopyalarını alır.',
+        chosen: (n) => n + ' seçildi', share: (n) => n + ' oyunu paylaş', choose: 'Seç', unchoose: 'Çıkar', searchV: 'Ara', allow: 'İzin ver' }
+    }[lang];
+    const q = { sheet: false, card: false, title: '', sub: '', letter: 'S', warn: '', search: '', sort: '', searchCls: '', rows: [], empty: '', foot: '', footBtn: '', footCls: '', detail: '', btns: [], note: '', size: '', systems: '' };
+    if (isReq) {
+      const Rr = (t, l, art, o6) => Object.assign({ t, l, art, cls: '', check: false, mono: '' }, o6 || {});
+      const snesRows = [Rr('Starfall Rally', Q.l1, 'g1'), Rr('Crystal Keep', Q.l2, 'g3', { cls: 'is-focus' }), Rr('Pocket Comets', Q.l3, 'g6'), Rr('sf_rally_beta(1)', Q.l4, 't8', { mono: 'S' })];
+      snesRows[3].cls = 'pk';
+      const B = (t, cls) => ({ t, cls });
+      if (state === 'rpick' || state === 'default') {
+        Object.assign(q, { sheet: true, title: Q.wantsOne('Snes9x', 'Super Nintendo'), sub: Q.subOne('Snes9x'), search: Q.search, sort: Q.sort, rows: snesRows });
+        hints = [G('A', c.select), G('Y', Q.searchV), G('B', Q.cancel)];
+      }
+      if (state === 'rempty') {
+        Object.assign(q, { sheet: true, title: Q.wantsOne('Snes9x', 'Super Nintendo'), sub: Q.subOne('Snes9x'), empty: Q.emptyMsg });
+        hints = [G('A', c.select), G('B', Q.cancel)];
+      }
+      if (state === 'rbios') {
+        Object.assign(q, { sheet: true, letter: 'D', title: Q.wantsOne('DuckStation', 'PlayStation'), sub: Q.subOne('DuckStation'), warn: Q.biosWarn, search: Q.search.replace('Super Nintendo', 'PlayStation'), sort: Q.sort,
+          rows: [Rr('Ember Sigil', Q.ps1, 'g2', { cls: 'is-focus' }), Rr('Night Ferry', Q.ps2, 'g3'), Rr('Paper Kites', Q.ps3, 'g7', { cls: 'pk' })] });
+        hints = [G('A', c.select), G('Y', Q.searchV), G('B', Q.cancel)];
+      }
+      if (state === 'rversions') {
+        Object.assign(q, { sheet: true, title: Q.which('Starfall Rally DX', 'Starfall Rally'), sub: Q.whichSub,
+          rows: [Rr('Starfall Rally (Europe)', Q.v1, 'g1', { cls: 'is-focus' }), Rr('Starfall Rally (USA)', Q.v2, 'g1'), Rr('Starfall Rally (USA, Rev 1)', Q.v3, 'g1')] });
+        hints = [G('A', c.select), G('B', Q.cancel)];
+      }
+      if (state === 'rmulti') {
+        const rows = [Rr('Starfall Rally', Q.l1, 'g1', { check: true }), Rr('Crystal Keep', Q.l2, 'g3', { check: true, cls: 'is-focus' }), Rr('Pocket Comets', Q.l3, 'g6', { check: true }), Rr('Tidepool Tennis', Q.l5, 'g7', { cls: 'pk' })];
+        Object.assign(q, { sheet: true, title: Q.multiT('RetroShelf'), sub: Q.multiSub, letter: 'R', search: Q.search, sort: Q.sort, rows: rows.slice(0, 4), foot: Q.chosen(3), footBtn: Q.share(3) });
+        q.rows = rows.slice(0, 3).concat([rows[3]]);
+        hints = [G('A', Q.unchoose), G(S, Q.share(3), true), G('B', Q.cancel)];
+      }
+      if (state === 'rperm' || state === 'rguest') {
+        Object.assign(q, { card: true, letter: 'S', title: Q.permT('Starfall Rally DX', 'Starfall Rally'), detail: Q.permD('Starfall Rally DX'),
+          btns: state === 'rguest' ? [B(Q.never, 'secondary'), B(Q.once, 'secondary is-focus')] : [B(Q.never, 'secondary'), B(Q.once, 'secondary is-focus'), B(Q.always, 'secondary')],
+          note: state === 'rguest' ? Q.noteGuest : Q.noteLater('Starfall Rally DX') });
+        hints = [G('A', c.select), G('B', Q.never)];
+      }
+      if (state === 'rlibrary' || state === 'rall' || state === 'rallguest') {
+        const all = state !== 'rlibrary';
+        const guest = state === 'rallguest';
+        Object.assign(q, { card: true, letter: 'R',
+          title: all ? Q.allT('RetroShelf') : Q.libT('RetroShelf', 'Super Nintendo'),
+          detail: all ? Q.allD('RetroShelf') : Q.libD('RetroShelf', 'Super Nintendo'),
+          size: all ? Q.allSize : Q.libSize, systems: all ? Q.allSystems : '',
+          btns: guest ? [B(Q.never, 'secondary'), B(Q.once, 'secondary is-focus')] : [B(Q.never, 'secondary'), B(Q.once, 'secondary is-focus'), B(Q.always, 'secondary')],
+          note: guest ? Q.noteGuestLib('RetroShelf') : Q.noteLib('RetroShelf') });
+        hints = [G('A', c.select), G('B', Q.never)];
+      }
+      if (state === 'rmissing') {
+        Object.assign(q, { card: true, letter: 'S', title: Q.missT('Starfall Rally'), detail: Q.missD('Starfall Rally DX', 'Starfall Rally'),
+          btns: [B(c.importUsb, 'primary is-focus'), B(c.openRm, 'secondary'), B(Q.cancel, 'secondary')], note: '' });
+        hints = [G('A', c.select), G('B', Q.cancel)];
+      }
+    }
+
+    return {
+      theme, c, ic, hints, nav, showTopbar, isReq, q,
+      isApps: screen === 'apps', hasApps: screen === 'apps' && !appsEmpty, appsEmpty: screen === 'apps' && appsEmpty, apps,
+      showMenu: screen === 'apps' && state === 'menu', menuRows,
+      isGame: screen === 'game', g,
+      isOptions: screen === 'options' || screen === 'privacy', o,
+      showPick, pk, isRm, rm
+    };
+  }
+}
+</script>
+</body>
+</html>

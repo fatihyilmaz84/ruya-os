@@ -1,0 +1,268 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Confirm-1080.dc.html": {
+      "h": 1080,
+      "title": "Uninstall confirm · Cancel focused · 1080p",
+      "w": 1920,
+      "x": 6000,
+      "y": 1500
+    },
+    "Confirm-data-1080.dc.html": {
+      "h": 1080,
+      "title": "Uninstall confirm · delete saved data on, warning · 1080p",
+      "w": 1920,
+      "x": 8000,
+      "y": 1500
+    },
+    "Confirm-data-720.dc.html": {
+      "h": 720,
+      "title": "Uninstall confirm · 720p",
+      "w": 1280,
+      "x": 1360,
+      "y": 4500
+    },
+    "Confirm-data-tr-1080.dc.html": {
+      "h": 1080,
+      "title": "Turkish · uninstall confirm with warning · 1080p",
+      "w": 1920,
+      "x": 2000,
+      "y": 3000
+    },
+    "Device-edge-1080.dc.html": {
+      "h": 1080,
+      "title": "Controller row · screen-edge fallback · 1080p",
+      "w": 1920,
+      "x": 8000,
+      "y": 0
+    },
+    "Device-edge-tr-1080.dc.html": {
+      "h": 1080,
+      "title": "Turkish · controller row · 1080p",
+      "w": 1920,
+      "x": 4000,
+      "y": 3000
+    },
+    "Device-edge-tr-720.dc.html": {
+      "h": 720,
+      "title": "Turkish · controller row · 720p",
+      "w": 1280,
+      "x": 4080,
+      "y": 4500
+    },
+    "Done-1080.dc.html": {
+      "h": 1080,
+      "title": "After uninstall · next card focused, toast · 1080p",
+      "w": 1920,
+      "x": 12000,
+      "y": 1500
+    },
+    "Empty-1080.dc.html": {
+      "h": 1080,
+      "title": "Empty · Guest on a Steam game · 1080p",
+      "w": 1920,
+      "x": 2000,
+      "y": 1500
+    },
+    "Error-1080.dc.html": {
+      "h": 1080,
+      "title": "Error · the Store does not answer · 1080p",
+      "w": 1920,
+      "x": 4000,
+      "y": 1500
+    },
+    "Error-tr-1080.dc.html": {
+      "h": 1080,
+      "title": "Turkish · error note · 1080p",
+      "w": 1920,
+      "x": 6000,
+      "y": 3000
+    },
+    "Games-flip-1080.dc.html": {
+      "h": 1080,
+      "title": "Games · last column: menu flips left · 1080p",
+      "w": 1920,
+      "x": 2000,
+      "y": 0
+    },
+    "Home-running-1080.dc.html": {
+      "h": 1080,
+      "title": "Home · running game's card · clamped above the hint bar · 1080p",
+      "w": 1920,
+      "x": 4000,
+      "y": 0
+    },
+    "Home-running-tr-720.dc.html": {
+      "h": 720,
+      "title": "Turkish · Home running card · 720p",
+      "w": 1280,
+      "x": 5440,
+      "y": 4500
+    },
+    "Main-720.dc.html": {
+      "h": 720,
+      "title": "Games menu · 720p",
+      "w": 1280,
+      "x": 0,
+      "y": 4500
+    },
+    "Main-tr-1080.dc.html": {
+      "h": 1080,
+      "title": "Turkish · long title · 1080p",
+      "w": 1920,
+      "x": 0,
+      "y": 3000
+    },
+    "Main-tr-720.dc.html": {
+      "h": 720,
+      "title": "Turkish · games menu · 720p",
+      "w": 1280,
+      "x": 2720,
+      "y": 4500
+    },
+    "Main.dc.html": {
+      "h": 1080,
+      "title": "Games · menu beside the card · 1080p",
+      "w": 1920,
+      "x": 0,
+      "y": 0
+    },
+    "Pin-1080.dc.html": {
+      "h": 1080,
+      "title": "Admin PIN step (existing PinPad) · 1080p",
+      "w": 1920,
+      "x": 10000,
+      "y": 1500
+    },
+    "Press-1080.dc.html": {
+      "h": 1080,
+      "title": "Long press on A · the progress ring at 60 % · 1080p",
+      "w": 1920,
+      "x": 0,
+      "y": 1500
+    },
+    "Store-1080.dc.html": {
+      "h": 1080,
+      "title": "Store card · focus on Uninstall… after the divider · 1080p",
+      "w": 1920,
+      "x": 6000,
+      "y": 0
+    },
+    "Home-hero-hold-1080.dc.html": {
+      "h": 1080,
+      "title": "Hold ring on the hero's Resume: label hidden, ring from 200 ms · 1080p",
+      "w": 1920,
+      "x": 14000,
+      "y": 1500
+    },
+    "Confirm-stack-tr-1080.dc.html": {
+      "h": 1080,
+      "title": "Turkish · buttons stacked when the pair does not fit (big UI size), drawn at 100 % · 1080p",
+      "w": 1920,
+      "x": 8000,
+      "y": 3000
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-11-13T15:30:00Z",
+    "v": 1
+  },
+  "designSystems": [
+    {
+      "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+      "copiedAt": "2026-11-13T15:30:00Z",
+      "namespace": "ruya",
+      "title": "RuyaOS Dreamglass",
+      "version": "1794569939-f33c"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  },
+  "noteOrder": [
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+    "s1",
+    "s2"
+  ],
+  "notes": {
+    "s1": {
+      "fill": "blue",
+      "size": 24,
+      "text": "Every number is in 04 §5 'Options menu' and in RUY-16 / RUY-17 (builders cannot open this canvas). Sheet 560 u wide, glassOpaque + GlassLayers (no grain) + shadowPanel on every tier, radiusL, padding spaceL top / spaceS sides and bottom. Title typeHeadline DemiBold, one line (TailText). Rows buttonHeight 76, spaceXs apart, transparent at rest, focusFill + 4 u ring when focused (the FocusGlide highlight), icon iconM then spaceS then the label typeBody. A 1 u glassBorder divider before a destructive row. Beside a card: spaceM from the card's ring, right first, else left, top on the card's scaled top, clamped above the hint bar. Rows and anything that does not fit: the right edge of the safe area, centred.",
+      "w": 760,
+      "x": 10100,
+      "y": 0
+    },
+    "s2": {
+      "fill": "orange",
+      "size": 24,
+      "text": "These boards draw the target list. RUY-16 builds Play / Resume, Close game, Details, Your activity and Uninstall…; Compatibility (T-385), Game controls (T-370) and Hide from Home (a new ticket) appear when their backends exist. New glyphs (play_arrow, close, delete, bar_chart, tune, visibility_off, edit, link_off, download, more_horiz) come from the same Material Symbols Rounded set: one line each in shell/fonts/icons.txt.",
+      "w": 760,
+      "x": 10960,
+      "y": 0
+    },
+    "t1": {
+      "kind": "title1",
+      "maxW": 8000,
+      "text": "Options menu (RUY-4): where it opens, per surface · 1080p",
+      "w": 240,
+      "x": 0,
+      "y": -300
+    },
+    "t2": {
+      "kind": "title1",
+      "maxW": 15920,
+      "text": "Long press, empty, error, Uninstall with the admin PIN · 1080p",
+      "w": 240,
+      "x": 0,
+      "y": 1200
+    },
+    "t3": {
+      "kind": "title1",
+      "maxW": 7920,
+      "text": "Turkish (the longest strings) · 1080p",
+      "w": 240,
+      "x": 0,
+      "y": 2700
+    },
+    "t4": {
+      "kind": "title1",
+      "maxW": 6720,
+      "text": "720p (u = 0.667)",
+      "w": 240,
+      "x": 0,
+      "y": 4200
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Games-flip-1080.dc.html",
+    "Home-running-1080.dc.html",
+    "Store-1080.dc.html",
+    "Device-edge-1080.dc.html",
+    "Press-1080.dc.html",
+    "Empty-1080.dc.html",
+    "Error-1080.dc.html",
+    "Confirm-1080.dc.html",
+    "Confirm-data-1080.dc.html",
+    "Pin-1080.dc.html",
+    "Done-1080.dc.html",
+    "Main-tr-1080.dc.html",
+    "Confirm-data-tr-1080.dc.html",
+    "Device-edge-tr-1080.dc.html",
+    "Error-tr-1080.dc.html",
+    "Main-720.dc.html",
+    "Confirm-data-720.dc.html",
+    "Main-tr-720.dc.html",
+    "Device-edge-tr-720.dc.html",
+    "Home-running-tr-720.dc.html",
+    "Home-hero-hold-1080.dc.html",
+    "Confirm-stack-tr-1080.dc.html"
+  ],
+  "pages": [],
+  "title": "RuyaOS Options Menu"
+}

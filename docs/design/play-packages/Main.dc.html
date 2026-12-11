@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Play package page</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+.rw-badge.error{background:color-mix(in srgb, var(--toastError) 18%, transparent);color:var(--toastError);box-shadow:none}
+.bg{position:absolute;inset:-80px;background:linear-gradient(135deg,#d9a441 0%,#8a3f2c 38%,#2a1838 70%,#0d0a16 100%);filter:blur(64px)}
+.bgscrim{position:absolute;inset:0;background:var(--heroScrim)}
+.art{background:linear-gradient(135deg,#f2c46b 0%,#c0603a 40%,#3b2148 78%,#140e1f 100%);position:relative;overflow:hidden}
+.art .lamp{position:absolute;width:22%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#fff3c4 0%,#ffd27a 35%,transparent 70%)}
+.art .floor{position:absolute;left:0;right:0;bottom:0;height:38%;background:linear-gradient(180deg,#2a1838,#0d0a16)}
+.art2{background:linear-gradient(160deg,#5fb0a8 0%,#2d5a7a 45%,#151c33 100%)}
+.art3{background:linear-gradient(200deg,#e07a5f 0%,#7a3b69 50%,#1d1430 100%)}
+.art4{background:linear-gradient(120deg,#9ad06a 0%,#3e7a4a 45%,#122418 100%)}
+.hero{position:absolute;left:1120px;top:96px;width:704px;height:396px;border-radius:18px}
+.col{position:absolute;left:96px;top:96px;width:960px;display:flex;flex-direction:column;gap:16px}
+.badges{display:flex;gap:8px;align-items:center}
+.shot{position:relative;flex:0 0 auto;width:400px;height:225px;border-radius:18px}
+.shot.f{transform:scale(1.08);outline:4px solid var(--focusRing);outline-offset:7px;z-index:2}
+.shot .cap{position:absolute;left:0;right:0;bottom:0;padding:16px 20px;font-size:24px;font-weight:600;color:var(--text);border-radius:0 0 18px 18px;background:linear-gradient(0deg,var(--artCaptionFade),transparent)}
+.playdot{position:absolute;left:50%;top:44%;width:88px;height:88px;margin:-44px 0 0 -44px;border-radius:50%;background:var(--primaryFill);color:var(--onPrimary);display:flex;align-items:center;justify-content:center}
+.playdot .rw-icon{color:var(--onPrimary);font-size:56px}
+.strip{display:flex;gap:24px}
+.sect{font-size:34px;font-weight:600}
+.perm{display:flex;flex-direction:column;gap:4px;min-height:44px}
+.perm .w{display:flex;gap:16px;align-items:center;font-size:30px}
+.perm .why{font-size:24px;padding-left:0}
+.permgrid{display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:24px;row-gap:16px;padding:24px 36px 0}
+.trow{display:flex;align-items:center;gap:16px;height:84px;padding:0 36px;border-radius:42px;box-sizing:border-box;max-width:960px}
+.trow .lbl{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:30px}
+.err{color:var(--errorText)}
+.warn{color:var(--warningText)}
+.btns{display:flex;gap:24px;margin-top:8px}
+.prog{display:flex;flex-direction:column;gap:16px;margin-top:8px}
+.track{width:704px;height:16px;border-radius:999px;background:var(--glassOpaque);box-shadow:inset 0 0 0 1px var(--glassBorder);position:relative}
+.track>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--text)}
+.center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.sheet{width:1100px;box-sizing:border-box}
+.kv{display:flex;align-items:center;gap:24px;height:84px;padding:0 36px;border-radius:42px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:30px}
+.kv .k{flex:0 0 300px;font-weight:600}
+.kv .v{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.srow{display:flex;align-items:center;gap:24px;height:84px;padding:0 36px;border-radius:42px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);width:1200px;box-sizing:border-box}
+.srow .two{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px}
+.srow .lbl{font-size:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .det{font-size:24px}
+.srow .val{font-size:30px;white-space:nowrap}
+.drive{display:flex;align-items:center;gap:16px;font-size:24px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-top:24px}
+.viewer{position:absolute;left:194px;top:54px;width:1532px;height:862px;border-radius:18px}
+.vbar{position:absolute;left:24px;right:24px;bottom:24px;height:84px;border-radius:42px;display:flex;align-items:center;gap:24px;padding:0 36px;box-sizing:border-box;background:var(--glassOpaque);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.vbar .track{flex:1 1 auto;width:auto;background:var(--glass)}
+.dlg{width:1100px;box-sizing:border-box;border-radius:32px;padding:48px;display:flex;flex-direction:column;gap:24px}
+.toast{position:absolute;right:96px;top:54px}
+.tog{display:flex;align-items:center;gap:24px;height:84px;padding:0 36px;border-radius:42px;box-sizing:border-box}
+.tog .lbl{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:30px}
+</style>
+</helmet>
+<div class="rw rw-screen" data-theme="{{theme}}" style="position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+
+<sc-if value="{{showBg}}" hint-placeholder-val="{{ true }}">
+<div class="bg" aria-hidden="true"></div><div class="bgscrim" aria-hidden="true"></div>
+</sc-if>
+
+<sc-if value="{{showHeader}}" hint-placeholder-val="{{ true }}">
+<div class="hero art" aria-hidden="true"><span class="lamp" style="left:18%;top:14%"></span><span class="lamp" style="left:62%;top:22%;width:14%"></span><span class="floor"></span></div>
+<div class="col">
+<div class="badges"><span class="rw-badge {{trust.cls}}">{{trust.text}}</span><span class="rw-badge">12+</span><sc-if value="{{installedBadge}}" hint-placeholder-val="{{ false }}"><span class="rw-badge success">{{c.installed}}</span></sc-if></div>
+<span class="t-display" style="font-weight:300">Lantern Court</span>
+<div class="trow {{trowCls}}"><span class="rw-icon {{trust.iconCls}}">{{trust.icon}}</span><span class="lbl {{trust.lineCls}}">{{trust.line}}</span><sc-if value="{{trust.chev}}" hint-placeholder-val="{{ true }}"><span class="rw-icon">{{ic.chev}}</span></sc-if></div>
+<span class="t-caption">{{c.meta}}</span>
+<span class="t-body" style="max-width:940px">{{c.summary}}</span>
+<sc-if value="{{showButtons}}" hint-placeholder-val="{{ true }}">
+<div class="btns"><span class="rw-btn primary {{primaryCls}}">{{primaryText}}</span><span class="rw-btn secondary">{{c.options}}</span></div>
+</sc-if>
+<sc-if value="{{showNote}}" hint-placeholder-val="{{ false }}"><span class="t-body {{noteCls}}">{{noteText}}</span></sc-if>
+<sc-if value="{{showProgress}}" hint-placeholder-val="{{ false }}">
+<div class="prog"><div class="track"><i style="width:72%"></i></div><span class="t-body">{{phaseLine}}</span><div class="btns" style="margin-top:0"><span class="rw-btn secondary is-focus">{{c.cancel}}</span></div></div>
+</sc-if>
+</div>
+<div style="position:absolute;left:96px;top:640px;display:flex;flex-direction:column;gap:24px">
+<span class="sect">{{c.shots}}</span>
+<div class="strip">
+<div class="shot art"><span class="lamp" style="left:20%;top:12%"></span><span class="floor"></span><span class="playdot"><span class="rw-icon filled">{{ic.play}}</span></span><span class="cap">{{c.trailerCap}}</span></div>
+<div class="shot art2"></div><div class="shot art3"></div><div class="shot art4"></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showGallery}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:96px;top:96px;right:96px;display:flex;flex-direction:column;gap:24px">
+<span class="sect">{{c.shots}}</span>
+<div class="strip">
+<div class="shot art"><span class="lamp" style="left:20%;top:12%"></span><span class="floor"></span><span class="playdot"><span class="rw-icon filled">{{ic.play}}</span></span><span class="cap">{{c.trailerCap}}</span></div>
+<div class="shot art2 f"></div><div class="shot art3"></div><div class="shot art4"></div>
+</div>
+<span class="sect" style="margin-top:40px">{{c.canDo}}</span>
+<div class="permgrid">
+<sc-for list="{{perms}}" as="p" hint-placeholder-count="5">
+<div class="perm"><span class="w"><sc-if value="{{p.high}}" hint-placeholder-val="{{ false }}"><span class="rw-badge warning">{{c.highRisk}}</span></sc-if><span class="{{p.cls}}">{{p.words}}</span></span><sc-if value="{{p.why}}" hint-placeholder-val="{{ false }}"><span class="why">{{p.reason}}</span></sc-if></div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showViewer}}" hint-placeholder-val="{{ false }}">
+<div class="rw-scrim"></div>
+<div class="viewer {{viewerArt}}" aria-hidden="true">
+<sc-if value="{{isTrailer}}" hint-placeholder-val="{{ false }}"><span class="lamp" style="left:30%;top:16%"></span><span class="lamp" style="left:66%;top:30%;width:12%"></span><span class="floor"></span></sc-if>
+</div>
+<sc-if value="{{isTrailer}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:194px;top:54px;width:1532px;height:862px">
+<div class="vbar"><svg viewBox="0 0 40 40" style="width:40px;height:40px;flex:0 0 auto" aria-hidden="true"><rect x="9" y="7" width="8" height="26" rx="2" fill="currentColor"></rect><rect x="23" y="7" width="8" height="26" rx="2" fill="currentColor"></rect></svg><div class="track"><i style="width:36%"></i></div><span class="t-body" style="font-variant-numeric:tabular-nums;white-space:nowrap">0:42 / 1:58</span></div>
+</div>
+</sc-if>
+<span class="t-body w-demi" style="position:absolute;left:194px;top:940px">{{viewerCap}}</span>
+<span class="t-body" style="position:absolute;right:194px;top:940px;font-variant-numeric:tabular-nums">{{viewerCount}}</span>
+</sc-if>
+
+<sc-if value="{{showScrimSheet}}" hint-placeholder-val="{{ false }}"><div class="rw-scrim"></div></sc-if>
+
+<sc-if value="{{showSigner}}" hint-placeholder-val="{{ false }}">
+<div class="center"><div class="rw-sheet rw-glass tint sheet rw-shadow-panel">
+<span class="t-title" style="font-weight:600">{{c.whoSigned}}</span>
+<div class="kv"><span class="k">{{c.signedBy}}</span><span class="v">Quiet Owl Games</span></div>
+<div class="kv"><span class="k">{{c.key}}</span><span class="v">5647 5aa7 5463 474c 0285 df5d bf2b cab7</span></div>
+<div class="kv"><span class="k">{{c.seen}}</span><span class="v">{{c.seenNew}}</span></div>
+<div class="kv"><span class="k">{{c.trustK}}</span><span class="v"><span class="rw-badge warning">{{c.developer}}</span></span></div>
+<span class="t-body" style="padding:8px 36px 0">{{c.sigNote}}</span>
+<div class="btns" style="margin-top:16px"><span class="rw-btn secondary is-focus">{{c.close}}</span></div>
+</div></div>
+</sc-if>
+
+<sc-if value="{{showSources}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:96px;top:96px;display:flex;flex-direction:column;gap:16px">
+<span class="t-display" style="font-weight:300">{{c.fromUsb}}</span>
+<span class="t-body">{{c.fromUsbSub}}</span>
+<sc-if value="{{hasSources}}" hint-placeholder-val="{{ true }}">
+<div class="drive"><span class="rw-icon">{{ic.usb}}</span><span>SANDISK · 32 GB</span></div>
+<div class="srow is-focus"><span class="rw-icon">{{ic.games}}</span><span class="two"><span class="lbl">lantern-court-1.4.2.play</span><span class="det">{{c.folder}}</span></span><span class="val">{{c.size32}}</span></div>
+<div class="srow"><span class="rw-icon">{{ic.games}}</span><span class="two"><span class="lbl">tide-runner.zip</span><span class="det">{{c.zip}}</span></span><span class="val">{{c.size11}}</span></div>
+<div class="drive"><span class="rw-icon">{{ic.usb}}</span><span>BACKUP · 128 GB</span></div>
+<div class="srow"><span class="rw-icon">{{ic.games}}</span><span class="two"><span class="lbl">quiet-orbit</span><span class="det">{{c.folder}}</span></span></div>
+</sc-if>
+<sc-if value="{{noSources}}" hint-placeholder-val="{{ false }}">
+<div class="srow" style="margin-top:24px;background:transparent;box-shadow:none;padding:0"><span class="rw-icon">{{ic.usb}}</span><span class="two"><span class="lbl">{{c.none}}</span></span></div>
+<span class="t-body" style="max-width:1200px">{{c.noneNote}}</span>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{showConfirm}}" hint-placeholder-val="{{ false }}">
+<div class="center"><div class="rw-sheet rw-glass tint sheet rw-shadow-panel" style="gap:16px">
+<div style="display:flex;gap:24px;align-items:center">
+<div class="art" style="width:256px;height:144px;border-radius:12px;flex:0 0 auto" aria-hidden="true"><span class="lamp" style="left:18%;top:14%"></span><span class="floor"></span></div>
+<div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+<span class="t-title" style="font-weight:600">{{c.installQ}}</span>
+<div class="badges"><span class="rw-badge warning">{{c.developer}}</span><span class="t-caption">{{c.signerShort}}</span></div>
+<span class="t-caption">{{c.needs}}</span>
+</div>
+</div>
+<span class="t-body w-demi" style="margin-top:8px">{{c.canDo}}</span>
+<sc-for list="{{permsShort}}" as="p" hint-placeholder-count="4">
+<div class="perm" style="padding:0 36px"><span class="w"><sc-if value="{{p.high}}" hint-placeholder-val="{{ false }}"><span class="rw-badge warning">{{c.highRisk}}</span></sc-if><span class="{{p.cls}}">{{p.words}}</span></span><sc-if value="{{p.why}}" hint-placeholder-val="{{ false }}"><span class="why">{{p.reason}}</span></sc-if></div>
+</sc-for>
+<div class="tog rw-glass" style="margin-top:8px"><span class="lbl">{{c.updCheck}}</span><span class="rw-toggle"><i></i></span></div>
+<span class="t-caption" style="padding:0 36px">{{c.updNote}}</span>
+<span class="t-body warn" style="padding:0 36px">{{c.adminNote}}</span>
+<div class="btns" style="margin-top:8px"><span class="rw-btn primary is-focus">{{c.install}}</span><span class="rw-btn secondary cancel">{{c.cancel}}</span></div>
+</div></div>
+</sc-if>
+
+<sc-if value="{{showError}}" hint-placeholder-val="{{ false }}">
+<div class="center"><div class="dlg rw-panel rw-shadow-panel">
+<div style="display:flex;align-items:center;gap:24px"><span class="rw-icon l err">{{ic.error}}</span><span class="t-title" style="font-weight:600">{{c.notInstalled}}</span></div>
+<span class="t-body" style="color:var(--textDim)">{{c.errBadSig}}</span>
+<div class="btns"><span class="rw-btn primary is-focus dlg" style="min-width:300px;justify-content:center">{{c.ok}}</span></div>
+</div></div>
+</sc-if>
+
+<sc-if value="{{showToast}}" hint-placeholder-val="{{ false }}">
+<div class="rw-toast success rw-shadow-panel toast">
+<span class="badge"><span class="rw-icon">{{ic.check}}</span></span>
+<span class="txt"><span class="title">{{c.installed2}}</span><span class="detail">Lantern Court</span></span>
+<span class="timer" style="width:70%"></span>
+</div>
+</sc-if>
+
+<div class="rw-hints" style="position:absolute;left:96px;bottom:54px">
+<sc-for list="{{hints}}" as="h" hint-placeholder-count="2">
+<span class="rw-hint">
+<sc-if value="{{h.letter}}" hint-placeholder-val="{{ true }}"><span class="rw-glyph w-bold">{{h.l}}</span></sc-if>
+<sc-if value="{{h.pill}}" hint-placeholder-val="{{ false }}"><span class="rw-glyph pill">{{h.l}}</span></sc-if>
+<span>{{h.verb}}</span>
+</span>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"enum","options":["page","gallery","viewer","trailer","signer","sources","confirm","progress","result"],"default":"page"},"state":{"editor":"enum","options":["official","developer","unverified","changed","removed","empty","ok","error","trustfocus"],"default":"official"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const screen = this.props.screen ?? 'page';
+    const state = this.props.state ?? 'official';
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const ic = { usb: '', check: '', warn: '', error: '', info: '', play: '', chev: '', games: '' };
+    const EN = {
+      official: 'Official', developer: 'Developer', unverified: 'Unverified', changed: 'Changed since signed', removed: 'Removed for safety', installed: 'Installed', installed2: 'Installed',
+      lineOfficial: 'Signed by Quiet Owl Games and the RuyaOS store', lineDev: 'Signed by Quiet Owl Games · key 3f9a…cab7', lineUnv: 'Not signed. Anyone could have changed it.',
+      lineChanged: 'This package was changed after it was signed.', lineRemoved: "Removed for safety: the developer's key was stolen.",
+      noteChanged: "It can't be installed. Get a fresh copy from the developer.", noteRemoved: "It won't start. You can still remove it.",
+      meta: 'Version 1.4.2 · 3.2 GB · 1–2 players · Full controller support',
+      summary: 'A lantern-lit puzzle court where every move changes the light. Solve it alone or with a friend.',
+      install: 'Install', play: 'Play', remove: 'Remove', options: 'Options', cancel: 'Cancel', close: 'Close', ok: 'OK', select: 'Select', back: 'Back',
+      shots: 'Screenshots and trailer', trailerCap: 'Trailer · 1:58', canDo: 'This game can', highRisk: 'High risk',
+      pSound: 'Plays sound, uses graphics', pPads: 'Uses controllers', pNet: 'Uses the network', pUsb: 'Reads files on USB drives', pAll: 'Accesses all devices',
+      phase: 'Checking the signature', pct: '72 %',
+      browse: 'Browse', pause: 'Pause', seek: 'Seek 10 s', shotCap: 'The east courtyard at dusk', count: '3 of 8',
+      whoSigned: 'Who signed this', signedBy: 'Signed by', key: 'Key', seen: 'Seen before', seenNew: 'No, a new key', trustK: 'Trust',
+      sigNote: "A signature shows that this key signed every file. It doesn't prove who the developer is.",
+      fromUsb: 'Install from USB', fromUsbSub: 'Games found on your USB drives', folder: 'Folder', zip: 'ZIP file', size32: '3.2 GB', size11: '1.1 GB',
+      none: 'No games on USB drives', noneNote: 'Copy a .play folder, or a .zip of one, to a USB drive, then plug it in.',
+      installQ: 'Install Lantern Court?', signerShort: 'Quiet Owl Games · key 3f9a…cab7', needs: 'Needs 3.2 GB · 41 GB free',
+      updCheck: 'Check quietowl.games for updates', updNote: 'Off: the game never contacts the developer.', adminNote: "A high-risk permission needs an admin's PIN.",
+      notInstalled: 'Not installed', errBadSig: 'This package was changed after it was signed. Get a fresh copy from the developer.'
+    };
+    const TR = {
+      official: 'Resmi', developer: 'Geliştirici', unverified: 'Doğrulanmamış', changed: 'İmzadan sonra değişmiş', removed: 'Güvenlik için kaldırıldı', installed: 'Kurulu', installed2: 'Kuruldu',
+      lineOfficial: 'Quiet Owl Games ve RuyaOS mağazası imzalı', lineDev: 'Quiet Owl Games imzalı · anahtar 3f9a…cab7', lineUnv: 'İmzasız. Herhangi biri değiştirmiş olabilir.',
+      lineChanged: 'Bu paket imzalandıktan sonra değiştirilmiş.', lineRemoved: 'Güvenlik için kaldırıldı: geliştiricinin anahtarı çalındı.',
+      noteChanged: 'Kurulamaz. Geliştiriciden yeni bir kopya alın.', noteRemoved: 'Başlatılamaz. Yine de kaldırabilirsiniz.',
+      meta: 'Sürüm 1.4.2 · 3,2 GB · 1–2 oyuncu · Tam kontrolcü desteği',
+      summary: 'Her hamlenin ışığı değiştirdiği, fenerlerle aydınlanan bir bulmaca avlusu. Tek başına ya da bir arkadaşınla çöz.',
+      install: 'Kur', play: 'Oyna', remove: 'Kaldır', options: 'Seçenekler', cancel: 'İptal', close: 'Kapat', ok: 'Tamam', select: 'Seç', back: 'Geri',
+      shots: 'Ekran görüntüleri ve fragman', trailerCap: 'Fragman · 1:58', canDo: 'Bu oyun şunları yapabilir', highRisk: 'Yüksek risk',
+      pSound: 'Ses çalar, grafik kullanır', pPads: 'Kontrolcüleri kullanır', pNet: 'Ağı kullanır', pUsb: 'USB bellekteki dosyaları okur', pAll: 'Tüm aygıtlara erişir',
+      phase: 'İmza denetleniyor', pct: '%72',
+      browse: 'Gezin', pause: 'Duraklat', seek: '10 sn sar', shotCap: 'The east courtyard at dusk', count: '3 / 8',
+      whoSigned: 'Kim imzaladı', signedBy: 'İmzalayan', key: 'Anahtar', seen: 'Daha önce görüldü mü', seenNew: 'Hayır, yeni bir anahtar', trustK: 'Güven',
+      sigNote: 'İmza, her dosyayı bu anahtarın imzaladığını gösterir. Geliştiricinin kim olduğunu kanıtlamaz.',
+      fromUsb: "USB'den kur", fromUsbSub: 'USB belleklerdeki oyunlar', folder: 'Klasör', zip: 'ZIP dosyası', size32: '3,2 GB', size11: '1,1 GB',
+      none: 'USB belleklerde oyun yok', noneNote: 'Bir .play klasörünü ya da onun .zip dosyasını USB belleğe kopyalayıp takın.',
+      installQ: 'Lantern Court kurulsun mu?', signerShort: 'Quiet Owl Games · anahtar 3f9a…cab7', needs: '3,2 GB gerekir · 41 GB boş',
+      updCheck: 'quietowl.games üzerinden güncelleme denetle', updNote: 'Kapalı: oyun geliştiriciyle hiç bağlantı kurmaz.', adminNote: "Yüksek riskli bir izin için yönetici PIN'i gerekir.",
+      notInstalled: 'Kurulmadı', errBadSig: 'Bu paket imzalandıktan sonra değiştirilmiş. Geliştiriciden yeni bir kopya alın.'
+    };
+    const c = lang === 'tr' ? TR : EN;
+    const tState = (screen === 'page' || screen === 'progress' || screen === 'result') ? state : 'developer';
+    const trustOf = {
+      official: { cls: 'success', text: c.official, line: c.lineOfficial, icon: ic.check, iconCls: '', lineCls: '', chev: true },
+      developer: { cls: 'warning', text: c.developer, line: c.lineDev, icon: ic.info, iconCls: '', lineCls: '', chev: true },
+      trustfocus: { cls: 'warning', text: c.developer, line: c.lineDev, icon: ic.info, iconCls: '', lineCls: '', chev: true },
+      unverified: { cls: 'error', text: c.unverified, line: c.lineUnv, icon: ic.warn, iconCls: 'err', lineCls: '', chev: true },
+      changed: { cls: 'error', text: c.changed, line: c.lineChanged, icon: ic.error, iconCls: 'err', lineCls: 'err', chev: false },
+      removed: { cls: 'error', text: c.removed, line: c.lineRemoved, icon: ic.error, iconCls: 'err', lineCls: 'err', chev: false }
+    };
+    const trust = trustOf[tState] || trustOf.developer;
+    const isPageLike = screen === 'page' || screen === 'progress' || screen === 'result' || screen === 'signer' || screen === 'confirm';
+    const installedNow = screen === 'result' && state === 'ok';
+    let primaryText = c.install, primaryCls = 'is-focus', showNote = false, noteText = '', noteCls = '';
+    if (installedNow) primaryText = c.play;
+    if (state === 'trustfocus') primaryCls = '';
+    if (screen === 'page' && state === 'changed') { primaryCls = 'is-dim'; showNote = true; noteText = c.noteChanged; noteCls = 'err'; }
+    if (screen === 'page' && state === 'removed') { primaryText = c.remove; showNote = true; noteText = c.noteRemoved; }
+    if (screen !== 'page' && screen !== 'result') primaryCls = '';
+    const P = (words, cls, high, reason) => ({ words, cls, high, why: !!reason, reason: reason || '' });
+    const perms = [
+      P(c.pSound, '', false), P(c.pPads, '', false),
+      P(c.pNet, '', false, '“Downloads new puzzle packs.”'),
+      P(c.pUsb, '', false, '“Imports your own puzzles.”'),
+      P(c.pAll, 'warn', true, '“Supports dance mats.”')
+    ];
+    const permsShort = [perms[1], perms[2], perms[4]];
+    const L = (l, verb) => ({ letter: true, pill: false, l, verb });
+    const Pl = (l, verb) => ({ letter: false, pill: true, l, verb });
+    let hints = [L('A', c.select), L('B', c.back), Pl('≡', c.options)];
+    if (screen === 'viewer') hints = [Pl('◀ ▶', c.browse), L('B', c.back)];
+    if (screen === 'trailer') hints = [L('A', c.pause), Pl('◀ ▶', c.seek), L('B', c.back)];
+    if (screen === 'signer') hints = [L('B', c.close)];
+    if (screen === 'confirm') hints = [L('A', c.select), L('B', c.cancel)];
+    if (screen === 'progress') hints = [L('A', c.cancel), L('B', c.back)];
+    if (screen === 'result' && state === 'error') hints = [L('A', c.ok)];
+    if (screen === 'sources' && state === 'empty') hints = [L('B', c.back)];
+    if (screen === 'sources' && state !== 'empty') hints = [L('A', c.select), L('B', c.back)];
+    return {
+      theme, c, ic, trust, hints, perms, permsShort,
+      showBg: screen !== 'sources',
+      showHeader: isPageLike,
+      showGallery: screen === 'gallery',
+      showViewer: screen === 'viewer' || screen === 'trailer',
+      isTrailer: screen === 'trailer',
+      viewerArt: screen === 'trailer' ? 'art' : 'art2',
+      viewerCap: screen === 'trailer' ? 'Lantern Court' : c.shotCap,
+      viewerCount: screen === 'trailer' ? '' : c.count,
+      showScrimSheet: screen === 'signer' || screen === 'confirm' || (screen === 'result' && state === 'error'),
+      showSigner: screen === 'signer',
+      showSources: screen === 'sources',
+      hasSources: screen === 'sources' && state !== 'empty',
+      noSources: screen === 'sources' && state === 'empty',
+      showConfirm: screen === 'confirm',
+      showError: screen === 'result' && state === 'error',
+      showToast: installedNow,
+      installedBadge: installedNow,
+      trowCls: state === 'trustfocus' ? 'is-focus' : 'rw-glass',
+      showButtons: screen !== 'progress' && !(screen === 'page' && state === 'unverified-never'),
+      primaryText, primaryCls, showNote, noteText, noteCls,
+      showProgress: screen === 'progress',
+      phaseLine: c.phase + ' · ' + c.pct
+    };
+  }
+}
+</script>
+</body>
+</html>
