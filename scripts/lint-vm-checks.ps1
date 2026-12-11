@@ -278,6 +278,41 @@ try {
             if (-not ($bad | Where-Object { $_ -like "*$($nf.bad)*" })) { $problems.Add("needs fixture '$($nf.name)': the lint would not report '$($nf.bad)', got: $($bad -join ' | ')") }
         } elseif ($bad) { $problems.Add("needs fixture '$($nf.name)': reported a problem on a good line: $($bad -join ' | ')") }
     }
+    # `# needs: no-profile` (RUY-1667): a mode that needs an empty profile store. The queue runs it before the sign-in:
+    # Get-QueueOrder puts it before every other check, each group in the order given; one mode cannot need both.
+    $noProfileFixtures = @(
+        @{ name = "np-listed"; head = "# modes: check other`n# needs: no-profile check`n"; check = "vm-n-check.sh check"; want = $true },
+        @{ name = "np-other-mode"; head = "# modes: check other`n# needs: no-profile check`n"; check = "vm-n-check.sh other"; want = $false },
+        @{ name = "np-all"; head = "# modes: check other`n# needs: no-profile all`n"; check = "vm-n-check.sh other"; want = $true },
+        @{ name = "np-bare-default"; head = "# modes: other check`n# needs: no-profile check`nmode=`"`${1:-check}`"`n"; check = "vm-n-check.sh"; want = $true },
+        @{ name = "np-beside-profile-on-another-mode"; head = "# modes: check other`n# needs: profile other`n# needs: no-profile check`n"; check = "vm-n-check.sh check"; want = $true },
+        @{ name = "np-no-mode"; head = "# modes: check`n# needs: no-profile`n"; check = "vm-n-check.sh check"; want = $false; bad = "lists no mode" },
+        @{ name = "np-twice"; head = "# modes: check other`n# needs: no-profile check`n# needs: no-profile other`n"; check = "vm-n-check.sh check"; want = $true; bad = "declared twice" },
+        @{ name = "np-and-profile-on-one-mode"; head = "# modes: check other`n# needs: profile check`n# needs: no-profile check`n"; check = "vm-n-check.sh check"; want = $true; bad = "both name: check" },
+        @{ name = "np-and-profile-all"; head = "# modes: check other`n# needs: profile all`n# needs: no-profile other`n"; check = "vm-n-check.sh other"; want = $true; bad = "both name: other" }
+    )
+    foreach ($nf in $noProfileFixtures) {
+        [IO.File]::WriteAllText((Join-Path $qs "vm-n-check.sh"), $needsHead + $nf.head)
+        $got = Get-CheckNeedsNoProfile $nf.check $qs
+        if ($got -ne $nf.want) { $problems.Add("needs fixture '$($nf.name)': '$($nf.check)' needs no profile = $got, want $($nf.want)") }
+        $bad = @(Get-VmNeedsProblems (Join-Path $qs "vm-n-check.sh"))
+        if ($nf.bad) {
+            if (-not ($bad | Where-Object { $_ -like "*$($nf.bad)*" })) { $problems.Add("needs fixture '$($nf.name)': the lint would not report '$($nf.bad)', got: $($bad -join ' | ')") }
+        } elseif ($bad) { $problems.Add("needs fixture '$($nf.name)': reported a problem on a good line: $($bad -join ' | ')") }
+    }
+    [IO.File]::WriteAllText((Join-Path $qs "vm-e-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n# needs: no-profile check`n")
+    [IO.File]::WriteAllText((Join-Path $qs "vm-p-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n# needs: profile check`n")
+    $profileOrder = @(
+        @{ name = "an empty-store check queued after a profile one comes first"; checks = @("vm-p-check.sh check", "vm-e-check.sh check"); want = "vm-e-check.sh check|vm-p-check.sh check" },
+        @{ name = "the other checks keep their order"; checks = @("vm-a-check.sh", "vm-p-check.sh check", "vm-e-check.sh check", "vm-a-check.sh other"); want = "vm-e-check.sh check|vm-a-check.sh|vm-p-check.sh check|vm-a-check.sh other" },
+        @{ name = "two empty-store checks keep theirs"; checks = @("vm-p-check.sh check", "vm-e-check.sh check", "vm-a-check.sh", "vm-e-check.sh check"); want = "vm-e-check.sh check|vm-e-check.sh check|vm-p-check.sh check|vm-a-check.sh" },
+        @{ name = "a mode that needs a profile stays where it is"; checks = @("vm-e-check.sh other", "vm-p-check.sh check"); want = "vm-e-check.sh other|vm-p-check.sh check" },
+        @{ name = "no queue at all"; checks = @(); want = "" }
+    )
+    foreach ($po in $profileOrder) {
+        $got = (@(Get-QueueOrder $po.checks $qs) -join "|")
+        if ($got -ne $po.want) { $problems.Add("queue order fixture '$($po.name)': '$got', want '$($po.want)'") }
+    }
     # `# signs-out:` and the queue's order warning (RUY-1318): a check that needs a profile queued after a mode that
     # leaves the console locked is named; the other order, a signing-out mode alone and an unlisted mode are not
     [IO.File]::WriteAllText((Join-Path $qs "vm-s-check.sh"), "#!/usr/bin/env bash`n# modes: check out other`n# signs-out: out`nmode=`"`${1:-check}`"`n")
@@ -335,6 +370,11 @@ try {
     )) {
         $got = Get-CheckNeedsProfile $e[0] $Scripts
         if ($got -ne $e[1]) { $problems.Add("vm-queue needs: '$($e[0])' needs a profile = $got, want $($e[1]) (its '# needs:' line)") }
+    }
+    # vm-usage-check.sh check creates and deletes its own profiles: it needs an empty store, the queue orders it first (RUY-1667)
+    foreach ($e in @(@("vm-usage-check.sh check", $true), @("vm-usage-check.sh", $true), @("vm-usage-check.sh security", $false), @("vm-usage-check.sh clean", $false), @("vm-session-check.sh check", $false))) {
+        $got = Get-CheckNeedsNoProfile $e[0] $Scripts
+        if ($got -ne $e[1]) { $problems.Add("vm-queue needs: '$($e[0])' needs an empty profile store = $got, want $($e[1]) (its '# needs: no-profile' line)") }
     }
     # The real default queue of vm-queue.ps1 (read with the parser, not a pattern): exactly these checks
     # sign a profile in, the ones the old hard-coded list matched plus the bare vm-platform-check.sh
@@ -428,6 +468,9 @@ try {
         if ($r.skip -and (-not $got -or $got -notlike "*$($r.why)*")) { $problems.Add("vm-queue rules: '$($r.check)' should be SKIPPED ($($r.why)), got: $got") }
         if (-not $r.skip -and $got) { $problems.Add("vm-queue rules: '$($r.check)' should run, got: $got") }
     }
+    # the SKIPPED text names the build command of the checkout the queue runs in, not the main checkout's (RUY-1667)
+    $skipText = Get-CheckSkip "vm-play-check.sh check" $qs $qt
+    if ($skipText -notlike "*bash $(ConvertTo-WslPath $qt)/scripts/play-vm-files.sh") { $problems.Add("vm-queue rules: the .play SKIPPED text does not name this checkout's command: $skipText") }
     # one of the two files is not enough; both are
     $pd = Join-Path $qt "output\play-vm"
     New-Item -ItemType Directory -Force $pd | Out-Null
@@ -477,11 +520,20 @@ try {
 # 1e. One WSL command builds the .play files (RUY-890): dev-setup.md quotes the very string the queue's
 # SKIP text prints.
 $devSetup = [IO.File]::ReadAllText((Join-Path $Repo "docs\dev-setup.md"))
-if (-not $devSetup.Contains($script:PlayCommand)) { $problems.Add("docs/dev-setup.md does not quote the queue's play-vm-files command: $($script:PlayCommand)") }
+# The commands name the checkout the queue runs from (RUY-1667); the doc quotes the main checkout's.
+$mainPlayCommand = Get-PlayCommand "D:\dev\RuyaOS"
+$mainSampleCommand = Get-SampleCommand "D:\dev\RuyaOS"
+if (-not $devSetup.Contains($mainPlayCommand)) { $problems.Add("docs/dev-setup.md does not quote the queue's play-vm-files command: $mainPlayCommand") }
 if (@([regex]::Matches($devSetup, 'wsl -d FedoraLinux-44[^\r\n`]*play-vm-files\.sh') | ForEach-Object { $_.Value } | Sort-Object -Unique).Count -gt 1) { $problems.Add("docs/dev-setup.md gives more than one WSL command for play-vm-files.sh") }
 # Likewise the one command that builds the C samples' binaries (RUY-1531).
-if (-not $devSetup.Contains($script:SampleCommand)) { $problems.Add("docs/dev-setup.md does not quote the queue's sample-vm-files command: $($script:SampleCommand)") }
-
+if (-not $devSetup.Contains($mainSampleCommand)) { $problems.Add("docs/dev-setup.md does not quote the queue's sample-vm-files command: $mainSampleCommand") }
+# ... and from a worktree the command names the worktree, not the main checkout, or the binaries land where the queue does not look (RUY-1667).
+$wtRepo = "D:\dev\RuyaOS-worktrees\RUY-1667"
+$wtSample = Get-SampleCommand $wtRepo
+if ($wtSample -ne "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS-worktrees/RUY-1667/scripts/sample-vm-files.sh") { $problems.Add("vm-queue rules: Get-SampleCommand of a worktree: $wtSample") }
+$wtPlay = Get-PlayCommand $wtRepo
+if ($wtPlay -ne "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS-worktrees/RUY-1667/scripts/play-vm-files.sh") { $problems.Add("vm-queue rules: Get-PlayCommand of a worktree: $wtPlay") }
+if ((Get-SampleCommand "d:/dev/RuyaOS/") -ne $mainSampleCommand) { $problems.Add("vm-queue rules: Get-SampleCommand of 'd:/dev/RuyaOS/' differs from the main checkout's") }
 # 2. the host tests on canned data
 if ($Quick) {
     Write-Host "    SKIPPED (-Quick): test-vm-checks.sh" -ForegroundColor Yellow

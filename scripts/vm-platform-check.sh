@@ -52,7 +52,7 @@
 # 65 s later finds the ROM held (a second bind); ruya-session restarted adopts A with rom:<id> (its unit's
 # Description) and the door logs "the same launch record of A again (rom <id>), kept" (RUY-1640, ADR-048 A15
 # amendment k); after 14 s reported in front (ReportPresence), a process of the profile joined into A's scope
-# (AttachProcessesToUnit in the user manager) and A's run unit stopped, the door logs "the launch ended, its rom
+# (root writes its pid into the scope's cgroup.procs) and A's run unit stopped, the door logs "the launch ended, its rom
 # dropped" for A's scope, A hears HeldChanged and lists nothing, and the run is still listed (RUY-1630, ADR-048 A15
 # amendment e); after a Stop, ListSessions names the ROM and the door logs "ended, 0 grant(s) dropped". The
 # choices, the apps and the seeded entries are removed at the end.
@@ -115,8 +115,8 @@
 # Mode `imageinst` (RUY-1644, ADR-048 A15.6; an image with the installation `ruyaos`, RUY-1368; a signed-in profile): the
 # image's own installation, read as it is. /etc/flatpak/installations.d/ruyaos.conf is exactly the installation ruyaos at
 # /usr/lib/ruyaos/flatpak; no remote (flatpak remotes, repo/config); no overrides/; `flatpak list --installation=ruyaos
-# --all` is exactly the KDE runtime, its GL extension, org.ruyaos.Platform and app/<id>/x86_64/stable for every id of the
-# manager door's list; the folders are labelled lib_t (ls -dZ). org.ruyaos.RomManager launched through Session1: the
+# --all --columns=ref` is exactly the KDE runtime, its GL extension, org.ruyaos.Platform and <id>/x86_64/stable for every
+# id of the manager door's list (refs as flatpak prints them: id/arch/branch, no app/ or runtime/ prefix); the folders are labelled lib_t (ls -dZ). org.ruyaos.RomManager launched through Session1: the
 # instance's record (fp_* of lib/vm-flatpak-rt.sh) has an app-path below the installation's app/<id>/ and a runtime-path
 # below its runtime/, /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (/proc/<pid>/root), and none of the
 # permissions the global override withdraws is in the app's effective context ([Context] of its record, the baseline's
@@ -165,6 +165,8 @@ roms_check="${PLAT_ROMS_CHECK:-$here/vm-roms-check.sh}"
 presence_every="${PLAT_PRESENCE_EVERY:-2}"
 # romlaunch: how many seconds A has to list its ROM (at its start, or after HeldChanged; RUY-1455).
 held_wait="${PLAT_HELD_WAIT:-30}"
+# romlaunch: where the cgroup tree is mounted (the host fixture points it at a plain directory).
+cgroup_root="${PLAT_CGROUP_ROOT:-/sys/fs/cgroup}"
 # romlaunch: how many seconds A's first call waits after the restart of ruya-platform (over the 60 s an unbound
 # record waited before RUY-1640).
 restart_wait="${PLAT_RESTART_WAIT:-65}"
@@ -695,21 +697,25 @@ held_tail() {
 
 # RUY-1630 (ADR-048 A15 amendment e): a process joined into A's scope $1 keeps the scope alive after A's run unit $2
 # is stopped; the launch record ends with the unit all the same. The process is a sleep of the profile user, moved
-# into the scope with AttachProcessesToUnit in the profile's user manager (root calls it over that manager's bus,
-# as the listings and stops here do); the door ends the record and its ROM, A hears HeldChanged and lists nothing,
-# and the run goes on while its scope lives.
+# into the scope's cgroup by root writing its pid into the cgroup's cgroup.procs: Flatpak makes the scope without
+# Delegate=, so AttachProcessesToUnit refuses it ("Process migration not available on non-delegated units", RUY-1667).
+# The sleep only keeps the scope's cgroup populated, so the unit's end and the scope's end are two events; the door
+# ends the record and its ROM, A hears HeldChanged and lists nothing, and the run goes on while its scope lives.
 romlaunch_joined() {
-    local sa="$1" inst="$2" t1 jpid out n want
+    local sa="$1" inst="$2" t1 jpid cg out n want
     echo "--- a process joined into A's scope outlives A's run unit: the launch ends with the unit"
     t1="$(date +%s)"
     systemd-run --machine="$user@.host" --user --quiet --collect --unit=ruya-platform-join -- sleep 600 </dev/null 2>&1 | cat >/dev/null
     jpid="$(systemctl --user -M "$user@.host" show -p MainPID --value ruya-platform-join.service </dev/null 2>&1 | cat)"
-    out="$(busctl --machine="$user@.host" --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-        org.freedesktop.systemd1.Manager AttachProcessesToUnit ssau "$sa" / 1 "$jpid" </dev/null 2>&1 | cat)"
-    if [ -n "$jpid" ] && [ "$jpid" != 0 ] && [ -z "$out" ]; then
+    cg="$(systemctl --user -M "$user@.host" show -p ControlGroup --value "$sa" </dev/null 2>&1 | cat)"
+    out=""
+    if [ -n "$jpid" ] && [ "$jpid" != 0 ] && [ -n "$cg" ]; then
+        out="$({ echo "$jpid" >"$cgroup_root$cg/cgroup.procs"; } 2>&1)"
+    fi
+    if [ -n "$jpid" ] && [ "$jpid" != 0 ] && [ -n "$cg" ] && [ -z "$out" ]; then
         ok "a process of the profile ($jpid) joined A's scope $sa"
     else
-        bad "AttachProcessesToUnit of '$jpid' to $sa: '$out'"; return
+        bad "joining pid '$jpid' into A's scope $sa (cgroup '$cg'): '$out'"; return
     fi
     systemctl --user -M "$user@.host" stop "$inst" </dev/null 2>&1 | cat >/dev/null
     n=0
@@ -1435,7 +1441,8 @@ StorageType=harddisk"
     got="$(grep -c '^\[remote ' "$image_root/repo/config" 2>&1)"
     [ "$got" = 0 ] && ok "its repo/config names no remote" || bad "$image_root/repo/config: $got remote section(s)"
     [ ! -e "$image_root/overrides" ] && ok "it ships no overrides/ (no global override is read from it)" || bad "$image_root/overrides exists: $(ls -A "$image_root/overrides" 2>&1 | tr '\n' ' ')"
-    want="$({ for id in $(active_lines "$manager_apps"); do echo "app/$id/x86_64/$image_branch"; done; for p in $image_refs; do echo "$p"; done; } | sort)"
+    # `flatpak list --columns=ref` prints id/arch/branch with no app/ or runtime/ prefix (RUY-1667): drop it from image_refs.
+    want="$({ for id in $(active_lines "$manager_apps"); do echo "$id/x86_64/$image_branch"; done; for p in $image_refs; do echo "${p#*/}"; done; } | sort)"
     got="$(flatpak list --installation=ruyaos --all --columns=ref 2>&1 | sort)"
     [ "$got" = "$want" ] && ok "it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: $(echo $want)" \
         || bad "flatpak list --installation=ruyaos: '$(echo $got)', want '$(echo $want)'"

@@ -6,16 +6,20 @@
 # VM. A check whose script does not exist, or whose mode is not in the script's `# modes:` line, is
 # SKIPPED (the reason is in the summary). The .play checks (vm-play-check.sh check|helper|verify|perms|remove|launch,
 # vm-library-check.sh play) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
-# when both exist (build them with `$script:PlayCommand in vm-queue-lib.ps1); otherwise they are SKIPPED with that command.
+# when both exist (build them with `Get-PlayCommand $Repo` of vm-queue-lib.ps1: the command names the checkout the queue runs
+# in, a worktree included, RUY-1667); otherwise they are SKIPPED with that command.
 # vm-play-check.sh launch-windows and bundled also need output\play-vm\hello-play-wine.play.zip (same command).
 # vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
-# copied to /root/ when they exist (build them with `$script:SampleCommand in vm-queue-lib.ps1); without one the check says SKIPPED itself.
+# copied to /root/ when they exist (build them with `Get-SampleCommand $Repo` of vm-queue-lib.ps1, which the queue prints as a NOTE
+# when one is missing); without one the check says SKIPPED itself.
 # Output: output\vm-queue\<script>-<mode>.log (full), output\vm-queue\summary.txt (at most 16 lines: every FAIL or SKIPPED line, passes counted when there are many).
 # A check's exit code: 0 PASS, 2 SKIPPED ("not run": a check that cannot run here says so, e.g. steam-pause without Steam), else FAIL.
 # Exits 0 when nothing FAILED. Run it only when no other QEMU is running; never builds an image.
 #
 # ORDER MATTERS (RUY-1318). The queue signs a profile in ONCE, before its first check (vm-goto.ps1 home, only when a queued
-# check declares `# needs: profile`). A check that signs out (vm-profiles-check.sh guests/follow, the Lock modes
+# check declares `# needs: profile`). A check that needs an EMPTY profile store (`# needs: no-profile <mode>`, RUY-1667:
+# vm-usage-check.sh check creates and deletes its own profiles) is moved to the front of the queue and runs before that
+# sign-in, whatever its place in -Checks (Get-QueueOrder; the others keep their order). A check that signs out (vm-profiles-check.sh guests/follow, the Lock modes
 # of vm-input-check.sh and vm-session-check.sh shutdown: each script's `# signs-out:` line) leaves the console locked, so
 # every `# needs: profile` check queued after it finds nobody signed in. Queue the signing-out checks LAST; the queue prints
 # a WARN line (and keeps it in the summary) for each check that comes after one that signs out.
@@ -113,17 +117,12 @@ elseif ($sampleBins) {
 & scp @scp $rtLib "root@127.0.0.1:/root/lib/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $lines.Add("FAIL copy lib/vm-flatpak-rt.sh to the guest (scp exit $LASTEXITCODE)"); $failed++ }
 
-# ---- a signed-in profile for the checks that need one (RUY-473): on a fresh disk nothing has made one.
-# A check says so itself, in its script's `# needs: profile <mode> ...` line (vm-queue-lib.ps1, RUY-1163).
-$needsProfile = @($Checks | Where-Object { Get-CheckNeedsProfile $_ $PSScriptRoot }).Count -gt 0
-if ($needsProfile) {
-    Write-Host "== vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')"
-    $gotoOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "vm-goto.ps1") home *>&1 | ForEach-Object { "$_" }
-    $gotoCode = $LASTEXITCODE
-    $gotoOut | Set-Content -Encoding UTF8 (Join-Path $outDir "vm-goto-home.log")
-    if ($gotoCode -ne 0) { $lines.Add("FAIL vm-goto.ps1 home (exit $gotoCode): $(Keyline $gotoOut)"); $failed++ }
-    else { $lines.Add("PASS vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')") }
-}
+# ---- the C samples are built into the checkout the queue runs in: say which command builds them there (RUY-1667)
+$sampleMissing = @("rom-reader", "chip8") | Where-Object { $_ -notin @($sampleBins | ForEach-Object { Split-Path $_ -Leaf }) }
+if ($sampleMissing) { Write-Host "NOTE no output\sample-vm\$($sampleMissing -join ', ') in this checkout (its platform checks SKIP): $(Get-SampleCommand $Repo)" -ForegroundColor Yellow }
+
+# ---- order: the checks that need an empty profile store first, the rest after the sign-in (see the header, RUY-1667)
+$Checks = @(Get-QueueOrder $Checks $PSScriptRoot)
 
 # ---- order: a check that needs a profile after one that signs out (see the header)
 foreach ($w in @(Get-QueueOrderWarnings $Checks $PSScriptRoot)) {
@@ -132,7 +131,23 @@ foreach ($w in @(Get-QueueOrderWarnings $Checks $PSScriptRoot)) {
 }
 
 # ---- run
+# A signed-in profile for the checks that need one (RUY-473): on a fresh disk nothing has made one. A check says so
+# itself, in its script's `# needs: profile <mode> ...` line (vm-queue-lib.ps1, RUY-1163). It is made once, before the
+# first check that does not need an empty profile store (`# needs: no-profile`, RUY-1667): those come first in $Checks.
+$needsProfile = @($Checks | Where-Object { Get-CheckNeedsProfile $_ $PSScriptRoot }).Count -gt 0
+$signedIn = $false
 foreach ($c in $Checks) {
+    if (-not $signedIn -and -not (Get-CheckNeedsNoProfile $c $PSScriptRoot)) {
+        $signedIn = $true
+        if ($needsProfile) {
+            Write-Host "== vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')"
+            $gotoOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "vm-goto.ps1") home *>&1 | ForEach-Object { "$_" }
+            $gotoCode = $LASTEXITCODE
+            $gotoOut | Set-Content -Encoding UTF8 (Join-Path $outDir "vm-goto-home.log")
+            if ($gotoCode -ne 0) { $lines.Add("FAIL vm-goto.ps1 home (exit $gotoCode): $(Keyline $gotoOut)"); $failed++ }
+            else { $lines.Add("PASS vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')") }
+        }
+    }
     $parts = @($c -split "\s+" | Where-Object { $_ })
     $script = $parts[0]
     $rest = @($parts | Select-Object -Skip 1)
