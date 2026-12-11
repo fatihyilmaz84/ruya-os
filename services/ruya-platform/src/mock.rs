@@ -45,7 +45,7 @@ use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms_dbus::{send_pending, BusFd, Dict, RomsIface};
-use crate::roms_manage::ManagerApps;
+use crate::roms_manage::{image_launch_info, ManagerApps};
 use crate::roms_manage_dbus::{NoManage, RomsManageIface};
 use crate::store::Store;
 use crate::{Platform, Status};
@@ -409,16 +409,6 @@ pub fn env_value<'a>(environ: &'a [u8], key: &str) -> Option<&'a str> {
         .find_map(|entry| entry.strip_prefix(key)?.strip_prefix('='))
 }
 
-/// Where the mock says a scenario app is installed: the image's installation
-/// (`roms_manage::IMAGE_APPS`), as for a first-party app, so a scenario app the admission list
-/// names reaches the manager door.
-pub fn mock_app_path(app_id: &str) -> String {
-    format!(
-        "{}/{app_id}/x86_64/stable/mock/files",
-        crate::roms_manage::IMAGE_APPS
-    )
-}
-
 /// The recipe's reads as the scenario says: a process that is a scenario app shows that app's
 /// `.flatpak-info` and sits in its instance's scope under its own uid's user manager; any other
 /// process has no `.flatpak-info` (an unsandboxed caller). The pidfd is the real one.
@@ -477,12 +467,7 @@ impl Kernel for ScenarioProcfs {
     fn open_info(&self, pid: u32) -> Result<InMemory, FileError> {
         let app = self.app_of(pid).ok_or(FileError::Missing)?;
         let owner = self.processes.uid(pid).map_err(|_| FileError::Failed)?;
-        let info = format!(
-            "[Application]\nname={}\n\n[Instance]\ninstance-id={}\napp-path={}\n",
-            app.app_id,
-            app.instance,
-            mock_app_path(&app.app_id)
-        );
+        let info = image_launch_info(&app.app_id, &app.instance, &[]);
         Ok(InMemory::new(owner, info.into_bytes()))
     }
 
@@ -1115,7 +1100,11 @@ mod tests {
                 scope: "app-flatpak-org.ruyaos.samples.PlatformDemo-1.scope".into(),
                 uid: 1000,
                 profile: "p1".into(),
-                app_path: Some(mock_app_path("org.ruyaos.samples.PlatformDemo")),
+                instance: crate::identity::parse_flatpak_info(
+                    image_launch_info("org.ruyaos.samples.PlatformDemo", "1", &[]).as_bytes()
+                )
+                .expect("a flatpak-info")
+                .instance,
             })
         );
     }

@@ -22,10 +22,10 @@
 //! `EXIT_LAUNCH_FAILED` before READY, so the start fails and the launch ends `launch-failed`. A
 //! run that neither writes nor ends is ended by the unit's `TimeoutStartSec`.
 
-use crate::spawner::{flatpak_run, valid_app_arg, DisplayMode, DEVICE_INPUT, SESSION_PROGRAM};
+use crate::spawner::{flatpak_run, valid_app_arg, DisplayMode, SESSION_PROGRAM};
 use crate::x11::{self, End, X11Os, EXIT_LAUNCH_FAILED, STOP_GRACE};
 use ruya_flatpak::scope::{valid_instance_id, MAX_INSTANCE_ID};
-use ruya_flatpak::{valid_session_app_id, EnvChange, RunCommand};
+use ruya_flatpak::{valid_session_app_id, EnvChange, RunCommand, RUN_CONTEXT_ARGS};
 
 /// The subcommand of this binary.
 pub const SUBCOMMAND: &str = "app-run";
@@ -61,18 +61,21 @@ pub fn unit_command(mode: DisplayMode, app_id: &str, app_args: &[String]) -> Vec
 
 /// The app's run: `flatpak run --system --device=input --instance-id-fd=3 <app id> <args>` with
 /// `display_env` (X11: `app_env_x11`; Wayland: nothing, the unit's environment is inherited) plus
-/// what every `flatpak run` gets (`spawner::flatpak_run`).
+/// what every `flatpak run` gets (`spawner::flatpak_run`). Its context options are exactly
+/// `ruya_flatpak::RUN_CONTEXT_ARGS`, what Platform1's manager admission compares the instance's
+/// `[Instance] extra-args` with (ADR-048 A15 amendment l.1); the instance-id descriptor is no
+/// context option.
 pub fn flatpak_command(
     app_id: &str,
     app_args: &[String],
     display_env: &[EnvChange],
 ) -> Result<RunCommand, String> {
-    flatpak_run(
-        app_id,
-        &[DEVICE_INPUT, INSTANCE_ID_OPTION],
-        app_args,
-        display_env,
-    )
+    let options: Vec<&str> = RUN_CONTEXT_ARGS
+        .iter()
+        .copied()
+        .chain([INSTANCE_ID_OPTION])
+        .collect();
+    flatpak_run(app_id, &options, app_args, display_env)
 }
 
 /// The one datagram app-run sends its service manager: ready, and which instance it is.
@@ -411,6 +414,26 @@ mod tests {
             ]
         );
         assert!(flatpak_command("--command=sh", &[], &[]).is_err());
+    }
+
+    /// ADR-048 A15 amendment l.1: the run's context options (everything between the
+    /// installation's option and the app id but the instance-id descriptor) are exactly
+    /// `ruya_flatpak::RUN_CONTEXT_ARGS`, the list Platform1's manager admission compares the
+    /// instance's `[Instance] extra-args` with. Another option here would refuse every manager
+    /// app's launch; one missing would take the pads from every app.
+    #[test]
+    fn the_runs_context_options_are_ruya_flatpaks_one_list() {
+        let run = flatpak_command(APP, &["-x".to_owned()], &[]).expect("valid");
+        assert_eq!(run.argv[..3], ["flatpak", "run", "--system"]);
+        let app_at = run.argv.iter().position(|a| a == APP).expect("the app id");
+        let options = &run.argv[3..app_at];
+        assert!(options.contains(&INSTANCE_ID_OPTION.to_owned()));
+        let context: Vec<&str> = options
+            .iter()
+            .map(String::as_str)
+            .filter(|a| *a != INSTANCE_ID_OPTION)
+            .collect();
+        assert_eq!(context, RUN_CONTEXT_ARGS);
     }
 
     #[test]

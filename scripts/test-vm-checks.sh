@@ -7074,7 +7074,7 @@ if tool == "busctl":
             runtime = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files"
         sockets = "wayland;" + ("session-bus;" if "ctx_socket" in bugs else "")
         fs = ("host;" if "ctx_host" in bugs else "") + "/run/ruya-ui:ro;"
-        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, sockets, fs)
+        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=--device=input;--usb-list=;--usb-list=;\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, sockets, fs)
         if "ctx_talk" in bugs:
             text += "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"
         if "no_record" not in bugs:
@@ -7118,6 +7118,25 @@ if tool == "getent":
 if tool == "id":
     print("1001")
     sys.exit(0)
+if tool == "ruya-platform":
+    # --check-instance: the door's report on the record on stdin (the rule itself is Rust's, tested by cargo test);
+    # keys_refused answers as the rule does for a record it refuses.
+    if args != ["--check-instance"]:
+        sys.exit(2)
+    sect, keys = "", {}
+    for l in sys.stdin.read().splitlines():
+        if l.startswith("["):
+            sect = l
+        elif sect == "[Instance]" and "=" in l:
+            k, v = l.split("=", 1)
+            keys[k] = v
+    for k in ["app-path", "runtime-path", "original-app-path", "original-runtime-path", "extra-args", "devel", "build", "sandbox"]:
+        print("%s=%s" % (k, keys.get(k, "(none)")))
+    if "keys_refused" in bugs:
+        print("keys: refused (extra-args)")
+        sys.exit(1)
+    print("keys: admitted")
+    sys.exit(0)
 if tool == "ls":
     # ls -dLZ <path>: the SELinux label first. Anything else is the real ls.
     if "-dLZ" in args:
@@ -7126,7 +7145,7 @@ if tool == "ls":
         sys.exit(0)
     os.execv(os.environ["FAKE_REAL_LS"], ["ls"] + args)
 PYEOF
-for t in flatpak busctl systemd-run journalctl getent ls; do
+for t in flatpak busctl systemd-run journalctl getent ls ruya-platform; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$ii/fake.py" "$t" > "$ii/bin/$t"; chmod +x "$ii/bin/$t"
 done
 # id -u <the profile user> is 1001 (the guest has the user, a host does not); anything else is the real id.
@@ -7135,7 +7154,7 @@ printf '#!/bin/sh\nexit 0\n' > "$ii/bin/ldd"
 chmod +x "$ii/bin/id" "$ii/bin/ldd"
 ii_env() { # <command...>: runs it with the fake image installation
     env FAKE_II="$ii" FAKE_REAL_LS="$(command -v ls)" RT_SRC_ROOT="$rtroot/src" \
-        PLAT_IMAGE_ROOT="$ii_root" PLAT_IMAGE_CONF="$ii/ruyaos.conf" PLAT_MANAGER_APPS="$ii/manager-apps" PLAT_RUN_USER="$ii/run" PLAT_PROC="$ii/proc" PLAT_WORK="$ii/work" \
+        PLAT_IMAGE_ROOT="$ii_root" PLAT_IMAGE_CONF="$ii/ruyaos.conf" PLAT_MANAGER_APPS="$ii/manager-apps" PLAT_RUN_USER="$ii/run" PLAT_PROC="$ii/proc" PLAT_WORK="$ii/work" PLAT_BIN="$ii/bin/ruya-platform" \
         SESSION_IMAGE_CONF="$ii/ruyaos.conf" SESSION_WORK="$ii/swork" SESSION_RUN_USER="$ii/run" \
         PATH="$ii/bin:$shims:$PATH" "$@" 2>&1
 }
@@ -7216,7 +7235,10 @@ out="$(imginst)"
 for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_root" "PASS: the installation has no remote" "PASS: its repo/config names no remote" "PASS: it ships no overrides/" \
     "PASS: it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: app/$ii_app/x86_64/stable runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0" \
     "PASS: $ii_root is system_u:object_r:lib_t:s0" "PASS: $ii_root/app/$ii_app/current is system_u:object_r:lib_t:s0" "PASS: Launch $ii_app: ruya-app-ruya-p1-$ii_app.service" \
-    "info: [Instance] app-path=$ii_root/app/$ii_app/x86_64/stable/c0/files" "info: [Instance] extra-args=(none)" "info: [Instance] original-app-path=(none)" \
+    "info: [Instance] app-path=$ii_root/app/$ii_app/x86_64/stable/c0/files" "info: [Instance] extra-args=--device=input;--usb-list=;--usb-list=;" "info: [Instance] original-app-path=(none)" \
+    "info: [Instance] instance-id=100000001" "info: [Instance] runtime-path=$ii_root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files" "info: [Instance] original-runtime-path=(none)" \
+    "info: [Instance] devel=(none)" "info: [Instance] build=(none)" "info: [Instance] sandbox=(none)" "info: check-instance: extra-args=--device=input;--usb-list=;--usb-list=;" "info: check-instance: keys: admitted" \
+    "PASS: the manager door's key rule admits the launch's [Instance] keys ($ii/bin/ruya-platform --check-instance)" \
     "PASS: app-path is below $ii_root/app/$ii_app/" "PASS: runtime-path is below $ii_root/runtime/" "PASS: /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid 4242)" \
     "PASS: no permission the global override withdraws is in the app's effective context" "PASS: the instance ended through Session1 Stop" \
     "info: flatpak update --installation=ruyaos -y --noninteractive: exit 0, Nothing to do." "info: flatpak repair --installation=ruyaos : exit 1, error: Failed to ostree fsck: Read-only file system" \
@@ -7237,7 +7259,8 @@ for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'
     "ctx_socket:FAIL: the app's effective context grants what the global override withdraws: socket session-bus" "ctx_talk:FAIL: the app's effective context grants what the global override withdraws: talk-name org.freedesktop.Flatpak" \
     "stop_stuck:FAIL: ruya-app-ruya-p1-$ii_app.service is still in ListRunning 15 s after Stop" "mutate:FAIL: update, repair or uninstall changed the refs or the apps' folders" \
     "uninstall_ok:FAIL: flatpak uninstall of $ii_app from the image's installation succeeded" "no_app:FAIL: $ii_app is gone from the installation" "shadow_fail:FAIL: cannot install a runtime of the image's own ref into /var" \
-    "probe_dead:FAIL: the image's app did not run with a /var runtime of its ref" "avc:FAIL: 1 AVC denial(s) since the check began"; do
+    "probe_dead:FAIL: the image's app did not run with a /var runtime of its ref" "avc:FAIL: 1 AVC denial(s) since the check began" \
+    "keys_refused:FAIL: the manager door's key rule refuses the launch's [Instance] keys: keys: refused (extra-args) (exit 1)"; do
     out="$(FAKE_BUG="${case%%:*}" imginst)"
     expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7263,6 +7286,13 @@ done
 grep -q '"org.ruyaos.Platform": {' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" && grep -q '"version": "0"' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" && grep -q '"branch": "stable"' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" \
     && grep -q 'runtime/org.ruyaos.Platform/x86_64/0' "$here/vm-platform-check.sh" && grep -q '^image_branch=stable$' "$here/vm-platform-check.sh" \
     && pass "platform imageinst: the extension's version and the apps' branch are the manifests'" || fail "platform imageinst: the extension ref or the apps' branch differ from the manifests"
+
+# The judge is the door's own rule (ADR-048 A15 amendment l.5): the script asks ruya-platform --check-instance and keeps
+# no expected string of its own; the binary answers with roms_manage::check_instance.
+grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh" && ! grep -q 'usb-list' "$here/vm-platform-check.sh" \
+    && grep -q 'check_instance(&info)' "$here/../services/ruya-platform/src/main.rs" && grep -q 'const CHECK_INSTANCE: &str = "--check-instance";' "$here/../services/ruya-platform/src/main.rs" \
+    && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (roms_manage::check_instance), no string of the script's own" \
+    || fail "platform imageinst: the [Instance] keys are not judged by ruya-platform --check-instance alone"
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).

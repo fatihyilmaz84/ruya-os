@@ -120,8 +120,9 @@
 # instance's record (fp_* of lib/vm-flatpak-rt.sh) has an app-path below the installation's app/<id>/ and a runtime-path
 # below its runtime/, /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (/proc/<pid>/root), and none of the
 # permissions the global override withdraws is in the app's effective context ([Context] of its record, the baseline's
-# tables); its [Instance] extra-args and original-app-path are printed (RUY-1457 A15 h.1). Then update, repair and
-# uninstall of the app on the installation: the hash of repo/refs and of the apps' folders is as before and the uninstall
+# tables); each [Instance] key the manager door's admission reads is printed (the raw extra-args as Flatpak wrote it)
+# and judged by the door's own rule, `ruya-platform --check-instance` (ADR-048 A15 amendment l.5: the launch's keys
+# must pass; RUY-1457). Then update, repair and uninstall of the app on the installation: the hash of repo/refs and of the apps' folders is as before and the uninstall
 # does not succeed. h.2: a runtime of the image's own ref (org.fedoraproject.KDE6Platform//f44, a local repository) is
 # installed into /var and the image's app is started again from a shell as the profile user: the runtime-path it gets is
 # printed (the image's or /var's: both pass, the answer is the finding). Last, no AVC denial since the check began.
@@ -1358,6 +1359,7 @@ image_root="${PLAT_IMAGE_ROOT:-/usr/lib/ruyaos/flatpak}"
 image_conf="${PLAT_IMAGE_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 manager_apps="${PLAT_MANAGER_APPS:-/usr/share/ruyaos/platform/manager-apps}"
 run_user="${PLAT_RUN_USER:-/run/user}"
+plat_bin="${PLAT_BIN:-/usr/bin/ruya-platform}"
 # The refs of the runtimes the installation holds (image/flatpak/pins, shell/kit/org.ruyaos.Platform.json) and the
 # branch its apps are built on (image/flatpak/first-party: "branch": "stable").
 image_refs="runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0"
@@ -1417,7 +1419,7 @@ image_try() {
 }
 
 check_imageinst() {
-    local t0 want got id label p h0 h1 out inst dir n cpid problems rpath
+    local t0 want got id label p h0 h1 out inst dir n cpid problems rpath rc
     t0="$(date +%s)"
     . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
     sb_base="$(sb_baseline)" || { bad "the baseline: $sb_base"; return; }
@@ -1461,10 +1463,15 @@ StorageType=harddisk"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
         else
-            for p in app-path runtime-path extra-args original-app-path; do
+            for p in instance-id app-path runtime-path original-app-path original-runtime-path extra-args devel build sandbox; do
                 rpath="$(fp_info_key "$dir/info" Instance "$p")"
                 echo "info: [Instance] $p=${rpath:-(none)}"
             done
+            # The door's own rule on the keys (ADR-048 A15 amendment l.5): no expected string is kept here.
+            out="$("$plat_bin" --check-instance < "$dir/info" 2>&1)"; rc=$?
+            echo "$out" | sed 's/^/info: check-instance: /'
+            [ "$rc" = 0 ] && ok "the manager door's key rule admits the launch's [Instance] keys ($plat_bin --check-instance)" \
+                || bad "the manager door's key rule refuses the launch's [Instance] keys: $(echo "$out" | tail -1) (exit $rc)"
             problems="$(fp_ran_from "$dir/info" "$image_app" "$image_root")"
             [ -z "$problems" ] && ok "app-path is below $image_root/app/$image_app/" || bad "the instance's record: $problems"
             rpath="$(fp_info_key "$dir/info" Instance runtime-path)"
