@@ -53,7 +53,7 @@ Item {
         readonly property string rom: "rom:0123456789abcdef0123456789abcdef"      // Ashen Odyssey, psx
         readonly property string kart: "rom:fedcba9876543210fedcba9876543210"     // Cosmic Kart, snes
         readonly property string emu: "org.example.Mednafen"
-        readonly property string otherGameToast: "The app that plays this game is playing another game. Close it first."
+        readonly property string otherGameToast: "Mednafen is playing another game."
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
@@ -286,6 +286,7 @@ Item {
             compare(itemSpy.signalArguments[1][3], "", "a ROM's already-running names no instance")
             expectEndedAt(home, "another ROM")
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
+            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "Close it first to play this one.")
             verify(!app.activeFocus, "the app playing another game is not raised")
 
             Library.launch(tc.rom)
@@ -294,6 +295,27 @@ Item {
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
             verify(!tc.shell.launching)
             compare(toastTexts().filter(t => t.indexOf("already running") >= 0), [])
+        }
+
+        // The app PlayWith names is still closing (T-458): nothing starts, the toast names the app.
+        function test_an_app_still_closing_starts_nothing() {
+            start()
+            choose(tc.rom, tc.emu)
+            choose(tc.kart, tc.emu)
+            const app = playToWindow(tc.rom)
+            sendHome(app)
+            const run = Session.running.find(r => r.item === tc.rom)
+            Session.mockStopDelay(60000)
+            tc.shell.startClose(run.instance, tc.emu, "Mednafen", "")   // a card's Close: stopping until the delay ends
+            tryVerify(() => tc.shell.closingAppIds.includes(tc.emu), 2000, "the emulator is closing")
+            tc.shell.endClose()                     // Wait at Home: the card says Closing
+            tryVerify(() => !find("launchSplash").shown)
+            const prepared = preparedSpy.count
+            Library.launch(tc.kart)
+            tryVerify(() => toastTexts().includes("Mednafen is still closing."), 2000, toastTexts().join("|"))
+            verify(!tc.shell.launching)
+            compare(preparedSpy.count, prepared, "no pads for an app that is closing")
+            compare(itemSpy.count, 1, "no LaunchItem")
         }
 
         // ADR-051: while the system goes to sleep Session1 answers "sleeping"; the launch ends with no toast,

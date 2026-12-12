@@ -906,9 +906,10 @@ FocusScope {
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
         const rom = item ?? ""
-        // Already on screen behind Home or the menu: bring it back. Never for a ROM: its app's window may be
-        // playing another ROM; LaunchItem's "already-running" tells (launchAnswered).
-        const open = rom === "" ? windowOf(appId) : undefined
+        // Already on screen behind Home or the menu: bring it back. Never for a ROM (its appId is "" here, so
+        // windowOf finds nothing): its app's window may be playing another ROM; LaunchItem's "already-running"
+        // tells (launchAnswered).
+        const open = windowOf(appId)
         if (open) {
             focusApp(open.item)
             return
@@ -960,7 +961,8 @@ FocusScope {
             if (open)
                 focusApp(open.item)
             else if (st.item !== "" && !run)
-                Notifications.show(qsTr("The app that plays this game is playing another game. Close it first."), "info")
+                Notifications.show(qsTr("%1 is playing another game.").arg(Notifications.named(titleOfApp(st.appId))),
+                                   "info", "", "", qsTr("Close it first to play this one."))
             else
                 Notifications.show(qsTr("%1 is already running").arg(name), "info")
             return

@@ -6372,7 +6372,17 @@ This can&apos;t be undone.</translation>
         <translation>%1 is still closing.</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+67"/>
+        <source>%1 is playing another game.</source>
+        <translation>%1 is playing another game.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Close it first to play this one.</source>
+        <translation>Close it first to play this one.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <location line="+90"/>
         <source>%1 could not start</source>
         <translation>%1 could not start</translation>
@@ -6464,12 +6474,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2148"/>
-        <source>The app that plays this game is playing another game. Close it first.</source>
-        <translation>The app that plays this game is playing another game. Close it first.</translation>
-    </message>
-    <message>
-        <location line="+1096"/>
+        <location line="-1052"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -6581,7 +6586,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2238"/>
+        <location line="-2239"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6596,7 +6601,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+132"/>
+        <location line="+133"/>
         <source>%1 is already running</source>
         <translation>%1 is already running</translation>
     </message>
