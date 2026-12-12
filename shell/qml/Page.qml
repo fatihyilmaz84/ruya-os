@@ -74,14 +74,24 @@ FocusScope {
     signal upFromTop()
     signal stepRequested(int direction)
 
+    // A title too long for the safe area elides at its right edge (RUY-1706: "Apps that play <a long system name>").
+    // Measured here, not by `elide` on the Text: an eliding Text lays out on its first polish, so for a moment it has
+    // no height and the content area (and the Store's rows on screen) start higher than they stay (T-377).
+    TextMetrics {
+        id: titleFit
+        font: heading.font
+        text: page.title
+        elide: Text.ElideRight
+        elideWidth: Math.max(0, page.width - 2 * page.marginX)
+    }
+
     PageTitle {
         id: heading
         objectName: "pageTitle"
-        width: Math.max(0, page.width - 2 * page.marginX)      //elides at the safe area's right edge
         marginX: page.marginX
         marginY: page.marginY
         u: page.u
-        text: page.title
+        text: page.width > 0 ? titleFit.elidedText : page.title
     }
 
     Item {

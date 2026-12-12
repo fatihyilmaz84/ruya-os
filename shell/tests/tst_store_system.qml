@@ -169,12 +169,14 @@ Item {
             start()
             openView("snes", "Super Nintendo Entertainment System")
             const title = findChild(view(), "pageTitle")
-            compare(title.text, "Super Nintendo Entertainment System oynatan uygulamalar")
+            const full = "Super Nintendo Entertainment System oynatan uygulamalar"
+            compare(view().title, full, "the page's title is whole")
             const margin = host.width * Theme.safeArea
             // The page slides in: measure where it has settled.
             tryVerify(() => Math.abs(title.mapToItem(tc.shell, 0, 0).x - margin) < 0.5, 2000, "starts at the safe area's left edge")
             const left = title.mapToItem(tc.shell, 0, 0).x
-            verify(title.truncated, "too long for the room: elided")
+            verify(title.text !== full && title.text.endsWith("\u2026") && full.startsWith(title.text.slice(0, -1)),
+                   "too long for the room: elided at the right edge: " + title.text)
             verify(left + title.contentWidth <= host.width - margin + 0.5,
                    "ends inside the safe area: " + (left + title.contentWidth) + " <= " + (host.width - margin))
             closeView()
