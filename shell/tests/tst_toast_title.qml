@@ -163,7 +163,7 @@ Item {
             const shots = [
                 { file: "toast-title-busy", format: "%1 is busy", kind: "info", detail: "It is playing another game. Close it first.", lang: "en" },
                 { file: "toast-title-could-not-start", format: "%1 could not start", kind: "error", detail: "Try again.", lang: "en" },
-                { file: "toast-title-busy-tr", format: "%1 meşgul", kind: "info", detail: "Başka bir oyun oynuyor. Önce onu kapat.", lang: "tr" },
+                { file: "toast-title-busy-tr", format: "%1 meşgul", kind: "info", detail: "Başka oyun oynatıyor. Önce kapatın.", lang: "tr" },
                 { file: "toast-title-could-not-start-tr", format: "%1 başlatılamadı", kind: "error", detail: "Tekrar dene.", lang: "tr" }
             ]
             for (const s of shots) {
