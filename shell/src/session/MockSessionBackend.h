@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LibraryBackend.h"
 #include "SessionBackend.h"
 
 #include <QHash>
@@ -58,13 +59,15 @@
 // wait (ChildLaunchWaitMs, setChildLaunchWait). Stop or Kill of a starting child logs nothing and ends it
 // with "quit" / "killed" (-1); Stop or Kill of its parent ends it with "launch-failed".
 //
-// LaunchItem of "rom:<entry-id>" (RUY-1414, ADR-048 A13.3) follows ruya-session: setRomApp(item, appId) is the
-// app the player chose to play that ROM (Library1's stored Play-with choice; "" or none: no choice, which
-// includes a single installed candidate the player never picked) and makes the answer "no-app" with nothing
-// granted or started. With a choice the app is launched as Launch would (its statuses: "already-running" when
-// it runs for the profile, whatever it plays), the record's item is the ROM, and "grant <entry-id> <appId>
-// <instance>" is logged once the record exists (the launch record of Platform1's GrantLaunch, which
-// ruya-session sends after it identified the run's scope, RUY-1455). A malformed ROM id is "invalid".
+// LaunchItem of "rom:<entry-id>" (RUY-1414, ADR-048 A13.3) follows ruya-session's rom_play: it asks the injected
+// RomResolver, Library1 PlayWith(profile, item) (the facade passes the mock Library's answer, RUY-1683), and
+// launches only a choice the player stored (origin "item_all", "item", "system_all" or "system"). Library1's
+// "no_app", the single installed candidate ("only") and an empty origin are "no-app" with nothing granted or
+// started; its "unknown" or "invalid" is "invalid"; "failed", any other status or origin, or no resolver is
+// "failed". With a choice the app is launched as Launch would (its statuses: "already-running" when it runs for
+// the profile, whatever it plays), the record's item is the ROM, and "grant <entry-id> <appId> <instance>" is
+// logged once the record exists (the launch record of Platform1's GrantLaunch, which ruya-session sends after it
+// identified the run's scope, RUY-1455). A malformed ROM id or an empty profile is "invalid" without asking.
 //
 // AppStopping (RUY-1235) follows ruya-session: every record that becomes "stopping" (Stop, Kill, stopAll,
 // a parent's Stop or Kill, a starting child ended) announces it once, children before their parent, and
@@ -77,8 +80,10 @@ class MockSessionBackend final : public SessionBackend
 public:
     using ProfileCheck = std::function<bool(const QString &)>;
     using ActiveProfile = std::function<std::optional<QString>()>;
+    // Library1 PlayWith(profile, item) as ruya-session asks it; nullopt: no answer.
+    using RomResolver = std::function<std::optional<PlayWithAnswer>(const QString &profile, const QString &item)>;
     explicit MockSessionBackend(ProfileCheck knownProfile = {}, ActiveProfile activeProfile = {},
-                                QObject *parent = nullptr);
+                                RomResolver romResolver = {}, QObject *parent = nullptr);
 
     bool isMock() const override { return true; }
     void refresh() override;
@@ -117,8 +122,6 @@ public:
     void setKillAnswer(const QString &status) { m_killAnswer = status; }
     // Stop answers `status` and changes nothing ("": the normal answer), RUY-1238.
     void setStopAnswer(const QString &status) { m_stopAnswer = status; }
-    // The app the player chose for ROM item `item` ("rom:<entry-id>"); "" clears it (RUY-1414).
-    void setRomApp(const QString &item, const QString &appId);
     // ruya-session's STOP_GRACE: an ignored Stop is killed this long after it (RUY-736).
     static constexpr int BackstopMs = 30000;
     // ruya-session's CHILD_LAUNCH_WAIT: a Steam game without its scope this long is "launch-failed" (RUY-1067).
@@ -188,6 +191,5 @@ private:
     int m_childWaitMs = ChildLaunchWaitMs;
     // The Steam games ended before their scope came, and the reason their AppExited will carry.
     QHash<QString, QString> m_endingAs;
-    // The app the player chose per ROM item (setRomApp).
-    QHash<QString, QString> m_romApps;
+    RomResolver m_romResolver;
 };

@@ -241,7 +241,7 @@ Item {
             playRacer()
             DeviceSettings.setPerformanceOverlay("p2", true)
             tryVerify(() => drawn(), 2000)
-            tc.shell.launchState = { appId: "org.example.Other", title: "Other", picture: "", profile: "p2", ok: false,
+            tc.shell.launchState = { appId: "org.example.Other", item: "", title: "Other", picture: "", profile: "p2", ok: false,
                                      instance: "", slow: false, restore: null }
             tryVerify(() => !drawn(), 2000, "the launch splash")
             verify(!Performance.polling)

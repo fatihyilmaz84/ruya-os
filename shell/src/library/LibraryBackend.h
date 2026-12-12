@@ -231,6 +231,15 @@ struct LibraryCandidate
     }
 };
 
+// Library1 PlayWith's answer for one profile and ROM item (RUY-1413): app and origin "" unless status is "ok".
+// The mock Session asks the mock Library for it as ruya-session asks Library1 (RUY-1683).
+struct PlayWithAnswer
+{
+    QString status;
+    QString app;
+    QString origin;
+};
+
 // Transport behind the Library QML singleton: org.ruyaos.Library1 over D-Bus, or a mock.
 // Results arrive asynchronously through signals.
 class LibraryBackend : public QObject

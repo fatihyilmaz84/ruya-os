@@ -692,24 +692,46 @@ QPair<QString, QString> MockLibraryBackend::resolvePlayWith(const QString &profi
 QString MockLibraryBackend::playWithStatus(const QString &profile, const QString &item) const
 {
     static const QRegularExpression romId(QRegularExpression::anchoredPattern(QStringLiteral("rom:[0-9a-f]{32}")));
+    if (m_failing.contains(QLatin1String("playwith")))
+        return QStringLiteral("failed");
     if (!validProfile(profile) || !romId.match(item).hasMatch())
         return QStringLiteral("invalid");
     return romSystemOf(item).isEmpty() ? QStringLiteral("unknown") : QStringLiteral("ok");
 }
 
+PlayWithAnswer MockLibraryBackend::playWithAnswer(const QString &profile, const QString &item) const
+{
+    PlayWithAnswer answer;
+    answer.status = playWithStatus(profile, item);
+    if (answer.status == QLatin1String("ok")) {
+        const QString system = romSystemOf(item);
+        const QPair<QString, QString> found = resolvePlayWith(profile, item, system, candidatesFor(system), false);
+        answer.app = found.first;
+        answer.origin = found.second;
+        if (answer.app.isEmpty())
+            answer.status = QStringLiteral("no_app");
+    }
+    return answer;
+}
+
 void MockLibraryBackend::playWith(const QString &profile, const QString &item)
 {
-    QString status = playWithStatus(profile, item);
-    QPair<QString, QString> found;
-    if (status == QLatin1String("ok")) {
-        const QString system = romSystemOf(item);
-        found = resolvePlayWith(profile, item, system, candidatesFor(system), false);
-        if (found.first.isEmpty())
-            status = QStringLiteral("no_app");
-    }
-    QTimer::singleShot(0, this, [this, profile, item, status, found] {
-        emit playWithAnswered(profile, item, status, found.first, found.second);
+    const PlayWithAnswer answer = playWithAnswer(profile, item);
+    QTimer::singleShot(0, this, [this, profile, item, answer] {
+        emit playWithAnswered(profile, item, answer.status, answer.app, answer.origin);
     });
+}
+
+void MockLibraryBackend::addEmulator(const QString &appId, const QString &name, const QStringList &systems)
+{
+    LibraryItem emulator = item("", "app", "", 0);
+    emulator.id = QStringLiteral("flatpak:") + appId;
+    emulator.launch = emulator.id;
+    emulator.title = name;
+    m_items.append(emulator);
+    std::sort(m_items.begin(), m_items.end(), before);
+    m_emulates.insert(appId, systems);
+    emit itemsChanged();
 }
 
 void MockLibraryBackend::playWithCandidates(const QString &profile, const QString &item)

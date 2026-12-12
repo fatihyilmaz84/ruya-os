@@ -8,6 +8,7 @@
 #include <QVariantList>
 
 #include <memory>
+#include <optional>
 
 // QML face of org.ruyaos.Library1: everything installed that can be started.
 // Backend: RUYA_SERVICES picks it (ServicesChoice.h).
@@ -129,7 +130,14 @@ public:
     // (resolution keys as resolveRunner's; "package" is the item's own fields too), and which runner
     // calls ("get", "set", "resolve") answer "failed" from now on ([] none). resetMockForTests ends both.
     Q_INVOKABLE void mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution);
+    // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683).
     Q_INVOKABLE void mockFailRunnerCalls(const QStringList &calls);
+    // Tests only, mock only (RUY-1683): an installed emulator app `appId` named `name` that declares `systems`,
+    // announced as ItemsChanged (a candidate the mock Session does not know: its LaunchItem answers "unknown-app").
+    Q_INVOKABLE void mockAddEmulator(const QString &appId, const QString &name, const QStringList &systems);
+    // Mock only, for the mock Session (not QML): Library1 PlayWith's answer for `profile` and `item` now, as
+    // ruya-session asks it at LaunchItem of a ROM (RUY-1683); nullopt with the D-Bus backend.
+    std::optional<PlayWithAnswer> mockPlayWith(const QString &profile, const QString &item) const;
     // Tests only, mock only (RUY-1413): the profile ids the mock treats as temporary guests (Profiles1 ListGuests)
     // for setPlayWith's all-profiles rule. resetMockForTests ends it.
     Q_INVOKABLE void mockSetTemporaryGuests(const QStringList &guests);

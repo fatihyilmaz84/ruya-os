@@ -54,10 +54,12 @@ bool isRomItem(const QString &item)
 }
 } // namespace
 
-MockSessionBackend::MockSessionBackend(ProfileCheck knownProfile, ActiveProfile activeProfile, QObject *parent)
+MockSessionBackend::MockSessionBackend(ProfileCheck knownProfile, ActiveProfile activeProfile, RomResolver romResolver,
+                                       QObject *parent)
     : SessionBackend(parent)
     , m_knownProfile(std::move(knownProfile))
     , m_activeProfile(std::move(activeProfile))
+    , m_romResolver(std::move(romResolver))
 {
     if (qEnvironmentVariable("RUYA_MOCK_FAST") == QLatin1String("1"))
         m_startMs = 10;
@@ -105,7 +107,6 @@ void MockSessionBackend::reset()
     m_stopAnswer.clear();
     m_childWaitMs = ChildLaunchWaitMs;
     m_endingAs.clear();
-    m_romApps.clear();
     m_sleeping = false;
     m_lastActive = m_activeProfile ? m_activeProfile().value_or(QString()) : QString();
     emit runningListed(m_running);
@@ -148,23 +149,27 @@ void MockSessionBackend::launchItem(const QString &item, const QString &profile)
     });
 }
 
-void MockSessionBackend::setRomApp(const QString &item, const QString &appId)
-{
-    if (appId.isEmpty())
-        m_romApps.remove(item);
-    else
-        m_romApps.insert(item, appId);
-}
-
 QString MockSessionBackend::launchRom(const QString &item, const QString &profile, QString *instance)
 {
-    // As ruya-session's rom_play (RUY-1414): only a stored choice launches; the grant precedes the start.
+    // As ruya-session's rom_play::decide (RUY-1414): Library1 PlayWith, and only a stored choice launches.
     if (profile.isEmpty())
         return QStringLiteral("invalid");
-    const QString appId = m_romApps.value(item);
-    if (appId.isEmpty())
+    const std::optional<PlayWithAnswer> answer = m_romResolver ? m_romResolver(profile, item) : std::nullopt;
+    if (!answer)
+        return QStringLiteral("failed");        // Library1 did not answer
+    if (answer->status == QLatin1String("no_app"))
         return QStringLiteral("no-app");
-    return start(appId, profile, instance, item, item.mid(RomItem.size()));
+    if (answer->status == QLatin1String("unknown") || answer->status == QLatin1String("invalid"))
+        return QStringLiteral("invalid");
+    if (answer->status != QLatin1String("ok"))
+        return QStringLiteral("failed");
+    static const QStringList stored = {QStringLiteral("item_all"), QStringLiteral("item"), QStringLiteral("system_all"),
+                                       QStringLiteral("system")};
+    if (answer->origin.isEmpty() || answer->origin == QLatin1String("only"))
+        return QStringLiteral("no-app");        // any app may declare a system: the player has not chosen
+    if (!stored.contains(answer->origin))
+        return QStringLiteral("failed");
+    return start(answer->app, profile, instance, item, item.mid(RomItem.size()));
 }
 
 QString MockSessionBackend::start(const QString &appId, const QString &profile, QString *instance,

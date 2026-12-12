@@ -21,6 +21,9 @@ Item {
     SignalSpy { id: exited; target: Session; signalName: "appExited" }
     SignalSpy { id: freezeSpy; target: Session; signalName: "freezeFinished" }
     SignalSpy { id: thawSpy; target: Session; signalName: "thawFinished" }
+    SignalSpy { id: playWithSet; target: Library; signalName: "playWithSet" }
+    // A test changed the mock Library (the ROM launch): cleanup() puts the default one back.
+    property bool libraryChanged: false
 
     // The record's state when each FrozenChanged(false) arrives (RUY-1235: "stopping" already on a stop).
     property var statesAtThaw: []
@@ -63,6 +66,14 @@ Item {
             host.statesAtThaw = []
             host.exitWatch = ""
             host.stateAtExit = ""
+        }
+
+        function cleanup() {
+            if (!host.libraryChanged)
+                return
+            host.libraryChanged = false
+            Library.resetMockForTests("")
+            Library.profile = ""
         }
 
         // Launches and returns the instance of an "ok" launch.
@@ -188,36 +199,55 @@ Item {
             compare(Session.running.length, 1, "no refused Steam game left a record")
         }
 
-        // LaunchItem of a ROM (RUY-1414, ADR-048 A13.3), as ruya-session: without the player's choice it is
-        // "no-app" and nothing is granted or started; with one the chosen app runs with the ROM as its item
+        // Stores a Play with choice of profile p1 (Library.profile) in the mock Library and waits for its answer.
+        function choose(key, app, allProfiles) {
+            const n = playWithSet.count
+            Library.setPlayWith(key, app, allProfiles)
+            tryCompare(playWithSet, "count", n + 1)
+            compare(playWithSet.signalArguments[n][3], "ok", key)
+        }
+
+        // LaunchItem of a ROM (RUY-1414, ADR-048 A13.3), as ruya-session: it asks Library1 PlayWith (the mock
+        // Library, RUY-1683) and without the player's stored choice it is "no-app" (also for the single
+        // candidate) and nothing is granted or started; with one the chosen app runs with the ROM as its item
         // and its launch record grants the ROM to that instance (RUY-1455: after the start, naming it); a
-        // running emulator is "already-running" whatever it plays.
+        // running emulator is "already-running" whatever it plays; a ROM not in the collection is "invalid",
+        // a PlayWith that fails "failed".
         function test_launch_rom_item() {
-            const rom = "rom:0123456789abcdef0123456789abcdef"
-            const other = "rom:fedcba9876543210fedcba9876543210"
+            const rom = "rom:0123456789abcdef0123456789abcdef"     // psx: DuckStation and Mednafen
+            const other = "rom:fedcba9876543210fedcba9876543210"   // snes: Mednafen only
+            const emu = "org.example.Mednafen"
+            Library.resetMockForTests("playwith")
+            Library.profile = "p1"
+            host.libraryChanged = true
             compare(launchItemStatus(rom, "p1"), "no-app")
+            compare(launchItemStatus(other, "p1"), "no-app", "the only candidate is not a choice")
+            compare(launchItemStatus("rom:11111111111111111111111111111111", "p1"), "invalid", "not in the collection")
             compare(Session.mockCalls(), [], "nothing granted without a choice")
             compare(Session.running.length, 0)
 
-            Session.mockRomApp(rom, "org.example.Emu")
-            Session.mockRomApp(other, "org.example.Emu")
+            choose("item:" + rom, emu, true)            // every profile's, so "nobody" reaches the profile check
+            choose("item:" + other, emu, false)
             compare(launchItemStatus(rom, ""), "invalid")
             compare(launchItemStatus(rom, "nobody"), "unknown-profile")
             const first = launchItemAnswer(rom, "p1")
             compare(first.status, "ok")
             compare(Session.mockCalls(),
-                    ["grant 0123456789abcdef0123456789abcdef org.example.Emu " + first.instance])
+                    ["grant 0123456789abcdef0123456789abcdef " + emu + " " + first.instance])
             tryVerify(() => Session.running.length === 1)
             const r = Session.running[0]
-            compare([r.instance, r.appId, r.item, r.parent], [first.instance, "org.example.Emu", rom, ""])
+            compare([r.instance, r.appId, r.item, r.parent], [first.instance, emu, rom, ""])
             compare(launchItemStatus(other, "p1"), "already-running")
-            compare(launchItemStatus("flatpak:org.example.Emu", "p1"), "already-running")
+            compare(launchItemStatus("flatpak:" + emu, "p1"), "already-running")
             compare(Session.mockCalls().length, 1, "a refused launch grants nothing")
 
-            Session.mockRomApp(other, "")
-            compare(launchItemStatus(other, "p2"), "no-app", "a cleared choice is no choice")
-            Session.mockRomApp(other, "org.nope.Missing")
-            compare(launchItemStatus(other, "p2"), "unknown-app")
+            choose("item:" + other, "", false)
+            compare(launchItemStatus(other, "p1"), "no-app", "a cleared choice is no choice")
+            Library.mockAddEmulator("org.nope.Missing", "Missing", ["snes"])
+            choose("item:" + other, "org.nope.Missing", false)
+            compare(launchItemStatus(other, "p1"), "unknown-app")
+            Library.mockFailRunnerCalls(["playwith"])
+            compare(launchItemStatus(other, "p1"), "failed", "Library1 did not answer")
             compare(Session.running.length, 1)
         }
 
