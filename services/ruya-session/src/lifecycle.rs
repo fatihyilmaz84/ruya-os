@@ -869,6 +869,12 @@ mod tests {
         let absent: fn(&'static str) -> Reply =
             |_| Box::pin(async { Err(zbus::Error::Failure("ServiceUnknown".into())) });
         let unregistered: fn(&'static str) -> Reply = |_| reply("not-registered");
+        // No machine-speed bound: the save wait here is an hour, and nothing ticks the core, so
+        // only the answers can release the SIGTERM. A stop that waited for the deadline (a sleep
+        // or a wait on the absent path) would never come within `stopped_after`'s 10 s and fail
+        // there, however fast or loaded the machine.
+        let wait = Duration::from_secs(3600);
+        let wait_ms = 3_600_000;
         // Close game and power off alike: the SIGTERM at once.
         for (answer, power_off) in [
             (absent, false),
@@ -877,18 +883,19 @@ mod tests {
             (unregistered, true),
         ] {
             let (notify, calls) = fake(answer);
-            let (shared, unit, spy) = running(notify, SAVE_WAIT, NOTIFY_SLACK);
+            let (shared, unit, spy) = running(notify, wait, NOTIFY_SLACK);
             let start = Instant::now();
             if power_off {
                 assert_eq!(lock(&shared).stop_all(Instant::now).len(), 1);
             } else {
                 assert_eq!(lock(&shared).stop(&unit, Instant::now()), Status::Ok);
             }
-            assert!(stopped_after(&spy, &unit, start) < Duration::from_secs(1));
-            // Each scope is told what is left of the 5 s.
+            stopped_after(&spy, &unit, start);
+            // Each scope is told what is left of the hour (the wait is the deadline, less what
+            // the listing took: far under a minute).
             for call in wait_for_calls(&calls, 2) {
                 assert_eq!(call.2, "stopping");
-                assert!((4000..=5000).contains(&call.3), "{call:?}");
+                assert!((wait_ms - 60_000..=wait_ms).contains(&call.3), "{call:?}");
             }
         }
     }
