@@ -345,6 +345,66 @@ Item {
             compare(toastTexts(), [], "a toast comes in the turn the splash ends (launchAnswered)")
         }
 
+        // A late answer of a launch that ended (RUY-1705): a new launch of the same game, held before its pads are
+        // prepared, has asked Session1 nothing yet (started is false), so no answer of Session1 is its answer. The first
+        // launch ends with "sleeping" (its splash ends quietly); the stale answer then comes with each status that would
+        // end or advance a splash: nothing changes, no toast, the focus stays on the splash.
+        function expectHeld(emitStale) {
+            const focus = host.Window.activeFocusItem
+            const shown = Notifications.shownCount
+            for (const status of ["ok", "already-running"]) {
+                emitStale(status)
+                verify(tc.shell.launching, status + ": the splash is still up")
+                compare(tc.shell.launchState.started, false, status + ": the launch has not started")
+                compare(tc.shell.launchState.ok, false, status + ": not answered")
+                compare(tc.shell.launchState.instance, "", status + ": no instance taken")
+                compare(Notifications.shownCount, shown, status + ": no toast")
+                compare(toastTexts(), [])
+                verify(host.Window.activeFocusItem === focus, status + ": the focus did not move")
+                verify(find("launchSplash").shown, status + ": the splash is shown")
+            }
+        }
+
+        function test_a_stale_launch_answer_does_not_end_a_new_launch_still_preparing() {
+            start()
+            const racer = "flatpak:org.example.Racer"
+            const was = host.Window.activeFocusItem
+            Session.mockSleep()
+            Library.launch(racer)
+            tryCompare(launchedSpy, "count", 1)
+            compare(launchedSpy.signalArguments[0][2], "sleeping")
+            expectEndedAt(was, "the first launch")
+            Session.mockWake()
+
+            Input.mockPrepareDelayMs(5000)                  // held in PreparePads
+            Library.launch(racer)
+            verify(tc.shell.launching)
+            compare(tc.shell.launchState.started, false)
+            expectHeld(status => Session.launchFinished("org.example.Racer", "p2", status, status === "ok" ? "stale-1" : ""))
+            compare(launchedSpy.count, 3, "the two stale answers are the only ones (the first launch's, and these)")
+        }
+
+        function test_a_stale_launch_item_answer_does_not_end_a_new_launch_still_preparing() {
+            start()
+            choose(tc.rom, tc.emu)
+            const was = host.Window.activeFocusItem
+            Session.mockSleep()
+            Library.launch(tc.rom)
+            tryCompare(itemSpy, "count", 1)
+            compare(itemSpy.signalArguments[0][2], "sleeping")
+            expectEndedAt(was, "the first launch")
+            Session.mockWake()
+
+            Input.mockPrepareDelayMs(5000)                  // PlayWith answers, then held in PreparePads
+            answeredSpy.clear()
+            Library.launch(tc.rom)
+            tryCompare(answeredSpy, "count", 1)
+            verify(tc.shell.launching)
+            compare(tc.shell.launchState.started, false)
+            expectHeld(status => Session.launchItemFinished(tc.rom, "p2", status, status === "ok" ? "stale-1" : ""))
+            compare(itemSpy.count, 3, "the two stale answers are the only ones (the first launch's, and these)")
+        }
+
         // LaunchItem "ok", then AppExited "launch-failed" (a grant refused, an app that never ran): the
         // splash ends with the generic toast.
         function test_launch_failed_after_ok_ends_the_splash() {
