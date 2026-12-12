@@ -2,14 +2,22 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// A game's options (RUY-1415, 04 §5.6, the RUY-838 comment "Design: Play with"; 02 §1.8): a Settings sub-page like
-// CompatibilityPage, opened with params { id } (a Library item id) by the game page's gear and by the card's Options
-// menu ("Game options"). Built for a ROM game: one row, Play with (which app starts the game), whose value and detail
-// follow Library1's answer (PlayWithState); Accept opens the picker (PlayWithPicker), built on its first opening. No
-// candidate: "None installed" with a note, and Accept opens the Store's apps that play the game's system (the
-// "storeSystem" page, RUY-1685), as the picker's "Find more apps in the Store" does. The page opens with two Library1
-// calls (PlayWith and PlayWithCandidates) and asks them again after a stored choice. Back (or Left) returns to the
-// page below, whose focus is back on the button that opened this one (from the Store, on Play with).
+// A game's options (RUY-1415, RUY-1684; 04 §5.6, the RUY-838 comment "Design: Play with"; 02 §1.8): a Settings sub-page
+// like CompatibilityPage, opened with params { id } (a Library item id) by the game page's gear and by the card's
+// Options menu ("Game options"), for every item GameOptions.has(): its rows are GameOptions' rules.
+//  - Play with (which program or copy starts the game); Accept opens the picker (PlayWithPicker, built on its first
+//    opening):
+//     - a ROM game: which app; value and detail follow Library1's answer (PlayWithState). No candidate: "None
+//       installed" with a note, and Accept opens the Store's apps that play the game's system (the "storeSystem"
+//       page, RUY-1685), as the picker's "Find more apps in the Store" does. Two Library1 calls (PlayWith and
+//       PlayWithCandidates) when the page opens, asked again after a stored choice.
+//     - a game with two or more installations: which one Play uses (InstallationChoice), read from Library.items (no
+//       call). While any of its installations runs or closes the row is dimmed and Accept says why: the game must not
+//       change under a running instance (the Shell's rule, read through Page.itemRunState).
+//  - Compatibility (a .play game Play starts from its .play copy, with a runner or a refusal): the stored runner
+//    choice's word (one Library1 RunnerChoice call while the row shows); Accept opens the Compatibility page.
+// Back (or Left) returns to the page below, whose focus is back on the button that opened this one (from the Store or
+// the Compatibility page, on the row that opened it).
 Page {
     id: page
 
@@ -21,21 +29,59 @@ Page {
     onItemTitleChanged: if (itemTitle !== "") lastTitle = itemTitle
     title: itemTitle !== "" ? itemTitle : lastTitle
 
+    readonly property bool isRom: (item.source ?? "") === "rom"
+    // Play with chooses an installation (a game installed twice or more; a ROM chooses its app instead).
+    readonly property bool chooseInstallation: !isRom && GameOptions.playWith(item)
+    readonly property bool compatShown: GameOptions.compatibility(item)
+    readonly property var installationList: item.installations ?? []
+
     readonly property PlayWithState playWith: PlayWithState {
-        itemId: page.itemId
+        itemId: page.isRom ? page.itemId : ""
         systemName: page.item.romSystemName ?? ""
     }
+    readonly property InstallationChoice installation: InstallationChoice {
+        itemId: page.chooseInstallation ? page.itemId : ""
+    }
+    // The picker's source: the ROM's apps or the game's installations.
+    readonly property PlayWithSource choice: isRom ? playWith : installation
+
+    // An installation of the game runs or closes: Play with cannot change it now.
+    readonly property bool gameBusy: chooseInstallation && itemRunState !== null && itemRunState(itemId) !== ""
+
     // The picker has something to list.
-    readonly property bool canPick: playWith.state !== "loading" && playWith.state !== "failed" && playWith.candidates.length > 0
+    readonly property bool canPick: isRom ? playWith.state !== "loading" && playWith.state !== "failed" && playWith.candidates.length > 0
+                                          : chooseInstallation
     // The game's ROM system (a systems.toml id): what the Store is filtered by.
     readonly property string system: page.item.romSystem ?? ""
     // Nothing installed plays the game: Accept finds an app in the Store.
-    readonly property bool canFind: playWith.state === "none" && system !== ""
+    readonly property bool canFind: isRom && playWith.state === "none" && system !== ""
+
+    // The stored runner choice ("" until Library1 answered); asked when the row shows and whenever it changes.
+    property string runnerChoice: ""
+    function askRunnerChoice() {
+        runnerChoice = ""
+        if (compatShown)
+            Library.runnerChoice(itemId)
+    }
+    onCompatShownChanged: askRunnerChoice()
+    Connections {
+        target: Library
+        function onProfileChanged() { page.askRunnerChoice() }
+        function onRunnerChoiceAnswered(id, status, choice) {
+            if (id === page.itemId)
+                page.runnerChoice = status === "ok" ? choice : ""
+        }
+        function onRunnerChoiceChanged(id, choice) {
+            if (id === page.itemId)
+                page.runnerChoice = choice
+        }
+    }
 
     Component.onCompleted: {
         if (lastTitle === "")
             lastTitle = itemTitle
         playWith.load()
+        askRunnerChoice()
     }
 
     hints: body.hints
@@ -53,26 +99,38 @@ Page {
             id: playWithRow
             objectName: "playWithRow"
             u: page.u
+            visible: page.isRom || page.chooseInstallation
             // A row that opens the picker, or the Store when nothing is installed; else (loading, failed) a fact.
             kind: page.canPick || page.canFind ? "page" : "info"
+            dimmed: page.gameBusy
             label: qsTr("Play with")
-            value: page.playWith.value
-            detail: page.playWith.detail
+            value: page.isRom ? page.playWith.value : InstallationText.label(InstallationText.preferredOf(page.installationList) ?? {})
+            detail: page.isRom ? page.playWith.detail
+                  : qsTr("%n installations", "Game options: how many installations the game has", page.installationList.length)
             hints: page.canPick ? [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
                  : page.canFind ? [{ action: "accept", text: qsTr("Open") }, { action: "back", text: qsTr("Back") }]
                  : page.backOnlyHints
-            onActivated: page.canFind ? page.openStore() : page.openPicker()
+            onActivated: {
+                if (page.gameBusy) {
+                    Sfx.error()
+                    Notifications.show(qsTr("Close the game to change this."), "info")
+                } else if (page.canFind) {
+                    page.openStore()
+                } else {
+                    page.openPicker()
+                }
+            }
         }
         SettingNote {
             objectName: "playWithNote"
             u: page.u
-            visible: page.playWith.state === "none"
+            visible: page.isRom && page.playWith.state === "none"
             text: qsTr("Install an app that plays %1 games to play this one.").arg(page.playWith.systemName)
         }
         SettingNote {
             objectName: "playWithError"
             u: page.u
-            visible: page.playWith.state === "failed"
+            visible: page.isRom && page.playWith.state === "failed"
             text: qsTr("Play with can't be read right now.")
             color: Theme.errorText
         }
@@ -80,9 +138,20 @@ Page {
             objectName: "playWithRetry"
             kind: "action"
             u: page.u
-            visible: page.playWith.state === "failed"
+            visible: page.isRom && page.playWith.state === "failed"
             label: qsTr("Try again")
             onActivated: page.playWith.load()
+        }
+
+        // How the .play copy runs (RUY-905): the Compatibility page, below Play with (lead decision of 2026-12-11).
+        SettingRow {
+            objectName: "gameCompatRow"
+            u: page.u
+            visible: page.compatShown
+            kind: "page"
+            label: qsTr("Compatibility")
+            value: page.runnerChoice !== "" ? RunnerText.choiceWord(page.runnerChoice) : ""
+            onActivated: page.openRequested("playCompatibility", ({ id: page.itemId }))
         }
     }
 
@@ -97,9 +166,9 @@ Page {
             PlayWithPicker {
                 objectName: "playWithPicker"
                 u: page.u
-                source: page.playWith
+                source: page.choice
                 gameTitle: page.title
-                storeSystem: page.system
+                storeSystem: page.isRom ? page.system : ""
                 onStoreRequested: page.openStore()
             }
         }

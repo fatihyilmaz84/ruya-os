@@ -66,6 +66,10 @@ public:
     // answer "failed" (Library1 did not answer)
     // until the list is changed or the mock is reset; an empty list ends it.
     void setFailingRunnerCalls(const QStringList &calls) { m_failing = calls; }
+    // Tests only (RUY-1684): these installation calls (Library1 names: "SetPreferredInstallation",
+    // "LinkInstallations", "UnlinkInstallation") answer "failed" and change nothing until the list is changed or
+    // the mock is reset; an empty list ends it.
+    void setFailingInstallationCalls(const QStringList &calls) { m_failingInstallation = calls; }
     // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
 
@@ -111,6 +115,7 @@ private:
     QMap<QString, QMap<QString, QString>> m_choices; // profile -> item id -> choice
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
     QStringList m_failing;                           // runner calls that answer "failed"
+    QStringList m_failingInstallation;               // installation calls that answer "failed"
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation

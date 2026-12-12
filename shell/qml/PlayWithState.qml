@@ -5,16 +5,18 @@ import RuyaShell
 // the candidates of PlayWithCandidates, read together (load(): two calls, whatever the number of candidates), and what
 // they mean for the game options page's row and for the picker. The Library facade follows the signed-in profile; a
 // change of profile reads both again, and so does a change of the library (Library1 ItemsChanged: an emulator came or
-// went). Nothing signals a change of the stored choice, so whoever stores one calls ask()
-// after the "ok" (PlayWithPicker does). The game page's Play and its status line read the same object (RUY-1702).
+// went). The game page's Play and its status line read the same object (RUY-1702).
+//
+// It is also the Play with picker's source (PlayWithSource, RUY-1684): the rows are the candidates (the system's default
+// first), and a choice goes to Library1 SetPlayWith in the layer the picker's toggle names. Nothing signals a change
+// of the stored choice, so the source asks again after its own last "ok" (and after a refusal).
 //
 // Every word is a binding that calls qsTr, so it follows a change of the UI language.
-QtObject {
+PlayWithSource {
     id: playWith
 
-    // The ROM item ("rom:<entry-id>") and its system's display name ("Super Nintendo").
+    // The ROM item ("rom:<entry-id>"); `systemName` (PlayWithSource) is its system's display name ("Super Nintendo").
     property string itemId
-    property string systemName
 
     // { status, app, origin } of PlayWith and { status, candidates } of PlayWithCandidates; null until answered.
     property var answer: null
@@ -53,6 +55,57 @@ QtObject {
     readonly property string defaultRowApp: candidates.length >= 2 ? defaultApp : ""
     // The row in use: the app Play uses, unless nothing is stored ("choose").
     readonly property string currentApp: state === "default" || state === "override" ? app : ""
+
+    // ---- The picker's source (PlayWithSource) ----
+    // The rows as app ids, the default row first (a new answer with the same apps keeps the picker's rows).
+    readonly property var rowApps: {
+        const apps = candidates.map(c => c.app)
+        return defaultRowApp !== "" ? [defaultRowApp].concat(apps.filter(a => a !== defaultRowApp)) : apps
+    }
+    entries: rowApps.map(a => ({ key: a, label: nameOf(a),
+                                 detail: a === defaultRowApp ? qsTr("Emulator · default for %1").arg(systemName) : qsTr("Emulator") }))
+    currentKey: currentApp
+    layered: true
+    stored: perGame
+    storedAll: allProfilesChoice
+    busy: steps.length > 0
+
+    // The SetPlayWith calls on their way: [{ key, app, all }], the first one is due; after the last "ok" the source
+    // asks again and, for a row's choice (`settles`), says it is stored.
+    property var steps: []
+    property bool settles: false
+
+    function store(calls, settle) {
+        steps = calls
+        settles = settle
+        Library.setPlayWith(calls[0].key, calls[0].app, calls[0].all)
+    }
+
+    // A row: an app is stored for this game in the layer `all` names; the default row clears the game's own choice
+    // (the game then follows the system's default); the row already stored there stores nothing.
+    onChooseRequested: (choice, all) => {
+        if (busy)
+            return
+        if (choice === defaultRowApp) {
+            if (perGame)
+                store([{ key: key, app: "", all: allProfilesChoice }], true)
+            else
+                settled(false)
+            return
+        }
+        if (choice === app && perGame && allProfilesChoice === all) {
+            settled(false)
+            return
+        }
+        store([{ key: key, app: choice, all: all }], true)
+    }
+    // The toggle with a choice stored: set in the new layer first, then clear the old one (the game never loses its
+    // choice on the way).
+    onLayerRequested: all => {
+        if (busy || !perGame || all === allProfilesChoice)
+            return
+        store([{ key: key, app: app, all: all }, { key: key, app: "", all: !all }], false)
+    }
 
     // The row's value and detail (RUY-838 "Design: Play with" copy; lead decision 2 for the choose state).
     readonly property string value: {
@@ -111,6 +164,26 @@ QtObject {
         function onPlayWithCandidatesListed(item, status, candidates) {
             if (item === playWith.itemId)
                 playWith.listed = { status: status, candidates: candidates }
+        }
+        function onPlayWithSet(key, app, all, status) {
+            const step = playWith.steps[0]
+            if (!step || key !== step.key || app !== step.app || all !== step.all)
+                return
+            if (status !== "ok") {
+                playWith.steps = []
+                playWith.ask()                // what is stored now (a first step may have landed)
+                playWith.refused()
+                return
+            }
+            const rest = playWith.steps.slice(1)
+            playWith.steps = rest
+            if (rest.length > 0) {
+                Library.setPlayWith(rest[0].key, rest[0].app, rest[0].all)
+                return
+            }
+            playWith.ask()
+            if (playWith.settles)
+                playWith.settled(true)
         }
         function onProfileChanged() { playWith.load() }
         // An app came or went (an emulator installed or removed): the candidates may differ.
