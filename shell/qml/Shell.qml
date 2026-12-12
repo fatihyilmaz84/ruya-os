@@ -2254,11 +2254,6 @@ FocusScope {
     property string optionsSurface: ""
     property string optionsItemId: ""
     property Page optionsPage: null
-    // RUY-137: "installations" while the menu lists the item's installations (its "Choose installation" row),
-    // else "" (the item's rows). The list opens on the anchor the menu had.
-    property string optionsList: ""
-    property Item optionsAnchor: null
-    property string optionsKind: ""
     property bool optionsOn: false             // from the opening until it closes (not the fade-out)
     // The rows of a game or app card, in order; a false condition leaves its row out (never dimmed).
     function gameRows(id) {
@@ -2277,17 +2272,16 @@ FocusScope {
         if (running)
             rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
         rows.push({ id: "details", label: qsTr("Details"), icon: "info" })
-        // A ROM game's options page (RUY-1415, 04 §5.6): the same page as the game page's gear.
-        if (item.source === "rom")
+        // The game's options page (RUY-1415, RUY-1684, 04 §5.6): the same page as the game page's gear, for an item
+        // whose page has a row (a ROM, two or more installations, a .play game with a runner).
+        if (GameOptions.has(item))
             rows.push({ id: "gameOptions", label: qsTr("Game options"), icon: "settings" })
         if (Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest")
             rows.push({ id: "activity", label: qsTr("Your activity"), icon: "bar_chart" })
-        // One game, several installations (RUY-137): which one Play uses, the ones the player linked, and the
-        // games with the same title it may be (added after the rest, the first to go at the cap of 8).
-        // None while this game runs or closes: it must not change under a running instance.
+        // One game, several installations (RUY-137): the ones the player linked, and the games with the same title it
+        // may be (added after the rest, the first to go at the cap of 8); which one Play uses is the game options
+        // page's Play with (RUY-1684). None while this game runs or closes: it must not change under a running instance.
         const installs = running || closing ? [] : (item.installations ?? [])
-        if (installs.length > 1)
-            rows.push({ id: "installations", label: qsTr("Choose installation"), icon: "chevron_right" })
         if (item.confidence === "confirmed" && !running && !closing) {
             for (const inst of installs) {
                 if (inst.id !== id)
@@ -2313,13 +2307,6 @@ FocusScope {
         return rows
     }
 
-    // The item's installations as rows (its "Choose installation" list, RUY-137): the one Play uses checked.
-    function installationRows(id) {
-        const item = Library.items.find(i => i.id === id)
-        return (item?.installations ?? []).map(inst => ({ id: "prefer:" + inst.id, label: InstallationText.label(inst),
-                                                         icon: inst.preferred ? "check_circle" : "" }))
-    }
-
     // The note that ends a card's menu when the Store does not answer: its rows were left out.
     function gameNote(id) {
         return Library.sessionAppId(id) !== "" && !Play.isPlayApp(Library.sessionAppId(id)) && !Store.available ? qsTr("Store options are unavailable right now.") : ""
@@ -2332,13 +2319,13 @@ FocusScope {
     function optionRows(surface, id) {
         if (ownedOptions)
             return ownedOptions.rows(id)
-        return optionsList === "installations" ? installationRows(id) : gameRows(id)
+        return gameRows(id)
     }
 
     function optionNote(surface, id) {
         if (ownedOptions)
             return ownedOptions.note(id)
-        return optionsList === "installations" ? "" : gameNote(id)
+        return gameNote(id)
     }
 
     function optionTitle(surface, id) {
@@ -2364,15 +2351,12 @@ FocusScope {
 
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
-    function openOptions(surface, id, anchor, kind, page, list) {
+    function openOptions(surface, id, anchor, kind, page) {
         if (!signedIn || !anchor || optionsMenu.shown || systemPanel.open || launching || closingScreen)
             return false
         optionsSurface = surface
         optionsItemId = id
         optionsPage = page ?? null
-        optionsList = list ?? ""
-        optionsAnchor = anchor
-        optionsKind = kind
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
         optionsMenu.overArt = surface === "hero" || surface === "recent" || isGridSurface(surface)
@@ -2416,13 +2400,6 @@ FocusScope {
         case "activity":
             openPage("activityGame", { appId: appId !== "" ? appId : id })
             break
-        case "installations":
-            // The list opens where the menu was (the menu has closed and the focus is back on the item); a hero
-            // pill keeps its anchor look as for the first menu.
-            if (surface === "hero")
-                heroBlock.anchoredItem = optionsAnchor
-            openOptions(surface, id, optionsAnchor, optionsKind, optionsPage, "installations")
-            break
         case "uninstall":
             // The card's place in its list, kept for the focus after it has gone.
             uninstallConfirm.open(appId, item.title, {
@@ -2431,15 +2408,13 @@ FocusScope {
             })
             break
         default: {
-            // RUY-137: "prefer:<installation>", "link:<game>", "separate:<installation>". The item keeps its id,
-            // so the focus stays on its card; the list follows ItemsChanged.
+            // RUY-137: "link:<game>", "separate:<installation>". The item keeps its id, so the focus stays on its
+            // card; the list follows ItemsChanged.
             const at = action.indexOf(":")
             const verb = action.slice(0, at)
             const target = action.slice(at + 1)
             installationTitle = item.title
-            if (verb === "prefer")
-                Library.setPreferredInstallation(id, target)
-            else if (verb === "link")
+            if (verb === "link")
                 Library.linkInstallations(id, target)
             else if (verb === "separate")
                 Library.unlinkInstallation(target)
@@ -2447,12 +2422,13 @@ FocusScope {
         }
     }
 
-    // A refused installation call says so (02 §1.7: an action that fails toasts and leaves the focus).
+    // A refused link or unlink of the menu says so (02 §1.7: an action that fails toasts and leaves the focus). A
+    // refused SetPreferredInstallation is the Play with picker's (its caption, no toast: RUY-1684).
     property string installationTitle: ""
     Connections {
         target: Library
         function onInstallationCallFinished(call, status) {
-            if (status !== "ok")
+            if (status !== "ok" && call !== "SetPreferredInstallation")
                 Notifications.show(qsTr("Could not change %1. Try again.", "A refused installation change; %1 is the game").arg(Notifications.named(root.installationTitle)), "error")
         }
     }
