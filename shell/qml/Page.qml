@@ -76,6 +76,8 @@ FocusScope {
 
     PageTitle {
         id: heading
+        objectName: "pageTitle"
+        width: Math.max(0, page.width - 2 * page.marginX)      //elides at the safe area's right edge
         marginX: page.marginX
         marginY: page.marginY
         u: page.u

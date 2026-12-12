@@ -302,7 +302,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+322"/>
+        <location filename="../qml/AppDetailPage.qml" line="+324"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -607,7 +607,7 @@ Bu geri alınamaz.</translation>
         <translation>Kullanılamıyor</translation>
     </message>
     <message>
-        <location line="+214"/>
+        <location line="+215"/>
         <source>No special permissions.</source>
         <translation>Özel bir izni yok.</translation>
     </message>
@@ -657,7 +657,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-894"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -668,13 +668,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+561"/>
+        <location line="+562"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-444"/>
-        <location line="+444"/>
+        <location line="-445"/>
+        <location line="+445"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -695,7 +695,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-596"/>
+        <location line="-597"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -757,17 +757,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+31"/>
+        <location line="+32"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-29"/>
         <source>Installed through Steam</source>
         <translation>Steam üzerinden kuruldu</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+82"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
     </message>
@@ -777,7 +777,7 @@ Bu geri alınamaz.</translation>
         <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="-563"/>
+        <location line="-564"/>
         <source>Download %1 · %2 on disk</source>
         <translation>İndirme %1 · Diskte %2</translation>
     </message>
@@ -792,7 +792,7 @@ Bu geri alınamaz.</translation>
         <translation>Diskte %1</translation>
     </message>
     <message>
-        <location line="+564"/>
+        <location line="+565"/>
         <source>Update ready: version %1</source>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
@@ -4918,14 +4918,19 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+78"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+80"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-1"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Aç</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4933,7 +4938,7 @@ Bu geri alınamaz.</translation>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+57"/>
         <source>Chosen for all profiles.</source>
         <translation>Tüm profiller için seçildi.</translation>
     </message>
@@ -7079,7 +7084,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+27"/>
+        <location filename="../qml/StorePage.qml" line="+31"/>
         <source>Store</source>
         <translation>Mağaza</translation>
     </message>
@@ -7157,7 +7162,12 @@ Bu geri alınamaz.</translation>
         <translation>Arama sonuçları</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+46"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No apps found for &quot;%1&quot;</source>
         <translation>&quot;%1&quot; için uygulama bulunamadı</translation>
     </message>

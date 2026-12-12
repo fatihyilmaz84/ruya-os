@@ -603,6 +603,23 @@ Item {
             Store.mockSearchReplyDelay(0)
         }
 
+        // RUY-1706: a search with no result leaves the focus on the Search row, and Accept there opens the search entry
+        // again: `A` Select is true, so the hint stays (the view by system with no app has no such row: B only).
+        function test_a_search_with_no_result_keeps_select_on_the_search_row() {
+            openStore()
+            keyClick(Qt.Key_Up)
+            verify(find("storeSearch").activeFocus)
+            find("storeSearchEntry").accepted("zzzz")
+            const message = find("storeMessage")
+            tryVerify(() => message.visible, 2000, "the empty state shows")
+            compare(message.text, "No apps found for \"zzzz\"")
+            tryVerify(() => find("storeSearch").activeFocus, 2000, "the focus is on the Search row")
+            compare(find("page_store").hints.map(h => h.action), ["accept", "back"])
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("storeSearchEntry").visible, 2000, "Accept opens the search entry: there is something to select")
+            keyClick(Qt.Key_Escape)
+        }
+
         // T-291: no content rating is "Not rated", not "All ages".
         function test_unrated_app_says_not_rated() {
             compare(Store.catalogue.find(a => a.id === "org.example.Beta").ageRating, "", "the mock app has no rating")

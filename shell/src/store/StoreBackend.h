@@ -138,6 +138,8 @@ signals:
     void appLoaded(const AppInfo &app);
     void appLoadFailed(const QString &id);
     void searchFinished(const QString &query, bool gamepadOnly, const QList<AppInfo> &apps);
+    // A search's call failed (and no newer reply of its sequence was reported): the facade learns that the read ended.
+    void searchFailed(const QString &query, bool gamepadOnly);
     void installedListed(const QList<AppInfo> &apps);
     // The set of installed apps or an update flag changed: the facade reads the installed list
     // again and patches the flags of the apps it holds.
@@ -199,6 +201,12 @@ protected:
     {
         if (acceptSearch(query, gamepadOnly, request))
             emit searchFinished(query, gamepadOnly, apps);
+    }
+    // The call failed: it is an outcome too (an older reply after it is stale), reported as searchFailed.
+    void failSearch(const QString &query, bool gamepadOnly, quint64 request)
+    {
+        if (acceptSearch(query, gamepadOnly, request))
+            emit searchFailed(query, gamepadOnly);
     }
     JobBook &jobBook() { return m_jobs; }
     // One sequence per app: a slow answer about one app never drops a newer one about another.

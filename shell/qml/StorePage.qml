@@ -10,7 +10,9 @@ import RuyaShell
 // Opened with params { system, systemName } (the "storeSystem" page, RUY-1685: the Play with picker's "Find more apps
 // in the Store" and the game options' "None installed"), it is a pushed view of the apps that play that system: no
 // toolbar and no rows, one grid of Store.idsForSystem (the catalogue the shell holds, filtered in C++, no service
-// call), the focus on its first card, "No apps for <system> yet." when there is none. It ignores the controller filter
+// call), the focus on its first card, "No apps for <system> yet." when there is none ("Loading…" until the first read of
+// the catalogue has ended, Store.catalogueRead; RUY-1706). A title too long for the safe area elides at its right edge
+// (PageTitle). It ignores the controller filter
 // (an emulator need not name its controller support) and leaves Store.controllerFilter and the Store section's search
 // as they were. Back returns to the page that opened it.
 Page {
@@ -19,6 +21,8 @@ Page {
     readonly property string system: String((params ?? {}).system ?? "")
     readonly property string systemName: String((params ?? {}).systemName ?? "") || system
     readonly property bool bySystem: system !== ""
+    // The view by system before the first read of the catalogue ended: there is nothing to say yet (RUY-1706).
+    readonly property bool loading: bySystem && !Store.catalogueRead
     // The apps that play `system` (bySystem only), again whenever the catalogue changes.
     property var systemIds: []
     // What the grid shows: the apps of the system, or a search's results.
@@ -572,12 +576,15 @@ Page {
             }
         }
 
+        // The empty state of the grid: "Loading…" before the first read of the catalogue ended (the view by system only),
+        // then the line for no app.
         Text {
-            objectName: "storeNoResults"
+            objectName: "storeMessage"
             visible: (page.searching || page.bySystem) && page.gridIds.length === 0
             anchors { horizontalCenter: parent.horizontalCenter; top: toolbar.bottom; topMargin: Theme.spaceXxl * page.u }
             textFormat: Text.PlainText
-            text: page.bySystem ? qsTr("No apps for %1 yet.").arg(page.systemName) : qsTr("No apps found for \"%1\"").arg(page.query)
+            text: page.loading ? qsTr("Loading…")
+                : page.bySystem ? qsTr("No apps for %1 yet.").arg(page.systemName) : qsTr("No apps found for \"%1\"").arg(page.query)
             color: Theme.text
             font.pixelSize: Theme.typeBody * page.u
         }

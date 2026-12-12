@@ -63,6 +63,8 @@ public:
     // Tests only: every later search() answers after ms (0, the default: on the next turn of the
     // event loop) until reset() (T-377).
     void setSearchReplyMs(int ms) { m_searchReplyMs = ms; }
+    // Tests only: every later read of the whole catalogue (query "", no filter) fails until reset() (RUY-1706).
+    void setCatalogueFails(bool fails) { m_catalogueFails = fails; }
     int pendingJobLists() const { return m_pendingJobLists; }
     int pendingReplies() const { return m_pendingReplies; }
     int searchCount() const { return m_searchCount; }
@@ -182,6 +184,7 @@ private:
     int m_stepMs = 100;
     int m_searchCount = 0;
     int m_searchReplyMs = 0;
+    bool m_catalogueFails = false;
     bool m_paused = false;
     int m_level = 0;
     QHash<QString, QStringList> m_withdrawn; // app id -> keys withdrawn by the console's override

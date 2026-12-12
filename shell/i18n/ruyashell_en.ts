@@ -304,7 +304,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+322"/>
+        <location filename="../qml/AppDetailPage.qml" line="+324"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -609,7 +609,7 @@ This can&apos;t be undone.</translation>
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+214"/>
+        <location line="+215"/>
         <source>No special permissions.</source>
         <translation>No special permissions.</translation>
     </message>
@@ -659,7 +659,7 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-894"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
@@ -670,13 +670,13 @@ This can&apos;t be undone.</translation>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+561"/>
+        <location line="+562"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-444"/>
-        <location line="+444"/>
+        <location line="-445"/>
+        <location line="+445"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -697,7 +697,7 @@ This can&apos;t be undone.</translation>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-596"/>
+        <location line="-597"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -759,17 +759,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+31"/>
+        <location line="+32"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-29"/>
         <source>Installed through Steam</source>
         <translation>Installed through Steam</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+82"/>
         <source>Start this game from Steam for now.</source>
         <translation>Start this game from Steam for now.</translation>
     </message>
@@ -779,7 +779,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="-563"/>
+        <location line="-564"/>
         <source>Download %1 · %2 on disk</source>
         <translation>Download %1 · %2 on disk</translation>
     </message>
@@ -794,7 +794,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 on disk</translation>
     </message>
     <message>
-        <location line="+564"/>
+        <location line="+565"/>
         <source>Update ready: version %1</source>
         <translation>Update ready: version %1</translation>
     </message>
@@ -4931,14 +4931,19 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+78"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+80"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-1"/>
         <source>Toggle</source>
         <translation>Toggle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Open</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4946,7 +4951,7 @@ This can&apos;t be undone.</translation>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+57"/>
         <source>Chosen for all profiles.</source>
         <translation>Chosen for all profiles.</translation>
     </message>
@@ -7100,7 +7105,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+27"/>
+        <location filename="../qml/StorePage.qml" line="+31"/>
         <source>Store</source>
         <translation>Store</translation>
     </message>
@@ -7178,7 +7183,12 @@ This can&apos;t be undone.</translation>
         <translation>Search results</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+46"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No apps found for &quot;%1&quot;</source>
         <translation>No apps found for &quot;%1&quot;</translation>
     </message>

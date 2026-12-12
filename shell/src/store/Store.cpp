@@ -21,12 +21,17 @@ Store::Store(std::unique_ptr<StoreBackend> backend, QObject *parent)
             m_catalogue = list;
             indexCatalogue();
             emit catalogueChanged();
+            setCatalogueRead(true);
         }
         if (wanted) {
             m_results = list;
             emit resultsChanged();
             emit searchFinished(query, list);
         }
+    });
+    connect(m_backend.get(), &StoreBackend::searchFailed, this, [this](const QString &query, bool gamepadOnly) {
+        if (query.isEmpty() && !gamepadOnly)
+            setCatalogueRead(true); // the read ended: what the view shows is the empty catalogue, not a wait
     });
     connect(m_backend.get(), &StoreBackend::appLoaded, this, [this](const AppInfo &app) {
         m_getOnly.insert(app.id, QVariantMap{{QStringLiteral("screenshots"), app.screenshots}, {QStringLiteral("releaseNotes"), app.releaseNotes}});
@@ -298,6 +303,14 @@ void Store::setAvailable(bool available)
     emit availableChanged();
 }
 
+void Store::setCatalogueRead(bool read)
+{
+    if (m_catalogueRead == read)
+        return;
+    m_catalogueRead = read;
+    emit catalogueReadChanged();
+}
+
 void Store::setControllerFilter(const QString &filter)
 {
     const bool gamepadOnly = filter == QLatin1String("gamepad");
@@ -552,6 +565,18 @@ void Store::mockCatalogueDelayed(int ms)
 {
     if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
         mock->searchDelayed(ms);
+}
+
+void Store::mockCatalogueUnread()
+{
+    if (qobject_cast<MockStoreBackend *>(m_backend.get()))
+        setCatalogueRead(false);
+}
+
+void Store::mockCatalogueFails(bool fails)
+{
+    if (auto *mock = qobject_cast<MockStoreBackend *>(m_backend.get()))
+        mock->setCatalogueFails(fails);
 }
 
 int Store::mockPendingReplies() const

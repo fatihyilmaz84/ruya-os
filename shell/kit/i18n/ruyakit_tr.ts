@@ -259,7 +259,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+59"/>
+        <location filename="../qml/TextEntry.qml" line="+61"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Sil</translation>
@@ -286,14 +286,14 @@
         <translation>İptal etmek için Geri&apos;ye basın</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+84"/>
         <source>Space</source>
         <translation>Boşluk</translation>
     </message>
     <message>
-        <location line="-88"/>
+        <location line="-89"/>
         <location line="+3"/>
-        <location line="+86"/>
+        <location line="+87"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>
