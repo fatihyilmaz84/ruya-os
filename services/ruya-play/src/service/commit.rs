@@ -486,13 +486,10 @@ pub fn deployed_commit(id: &str) -> Vec<String> {
     v(&["flatpak", "info", "--system", "--show-commit", &app_id(id)])
 }
 
-/// The checksum `flatpak info --show-commit` printed: 64 lower-case hex characters.
+/// The checksum `flatpak info --show-commit` printed (`ruya_flatpak::valid_checksum`).
 pub fn parse_checksum(out: &str) -> Option<String> {
     let c = out.trim();
-    let ok = c.len() == 64
-        && c.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    ok.then(|| c.to_string())
+    ruya_flatpak::valid_checksum(c).then(|| c.to_string())
 }
 
 /// Is the commit `checksum` in the repo? (`ostree show` fails when it is not.)

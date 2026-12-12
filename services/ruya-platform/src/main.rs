@@ -5,21 +5,26 @@
 //! directory and does not check who calls Manage. `RUYA_PLATFORM_DIR` overrides the directory and
 //! `RUYA_PLATFORM_SYSTEMS` the systems file (`/usr/share/ruyaos/systems.toml`) that decides which
 //! `roms.<system>` keys exist, and `RUYA_PLATFORM_MANAGER_APPS` the admission list of the manager
-//! door (`/usr/share/ruyaos/platform/manager-apps`).
+//! door (`/usr/share/ruyaos/platform/manager-apps`). The image's installation
+//! (`/usr/lib/ruyaos/flatpak`) and its reserved refs (`/usr/share/ruyaos/flatpak/reserved-refs`),
+//! which a manager app's extensions are compared with, are read once at start; unreadable, the
+//! manager door admits nobody.
 //! Off Linux nobody can be identified, so every app call is refused.
 //!
 //! `ruya-platform --check-instance` serves nothing: it reads a `.flatpak-info` on standard input
 //! (at most `ruya_keyfile::MAX_BYTES`), prints each `[Instance]` key the manager door's admission
-//! reads and the door's own verdict on them (`roms_manage::check_instance`; the launch record is
-//! not asked) and exits 0 when they pass, 1 when not (vm-platform-check.sh imageinst, ADR-048 A15
+//! reads and the door's own verdict on them against the image's installation and reserved refs
+//! (`roms_manage::check_instance`; the launch record is not asked) and exits 0 when they pass, 1 when not (vm-platform-check.sh imageinst, ADR-048 A15
 //! amendment l.5).
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_executor::Executor;
+use ruya_flatpak::reserved::{ImageExtensions, RESERVED_REFS};
+use ruya_flatpak::IMAGE_ROOT;
 use ruya_platform::dbus::{
     watch_names, watch_profiles, Checks, LifecycleIface, ManageIface, Shared, BUS_NAME,
     OBJECT_PATH, PROFILES_FIRST_WAIT,
@@ -58,13 +63,23 @@ fn run_check_instance() -> i32 {
         eprintln!("ruya-platform: {CHECK_INSTANCE}: standard input: {err}");
         return 2;
     }
-    let (report, admitted) = check_instance(&info);
+    let image = read_image_extensions();
+    let (report, admitted) = check_instance(&info, image.as_ref());
     print!("{report}");
     if admitted {
         0
     } else {
         1
     }
+}
+
+/// The image's installation and reserved refs, which a manager app's extensions are compared
+/// with (ADR-048 A15 amendment (m).5). Unreadable: logged, `None`, and the manager door admits
+/// nobody (fail closed).
+fn read_image_extensions() -> Option<ImageExtensions> {
+    ImageExtensions::read(Path::new(IMAGE_ROOT), Path::new(RESERVED_REFS))
+        .map_err(|err| eprintln!("ruya-platform: the manager door admits nobody: {err}"))
+        .ok()
 }
 
 fn readers() -> (Box<dyn Procfs>, Box<dyn Users>) {
@@ -111,6 +126,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     match ManagerApps::read(&manager_apps) {
         Ok(apps) => platform = platform.with_manager_apps(apps),
         Err(err) => eprintln!("ruya-platform: the manager door admits nobody: {err}"),
+    }
+    if let Some(image) = read_image_extensions() {
+        platform = platform.with_image_extensions(image);
     }
     let core: Shared = Arc::new(Mutex::new(platform));
     let checks = Checks {

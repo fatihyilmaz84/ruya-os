@@ -102,6 +102,9 @@ pub struct InstanceKeys {
     pub devel: Option<String>,
     pub build: Option<String>,
     pub sandbox: Option<String>,
+    /// `runtime-extensions`, raw (the extensions of the runtime the instance mounted and their
+    /// commits, `ruya_flatpak::reserved::extensions_admissible`, ADR-048 A15 amendment (m).5).
+    pub runtime_extensions: Option<String>,
 }
 
 /// Why a caller is not taken for an app (the reply is always `not-an-app`; this is for the log
@@ -182,6 +185,7 @@ pub fn parse_flatpak_info(bytes: &[u8]) -> Option<FlatpakInfo> {
             devel: raw("devel"),
             build: raw("build"),
             sandbox: raw("sandbox"),
+            runtime_extensions: raw("runtime-extensions"),
         },
     })
 }
@@ -468,7 +472,7 @@ mod tests {
         let full = keys(
             "app-path=/a/files\nruntime-path=/r/files\noriginal-app-path=/o\n\
              original-runtime-path=/u\nextra-args=--device=input;--usb-list=;--usb-list=;\n\
-             devel=true\nbuild=false\nsandbox=true\n",
+             devel=true\nbuild=false\nsandbox=true\nruntime-extensions=org.example.Ext=c0;o.e.F=local\n",
         );
         assert_eq!(
             full,
@@ -481,6 +485,7 @@ mod tests {
                 devel: Some("true".into()),
                 build: Some("false".into()),
                 sandbox: Some("true".into()),
+                runtime_extensions: Some("org.example.Ext=c0;o.e.F=local".into()),
             }
         );
         // A key of another group is not the instance's.
@@ -498,16 +503,21 @@ mod tests {
     /// door's predicate to refuse.
     #[test]
     fn an_empty_value_is_present_and_values_are_raw() {
-        let k = keys("original-app-path=\noriginal-runtime-path=\nextra-args=\ndevel=\n");
+        let k = keys(
+            "original-app-path=\noriginal-runtime-path=\nextra-args=\ndevel=\nruntime-extensions=\n",
+        );
+        assert_eq!(k.runtime_extensions.as_deref(), Some(""));
         assert_eq!(k.original_app_path.as_deref(), Some(""));
         assert_eq!(k.original_runtime_path.as_deref(), Some(""));
         assert_eq!(k.extra_args.as_deref(), Some(""));
         assert_eq!(k.devel.as_deref(), Some(""));
-        let escaped = keys("extra-args=--usb-list=!1234\\:5678\\;;\n");
+        let escaped =
+            keys("extra-args=--usb-list=!1234\\:5678\\;;\nruntime-extensions=a.b.C=\\;\n");
         assert_eq!(
             escaped.extra_args.as_deref(),
             Some("--usb-list=!1234\\:5678\\;;")
         );
+        assert_eq!(escaped.runtime_extensions.as_deref(), Some("a.b.C=\\;"));
     }
 
     /// `runtime-path` takes the same `..` filter as `app-path`: with one it is absent.

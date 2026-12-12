@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use ruya_flatpak::reserved::ImageExtensions;
 use ruya_flatpak::scope::is_instance_scope;
 use ruya_flatpak::valid_app_id;
 use ruya_ids::{valid_entry_id, valid_profile_id};
@@ -112,6 +113,10 @@ pub struct Platform {
     /// The app ids the manager door admits (`roms_manage::ManagerApps`); empty until
     /// [`Platform::with_manager_apps`]: then it admits nobody.
     manager_apps: ManagerApps,
+    /// What a manager app's extensions are compared with (`roms_manage::instance_keys_refusal`,
+    /// ADR-048 A15 amendment (m).5); `None` until [`Platform::with_image_extensions`]: then the
+    /// manager door admits nobody.
+    image_extensions: Option<ImageExtensions>,
     /// The last place handed out among both ROM doors' requests ([`Platform::next_sequence`]).
     sequence: u64,
 }
@@ -136,8 +141,20 @@ impl Platform {
             grants: Grants::default(),
             systems: None,
             manager_apps: ManagerApps::default(),
+            image_extensions: None,
             sequence: 0,
         }
+    }
+
+    /// The door that compares a manager app's extensions with `image` (read at start).
+    pub fn with_image_extensions(mut self, image: ImageExtensions) -> Platform {
+        self.image_extensions = Some(image);
+        self
+    }
+
+    /// The image's extensions, `None` when they could not be read.
+    pub fn image_extensions(&self) -> Option<&ImageExtensions> {
+        self.image_extensions.as_ref()
     }
 
     /// The door that admits `apps` to the manager door (the admission file read at start).

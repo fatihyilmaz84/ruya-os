@@ -4,7 +4,8 @@
 //! ADR-048 A15). Pure: no D-Bus;
 //! running a command stays with each service (`ruya-store`'s `flatpak_cli.rs`, `ruya-play`'s
 //! `Runner`). A rule two services need about Flatpak's own formats lives here, not in both.
-//! No I/O, with one exception: `installation`, which only reads directory names (RUY-1377).
+//! No I/O, with two exceptions: `installation`, which only reads directory names (RUY-1377), and
+//! `reserved`'s readers of the image's files (`ReservedRefs::read`, `ImageExtensions::read`).
 
 pub mod escape;
 pub mod installation;
@@ -72,6 +73,15 @@ pub fn check_app_id(id: &str) -> Result<(), AppIdFault> {
         return Err(AppIdFault::LeadingDash);
     }
     Ok(())
+}
+
+/// An OSTree checksum as Flatpak writes a commit (`flatpak info --show-commit`, `[Instance]
+/// runtime-extensions`): exactly 64 lower-case hex characters, never abbreviated.
+pub fn valid_checksum(commit: &str) -> bool {
+    commit.len() == 64
+        && commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The longest app id Session1 takes: the id is part of the unit name `ruya-app-<user>-<id>.service`
@@ -336,6 +346,23 @@ mod tests {
             AppIdFault::BadChar("exa mple".into())
         );
         assert_eq!(fault("-org.example.Racer"), AppIdFault::LeadingDash);
+    }
+
+    #[test]
+    fn a_checksum_is_64_lower_case_hex_characters() {
+        let full = "0123456789abcdef".repeat(4);
+        assert!(valid_checksum(&full));
+        for bad in [
+            String::new(),
+            "local".to_owned(),
+            full[..63].to_owned(),
+            format!("{full}0"),
+            full.to_uppercase(),
+            format!("{}g", &full[..63]),
+            format!(" {}", &full[..63]),
+        ] {
+            assert!(!valid_checksum(&bad), "{bad:?}");
+        }
     }
 
     #[test]

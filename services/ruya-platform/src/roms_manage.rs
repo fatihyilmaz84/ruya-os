@@ -43,6 +43,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use ruya_flatpak::reserved::{extensions_admissible, ImageExtensions, ReservedRefs};
 use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
 use ruya_ids::valid_entry_id;
 use ruya_systems::Systems;
@@ -455,10 +456,17 @@ impl Setting {
 /// [`IMAGE_APPS`]`/<app_id>/` and `runtime-path` under [`IMAGE_RUNTIMES`]`/` (both without `..`,
 /// `identity.rs`); `original-app-path` and `original-runtime-path` are absent (an empty value is
 /// there); `extra-args` is what a console launch records (`ruya_flatpak::launch_extra_args`);
-/// `devel`, `build` and `sandbox` are absent or `false`. Defence in depth: a plain
+/// `devel`, `build` and `sandbox` are absent or `false`; every `runtime-extensions` entry is the
+/// image's own at its deployed commit or a shared point's (`ruya_flatpak::reserved::
+/// extensions_admissible` against `image`, amendment (m).5; `None`, the image's extensions could
+/// not be read, refuses). Defence in depth: a plain
 /// `flatpak run --installation=ruyaos --device=input <id>` passes every one of them, and only
 /// its missing launch record refuses it ([`admits`]).
-pub fn instance_keys_refusal(app_id: &str, keys: &InstanceKeys) -> Option<&'static str> {
+pub fn instance_keys_refusal(
+    app_id: &str,
+    keys: &InstanceKeys,
+    image: Option<&ImageExtensions>,
+) -> Option<&'static str> {
     let app_root = format!("{IMAGE_APPS}/{app_id}/");
     let runtime_root = format!("{IMAGE_RUNTIMES}/");
     let under = |path: &Option<String>, root: &str| {
@@ -481,24 +489,30 @@ pub fn instance_keys_refusal(app_id: &str, keys: &InstanceKeys) -> Option<&'stat
         Some("build")
     } else if !unset(&keys.sandbox) {
         Some("sandbox")
+    } else if !image
+        .is_some_and(|image| extensions_admissible(keys.runtime_extensions.as_deref(), image))
+    {
+        Some("runtime-extensions")
     } else {
         None
     }
 }
 
 /// Is the instance `who` one the console launched from the image's installation (ADR-048 A15.5
-/// as amended by l)? A live launch record of its app for its (profile, scope)
+/// as amended by l and m)? A live launch record of its app for its (profile, scope)
 /// (`Grants::launched`: the binding), and its `[Instance]` keys ([`instance_keys_refusal`]).
 fn launched_from_image(door: &Platform, who: &Identity) -> bool {
-    door.grants().launched(who) && instance_keys_refusal(&who.app_id, &who.instance).is_none()
+    door.grants().launched(who)
+        && instance_keys_refusal(&who.app_id, &who.instance, door.image_extensions()).is_none()
 }
 
 /// `ruya-platform --check-instance` (vm-platform-check.sh imageinst, ADR-048 A15 amendment l.5):
-/// the `.flatpak-info` `info` judged by the manager door's own key rule, without the launch
-/// record. One line per key the rule reads (`<key>=<value>`, `(none)` when absent, the raw
-/// `extra-args` as written) and a last line, `keys: admitted` or `keys: refused (<key>)`; the
-/// bool is the verdict. A file that is no `.flatpak-info` is `keys: refused (flatpak-info)`.
-pub fn check_instance(info: &[u8]) -> (String, bool) {
+/// the `.flatpak-info` `info` judged by the manager door's own key rule against the image's
+/// extensions `image` (`None`: unreadable), without the launch record. One line per key the rule
+/// reads (`<key>=<value>`, `(none)` when absent, the raw `extra-args` and `runtime-extensions` as
+/// written) and a last line, `keys: admitted` or `keys: refused (<key>)`; the bool is the
+/// verdict. A file that is no `.flatpak-info` is `keys: refused (flatpak-info)`.
+pub fn check_instance(info: &[u8], image: Option<&ImageExtensions>) -> (String, bool) {
     let Some(info) = parse_flatpak_info(info) else {
         return ("keys: refused (flatpak-info)\n".to_owned(), false);
     };
@@ -513,10 +527,11 @@ pub fn check_instance(info: &[u8]) -> (String, bool) {
         ("devel", &k.devel),
         ("build", &k.build),
         ("sandbox", &k.sandbox),
+        ("runtime-extensions", &k.runtime_extensions),
     ] {
         out.push_str(&format!("{key}={}\n", value.as_deref().unwrap_or("(none)")));
     }
-    let refusal = instance_keys_refusal(&info.app_id, k);
+    let refusal = instance_keys_refusal(&info.app_id, k, image);
     match refusal {
         None => out.push_str("keys: admitted\n"),
         Some(key) => out.push_str(&format!("keys: refused ({key})\n")),
@@ -524,12 +539,30 @@ pub fn check_instance(info: &[u8]) -> (String, bool) {
     (out, refusal.is_none())
 }
 
+/// The extension and its commit [`image_launch_info`] records: the image runtime's GL driver.
+pub const IMAGE_LAUNCH_EXTENSION: (&str, &str) = (
+    "org.fedoraproject.Platform.GL.default",
+    "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+);
+
+/// The image's extensions that admit [`image_launch_info`]'s record: [`IMAGE_LAUNCH_EXTENSION`]
+/// deployed, nothing reserved (the developer mock and the tests; the console reads its own,
+/// `ImageExtensions::read`).
+pub fn image_launch_extensions() -> ImageExtensions {
+    let (id, commit) = IMAGE_LAUNCH_EXTENSION;
+    ImageExtensions::new(
+        [(id.to_owned(), commit.to_owned())],
+        ReservedRefs::default(),
+    )
+}
+
 /// The `.flatpak-info` of a console launch of the image app `app_id` as instance `instance_id`,
 /// as Flatpak writes it for Session1's run (ADR-048 A15 amendment l): `app-path` below
 /// [`IMAGE_APPS`]`/<app_id>/`, `runtime-path` below [`IMAGE_RUNTIMES`], `extra-args` of
-/// `ruya_flatpak::RUN_CONTEXT_ARGS`, nothing else. `changes` set an `[Instance]` key
-/// (`Some(value)`) or remove one (`None`). The developer mock serves it (with no change) and the
-/// tests start from it; never a judge, that is [`instance_keys_refusal`].
+/// `ruya_flatpak::RUN_CONTEXT_ARGS`, `runtime-extensions` of [`IMAGE_LAUNCH_EXTENSION`], nothing
+/// else. `changes` set an `[Instance]` key (`Some(value)`) or remove one (`None`). The developer
+/// mock serves it (with no change, and [`image_launch_extensions`]) and the tests start from it;
+/// never a judge, that is [`instance_keys_refusal`].
 pub fn image_launch_info(
     app_id: &str,
     instance_id: &str,
@@ -546,6 +579,10 @@ pub fn image_launch_info(
             format!("{IMAGE_RUNTIMES}/org.fedoraproject.KDE6Platform/x86_64/f44/c0ffee/files"),
         ),
         ("extra-args".into(), recorded_extra_args(RUN_CONTEXT_ARGS)),
+        (
+            "runtime-extensions".into(),
+            format!("{}={}", IMAGE_LAUNCH_EXTENSION.0, IMAGE_LAUNCH_EXTENSION.1),
+        ),
     ];
     for (key, value) in changes {
         keys.retain(|(k, _)| k != key);
@@ -1453,6 +1490,16 @@ mod tests {
     /// Apps of `(n, app, instance, changes)`: their `.flatpak-info` is [`image_launch_info`] with
     /// those changes to its `[Instance]` keys, and each has its launch record when `launched`.
     fn setup_with(apps: &[AppSpec<'_>], launched: bool) -> (T, Vec<App>) {
+        setup_image(apps, launched, Some(image_launch_extensions()))
+    }
+
+    /// [`setup_with`] on a door that compares the apps' extensions with `image` (`None`: the
+    /// image's extensions could not be read at start).
+    fn setup_image(
+        apps: &[AppSpec<'_>],
+        launched: bool,
+        image: Option<ImageExtensions>,
+    ) -> (T, Vec<App>) {
         let mut w = World::new();
         w.users.0.insert(1004, "ruya-g1".into());
         let made = apps
@@ -1463,6 +1510,9 @@ mod tests {
         let mut door = f
             .door
             .with_manager_apps(ManagerApps::parse(MANAGER).expect("parses"));
+        if let Some(image) = image {
+            door = door.with_image_extensions(image);
+        }
         door.registry_mut()
             .register_hooks(ROMS, Box::<Roms>::default())
             .expect("registers");
@@ -1815,6 +1865,30 @@ mod tests {
             ("build", "build", Some("true".into())),
             ("sandbox", "sandbox", Some("true".into())),
             ("sandbox", "sandbox", Some("1".into())),
+            // ADR-048 A15 amendment (m).5: absent; the image's extension at another commit (a
+            // /var copy that shadowed it); an extension the image does not deploy; an
+            // unmaintained one (`local`); an empty commit.
+            ("runtime-extensions", "runtime-extensions", None),
+            (
+                "runtime-extensions",
+                "runtime-extensions",
+                Some(format!("{}={}", IMAGE_LAUNCH_EXTENSION.0, "9".repeat(64))),
+            ),
+            (
+                "runtime-extensions",
+                "runtime-extensions",
+                Some(format!("org.example.Evil={}", IMAGE_LAUNCH_EXTENSION.1)),
+            ),
+            (
+                "runtime-extensions",
+                "runtime-extensions",
+                Some(format!("{}=local", IMAGE_LAUNCH_EXTENSION.0)),
+            ),
+            (
+                "runtime-extensions",
+                "runtime-extensions",
+                Some(format!("{}=", IMAGE_LAUNCH_EXTENSION.0)),
+            ),
         ]
     }
 
@@ -1830,29 +1904,101 @@ mod tests {
     /// reads, raw, and the rule's verdict; a record of another run is refused with its key.
     #[test]
     fn check_instance_prints_each_key_and_the_rules_verdict() {
-        let (out, ok) = check_instance(image_launch_info(MANAGER, "77", &[]).as_bytes());
+        let image = image_launch_extensions();
+        let check = |info: &[u8]| check_instance(info, Some(&image));
+        let (out, ok) = check(image_launch_info(MANAGER, "77", &[]).as_bytes());
         assert!(ok, "{out}");
+        let (ext, commit) = IMAGE_LAUNCH_EXTENSION;
         let want = format!(
             "app={MANAGER}\ninstance-id=77\n\
              app-path={IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files\n\
              runtime-path={IMAGE_RUNTIMES}/org.fedoraproject.KDE6Platform/x86_64/f44/c0ffee/files\n\
              original-app-path=(none)\noriginal-runtime-path=(none)\n\
              extra-args=--device=input;--usb-list=;--usb-list=;\n\
-             devel=(none)\nbuild=(none)\nsandbox=(none)\nkeys: admitted\n"
+             devel=(none)\nbuild=(none)\nsandbox=(none)\n\
+             runtime-extensions={ext}={commit}\nkeys: admitted\n"
         );
         assert_eq!(out, want);
-        let (out, ok) = check_instance(
-            image_launch_info(MANAGER, "77", &[("original-app-path", Some(""))]).as_bytes(),
-        );
+        let (out, ok) =
+            check(image_launch_info(MANAGER, "77", &[("original-app-path", Some(""))]).as_bytes());
         assert!(!ok);
         assert!(out.contains("\noriginal-app-path=\n"), "{out}");
         assert!(
             out.ends_with("keys: refused (original-app-path)\n"),
             "{out}"
         );
-        let (out, ok) = check_instance(b"not a flatpak-info");
+        // The imageinst shadow case: the image's extension at the /var copy's commit.
+        let shadow = format!("{ext}={}", "9".repeat(64));
+        let (out, ok) = check(
+            image_launch_info(MANAGER, "77", &[("runtime-extensions", Some(&shadow))]).as_bytes(),
+        );
+        assert!(!ok);
+        assert!(
+            out.contains(&format!("\nruntime-extensions={shadow}\n")),
+            "{out}"
+        );
+        assert!(
+            out.ends_with("keys: refused (runtime-extensions)\n"),
+            "{out}"
+        );
+        // The image's extensions could not be read: refused, whatever the record.
+        let (out, ok) = check_instance(image_launch_info(MANAGER, "77", &[]).as_bytes(), None);
+        assert!(!ok);
+        assert!(
+            out.ends_with("keys: refused (runtime-extensions)\n"),
+            "{out}"
+        );
+        let (out, ok) = check(b"not a flatpak-info");
         assert!(!ok);
         assert_eq!(out, "keys: refused (flatpak-info)\n");
+    }
+
+    /// ADR-048 A15 amendment (m).5: the rule's extension check against the image's installation
+    /// and its reserved refs, one row per form: the image's extension at its deployed commit
+    /// passes, a shared point's ref (a `flathub` line) passes, and without the image's extensions
+    /// read nothing passes.
+    #[test]
+    fn the_instance_key_rule_checks_the_extensions() {
+        let (ext, commit) = IMAGE_LAUNCH_EXTENSION;
+        let shared = format!(
+            "org.freedesktop.Platform.GL.nvidia-580-95-05={}",
+            "7".repeat(64)
+        );
+        let with = |value: &str| {
+            crate::identity::parse_flatpak_info(
+                image_launch_info(MANAGER, "1", &[("runtime-extensions", Some(value))]).as_bytes(),
+            )
+            .expect("a flatpak-info")
+            .instance
+        };
+        let reserved = ReservedRefs::parse(
+            "flathub org.freedesktop.Platform.GL.\nprefix org.fedoraproject.Platform.GL.\n",
+        )
+        .expect("parses");
+        let image = ImageExtensions::new([(ext.to_owned(), commit.to_owned())], reserved);
+        let image_ext = format!("{ext}={commit}");
+        for passes in [
+            image_ext.clone(),
+            shared.clone(),
+            format!("{image_ext};{shared}"),
+            String::new(),
+        ] {
+            assert_eq!(
+                instance_keys_refusal(MANAGER, &with(&passes), Some(&image)),
+                None,
+                "{passes:?}"
+            );
+        }
+        // Without its flathub line, a shared point's ref is no image extension.
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(&shared), Some(&image_launch_extensions())),
+            Some("runtime-extensions")
+        );
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(&image_ext), None),
+            Some("runtime-extensions"),
+            "unreadable image extensions"
+        );
     }
 
     /// ADR-048 A15.5 as amended by l.2-4: a console launch's keys pass; each other key is
@@ -1864,7 +2010,9 @@ mod tests {
                 .expect("a flatpak-info")
                 .instance
         };
-        assert_eq!(instance_keys_refusal(MANAGER, &keys(&[])), None);
+        let image = image_launch_extensions();
+        let image = Some(&image);
+        assert_eq!(instance_keys_refusal(MANAGER, &keys(&[]), image), None);
         assert_eq!(
             instance_keys_refusal(
                 MANAGER,
@@ -1876,19 +2024,20 @@ mod tests {
                         "extra-args",
                         Some("--usb-list=;--device=input;--usb-list=;")
                     ),
-                ])
+                ]),
+                image
             ),
             None,
             "false flags and another order pass"
         );
         assert_eq!(
-            instance_keys_refusal(APP, &keys(&[])),
+            instance_keys_refusal(APP, &keys(&[]), image),
             Some("app-path"),
             "the app path of another id"
         );
         for (want, key, value) in refused_keys() {
             assert_eq!(
-                instance_keys_refusal(MANAGER, &keys(&[(key, value.as_deref())])),
+                instance_keys_refusal(MANAGER, &keys(&[(key, value.as_deref())]), image),
                 Some(want),
                 "{key}={value:?}"
             );
@@ -1960,6 +2109,23 @@ mod tests {
             Err(Status::InvalidArgument),
             "the launched one's arguments are read"
         );
+    }
+
+    /// ADR-048 A15 amendment (m).5, fail closed: when the image's installation or reserved refs
+    /// could not be read at start, a launched manager app whose every key is a console launch's
+    /// is refused all the same, and nothing reaches GameData1.
+    #[test]
+    fn without_the_images_extensions_read_no_manager_app_is_admitted() {
+        let (t, apps) = setup_image(&[(1, MANAGER, "1", AS_LAUNCHED)], true, None);
+        assert_eq!(t.jobs(&apps[0]).err(), Some(Status::NotAllowed));
+        assert_eq!(
+            t.ask(&apps[0], Asked::StartImport(&import())),
+            Err(Status::NotAllowed)
+        );
+        assert!(t.gd.calls().is_empty(), "{:?}", t.gd.calls());
+        // The same app on a door that read them is admitted.
+        let (t, apps) = setup_with(&[(1, MANAGER, "1", AS_LAUNCHED)], true);
+        assert!(t.jobs(&apps[0]).is_ok());
     }
 
     /// ADR-048 A15.5, amendments k.6 and l.4: the binding is the launch record. Every key passes

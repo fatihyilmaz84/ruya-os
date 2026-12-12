@@ -18,7 +18,12 @@
 //!   data of every remote, the removed-ref list and the names of the repository's remote refs.
 //!   The objects under `repo/objects` are not in it (too many to list); a change there alone (an
 //!   `ostree prune`, a pull that was never deployed) is not seen: the caller's backstop covers it.
+//!
+//! And one list: [`deployed_runtimes`], the runtimes' complete deployments by id and commit (the
+//! image installation's, which the manager door's admission compares an instance's extensions
+//! with, ADR-048 A15 amendment (m).5).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// A sorted list of entries; equal when nothing was installed, updated or removed. The entries
@@ -48,6 +53,14 @@ fn subdirs(dir: &Path) -> Vec<String> {
     out
 }
 
+/// The complete deployments of one branch (`<branch_dir>/<commit>/` with its `deploy` file; a
+/// hidden checkout is skipped by `subdirs`).
+fn deployed_commits(branch_dir: &Path) -> impl Iterator<Item = String> + '_ {
+    subdirs(branch_dir)
+        .into_iter()
+        .filter(move |commit| branch_dir.join(commit).join("deploy").is_file())
+}
+
 /// The commits of every branch of the ref `id` under `dir` (`<dir>/<id>/<arch>/<branch>`).
 fn deployments(dir: &Path, id: &str, out: &mut Fingerprint) {
     for arch in subdirs(&dir.join(id)) {
@@ -59,13 +72,33 @@ fn deployments(dir: &Path, id: &str, out: &mut Fingerprint) {
                     target.to_string_lossy()
                 ));
             }
-            for commit in subdirs(&branch_dir) {
-                if branch_dir.join(&commit).join("deploy").is_file() {
-                    out.push(format!("commit/{id}/{arch}/{branch}/{commit}"));
-                }
+            for commit in deployed_commits(&branch_dir) {
+                out.push(format!("commit/{id}/{arch}/{branch}/{commit}"));
             }
         }
     }
+}
+
+/// Every runtime of the installation at `root` with each commit it has completely deployed, as
+/// `(id, commit)`, whatever its arch and branch (`<root>/runtime/<id>/<arch>/<branch>/<commit>/`
+/// with its `deploy` file): what an instance's `runtime-extensions` is compared with (ADR-048 A15
+/// amendment (m).5, `reserved::extensions_admissible`). An extension is a runtime, and a commit
+/// is a checksum of its whole tree, so an equal commit is identical code. `Err` when
+/// `<root>/runtime` cannot be listed: a caller admits no extension then (fail closed); an entry
+/// below it that cannot be read is a deployment that is not there.
+pub fn deployed_runtimes(root: &Path) -> std::io::Result<BTreeSet<(String, String)>> {
+    let dir = root.join("runtime");
+    std::fs::read_dir(&dir)?;
+    let mut out = BTreeSet::new();
+    for id in subdirs(&dir) {
+        for arch in subdirs(&dir.join(&id)) {
+            for branch in subdirs(&dir.join(&id).join(&arch)) {
+                let branch_dir = dir.join(&id).join(&arch).join(&branch);
+                out.extend(deployed_commits(&branch_dir).map(|c| (id.clone(), c)));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `app/<name>` (or `runtime/<name>`) for every ref under `dir`, then the deployments of each.
@@ -341,6 +374,51 @@ mod tests {
         let refd = everything(root);
         assert_ne!(removed, refd, "a pulled ref is a change");
         assert!(refd.contains(&"ref/flathub/app/org.example.Racer/x86_64/stable".to_owned()));
+    }
+
+    // `deployed_runtimes`: what the manager door's admission compares extensions with.
+
+    #[test]
+    fn deployed_runtimes_lists_each_complete_deployment_by_id_and_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        deploy_in(
+            root,
+            "runtime",
+            "org.fedoraproject.Platform.GL.default",
+            "aaaa",
+        );
+        deploy_in(
+            root,
+            "runtime",
+            "org.fedoraproject.Platform.GL.default",
+            "bbbb",
+        );
+        deploy_in(root, "runtime", "org.ruyaos.Platform", "cccc");
+        // An app, a half-finished deployment and a hidden checkout are no runtime's deployment.
+        deploy_in(root, "app", "org.ruyaos.RomManager", "dddd");
+        std::fs::create_dir_all(root.join("runtime/org.ruyaos.Platform/x86_64/stable/eeee/files"))
+            .unwrap();
+        deploy_in(root, "runtime", "org.ruyaos.Platform", ".ffff-AbC123");
+        let got: Vec<(String, String)> = deployed_runtimes(root).unwrap().into_iter().collect();
+        let want: Vec<(String, String)> = [
+            ("org.fedoraproject.Platform.GL.default", "aaaa"),
+            ("org.fedoraproject.Platform.GL.default", "bbbb"),
+            ("org.ruyaos.Platform", "cccc"),
+        ]
+        .iter()
+        .map(|(i, c)| ((*i).to_owned(), (*c).to_owned()))
+        .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn deployed_runtimes_of_an_installation_without_runtimes_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(deployed_runtimes(&dir.path().join("nothing-here")).is_err());
+        assert!(deployed_runtimes(dir.path()).is_err(), "no runtime/");
+        std::fs::create_dir_all(dir.path().join("runtime")).unwrap();
+        assert_eq!(deployed_runtimes(dir.path()).unwrap(), BTreeSet::new());
     }
 
     #[test]
