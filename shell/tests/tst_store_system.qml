@@ -80,6 +80,7 @@ Item {
             openView("psx", "PlayStation")
             compare(view().title, "Apps that play PlayStation")
             compare(view().gridIds, [tc.mednafen], "only the apps whose record names the system")
+            compare(view().hints.map(h => h.action), ["accept", "back"])
             tryVerify(() => card(tc.mednafen) && card(tc.mednafen).focused, 2000, "the focus is on the first card")
             verify(grid().activeFocus)
             verify(!findChild(view(), "storeToolbar").visible, "no toolbar")
@@ -122,6 +123,7 @@ Item {
             verify(empty.visible)
             compare(empty.text, "No apps for Nintendo 64 yet.")
             verify(view().activeFocus, "the focus stays in the view")
+            compare(view().hints.map(h => h.action), ["back"], "nothing to select: B only")
             closeView()
             tryVerify(() => find("homePlay").activeFocus, 2000, "Back still leaves it")
         }

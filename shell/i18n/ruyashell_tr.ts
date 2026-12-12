@@ -4215,7 +4215,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Page</name>
     <message>
-        <location filename="../qml/Page.qml" line="+29"/>
+        <location filename="../qml/Page.qml" line="+30"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -7064,7 +7064,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 oynatan uygulamalar</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Featured</source>
         <translation>Öne çıkanlar</translation>
     </message>

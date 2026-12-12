@@ -25,6 +25,8 @@ Page {
     readonly property var gridIds: bySystem ? systemIds : resultIds
 
     title: bySystem ? qsTr("Apps that play %1").arg(systemName) : qsTr("Store")
+    // The view by system with no app has nothing to select: B only.
+    hints: page.bySystem && page.systemIds.length === 0 ? page.backOnlyHints : page.selectHints
 
     // Row keys never change with the language; titles are bindings (PATTERNS.md).
     readonly property var rowKeys: ["featured", "games", "apps", "installed"]

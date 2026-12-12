@@ -4226,7 +4226,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Page</name>
     <message>
-        <location filename="../qml/Page.qml" line="+29"/>
+        <location filename="../qml/Page.qml" line="+30"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7085,7 +7085,7 @@ This can&apos;t be undone.</translation>
         <translation>Apps that play %1</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Featured</source>
         <translation>Featured</translation>
     </message>

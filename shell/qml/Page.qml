@@ -23,12 +23,14 @@ FocusScope {
     property string glyphFamily: ""
     property string glyphConfirmMode: ""
     // What the buttons do on this page, for the shell's hint bar (T-158): a list of { action, text }.
-    // Override it for a page with nothing to select: `hints: page.backOnlyHints`.
+    // Override it for a page with nothing to select: `hints: page.backOnlyHints`; `selectHints` is the default, for a
+    // page that switches between the two.
     readonly property var backOnlyHints: [{ action: "back", text: qsTr("Back") }]
-    property var hints: [
+    readonly property var selectHints: [
         { action: "accept", text: qsTr("Select") },
         { action: "back", text: qsTr("Back") }
     ]
+    property var hints: selectHints
 
     default property alias content: contentArea.data
 
