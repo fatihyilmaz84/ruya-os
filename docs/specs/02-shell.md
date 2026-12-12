@@ -157,7 +157,7 @@ A running app's card is the game or app card with its Running pill (Resume and C
 | Warning (on) | Saved data of every profile is deleted too. This can't be undone. | Tüm profillerin kayıtlı verileri de silinir. Bu geri alınamaz. |
 | Buttons | Cancel · Uninstall · Uninstall and delete data | İptal · Kaldır · Kaldır ve verileri sil |
 | PIN title (existing) | Enter an admin's PIN | Bir yöneticinin PIN'ini girin |
-| Toast, success | %1 was uninstalled. | %1 kaldırıldı. |
+| Toast, success | %1 was uninstalled | %1 kaldırıldı |
 | Toast, error | Could not uninstall %1. Try again. | %1 kaldırılamadı. Yeniden deneyin. |
 | Toast, download cancelled | %1: download cancelled. | %1: indirme iptal edildi. |
 

@@ -1047,7 +1047,7 @@ Item {
             verify(find("remap_south").dimmed)
             compare(find("remap_south").label, "A", "no family: the position letters")
             keyClick(Qt.Key_Return)
-            tryVerify(() => hasToast("Connect a controller first. / "), 2000, toastTexts().join("; "))
+            tryVerify(() => hasToast("Connect a controller first / "), 2000, toastTexts().join("; "))
             verify(find("remapCapture") === null || !find("remapCapture").shown, "no capture")
             verify(find("remap_south").activeFocus)
         }
@@ -1616,7 +1616,7 @@ Item {
             verify(find("rowControlsInGames").dimmed)
             compare(find("rowControlsInGames").value, "Not available")
             keyClick(Qt.Key_Return)
-            tryVerify(() => hasToast("Controls in games: Not available. / "), 2000, toastTexts().join("; "))
+            tryVerify(() => hasToast("Controls in games: Not available / "), 2000, toastTexts().join("; "))
             compare(tc.shell.currentPage, "settings", "nothing opens")
             Input.mockListFail(false)
         }

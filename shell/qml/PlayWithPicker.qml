@@ -133,7 +133,7 @@ FocusScope {
             return
         if (locked) {
             Sfx.error()
-            Notifications.show(qsTr("Chosen for all profiles."), "info")
+            Notifications.show(qsTr("Chosen for all profiles"), "info")
             return
         }
         const key = source.key

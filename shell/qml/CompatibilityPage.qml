@@ -114,7 +114,7 @@ Page {
     }
     function notAvailable() {
         Sfx.back()
-        Notifications.show(qsTr("Runner: the library isn't responding."), "warning")
+        Notifications.show(qsTr("Runner: the library isn't responding"), "warning")
     }
 
     Connections {

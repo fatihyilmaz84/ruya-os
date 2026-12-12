@@ -213,7 +213,7 @@ SettingsPane {
             pane.brightnessInFlight = Math.max(0, pane.brightnessInFlight - 1)
             if (status !== "ok") {
                 pane.brightnessTarget = -1
-                Notifications.show(qsTr("Could not change the brightness."), "warning")
+                Notifications.show(qsTr("Could not change the brightness"), "warning")
             } else {
                 pane.settleBrightness()
             }
@@ -277,7 +277,7 @@ SettingsPane {
     // close them first instead of losing their unsaved progress.
     function applyMode(apply) {
         if (Session.running.length > 0) {
-            Notifications.show(qsTr("Close running games and apps first: changing the screen mode restarts the console."), "warning")
+            Notifications.show(qsTr("Close running games and apps first: changing the screen mode restarts the console"), "warning")
             return
         }
         apply()
@@ -329,17 +329,17 @@ SettingsPane {
         function onSetModeFinished(status) {
             // "unchanged" is a pick of what is already in use: nothing to say.
             if (status === "busy")
-                Notifications.show(qsTr("Try again in a minute: the console has just restarted several times."), "warning")
+                Notifications.show(qsTr("Try again in a minute: the console has just restarted several times"), "warning")
             else if (status !== "ok" && status !== "unchanged")
-                Notifications.show(qsTr("The screen mode could not be changed."), "error")
+                Notifications.show(qsTr("The screen mode could not be changed"), "error")
         }
         function onResetFinished(status) {
             if (status === "busy")
-                Notifications.show(qsTr("Try again in a minute: the console has just restarted several times."), "warning")
+                Notifications.show(qsTr("Try again in a minute: the console has just restarted several times"), "warning")
             else if (status === "failed")
-                Notifications.show(qsTr("The display settings could not be reset."), "error")
+                Notifications.show(qsTr("The display settings could not be reset"), "error")
             else
-                Notifications.show(qsTr("Display settings reset."), "info")
+                Notifications.show(qsTr("Display settings reset"), "info")
         }
     }
 

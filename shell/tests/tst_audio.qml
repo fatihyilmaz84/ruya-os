@@ -266,7 +266,7 @@ Item {
             tryCompare(spy, "count", 1)
             compare(spy.signalArguments[0][0], "headphones-0", "setOutput was called")
             compare(spy.signalArguments[0][1], "inactive")
-            tryVerify(() => tc.toastTexts().includes("Could not switch the audio output."))
+            tryVerify(() => tc.toastTexts().includes("Could not switch the audio output"))
             verify(!tc.toastTexts().includes("Headphones: Not connected."))
         }
 

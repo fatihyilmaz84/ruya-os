@@ -800,7 +800,7 @@ FocusScope {
         target: Power
         function onDone(action, ok) {
             if (!ok)
-                Notifications.show(qsTr("Could not %1.").arg(action === "suspend" ? qsTr("suspend")
+                Notifications.show(qsTr("Could not %1").arg(action === "suspend" ? qsTr("suspend")
                                    : action === "restart" ? qsTr("restart") : qsTr("power off")), "error")
         }
     }
@@ -893,7 +893,7 @@ FocusScope {
 
     // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
     function sayStillClosing(title) {
-        Notifications.show(qsTr("%1 is still closing.").arg(Notifications.named(title)), "info")
+        Notifications.showNamed(qsTr("%1 is still closing"), title, "info")
     }
 
     // `item`: a ROM's item id, with appId "" (PlayWith names the app, onPlayWithAnswered); omitted otherwise.
@@ -956,15 +956,14 @@ FocusScope {
         const run = st.item !== "" ? Session.running.find(r => r.item === st.item && r.profile === st.profile) : undefined
         const open = st.item === "" ? windowOf(st.appId) : (run ? windowOf(run.appId) : undefined)
         endLaunch(true)
-        const name = Notifications.named(st.title)
         if (status === "already-running") {
             if (open)
                 focusApp(open.item)
             else if (st.item !== "" && !run)
-                Notifications.show(qsTr("%1 is busy.").arg(Notifications.named(titleOfApp(st.appId))),
-                                   "info", "", "", qsTr("It is playing another game. Close it first."))
+                Notifications.showNamed(qsTr("%1 is busy"), titleOfApp(st.appId),
+                                        "info", "", "", qsTr("It is playing another game. Close it first."))
             else
-                Notifications.show(qsTr("%1 is already running").arg(name), "info")
+                Notifications.showNamed(qsTr("%1 is already running"), st.title, "info")
             return
         }
         if (status === "sleeping")          // ADR-051: the console is going to sleep; nothing to tell
@@ -976,7 +975,7 @@ FocusScope {
             return
         // Critical (RUY-413): the game the player asked for is not running, so there is nothing to
         // interrupt; the error shows even while its window is still in front.
-        Notifications.show(qsTr("%1 could not start").arg(name), "error", "", "", qsTr("Try again."), { urgency: "critical" })
+        Notifications.showNamed(qsTr("%1 could not start"), st.title, "error", "", "", qsTr("Try again."), { urgency: "critical" })
     }
 
     // A ROM's launch goes by the app of its instance's record once Session lists it (it refreshes after
@@ -1064,10 +1063,9 @@ FocusScope {
             root.closeEnded(instance, appId, reason)
             if (reason !== "crashed" && reason !== "launch-failed")
                 return
-            const name = Notifications.named(title)
-            Notifications.show(reason === "crashed" ? qsTr("%1 stopped unexpectedly").arg(name)
-                                                    : qsTr("%1 could not start").arg(name), "error", "", "", qsTr("Try again."),
-                               { urgency: "critical" })      // the game is gone: nothing to interrupt (RUY-413)
+            Notifications.showNamed(reason === "crashed" ? qsTr("%1 stopped unexpectedly") : qsTr("%1 could not start"),
+                                    title, "error", "", "", qsTr("Try again."),
+                                    { urgency: "critical" })      // the game is gone: nothing to interrupt (RUY-413)
         }
     }
 
@@ -1214,9 +1212,10 @@ FocusScope {
             instance = unclaimedInstance(record)
         if (instance === "") {
             const title = quickMenuApp ? quickMenuApp.title : ""
-            Notifications.show(title !== "" && title !== qsTr("Running app")
-                               ? qsTr("Could not close %1.").arg(Notifications.named(title))
-                               : qsTr("Could not close the running app."), "warning")
+            if (title !== "" && title !== qsTr("Running app"))
+                Notifications.showNamed(qsTr("Could not close %1"), title, "warning")
+            else
+                Notifications.show(qsTr("Could not close the running app"), "warning")
             return
         }
         const run = Session.running.find(r => r.instance === instance)
@@ -1245,7 +1244,7 @@ FocusScope {
         const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.appId === appId)
         const run = mine.find(r => r.state !== "stopping") ?? mine[0]
         if (!run) {
-            Notifications.show(qsTr("Could not close %1.").arg(Notifications.named(title)), "warning")
+            Notifications.showNamed(qsTr("Could not close %1"), title, "warning")
             return
         }
         if (home.shown)
@@ -1309,8 +1308,10 @@ FocusScope {
             }
             const st = root.closeState
             const title = st && st.instance === instance ? st.title : ""
-            Notifications.show(title !== "" ? qsTr("Could not force quit %1.").arg(Notifications.named(title))
-                                            : qsTr("Could not force quit the game."), "error")
+            if (title !== "")
+                Notifications.showNamed(qsTr("Could not force quit %1"), title, "error")
+            else
+                Notifications.show(qsTr("Could not force quit the game"), "error")
             if (st && st.instance === instance)
                 root.endClose()                 // Home, the game still closing
         }
@@ -1325,7 +1326,7 @@ FocusScope {
                 if (!Session.running.some(r => r.instance === c.instance))
                     continue
                 root.closingInstances = root.closingInstances.filter(i => i !== c.instance)
-                Notifications.show(qsTr("%1 did not close. Restart the console if it keeps running.").arg(Notifications.named(c.title)), "warning")
+                Notifications.showNamed(qsTr("%1 did not close. Restart the console if it keeps running."), c.title, "warning")
             }
         }
     }
@@ -1482,7 +1483,7 @@ FocusScope {
     function switchToApp(appId) {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
-            Notifications.show(qsTr("%1 has no window yet.").arg(Notifications.named(titleOfApp(appId))), "info")
+            Notifications.showNamed(qsTr("%1 has no window yet"), titleOfApp(appId), "info")
             return
         }
         focusApp(record.item)           // the menu is open: the focus moves when it closes
@@ -1570,7 +1571,7 @@ FocusScope {
             }
         }
         function onModeReset() {
-            Notifications.show(qsTr("The screen did not answer, so the previous resolution is back."), "warning")
+            Notifications.show(qsTr("The screen did not answer, so the previous resolution is back"), "warning")
         }
     }
 
@@ -2453,7 +2454,7 @@ FocusScope {
         target: Library
         function onInstallationCallFinished(call, status) {
             if (status !== "ok")
-                Notifications.show(qsTr("Could not change %1. Try again.", "A refused installation change; %1 is the game").arg(Notifications.named(root.installationTitle)), "error")
+                Notifications.showNamed(qsTr("Could not change %1. Try again.", "A refused installation change; %1 is the game"), root.installationTitle, "error")
         }
     }
 
@@ -2520,11 +2521,11 @@ FocusScope {
         if (status !== "ok") {
             Sfx.error()
             // A .play game that runs (Play's running-app guard, RUY-1265) says what to do first.
-            Notifications.show(qsTr("Could not uninstall %1. Try again.").arg(Notifications.named(run.title)), "error", "", "",
-                               status === "app-running" ? PlayCopy.jobStatusText(status, "", "remove") : "")
+            Notifications.showNamed(qsTr("Could not uninstall %1. Try again."), run.title, "error", "", "",
+                                    status === "app-running" ? PlayCopy.jobStatusText(status, "", "remove") : "")
             return
         }
-        Notifications.show(qsTr("%1 was uninstalled.").arg(Notifications.named(run.title)), "success")
+        Notifications.showNamed(qsTr("%1 was uninstalled"), run.title, "success")
         uninstallGone = uninstallGone.concat([run])
         Qt.callLater(settleUninstalled)
     }

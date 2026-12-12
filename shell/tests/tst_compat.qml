@@ -405,7 +405,7 @@ Item {
             keyClick(Qt.Key_Up)
             verify(runner.activeFocus)
             keyClick(Qt.Key_Return)
-            tryVerify(() => toasts().indexOf("Runner: the library isn't responding.") >= 0, 2000)
+            tryVerify(() => toasts().indexOf("Runner: the library isn't responding") >= 0, 2000)
             keyClick(Qt.Key_Down)
             verify(retry.activeFocus)
             Library.mockFailRunnerCalls([])

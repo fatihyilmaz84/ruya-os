@@ -217,7 +217,7 @@ SettingsPane {
 
     function openControls(row) {
         if (row.dimmed) {
-            Notifications.show(qsTr("%1: %2.").arg(row.label).arg(row.value), "info")
+            Notifications.show(qsTr("%1: %2").arg(row.label).arg(row.value), "info")
             return
         }
         pane.controlsRequested()

@@ -437,7 +437,7 @@ Item {
             compare(Session.running.length, 1, "the game is still listed")
             // Accept on the card: only a toast, no resume and no launch.
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Turbo Racer is still closing."), 2000)
+            tryVerify(() => toastTexts().includes("Turbo Racer is still closing"), 2000)
             verify(!app.activeFocus, "the window was not brought back")
             verify(!tc.shell.appOpen)
             compare(launchedSpy.count, 1, "no new launch")
@@ -450,7 +450,7 @@ Item {
             compare(find("heroBlock").primaryText, "Closing…")
             verify(find("homePlay").dimmed, "Closing… looks unavailable (dimmed), yet keeps the focus")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Turbo Racer is still closing."), 2000)
+            tryVerify(() => toastTexts().includes("Turbo Racer is still closing"), 2000)
             verify(!tc.shell.appOpen)
             compare(launchedSpy.count, 1)
             // AppExited: the pill becomes nothing.
@@ -553,7 +553,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(killedSpy, "count", 1)
             compare(killedSpy.signalArguments[0][1], "not-allowed")
-            tryVerify(() => toastTexts().includes("Could not force quit Turbo Racer."), 2000)
+            tryVerify(() => toastTexts().includes("Could not force quit Turbo Racer"), 2000)
             compare(Notifications.model.get(0).kind, "error")
             tryVerify(() => !tc.shell.closingScreen, 2000, "Home")
             tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it")

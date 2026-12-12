@@ -123,9 +123,9 @@ Page {
         function onDataChanged() { page.dataChanged() }
         function onClearFinished(status) {
             if (status === "ok") {
-                Notifications.show(qsTr("Your activity was cleared."), "success")
+                Notifications.show(qsTr("Your activity was cleared"), "success")
             } else {
-                Notifications.show(qsTr("Your activity could not be cleared."), "error")
+                Notifications.show(qsTr("Your activity could not be cleared"), "error")
             }
         }
     }
