@@ -53,7 +53,7 @@ Item {
         readonly property string rom: "rom:0123456789abcdef0123456789abcdef"      // Ashen Odyssey, psx
         readonly property string kart: "rom:fedcba9876543210fedcba9876543210"     // Cosmic Kart, snes
         readonly property string emu: "org.example.Mednafen"
-        readonly property string otherGameToast: "Mednafen is playing another game."
+        readonly property string otherGameToast: "Mednafen is busy."
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
@@ -286,7 +286,7 @@ Item {
             compare(itemSpy.signalArguments[1][3], "", "a ROM's already-running names no instance")
             expectEndedAt(home, "another ROM")
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
-            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "Close it first to play this one.")
+            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "It is playing another game. Close it first.")
             verify(!app.activeFocus, "the app playing another game is not raised")
 
             Library.launch(tc.rom)

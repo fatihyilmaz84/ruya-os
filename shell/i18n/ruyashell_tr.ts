@@ -6351,17 +6351,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 hâlâ kapanıyor.</translation>
     </message>
     <message>
-        <location line="+67"/>
-        <source>%1 is playing another game.</source>
-        <translation>%1 başka bir oyun oynatıyor.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close it first to play this one.</source>
-        <translation>Bunu oynamak için önce onu kapatın.</translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+83"/>
         <location line="+90"/>
         <source>%1 could not start</source>
         <translation>%1 başlatılamadı</translation>
@@ -6453,7 +6443,17 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-1052"/>
+        <location line="-2149"/>
+        <source>%1 is busy.</source>
+        <translation>%1 meşgul.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is playing another game. Close it first.</source>
+        <translation>Başka bir oyun oynatıyor. Önce onu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+1096"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
@@ -6565,7 +6565,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2239"/>
+        <location line="-2240"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6580,7 +6580,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+133"/>
+        <location line="+134"/>
         <source>%1 is already running</source>
         <translation>%1 zaten çalışıyor</translation>
     </message>

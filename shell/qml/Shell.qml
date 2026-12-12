@@ -961,8 +961,8 @@ FocusScope {
             if (open)
                 focusApp(open.item)
             else if (st.item !== "" && !run)
-                Notifications.show(qsTr("%1 is playing another game.").arg(Notifications.named(titleOfApp(st.appId))),
-                                   "info", "", "", qsTr("Close it first to play this one."))
+                Notifications.show(qsTr("%1 is busy.").arg(Notifications.named(titleOfApp(st.appId))),
+                                   "info", "", "", qsTr("It is playing another game. Close it first."))
             else
                 Notifications.show(qsTr("%1 is already running").arg(name), "info")
             return

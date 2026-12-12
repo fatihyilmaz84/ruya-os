@@ -6372,17 +6372,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 is still closing.</translation>
     </message>
     <message>
-        <location line="+67"/>
-        <source>%1 is playing another game.</source>
-        <translation>%1 is playing another game.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close it first to play this one.</source>
-        <translation>Close it first to play this one.</translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+83"/>
         <location line="+90"/>
         <source>%1 could not start</source>
         <translation>%1 could not start</translation>
@@ -6474,7 +6464,17 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-1052"/>
+        <location line="-2149"/>
+        <source>%1 is busy.</source>
+        <translation>%1 is busy.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is playing another game. Close it first.</source>
+        <translation>It is playing another game. Close it first.</translation>
+    </message>
+    <message>
+        <location line="+1096"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -6586,7 +6586,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2239"/>
+        <location line="-2240"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6601,7 +6601,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+133"/>
+        <location line="+134"/>
         <source>%1 is already running</source>
         <translation>%1 is already running</translation>
     </message>
