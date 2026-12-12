@@ -1517,6 +1517,7 @@ FocusScope {
         managedProfile: managedProfilePage,
         appPermissions: appPermissionsPage,
         playCompatibility: playCompatibilityPage,
+        gameOptions: gameOptionsPage,
         buttonTest: buttonTestPage,
         controls: controlsPage,
         controlsRemap: controlsRemapPage,
@@ -2198,6 +2199,9 @@ FocusScope {
         if (running)
             rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
         rows.push({ id: "details", label: qsTr("Details"), icon: "info" })
+        // A ROM game's options page (RUY-1415, 04 §5.6): the same page as the game page's gear.
+        if (item.source === "rom")
+            rows.push({ id: "gameOptions", label: qsTr("Game options"), icon: "settings" })
         if (Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest")
             rows.push({ id: "activity", label: qsTr("Your activity"), icon: "bar_chart" })
         // One game, several installations (RUY-137): which one Play uses, the ones the player linked, and the
@@ -2327,6 +2331,9 @@ FocusScope {
             break
         case "details":
             openPage("appDetail", { id: id })
+            break
+        case "gameOptions":
+            openPage("gameOptions", { id: id })
             break
         case "activity":
             openPage("activityGame", { appId: appId !== "" ? appId : id })
@@ -2597,6 +2604,7 @@ FocusScope {
     Component { id: managedProfilePage; ManagedProfilePage {} }
     Component { id: appPermissionsPage; AppPermissionsPage {} }
     Component { id: playCompatibilityPage; CompatibilityPage {} }
+    Component { id: gameOptionsPage; GameOptionsPage {} }
     Component { id: buttonTestPage; ButtonTestPage {} }
     Component { id: controlsPage; ControlsPage {} }
     Component { id: controlsRemapPage; RemapPage {} }

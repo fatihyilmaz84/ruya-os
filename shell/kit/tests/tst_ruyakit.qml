@@ -23,6 +23,13 @@ Item {
         target: playButton
         signalName: "accepted"
     }
+    // RUY-1415: the icon-only SecondaryButton (04 §5.6 "Gear button").
+    SecondaryButton {
+        id: gearButton
+        y: 100
+        text: "Game options"
+        iconName: "settings"
+    }
 
     TestCase {
         name: "RuyaKit"
@@ -111,6 +118,35 @@ Item {
             verify(playButton.activeFocus, "the button has the focus")
             keyClick(Qt.Key_Return)
             compare(acceptSpy.count, 1, "Accept still fires")
+        }
+
+        // RUY-1415 (04 §5.6 "Gear button"): an icon-only secondary button is a circle `rowHeight` (84 u) across with
+        // its glyph at `iconM` and no label; `text` is its accessible name; the glyph is filled while it has the focus.
+        function test_an_icon_only_secondary_button_is_a_circle_with_its_glyph_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_an_icon_only_secondary_button_is_a_circle_with_its_glyph(data) {
+            gearButton.u = data.u
+            compare(Theme.rowHeight, 84)
+            fuzzyCompare(gearButton.width, 84 * data.u, 0.01, "84 u across")
+            fuzzyCompare(gearButton.height, 84 * data.u, 0.01, "and as high: a circle")
+            const face = findChild(gearButton, "buttonFace")
+            fuzzyCompare(face.radius, face.width / 2, 0.01, "round")
+            verify(!findChild(gearButton, "buttonLabel").visible, "no label is drawn")
+            const icon = findChild(gearButton, "buttonIcon")
+            verify(icon.visible, "the glyph is")
+            compare(icon.name, "settings")
+            compare(icon.size, Theme.iconM)
+            compare(gearButton.Accessible.name, "Game options", "the text is the accessible name")
+            playButton.forceActiveFocus()
+            verify(!icon.filled, "outlined at rest")
+            gearButton.forceActiveFocus()
+            verify(gearButton.activeFocus)
+            verify(icon.filled, "filled while focused")
+            compare(face.color, Theme.focusFill)
+            playButton.forceActiveFocus()
+            verify(!icon.filled, "outlined again when the focus leaves")
+            gearButton.u = 1
         }
     }
 }
