@@ -240,7 +240,8 @@ assert_installation() {
     if [ -n "$reserved" ]; then
         [ -f "$reserved" ] || die "$reserved: no such file"
         reserved_lines "$root" "$baseline" > "$work/reserved.want"
-        if ! cmp -s "$work/reserved.want" "$reserved"; then
+        # sha256sum, not cmp: the build stage has coreutils only (no diffutils), and 0.0.118 died on `cmp`.
+        if [ "$(sha256sum < "$work/reserved.want")" != "$(sha256sum < "$reserved")" ]; then
             got="$(LC_ALL=C comm -23 "$work/reserved.want" <(LC_ALL=C sort -u "$reserved"))"
             [ -z "$got" ] || problems+=("$(basename "$reserved") lacks: $(echo "$got" | tr '\n' ',' | sed 's/,$//')")
             got="$(LC_ALL=C comm -13 "$work/reserved.want" <(LC_ALL=C sort -u "$reserved"))"
