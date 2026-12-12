@@ -21,8 +21,9 @@
 
   Statuses: "ok"; "invalid-argument" (an app the scenario does not have, a profile it does not
   list, a member that cannot be faulted, a string too long or with a control character, a string
-  that is no entry id); "not-found" (RemoveEntry: an entry the collection does not hold); every
-  other status is the one NotifyLifecycle answers (api/dbus/org.ruyaos.Platform1.xml).
+  that is no entry id, a manage request the door does not hold); "not-found" (RemoveEntry: an
+  entry the collection does not hold; FinishJob: no running job of that id); every other status
+  is the one NotifyLifecycle answers (api/dbus/org.ruyaos.Platform1.xml).
 -->
 <node>
   <interface name="org.ruyaos.Platform1Mock">
@@ -93,11 +94,57 @@
 
     <!-- Takes the entry `id` out of the mock's collection, as a deletion in the ROM Manager takes
          it out of GameData1's (its files stay in the state folder): an id an instance still holds
-         then answers OpenRom "not-found" (RUY-1307). Experimental, like the scenario's entries
+         then answers OpenRom "not-found" (RUY-1307), and the mock's GameData1 announces it
+         (EntriesChanged `removed`, RUY-1677). Experimental, like the scenario's entries
          (docs/developers/testing-and-debugging.md): it may still change. "ok", "invalid-argument",
          "not-found". -->
     <method name="RemoveEntry">
       <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The mock's GameData1 side of the manager door (RUY-1677; RomsManage is internal, so are
+         these): the members below are what the shell and ruya-gamedata do on a console. RomsManage
+         is served over the mock's collection (its manage methods: entries, systems, candidates, a
+         fix, the settings, the jobs with their owner, the drive and the locations), and what the
+         mock's GameData1 announces reaches the door's one follower of GameData1, the service's
+         own code.
+
+         The shell's answer to the manage request `request` (StartImport or Delete), with the
+         GameData1 side the shell carries out first: with "ok", a delete takes the request's entries
+         out of the collection (EntriesChanged `removed`) and a start-import starts an import job
+         owned by the request's profile (state "running", JobChanged), whose id `job` is answered and
+         reaches the app in ManageResponse; then exactly Manage.AnswerManage(request, status, job),
+         through the same code, with the same answer. Another status only answers. "ok",
+         "invalid-argument" (no such request, a status that is no answer). -->
+    <method name="AnswerManage">
+      <arg name="request" type="s" direction="in"/>
+      <arg name="status" type="s" direction="in"/>
+      <arg name="result" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- The mock's running import job `job` ends with `status` ("ok", "failed" or "cancelled";
+         an "ok" adds nothing to the collection): JobChanged with its final state. "ok",
+         "invalid-argument", "not-found" (no such job, or it has finished). -->
+    <method name="FinishJob">
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="in"/>
+      <arg name="result" type="s" direction="out"/>
+    </method>
+
+    <!-- A removable drive came (true) or the last one went (false): what the mock's
+         GameData1.ImportAvailable answers from now on (false at start), announced with
+         ImportAvailableChanged. "ok". -->
+    <method name="SetImportAvailable">
+      <arg name="available" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- GameData1's name gets a new owner, as when ruya-gamedata restarts: the door re-reads
+         (EntriesChanged with all three arrays empty, "list again"; ImportAvailableChanged; every
+         job again through JobChanged's pacing). The mock's collection and jobs stay. "ok". -->
+    <method name="RestartGameData">
       <arg name="status" type="s" direction="out"/>
     </method>
   </interface>
