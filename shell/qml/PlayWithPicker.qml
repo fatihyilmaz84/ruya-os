@@ -12,8 +12,10 @@ import RuyaShell
 // row that opened it) and asks its page for the Store's apps that play the system (`storeRequested`).
 //
 // What it stores (Library1 SetPlayWith, through the Library facade, for the signed-in profile):
-//  - an app: the game's key in the toggle's layer, then it closes (focus back on the row that opened it);
-//  - the default row: clears the game's stored choice (the game then follows the system's default), then closes;
+//  - an app: the game's key in the toggle's layer, then it closes (focus back on the row that opened it) and emits
+//    `chosen` (the game page's Play in the choose state starts the game on it, RUY-1702);
+//  - the default row: clears the game's stored choice (the game then follows the system's default), then closes
+//    (`chosen` too);
 //  - the toggle, with a choice stored for the game: moves it to the other layer (set there, then clear the old one)
 //    and stays open; with none it only says which layer the next choice goes to.
 // After an "ok" the source asks Library1 again (no signal says the choice changed). A refusal stays open with a
@@ -76,7 +78,11 @@ FocusScope {
     readonly property var modalHints: [{ action: "accept", text: toggleRow.activeFocus ? qsTr("Toggle") : qsTr("Select") },
                                        { action: "back", text: qsTr("Close") }]
 
+    // The picker closed, whatever closed it (Back too).
     signal closed()
+    // A row's choice was stored ("ok") and the picker has closed (RUY-1702: the game page's Play then starts the game).
+    // Never on Back, a refusal, the toggle or a row that stores nothing.
+    signal chosen()
     // "Find more apps in the Store" was chosen; the picker has closed.
     signal storeRequested()
 
@@ -131,7 +137,7 @@ FocusScope {
         if (app === source.defaultRowApp) {
             // The game follows the system's default again: its own choice (if any) goes.
             if (source.perGame)
-                store([{ key: key, app: "", all: source.allProfilesChoice }], () => picker.close())
+                store([{ key: key, app: "", all: source.allProfilesChoice }], () => picker.closeChosen())
             else
                 close()
             return
@@ -140,7 +146,13 @@ FocusScope {
             close()                                  // already stored there
             return
         }
-        store([{ key: key, app: app, all: allProfiles }], () => picker.close())
+        store([{ key: key, app: app, all: allProfiles }], () => picker.closeChosen())
+    }
+
+    // After a row's stored "ok": close, then say a choice was made.
+    function closeChosen() {
+        close()
+        chosen()
     }
 
     // The toggle shows the layer again after its own flip did not change it (a call on its way, a refusal).

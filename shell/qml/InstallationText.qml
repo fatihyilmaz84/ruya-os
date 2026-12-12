@@ -35,13 +35,13 @@ QtObject {
         return qsTr("%1 · %n discs", "A ROM game: its system, then how many discs the set is", discs).arg(system)
     }
 
-    // Why a ROM game cannot start now (RUY-144): its drive is absent, else Play is the ROM Manager's until Play with
-    // exists (RUY-453, RUY-838). "" for any other item.
+    // Why a ROM game's files cannot start now (RUY-144): its drive is absent. "" when they can, and for any other item.
+    // (Which app plays it is Play with's: PlayWithState.statusLine, RUY-1702.)
     function romPlayReason(item) {
-        if (language === undefined || item?.source !== "rom")
+        if (language === undefined || item?.source !== "rom" || !unavailable(item))
             return ""
         // One toast line: short enough for its width in Turkish too (04 §6).
-        return unavailable(item) ? qsTr("Connect this game's drive.") : qsTr("Open ROM Manager to play.")
+        return qsTr("Connect this game's drive.")
     }
 
     // The installation Play uses has its files missing (a ROM set with a member on an absent drive).
