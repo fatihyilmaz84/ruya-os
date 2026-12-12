@@ -45,7 +45,7 @@ use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms_dbus::{send_pending, BusFd, Dict, RomsIface};
-use crate::roms_manage::{image_launch_info, ManagerApps};
+use crate::roms_manage::{image_launch_extensions, image_launch_info, ManagerApps};
 use crate::roms_manage_dbus::{NoManage, RomsManageIface};
 use crate::store::Store;
 use crate::{Platform, Status};
@@ -522,7 +522,8 @@ pub const IMAGE_MANAGER_APPS: &str =
 
 /// The mock's core: the service's [`Platform`] with every served capability, the scenario's
 /// identities, permissions in `store`, the scenario's profiles (Profiles1 is not followed), the
-/// image's systems and the image's manager apps.
+/// image's systems and the image's manager apps, and the image extensions its launch records name
+/// (`roms_manage::image_launch_extensions`).
 pub fn core(
     scenario: Arc<Instances>,
     processes: Box<dyn Processes>,
@@ -542,7 +543,8 @@ pub fn core(
         store,
         Registry::served()?,
     )
-    .with_manager_apps(manager_apps);
+    .with_manager_apps(manager_apps)
+    .with_image_extensions(image_launch_extensions());
     // Unread, every `roms.<system>` key fails closed, as on a console whose file is unreadable.
     match image_systems() {
         Ok(systems) => door = door.with_systems(systems),

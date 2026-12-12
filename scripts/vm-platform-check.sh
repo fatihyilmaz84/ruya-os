@@ -129,10 +129,12 @@
 # shipped /usr/share/ruyaos/flatpak/reserved-refs has its three line forms only and a `name` line for every ref of the
 # installation and the shared GL point's `flathub` line; an owned extension ref of the image (a fake
 # org.fedoraproject.Platform.GL.default//f44 with a marker file) is installed into /var, bypassing the store on purpose,
-# and the image's app is started with it: with Priority=10 its [Instance] runtime-extensions (printed raw) holds the
-# image's commit of that ref and the marker is not in the sandbox; a control run with ruyaos.conf at Priority=-1 (below
-# the default installation) holds the /var commit and the marker (the case can see a shadow; Flatpak 1.18.6 lists the
-# extra installations before the default one, so a tie would not); the conf is restored. Last, no AVC denial since the
+# and the image's app is started with it (`--device=input`, a console launch's context): with Priority=10 its [Instance]
+# runtime-extensions (printed raw) holds the image's commit of that ref, the marker is not in the sandbox and the door's
+# rule (`--check-instance` on its whole record) admits it; a control run with ruyaos.conf at Priority=-1 (below the
+# default installation) holds the /var commit and the marker (the case can see a shadow; Flatpak 1.18.6 lists the
+# extra installations before the default one, so a tie would not) and the door's rule refuses it on runtime-extensions
+# (ADR-048 A15 amendment (m).5, RUY-1673); the conf is restored. Last, no AVC denial since the
 # check began. The /var runtime and extension and their remote are removed at the end (and by `clean`).
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
@@ -1478,7 +1480,7 @@ Priority=10"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
         else
-            for p in instance-id app-path runtime-path original-app-path original-runtime-path extra-args devel build sandbox; do
+            for p in instance-id app-path runtime-path original-app-path original-runtime-path extra-args devel build sandbox runtime-extensions; do
                 rpath="$(fp_info_key "$dir/info" Instance "$p")"
                 echo "info: [Instance] $p=${rpath:-(none)}"
             done
@@ -1554,10 +1556,10 @@ shadow_ext=org.fedoraproject.Platform.GL.default
 shadow_ext_ref="runtime/$shadow_ext/x86_64/f44"
 shadow_marker=ruyaos-shadow-marker
 reserved_file="${PLAT_RESERVED_REFS:-/usr/share/ruyaos/flatpak/reserved-refs}"
-# What the image's app prints from inside its sandbox: its record's runtime-extensions, and whether the /var copy's marker
-# is where the GL extension is mounted (directory=lib64/GL, subdirectories: lib64/GL/default).
+# What the image's app prints from inside its sandbox: its whole record, each line after "info-file ", and whether the
+# /var copy's marker is where the GL extension is mounted (directory=lib64/GL, subdirectories: lib64/GL/default).
 # shellcheck disable=SC2016 # expanded inside the sandbox
-ext_probe='while IFS= read -r l; do case "$l" in runtime-extensions=*) echo "info $l" ;; esac; done < /.flatpak-info
+ext_probe='while IFS= read -r l; do echo "info-file $l"; done < /.flatpak-info
 [ -e /usr/lib64/GL/default/ruyaos-shadow-marker ] && echo "marker present" || echo "marker absent"
 echo "probe end"'
 # The /var extension (only one from the check's own remote) and the conf as the image ships it. The control run's copy of
@@ -1570,16 +1572,21 @@ image_ext_clean() {
     fi
     if [ -f "$image_conf_saved" ]; then cat "$image_conf_saved" > "$image_conf" && rm -f "$image_conf_saved"; fi
 }
-# image_ext_run <label>: the image's app started as the profile user. Prints the raw runtime-extensions of its record as
-# an info line, then on the last line "<its commit of the extension> <present|absent>" (the marker), or "dead <why>".
+# image_ext_run <label>: the image's app started as the profile user with a console launch's context (--device=input).
+# Prints the raw runtime-extensions of its record and the door's rule on the whole record (`--check-instance`) as info
+# lines, then on the last line "<its commit of the extension> <present|absent> <admitted|refused (<key>)>" (the marker,
+# the rule's verdict), or "dead <why>".
 image_ext_run() {
-    local out ext
+    local out ext verdict
     out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --installation=ruyaos --command=sh "$image_app" -c "$ext_probe" </dev/null 2>&1)"
+        flatpak run --installation=ruyaos --device=input --command=sh "$image_app" -c "$ext_probe" </dev/null 2>&1)"
     echo "$out" | grep -qx "probe end" || { echo "dead $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    ext="$(echo "$out" | sed -n 's/^info runtime-extensions=//p' | head -1)"
+    echo "$out" | sed -n 's/^info-file //p' > "$work/ext-info"
+    ext="$(fp_info_key "$work/ext-info" Instance runtime-extensions)"
     echo "info: $1: [Instance] runtime-extensions=${ext:-(none)}"
-    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$shadow_ext=//p" | head -1) $(echo "$out" | sed -n 's/^marker //p' | head -1)"
+    verdict="$("$plat_bin" --check-instance < "$work/ext-info" 2>&1 | tail -1)"
+    echo "info: $1: check-instance: $verdict"
+    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$shadow_ext=//p" | head -1) $(echo "$out" | sed -n 's/^marker //p' | head -1) ${verdict#keys: }"
 }
 check_reserved_file() {
     local got ref bad_lines
@@ -1614,17 +1621,17 @@ check_image_ext() {
         ok "a fake $shadow_ext_ref with a marker is installed in /var (commit $var; the image's is $img)"
         got="$(image_ext_run "Priority=10")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
         case "$got" in
-        "$img absent") ok "with Priority=10 the image's app mounts the image's $shadow_ext ($img) and not the /var copy" ;;
+        "$img absent admitted") ok "with Priority=10 the image's app mounts the image's $shadow_ext ($img) and not the /var copy, and the door's rule admits its record" ;;
         dead*) bad "the image's app did not run with $shadow_ext_ref in /var: ${got#dead }" ;;
-        *) bad "with Priority=10 the image's app mounts '$got' (commit and marker), want '$img absent': the /var copy shadows the image's" ;;
+        *) bad "with Priority=10 the image's app mounts '$got' (commit, marker and the door's rule), want '$img absent admitted': the /var copy shadows the image's, or the rule refuses the image's own" ;;
         esac
         cp "$image_conf" "$image_conf_saved"
         { grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; } > "$image_conf"
         got="$(image_ext_run "control, Priority=-1")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
         image_ext_clean
         case "$got" in
-        "$var present") ok "control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow)" ;;
-        *) bad "control: with Priority=-1 the image's app mounts '$got', want '$var present': the case cannot see a shadow" ;;
+        "$var present refused (runtime-extensions)") ok "control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on runtime-extensions (A15 (m).5)" ;;
+        *) bad "control: with Priority=-1 the image's app mounts '$got', want '$var present refused (runtime-extensions)': the case cannot see a shadow, or the door's rule admits a shadowed extension" ;;
         esac
         grep -qx 'Priority=10' "$image_conf" && ok "$image_conf is restored (Priority=10)" || bad "$image_conf was not restored"
     else

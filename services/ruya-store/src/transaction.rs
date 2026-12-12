@@ -175,7 +175,7 @@ fn transact(
     let ready_error: Rc<RefCell<Option<String>>> = Rc::default();
     // The image's reserved refs, read once per transaction; a file that cannot be read refuses
     // every deploy (`reserved_refusal`).
-    let reserved = read_reserved();
+    let reserved = ReservedRefs::read(std::path::Path::new(RESERVED_REFS));
     {
         let tally = tally.clone();
         let tx = tx.clone();
@@ -269,13 +269,6 @@ fn transact(
             Err(mapped(first.as_ref().unwrap_or(&err)))
         }
     }
-}
-
-/// The image's reserved refs (`ruya_flatpak::reserved`), or why they cannot be read.
-fn read_reserved() -> Result<ReservedRefs, String> {
-    let text =
-        std::fs::read_to_string(RESERVED_REFS).map_err(|e| format!("{RESERVED_REFS}: {e}"))?;
-    ReservedRefs::parse(&text).map_err(|e| format!("{RESERVED_REFS}: {e}"))
 }
 
 /// The full ref of the installed app `id` ("app/<id>/<arch>/<branch>"), whatever its branch
