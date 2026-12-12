@@ -258,6 +258,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_choices.clear();
     m_resolutions.clear();
     m_failing.clear();
+    m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
     m_links.clear();
     m_preferred.clear();
@@ -555,6 +556,8 @@ void MockLibraryBackend::answerInstallationCall(const QString &profile, const QS
 void MockLibraryBackend::linkInstallations(const QString &profile, const QString &a, const QString &b)
 {
     const QString call = QStringLiteral("LinkInstallations");
+    if (m_failingInstallation.contains(call))
+        return answerInstallationCall(profile, call, QStringLiteral("failed"), false);
     if (!validProfile(profile) || a == b)
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
     const QList<LibraryItem> games = gamesOf(profile);
@@ -582,6 +585,8 @@ void MockLibraryBackend::linkInstallations(const QString &profile, const QString
 void MockLibraryBackend::unlinkInstallation(const QString &profile, const QString &installation)
 {
     const QString call = QStringLiteral("UnlinkInstallation");
+    if (m_failingInstallation.contains(call))
+        return answerInstallationCall(profile, call, QStringLiteral("failed"), false);
     if (!validProfile(profile))
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
     const QList<LibraryItem> games = gamesOf(profile);
@@ -609,6 +614,8 @@ void MockLibraryBackend::unlinkInstallation(const QString &profile, const QStrin
 void MockLibraryBackend::setPreferredInstallation(const QString &profile, const QString &game, const QString &installation)
 {
     const QString call = QStringLiteral("SetPreferredInstallation");
+    if (m_failingInstallation.contains(call))
+        return answerInstallationCall(profile, call, QStringLiteral("failed"), false);
     if (!validProfile(profile))
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
     const QList<LibraryItem> games = gamesOf(profile);
