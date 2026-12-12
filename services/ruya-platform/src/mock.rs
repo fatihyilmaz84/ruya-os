@@ -295,11 +295,16 @@ impl Scenario {
         self.active.as_deref().unwrap_or(&self.profile)
     }
 
-    /// The scenario's profiles as Profiles1 would list them: no temporary guest.
+    /// The scenario's profiles as Profiles1 would list them at start: no temporary guest.
     pub fn directory(&self) -> Directory {
+        self.directory_with(&self.admins)
+    }
+
+    /// The scenario's profiles with `admins` the admins, the others standard.
+    fn directory_with(&self, admins: &BTreeSet<String>) -> Directory {
         Directory::of(
             self.profiles.iter().map(|p| {
-                let role = if self.admins.contains(p) {
+                let role = if admins.contains(p) {
                     "admin"
                 } else {
                     "standard"
@@ -352,6 +357,8 @@ pub struct Instances {
     scenario: Scenario,
     /// The run of each app, by its name in `apps`; absent: run 0.
     runs: Mutex<BTreeMap<String, u32>>,
+    /// The admins now: the scenario's `admins` until `SetAdmin` changes a role (RUY-1390).
+    admins: Mutex<BTreeSet<String>>,
 }
 
 impl std::ops::Deref for Instances {
@@ -364,10 +371,40 @@ impl std::ops::Deref for Instances {
 
 impl Instances {
     pub fn new(scenario: Scenario) -> Instances {
+        let admins = Mutex::new(scenario.admins.clone());
         Instances {
             scenario,
             runs: Mutex::new(BTreeMap::new()),
+            admins,
         }
+    }
+
+    /// The profiles as Profiles1 would list them now: the admins as `SetAdmin` left them. Every
+    /// follower of the mock's profiles (its core at start, `SwitchProfile`, `SetAdmin`) reads this.
+    pub fn directory_now(&self) -> Directory {
+        let admins = self
+            .admins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.scenario.directory_with(&admins)
+    }
+
+    /// `profile` is an admin (`true`) or a standard profile from now on; `false` when the scenario
+    /// has no such profile.
+    pub fn set_admin(&self, profile: &str, admin: bool) -> bool {
+        if !self.scenario.profiles.contains(profile) {
+            return false;
+        }
+        let mut admins = self
+            .admins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if admin {
+            admins.insert(profile.to_owned());
+        } else {
+            admins.remove(profile);
+        }
+        true
     }
 
     /// The app `key` (a name in `apps`, exactly) in its current run.
@@ -559,7 +596,7 @@ pub fn core(
         Ok(systems) => door = door.with_systems(systems),
         Err(err) => eprintln!("ruya-platform-mock: no systems known: {err}"),
     }
-    door.follow_profiles(scenario.directory(), scenario.active(), Instant::now());
+    door.follow_profiles(scenario.directory_now(), scenario.active(), Instant::now());
     Ok(Arc::new(Mutex::new(door)))
 }
 
@@ -1288,9 +1325,45 @@ impl MockIface {
         let Ok(mut door) = self.core.lock() else {
             return Status::Failed;
         };
-        door.follow_profiles(self.scenario.directory(), profile, Instant::now());
+        door.follow_profiles(self.scenario.directory_now(), profile, Instant::now());
         eprintln!("ruya-platform-mock: {profile} is the active profile");
         Status::Ok
+    }
+
+    /// `SetAdmin`: the profile's role changes and the service follows it at once, the active
+    /// profile kept.
+    fn change_role(&self, profile_id: &str, admin: bool) -> Status {
+        let Ok(profile) = arg(profile_id, MAX_PROFILE_ID) else {
+            return Status::InvalidArgument;
+        };
+        if !self.scenario.set_admin(profile, admin) {
+            return Status::InvalidArgument;
+        }
+        let Ok(mut door) = self.core.lock() else {
+            return Status::Failed;
+        };
+        let active = door.active().to_owned();
+        door.follow_profiles(self.scenario.directory_now(), &active, Instant::now());
+        let role = if admin {
+            "an admin"
+        } else {
+            "a standard profile"
+        };
+        eprintln!("ruya-platform-mock: {profile} is {role}");
+        Status::Ok
+    }
+
+    /// `StartJob`: an import the shell started for `profile_id` from its own sheet; its job id.
+    fn import_for(&self, profile_id: &str) -> (Status, String) {
+        match arg(profile_id, MAX_PROFILE_ID) {
+            Ok(profile) if self.scenario.profiles.contains(profile) => {
+                match self.gd.start_import(profile) {
+                    job if job.is_empty() => (Status::Failed, job),
+                    job => (Status::Ok, job),
+                }
+            }
+            _ => (Status::InvalidArgument, String::new()),
+        }
     }
 
     /// `RemoveEntry`: the entry `id` leaves the collection, as a deletion would take it.
@@ -1459,6 +1532,15 @@ impl MockIface {
 
     async fn switch_profile(&self, profile_id: &str) -> String {
         self.switch(profile_id).as_str().to_owned()
+    }
+
+    async fn set_admin(&self, profile_id: &str, admin: bool) -> String {
+        self.change_role(profile_id, admin).as_str().to_owned()
+    }
+
+    async fn start_job(&self, profile_id: &str) -> (String, String) {
+        let (status, job) = self.import_for(profile_id);
+        (status.as_str().to_owned(), job)
     }
 
     async fn fault(&self, member: &str, status: &str) -> String {
@@ -1841,6 +1923,41 @@ mod tests {
         let core =
             core(scenario.clone(), Box::new(FakeProcesses::default()), store).expect("registers");
         MockIface::new(core, scenario, Faults::default(), Arc::new(collection(dir)))
+    }
+
+    /// RUY-1390: `SetAdmin` changes a profile's role and the service follows it at once (the
+    /// active profile kept, `SwitchProfile` keeping the roles); `StartJob` starts an import job
+    /// owned by the profile it names.
+    #[test]
+    fn set_admin_is_followed_and_start_job_owns_its_job() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let m = mock(&dir);
+        let is_admin = |p: &str| m.core.lock().expect("core").is_admin(p);
+        let active = || m.core.lock().expect("core").active().to_owned();
+        assert!(!is_admin("p1"), "the scenario names no admin");
+        assert_eq!(m.change_role("p1", true), Status::Ok);
+        assert!(is_admin("p1"));
+        assert_eq!(active(), "p1", "the active profile stays");
+        assert_eq!(m.change_role("p2", true), Status::Ok);
+        assert_eq!(m.switch("p2"), Status::Ok);
+        assert!(is_admin("p1") && is_admin("p2"), "a switch keeps the roles");
+        assert_eq!(m.change_role("p1", false), Status::Ok);
+        assert!(!is_admin("p1") && is_admin("p2"));
+        assert_eq!(active(), "p2");
+        for bad in ["p9", "", "p\u{1}"] {
+            assert_eq!(m.change_role(bad, true), Status::InvalidArgument, "{bad:?}");
+        }
+        let (status, job) = m.import_for("p2");
+        assert_eq!(status, Status::Ok);
+        let jobs = futures_lite::future::block_on(m.gd.list_jobs()).expect("listed");
+        assert_eq!(
+            jobs.iter()
+                .map(|(owner, _)| owner.as_str())
+                .collect::<Vec<_>>(),
+            ["p2"]
+        );
+        assert_eq!(jobs[0].1["id"].text(), Some(job.as_str()));
+        assert_eq!(m.import_for("p9"), (Status::InvalidArgument, String::new()));
     }
 
     fn list(gd: &MockGameData, filter: Filter, offset: u32, limit: u32) -> Vec<String> {

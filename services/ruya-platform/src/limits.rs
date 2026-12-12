@@ -237,9 +237,55 @@ pub const MANAGE_ARGS: DictBounds = DictBounds {
     array: MAX_PAGE as usize,
 };
 
+/// The largest message the system bus carries, header and body together: 128 MiB. dbus-broker
+/// refuses a larger one when it reads it (`MESSAGE_SIZE_MAX`, `src/dbus/message.h`, read at its
+/// tag v37 and on main, 2026-12-12; the bus configuration's `max_message_size` limit is parsed by
+/// dbus-broker-launch and applied nowhere), and zbus refuses the same when it reads or builds one
+/// (`message::header::MAX_MESSAGE_SIZE`, zbus 5; the test below holds it to this number). It is
+/// what a call can cost the doors before admission (RUY-1390, Platform1.xml's RomsManage comment):
+/// zbus decodes the message's arguments before the door runs, and the door reads nothing of them
+/// into its own types until the caller is admitted; [`MANAGE_ARGS`] and [`ROM_ARGS`] bound what
+/// it reads after that.
+pub const BUS_MESSAGE_MAX: usize = 128 << 20;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RUY-1390: zbus builds a message of [`BUS_MESSAGE_MAX`] bytes and refuses one byte more, so
+    /// the number the contract documents is the library's (and dbus-broker's, read in its source).
+    #[test]
+    fn the_bus_message_limit_is_zbus_own() {
+        // A method call whose body is one string (copied whole, not byte by byte): its header,
+        // padded to 8, then the string's length, its bytes and a NUL.
+        let build = |len: usize| {
+            let header = zbus::message::Message::method_call("/a", "M")
+                .expect("a call")
+                .build(&())
+                .expect("an empty call")
+                .data()
+                .len();
+            let body = "a".repeat(len);
+            let message = zbus::message::Message::method_call("/a", "M")
+                .expect("a call")
+                .build(&(body,));
+            (header, message.map(|m| m.data().len()))
+        };
+        let (header, _) = build(0);
+        // The empty call's header gains a signature field for the body: measure the real one.
+        let fits = BUS_MESSAGE_MAX - header - 64;
+        let (_, built) = build(fits);
+        let size = built.expect("a message under the limit is built");
+        let over = fits + (BUS_MESSAGE_MAX - size) + 1;
+        let (_, refused) = build(over);
+        assert!(
+            matches!(refused, Err(zbus::Error::ExcessData)),
+            "one byte past {BUS_MESSAGE_MAX}: {:?}",
+            refused.map(|_| ())
+        );
+        let (_, exact) = build(over - 1);
+        assert_eq!(exact.expect("exactly the limit is built"), BUS_MESSAGE_MAX);
+    }
 
     const RATE: Rate = Rate {
         capacity: 3,

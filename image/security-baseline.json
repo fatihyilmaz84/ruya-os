@@ -80,7 +80,7 @@
   },
   "public_bus_doors": {
     "_comment": "The only bus names whose policy may allow anything in the default context (ADR-022: a sandboxed app's one door), and the interfaces it may open there: send (method_call) to them and receive their signals, nothing else. Every listed interface must have every element tagged org.ruyaos.Stability in api/dbus/<name>.xml. Read by scripts/lint-bus-policies.ps1 (host) and vm-security-check.sh busrecv (the policy as installed).",
-    "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms"]
+    "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage"]
   },
   "service_signals": [
     {
@@ -222,7 +222,7 @@
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.ImportAvailableChanged (RUY-1677)" }
     ],
     "not_followers": [
-      { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow Platform1.Lifecycle as apps do, through the public door (public_bus_doors)" }
+      { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow the signals of Platform1.Lifecycle, Platform1.Roms and Platform1.RomsManage as apps do, through the public door (public_bus_doors; RomsManage since RUY-1390)" }
     ]
   },
   "no_exec": [

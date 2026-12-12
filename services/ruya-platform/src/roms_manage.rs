@@ -1,8 +1,9 @@
 //! The manager door's pure core (`org.ruyaos.Platform1.RomsManage`, ADR-048 A12, A12.1 and
 //! A12.2; the D-Bus adapter is `roms_manage_dbus.rs`). The ROM Manager app reads and changes the
-//! console's collection through it. The interface is served untagged and closed (no
-//! default-context allow) until GameData1 serves the forwarded members (RUY-1366) and the image's
-//! installation is proven (A12.2 point 6; opening it is RUY-1390).
+//! console's collection through it. The interface is public and first-party only: every element
+//! tagged experimental, the bus policy's default context allows it interface-exact, and only the
+//! apps of the image's manager-apps file get past `admit` (A12.2 points 6 and 7, A15.5; opened
+//! by RUY-1390).
 //!
 //! - **Who gets in**, in this order on every call: the caller's identity and rate
 //!   (`Platform::identify_caller`, the active profile only), the admission list (the app ids of

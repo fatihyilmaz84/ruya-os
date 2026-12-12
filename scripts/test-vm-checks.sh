@@ -378,7 +378,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
  "accounts": [{"name": "root", "reason": "t"}],
  "xwayland_domains": [{"domain": "xserver_t", "reason": "t"}],
- "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms"]}}
+ "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage"]}}
 JSONEOF
 cat > "$sec/bin/systemd-analyze" <<'SHIMEOF'
 #!/bin/sh
@@ -568,13 +568,18 @@ expect_contains "a root follower's receive allows are unexpected: FAIL" "$out" "
 mkdir -p "$sec/units-dropin/ruya-platform.service.d"; cp "$sec/units/"* "$sec/units-dropin/" 2>/dev/null; printf '[Service]\nUser=root\n' > "$sec/units-dropin/ruya-platform.service.d/50-root.conf"
 out="$(UNITS="$sec/units-dropin" runsec)"
 expect_contains "a drop-in that makes the door root: FAIL" "$out" "FAIL: unit ruya-platform.service runs as root, the baseline says ruya-platform"
-# RUY-157, RUY-1357: the one public door (ADR-022): every user hears the signals of Platform1.Lifecycle and
-# Platform1.Roms, nothing else of it (Manage's AccessRequested and AccessClosed reach root and ruya-shell only)
+# RUY-157, RUY-1357, RUY-1390: the one public door (ADR-022): every user hears the signals of Platform1.Lifecycle,
+# Platform1.Roms and Platform1.RomsManage, nothing else of it (Manage's AccessRequested, AccessClosed,
+# ManageRequested and ManageClosed reach root and ruya-shell only)
 out="$(runsec)"
-expect_contains "the shipped Platform1 policy: a door for Lifecycle and Roms only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms"
+expect_contains "the shipped Platform1 policy: a door for Lifecycle, Roms and RomsManage only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms, org.ruyaos.Platform1 org.ruyaos.Platform1.RomsManage"
 sed 's/"public_bus_doors": {[^}]*}/"public_bus_doors": {}/' "$sec/baseline.json" > "$sec/baseline-nodoor.json"
 out="$(SEC_BASELINE="$sec/baseline-nodoor.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
 expect_contains "a default receive allow for a name that is no door: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"
+# RUY-1390: the manager door's receive allow is an interface the baseline must list (the door before it opened)
+sed 's/, "org.ruyaos.Platform1.RomsManage"\]/]/' "$sec/baseline.json" > "$sec/baseline-nomanage.json"
+out="$(SEC_BASELINE="$sec/baseline-nomanage.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
+expect_contains "a RomsManage receive allow the door list lacks: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"
 mutate_bus doormanage org.ruyaos.Platform1.conf 's|receive_interface="org.ruyaos.Platform1.Lifecycle"|receive_interface="org.ruyaos.Platform1.Manage"|'
 out="$(BUS="$sec/bus/doormanage" runsec)"
 expect_contains "a door opening a non-public interface: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"

@@ -50,7 +50,7 @@ inline constexpr Member Members[] = {
     {LifecycleInterface, "Resume", Kind::Signal, "frozen_ms:t", "", "resume", ""},
     {LifecycleInterface, "Stopping", Kind::Signal, "deadline_ms:u", "", "stopping", ""},
 
-    // org.ruyaos.Platform1.RomsManage (internal until RUY-1390 opens it). `delete` is reserved too.
+    // org.ruyaos.Platform1.RomsManage (public, first-party only, experimental: RUY-1390). `delete` is reserved too.
     // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation, Play, OpenArt
     // (tst_platform_contract's NotBuilt list).
     {RomsManageInterface, "ListEntries", Kind::Method, "filter:a{sv} offset:u limit:u", "status:s entries:aa{sv}", "listEntries", "ManageEntry"},

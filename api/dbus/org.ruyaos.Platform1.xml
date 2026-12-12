@@ -3,10 +3,12 @@
 <!--
   org.ruyaos.Platform1 — the one door for sandboxed apps (ADR-022, tier B).
 
-  DRAFT (RUY-1098, lead-44 split of RUY-157). Served by ruya-platform (root) on the system bus at
+  DRAFT (RUY-1098, lead-44 split of RUY-157). Served by ruya-platform (its own user ruya-platform,
+  ADR-047) on the system bus at
   /org/ruyaos/Platform1. The crate, this contract and its tests are built (RUY-1098); the unit
   ruya-platform.service and the bus policy org.ruyaos.Platform1.conf are in the image (RUY-157:
-  profile users may call only Lifecycle and Roms and receive only their signals; Manage is root
+  profile users may call only Lifecycle, Roms and RomsManage (RUY-1390) and receive only their
+  signals, each allow naming its interface exactly; Manage is root
   and ruya-shell, NotifyLifecycle, GrantLaunch and EndLaunch root only, and Manage's signals reach
   no profile user); scripts/vm-platform-check.sh checks it in the VM. The design is
   docs/specs/03-services-and-apps.md §4.4 and docs/developers/api-surface.md.
@@ -19,13 +21,16 @@
                                     door (ADR-048 A10, A11; RUY-1357): an app asks for ROMs, the
                                     player answers in the shell, and the app lists and opens what it
                                     was given as read-only fds. Same permission, same identity.
-    org.ruyaos.Platform1.RomsManage internal, untagged, closed (ADR-048 A12, A12.1, A12.2;
-                                    RUY-1365): the manager door the ROM Manager app will use. Same
-                                    identity and rate, its own admission (the image's
-                                    manager-apps list and installation). No profile user may call
-                                    it yet: it opens with RUY-1390, once GameData1 serves its
-                                    forwarded members (RUY-1366) and the VM spike has proven the
-                                    image installation and its app-path (A12.2 point 3, RUY-1391).
+    org.ruyaos.Platform1.RomsManage public, first-party only (every element tagged experimental,
+                                    Since 0, the planned ones too; ADR-048 A12, A12.1, A12.2,
+                                    A15.5 with amendments k.6, l and m.5; opened by RUY-1390): the
+                                    manager door the ROM Manager app uses to read and change the
+                                    console's one ROM collection. Same permission, identity and
+                                    rate as the others, and its own admission (the interface's
+                                    comment): only an app the image lists in its manager-apps file,
+                                    in an instance the console launched, is admitted, so no third
+                                    party can use it; it has no sample for that reason (A12.2
+                                    point 7).
     org.ruyaos.Platform1.Manage     internal, untagged: the shell (the per-app permission pane,
                                     T-220; the ROM request card and picker) and root (ruya-session,
                                     RUY-1099). The service checks the caller's uid itself as well
@@ -38,7 +43,7 @@
                                     ManageRequested and ManageClosed, are broadcasts the bus policy
                                     lets only root and ruya-shell receive.
 
-  Identity (Lifecycle, Roms): the caller is identified from its connection, never from an argument
+  Identity (Lifecycle, Roms, RomsManage): the caller is identified from its connection, never from an argument
   (ADR-022, RUY-157 step 1). GetConnectionCredentials gives ProcessFD (a pidfd of the caller's
   xdg-dbus-proxy), ProcessID and UnixUserID; the pidfd must be alive and name ProcessID; the
   process's /proc/<pid>/root/.flatpak-info names the app ([Application] name) and the instance
@@ -127,8 +132,8 @@
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started; the ROM
                         door: GameData1 did not answer, or the instance holds as many ROMs as it
-                        may this time; RomsManage: every forwarded member until GameData1 serves
-                        its manage methods, RUY-1366)
+                        may this time; RomsManage: GameData1 did not answer, or answered a word
+                        that is no status of its header)
 -->
 <node>
   <interface name="org.ruyaos.Platform1.Lifecycle">
@@ -330,25 +335,51 @@
   </interface>
 
   <interface name="org.ruyaos.Platform1.RomsManage">
-    <!-- The manager door (ADR-048 A12, A12.1, A12.2; RUY-1364, RUY-1365): the ROM Manager app
-         reads and changes the console's one ROM collection. INTERNAL until it opens (RUY-1390):
-         untagged, not in image/security-baseline.json "public_bus_doors", and the bus policy lets
-         no profile user call it. The forwarded members are GameData1's (RUY-1366; RUY-1677 wires
-         them and the signals): GameData1's own refusals map to these statuses, and anything it
-         answers that is no status of its header, or a call that fails on the bus, is "failed"
-         (never "unavailable", ADR-048 A12.2 point 6).
+    <!-- The manager door (ADR-048 A12, A12.1, A12.2, A15.5 with amendments k.6, l and m.5;
+         RUY-1364, RUY-1365, RUY-1677; opened by RUY-1390): the ROM Manager app reads and changes
+         the console's one ROM collection. Public and experimental, first-party only: the bus
+         policy lets every profile user call it and receive its signals (image/security-baseline.json
+         "public_bus_doors"), and the admission below lets in only the image's own manager apps, so
+         there is no sample (A12.2 point 7). The forwarded members are GameData1's: GameData1's own
+         refusals map to these statuses, and anything it answers that is no status of its header,
+         or a call that fails on the bus, is "failed" (never "unavailable", ADR-048 A12.2 point 6).
 
          Who gets in, on every member and in this order, before any argument is read: the
          caller's identity (as Lifecycle and Roms) and its rate; its profile is the active one;
          its app id is listed in the image's /usr/share/ruyaos/platform/manager-apps (one app id
-         per line, first-party only, not extensible by an app; today org.ruyaos.RomManager) and
-         its .flatpak-info [Instance] app-path lies under /usr/lib/ruyaos/flatpak/app/<that id>/,
-         the image's read-only installation (read as a string, never looked up); the profile is
-         no guest (a temporary guest or a kept guest-role profile); "roms.manage" is allowed for
-         (profile, app) (allowed while unset: the admission list is the gate, an admin may deny
-         it per profile); and for Delete, FixMatch, SetSetting, Move, AddLocation and
-         RemoveLocation the profile is an admin. Anything else is "not-allowed", whatever the
-         arguments were, so an app that is not admitted learns nothing.
+         per line, first-party only, not extensible by an app; today org.ruyaos.RomManager); the
+         instance is one the console launched: at the time of the call its (profile, scope) has a
+         live launch record of that app id (Manage.GrantLaunch, which ruya-session sends for every
+         run it starts and again after a restart of this service; until that re-grant a manager's
+         call is "not-allowed"). That record is the binding: a run the console did not start is
+         refused whatever its files say. Defence in depth besides it, its .flatpak-info [Instance]
+         keys, read as strings and never looked up, are a console launch's from the image's
+         read-only installation: app-path under /usr/lib/ruyaos/flatpak/app/<that id>/ and
+         runtime-path under /usr/lib/ruyaos/flatpak/runtime/, original-app-path and
+         original-runtime-path absent, extra-args exactly the context options the console passes,
+         devel, build and sandbox absent or false, and every runtime-extensions entry a ref of the
+         image's installation at its deployed commit or one of a shared extension point that only
+         Flathub may supply. Then: the profile is no guest (a temporary guest or a kept
+         guest-role profile); "roms.manage" is allowed for (profile, app) (allowed while unset: the
+         admission list is the gate, an admin may deny it per profile); and for Delete, FixMatch,
+         SetSetting, Move, AddLocation and RemoveLocation the profile is an admin. Anything else
+         is "not-allowed", whatever the arguments were, so an app that is not admitted learns
+         nothing. All of it holds only while no code runs unsandboxed as a profile user (ADR-048
+         A15 point 2: the image's global Flatpak override withdraws what escapes the sandbox).
+
+         Before admission a call costs the service its one message and that message's decoded
+         arguments: the bus refuses a message over 128 MiB (dbus-broker's MESSAGE_SIZE_MAX; zbus
+         refuses the same), and nothing of an argument is read into the door's own types before
+         admission. After it, a dict or value argument is checked on the decoded message and only
+         then converted: at most 4 keys of at most 16 bytes, texts of at most 256 bytes, arrays of
+         at most 500 elements; a larger one is "invalid-argument", and so is Delete's `ids` past
+         500.
+
+         Residual risk (accepted, ADR-048 A12): ruya-platform may call GameData1's FixMatch,
+         SetSetting and CancelJob (with the actor's admin flag) for whichever caller it admits, so
+         a compromised ruya-platform could change the collection's metadata and cancel its jobs as
+         an admin would; it can never import, delete or move a file, which only the shell asks
+         GameData1 for.
 
          Records carry no path, no mount and no volume: every record is rebuilt from its key
          table (a key not in its block below, or of another type, is dropped). Locations have
@@ -393,6 +424,8 @@
 
          "ok", "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
     <method name="ListEntries">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="filter" type="a{sv}" direction="in"/>
       <arg name="offset" type="u" direction="in"/>
       <arg name="limit" type="u" direction="in"/>
@@ -403,6 +436,8 @@
     <!-- Every system of the image's systems file: (id, name, entries, bytes), bytes summing every
          member of its entries. "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="ListSystems">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="systems" type="a(ssut)" direction="out"/>
     </method>
@@ -421,6 +456,8 @@
          "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (no such entry),
          "rate-limited", "failed". -->
     <method name="Candidates">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="query" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -438,6 +475,8 @@
          or another change of the collection runs: ask again when it ended), "rate-limited",
          "failed". -->
     <method name="FixMatch">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="fix" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -448,6 +487,8 @@
          outcome. The answer: "ok" and the request id,
          "not-an-app", "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
     <method name="Delete">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="ids" type="as" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
@@ -456,6 +497,8 @@
     <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod; in-place
          locations, RUY-1420): an admin's request to move the entries to `location`. -->
     <method name="Move">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="ids" type="as" direction="in"/>
       <arg name="location" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -469,6 +512,8 @@
          admitted may (no guest). The answer: "ok" and the request id, "not-an-app",
          "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
     <method name="StartImport">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="args" type="a{sv}" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
@@ -487,6 +532,8 @@
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="ListLocations">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="locations" type="aa{sv}" direction="out"/>
     </method>
@@ -494,6 +541,8 @@
     <!-- Planned (declared only, not served yet; RUY-1420): an admin's request to add an in-place
          location. -->
     <method name="AddLocation">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
     </method>
@@ -501,6 +550,8 @@
     <!-- Planned (declared only, not served yet; RUY-1420): an admin's request to drop a
          location's entries from the index (never its files). -->
     <method name="RemoveLocation">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="location" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
@@ -513,6 +564,8 @@
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="GetSettings">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="settings" type="a{sv}" direction="out"/>
     </method>
@@ -520,6 +573,8 @@
     <!-- An admin's: sets one key of the Settings record to a value of its type. "ok",
          "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
     <method name="SetSetting">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="key" type="s" direction="in"/>
       <arg name="value" type="v" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -547,6 +602,8 @@
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="ListJobs">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="jobs" type="aa{sv}" direction="out"/>
     </method>
@@ -556,6 +613,8 @@
          "invalid-argument", "not-allowed" (also: not this profile's job), "not-found",
          "rate-limited", "failed". -->
     <method name="CancelJob">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="job" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
@@ -563,6 +622,8 @@
     <!-- Whether a removable drive is mounted, so an import could start; no drive is read. "ok",
          "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="ImportAvailable">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="available" type="b" direction="out"/>
     </method>
@@ -571,6 +632,8 @@
          store RUY-1148): a request to start the entry `id` as the Library item "rom:<id>" with its
          Play-with app; the shell shows no card. -->
     <method name="Play">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="request" type="s" direction="out"/>
@@ -579,6 +642,8 @@
     <!-- Planned (declared only, not served yet; the fetch helper): a read-only fd of the entry's
          box art. -->
     <method name="OpenArt">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="art" type="h" direction="out"/>
@@ -589,6 +654,8 @@
          "invalid-argument", "not-found", "busy", "unavailable" or "failed". `job` is the import
          job's id for an "ok" StartImport, else "". -->
     <signal name="ManageResponse">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="request" type="s"/>
       <arg name="status" type="s"/>
       <arg name="job" type="s"/>
@@ -598,6 +665,8 @@
          all three empty means "list again" (more changed, or the collection changed as a
          whole). -->
     <signal name="EntriesChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="added" type="as"/>
       <arg name="removed" type="as"/>
       <arg name="changed" type="as"/>
@@ -606,15 +675,22 @@
     <!-- A job changed: its ManageJob record, at most twice a second per job; its final state is
          always sent. -->
     <signal name="JobChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="job" type="a{sv}"/>
     </signal>
 
     <!-- The locations changed: list them again. Declared; not sent while "internal" is the only
          location. -->
-    <signal name="LocationsChanged"/>
+    <signal name="LocationsChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+    </signal>
 
     <!-- A removable drive was mounted or the last one went: what ImportAvailable answers now. -->
     <signal name="ImportAvailableChanged">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="available" type="b"/>
     </signal>
   </interface>

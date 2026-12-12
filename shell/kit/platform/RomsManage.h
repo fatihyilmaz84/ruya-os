@@ -9,8 +9,8 @@
 #include <QVariantMap>
 
 // QML face of org.ruyaos.Platform1.RomsManage (RuyaPlatform, ADR-015 A3.1, ADR-048 A12), the manager door
-// the ROM Manager app uses. INTERNAL: the interface is untagged and closed until RUY-1390 opens it, so on
-// a console every call answers "not-allowed" or fails until then; the mock serves it now. One-to-one with
+// the ROM Manager app uses. Public and first-party only (every element tagged experimental, RUY-1390): on a
+// console the service admits the image's manager apps alone, any other caller hears "not-allowed". One-to-one with
 // the XML (Platform1Members.h): each method returns its call number and answers with <name>Finished(call,
 // status, <its other out-arguments>); a status is the XML's word, unchanged; records are maps with the
 // XML's keys (ManageEntry, Candidate, Location, Settings, ManageJob), ListSystems' and a member's

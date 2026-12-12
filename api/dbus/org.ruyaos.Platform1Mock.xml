@@ -6,7 +6,8 @@
   DRAFT, developer tooling only: never on a console, never in the image. `ruya-platform-mock`
   (services/ruya-platform/src/bin/ruya-platform-mock.rs) serves it on the SESSION bus at
   /org/ruyaos/Platform1Mock under its own bus name org.ruyaos.Platform1Mock, next to the real
-  org.ruyaos.Platform1 objects (Lifecycle, Manage and Roms, the same code as the service; Roms over
+  org.ruyaos.Platform1 objects (Lifecycle, Manage, Roms and RomsManage, the same code as the
+  service; Roms and RomsManage over
   the mock collection of the scenario file's "entries", RUY-1357 and RUY-1307: each entry's members
   written into the mock's state folder 0444, their SHA-1s computed from those bytes, its systems
   the image's systems.toml). Manage is not
@@ -15,14 +16,15 @@
   families and their defaults are Manage.ListCapabilities (a(ssb)), and a lifecycle event can also
   be sent with Manage.NotifyLifecycle; this interface adds only what a console has and the session
   bus does not: which app, profile and instance a caller is (the scenario file, whose optional
-  "admins" names the profiles that are admins: "roms.manage" needs one signed in), which profile
-  is active, and a wrong answer on demand.
+  "admins" names the profiles that are admins at start: "roms.manage" needs one signed in, and
+  SetAdmin changes a role later), which profile is active, and a wrong answer on demand.
   Untagged: no element here is public API (docs/developers/api-surface.md).
 
   Statuses: "ok"; "invalid-argument" (an app the scenario does not have, a profile it does not
   list, a member that cannot be faulted, a string too long or with a control character, a string
   that is no entry id, a manage request the door does not hold); "not-found" (RemoveEntry: an
-  entry the collection does not hold; FinishJob: no running job of that id); every other status
+  entry the collection does not hold; FinishJob: no running job of that id); "failed" (StartJob:
+  the mock's job state could not be taken); every other status
   is the one NotifyLifecycle answers (api/dbus/org.ruyaos.Platform1.xml).
 -->
 <node>
@@ -75,6 +77,18 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
+    <!-- Makes `profile_id` (one of the scenario's profiles) an admin (true) or a standard profile
+         (false) from now on, as Profiles1 tells the service on a console when an admin changes a
+         profile's role (RUY-1390): the scenario's "admins" is only the start. The service follows
+         it at once (the manager door's admin-only members, "roms.manage" set from the shell); the
+         active profile stays. There is no guest role here (a temporary guest or a guest-role
+         profile is the host tests' case). "ok", "invalid-argument". -->
+    <method name="SetAdmin">
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="admin" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- From now on the Lifecycle method `member` ("Register" or "SaveDone") answers `status`
          instead of its real answer (the call itself still runs); "" ends the fault. For showing
          that a conformance run catches a wrong answer. "ok", "invalid-argument". -->
@@ -103,8 +117,9 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- The mock's GameData1 side of the manager door (RUY-1677; RomsManage is internal, so are
-         these): the members below are what the shell and ruya-gamedata do on a console. RomsManage
+    <!-- The mock's GameData1 side of the manager door (RUY-1677; RomsManage is public since
+         RUY-1390, these are untagged developer tooling like the rest of this interface): the
+         members below are what the shell and ruya-gamedata do on a console. RomsManage
          is served over the mock's collection (its manage methods: entries, systems, candidates, a
          fix, the settings, the jobs with their owner, the drive and the locations), and what the
          mock's GameData1 announces reaches the door's one follower of GameData1, the service's
@@ -121,6 +136,17 @@
       <arg name="request" type="s" direction="in"/>
       <arg name="status" type="s" direction="in"/>
       <arg name="result" type="s" direction="out"/>
+      <arg name="job" type="s" direction="out"/>
+    </method>
+
+    <!-- The shell started an import from its own sheet for the profile `profile_id` (one of the
+         scenario's profiles), not through a manager's request: a running import job owned by that
+         profile (JobChanged), whose id `job` is answered (RUY-1390: a job of another profile than
+         the caller's, for GameData1's owner rule in CancelJob). "ok", "invalid-argument",
+         "failed" (the mock's job state could not be taken). -->
+    <method name="StartJob">
+      <arg name="profile_id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
       <arg name="job" type="s" direction="out"/>
     </method>
 
