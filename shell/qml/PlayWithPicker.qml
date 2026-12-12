@@ -5,27 +5,28 @@ import RuyaShell
 // The Play with picker (RUY-1415, 04 §5.6, the RUY-838 comment "Design: Play with"): the Controls import picker's
 // look, a GlassSheet 996 u wide centred over `scrim`, padding `spaceXl`; the title "Play with" `typeTitle` DemiBold, the
 // game and its system `typeBody` under it; then two-line SettingRows 900 u wide, `spaceS` apart, at most six visible
-// (the list scrolls by row): the system's default app first (with two or more candidates), the others by name, then
-// "Find more apps in the Store" (a ROM game's: `storeSystem` set; RUY-1685) and the "Use for all profiles" toggle last
-// (not for a temporary guest). The row in use has `check_circle`; the focus opens on it (else on the first row);
-// Up/Down stop at the ends. Modal: it takes every key. Accept on the Store row closes the picker (the focus back on the
-// row that opened it) and asks its page for the Store's apps that play the system (`storeRequested`).
+// (the list scrolls by row): its source's rows, then "Find more apps in the Store" (a ROM game's: `storeSystem` set;
+// RUY-1685) and the "Use for all profiles" toggle last (a layered source, not for a temporary guest). The row in use
+// has `check_circle`; the focus opens on it (else on the first row); Up/Down stop at the ends. Modal: it takes every
+// key. Accept on the Store row closes the picker (the focus back on the row that opened it) and asks its page for the
+// Store's apps that play the system (`storeRequested`).
 //
-// What it stores (Library1 SetPlayWith, through the Library facade, for the signed-in profile):
-//  - an app: the game's key in the toggle's layer, then it closes (focus back on the row that opened it) and emits
-//    `chosen` (the game page's Play in the choose state starts the game on it, RUY-1702);
-//  - the default row: clears the game's stored choice (the game then follows the system's default), then closes
-//    (`chosen` too);
-//  - the toggle, with a choice stored for the game: moves it to the other layer (set there, then clear the old one)
-//    and stays open; with none it only says which layer the next choice goes to.
-// After an "ok" the source asks Library1 again (no signal says the choice changed). A refusal stays open with a
-// caption in `errorText`. A temporary guest whose game has an all-profiles choice sees it checked, the other rows
-// dimmed; Accept on a row says "Chosen for all profiles." (lead decision 3). Back closes it and changes nothing.
+// One picker, two sources (PlayWithSource, RUY-1684): a ROM game's apps (PlayWithState: the system's default app
+// first, the others by name; Library1 SetPlayWith) and a game's installations (InstallationChoice: Library1
+// SetPreferredInstallation, no toggle). What a row does is the source's:
+//  - a row's choice stored: the picker closes (focus back on the row that opened it) and emits `chosen` (the game
+//    page's Play in the choose state starts the game on it, RUY-1702); nothing to store (the row already in use):
+//    it closes;
+//  - the toggle, with a choice stored for the game: the source moves it to the other layer and the picker stays open;
+//    with none it only says which layer the next choice goes to.
+// A refusal stays open with a caption in `errorText`. A temporary guest whose game has an all-profiles choice sees it
+// checked, the other rows dimmed; Accept on a row says "Chosen for all profiles." (lead decision 3). Back closes it and
+// changes nothing.
 FocusScope {
     id: picker
 
     property real u: 1
-    property PlayWithState source: null
+    property PlayWithSource source: null
     property string gameTitle
     property bool shown: false
     property Item returnTo: null
@@ -36,22 +37,21 @@ FocusScope {
 
     // The signed-in profile is a temporary guest (Profiles.guests): no all-profiles layer for it.
     readonly property bool temporaryGuest: Profiles.guests.some(g => g.id === Library.profile)
-    readonly property bool toggleShown: !temporaryGuest
+    readonly property bool layered: source !== null && source.layered
+    readonly property bool toggleShown: layered && !temporaryGuest
     // An all-profiles choice a guest may not change.
-    readonly property bool locked: temporaryGuest && source !== null && source.allProfilesChoice
+    readonly property bool locked: layered && temporaryGuest && source.storedAll
     // Which layer the next choice goes to while nothing is stored for the game (a stored choice's layer is the toggle).
     property bool nextAllProfiles: false
-    readonly property bool allProfiles: source !== null && source.perGame ? source.allProfilesChoice : nextAllProfiles
+    readonly property bool allProfiles: layered && (source.stored ? source.storedAll : nextAllProfiles)
 
-    // The rows, as app ids (the model holds keys only: a new answer with the same apps keeps the rows and the focus).
-    readonly property string rowKeys: {
-        if (!source)
-            return ""
-        const first = source.defaultRowApp
-        const apps = source.candidates.map(c => c.app)
-        return (first !== "" ? [first].concat(apps.filter(a => a !== first)) : apps).join("\n")
-    }
+    // The rows, as the source's keys (the model holds keys only: a new answer with the same rows keeps them and the
+    // focus).
+    readonly property string rowKeys: source ? source.entries.map(e => e.key).join("\n") : ""
     readonly property var rows: rowKeys !== "" ? rowKeys.split("\n") : []
+    function entryOf(key) {
+        return (source ? source.entries.find(e => e.key === key) : undefined) ?? ({})
+    }
     // The apps changed while it is open (one was installed or removed): the focus goes back on the row in use, else
     // the first; on the toggle it stays. No row left: nothing to pick, it closes.
     onRowKeysChanged: if (shown) Qt.callLater(picker.settleRows)
@@ -64,14 +64,13 @@ FocusScope {
         }
         if (toggleRow.activeFocus || storeRow.activeFocus)
             return
-        list.currentIndex = Math.max(0, rows.indexOf(source.currentApp))
+        list.currentIndex = Math.max(0, rows.indexOf(source.currentKey))
         focusList()
     }
 
-    // The SetPlayWith calls on their way: [{ key, app, all }], the first one is due; done() runs after the last "ok".
-    property var steps: []
-    property var done: null
-    readonly property bool busy: steps.length > 0
+    // A row's choice was asked of the source and it has not settled yet. Back drops it (close()).
+    property bool waiting: false
+    readonly property bool busy: source !== null && source.busy
     property string errorText: ""
 
     // A names what Accept does where the focus is: Select on an app row, Toggle on "Use for all profiles".
@@ -94,7 +93,7 @@ FocusScope {
         nextAllProfiles = false
         shown = true
         picker.forceActiveFocus()
-        list.currentIndex = Math.max(0, rows.indexOf(source.currentApp))
+        list.currentIndex = Math.max(0, rows.indexOf(source.currentKey))
         list.positionViewAtIndex(list.currentIndex, ListView.Contain)
         focusList()
     }
@@ -105,7 +104,7 @@ FocusScope {
     function close() {
         if (!shown)
             return
-        done = null
+        waiting = false
         shown = false
         const target = returnTo
         returnTo = null
@@ -120,15 +119,7 @@ FocusScope {
             list.currentItem.forceActiveFocus()
     }
 
-    // The SetPlayWith calls in order; `then` after the last "ok".
-    function store(calls, then) {
-        errorText = ""
-        steps = calls
-        done = then
-        Library.setPlayWith(calls[0].key, calls[0].app, calls[0].all)
-    }
-
-    function choose(app) {
+    function choose(key) {
         if (busy)
             return
         if (locked) {
@@ -136,20 +127,9 @@ FocusScope {
             Notifications.show(qsTr("Chosen for all profiles"), "info")
             return
         }
-        const key = source.key
-        if (app === source.defaultRowApp) {
-            // The game follows the system's default again: its own choice (if any) goes.
-            if (source.perGame)
-                store([{ key: key, app: "", all: source.allProfilesChoice }], () => picker.closeChosen())
-            else
-                close()
-            return
-        }
-        if (app === source.app && source.perGame && source.allProfilesChoice === allProfiles) {
-            close()                                  // already stored there
-            return
-        }
-        store([{ key: key, app: app, all: allProfiles }], () => picker.closeChosen())
+        errorText = ""
+        waiting = true
+        source.chooseRequested(key, allProfiles)
     }
 
     // After a row's stored "ok": close, then say a choice was made.
@@ -168,50 +148,32 @@ FocusScope {
             syncToggle()
             return
         }
-        if (!source.perGame) {
+        if (!source.stored) {
             nextAllProfiles = checked
             return
         }
-        if (checked === source.allProfilesChoice)
-            return
-        // Set in the new layer first, then clear the old one: the game never loses its choice on the way.
-        store([{ key: source.key, app: source.app, all: checked }, { key: source.key, app: "", all: !checked }], null)
+        errorText = ""
+        source.layerRequested(checked)
     }
 
     Connections {
-        target: Library
-        function onPlayWithSet(key, app, all, status) {
-            const step = picker.steps[0]
-            if (!step || key !== step.key || app !== step.app || all !== step.all)
+        target: picker.source
+        // A row's choice is settled: stored (closes and says so) or nothing to store (closes); dropped after Back.
+        function onSettled(changed) {
+            if (!picker.waiting)
                 return
-            if (status !== "ok") {
-                Sfx.error()
-                picker.steps = []
-                picker.done = null
-                picker.errorText = qsTr("The choice could not be saved. Try again.")
-                picker.syncToggle()
-                picker.source.ask()           // what is stored now (a first step may have landed)
-                return
-            }
-            const rest = picker.steps.slice(1)
-            picker.steps = rest
-            if (rest.length > 0) {
-                Library.setPlayWith(rest[0].key, rest[0].app, rest[0].all)
-                return
-            }
-            const then = picker.done
-            picker.done = null
-            picker.source.ask()
-            if (then)
-                then()
+            picker.waiting = false
+            if (changed)
+                picker.closeChosen()
+            else
+                picker.close()
         }
-    }
-
-    // The picker's words for a candidate's second line.
-    function detailOf(app) {
-        if (app === source.defaultRowApp)
-            return qsTr("Emulator · default for %1").arg(source.systemName)
-        return qsTr("Emulator")
+        function onRefused() {
+            Sfx.error()
+            picker.waiting = false
+            picker.errorText = qsTr("The choice could not be saved. Try again.")
+            picker.syncToggle()
+        }
     }
 
     visible: opacity > 0
@@ -289,9 +251,9 @@ FocusScope {
                 kind: "item"
                 width: list.width
                 u: picker.u
-                label: picker.source ? picker.source.nameOf(modelData) : ""
-                detail: picker.source ? picker.detailOf(modelData) : ""
-                current: picker.source !== null && modelData === picker.source.currentApp
+                label: picker.entryOf(modelData).label ?? ""
+                detail: picker.entryOf(modelData).detail ?? ""
+                current: picker.source !== null && modelData === picker.source.currentKey
                 dimmed: picker.locked && !current
                 onActivated: {
                     list.currentIndex = entry.index

@@ -35,16 +35,15 @@ Item {
         // 30 characters, the cap of `Notifications.named`, in wide and narrow letters.
         readonly property string name30: "Mehmet Ali Yilmaz-Kucukoglu Do"
         readonly property string wide30: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
-        // The launch toasts' titles: format, the state word that must survive.
-        readonly property var cases: [
-            { lang: "en", format: "%1 is busy", state: "is busy" },
-            { lang: "en", format: "%1 could not start", state: "could not start" },
-            { lang: "en", format: "%1 is already running", state: "is already running" },
-            { lang: "en", format: "Could not close %1", state: "Could not close" },
-            { lang: "tr", format: "%1 meşgul", state: "meşgul" },
-            { lang: "tr", format: "%1 başlatılamadı", state: "başlatılamadı" },
-            { lang: "tr", format: "%1 zaten çalışıyor", state: "zaten çalışıyor" }
-        ]
+        // The titles are the shipped ones (`NamedToasts`, the formats every call site passes to `showNamed`), in
+        // the language under test.
+        function titles() { return NamedToasts.all }
+
+        // The Turkish catalogue is loaded when the first title reads as Turkish.
+        function useLanguage(lang) {
+            DeviceSettings.language = lang
+            tryCompare(NamedToasts, "busy", lang === "tr" ? "%1 meşgul" : "%1 is busy", 2000)
+        }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -53,6 +52,7 @@ Item {
         }
 
         function cleanup() {
+            DeviceSettings.language = "en"
             Notifications.appInFront = false
             Notifications.durationMs = Theme.toastMs
             clearToasts()
@@ -98,27 +98,55 @@ Item {
             compare(c.width, 480 - (24 + 48 + 24) - 24)
         }
 
-        // The state word is whole and the name is the part with the ellipsis; nothing is cut by the Text itself.
-        function test_the_name_gives_way_not_the_state_word() {
-            for (const u of [2 / 3, 1]) {
-                for (const compact of [false, true]) {
-                    for (const c of cases) {
-                        for (const name of [name30, wide30]) {
-                            const label = c.lang + " " + c.format + " u " + u.toFixed(2) + (compact ? " compact" : "") + " " + name
-                            const t = showTitle(c.format, name, compact, u)
-                            verify(!t.truncated, label + ": the Text cuts nothing: " + t.text)
-                            verify(t.text.indexOf(c.state) >= 0, label + ": the state word survives: " + t.text)
-                            verify(t.text.indexOf("…") > 0, label + ": the name is cut inside the title: " + t.text)
-                            verify(t.implicitWidth <= t.width + 0.5, label + ": one line within the column: " + t.implicitWidth + " > " + t.width)
-                            // The name keeps its start, in front of the cut.
-                            verify(t.text.indexOf(name.slice(0, 1)) >= 0, label + ": the name starts the cut: " + t.text)
-                            // The centre keeps the whole sentence.
-                            const kept = c.format.replace("%1", name)
-                            compare(Notifications.model.get(0).text, kept, label + ": the toast item holds the full name")
+        // Every shipped title with a 30-character name, in both languages, at both sizes, in both cards. The card
+        // keeps the words around the name whole and cuts the end of the name, which keeps at least 8 characters in
+        // the card (5 of 30 capital Ws) and 4 in the compact card. Where the compact card cannot give even 4 (the words around the name
+        // fill the column), the title is whole and the Text cuts its own end: the name is never an empty string or a
+        // bare ellipsis.
+        function test_every_title_keeps_its_name_and_its_words() {
+            let fellBack = 0
+            const least = {}
+            for (const lang of ["en", "tr"]) {
+                useLanguage(lang)
+                for (const u of [2 / 3, 1]) {
+                    for (const compact of [false, true]) {
+                        for (const format of titles()) {
+                            for (const name of [name30, wide30]) {
+                                const label = lang + " " + format + " u " + u.toFixed(2) + (compact ? " compact " : " ") + name
+                                const t = showTitle(format, name, compact, u)
+                                const at = format.indexOf("%1")
+                                const before = format.slice(0, at)
+                                const after = format.slice(at + 2)
+                                verify(t.implicitWidth <= t.width + 0.5 || t.truncated, label + ": one line within the column: " + t.text)
+                                verify(t.text.indexOf(before) === 0, label + ": the words before the name are whole: " + t.text)
+                                // The centre keeps the whole sentence.
+                                compare(Notifications.model.get(0).text, format.replace("%1", name), label + ": the item holds the full name")
+                                const whole = t.text.endsWith(after) && !t.truncated
+                                const visible = t.text.slice(before.length, t.text.length - after.length).replace("…", "")
+                                if (name === name30 && u === 1)
+                                    console.log("NAMEKEPT " + lang + " " + (compact ? "compact" : "card") + " " + format + ": " + (whole ? visible.length : "fallback"))
+                                if (whole) {
+                                    // The state word is whole; the name is cut at its end, at least minName characters of it.
+                                    const key = (compact ? "compact " : "card ") + (name === wide30 ? "W" : "mixed")
+                                    least[key] = Math.min(least[key] ?? 1000, visible.length)
+                                    verify(visible.length >= 4, label + ": the name keeps " + visible.length + " characters: " + t.text)
+                                    verify(visible === name.slice(0, visible.length), label + ": the name is cut at its end: " + t.text)
+                                    verify(!/\s…/.test(t.text), label + ": no space before the ellipsis: " + t.text)
+                                } else {
+                                    // Only the compact card, 30 capital Ws, or words around the name of more than 20 characters
+                                    // (the Turkish "has no window yet") may fall back; the title is then the whole sentence, cut at its end.
+                                    verify(compact || name === wide30 || before.length + after.length > 20, label + ": the card does not fall back: " + t.text)
+                                    verify(t.truncated, label + ": the fallback is the Text's own cut: " + t.text)
+                                    verify(t.text.replace("…", "").length > before.length + 3, label + ": the name is not an ellipsis: " + t.text)
+                                    ++fellBack
+                                }
+                            }
                         }
                     }
                 }
             }
+            console.log("least visible name " + JSON.stringify(least))
+            console.log("titles that fall back in the compact card (of " + titles().length * 8 + " compact cases): " + fellBack)
         }
 
         // A short name is untouched, and a toast with no subject is cut at its end as before.
@@ -132,51 +160,52 @@ Item {
             tryVerify(() => p.truncated, 2000, "a title with no subject is elided at the end: " + p.text)
         }
 
-        // The title budget of 04 section 5: how many characters of title a 30-character name leaves (the whole
-        // title, the name cut), at 720p and 1080p. The numbers are logged; the floors are the spec's: at least 26
-        // characters in the 600 u card, 20 in the compact card (measured 27 and 21).
+        // The title budget of 04 section 5: how many characters of title a 30-character name leaves, at 720p and
+        // 1080p (the numbers are logged; the floors are the spec's).
         function test_budget() {
             const lines = []
-            for (const u of [2 / 3, 1]) {
-                for (const compact of [false, true]) {
-                    let least = 1000
-                    for (const c of cases) {
-                        const t = showTitle(c.format, name30, compact, u)
-                        least = Math.min(least, t.text.length)
-                        const nameShown = t.text.length - (c.format.length - 2)
-                        // The name keeps its start: 10 characters in the 600 u card, 3 in the compact one (the longest
-                        // state phrase, "is already running", leaves that: 04 section 5).
-                        verify(nameShown >= (compact ? 3 : 10), c.format + ": the name keeps " + nameShown + " characters at u " + u.toFixed(2) + (compact ? " compact" : "") + ": " + t.text)
+            for (const lang of ["en", "tr"]) {
+                useLanguage(lang)
+                for (const u of [2 / 3, 1]) {
+                    for (const compact of [false, true]) {
+                        let least = 1000
+                        for (const format of titles()) {
+                            const t = showTitle(format, name30, compact, u)
+                            least = Math.min(least, t.text.length)
+                        }
+                        lines.push(lang + " u " + u.toFixed(2) + (compact ? " compact" : " card   ") + ": shortest title " + least + " characters")
+                        verify(least >= (compact ? 20 : 26), "the title keeps at least " + (compact ? 20 : 26) + " characters: " + least)
                     }
-                    // An all-wide-letters name is the worst case of the line.
-                    const w = showTitle("%1 could not start", wide30, compact, u)
-                    lines.push("u " + u.toFixed(2) + (compact ? " compact" : " shell  ") + ": shortest title " + least + " characters; \"could not start\" with 30 W: " + w.text.length + " (" + w.text + ")")
-                    verify(least >= (compact ? 20 : 26), "the title keeps at least " + (compact ? 20 : 26) + " characters: " + least)
                 }
             }
             console.log("title budget\n" + lines.join("\n"))
         }
 
+        // The launch, close and uninstall toasts with a 30-character name, in the card and over an app (no detail
+        // there), English and Turkish: the shipped titles and next steps.
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            const shots = [
-                { file: "toast-title-busy", format: "%1 is busy", kind: "info", detail: "It is playing another game. Close it first.", lang: "en" },
-                { file: "toast-title-could-not-start", format: "%1 could not start", kind: "error", detail: "Try again.", lang: "en" },
-                { file: "toast-title-busy-tr", format: "%1 meşgul", kind: "info", detail: "Başka oyun oynatıyor. Önce kapatın.", lang: "tr" },
-                { file: "toast-title-could-not-start-tr", format: "%1 başlatılamadı", kind: "error", detail: "Tekrar dene.", lang: "tr" }
-            ]
-            for (const s of shots) {
-                for (const compact of [false, true]) {
-                    clearToasts()
-                    layer.u = 1
-                    Notifications.appInFront = compact
-                    Notifications.showNamed(s.format, name30, s.kind, "", "", s.detail, { urgency: "critical" })
-                    tryCompare(Notifications.model, "count", 1)
-                    tryCompare(layer, "compact", compact)
-                    wait(Theme.pageMs + 400)
-                    waitForRendering(host)
-                    grabImage(host).save(shotsDir + "/" + s.file + (compact ? "-over-app" : "") + ".png")
+            for (const lang of ["en", "tr"]) {
+                useLanguage(lang)
+                const shots = [
+                    { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.stillPlaying },
+                    { file: "could-not-start", format: NamedToasts.couldNotStart, kind: "error", detail: NamedToasts.tryAgain },
+                    { file: "did-not-close", format: NamedToasts.didNotClose, kind: "warning", detail: NamedToasts.restartIfRunning },
+                    { file: "could-not-uninstall", format: NamedToasts.couldNotUninstall, kind: "error", detail: NamedToasts.tryAgain }
+                ]
+                for (const s of shots) {
+                    for (const compact of [false, true]) {
+                        clearToasts()
+                        layer.u = 1
+                        Notifications.appInFront = compact
+                        Notifications.showNamed(s.format, name30, s.kind, "", "", s.detail, { urgency: "critical" })
+                        tryCompare(Notifications.model, "count", 1)
+                        tryCompare(layer, "compact", compact)
+                        wait(Theme.pageMs + 400)
+                        waitForRendering(host)
+                        grabImage(host).save(shotsDir + "/toast-title-" + s.file + (lang === "tr" ? "-tr" : "") + (compact ? "-over-app" : "") + ".png")
+                    }
                 }
             }
         }

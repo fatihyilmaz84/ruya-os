@@ -1,0 +1,28 @@
+pragma Singleton
+import QtQuick
+import RuyaShell
+
+// Which rows a game's options page has (RUY-1684, 04 §5.6, 02 §1.8), and so whether it has one at all: the one rule
+// the game page's gear, the card's Options menu ("Game options") and the rows of GameOptionsPage read. Each takes a
+// Library item (Library.items' record) and reads only its keys and the Library facade: no call.
+QtObject {
+    // Play with: a ROM game (which app starts it, RUY-1415), or a game with two or more installations (which one Play
+    // uses, RUY-137).
+    function playWith(item) {
+        return (item?.source ?? "") === "rom" || (item?.installations ?? []).length >= 2
+    }
+
+    // Compatibility (RUY-905): the installation Play uses is a .play app (CompatibilityPage resolves the app with
+    // Library.sessionAppId, the preferred installation) that the launcher resolves a runner for, or refuses one; a
+    // native .play game has neither.
+    function compatibility(item) {
+        if ((item?.id ?? "") === "" || !Play.isPlayApp(Library.sessionAppId(item.id)))
+            return false
+        return (item.playRunner ?? "") !== "" || (item.playResolveError ?? "") !== "" || (item.playResolveCode ?? "") !== ""
+    }
+
+    // The page has at least one row.
+    function has(item) {
+        return playWith(item) || compatibility(item)
+    }
+}

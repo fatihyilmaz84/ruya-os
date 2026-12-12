@@ -132,6 +132,10 @@ public:
     Q_INVOKABLE void mockSetResolution(const QString &id, const QString &choice, const QVariantMap &resolution);
     // calls may also hold "playwith": PlayWith and PlayWithCandidates answer "failed" (RUY-1683).
     Q_INVOKABLE void mockFailRunnerCalls(const QStringList &calls);
+    // Tests only, mock only (RUY-1684): which installation calls (Library1 names: "SetPreferredInstallation",
+    // "LinkInstallations", "UnlinkInstallation") answer "failed" from now on ([] none); resetMockForTests ends it.
+    // A no-op with the D-Bus backend.
+    Q_INVOKABLE void mockFailInstallationCalls(const QStringList &calls);
     // Tests only, mock only (RUY-1683): an installed emulator app `appId` named `name` that declares `systems`,
     // announced as ItemsChanged (a candidate the mock Session does not know: its LaunchItem answers "unknown-app").
     Q_INVOKABLE void mockAddEmulator(const QString &appId, const QString &name, const QStringList &systems);

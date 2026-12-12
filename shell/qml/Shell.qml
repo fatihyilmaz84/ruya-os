@@ -893,7 +893,7 @@ FocusScope {
 
     // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
     function sayStillClosing(title) {
-        Notifications.showNamed(qsTr("%1 is still closing"), title, "info")
+        Notifications.showNamed(NamedToasts.stillClosing, title, "info")
     }
 
     // `item`: a ROM's item id, with appId "" (PlayWith names the app, onPlayWithAnswered); omitted otherwise.
@@ -960,10 +960,10 @@ FocusScope {
             if (open)
                 focusApp(open.item)
             else if (st.item !== "" && !run)
-                Notifications.showNamed(qsTr("%1 is busy"), titleOfApp(st.appId),
-                                        "info", "", "", qsTr("It is playing another game. Close it first."))
+                Notifications.showNamed(NamedToasts.busy, titleOfApp(st.appId),
+                                        "info", "", "", NamedToasts.stillPlaying)
             else
-                Notifications.showNamed(qsTr("%1 is already running"), st.title, "info")
+                Notifications.showNamed(NamedToasts.running, st.title, "info")
             return
         }
         if (status === "sleeping")          // ADR-051: the console is going to sleep; nothing to tell
@@ -975,7 +975,7 @@ FocusScope {
             return
         // Critical (RUY-413): the game the player asked for is not running, so there is nothing to
         // interrupt; the error shows even while its window is still in front.
-        Notifications.showNamed(qsTr("%1 could not start"), st.title, "error", "", "", qsTr("Try again."), { urgency: "critical" })
+        Notifications.showNamed(NamedToasts.couldNotStart, st.title, "error", "", "", NamedToasts.tryAgain, { urgency: "critical" })
     }
 
     // A ROM's launch goes by the app of its instance's record once Session lists it (it refreshes after
@@ -1063,8 +1063,8 @@ FocusScope {
             root.closeEnded(instance, appId, reason)
             if (reason !== "crashed" && reason !== "launch-failed")
                 return
-            Notifications.showNamed(reason === "crashed" ? qsTr("%1 stopped unexpectedly") : qsTr("%1 could not start"),
-                                    title, "error", "", "", qsTr("Try again."),
+            Notifications.showNamed(reason === "crashed" ? NamedToasts.stoppedUnexpectedly : NamedToasts.couldNotStart,
+                                    title, "error", "", "", NamedToasts.tryAgain,
                                     { urgency: "critical" })      // the game is gone: nothing to interrupt (RUY-413)
         }
     }
@@ -1213,7 +1213,7 @@ FocusScope {
         if (instance === "") {
             const title = quickMenuApp ? quickMenuApp.title : ""
             if (title !== "" && title !== qsTr("Running app"))
-                Notifications.showNamed(qsTr("Could not close %1"), title, "warning")
+                Notifications.showNamed(NamedToasts.couldNotClose, title, "warning")
             else
                 Notifications.show(qsTr("Could not close the running app"), "warning")
             return
@@ -1244,7 +1244,7 @@ FocusScope {
         const mine = Session.running.filter(r => r.profile === Profiles.activeProfile && r.appId === appId)
         const run = mine.find(r => r.state !== "stopping") ?? mine[0]
         if (!run) {
-            Notifications.showNamed(qsTr("Could not close %1"), title, "warning")
+            Notifications.showNamed(NamedToasts.couldNotClose, title, "warning")
             return
         }
         if (home.shown)
@@ -1309,7 +1309,7 @@ FocusScope {
             const st = root.closeState
             const title = st && st.instance === instance ? st.title : ""
             if (title !== "")
-                Notifications.showNamed(qsTr("Could not force quit %1"), title, "error")
+                Notifications.showNamed(NamedToasts.couldNotForceQuit, title, "error")
             else
                 Notifications.show(qsTr("Could not force quit the game"), "error")
             if (st && st.instance === instance)
@@ -1326,7 +1326,7 @@ FocusScope {
                 if (!Session.running.some(r => r.instance === c.instance))
                     continue
                 root.closingInstances = root.closingInstances.filter(i => i !== c.instance)
-                Notifications.showNamed(qsTr("%1 did not close. Restart the console if it keeps running."), c.title, "warning")
+                Notifications.showNamed(NamedToasts.didNotClose, c.title, "warning", "", "", NamedToasts.restartIfRunning)
             }
         }
     }
@@ -1483,7 +1483,7 @@ FocusScope {
     function switchToApp(appId) {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
-            Notifications.showNamed(qsTr("%1 has no window yet"), titleOfApp(appId), "info")
+            Notifications.showNamed(NamedToasts.noWindowYet, titleOfApp(appId), "info")
             return
         }
         focusApp(record.item)           // the menu is open: the focus moves when it closes
@@ -2255,11 +2255,6 @@ FocusScope {
     property string optionsSurface: ""
     property string optionsItemId: ""
     property Page optionsPage: null
-    // RUY-137: "installations" while the menu lists the item's installations (its "Choose installation" row),
-    // else "" (the item's rows). The list opens on the anchor the menu had.
-    property string optionsList: ""
-    property Item optionsAnchor: null
-    property string optionsKind: ""
     property bool optionsOn: false             // from the opening until it closes (not the fade-out)
     // The rows of a game or app card, in order; a false condition leaves its row out (never dimmed).
     function gameRows(id) {
@@ -2278,17 +2273,16 @@ FocusScope {
         if (running)
             rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
         rows.push({ id: "details", label: qsTr("Details"), icon: "info" })
-        // A ROM game's options page (RUY-1415, 04 §5.6): the same page as the game page's gear.
-        if (item.source === "rom")
+        // The game's options page (RUY-1415, RUY-1684, 04 §5.6): the same page as the game page's gear, for an item
+        // whose page has a row (a ROM, two or more installations, a .play game with a runner).
+        if (GameOptions.has(item))
             rows.push({ id: "gameOptions", label: qsTr("Game options"), icon: "settings" })
         if (Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest")
             rows.push({ id: "activity", label: qsTr("Your activity"), icon: "bar_chart" })
-        // One game, several installations (RUY-137): which one Play uses, the ones the player linked, and the
-        // games with the same title it may be (added after the rest, the first to go at the cap of 8).
-        // None while this game runs or closes: it must not change under a running instance.
+        // One game, several installations (RUY-137): the ones the player linked, and the games with the same title it
+        // may be (added after the rest, the first to go at the cap of 8); which one Play uses is the game options
+        // page's Play with (RUY-1684). None while this game runs or closes: it must not change under a running instance.
         const installs = running || closing ? [] : (item.installations ?? [])
-        if (installs.length > 1)
-            rows.push({ id: "installations", label: qsTr("Choose installation"), icon: "chevron_right" })
         if (item.confidence === "confirmed" && !running && !closing) {
             for (const inst of installs) {
                 if (inst.id !== id)
@@ -2314,13 +2308,6 @@ FocusScope {
         return rows
     }
 
-    // The item's installations as rows (its "Choose installation" list, RUY-137): the one Play uses checked.
-    function installationRows(id) {
-        const item = Library.items.find(i => i.id === id)
-        return (item?.installations ?? []).map(inst => ({ id: "prefer:" + inst.id, label: InstallationText.label(inst),
-                                                         icon: inst.preferred ? "check_circle" : "" }))
-    }
-
     // The note that ends a card's menu when the Store does not answer: its rows were left out.
     function gameNote(id) {
         return Library.sessionAppId(id) !== "" && !Play.isPlayApp(Library.sessionAppId(id)) && !Store.available ? qsTr("Store options are unavailable right now.") : ""
@@ -2333,13 +2320,13 @@ FocusScope {
     function optionRows(surface, id) {
         if (ownedOptions)
             return ownedOptions.rows(id)
-        return optionsList === "installations" ? installationRows(id) : gameRows(id)
+        return gameRows(id)
     }
 
     function optionNote(surface, id) {
         if (ownedOptions)
             return ownedOptions.note(id)
-        return optionsList === "installations" ? "" : gameNote(id)
+        return gameNote(id)
     }
 
     function optionTitle(surface, id) {
@@ -2365,15 +2352,12 @@ FocusScope {
 
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
-    function openOptions(surface, id, anchor, kind, page, list) {
+    function openOptions(surface, id, anchor, kind, page) {
         if (!signedIn || !anchor || optionsMenu.shown || systemPanel.open || launching || closingScreen)
             return false
         optionsSurface = surface
         optionsItemId = id
         optionsPage = page ?? null
-        optionsList = list ?? ""
-        optionsAnchor = anchor
-        optionsKind = kind
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
         optionsMenu.overArt = surface === "hero" || surface === "recent" || isGridSurface(surface)
@@ -2417,13 +2401,6 @@ FocusScope {
         case "activity":
             openPage("activityGame", { appId: appId !== "" ? appId : id })
             break
-        case "installations":
-            // The list opens where the menu was (the menu has closed and the focus is back on the item); a hero
-            // pill keeps its anchor look as for the first menu.
-            if (surface === "hero")
-                heroBlock.anchoredItem = optionsAnchor
-            openOptions(surface, id, optionsAnchor, optionsKind, optionsPage, "installations")
-            break
         case "uninstall":
             // The card's place in its list, kept for the focus after it has gone.
             uninstallConfirm.open(appId, item.title, {
@@ -2432,15 +2409,13 @@ FocusScope {
             })
             break
         default: {
-            // RUY-137: "prefer:<installation>", "link:<game>", "separate:<installation>". The item keeps its id,
-            // so the focus stays on its card; the list follows ItemsChanged.
+            // RUY-137: "link:<game>", "separate:<installation>". The item keeps its id, so the focus stays on its
+            // card; the list follows ItemsChanged.
             const at = action.indexOf(":")
             const verb = action.slice(0, at)
             const target = action.slice(at + 1)
             installationTitle = item.title
-            if (verb === "prefer")
-                Library.setPreferredInstallation(id, target)
-            else if (verb === "link")
+            if (verb === "link")
                 Library.linkInstallations(id, target)
             else if (verb === "separate")
                 Library.unlinkInstallation(target)
@@ -2448,13 +2423,15 @@ FocusScope {
         }
     }
 
-    // A refused installation call says so (02 §1.7: an action that fails toasts and leaves the focus).
+    // A refused link or unlink of the menu says so (02 §1.7: an action that fails toasts and leaves the focus). A
+    // refused SetPreferredInstallation is the Play with picker's (its caption, no toast: RUY-1684).
     property string installationTitle: ""
     Connections {
         target: Library
         function onInstallationCallFinished(call, status) {
-            if (status !== "ok")
-                Notifications.showNamed(qsTr("Could not change %1. Try again.", "A refused installation change; %1 is the game"), root.installationTitle, "error")
+            if (status !== "ok" && call !== "SetPreferredInstallation")
+                Notifications.showNamed(NamedToasts.couldNotChange, root.installationTitle,
+                                        "error", "", "", NamedToasts.tryAgain)
         }
     }
 
@@ -2521,11 +2498,11 @@ FocusScope {
         if (status !== "ok") {
             Sfx.error()
             // A .play game that runs (Play's running-app guard, RUY-1265) says what to do first.
-            Notifications.showNamed(qsTr("Could not uninstall %1. Try again."), run.title, "error", "", "",
-                                    status === "app-running" ? PlayCopy.jobStatusText(status, "", "remove") : "")
+            Notifications.showNamed(NamedToasts.couldNotUninstall, run.title, "error", "", "",
+                                    status === "app-running" ? PlayCopy.jobStatusText(status, "", "remove") : NamedToasts.tryAgain)
             return
         }
-        Notifications.showNamed(qsTr("%1 was uninstalled"), run.title, "success")
+        Notifications.showNamed(NamedToasts.uninstalled, run.title, "success")
         uninstallGone = uninstallGone.concat([run])
         Qt.callLater(settleUninstalled)
     }

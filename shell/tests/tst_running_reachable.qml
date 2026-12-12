@@ -171,7 +171,7 @@ Item {
             keyClick(Qt.Key_Return)                          // Play on the Running card
             tryVerify(() => app.activeFocus, 2000, "Play brings the window back")
             tryVerify(() => recordOf(racer).frozen !== true, 2000, "thawed")
-            compare(toastTexts().filter(t => t.endsWith("already running")), [], "no toast")
+            compare(toastTexts().filter(t => t.endsWith(" is running")), [], "no toast")
             compare(launchedSpy.count, 1, "no second launch")
             verify(tc.shell.appOpen)
         }
@@ -187,7 +187,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => app.activeFocus, 2000, "Play brings the window back")
             tryVerify(() => recordOf(racer).frozen !== true, 2000, "thawed")
-            compare(toastTexts().filter(t => t.endsWith("already running")), [])
+            compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
 
         // The Hub from Home lists every running game of the profile (one of them has no window yet),
@@ -350,7 +350,7 @@ Item {
             compare(tc.shell.windowOf("org.example.Racer"), undefined)
             find("recentRow").forceActiveFocus()
             tc.shell.launchApp("org.example.Racer", "Turbo Racer", "")
-            tryVerify(() => toastTexts().some(t => t.endsWith("already running")), 2000)
+            tryVerify(() => toastTexts().some(t => t.endsWith(" is running")), 2000)
             verify(!tc.shell.launching)
             verify(recordOf(racer) !== undefined)
         }

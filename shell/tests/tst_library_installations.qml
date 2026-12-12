@@ -4,10 +4,10 @@ import RuyaShell
 
 // One game, several installations (RUY-137, Library1 games): with the mock's "installations" scenario a
 // .play "Turbo Racer" sits next to the Flatpak one. Two games with one title until the player links them
-// (the "Same game as" row); then one game whose "Choose installation" list says which one Play starts;
-// "Separate" splits it again. The menu opens on Home's Recent card, and the focus is back on that card
-// after each row. The game page says how many installations there are and which one Play uses. Signs in as
-// "Ada" (p2).
+// (the "Same game as" row); then one game whose game options page (its "Game options" row, RUY-1684) has
+// Play with, whose picker says which one Play starts; "Separate" splits it again. The menu opens on Home's
+// Recent card, and the focus is back on that card after each row. The game page says how many installations
+// there are and which one Play uses. Signs in as "Ada" (p2).
 Item {
     id: host
     width: 1280
@@ -20,6 +20,7 @@ Item {
 
     SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
     SignalSpy { id: answerSpy; target: Library; signalName: "installationCallFinished" }
+    SignalSpy { id: runnerSpy; target: Library; signalName: "runnerChoiceAnswered" }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
 
     Component {
@@ -57,6 +58,7 @@ Item {
             Store.mockReset()
             launchSpy.clear()
             answerSpy.clear()
+            runnerSpy.clear()
             launchedSpy.clear()
             while (Notifications.model.count > 0)
                 Notifications.dismiss(Notifications.model.get(0).toastId)
@@ -140,38 +142,184 @@ Item {
             compare(Library.item(play).id, undefined, "no game of its own any more")
             compare(game().launch, racer, "a link never changes what Play starts")
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity", "installations", "separate:" + play, "uninstall"])
+            compare(rowIds(), ["play", "details", "gameOptions", "activity", "separate:" + play, "uninstall"],
+                    "Game options after Details (two installations); no Choose installation (RUY-1684)")
+            compare(rowLabel("gameOptions"), "Game options")
+            keyClick(Qt.Key_Escape)
+            DeviceSettings.language = "tr"
+            tryVerify(() => tc.shell.gameRows(racer).find(r => r.id === "gameOptions").label === "Oyun seçenekleri", 2000)
+            verify(tc.shell.gameRows(racer).every(r => r.label !== "Kurulumu seç"), "no Choose installation in Turkish either")
+            DeviceSettings.language = "en"
+            focusOnTheCard()
+            keyClick(Qt.Key_Menu)
             compare(rowLabel("separate:" + play), "Separate .play")
             keyClick(Qt.Key_Return)                     // Play
             tryCompare(launchSpy, "count", 1)
             compare(launchSpy.signalArguments[0][1], racer)
         }
 
-        function test_choose_installation_lists_both_and_changes_what_play_launches() {
+        // ---- Play with on the game options page (RUY-1684): the installations in the picker ----
+
+        function optionsPage() { return find("page_gameOptions") }
+        function playWithRow() { return find("playWithRow") }
+        function compatRow() { return find("gameCompatRow") }
+        function picker() { return find("playWithPicker") }
+        function pickerRow(id) { return findChild(picker(), "playWithRow_" + id) }
+
+        // The card's Game options row: the page opens with the focus on Play with.
+        function openOptionsFromTheCard() {
+            runRow("gameOptions")
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            compare(tc.shell.currentParams.id, racer)
+            tryVerify(() => playWithRow() && playWithRow().activeFocus, 2000, "Play with has the focus")
+        }
+
+        function openThePicker() {
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker() && picker().shown && picker().activeFocus, 2000, "the picker opens")
+            tryCompare(picker(), "opacity", 1)
+        }
+
+        function pickerHints() {
+            return picker().modalHints.map(h => h.action + " " + h.text).join("|")
+        }
+
+        function test_play_with_lists_the_installations_and_changes_what_play_launches() {
             start()
             link()
-            runRow("installations")
-            verify(menu().shown, "the list opens where the menu was")
-            verify(menu().activeFocus)
-            compare(menu().title, "Turbo Racer")
-            compare(rowIds(), ["prefer:" + play, "prefer:" + racer])
-            compare(menu().rows.map(r => r.label), [".play · 1.4.2", "Flatpak"])
-            compare(menu().rows.map(r => r.icon), ["", "check_circle"], "the preferred one is checked")
-            const n = answerSpy.count                   // the .play row, the first
-            keyClick(Qt.Key_Return)
+            openOptionsFromTheCard()
+            compare(optionsPage().title, "Turbo Racer")
+            compare(playWithRow().label, "Play with")
+            compare(playWithRow().value, "Flatpak", "the installation Play uses")
+            compare(playWithRow().detail, "2 installations")
+            verify(!playWithRow().dimmed)
+            verify(!compatRow().visible, "Play uses the Flatpak: no Compatibility row")
+            compare(runnerSpy.count, 0, "no runner call without the row")
+            openThePicker()
+            compare(find("playWithTitle").text, "Play with")
+            compare(find("playWithGame").text, "Turbo Racer", "no system for an installed game")
+            compare(picker().rows, [play, racer], "Library1's order")
+            compare(pickerRow(play).label, ".play · 1.4.2")
+            compare(pickerRow(racer).label, "Flatpak")
+            compare(pickerRow(play).detail, "Installed copy")
+            compare(pickerRow(racer).detail, "Installed copy")
+            verify(pickerRow(racer).current, "the preferred one has check_circle")
+            verify(!pickerRow(play).current)
+            verify(pickerRow(racer).activeFocus, "the focus opens on the preferred one")
+            verify(!find("playWithAllProfiles").visible, "no Use for all profiles: SetPreferredInstallation is per profile")
+            verify(!find("playWithStore").visible, "no Store row")
+            compare(pickerHints(), "accept Select|back Close")
+            keyClick(Qt.Key_Down)
+            verify(pickerRow(racer).activeFocus, "Down stops at the last row")
+            keyClick(Qt.Key_Up)
+            verify(pickerRow(play).activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(pickerRow(play).activeFocus, "Up stops at the first row")
+            const n = answerSpy.count
+            keyClick(Qt.Key_Return)                     // the .play
             tryCompare(answerSpy, "count", n + 1)
             compare(answerSpy.signalArguments[n][0], "SetPreferredInstallation")
             compare(answerSpy.signalArguments[n][1], "ok")
-            focusOnTheCard()
+            tryVerify(() => !picker().shown, 2000, "a stored choice closes the picker")
+            tryVerify(() => playWithRow().activeFocus, 2000, "the focus is back on Play with")
+            compare(playWithRow().value, ".play · 1.4.2", "the value follows")
             tryVerify(() => game().launch === play, 2000)
             compare(game().installations.map(i => i.preferred), [true, false])
-            runRow("installations")
-            compare(menu().rows.map(r => r.icon), ["check_circle", ""])
-            keyClick(Qt.Key_Escape)
+            // Play now starts the .play copy: its Compatibility row appears live, below Play with.
+            tryVerify(() => compatRow().visible, 2000, "the .play is the one Play uses: Compatibility")
+            tryCompare(compatRow(), "value", "Package default", 2000, "its runner choice's word")
+            keyClick(Qt.Key_Down)
+            verify(compatRow().activeFocus, "Down walks to Compatibility")
+            keyClick(Qt.Key_Down)
+            verify(compatRow().activeFocus, "the last row stays")
+            keyClick(Qt.Key_Up)
+            verify(playWithRow().activeFocus, "Up back to Play with")
+            openThePicker()
+            verify(pickerRow(play).current && pickerRow(play).activeFocus, "the new one is checked and focused")
+            keyClick(Qt.Key_Down)
+            const m = answerSpy.count
+            keyClick(Qt.Key_Return)                     // the Flatpak again
+            tryCompare(answerSpy, "count", m + 1)
+            tryVerify(() => !picker().shown && playWithRow().activeFocus, 2000)
+            compare(playWithRow().value, "Flatpak")
+            tryVerify(() => !compatRow().visible, 2000, "the row goes when Play uses the Flatpak again")
+            verify(playWithRow().activeFocus)
+            openThePicker()
+            keyClick(Qt.Key_Up)
+            const k = answerSpy.count
+            keyClick(Qt.Key_Return)                     // the .play, for Play below
+            tryCompare(answerSpy, "count", k + 1)
+            tryVerify(() => !picker().shown && playWithRow().activeFocus, 2000)
+            keyClick(Qt.Key_Escape)                     // opened from the card: Back returns to it
+            tryVerify(() => tc.shell.currentPage !== "gameOptions", 2000)
+            tryVerify(() => find("recentRow").activeFocus, 2000)
             focusOnTheCard()
             runRow("play")
             tryCompare(launchSpy, "count", 1)
             compare(launchSpy.signalArguments[0][1], play, "Play launches the chosen one")
+            compare(Notifications.model.count, 0, "no toast on the way")
+        }
+
+        function test_back_from_the_picker_stores_nothing_and_accept_on_the_current_one_closes() {
+            start()
+            link()
+            openOptionsFromTheCard()
+            openThePicker()
+            keyClick(Qt.Key_Up)
+            const n = answerSpy.count
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !picker().shown && playWithRow().activeFocus, 2000, "Back closes it, focus on Play with")
+            compare(tc.shell.currentPage, "gameOptions", "Back closed the picker, not the page")
+            wait(50)
+            compare(answerSpy.count, n, "Back stores nothing")
+            compare(game().launch, racer)
+            openThePicker()
+            keyClick(Qt.Key_Return)                     // the Flatpak, in use already
+            tryVerify(() => !picker().shown && playWithRow().activeFocus, 2000)
+            compare(answerSpy.count, n, "nothing to store")
+        }
+
+        function test_a_refused_choice_stays_open_with_its_caption_and_no_toast() {
+            start()
+            link()
+            openOptionsFromTheCard()
+            openThePicker()
+            Library.mockFailInstallationCalls(["SetPreferredInstallation"])
+            keyClick(Qt.Key_Up)
+            const n = answerSpy.count
+            keyClick(Qt.Key_Return)
+            tryCompare(answerSpy, "count", n + 1)
+            compare(answerSpy.signalArguments[n][1], "failed")
+            const caption = findChild(picker(), "playWithError")
+            tryVerify(() => caption.visible, 2000)
+            compare(caption.text, "The choice could not be saved. Try again.")
+            verify(picker().shown && pickerRow(play).activeFocus, "it stays open on the row")
+            verify(pickerRow(racer).current, "nothing changed")
+            wait(100)
+            compare(Notifications.model.count, 0, "the caption, no toast")
+            Library.mockFailInstallationCalls([])
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !picker().shown, 2000, "a second try stores it")
+            tryVerify(() => game().launch === play, 2000)
+        }
+
+        // The game page's gear opens the same page; Back returns to the gear.
+        function test_the_gear_of_a_game_with_two_installations() {
+            start()
+            link()
+            tc.shell.openPage("appDetail", { id: racer })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            const gear = find("detail_options")
+            tryVerify(() => gear && gear.visible, 2000, "two installations: the gear")
+            tryVerify(() => find("detailPrimary").activeFocus, 2000)
+            keyClick(Qt.Key_Right)
+            verify(gear.activeFocus, "Right from Play to the gear")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => playWithRow().activeFocus, 2000)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => gear.activeFocus, 2000, "Back returns to the gear")
         }
 
         function test_separate_splits_the_game_again() {
@@ -212,7 +360,8 @@ Item {
             tryCompare(answerSpy, "count", n + 1)
             compare(answerSpy.signalArguments[n][1], "invalid")
             tryVerify(() => Notifications.model.count > 0)
-            compare(Notifications.model.get(0).text, "Could not change Turbo Racer. Try again.")
+            compare(Notifications.model.get(0).text, "Could not change Turbo Racer")
+            compare(Notifications.model.get(0).detail, "Try again.", "the next step is the detail line")
             focusOnTheCard()
         }
 
@@ -260,7 +409,7 @@ Item {
             verify(tc.shell.heroRunning, "the hero")
             compare(find("homePlay").text, "Resume")
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["close", "details", "activity"], "no Play, and the game cannot change while it runs")
+            compare(rowIds(), ["close", "details", "gameOptions", "activity"], "no Play, and the game cannot change while it runs")
             keyClick(Qt.Key_Escape)
             focusOnTheCard()
             keyClick(Qt.Key_Up)
@@ -273,7 +422,7 @@ Item {
             wait(50)                                    // the Return that opened it is released
             keyClick(Qt.Key_Menu)
             compare(menu().title, "Turbo Racer")
-            compare(rowIds(), ["close", "details", "activity"], "the Games card too")
+            compare(rowIds(), ["close", "details", "gameOptions", "activity"], "the Games card too")
             keyClick(Qt.Key_Escape)
         }
 
@@ -302,6 +451,35 @@ Item {
             compare(find("homePlay").text, "Resume")
         }
 
+        // While an installation runs (or closes), Play with cannot change which one Play uses: the row is dimmed and
+        // Accept says why (the Shell's rule, Page.itemRunState); the game closed, it opens the picker again.
+        function test_play_with_is_dimmed_while_an_installation_runs() {
+            runningFromThePlay()
+            openOptionsFromTheCard()
+            verify(playWithRow().dimmed, "dimmed while the .play runs")
+            compare(playWithRow().value, "Flatpak")
+            const n = answerSpy.count
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Notifications.model.count > 0, 2000, "Accept says why")
+            compare(Notifications.model.get(0).text, "Close the game to change this.")
+            verify(!picker() || !picker().shown, "no picker")
+            verify(playWithRow().activeFocus)
+            Session.mockReset()
+            tryVerify(() => !playWithRow().dimmed, 2000, "the game has gone")
+            openThePicker()
+            keyClick(Qt.Key_Escape)
+            compare(answerSpy.count, n)
+            DeviceSettings.language = "tr"
+            Session.launch("play.com.example.racer", "p2")
+            tryVerify(() => playWithRow().dimmed, 2000)
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Notifications.model.count > 0, 2000)
+            compare(Notifications.model.get(0).text, "Değiştirmek için oyunu kapatın.")
+            compare(playWithRow().detail, "2 kurulum")
+        }
+
         function test_resume_brings_back_the_running_installation_and_starts_no_second() {
             const instance = runningFromThePlay()
             const app = createTemporaryObject(appComponent, host, { pid: Session.mockPidOf(instance) })
@@ -317,7 +495,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => find("recentRow").activeFocus, 2000)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["resume", "close", "details", "activity"])
+            compare(rowIds(), ["resume", "close", "details", "gameOptions", "activity"])
             const n = launchedSpy.count
             keyClick(Qt.Key_Return)                     // Resume
             tryVerify(() => app.activeFocus, 2000, "the .play's window is back")
@@ -358,11 +536,25 @@ Item {
                     grabImage(tc.shell).save(shotsDir + "/137-installations-question-" + tag + ".png")
                     keyClick(Qt.Key_Escape)
                     link()
-                    runRow("installations")             // the list, the .play checked
-                    tryVerify(() => menu().opacity >= 1, 2000)
+                    Library.setPreferredInstallation(racer, play)
+                    tryVerify(() => game().launch === play, 2000)
+                    openOptionsFromTheCard()            // Play with and Compatibility (Opt-multi)
+                    tryVerify(() => compatRow().visible && compatRow().value !== "", 2000)
                     settle()
-                    grabImage(tc.shell).save(shotsDir + "/137-installations-menu-" + tag + ".png")
+                    grabImage(tc.shell).save(shotsDir + "/1684-options-multi-" + tag + ".png")
+                    openThePicker()                     // the installations, the .play checked (Pick-multi)
+                    settle()
+                    grabImage(tc.shell).save(shotsDir + "/1684-picker-multi-" + tag + ".png")
                     keyClick(Qt.Key_Escape)
+                    tryVerify(() => !picker().shown && playWithRow().activeFocus, 2000)
+                    Session.launch("play.com.example.racer", "p2")
+                    tryVerify(() => playWithRow().dimmed, 2000)
+                    settle()
+                    grabImage(tc.shell).save(shotsDir + "/1684-options-running-" + tag + ".png")
+                    Session.mockReset()
+                    tryVerify(() => !playWithRow().dimmed, 2000)
+                    keyClick(Qt.Key_Escape)
+                    tryVerify(() => find("recentRow").activeFocus, 2000)
                     keyClick(Qt.Key_Menu)               // the linked game's rows
                     tryVerify(() => menu().opacity >= 1, 2000)
                     settle()

@@ -2,7 +2,8 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// A .play game's Compatibility page (RUY-905, 05 §6.2): the game page's Compatibility row opens it; the Runner
+// A .play game's Compatibility page (RUY-905, 05 §6.2): the Compatibility row of the game's options page opens it
+// (RUY-1684: the row moved there from the game page's Manage, below Play with; the game page's gear opens the page); the Runner
 // row stores the signed-in profile's choice at once (Package default, Bundled only with a bundled copy,
 // System) and the rows below preview it (Starts with, Tested with, the Versions). After a crash on the system
 // runner "Try the bundled runner" comes first; a refusal and a choice that falls back are worded by Library1's
@@ -68,21 +69,25 @@ Item {
             tryCompare(Library, "profile", "p1")
         }
 
-        // The game page, with the focus moved down to its Compatibility row.
-        function openGamePage() {
+        // The game page, then its gear: the game options page, whose only row (Compatibility) has the focus.
+        function openOptions() {
             tc.shell.openPage("appDetail", { id: tc.hopper })
             tryCompare(tc.shell, "currentPage", "appDetail")
-            const row = find("detailCompatRow")
-            tryVerify(() => row.visible, 2000, "a .play game has the row")
-            for (let i = 0; i < 20 && !row.activeFocus; ++i)
-                keyClick(Qt.Key_Down)
-            verify(row.activeFocus, "Down reaches Compatibility")
+            const gear = find("detail_options")
+            tryVerify(() => gear && gear.visible, 2000, "a .play game with a runner has the gear")
+            tryVerify(() => find("detailPrimary").activeFocus, 2000, "Play has the focus")
+            keyClick(Qt.Key_Right)
+            verify(gear.activeFocus, "Right moves to the gear")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            const row = find("gameCompatRow")
+            tryVerify(() => row.visible && row.activeFocus, 2000, "the page opens on Compatibility")
             return row
         }
 
-        // The page, opened from the game page's row; waits for Library1's answers.
+        // The page, opened from the options page's row; waits for Library1's answers.
         function openCompat() {
-            openGamePage()
+            openOptions()
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "playCompatibility")
             const page = find("page_playCompatibility")
@@ -107,12 +112,32 @@ Item {
             return out
         }
 
-        function test_the_row_sits_above_permissions_and_back_returns_to_it() {
+        // The game page's gear sits after Play; Down from it goes on to the trust row. The options page of a .play game
+        // has Compatibility only (no Play with: one installation); Back from the Compatibility page returns to the row,
+        // Back from the options page to the gear (RUY-1684).
+        function test_the_row_is_on_the_options_page_and_back_returns_to_it() {
             signIn()
-            const row = openGamePage()
-            tryCompare(row, "value", "Package default", 2000, "the stored choice's word")
+            tc.shell.openPage("appDetail", { id: tc.hopper })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            const gear = find("detail_options")
+            tryVerify(() => gear && gear.visible && find("detailPrimary").activeFocus, 2000)
+            compare(find("detailPermissionsRow").visible, true, "Manage keeps Permissions")
+            keyClick(Qt.Key_Right)
+            verify(gear.activeFocus)
             keyClick(Qt.Key_Down)
-            verify(find("detailPermissionsRow").activeFocus, "Permissions comes after Compatibility")
+            verify(find("detailTrustRow").activeFocus, "Down from the gear: the trust row")
+            keyClick(Qt.Key_Up)
+            verify(find("detailPrimary").activeFocus, "Up enters the buttons on Play")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            const row = find("gameCompatRow")
+            tryVerify(() => row.visible && row.activeFocus, 2000, "the page opens on Compatibility")
+            compare(row.label, "Compatibility")
+            tryCompare(row, "value", "Package default", 2000, "the stored choice's word")
+            verify(!find("playWithRow").visible, "one installation: no Play with")
+            keyClick(Qt.Key_Down)
+            verify(row.activeFocus, "the only row")
             keyClick(Qt.Key_Up)
             verify(row.activeFocus)
             keyClick(Qt.Key_Return)
@@ -122,16 +147,34 @@ Item {
             compare(page.title, "Star Hopper")
             tryVerify(() => find("compatRunner").activeFocus, 2000, "the Runner row has the focus")
             keyClick(Qt.Key_Escape)
-            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryCompare(tc.shell, "currentPage", "gameOptions")
             tryVerify(() => row.activeFocus, 2000, "Back returns to the Compatibility row")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => find("detail_options").activeFocus, 2000, "Back from the options page returns to the gear")
         }
 
-        function test_a_plain_game_has_no_compatibility_row() {
-            signIn()
-            tc.shell.openPage("appDetail", { id: "flatpak:org.example.Puzzle" })
+        function noGear(id, why) {
+            tc.shell.openPage("appDetail", { id: id })
             tryCompare(tc.shell, "currentPage", "appDetail")
-            wait(100)
-            verify(!find("detailCompatRow").visible)
+            tryVerify(() => find("detailPrimary") && find("detailPrimary").activeFocus, 2000)
+            compare(find("detail_options"), null, why + ": no gear")
+            verify(!GameOptions.has(Library.item(id)), why)
+            verify(tc.shell.gameRows(id).every(r => r.id !== "gameOptions"), why + ": no Game options in the card's menu")
+            tc.shell.closePage()
+            tryVerify(() => find("page_appDetail") === null, 3000, "the page has gone")
+        }
+
+        // A plain Flatpak game (one installation) and a native .play game (no runner, no refusal) have nothing to set:
+        // no gear, and no Game options in the card's menu.
+        function test_a_game_with_nothing_to_set_has_no_gear() {
+            signIn()
+            const ids = tc.shell.gameRows(tc.hopper).map(r => r.id)
+            compare(ids.indexOf("gameOptions"), ids.indexOf("details") + 1, "the .play game with a runner: Game options after Details")
+            noGear("flatpak:org.example.Puzzle", "a plain Flatpak")
+            Library.mockSetResolution(tc.hopper, "package", {})       // the launcher resolves no runner: a native game
+            tryVerify(() => (Library.item(tc.hopper).playRunner ?? "") === "", 2000)
+            noGear(tc.hopper, "a native .play game")
         }
 
         function test_the_rows_preview_the_package_default_and_focus_walks_them_in_order() {
@@ -168,8 +211,8 @@ Item {
             keyClick(Qt.Key_Down)
             verify(find("compatStartsWith").activeFocus)
             keyClick(Qt.Key_Left)                        // Left on a fact closes the page
-            tryCompare(tc.shell, "currentPage", "appDetail")
-            tryVerify(() => find("detailCompatRow").activeFocus, 2000)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => find("gameCompatRow").activeFocus, 2000)
         }
 
         function storedChoice() {
@@ -215,9 +258,9 @@ Item {
             tryCompare(find("page_playCompatibility"), "saving", "")
             compare(storedChoice(), "bundled")
             keyClick(Qt.Key_Escape)
-            tryCompare(tc.shell, "currentPage", "appDetail")
-            tryVerify(() => find("detailCompatRow").activeFocus, 2000)
-            compare(find("detailCompatRow").value, "Bundled", "the game page's row reads the change")
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => find("gameCompatRow").activeFocus, 2000)
+            compare(find("gameCompatRow").value, "Bundled", "the options page's row reads the change")
         }
 
         // The package's bundled copy is what the bundled choice gets; without one Library1 answers the package
@@ -334,7 +377,7 @@ Item {
         function test_the_unreachable_runner_row_does_not_change() {
             Library.mockFailRunnerCalls(["get", "resolve"])
             signIn()
-            openGamePage()
+            openOptions()
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "playCompatibility")
             tryVerify(() => find("page_playCompatibility").failed, 2000)
@@ -389,7 +432,7 @@ Item {
         function test_unreachable_library_offers_try_again() {
             Library.mockFailRunnerCalls(["get", "resolve"])
             signIn()
-            openGamePage()
+            openOptions()
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "playCompatibility")
             const page = find("page_playCompatibility")
@@ -466,7 +509,7 @@ Item {
             keyClick(Qt.Key_Right)                       // back to Package default
             tryCompare(find("page_playCompatibility"), "saving", "")
             keyClick(Qt.Key_Escape)
-            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryCompare(tc.shell, "currentPage", "gameOptions")
             crashedLastTime()
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "playCompatibility")
@@ -474,7 +517,7 @@ Item {
             settle()
             grabImage(tc.shell).save(dir + "compat-crash-" + lang + ".png")
             keyClick(Qt.Key_Escape)
-            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryCompare(tc.shell, "currentPage", "gameOptions")
             // The system runner can't be used: the answer is the package default, flagged.
             Library.mockSetResolution(tc.hopper, "system", { playRunner: "proton-ge GE-Proton10-9", playRunnerSource: "bundled",
                                                              playRunnerTested: "GE-Proton10-9", playFallback: true })
@@ -497,7 +540,7 @@ Item {
             settle()
             grabImage(tc.shell).save(dir + "compat-nextstart-" + lang + ".png")
             keyClick(Qt.Key_Escape)
-            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryCompare(tc.shell, "currentPage", "gameOptions")
             Session.mockReset()
             Library.mockFailRunnerCalls(["get", "resolve"])
             keyClick(Qt.Key_Return)
@@ -505,6 +548,32 @@ Item {
             tryVerify(() => find("compatRetry").activeFocus, 2000)
             settle()
             grabImage(tc.shell).save(dir + "compat-unreachable-" + lang + ".png")
+        }
+
+        // The gear on a .play game's page and its options page (Compatibility only, RUY-1684): both sizes, both languages.
+        function test_zz_screenshots_options_data() {
+            return [{ tag: "1080p-en", lang: "en", w: 1920, h: 1080 }, { tag: "1080p-tr", lang: "tr", w: 1920, h: 1080 },
+                    { tag: "720p-en", lang: "en", w: 1280, h: 720 }, { tag: "720p-tr", lang: "tr", w: 1280, h: 720 }]
+        }
+        function test_zz_screenshots_options(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            signIn()
+            tc.shell.openPage("appDetail", { id: tc.hopper })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => find("detail_options") && find("detailPrimary").activeFocus, 2000)
+            keyClick(Qt.Key_Right)
+            verify(find("detail_options").activeFocus)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/1684-play-gear-" + data.tag + ".png")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => find("gameCompatRow").activeFocus && find("gameCompatRow").value !== "", 2000)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/1684-options-play-" + data.tag + ".png")
         }
 
         // The shots runner picks the functions that save to `shotsDir + "/` themselves (dev.ps1).

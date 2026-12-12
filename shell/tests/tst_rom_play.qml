@@ -303,7 +303,7 @@ Item {
             compare(itemSpy.signalArguments[2][2], "already-running")
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
             verify(!tc.shell.launching)
-            compare(toastTexts().filter(t => t.indexOf("already running") >= 0), [])
+            compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
 
         // The app PlayWith names is still closing (T-458): nothing starts, the toast names the app.
