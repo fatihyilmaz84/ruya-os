@@ -98,6 +98,19 @@ Item {
             compare(c.width, 480 - (24 + 48 + 24) - 24)
         }
 
+        // The titles are one short sentence with no full stop (04 section 6): a next step is the detail line. The
+        // words around the name stay within 26 characters (the longest shipped one, in Turkish, is 25).
+        function test_titles_are_one_short_sentence() {
+            for (const lang of ["en", "tr"]) {
+                useLanguage(lang)
+                for (const format of titles()) {
+                    verify(format.indexOf("%1") >= 0, lang + ": the title names a thing: " + format)
+                    verify(format.indexOf(".") < 0, lang + ": no full stop in a title: " + format)
+                    verify(format.length - 2 <= 26, lang + ": the words around the name stay short: " + format)
+                }
+            }
+        }
+
         // Every shipped title with a 30-character name, in both languages, at both sizes, in both cards. The card
         // keeps the words around the name whole and cuts the end of the name, which keeps at least 8 characters in
         // the card (5 of 30 capital Ws) and 4 in the compact card. Where the compact card cannot give even 4 (the words around the name
