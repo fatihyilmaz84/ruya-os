@@ -4953,14 +4953,19 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+77"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+79"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-1"/>
         <source>Toggle</source>
         <translation>Toggle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Open</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7117,7 +7122,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+27"/>
+        <location filename="../qml/StorePage.qml" line="+31"/>
         <source>Store</source>
         <translation>Store</translation>
     </message>
@@ -7195,7 +7200,12 @@ This can&apos;t be undone.</translation>
         <translation>Search results</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+46"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No apps found for &quot;%1&quot;</source>
         <translation>No apps found for &quot;%1&quot;</translation>
     </message>

@@ -73,8 +73,10 @@ FocusScope {
     readonly property bool busy: source !== null && source.busy
     property string errorText: ""
 
-    // A names what Accept does where the focus is: Select on an app row, Toggle on "Use for all profiles".
-    readonly property var modalHints: [{ action: "accept", text: toggleRow.activeFocus ? qsTr("Toggle") : qsTr("Select") },
+    // A names what Accept does where the focus is: Select on an app row, Open on "Find more apps in the Store" (it opens
+    // a page), Toggle on "Use for all profiles".
+    readonly property var modalHints: [{ action: "accept", text: toggleRow.activeFocus ? qsTr("Toggle")
+                                                               : storeRow.activeFocus ? qsTr("Open") : qsTr("Select") },
                                        { action: "back", text: qsTr("Close") }]
 
     // The picker closed, whatever closed it (Back too).

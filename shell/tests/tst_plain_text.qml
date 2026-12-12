@@ -330,8 +330,8 @@ Item {
             keyClick(Qt.Key_Up)
             verify(find("storeSearch").activeFocus)
             find("storeSearchEntry").accepted(tc.hostile)
-            tryVerify(() => find("storeNoResults") !== null && find("storeNoResults").visible, 3000, "no result for the query")
-            expectPlain(find("storeNoResults"), tc.hostile, 1, "Store search message")
+            tryVerify(() => find("storeMessage") !== null && find("storeMessage").visible, 3000, "no result for the query")
+            expectPlain(find("storeMessage"), tc.hostile, 1, "Store search message")
         }
 
         // --- services' own text: a toast, and the controls that show device, sound-theme and wallpaper names ---

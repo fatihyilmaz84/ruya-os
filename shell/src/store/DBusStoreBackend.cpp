@@ -226,7 +226,7 @@ void DBusStoreBackend::search(const QString &query, bool gamepadOnly, uint limit
         const QDBusMessage reply = w->reply();
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
             qWarning("ruya-shell: Store1 Search failed: %s", qPrintable(reply.errorMessage()));
-            acceptSearch(query, gamepadOnly, request); // a failure is an outcome too
+            failSearch(query, gamepadOnly, request);
             return;
         }
         deliverSearch(query, gamepadOnly, request, parseApps(reply.arguments().constFirst().value<QDBusArgument>()));

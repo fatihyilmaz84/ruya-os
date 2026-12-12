@@ -242,6 +242,7 @@ void MockStoreBackend::reset()
     m_finishedJobs.clear();
     m_dataDeleted.clear();
     m_searchReplyMs = 0;
+    m_catalogueFails = false;
     m_permissionsAdmin = true;
     m_permissionsDelayMs = 0;
     m_permissionReads = 0;
@@ -479,7 +480,10 @@ void MockStoreBackend::searchAfter(const QString &query, bool gamepadOnly, uint 
     ++m_pendingReplies;
     QTimer::singleShot(ms, this, [this, query, gamepadOnly, request, out] {
         --m_pendingReplies;
-        deliverSearch(query, gamepadOnly, request, out);
+        if (m_catalogueFails && query.isEmpty() && !gamepadOnly)
+            failSearch(query, gamepadOnly, request);
+        else
+            deliverSearch(query, gamepadOnly, request, out);
     });
 }
 

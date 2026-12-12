@@ -259,7 +259,7 @@ Item {
             compare(storeRow.kind, "page")
             keyClick(Qt.Key_Down)
             compare(focusedApp(), "store")
-            compare(hintVerbs(), "accept Select|back Close")
+            tryVerify(() => hintVerbs() === "accept Open|back Close", 2000, "the Store row opens a page: " + hintVerbs())
             keyClick(Qt.Key_Return)
             tryVerify(() => !picker().shown, 2000, "the picker closes")
             tryCompare(tc.shell, "currentPage", "storeSystem")
@@ -274,6 +274,28 @@ Item {
         }
 
         // ---- The picker ----
+
+        // RUY-1706: A names what Accept does on each row: Select on an app, Open on "Find more apps in the Store" (it opens
+        // a page), Toggle on "Use for all profiles".
+        function test_the_hint_names_what_accept_does_on_each_row() {
+            start()
+            openOptions(tc.kartId)
+            const p = openPicker()
+            compare(focusedApp(), tc.mednafen)
+            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "an app row: " + hintVerbs())
+            keyClick(Qt.Key_Down)
+            compare(focusedApp(), "store")
+            tryVerify(() => hintVerbs() === "accept Open|back Close", 2000, "the Store row: " + hintVerbs())
+            keyClick(Qt.Key_Down)
+            compare(focusedApp(), "toggle")
+            tryVerify(() => hintVerbs() === "accept Toggle|back Close", 2000, "the toggle: " + hintVerbs())
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            compare(focusedApp(), tc.mednafen)
+            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "an app row again: " + hintVerbs())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !p.shown)
+        }
 
         function test_the_picker_lists_the_default_first_and_opens_on_the_current_row() {
             start()
@@ -312,7 +334,7 @@ Item {
             tryVerify(() => hintVerbs() === "accept Toggle|back Close", 2000, "the toggle names its verb: " + hintVerbs())
             keyClick(Qt.Key_Up)
             compare(focusedApp(), "store")
-            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "the Store row selects again: " + hintVerbs())
+            tryVerify(() => hintVerbs() === "accept Open|back Close", 2000, "the Store row opens a page: " + hintVerbs())
             keyClick(Qt.Key_Up)
             compare(focusedApp(), tc.duck, "Up from the Store row: the last app")
             keyClick(Qt.Key_Escape)

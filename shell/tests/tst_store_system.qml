@@ -85,7 +85,7 @@ Item {
             verify(grid().activeFocus)
             verify(!findChild(view(), "storeToolbar").visible, "no toolbar")
             verify(!findChild(view(), "storeRows").visible, "no rows")
-            verify(!findChild(view(), "storeNoResults").visible)
+            verify(!findChild(view(), "storeMessage").visible)
             verify(!tc.shell.navShown, "a detail page: no section nav")
             compare(Store.mockSearchCount(), searches, "no service call: the catalogue the shell holds")
             compare(Store.controllerFilter, "any", "the controller filter is not touched")
@@ -107,7 +107,7 @@ Item {
             tryVerify(() => card(tc.mednafen) && card(tc.mednafen).focused, 2000)
             Store.mockSetMinApiLevel(tc.mednafen, 1)
             tryVerify(() => view().gridIds.length === 0, 2000, "needs a newer API level: not listed")
-            const empty = findChild(view(), "storeNoResults")
+            const empty = findChild(view(), "storeMessage")
             verify(empty.visible)
             compare(empty.text, "No apps for Super Nintendo yet.")
             closeView()
@@ -119,13 +119,67 @@ Item {
             openView("n64", "Nintendo 64")
             compare(view().title, "Apps that play Nintendo 64")
             compare(grid().count, 0)
-            const empty = findChild(view(), "storeNoResults")
+            const empty = findChild(view(), "storeMessage")
             verify(empty.visible)
             compare(empty.text, "No apps for Nintendo 64 yet.")
             verify(view().activeFocus, "the focus stays in the view")
             compare(view().hints.map(h => h.action), ["back"], "nothing to select: B only")
             closeView()
             tryVerify(() => find("homePlay").activeFocus, 2000, "Back still leaves it")
+        }
+
+        // RUY-1706: before the first read of the catalogue ended the view says "Loading…", not that no app plays the
+        // system; after an empty answer it says "No apps for %1 yet.".
+        function test_the_view_says_loading_until_the_first_read_ended() {
+            start()
+            Store.mockCatalogueUnread()
+            Store.mockCatalogueDelayed(1500)
+            compare(Store.catalogueRead, false)
+            openView("n64", "Nintendo 64")
+            const message = findChild(view(), "storeMessage")
+            verify(message.visible, "the loading line shows")
+            compare(message.text, "Loading…")
+            compare(view().hints.map(h => h.action), ["back"], "nothing to select yet: B only")
+            verify(view().activeFocus, "the focus stays in the view")
+            tryCompare(Store, "catalogueRead", true, 5000)
+            tryVerify(() => message.text === "No apps for Nintendo 64 yet.", 2000, "the empty answer: " + message.text)
+            verify(message.visible)
+            closeView()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Back still leaves it")
+        }
+
+        // A failed first read is an outcome too: the view does not wait for ever.
+        function test_a_failed_first_read_ends_the_loading_line() {
+            start()
+            Store.mockCatalogueUnread()
+            Store.mockCatalogueFails(true)
+            Store.mockCatalogueDelayed(700)
+            openView("n64", "Nintendo 64")
+            const message = findChild(view(), "storeMessage")
+            compare(message.text, "Loading…")
+            tryCompare(Store, "catalogueRead", true, 5000)
+            tryVerify(() => message.text === "No apps for Nintendo 64 yet.", 2000, "the failure: " + message.text)
+            closeView()
+        }
+
+        // RUY-1706: a long system name in the title stays inside the safe area (it elides at its right edge). The longest
+        // name of systems.toml, in Turkish, at 720p.
+        function test_a_long_system_name_stays_inside_the_safe_area() {
+            DeviceSettings.language = "tr"
+            start()
+            openView("snes", "Super Nintendo Entertainment System")
+            const title = findChild(view(), "pageTitle")
+            const full = "Super Nintendo Entertainment System oynatan uygulamalar"
+            compare(view().title, full, "the page's title is whole")
+            const margin = host.width * Theme.safeArea
+            // The page slides in: measure where it has settled.
+            tryVerify(() => Math.abs(title.mapToItem(tc.shell, 0, 0).x - margin) < 0.5, 2000, "starts at the safe area's left edge")
+            const left = title.mapToItem(tc.shell, 0, 0).x
+            verify(title.text !== full && title.text.endsWith("\u2026") && full.startsWith(title.text.slice(0, -1)),
+                   "too long for the room: elided at the right edge: " + title.text)
+            verify(left + title.contentWidth <= host.width - margin + 0.5,
+                   "ends inside the safe area: " + (left + title.contentWidth) + " <= " + (host.width - margin))
+            closeView()
         }
 
         // Over the Store section: the section's controller filter, its search and its results stay as they were, and
@@ -185,9 +239,18 @@ Item {
             wait(700)
             grabImage(tc.shell).save(shotsDir + "/store-system" + at)
             closeView()
+            Store.mockCatalogueUnread()
+            Store.mockCatalogueDelayed(6000)
             openView("n64", "Nintendo 64")
             wait(700)
+            grabImage(tc.shell).save(shotsDir + "/store-system-loading" + at)
+            tryCompare(Store, "catalogueRead", true, 10000)
+            wait(700)
             grabImage(tc.shell).save(shotsDir + "/store-system-empty" + at)
+            closeView()
+            openView("snes", "Super Nintendo Entertainment System")
+            wait(700)
+            grabImage(tc.shell).save(shotsDir + "/store-system-long" + at)
         }
     }
 }

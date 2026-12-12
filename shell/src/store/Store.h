@@ -27,6 +27,10 @@ class Store : public QObject
 
     // The whole catalogue (search("")), with the installed flags kept current.
     Q_PROPERTY(QVariantList catalogue READ catalogue NOTIFY catalogueChanged)
+    // False until the first read of the whole catalogue has ended (answered, or failed: the catalogue stays empty then),
+    // true from then on, the service's later loss included (RUY-1706: the view by system shows "Loading…" until then,
+    // not "No apps for <system> yet.").
+    Q_PROPERTY(bool catalogueRead READ isCatalogueRead NOTIFY catalogueReadChanged)
     // "any" (default) or "gamepad": which apps search() asks the service for (controller "full" or
     // "partial" only). The catalogue stays whole; changing the filter repeats the last search.
     Q_PROPERTY(QString controllerFilter READ controllerFilter WRITE setControllerFilter NOTIFY controllerFilterChanged)
@@ -61,6 +65,7 @@ public:
         ++m_catalogueReads;
         return m_catalogue;
     }
+    bool isCatalogueRead() const { return m_catalogueRead; }
     QVariantList installed() const { return m_installed; }
     QVariantList results() const { return m_results; }
     QVariantMap jobs() const { return m_jobs; }
@@ -156,6 +161,11 @@ public:
     // after ms, and how many such replies are still due.
     Q_INVOKABLE void mockInstalledDelayed(int ms);
     Q_INVOKABLE void mockCatalogueDelayed(int ms);
+    // The shell as it starts, before the service answered the first read of the catalogue (`catalogueRead` false until
+    // a read ends; the records already held stay), and: every later read of the whole catalogue fails, until mockReset
+    // (RUY-1706).
+    Q_INVOKABLE void mockCatalogueUnread();
+    Q_INVOKABLE void mockCatalogueFails(bool fails);
     Q_INVOKABLE int mockPendingReplies() const;
     Q_INVOKABLE int mockSearchCount() const;
     Q_INVOKABLE void mockCatalogChanged();
@@ -201,6 +211,7 @@ public:
 
 signals:
     void catalogueChanged();
+    void catalogueReadChanged();
     void installedChanged();
     void resultsChanged();
     void jobsChanged();
@@ -225,6 +236,7 @@ signals:
 
 private:
     void setAvailable(bool available);
+    void setCatalogueRead(bool read);
     QVariantList toList(const QList<AppInfo> &apps) const;
     // Puts the permissions of app into the record of the same id in list; whether it changed.
     bool mergeDetails(QVariantList &list, const AppInfo &app) const;
@@ -251,4 +263,5 @@ private:
     QString m_lastQuery;
     bool m_gamepadOnly = false;
     bool m_available = false;
+    bool m_catalogueRead = false;
 };

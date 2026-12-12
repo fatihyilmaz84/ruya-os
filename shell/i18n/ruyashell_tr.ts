@@ -4939,14 +4939,19 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+77"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+79"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-1"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation>Aç</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7095,7 +7100,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+27"/>
+        <location filename="../qml/StorePage.qml" line="+31"/>
         <source>Store</source>
         <translation>Mağaza</translation>
     </message>
@@ -7173,7 +7178,12 @@ Bu geri alınamaz.</translation>
         <translation>Arama sonuçları</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+46"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>No apps found for &quot;%1&quot;</source>
         <translation>&quot;%1&quot; için uygulama bulunamadı</translation>
     </message>
