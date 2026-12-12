@@ -34,6 +34,11 @@ Item {
         property Shell shell: null
         property string usbRoot: ""
         property int lastBakes: -1
+        // The cap of a wait on work that runs off the GUI thread or on the disk: a picture's decode and
+        // its fade, the drive scan, a copy. A wait returns the moment its condition holds, so the cap
+        // costs nothing when green; 5 s ran out on a host busy with builds (RUY-1692: "the picture
+        // covers the backdrop" in test_home_over_a_wallpaper...).
+        readonly property int slowMs: 60000
 
         // True when the sheet's capture count has stopped changing: a late height change of the picker
         // (the owner sizes it a moment after it opens) re-bakes once through Qt.callLater, and that bake
@@ -158,7 +163,7 @@ Item {
 
         function setWallpaper(id) {
             DeviceSettings.wallpaper = id
-            tryVerify(() => find("wallpaperLayer").covering, 5000, "the picture covers the backdrop")
+            tryVerify(() => find("wallpaperLayer").covering, tc.slowMs, "the picture covers the backdrop")
         }
 
         function test_default_look_has_no_wallpaper() {
@@ -195,7 +200,7 @@ Item {
 
             const layer = find("wallpaperLayer")
             verify(layer.target.endsWith("/dusk.jpg"), layer.target)
-            tryVerify(() => layer.covering, 5000)
+            tryVerify(() => layer.covering, tc.slowMs)
             compare(layer.has, true)
             compare(find("backdrop").shown, false, "the blobs rest while the picture covers them")
             const shown = layer.front
@@ -262,7 +267,7 @@ Item {
             verify(tc.usbRoot.length > 0)
             Storage.mockPlugStick()
             // Only Wallpapers/ and Pictures/ one level deep, jpg/png/webp, within the limits.
-            tryVerify(() => Wallpapers.usbImages.length === 4, 5000)
+            tryVerify(() => Wallpapers.usbImages.length === 4, tc.slowMs)
             compare(Wallpapers.usbImages.map(e => e.name).join(","), "Bright,photo,sunset,tiny")
             for (const e of Wallpapers.usbImages)
                 compare(e.volume, "Ruya Stick")
@@ -293,7 +298,7 @@ Item {
             keyClick(Qt.Key_Return)
             compare(picker.mode, "usb")
             verify(picker.shown)
-            tryCompare(Wallpapers, "copyState", "idle", 5000)
+            tryCompare(Wallpapers, "copyState", "idle", tc.slowMs)
             compare(copySpy.count, 1, "one import, the second Accept did nothing")
             compare(copySpy.signalArguments[0][0], "ok")
 
@@ -318,12 +323,12 @@ Item {
             verify(grid.activeFocus)
             verify(find("wallpaperCurrent_" + w.id).visible)
             verify(toastTexts().includes("Wallpaper added"))
-            tryVerify(() => find("wallpaperLayer").covering, 5000)
+            tryVerify(() => find("wallpaperLayer").covering, tc.slowMs)
             verify(find("wallpaperLayer").target.endsWith(w.id.substring(5)))
 
             // Removing the drive keeps the copy.
             Storage.mockReset(false)
-            tryVerify(() => Wallpapers.usbImages.length === 0, 5000)
+            tryVerify(() => Wallpapers.usbImages.length === 0, tc.slowMs)
             tryVerify(() => !find("wallpaperAddUsb").visible)
             compare(Wallpapers.user.length, 1)
             compare(DeviceSettings.wallpaper, w.id)
@@ -350,7 +355,7 @@ Item {
             verify(!find("wallpaperAddUsb").visible, "no drive: no Add button")
             Wallpapers.mockPrepareUsbKind("root")
             Storage.mockPlugStick()
-            tryVerify(() => Wallpapers.usbImages.length === 2, 5000)
+            tryVerify(() => Wallpapers.usbImages.length === 2, tc.slowMs)
             compare(Wallpapers.usbImages.map(e => e.name).join(","), "alpha,Beta", "the root, by name; Documents/ and deeper are not looked into")
             tryVerify(() => find("wallpaperAddUsb").visible)
             find("wallpaperAddUsb").forceActiveFocus()
@@ -369,26 +374,26 @@ Item {
             compare(texts(), "accept:Select,back:Cancel", "library")
             tc.usbRoot = Wallpapers.mockPrepareUsb()
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             compare(picker.mode, "usb")
-            tryVerify(() => picker.entries.length > 0, 5000)    // the scan runs on a worker thread
+            tryVerify(() => picker.entries.length > 0, tc.slowMs)    // the scan runs on a worker thread
             compare(texts(), "accept:Select,back:Back", "drive with pictures")
             keyClick(Qt.Key_Escape)
             compare(picker.mode, "library")
             compare(texts(), "accept:Select,back:Cancel", "back in the library")
             Storage.mockReset(false)
-            tryVerify(() => Wallpapers.usbImages.length === 0, 5000)
+            tryVerify(() => Wallpapers.usbImages.length === 0, tc.slowMs)
             Wallpapers.mockPrepareUsbKind("empty")
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             compare(picker.mode, "usb")
-            tryVerify(() => picker.entries.length === 0, 5000)
+            tryVerify(() => picker.entries.length === 0, tc.slowMs)
             compare(texts(), "back:Back", "drive without pictures: only Back")
             keyClick(Qt.Key_Escape)
             compare(picker.mode, "library", "Back leaves")
@@ -400,7 +405,7 @@ Item {
             const grid = find("wallpaperGrid")
             Wallpapers.mockPrepareUsbKind("empty")
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             compare(Wallpapers.usbImages.length, 0)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
@@ -424,7 +429,7 @@ Item {
             keyClick(Qt.Key_Return)
             compare(picker.mode, "usb")
             Storage.mockReset(false)
-            tryCompare(picker, "mode", "library", 5000)
+            tryCompare(picker, "mode", "library", tc.slowMs)
             verify(!find("wallpaperAddUsb").visible)
             verify(grid.activeFocus)
         }
@@ -433,19 +438,19 @@ Item {
             const root = Wallpapers.mockPrepareUsb()
             const dir = root + "/Ruya Stick/Wallpapers/"
             Wallpapers.mockImportAny(dir + "huge.png", Theme.background)
-            tryCompare(copySpy, "count", 1, 5000)
+            tryCompare(copySpy, "count", 1, tc.slowMs)
             compare(copySpy.signalArguments[0][0], "too-large", "over 40 megapixels")
             Wallpapers.mockImportAny(dir + "broken.jpg", Theme.background)
-            tryCompare(copySpy, "count", 2, 5000)
+            tryCompare(copySpy, "count", 2, tc.slowMs)
             compare(copySpy.signalArguments[1][0], "unreadable")
             Wallpapers.mockImportAny(dir + "notes.txt", Theme.background)
-            tryCompare(copySpy, "count", 3, 5000)
+            tryCompare(copySpy, "count", 3, tc.slowMs)
             compare(copySpy.signalArguments[2][0], "unreadable")
             Wallpapers.mockImportAny(dir + "old.bmp", Theme.background)
-            tryCompare(copySpy, "count", 4, 5000)
+            tryCompare(copySpy, "count", 4, tc.slowMs)
             compare(copySpy.signalArguments[3][0], "unsupported", "a picture, but not jpg/png/webp")
             Wallpapers.mockImportAny(root + "/does-not-exist.jpg", Theme.background)
-            tryCompare(copySpy, "count", 5, 5000)
+            tryCompare(copySpy, "count", 5, tc.slowMs)
             compare(copySpy.signalArguments[4][0], "unreadable")
             compare(Wallpapers.user.length, 0, "nothing was stored")
             compare(Wallpapers.copyState, "idle")
@@ -454,7 +459,7 @@ Item {
         // The mock stick's pictures, listed (importFile takes only a listed path).
         function scanMock() {
             Wallpapers.scanUsb(["/run/media/mock/Ruya Stick"])
-            tryVerify(() => Wallpapers.usbImages.length === 4, 5000)
+            tryVerify(() => Wallpapers.usbImages.length === 4, tc.slowMs)
         }
         function listedPath(name) {
             return Wallpapers.usbImages.find(e => e.name === name).path
@@ -464,9 +469,9 @@ Item {
             Wallpapers.mockPrepareUsb()
             scanMock()
             Wallpapers.importFile(listedPath("photo"), Theme.background)
-            tryCompare(copySpy, "count", 1, 5000)
+            tryCompare(copySpy, "count", 1, tc.slowMs)
             Wallpapers.importFile(listedPath("photo"), Theme.background)
-            tryCompare(copySpy, "count", 2, 5000)
+            tryCompare(copySpy, "count", 2, tc.slowMs)
             compare(copySpy.signalArguments[1][0], "ok")
             compare(copySpy.signalArguments[1][1], copySpy.signalArguments[0][1])
             compare(Wallpapers.user.length, 1)
@@ -476,14 +481,14 @@ Item {
             const root = Wallpapers.mockPrepareUsb()
             scanMock()
             Wallpapers.importFile(root + "/Ruya Stick/Other/hidden.jpg", Theme.background)   // a picture, but not listed
-            tryCompare(copySpy, "count", 1, 5000)
+            tryCompare(copySpy, "count", 1, tc.slowMs)
             compare(copySpy.signalArguments[0][0], "unreadable")
             Wallpapers.importFile("C:/Windows/win.ini", Theme.background)
-            tryCompare(copySpy, "count", 2, 5000)
+            tryCompare(copySpy, "count", 2, tc.slowMs)
             compare(copySpy.signalArguments[1][0], "unreadable")
             compare(Wallpapers.user.length, 0)
             Wallpapers.importFile(listedPath("tiny"), Theme.background)
-            tryCompare(copySpy, "count", 3, 5000)
+            tryCompare(copySpy, "count", 3, tc.slowMs)
             compare(copySpy.signalArguments[2][0], "ok")
         }
 
@@ -517,7 +522,7 @@ Item {
             // Focus on the buttons: no ring on any tile (the highlighted tile keeps a hairline).
             Wallpapers.mockPrepareUsb()
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             verify(find("wallpaperAddUsb").activeFocus)
@@ -537,7 +542,7 @@ Item {
                 verify(img.visible, "visible whatever its status (" + img.status + "): " + id)
             }
             compare(find("wallpaperTileImage_").status, Image.Null, "the default look has no picture")
-            tryCompare(find("wallpaperTileImage_dusk"), "status", Image.Ready, 5000)
+            tryCompare(find("wallpaperTileImage_dusk"), "status", Image.Ready, tc.slowMs)
             verify(find("wallpaperTileImage_dusk").visible)
         }
 
@@ -613,7 +618,7 @@ Item {
             // The drive's pictures are rounded the same way.
             Wallpapers.mockPrepareUsb()
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
@@ -621,7 +626,7 @@ Item {
             compare(find("wallpaperPanel").layers !== undefined, true)
             // RUY-891: the mode flips before the drive's pictures are listed (an asynchronous scan);
             // under load the first USB tile does not exist yet when the mode reads "usb".
-            tryVerify(() => find("wallpaperTile_0") !== null, 5000, "the drive's first picture is listed")
+            tryVerify(() => find("wallpaperTile_0") !== null, tc.slowMs, "the drive's first picture is listed")
             compare(find("wallpaperTile_0").maskRadius, Theme.radiusM * u, "the USB grid is masked too")
             compare(find("wallpaperHairline_0").radius, Theme.radiusM * u, "the USB hairline")
             checkSmoothCut(find("wallpaperTileMask_0"), "a USB tile")
@@ -649,12 +654,12 @@ Item {
             openPicker()
             Wallpapers.mockPrepareUsb()
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             for (let i = 0; i < 2; ++i)
                 keyClick(Qt.Key_Down)
             verify(find("wallpaperAddUsb").activeFocus)
             Storage.mockReset(false)
-            tryVerify(() => !find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => !find("wallpaperAddUsb").visible, tc.slowMs)
             verify(find("wallpaperGrid").activeFocus, "focus is on the grid, not on a hidden button")
         }
 
@@ -671,14 +676,14 @@ Item {
             Wallpapers.mockFillUser(12)
             compare(Wallpapers.user.length, 12)
             Wallpapers.importFile(listedPath("photo"), Theme.background)
-            tryCompare(copySpy, "count", 1, 5000)
+            tryCompare(copySpy, "count", 1, tc.slowMs)
             compare(copySpy.signalArguments[0][0], "limit")
             compare(Wallpapers.user.length, 12)
 
             // In the picker: the message says what to do, and Delete makes room.
             openPicker()
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             const grid = find("wallpaperGrid")
             compare(grid.count, 19)
             for (let i = 0; i < 4; ++i)
@@ -691,11 +696,11 @@ Item {
             // RUY-1661: opening the picker and the plug each ask for a scan on a worker thread, and the
             // one from before the plug lands an empty list; Accept on an empty list does nothing, so the
             // hint stays "Choose a picture...". Wait for the drive's pictures, then for the answer.
-            tryVerify(() => find("wallpaperPicker").entries.length === 4, 5000, "the drive's pictures are listed")
+            tryVerify(() => find("wallpaperPicker").entries.length === 4, tc.slowMs, "the drive's pictures are listed")
             keyClick(Qt.Key_Return)
-            tryCompare(copySpy, "count", 2, 5000)
+            tryCompare(copySpy, "count", 2, tc.slowMs)
             compare(copySpy.signalArguments[1][0], "limit")
-            tryCompare(Wallpapers, "copyState", "idle", 5000)
+            tryCompare(Wallpapers, "copyState", "idle", tc.slowMs)
             compare(find("wallpaperPicker").mode, "usb", "stays on the drive's pictures")
             tryCompare(find("wallpaperMessage"), "text", "You can keep up to 12 wallpapers. Delete one first.")
             compare(find("wallpaperMessage").visible, true)
@@ -746,7 +751,7 @@ Item {
             verify(!DeviceSettings.isValidWallpaper("user:a/b.jpg"))
             verify(!DeviceSettings.isValidWallpaper("Dusk"))
             verify(!DeviceSettings.isValidWallpaper("aurora\n"),"RUY-709: a trailing line feed is not a wallpaper id")
-            tryVerify(() => find("wallpaperLayer").covering, 5000)
+            tryVerify(() => find("wallpaperLayer").covering, tc.slowMs)
         }
 
         function test_tiers_blur_on_pages_and_the_performance_tier_darkens() {
@@ -856,7 +861,7 @@ Item {
             tryVerify(() => layer.decoded === 2, 3000, "the new picture decodes while the old one still shows")
             verify(layer.decoded <= 2)
             tryVerify(() => layer.front !== first && layer.front.source.toString().endsWith("/aurora.jpg"), 3000)
-            tryCompare(layer, "decoded", 1, 5000)
+            tryCompare(layer, "decoded", 1, tc.slowMs)
             compare(first.source.toString(), "", "the old picture is released")
             compare(layer.covering, true, "never uncovered during the change")
             verify(layer.front.source.toString().endsWith("/aurora.jpg"))
@@ -925,7 +930,7 @@ Item {
             Theme.motionFactor = 1.0           // real time: the subject is a sample while the cross-fade runs (T-463; red on CI at 0.1)
             DeviceSettings.wallpaper = "dusk"
             const layer = find("wallpaperLayer")
-            tryCompare(layer, "covering", true, 5000)
+            tryCompare(layer, "covering", true, tc.slowMs)
             const dim = find("wallpaperDim")
             compare(dim.color, Theme.background)
             DeviceSettings.theme = "daylight"
@@ -1039,7 +1044,7 @@ Item {
                 verify(path.length > 0, "a picture was planted for " + i)
                 copySpy.clear()
                 Wallpapers.mockImportAny(path, Theme.background)
-                tryCompare(copySpy, "count", 1, 5000)
+                tryCompare(copySpy, "count", 1, tc.slowMs)
                 compare(copySpy.signalArguments[0][0], "ok", "the copy of name " + i + " succeeds")
                 const w = Wallpapers.user[Wallpapers.user.length - 1]
                 verify(wellFormed(w.name), "no lone surrogate in " + i)
@@ -1195,7 +1200,7 @@ Item {
             openPicker()
             Wallpapers.mockPrepareUsbKind("empty")
             Storage.mockPlugStick()
-            tryVerify(() => find("wallpaperAddUsb").visible, 5000)
+            tryVerify(() => find("wallpaperAddUsb").visible, tc.slowMs)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
@@ -1276,7 +1281,7 @@ Item {
             Wallpapers.mockPrepareUsb()
             Wallpapers.mockFillUser(5)
             Storage.mockPlugStick()
-            tryVerify(() => Wallpapers.usbImages.length === 4, 5000)
+            tryVerify(() => Wallpapers.usbImages.length === 4, tc.slowMs)
             keyClick(Qt.Key_Right)
             tryVerify(() => find("rowQuality").activeFocus)
             for (let i = 0; i < 4; ++i)
