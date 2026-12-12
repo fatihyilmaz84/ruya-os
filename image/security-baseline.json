@@ -138,6 +138,30 @@
       "interface": "org.ruyaos.GameData1",
       "member": "EntriesChanged",
       "reason": "ruya-library follows GameData1.EntriesChanged and reads the collection again (ADR-048 A12 point 10, RUY-1310): without it an imported ROM reaches Games only after a gamedata restart. ruya-gamedata runs as its own user, so Library1's default deny dropped the broadcast. A hint only: the service re-reads with ListEntries. Follower ruya-library: GameData1.conf lets it receive exactly this signal (signal_followers)."
+    },
+    {
+      "user": "ruya-gamedata",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/GameData1",
+      "interface": "org.ruyaos.GameData1",
+      "member": "EntriesChanged",
+      "reason": "The manager door follows GameData1.EntriesChanged and sends RomsManage.EntriesChanged (entry ids only, at most 500, else 'list again') to the admitted manager apps alone (ADR-048 A12.2 point 5, RUY-1677). ruya-gamedata runs as its own user, so Platform1's default deny would drop the broadcast. Follower ruya-platform: GameData1.conf lets it receive exactly this signal (signal_followers)."
+    },
+    {
+      "user": "ruya-gamedata",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/GameData1",
+      "interface": "org.ruyaos.GameData1",
+      "member": "JobChanged",
+      "reason": "The manager door follows GameData1.JobChanged(owner, job) and sends RomsManage.JobChanged, paced (at most two a second per job, the final state always) and rebuilt from the ManageJob table with the door's own mine, to the admitted manager apps alone (ADR-048 A12.2 points 1 and 5, RUY-1677). Same user reason. Follower ruya-platform (signal_followers)."
+    },
+    {
+      "user": "ruya-gamedata",
+      "destination": "org.ruyaos.Platform1",
+      "path": "/org/ruyaos/GameData1",
+      "interface": "org.ruyaos.GameData1",
+      "member": "ImportAvailableChanged",
+      "reason": "The manager door follows GameData1.ImportAvailableChanged(available) and sends RomsManage.ImportAvailableChanged to the admitted manager apps alone (ADR-048 A12.2 point 5, RUY-1677): a boolean, no drive named. Same user reason. Follower ruya-platform (signal_followers)."
     }
   ],
   "method_callers": {
@@ -160,7 +184,7 @@
       "methods": []
     },
     "ruya-platform": {
-      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow), the two GameData1 methods the ROM door forwards (RUY-1153; its caller in ruya-platform is RUY-1155) and the six GameData1 reads and the FixMatch the manager door forwards (ADR-048 A12.2, RUY-1366, RUY-1399; never a method GameData1.xml marks org.ruyaos.Caller); RUY-1154 adds its members here. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity), and so is GameData1.ListSystems (vm-roms-check.sh policy).",
+      "reason": "ADR-047 (owner, 2026-11-23; RUY-1137): the door every sandbox talks to runs as its own user and reaches an internal service only for what it forwards. Today that is Profiles1, read through ruya_profiles_client (fetch, follow), the two GameData1 methods the ROM door forwards (RUY-1153; its caller in ruya-platform is RUY-1155) and the six GameData1 reads, the FixMatch and the jobs' ListJobs, CancelJob and ImportAvailable the manager door forwards (ADR-048 A12.2, RUY-1366, RUY-1399, RUY-1677; never a method GameData1.xml marks org.ruyaos.Caller); RUY-1154 adds its members here. As this user an admin method of Profiles1, Store1 or Update1 is AccessDenied (vm-platform-check.sh identity), and so is GameData1.ListSystems (vm-roms-check.sh policy).",
       "methods": [
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListProfiles", "reason": "ruya_profiles_client::fetch: the kept profiles' ids (a removed profile's permissions go, RUY-1098). Answers id, display name, avatar colour, role and whether a PIN is set: never the PIN or its hash." },
         { "destination": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ListGuests", "reason": "ruya_profiles_client::fetch: the live temporary guests' ids (answers id, avatar colour and number)." },
@@ -174,7 +198,10 @@
         { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "GetSettings", "reason": "ADR-048 A12.8 (RUY-1366): the manager door's GetSettings forwards the console-wide Settings record (artwork b), rebuilt from its table." },
         { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "SetSetting", "reason": "ADR-048 A12.8, A12.2 point 1 (RUY-1366): the manager door's SetSetting, an admin's (the door's role gate runs before it forwards; GameData1 trusts this caller for it), sets one key of the Settings record. Writes gamedata's own settings.json, nothing else." },
         { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ListLocations", "reason": "ADR-048 A12.1 point 1 (RUY-1366): the manager door's ListLocations forwards the Location records (id, name, kind, present, entries, bytes, free), rebuilt from their table: no path, no volume." },
-        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "FixMatch", "reason": "ADR-048 A12.8, A12.2 point 1 (RUY-1399): the manager door's FixMatch, an admin's (the door's role gate runs before it forwards; GameData1 trusts this caller for it), corrects one entry's title or system (a set whole). Writes gamedata's own index and moves the entry's folder inside the collection; answers a status only." }
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "FixMatch", "reason": "ADR-048 A12.8, A12.2 point 1 (RUY-1399): the manager door's FixMatch, an admin's (the door's role gate runs before it forwards; GameData1 trusts this caller for it), corrects one entry's title or system (a set whole). Writes gamedata's own index and moves the entry's folder inside the collection; answers a status only." },
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ListJobs", "reason": "ADR-048 A12.2 point 1 (RUY-1677): the manager door's ListJobs, and its re-read when GameData1's name gets a new owner, read the import jobs as (owner profile, record) pairs; the door serves each rebuilt from the ManageJob table with its own mine and drops the owner. Answers job records (no path, mount, volume or profile id in them) and owner profile ids, never sent on to an app." },
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "CancelJob", "reason": "ADR-048 A12.2 point 1 (RUY-1677): the manager door's CancelJob(job, profile, admin). The actor is trusted from this caller only: the door passes the profile it identified the caller's connection as and whether Profiles1 names it an admin, never a value of the app's; GameData1 applies the owner rule to it. Cancels one import job; answers a status only." },
+        { "destination": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailable", "reason": "ADR-048 A12.1 (RUY-1677): the manager door's ImportAvailable, and its re-read when GameData1's name gets a new owner: whether a removable drive Import would take is mounted. Answers a boolean, never a drive's name or path." }
       ]
     }
   },
@@ -189,7 +216,10 @@
       { "sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "ProfileScanWanted", "follower": "ruya-session", "follower_name": "org.ruyaos.Session1", "reason": "library_feed: Library1.Rescan asks for a profile's Steam scan (RUY-1196)" },
       { "sender": "ruya-store.service", "name": "org.ruyaos.Store1", "path": "/org/ruyaos/Store1", "interface": "org.ruyaos.Store1", "member": "InstalledChanged", "follower": "ruya-devices", "follower_name": "org.ruyaos.Devices1", "reason": "watch_installed: the app sizes are measured again; a user unit of ruya-shell, which receives Store1's signals like the shell" },
       { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "follow_gamedata: an import's new sets reach Games without a restart (RUY-1310); the ROM reader reads the collection again" },
-      { "sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "devices.rs follow: ImportAvailable reads ListVolumes again and ImportAvailableChanged goes out when a removable volume comes or goes (RUY-1384); a hint only. The sender is a user unit of ruya-shell (ConditionUser), whose GameData1 policy already allows it every message to GameData1" }
+      { "sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "devices.rs follow: ImportAvailable reads ListVolumes again and ImportAvailableChanged goes out when a removable volume comes or goes (RUY-1384); a hint only. The sender is a user unit of ruya-shell (ConditionUser), whose GameData1 policy already allows it every message to GameData1" },
+      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.EntriesChanged to the admitted manager apps (ADR-048 A12.2 point 5, RUY-1677)" },
+      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's paced RomsManage.JobChanged (RUY-1677)" },
+      { "sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "roms_manage_dbus::watch_gamedata: the manager door's RomsManage.ImportAvailableChanged (RUY-1677)" }
     ],
     "not_followers": [
       { "path": "services/ruya-platform/src/bin/ruya-platform-conformance", "reason": "the Platform API's conformance runner (RUY-158), not a service: its child processes act as apps against the developer mock on the session bus and follow Platform1.Lifecycle as apps do, through the public door (public_bus_doors)" }

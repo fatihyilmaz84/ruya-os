@@ -1131,6 +1131,36 @@ if ($SelfTest) {
         if ($got -cne $t.Want) { Write-Host "FAIL: self-test: follower receives for $($t.Name): got '$got', want '$($t.Want)'"; $bad++ }
         Remove-Item -Recurse -Force $dir
     }
+    # The real tree's exact allows of the manager door's GameData1 follower (RUY-1677), each widened by dropping its
+    # member: rules 2 and 7 (method_callers, the follower receives) and the service_signals rule must refuse every one
+    # with the real baseline and contracts; the tree unchanged is the control.
+    $gdConf = "org.ruyaos.GameData1.conf"; $platConf = "org.ruyaos.Platform1.conf"
+    $widened = @(@{ File = ""; Exact = "" })
+    foreach ($m in @("ListJobs", "CancelJob", "ImportAvailable")) {
+        $widened += @{ File = $gdConf; Exact = "<allow send_destination=`"org.ruyaos.GameData1`" send_type=`"method_call`" send_path=`"/org/ruyaos/GameData1`" send_interface=`"org.ruyaos.GameData1`" send_member=`"$m`"/>"; Attr = " send_member=`"$m`"" }
+    }
+    foreach ($m in @("EntriesChanged", "JobChanged", "ImportAvailableChanged")) {
+        $widened += @{ File = $gdConf; Exact = "<allow receive_sender=`"org.ruyaos.GameData1`" receive_type=`"signal`" receive_path=`"/org/ruyaos/GameData1`" receive_interface=`"org.ruyaos.GameData1`" receive_member=`"$m`"/>"; Attr = " receive_member=`"$m`"" }
+        $widened += @{ File = $platConf; Exact = "<allow send_destination=`"org.ruyaos.Platform1`" send_type=`"signal`" send_path=`"/org/ruyaos/GameData1`" send_interface=`"org.ruyaos.GameData1`" send_member=`"$m`"/>"; Attr = " send_member=`"$m`"" }
+    }
+    foreach ($w in $widened) {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-widened-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($f in Get-ChildItem -File $policyDir) {
+            $text = [IO.File]::ReadAllText($f.FullName)
+            if ($w.File -and $f.Name -ceq $w.File) {
+                # The first one only: ruya-library's EntriesChanged receive below ruya-platform's is the same text.
+                $at = $text.IndexOf($w.Exact, [StringComparison]::Ordinal)
+                if ($at -lt 0) { Write-Host "FAIL: self-test: the real $($w.File) lacks $($w.Exact)"; $bad++ }
+                else { $text = $text.Remove($at, $w.Exact.Length).Insert($at, $w.Exact.Replace($w.Attr, "")) }
+            }
+            [IO.File]::WriteAllText((Join-Path $dir $f.Name), $text)
+        }
+        $got = Test-BusPolicies $dir $apiDir $publicDoors.Doors $serviceSignals $methodCallers.Callers $followerReceives 6>$null
+        $name = $(if ($w.File) { "$($w.File) widened: $($w.Exact.Replace($w.Attr, ''))" } else { "the real policies (control)" })
+        if (($got -gt 0) -ne [bool]$w.File) { Write-Host "FAIL: self-test: $(if ($w.File) {'accepted'} else {'refused'}) $name"; $bad++ }
+        Remove-Item -Recurse -Force $dir
+    }
     if ($bad -eq 0) { Write-Host "ok: each bus policy rule refuses its fixture" }
 }
 if ($bad -gt 0) { exit 1 }

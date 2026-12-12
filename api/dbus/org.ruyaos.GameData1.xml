@@ -9,9 +9,10 @@
   The bus policy (org.ruyaos.GameData1.conf): root and ruya-shell call every method; ruya-platform,
   the ROM door of Platform1 (RUY-1306) and its manager door (ADR-048 A12, A12.2), calls only
   ListEntries and OpenEntry, the manager's reads ManageList, ManageSystems, Candidates,
-  GetSettings, SetSetting and ListLocations and the manager's FixMatch (ADR-047, its per-method allow-list in
-  security-baseline.json "method_callers"; the door's ListJobs, CancelJob and ImportAvailable and the follow
-  of JobChanged and ImportAvailableChanged are RUY-1390's); ruya-library calls only ListEntries (Library1's ROM
+  GetSettings, SetSetting and ListLocations, the manager's FixMatch and the jobs' ListJobs, CancelJob and
+  ImportAvailable (ADR-047, its per-method allow-list in security-baseline.json "method_callers"), and
+  receives exactly EntriesChanged, JobChanged and ImportAvailableChanged, which the manager door passes on
+  to the admitted manager apps (RUY-1677); ruya-library calls only ListEntries (Library1's ROM
   items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. A method marked
   org.ruyaos.Caller "shell" is root's and ruya-shell's only, never in a per-method allow-list
   (scripts/lint-bus-policies.ps1 rule 7 refuses it there, ADR-048 A12.2 point 4): CountEntries and
@@ -531,8 +532,9 @@
          across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three
          empty, which means "list again"; otherwise never all three empty. A hint: a follower reads the records with
          ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus
-         policy lets ruya-library receive exactly this signal (image/security-baseline.json
-         "service_signals" and "signal_followers"). -->
+         policy lets ruya-library and ruya-platform (the manager door, RUY-1677) receive exactly this
+         signal (image/security-baseline.json "service_signals" and "signal_followers"); ruya-platform
+         also receives JobChanged and ImportAvailableChanged. -->
     <signal name="EntriesChanged">
       <arg name="added" type="as"/>
       <arg name="removed" type="as"/>

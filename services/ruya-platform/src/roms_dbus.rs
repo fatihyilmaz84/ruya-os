@@ -66,6 +66,9 @@ impl RecordValue for OwnedValue {
     fn boolean(b: bool) -> Self {
         OwnedValue::from(b)
     }
+    fn duplicate(&self) -> Option<Self> {
+        self.try_clone().ok()
+    }
 }
 
 pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
@@ -109,9 +112,11 @@ pub fn entry_of(record: Dict) -> Option<Entry<Dict>> {
     })
 }
 
-/// GameData1 on the door's own connection (the two methods its `method_callers` allow-list
-/// names). A call that fails on the bus, a status it does not know or a record it cannot read is
-/// `failed` (fail closed).
+/// GameData1 on the door's own connection, the one client of both ROM doors: the ROM door's two
+/// methods ([`GameData`], here) and the manager door's ten (`GameDataManage`,
+/// `roms_manage_dbus.rs`), the methods ruya-platform's `method_callers` allow-list names. A call
+/// that fails on the bus, a status it does not know or a record it cannot read is `failed` (fail
+/// closed).
 pub struct GameDataClient {
     conn: Connection,
 }
@@ -121,7 +126,11 @@ impl GameDataClient {
         GameDataClient { conn }
     }
 
-    async fn call<B>(&self, member: &str, body: &B) -> Result<zbus::Message, GameDataStatus>
+    pub(crate) async fn call<B>(
+        &self,
+        member: &str,
+        body: &B,
+    ) -> Result<zbus::Message, GameDataStatus>
     where
         B: Serialize + zbus::zvariant::DynamicType,
     {
@@ -142,7 +151,7 @@ impl GameDataClient {
 }
 
 /// GameData1's status: `Ok(())` for "ok", else its error.
-fn answered(member: &str, status: &str) -> Result<(), GameDataStatus> {
+pub(crate) fn answered(member: &str, status: &str) -> Result<(), GameDataStatus> {
     match GameDataStatus::parse(status) {
         GameDataStatus::Ok => Ok(()),
         other => {
@@ -303,7 +312,7 @@ impl<F: Type> Type for Held<F> {
 
 /// `emitter` aimed at each of `names` (a name that is no bus name is skipped): a signal for one
 /// instance's connections alone.
-fn unicast<'a, 'n>(
+pub(crate) fn unicast<'a, 'n>(
     emitter: &'a SignalEmitter<'a>,
     names: &'n [String],
 ) -> impl Iterator<Item = (&'n str, SignalEmitter<'a>)> + 'a

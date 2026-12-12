@@ -38,17 +38,26 @@ use zbus::object_server::SignalEmitter;
 
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, with, Directory};
-use crate::gamedata::{Entry, Filter, GameData, GameDataStatus};
+use crate::gamedata::{
+    Actor, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting,
+    SystemCount,
+};
 use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::lifecycle::Event;
 use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
+use crate::roms::ArgValue;
 use crate::roms_dbus::{send_pending, BusFd, Dict, RomsIface};
-use crate::roms_manage::{image_launch_extensions, image_launch_info, ManagerApps};
-use crate::roms_manage_dbus::{NoManage, RomsManageIface};
+use crate::roms_manage::{
+    self, image_launch_extensions, image_launch_info, Announced, ManagerApps, INTERNAL,
+};
+use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface};
 use crate::store::Store;
 use crate::{Platform, Status};
+use ruya_jobs::record::{
+    JobRecord, State as JobState, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
+};
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
 
 pub const MOCK_BUS_NAME: &str = "org.ruyaos.Platform1Mock";
@@ -592,13 +601,21 @@ door_dbus::lifecycle_interface!(
 /// record's is its primary member's). It answers GameData1's two calls the door makes, with the
 /// Entry record of GameData1.xml, and counts every call (`Platform1Mock.GameDataCalls`), so a
 /// conformance case can show which answers needed the collection; `Platform1Mock.RemoveEntry`
-/// takes an entry out, as a deletion in the ROM Manager would.
+/// takes an entry out, as a deletion in the ROM Manager would. Its manager side (RUY-1677,
+/// [`GameDataManage`]) answers the door's ten forwarded calls as GameData1 does over the same
+/// entries (no identification table: an entry's one candidate is its own primary SHA-1), with
+/// console-wide settings, import jobs with their owner and a drive the control interface sets, and
+/// announces each change as GameData1's signals would ([`MockGameData::announced`], for the door's
+/// one follower).
 pub struct MockGameData {
     /// Read by `open_entry`, which opens files on Linux only.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     dir: PathBuf,
     entries: Mutex<Vec<MockEntry>>,
     calls: AtomicU32,
+    manage: Mutex<MockManage>,
+    announce: async_channel::Sender<Announced<OwnedValue>>,
+    announced: async_channel::Receiver<Announced<OwnedValue>>,
 }
 
 struct MockEntry {
@@ -611,11 +628,101 @@ struct MockEntry {
     discs: u32,
     /// (name, size, SHA-1) in OpenEntry's order.
     members: Vec<(String, u64, String)>,
+    /// The candidate FixMatch matched it to (its own primary SHA-1): `None` until then.
+    matched: Option<String>,
+}
+
+/// The mock's GameData1 state besides its entries (RUY-1677).
+struct MockManage {
+    /// The Settings record's `artwork` (true, as GameData1's default).
+    artwork: bool,
+    /// What ImportAvailable answers (false at start, as GameData1 before its first read).
+    import_available: bool,
+    /// Every import job, oldest first.
+    jobs: Vec<MockJob>,
+    /// The number of the next job's id ("job-<n>", never reused).
+    next_job: u32,
+}
+
+/// One import job of the mock's GameData1: its owner (the profile the request was of) beside it.
+struct MockJob {
+    owner: String,
+    id: String,
+    state: JobState,
+    status: String,
+    started: i64,
+    finished: i64,
+}
+
+/// The `free` bytes the mock's one location reports (a fixed 64 GiB).
+const MOCK_FREE: u64 = 64 << 30;
+
+/// Seconds since the epoch, now.
+fn epoch_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+impl MockJob {
+    /// The Job record GameData1 serves (`ruya_jobs::record::JobRecord::gamedata_dict`).
+    fn record(&self) -> ManageRecord {
+        let done = self.state == JobState::Finished;
+        JobRecord {
+            id: self.id.clone(),
+            source: "gamedata",
+            kind: ROM_IMPORT,
+            app: String::new(),
+            title: "Mock drive".into(),
+            state: self.state,
+            status: self.status.clone(),
+            reason: String::new(),
+            phase: if done { "copy" } else { "scan" },
+            percent: if self.status == STATUS_OK { 100 } else { 0 },
+            bytes_done: 0,
+            bytes_total: 0,
+            rate_bps: 0,
+            eta_s: 0,
+            position: 0,
+            resumable: false,
+            started: self.started,
+            finished: self.finished,
+            detail: None,
+            path: None,
+        }
+        .gamedata_dict()
+    }
 }
 
 impl MockEntry {
     fn sha1(&self) -> &str {
         self.members.get(self.primary).map_or("", |m| m.2.as_str())
+    }
+
+    /// The ManageEntry record (GameData1's `ManageList`): the Entry record and the manager's keys.
+    fn manage_record(&self) -> ManageRecord {
+        let mut record: ManageRecord = self.record().into_iter().collect();
+        let extra = [
+            ("location", Value::from(INTERNAL)),
+            ("identified", Value::from(self.matched.is_some())),
+            (
+                "match",
+                Value::from(self.matched.clone().unwrap_or_default()),
+            ),
+            ("added", Value::from(0u64)),
+            ("missing", Value::from(Vec::<String>::new())),
+        ];
+        for (k, v) in extra {
+            if let Ok(v) = OwnedValue::try_from(v) {
+                record.insert(k.to_owned(), v);
+            }
+        }
+        record
+    }
+
+    /// The bytes of every member.
+    fn bytes(&self) -> u64 {
+        self.members.iter().map(|m| m.1).sum()
     }
 
     fn record(&self) -> Dict {
@@ -691,32 +798,338 @@ impl MockGameData {
                 primary: e.primary,
                 discs: u32::try_from(e.discs).unwrap_or(u32::MAX),
                 members,
+                matched: None,
             });
         }
+        let (announce, announced) = async_channel::unbounded();
         Ok(MockGameData {
             dir: dir.to_owned(),
             entries: Mutex::new(served),
             calls: AtomicU32::new(0),
+            manage: Mutex::new(MockManage {
+                artwork: true,
+                import_available: false,
+                jobs: Vec::new(),
+                next_job: 1,
+            }),
+            announce,
+            announced,
         })
     }
 
-    /// How many calls the door made.
+    /// How many calls the ROM door made (ListEntries and OpenEntry).
     pub fn calls(&self) -> u32 {
         self.calls.load(Ordering::SeqCst)
     }
 
+    /// What this GameData1 announces, for the door's follower (`roms_manage_dbus::follow_gamedata`).
+    pub fn announced(&self) -> async_channel::Receiver<Announced<OwnedValue>> {
+        self.announced.clone()
+    }
+
+    fn tell(&self, announced: Announced<OwnedValue>) {
+        // Unbounded, and the receiver lives as long as `self`: it cannot fail.
+        let _ = self.announce.try_send(announced);
+    }
+
     /// Takes the entry `id` out of the collection (its files stay); false when it holds none.
     pub fn remove(&self, id: &str) -> bool {
+        self.delete(&[id.to_owned()]) == 1
+    }
+
+    /// Takes the entries `ids` out of the collection, as GameData1's Delete (their files stay), and
+    /// announces those it held (EntriesChanged `removed`): how many it took.
+    pub fn delete(&self, ids: &[String]) -> usize {
         let Ok(mut entries) = self.entries.lock() else {
-            return false;
+            return 0;
         };
-        let before = entries.len();
-        entries.retain(|e| e.id != id);
-        if entries.len() == before {
-            return false;
+        let gone: Vec<String> = entries
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .map(|e| e.id.clone())
+            .collect();
+        entries.retain(|e| !gone.contains(&e.id));
+        drop(entries);
+        for id in &gone {
+            eprintln!("ruya-platform-mock: entry {id} removed from the collection");
         }
-        eprintln!("ruya-platform-mock: entry {id} removed from the collection");
-        true
+        if !gone.is_empty() {
+            let n = gone.len();
+            self.tell(Announced::EntriesChanged {
+                added: Vec::new(),
+                removed: gone,
+                changed: Vec::new(),
+            });
+            return n;
+        }
+        0
+    }
+
+    fn with_manage<T>(&self, f: impl FnOnce(&mut MockManage) -> T) -> Result<T, GameDataStatus> {
+        let mut m = self.manage.lock().map_err(|_| GameDataStatus::Failed)?;
+        Ok(f(&mut m))
+    }
+
+    /// The shell's import for the profile `owner`: a new running job, announced; its id.
+    pub fn start_import(&self, owner: &str) -> String {
+        let job = self.with_manage(|m| {
+            let job = MockJob {
+                owner: owner.to_owned(),
+                id: format!("job-{}", m.next_job),
+                state: JobState::Running,
+                status: String::new(),
+                started: epoch_now(),
+                finished: 0,
+            };
+            m.next_job += 1;
+            let told = (job.id.clone(), job.owner.clone(), job.record());
+            m.jobs.push(job);
+            told
+        });
+        let Ok((id, owner, record)) = job else {
+            return String::new();
+        };
+        eprintln!("ruya-platform-mock: import {id} started for {owner}");
+        self.tell(Announced::JobChanged { owner, job: record });
+        id
+    }
+
+    /// The running job `id` ends with `status`, announced (`Ok(false)`: none runs of that id).
+    fn end_job(&self, id: &str, status: &str) -> Result<bool, GameDataStatus> {
+        let ended = self.with_manage(|m| {
+            let job = m
+                .jobs
+                .iter_mut()
+                .find(|j| j.id == id && j.state != JobState::Finished)?;
+            job.state = JobState::Finished;
+            job.status = status.to_owned();
+            job.finished = epoch_now();
+            Some((job.owner.clone(), job.record()))
+        })?;
+        let Some((owner, record)) = ended else {
+            return Ok(false);
+        };
+        eprintln!("ruya-platform-mock: job {id} finished {status}");
+        self.tell(Announced::JobChanged { owner, job: record });
+        Ok(true)
+    }
+
+    /// `FinishJob`: the running job `id` ends `ok`, `failed` or `cancelled`.
+    pub fn finish_job(&self, id: &str, status: &str) -> Status {
+        if ![STATUS_OK, STATUS_FAILED, STATUS_CANCELLED].contains(&status) {
+            return Status::InvalidArgument;
+        }
+        match self.end_job(id, status) {
+            Ok(true) => Status::Ok,
+            Ok(false) => Status::NotFound,
+            Err(_) => Status::Failed,
+        }
+    }
+
+    /// A drive came or the last one went: what ImportAvailable answers now, announced.
+    pub fn set_import_available(&self, available: bool) -> Status {
+        if self
+            .with_manage(|m| m.import_available = available)
+            .is_err()
+        {
+            return Status::Failed;
+        }
+        self.tell(Announced::ImportAvailableChanged(available));
+        Status::Ok
+    }
+
+    /// GameData1's name gets a new owner (its state stays): the door re-reads.
+    pub fn restart(&self) {
+        eprintln!("ruya-platform-mock: GameData1 has a new owner");
+        self.tell(Announced::Restarted);
+    }
+
+    /// Whether an import job runs (GameData1's FixMatch is `busy` then).
+    fn importing(&self) -> Result<bool, GameDataStatus> {
+        self.with_manage(|m| m.jobs.iter().any(|j| j.state != JobState::Finished))
+    }
+}
+
+/// The record of `entries` (key, value) pairs whose values could be made (a text never fails).
+fn record_of(entries: impl IntoIterator<Item = (&'static str, Value<'static>)>) -> ManageRecord {
+    entries
+        .into_iter()
+        .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
+        .collect()
+}
+
+/// Every word of `query` (runs of letters and digits, case ignored) is in `title`.
+fn holds_words(title: &str, query: &str) -> bool {
+    let title = title.to_lowercase();
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .all(|w| title.contains(w))
+}
+
+impl GameDataManage for MockGameData {
+    type Value = OwnedValue;
+
+    async fn manage_list(
+        &self,
+        filter: &ManageFilter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let takes = |e: &&MockEntry| {
+            filter.system.as_ref().is_none_or(|s| *s == e.system)
+                && filter.ids.as_ref().is_none_or(|l| l.contains(&e.id))
+                && filter.location.as_deref().is_none_or(|l| l == INTERNAL)
+                && filter.state.as_deref().is_none_or(|s| match s {
+                    "unidentified" => e.matched.is_none(),
+                    "needs-system" => e.system.is_empty(),
+                    _ => false,
+                })
+        };
+        let mut page: Vec<&MockEntry> = entries.iter().filter(takes).collect();
+        page.sort_by(|a, b| (&a.system, &a.title, &a.id).cmp(&(&b.system, &b.title, &b.id)));
+        Ok(page
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .map(MockEntry::manage_record)
+            .collect())
+    }
+
+    async fn manage_systems(&self) -> Result<Vec<SystemCount>, GameDataStatus> {
+        let systems = image_systems().map_err(|_| GameDataStatus::Failed)?;
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        Ok(systems
+            .list()
+            .iter()
+            .map(|s| {
+                let of: Vec<&MockEntry> = entries.iter().filter(|e| e.system == s.id).collect();
+                let count = u32::try_from(of.len()).unwrap_or(u32::MAX);
+                (
+                    s.id.clone(),
+                    s.name.clone(),
+                    count,
+                    of.iter().map(|e| e.bytes()).sum(),
+                )
+            })
+            .collect())
+    }
+
+    async fn candidates(&self, id: &str, query: &str) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let e = entries
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or(GameDataStatus::NotFound)?;
+        if !holds_words(&e.title, query) {
+            return Ok(Vec::new());
+        }
+        let mut row = vec![
+            ("match", Value::from(e.sha1().to_owned())),
+            ("title", Value::from(e.title.clone())),
+            ("system", Value::from(e.system.clone())),
+        ];
+        if let Some(region) = &e.region {
+            row.push(("region", Value::from(region.clone())));
+        }
+        Ok(vec![record_of(row)])
+    }
+
+    async fn fix_match(&self, id: &str, fix: &Fix) -> Result<(), GameDataStatus> {
+        if self.importing()? {
+            return Err(GameDataStatus::Busy);
+        }
+        let mut entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let e = entries
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(GameDataStatus::NotFound)?;
+        let changed = match fix {
+            Fix::Match(m) if m.is_empty() => return Err(GameDataStatus::InvalidArgument),
+            Fix::Match(m) if *m != e.sha1() => return Err(GameDataStatus::NotFound),
+            Fix::Match(m) => e.matched.replace(m.clone()).as_ref() != Some(m),
+            Fix::Title(t) => std::mem::replace(&mut e.title, t.clone()) != *t,
+            Fix::System(s) => {
+                let moved = std::mem::replace(&mut e.system, s.clone()) != *s;
+                if moved {
+                    e.matched = None;
+                }
+                moved
+            }
+        };
+        drop(entries);
+        if changed {
+            self.tell(Announced::EntriesChanged {
+                added: Vec::new(),
+                removed: Vec::new(),
+                changed: vec![id.to_owned()],
+            });
+        }
+        Ok(())
+    }
+
+    async fn get_settings(&self) -> Result<ManageRecord, GameDataStatus> {
+        let artwork = self.with_manage(|m| m.artwork)?;
+        Ok(record_of([("artwork", Value::from(artwork))]))
+    }
+
+    async fn set_setting(&self, setting: Setting) -> Result<(), GameDataStatus> {
+        match setting {
+            Setting::Artwork(on) => self.with_manage(|m| m.artwork = on),
+        }
+    }
+
+    async fn list_jobs(&self) -> Result<Vec<(String, ManageRecord)>, GameDataStatus> {
+        self.with_manage(|m| {
+            m.jobs
+                .iter()
+                .map(|j| (j.owner.clone(), j.record()))
+                .collect()
+        })
+    }
+
+    /// GameData1's owner rule on the actor the door names (A12.1 point 5, A12.2 point 1).
+    async fn cancel_job(&self, id: &str, actor: &Actor) -> Result<(), GameDataStatus> {
+        if actor.profile.is_empty() {
+            return Err(GameDataStatus::NotAllowed);
+        }
+        let owner = self.with_manage(|m| {
+            m.jobs
+                .iter()
+                .find(|j| j.id == id)
+                .map(|j| (j.owner.clone(), j.state))
+        })?;
+        let Some((owner, state)) = owner else {
+            return Err(GameDataStatus::NotFound);
+        };
+        if !actor.admin && owner != actor.profile {
+            return Err(GameDataStatus::NotAllowed);
+        }
+        if state != JobState::Finished {
+            self.end_job(id, STATUS_CANCELLED)?;
+        }
+        Ok(())
+    }
+
+    async fn import_available(&self) -> Result<bool, GameDataStatus> {
+        self.with_manage(|m| m.import_available)
+    }
+
+    async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        let bytes: u64 = entries.iter().map(MockEntry::bytes).sum();
+        Ok(vec![record_of([
+            ("id", Value::from(INTERNAL)),
+            ("name", Value::from("")),
+            ("kind", Value::from(INTERNAL)),
+            ("present", Value::from(true)),
+            ("entries", Value::from(count)),
+            ("bytes", Value::from(bytes)),
+            ("free", Value::from(MOCK_FREE)),
+        ])])
     }
 }
 
@@ -803,16 +1216,16 @@ impl GameData for MockGameData {
 }
 
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
-/// interface sets), the service's own Manage (unchecked, as its `--session`), Roms over the
-/// mock's collection and RomsManage over [`NoManage`] (as the image until GameData1 serves its
-/// manage methods, RUY-1366) at `/org/ruyaos/Platform1`, and the control interface at
+/// interface sets), the service's own Manage (unchecked, as its `--session`), Roms and RomsManage
+/// over the mock's collection at `/org/ruyaos/Platform1`, and the control interface at
 /// [`MOCK_PATH`]. One constructor, so the contract test checks exactly what the binary serves.
-/// `opened` is for `roms_dbus::watch_requests`, which the binary runs.
+/// `opened` is for `roms_dbus::watch_requests`, which the binary runs, as it runs the door's one
+/// follower of GameData1 over the collection's announcements (`MockGameData::announced`).
 pub struct Objects {
     pub lifecycle: MockLifecycle,
     pub manage: ManageIface<MockGameData>,
     pub roms: RomsIface<MockGameData>,
-    pub roms_manage: RomsManageIface<NoManage>,
+    pub roms_manage: RomsManageIface<MockGameData>,
     pub control: MockIface,
     pub opened: async_channel::Receiver<()>,
 }
@@ -835,7 +1248,7 @@ impl Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
             manage: ManageIface::new(core.clone(), checks, gd.clone()),
             roms: RomsIface::new(core.clone(), gd.clone(), after.clone(), wake.clone()),
-            roms_manage: RomsManageIface::new(core.clone(), Arc::new(NoManage), after, wake),
+            roms_manage: RomsManageIface::new(core.clone(), gd.clone(), after, wake),
             control: MockIface::new(core, scenario, faults, gd),
             opened,
         }
@@ -945,6 +1358,37 @@ impl MockIface {
         .unwrap_or(Status::Failed)
     }
 
+    /// `AnswerManage`: with "ok", a delete takes the request's entries out (announced) and a
+    /// start-import starts a job for the request's profile; then the door's `answer`, as
+    /// Manage.AnswerManage. The answer's status and the job ("" for none).
+    fn answer(&self, request: &str, status: &str) -> (Status, String) {
+        let Ok(request) = arg(request, crate::limits::MAX_REQUEST) else {
+            return (Status::InvalidArgument, String::new());
+        };
+        let pending = with(&self.core, |door| {
+            roms_manage::list_manage_requests(door).unwrap_or_default()
+        })
+        .unwrap_or_default();
+        let Some(p) = pending.into_iter().find(|p| p.request == request) else {
+            return (Status::InvalidArgument, String::new());
+        };
+        let mut job = String::new();
+        if status == Status::Ok.as_str() {
+            match (p.action.as_str(), p.args.get("ids")) {
+                ("delete", Some(ArgValue::Strs(ids))) => {
+                    self.gd.delete(ids);
+                }
+                ("start-import", _) => job = self.gd.start_import(&p.profile),
+                _ => {}
+            }
+        }
+        let answered = with(&self.core, |door| {
+            roms_manage::answer(door, request, status, &job)
+        })
+        .unwrap_or(Status::Failed);
+        (answered, job)
+    }
+
     fn set_fault(&self, member: &str, status: &str) -> Status {
         let (Ok(member), Ok(status)) = (arg(member, MAX_STATUS), arg_or_empty(status, MAX_STATUS))
         else {
@@ -1027,6 +1471,35 @@ impl MockIface {
 
     async fn remove_entry(&self, id: &str) -> String {
         self.remove(id).as_str().to_owned()
+    }
+
+    /// The shell's answer to a manage request, its GameData1 side carried out first (the XML).
+    async fn answer_manage(
+        &self,
+        request: &str,
+        status: &str,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, String) {
+        let (status, job) = self.answer(request, status);
+        send_manage_pending(&self.core, conn).await;
+        (status.as_str().to_owned(), job)
+    }
+
+    async fn finish_job(&self, job: &str, status: &str) -> String {
+        let status = match (arg(job, crate::limits::MAX_JOB_ID), arg(status, MAX_STATUS)) {
+            (Ok(job), Ok(status)) => self.gd.finish_job(job, status),
+            _ => Status::InvalidArgument,
+        };
+        status.as_str().to_owned()
+    }
+
+    async fn set_import_available(&self, available: bool) -> String {
+        self.gd.set_import_available(available).as_str().to_owned()
+    }
+
+    async fn restart_game_data(&self) -> String {
+        self.gd.restart();
+        Status::Ok.as_str().to_owned()
     }
 }
 
@@ -1704,5 +2177,143 @@ mod tests {
         assert_eq!(m.set_fault("Register", "rate-limited"), Status::Ok);
         assert_eq!(lifecycle.reply("Register", Status::Ok), "rate-limited");
         assert_eq!(lifecycle.reply("SaveDone", Status::Ok), "ok");
+    }
+
+    use crate::gamedata::RecordValue;
+
+    /// What the collection announced since the last look.
+    fn told(gd: &MockGameData) -> Vec<String> {
+        let rx = gd.announced();
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|a| match a {
+                Announced::EntriesChanged {
+                    added,
+                    removed,
+                    changed,
+                } => format!("entries {added:?} {removed:?} {changed:?}"),
+                Announced::JobChanged { owner, job } => format!(
+                    "job {owner} {} {} {}",
+                    job["id"].text().unwrap_or_default(),
+                    job["state"].text().unwrap_or_default(),
+                    job["status"].text().unwrap_or_default()
+                ),
+                Announced::ImportAvailableChanged(b) => format!("import {b}"),
+                Announced::Restarted => "restarted".into(),
+            })
+            .collect()
+    }
+
+    /// RUY-1677: the mock's GameData1 jobs: an import runs for its request's profile, the owner
+    /// rule holds on the actor the door names (empty: nobody; another profile's: admins only), a
+    /// finished job's cancel is `ok` and changes nothing, and every change is announced.
+    #[test]
+    fn the_mocks_jobs_keep_gamedata1s_owner_rule_and_are_announced() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let actor = |profile: &str, admin: bool| Actor {
+            profile: profile.into(),
+            admin,
+        };
+        let one = gd.start_import("p1");
+        let two = gd.start_import("p1");
+        assert_eq!((one.as_str(), two.as_str()), ("job-1", "job-2"));
+        assert_eq!(
+            block_on(gd.cancel_job(&one, &actor("", true))),
+            Err(GameDataStatus::NotAllowed)
+        );
+        assert_eq!(
+            block_on(gd.cancel_job(&one, &actor("p2", false))),
+            Err(GameDataStatus::NotAllowed)
+        );
+        assert_eq!(
+            block_on(gd.cancel_job("job-9", &actor("p1", false))),
+            Err(GameDataStatus::NotFound)
+        );
+        assert_eq!(block_on(gd.cancel_job(&one, &actor("p2", true))), Ok(()));
+        assert_eq!(block_on(gd.cancel_job(&one, &actor("p1", false))), Ok(()));
+        assert_eq!(gd.finish_job(&two, "done"), Status::InvalidArgument);
+        assert_eq!(gd.finish_job(&two, STATUS_OK), Status::Ok);
+        assert_eq!(
+            gd.finish_job(&two, STATUS_OK),
+            Status::NotFound,
+            "no longer runs"
+        );
+        let jobs = block_on(gd.list_jobs()).expect("listed");
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs.iter().all(|(owner, _)| owner == "p1"));
+        assert_eq!(
+            told(&gd),
+            [
+                "job p1 job-1 running ",
+                "job p1 job-2 running ",
+                "job p1 job-1 finished cancelled",
+                "job p1 job-2 finished ok",
+            ]
+        );
+    }
+
+    /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,
+    /// one candidate each (its primary SHA-1), FixMatch (busy while an import runs; a change
+    /// announced), the drive and a delete announced, and the settings kept.
+    #[test]
+    fn the_mocks_manager_side_answers_and_announces() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let page = block_on(gd.manage_list(&ManageFilter::default(), 0, 10)).expect("listed");
+        assert_eq!(page.len(), 3);
+        assert!(page.iter().all(|r| r["location"].text() == Some(INTERNAL)));
+        let nes = ManageFilter {
+            system: Some("nes".into()),
+            ..ManageFilter::default()
+        };
+        let only = block_on(gd.manage_list(&nes, 0, 10)).expect("listed");
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0]["id"].text(), Some(CART));
+        let found = block_on(gd.candidates(CART, "")).expect("found");
+        let m = found[0]["match"].text().expect("a match").to_owned();
+        assert!(block_on(gd.candidates(CART, "zelda"))
+            .expect("searched")
+            .is_empty());
+        let job = gd.start_import("p1");
+        assert_eq!(
+            block_on(gd.fix_match(CART, &Fix::Match(m.clone()))),
+            Err(GameDataStatus::Busy)
+        );
+        assert_eq!(gd.finish_job(&job, STATUS_FAILED), Status::Ok);
+        assert_eq!(block_on(gd.fix_match(CART, &Fix::Match(m.clone()))), Ok(()));
+        assert_eq!(
+            block_on(gd.fix_match(CART, &Fix::Match(m))),
+            Ok(()),
+            "again: no change"
+        );
+        assert_eq!(
+            block_on(gd.fix_match(CART, &Fix::Match("x".into()))),
+            Err(GameDataStatus::NotFound)
+        );
+        assert_eq!(block_on(gd.import_available()), Ok(false));
+        assert_eq!(gd.set_import_available(true), Status::Ok);
+        assert_eq!(block_on(gd.import_available()), Ok(true));
+        assert_eq!(block_on(gd.set_setting(Setting::Artwork(false))), Ok(()));
+        assert_eq!(
+            block_on(gd.get_settings()).expect("read")["artwork"],
+            OwnedValue::from(false)
+        );
+        assert_eq!(gd.delete(&[CART.to_owned(), "gone".to_owned()]), 1);
+        gd.restart();
+        let locations = block_on(gd.list_locations()).expect("listed");
+        assert_eq!(locations[0]["entries"], OwnedValue::from(2u32));
+        assert_eq!(
+            told(&gd),
+            [
+                "job p1 job-1 running ".to_owned(),
+                "job p1 job-1 finished failed".to_owned(),
+                format!("entries [] [] [{CART:?}]"),
+                "import true".to_owned(),
+                format!("entries [] [{CART:?}] []"),
+                "restarted".to_owned(),
+            ]
+        );
     }
 }

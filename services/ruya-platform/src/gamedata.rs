@@ -105,12 +105,14 @@ pub trait GameData: Sync {
 pub type Record<V> = BTreeMap<String, V>;
 
 /// What the ROM doors read of a forwarded record's value: its D-Bus signature (a key of the wrong
-/// type is dropped) and the text of a string; and the one value the door adds itself, a job's
-/// `mine` (A12.2 point 1).
-pub trait RecordValue: Send {
+/// type is dropped) and the text of a string; the one value the door adds itself, a job's
+/// `mine` (A12.2 point 1); and a copy, for a job record served to recipients of two profiles
+/// (`roms_manage::Follower`; `None` when it cannot be copied, then that key is left out).
+pub trait RecordValue: Send + Sized {
     fn signature(&self) -> String;
     fn text(&self) -> Option<&str>;
     fn boolean(b: bool) -> Self;
+    fn duplicate(&self) -> Option<Self>;
 }
 
 /// Who acts on a job (`CancelJob`, ADR-048 A12.2 point 1): the profile the door identified the
@@ -154,8 +156,9 @@ pub type SystemCount = (String, String, u32, u64);
 
 /// The GameData1 methods the manager door forwards (ADR-048 A12.10, A12.1 and A12.2: ManageList,
 /// ManageSystems, Candidates, FixMatch, GetSettings, SetSetting, ListJobs, CancelJob,
-/// ImportAvailable, ListLocations), as a trait so the pure tests use a fake (RUY-1364) and the
-/// adapter `roms_manage_dbus::NoManage` until the door opens (RUY-1390, A12.2 point 6).
+/// ImportAvailable, ListLocations), as a trait so the pure tests use a fake (RUY-1364), the
+/// service the bus client (`roms_dbus::GameDataClient`, RUY-1677) and the developer mock its
+/// collection (`mock::MockGameData`).
 /// **GameData1's XML matches these names, arguments and records**: ManageList, ManageSystems,
 /// Candidates, GetSettings, SetSetting and ListLocations are served (RUY-1366; the contract test
 /// holds the door's tables to GameData1's record blocks); FixMatch is served since RUY-1399, and
@@ -417,6 +420,9 @@ pub(crate) mod fake {
         }
         fn boolean(b: bool) -> Self {
             FakeValue::Bool(b)
+        }
+        fn duplicate(&self) -> Option<Self> {
+            Some(self.clone())
         }
     }
 

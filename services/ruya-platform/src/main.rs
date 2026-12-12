@@ -34,7 +34,7 @@ use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
 use ruya_platform::roms_manage::{check_instance, ManagerApps, MANAGER_APPS_FILE};
-use ruya_platform::roms_manage_dbus::{NoManage, RomsManageIface};
+use ruya_platform::roms_manage_dbus::{follow_gamedata, watch_gamedata, RomsManageIface};
 use ruya_platform::store::Store;
 use ruya_platform::Platform;
 use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -168,17 +168,30 @@ fn run() -> Result<(), Box<dyn Error>> {
         server
             .at(
                 OBJECT_PATH,
-                RomsIface::new(core.clone(), gd, after.clone(), opened.clone()),
+                RomsIface::new(core.clone(), gd.clone(), after.clone(), opened.clone()),
             )
             .await?;
-        // The manager door, closed to apps by the bus policy; GameData1 serves no manage method
-        // yet, so every forwarded call answers `failed` (ADR-048 A12.2 point 6, RUY-1366).
+        // The manager door, closed to apps by the bus policy (RUY-1390 opens it): its forwarded
+        // members go to GameData1 through the same client, and GameData1's signals reach the
+        // admitted manager apps through its one follower (ADR-048 A12.2 point 5, RUY-1677).
         server
             .at(
                 OBJECT_PATH,
-                RomsManageIface::new(core.clone(), Arc::new(NoManage), after.clone(), opened),
+                RomsManageIface::new(core.clone(), gd.clone(), after.clone(), opened),
             )
             .await?;
+        let (announce, announced) = async_channel::unbounded();
+        after
+            .spawn(watch_gamedata(connection.clone(), announce))
+            .detach();
+        after
+            .spawn(follow_gamedata(
+                connection.clone(),
+                core.clone(),
+                gd.clone(),
+                announced,
+            ))
+            .detach();
         // The name is taken once the profiles are known (or PROFILES_FIRST_WAIT passed): its new
         // owner gets ruya-session's launch records at once, and each names a profile (RUY-1640).
         let (read, first_read) = async_channel::bounded(1);
