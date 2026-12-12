@@ -304,7 +304,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+286"/>
+        <location filename="../qml/AppDetailPage.qml" line="+308"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -508,12 +508,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+412"/>
+        <location line="+382"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-411"/>
+        <location line="-381"/>
         <source>Steam app ID</source>
         <translation>Steam app ID</translation>
     </message>
@@ -598,18 +598,18 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+272"/>
+        <location line="+275"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+56"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+212"/>
         <source>No special permissions.</source>
         <translation>No special permissions.</translation>
     </message>
@@ -659,45 +659,45 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-1013"/>
+        <location line="-882"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+24"/>
+        <location line="+34"/>
         <source>Update</source>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+737"/>
+        <location line="+550"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-632"/>
-        <location line="+632"/>
+        <location line="-436"/>
+        <location line="+436"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+5"/>
         <source>Store details are unavailable right now.</source>
         <translation>Store details are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+75"/>
+        <location line="+134"/>
         <location line="+9"/>
         <source>This app can</source>
         <translation>This app can</translation>
     </message>
     <message>
-        <location line="-96"/>
+        <location line="-146"/>
         <source>The update adds: %1</source>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-766"/>
+        <location line="-585"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -714,65 +714,72 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+22"/>
+        <location line="+32"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
     <message>
-        <location line="-22"/>
-        <location line="+22"/>
+        <location line="-32"/>
+        <location line="+32"/>
         <source>Close game</source>
         <translation>Close game</translation>
     </message>
     <message>
-        <location line="-20"/>
+        <location line="-30"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+28"/>
+        <location line="+457"/>
+        <source>Game options</source>
+        <translation>Game options</translation>
+    </message>
+    <message>
+        <location line="-454"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="+447"/>
+        <location line="+459"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-2"/>
+        <location line="-5"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+55"/>
         <source>Running</source>
         <translation>Running</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <location line="+168"/>
+        <location line="+1"/>
+        <location line="+29"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
     <message>
-        <location line="-156"/>
+        <location line="-26"/>
         <source>Installed through Steam</source>
         <translation>Installed through Steam</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+79"/>
         <source>Start this game from Steam for now.</source>
         <translation>Start this game from Steam for now.</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="-56"/>
         <source>%1 % · It keeps going if you leave this page.</source>
         <translation>%1 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-552"/>
         <source>Download %1 · %2 on disk</source>
         <translation>Download %1 · %2 on disk</translation>
     </message>
@@ -787,17 +794,17 @@ This can&apos;t be undone.</translation>
         <translation>%1 on disk</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+553"/>
         <source>Update ready: version %1</source>
         <translation>Update ready: version %1</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+7"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>An admin&apos;s PIN is needed to update this app.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>An admin&apos;s PIN is needed to install this app.</source>
         <translation>An admin&apos;s PIN is needed to install this app.</translation>
     </message>
@@ -3087,6 +3094,39 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>GameOptionsPage</name>
+    <message>
+        <location filename="../qml/GameOptionsPage.qml" line="+53"/>
+        <source>Play with</source>
+        <translation>Play with</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Change</source>
+        <translation>Change</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Install an app that plays %1 games to play this one.</source>
+        <translation>Install an app that plays %1 games to play this one.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Play with can&apos;t be read right now.</source>
+        <translation>Play with can&apos;t be read right now.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Try again</source>
+        <translation>Try again</translation>
+    </message>
+</context>
+<context>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
@@ -3170,7 +3210,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HubPause</name>
     <message>
-        <location filename="../qml/HubPause.qml" line="+141"/>
+        <location filename="../qml/HubPause.qml" line="+164"/>
         <source>Could not resume the game. Open Ruya Hub and choose Resume.</source>
         <translation>Could not resume the game. Open Ruya Hub and choose Resume.</translation>
     </message>
@@ -3273,28 +3313,28 @@ This can&apos;t be undone.</translation>
         <translation>App ID</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+30"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+340"/>
+        <location line="+327"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-245"/>
+        <location line="-232"/>
         <source>Install cancelled</source>
         <translation>Install cancelled</translation>
     </message>
     <message>
-        <location line="+154"/>
-        <location line="+206"/>
+        <location line="+152"/>
+        <location line="+196"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-206"/>
+        <location line="-196"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -3305,7 +3345,7 @@ This can&apos;t be undone.</translation>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+46"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -3315,7 +3355,7 @@ This can&apos;t be undone.</translation>
         <translation>Install</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
@@ -3339,25 +3379,25 @@ This can&apos;t be undone.</translation>
 <context>
     <name>InstallResultDialog</name>
     <message>
-        <location filename="../qml/InstallResultDialog.qml" line="+28"/>
-        <location line="+94"/>
+        <location filename="../qml/InstallResultDialog.qml" line="+25"/>
+        <location line="+71"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="-94"/>
+        <location line="-71"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+107"/>
+        <location line="+84"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location line="-78"/>
-        <location line="+38"/>
+        <location line="-60"/>
+        <location line="+20"/>
         <source>Not installed</source>
         <translation>Not installed</translation>
     </message>
@@ -3632,25 +3672,25 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ModeConfirm</name>
     <message>
-        <location filename="../qml/ModeConfirm.qml" line="+32"/>
-        <location line="+175"/>
+        <location filename="../qml/ModeConfirm.qml" line="+31"/>
+        <location line="+147"/>
         <source>Keep</source>
         <translation>Keep</translation>
     </message>
     <message>
-        <location line="-175"/>
+        <location line="-147"/>
         <location line="+1"/>
-        <location line="+165"/>
+        <location line="+137"/>
         <source>Revert</source>
         <translation>Revert</translation>
     </message>
     <message>
-        <location line="-81"/>
+        <location line="-56"/>
         <source>The setting could not be kept. The previous one comes back when the time is up.</source>
         <translation>The setting could not be kept. The previous one comes back when the time is up.</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+14"/>
         <source>Keep this resolution?</source>
         <translation>Keep this resolution?</translation>
     </message>
@@ -4888,6 +4928,103 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>PlayWithPicker</name>
+    <message>
+        <location filename="../qml/PlayWithPicker.qml" line="+70"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="+48"/>
+        <source>Chosen for all profiles.</source>
+        <translation>Chosen for all profiles.</translation>
+    </message>
+    <message>
+        <location line="+49"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>The choice could not be saved. Try again.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Emulator · default for %1</source>
+        <translation>Emulator · default for %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Emulator</source>
+        <translation>Emulator</translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <location line="+20"/>
+        <source>Play with</source>
+        <translation>Play with</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>Use for all profiles</source>
+        <translation>Use for all profiles</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Otherwise only for %1</source>
+        <translation>Otherwise only for %1</translation>
+    </message>
+</context>
+<context>
+    <name>PlayWithState</name>
+    <message>
+        <location filename="../qml/PlayWithState.qml" line="+60"/>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not available</source>
+        <translation>Not available</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>None installed</source>
+        <translation>None installed</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <translation>Choose</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>No app here plays %1 games</source>
+        <translation>No app here plays %1 games</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not chosen yet</source>
+        <translation>Not chosen yet</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Default for %1</source>
+        <translation>Default for %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This game only · default: %1</source>
+        <translation>This game only · default: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This game only</source>
+        <translation>This game only</translation>
+    </message>
+</context>
+<context>
     <name>PlayerChip</name>
     <message>
         <location filename="../qml/PlayerChip.qml" line="+41"/>
@@ -4913,7 +5050,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PowerConfirm</name>
     <message>
-        <location filename="../qml/PowerConfirm.qml" line="+34"/>
+        <location filename="../qml/PowerConfirm.qml" line="+33"/>
         <source>Suspend now?</source>
         <translation>Suspend now?</translation>
     </message>
@@ -4944,13 +5081,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-20"/>
-        <location line="+126"/>
-        <location line="+10"/>
+        <location line="+95"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-136"/>
+        <location line="-95"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5648,7 +5784,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>RemapCapture</name>
     <message>
-        <location filename="../qml/RemapCapture.qml" line="+45"/>
+        <location filename="../qml/RemapCapture.qml" line="+44"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -5663,7 +5799,7 @@ This can&apos;t be undone.</translation>
         <translation>Controllers can&apos;t be read right now.</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+20"/>
         <source>Press the new button for %1</source>
         <translation>Press the new button for %1</translation>
     </message>
@@ -5874,7 +6010,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+54"/>
+        <location filename="../qml/SectionNav.qml" line="+55"/>
         <source>Home</source>
         <translation>Home</translation>
     </message>
@@ -6226,12 +6362,12 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+37"/>
         <source>%1 is still closing.</source>
         <translation>%1 is still closing.</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+94"/>
         <location line="+30"/>
         <source>%1 could not start</source>
         <translation>%1 could not start</translation>
@@ -6274,7 +6410,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 did not close. Restart the console if it keeps running.</translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+157"/>
         <source>%1 has no window yet.</source>
         <translation>%1 has no window yet.</translation>
     </message>
@@ -6284,23 +6420,23 @@ This can&apos;t be undone.</translation>
         <translation>The screen did not answer, so the previous resolution is back.</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+69"/>
         <source>Wallpaper could not be loaded</source>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+412"/>
+        <location line="+413"/>
         <source>Continue playing</source>
         <translation>Continue playing</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-31"/>
+        <location line="-32"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -6311,32 +6447,32 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+209"/>
+        <location line="+210"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-210"/>
-        <location line="+212"/>
-        <location line="+832"/>
+        <location line="-211"/>
+        <location line="+213"/>
+        <location line="+839"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-1044"/>
+        <location line="-1052"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+209"/>
+        <location line="+210"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-203"/>
-        <location line="+208"/>
+        <location line="-204"/>
+        <location line="+209"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -6356,7 +6492,12 @@ This can&apos;t be undone.</translation>
         <translation>Close app</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
+        <source>Game options</source>
+        <translation>Game options</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Your activity</source>
         <translation>Your activity</translation>
     </message>
@@ -6382,7 +6523,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+131"/>
         <source>Could not change %1. Try again.</source>
         <comment>A refused installation change; %1 is the game</comment>
         <translation>Could not change %1. Try again.</translation>
@@ -6398,7 +6539,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 was uninstalled.</translation>
     </message>
     <message>
-        <location line="+571"/>
+        <location line="+572"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -6420,17 +6561,17 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+213"/>
+        <location line="+206"/>
         <source>The chosen sound theme can&apos;t be used. The standard one plays instead.</source>
         <translation>The chosen sound theme can&apos;t be used. The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="-250"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2146"/>
+        <location line="-2167"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6445,7 +6586,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+123"/>
+        <location line="+128"/>
         <source>%1 is already running</source>
         <translation>%1 is already running</translation>
     </message>
@@ -6461,20 +6602,20 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1070"/>
+        <location line="+1082"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+797"/>
+        <location line="+801"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+193"/>
+        <location line="+186"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>
@@ -7710,7 +7851,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ThermalNotice</name>
     <message>
-        <location filename="../qml/ThermalNotice.qml" line="+72"/>
+        <location filename="../qml/ThermalNotice.qml" line="+48"/>
         <source>The console is too hot</source>
         <translation>The console is too hot</translation>
     </message>
@@ -7881,18 +8022,18 @@ This can&apos;t be undone.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
-        <location line="+290"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+55"/>
+        <location line="+259"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-290"/>
+        <location line="-259"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+50"/>
         <source>Uninstall and delete data</source>
         <translation>Uninstall and delete data</translation>
     </message>
@@ -7922,7 +8063,7 @@ This can&apos;t be undone.</translation>
         <translation>Uninstall %1?</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+133"/>
         <source>Goes back to version %1. Saved games and settings stay on this console.</source>
         <translation>Goes back to version %1. Saved games and settings stay on this console.</translation>
     </message>
@@ -8170,7 +8311,7 @@ This can&apos;t be undone.</translation>
         <translation>Turn on a controller to play</translation>
     </message>
     <message>
-        <location line="+170"/>
+        <location line="+165"/>
         <source>Join in or switch to %1?</source>
         <translation>Join in or switch to %1?</translation>
     </message>

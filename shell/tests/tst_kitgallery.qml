@@ -677,6 +677,33 @@ Item {
             compare(header.lineLabel.font.pixelSize, Math.floor(Theme.typeBody * u))
         }
 
+        // RUY-1415: a secondary action with an `icon` is the gear (04 §5.6): the icon-only button, its circle only (no
+        // 280 u minimum), `spaceM` after Play, `text` its accessible name; Accept signals its key like any action.
+        function test_gameheader_icon_action_is_the_gear_data() {
+            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
+        }
+        function test_gameheader_icon_action_is_the_gear(data) {
+            const u = data.u
+            const header = makeHeader({ u: u })
+            header.actions = [{ key: "play", text: "Play", primary: true, name: "hdrPlay" },
+                              { key: "options", text: "Game options", icon: "settings", name: "hdrGear" }]
+            const play = header.actionItems()[0]
+            const gear = header.actionItems()[1]
+            compare(gear.objectName, "hdrGear")
+            compare(gear.iconName, "settings")
+            fuzzyCompare(gear.width, Theme.rowHeight * u, 0.01, "the circle, not 280 u")
+            fuzzyCompare(gear.height, Theme.rowHeight * u, 0.01)
+            tryVerify(() => Math.abs(gear.x - (play.width + Theme.spaceM * u)) < 0.01, 2000, "spaceM after Play")
+            verify(!findChild(gear, "buttonLabel").visible)
+            compare(gear.Accessible.name, "Game options")
+            gear.forceActiveFocus()
+            tryVerify(() => gear.activeFocus)
+            verify(findChild(gear, "buttonIcon").filled)
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.count, 1)
+            compare(acceptedSpy.signalArguments[0][0], "options")
+        }
+
         // RUY-1583: the button row keeps ONE line and the 280 u minimum (the page owns a one-row focus grid), so the copy
         // has a budget and this test enforces it: the longest real label sets of the ROM Manager's game page and of the
         // shell's game page, in English and Turkish, at both sizes, must end inside the left column (96 + 960 u) and at

@@ -254,6 +254,9 @@ qt_add_qml_module(ruyashell
         qml/ManagedProfilePage.qml
         qml/AppPermissionsPage.qml
         qml/CompatibilityPage.qml
+        qml/GameOptionsPage.qml
+        qml/PlayWithPicker.qml
+        qml/PlayWithState.qml
         qml/ProfileAddFlow.qml
         qml/ProfileManageFlow.qml
         qml/ChangePinFlow.qml

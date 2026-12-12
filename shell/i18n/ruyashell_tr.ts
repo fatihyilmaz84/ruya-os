@@ -302,7 +302,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+286"/>
+        <location filename="../qml/AppDetailPage.qml" line="+308"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -506,12 +506,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+412"/>
+        <location line="+382"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-411"/>
+        <location line="-381"/>
         <source>Steam app ID</source>
         <translation>Steam uygulama kimliği</translation>
     </message>
@@ -596,18 +596,18 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+272"/>
+        <location line="+275"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+56"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Kullanılamıyor</translation>
     </message>
     <message>
-        <location line="+328"/>
+        <location line="+212"/>
         <source>No special permissions.</source>
         <translation>Özel bir izni yok.</translation>
     </message>
@@ -657,45 +657,45 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-1013"/>
+        <location line="-882"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+24"/>
+        <location line="+34"/>
         <source>Update</source>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+737"/>
+        <location line="+550"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-632"/>
-        <location line="+632"/>
+        <location line="-436"/>
+        <location line="+436"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+5"/>
         <source>Store details are unavailable right now.</source>
         <translation>Mağaza ayrıntıları şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+75"/>
+        <location line="+134"/>
         <location line="+9"/>
         <source>This app can</source>
         <translation>Bu uygulama şunları yapabilir</translation>
     </message>
     <message>
-        <location line="-96"/>
+        <location line="-146"/>
         <source>The update adds: %1</source>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-766"/>
+        <location line="-585"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -712,65 +712,72 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+22"/>
+        <location line="+32"/>
         <source>Close app</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-22"/>
-        <location line="+22"/>
+        <location line="-32"/>
+        <location line="+32"/>
         <source>Close game</source>
         <translation>Oyunu kapat</translation>
     </message>
     <message>
-        <location line="-20"/>
+        <location line="-30"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+28"/>
+        <location line="+457"/>
+        <source>Game options</source>
+        <translation>Oyun seçenekleri</translation>
+    </message>
+    <message>
+        <location line="-454"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+447"/>
+        <location line="+459"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-2"/>
+        <location line="-5"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+55"/>
         <source>Running</source>
         <translation>Çalışıyor</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <location line="+168"/>
+        <location line="+1"/>
+        <location line="+29"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
     <message>
-        <location line="-156"/>
+        <location line="-26"/>
         <source>Installed through Steam</source>
         <translation>Steam üzerinden kuruldu</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+79"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="-56"/>
         <source>%1 % · It keeps going if you leave this page.</source>
         <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-552"/>
         <source>Download %1 · %2 on disk</source>
         <translation>İndirme %1 · Diskte %2</translation>
     </message>
@@ -785,17 +792,17 @@ Bu geri alınamaz.</translation>
         <translation>Diskte %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+553"/>
         <source>Update ready: version %1</source>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+7"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>Bu uygulamayı güncellemek için bir yöneticinin PIN&apos;i gerekir.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>An admin&apos;s PIN is needed to install this app.</source>
         <translation>Bu uygulamayı yüklemek için bir yöneticinin PIN&apos;i gerekir.</translation>
     </message>
@@ -3082,6 +3089,39 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>GameOptionsPage</name>
+    <message>
+        <location filename="../qml/GameOptionsPage.qml" line="+53"/>
+        <source>Play with</source>
+        <translation>Oynatan uygulama</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Install an app that plays %1 games to play this one.</source>
+        <translation>Bu oyunu oynamak için %1 oyunlarını oynatan bir uygulama yükleyin.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Play with can&apos;t be read right now.</source>
+        <translation>Oynatan uygulama şu anda okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Try again</source>
+        <translation>Yeniden dene</translation>
+    </message>
+</context>
+<context>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
@@ -3165,7 +3205,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>HubPause</name>
     <message>
-        <location filename="../qml/HubPause.qml" line="+141"/>
+        <location filename="../qml/HubPause.qml" line="+164"/>
         <source>Could not resume the game. Open Ruya Hub and choose Resume.</source>
         <translation>Oyun sürdürülemedi. Ruya Hub&apos;ı açıp Devam et&apos;i seçin.</translation>
     </message>
@@ -3268,28 +3308,28 @@ Bu geri alınamaz.</translation>
         <translation>Uygulama kimliği</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+30"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+340"/>
+        <location line="+327"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-245"/>
+        <location line="-232"/>
         <source>Install cancelled</source>
         <translation>Kurulum iptal edildi</translation>
     </message>
     <message>
-        <location line="+154"/>
-        <location line="+206"/>
+        <location line="+152"/>
+        <location line="+196"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-206"/>
+        <location line="-196"/>
         <location line="+6"/>
         <source>Back</source>
         <translation>Geri</translation>
@@ -3300,7 +3340,7 @@ Bu geri alınamaz.</translation>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+46"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -3310,7 +3350,7 @@ Bu geri alınamaz.</translation>
         <translation>Kur</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
@@ -3334,25 +3374,25 @@ Bu geri alınamaz.</translation>
 <context>
     <name>InstallResultDialog</name>
     <message>
-        <location filename="../qml/InstallResultDialog.qml" line="+28"/>
-        <location line="+94"/>
+        <location filename="../qml/InstallResultDialog.qml" line="+25"/>
+        <location line="+71"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="-94"/>
+        <location line="-71"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+107"/>
+        <location line="+84"/>
         <source>OK</source>
         <translation>Tamam</translation>
     </message>
     <message>
-        <location line="-78"/>
-        <location line="+38"/>
+        <location line="-60"/>
+        <location line="+20"/>
         <source>Not installed</source>
         <translation>Kurulmadı</translation>
     </message>
@@ -3625,25 +3665,25 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ModeConfirm</name>
     <message>
-        <location filename="../qml/ModeConfirm.qml" line="+32"/>
-        <location line="+175"/>
+        <location filename="../qml/ModeConfirm.qml" line="+31"/>
+        <location line="+147"/>
         <source>Keep</source>
         <translation>Koru</translation>
     </message>
     <message>
-        <location line="-175"/>
+        <location line="-147"/>
         <location line="+1"/>
-        <location line="+165"/>
+        <location line="+137"/>
         <source>Revert</source>
         <translation>Geri al</translation>
     </message>
     <message>
-        <location line="-81"/>
+        <location line="-56"/>
         <source>The setting could not be kept. The previous one comes back when the time is up.</source>
         <translation>Ayar korunamadı. Süre dolunca önceki ayar geri gelir.</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+14"/>
         <source>Keep this resolution?</source>
         <translation>Bu çözünürlük korunsun mu?</translation>
     </message>
@@ -4875,6 +4915,103 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>PlayWithPicker</name>
+    <message>
+        <location filename="../qml/PlayWithPicker.qml" line="+70"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <location line="+48"/>
+        <source>Chosen for all profiles.</source>
+        <translation>Tüm profiller için seçildi.</translation>
+    </message>
+    <message>
+        <location line="+49"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Emulator · default for %1</source>
+        <translation>Emülatör · %1 için varsayılan</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Emulator</source>
+        <translation>Emülatör</translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <location line="+20"/>
+        <source>Play with</source>
+        <translation>Oynatan uygulama</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>Use for all profiles</source>
+        <translation>Tüm profillerde kullan</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Otherwise only for %1</source>
+        <translation>Yoksa yalnızca %1 için</translation>
+    </message>
+</context>
+<context>
+    <name>PlayWithState</name>
+    <message>
+        <location filename="../qml/PlayWithState.qml" line="+60"/>
+        <source>Loading…</source>
+        <translation>Yükleniyor…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not available</source>
+        <translation>Kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>None installed</source>
+        <translation>Kurulu değil</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Choose</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>No app here plays %1 games</source>
+        <translation>Burada %1 oyunlarını oynatan uygulama yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not chosen yet</source>
+        <translation>Henüz seçilmedi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Default for %1</source>
+        <translation>%1 için varsayılan</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This game only · default: %1</source>
+        <translation>Yalnızca bu oyun · varsayılan: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This game only</source>
+        <translation>Yalnızca bu oyun</translation>
+    </message>
+</context>
+<context>
     <name>PlayerChip</name>
     <message>
         <location filename="../qml/PlayerChip.qml" line="+41"/>
@@ -4900,7 +5037,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PowerConfirm</name>
     <message>
-        <location filename="../qml/PowerConfirm.qml" line="+34"/>
+        <location filename="../qml/PowerConfirm.qml" line="+33"/>
         <source>Suspend now?</source>
         <translation>Şimdi askıya alınsın mı?</translation>
     </message>
@@ -4931,13 +5068,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-20"/>
-        <location line="+126"/>
-        <location line="+10"/>
+        <location line="+95"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-136"/>
+        <location line="-95"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5629,7 +5765,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RemapCapture</name>
     <message>
-        <location filename="../qml/RemapCapture.qml" line="+45"/>
+        <location filename="../qml/RemapCapture.qml" line="+44"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -5644,7 +5780,7 @@ Bu geri alınamaz.</translation>
         <translation>Kontrolcüler şu an okunamıyor.</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+20"/>
         <source>Press the new button for %1</source>
         <translation>%1 için yeni düğmeye bas</translation>
     </message>
@@ -5855,7 +5991,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>SectionNav</name>
     <message>
-        <location filename="../qml/SectionNav.qml" line="+54"/>
+        <location filename="../qml/SectionNav.qml" line="+55"/>
         <source>Home</source>
         <translation>Ana sayfa</translation>
     </message>
@@ -6205,12 +6341,12 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+37"/>
         <source>%1 is still closing.</source>
         <translation>%1 hâlâ kapanıyor.</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+94"/>
         <location line="+30"/>
         <source>%1 could not start</source>
         <translation>%1 başlatılamadı</translation>
@@ -6253,7 +6389,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kapanmadı. Çalışmaya devam ederse konsolu yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+157"/>
         <source>%1 has no window yet.</source>
         <translation>%1 henüz bir pencere açmadı.</translation>
     </message>
@@ -6263,23 +6399,23 @@ Bu geri alınamaz.</translation>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi.</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+69"/>
         <source>Wallpaper could not be loaded</source>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+412"/>
+        <location line="+413"/>
         <source>Continue playing</source>
         <translation>Oynamaya devam et</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-31"/>
+        <location line="-32"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -6290,32 +6426,32 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+209"/>
+        <location line="+210"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-210"/>
-        <location line="+212"/>
-        <location line="+832"/>
+        <location line="-211"/>
+        <location line="+213"/>
+        <location line="+839"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-1044"/>
+        <location line="-1052"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+209"/>
+        <location line="+210"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-203"/>
-        <location line="+208"/>
+        <location line="-204"/>
+        <location line="+209"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -6335,7 +6471,12 @@ Bu geri alınamaz.</translation>
         <translation>Uygulamayı kapat</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
+        <source>Game options</source>
+        <translation>Oyun seçenekleri</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Your activity</source>
         <translation>Etkinliğiniz</translation>
     </message>
@@ -6361,7 +6502,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+131"/>
         <source>Could not change %1. Try again.</source>
         <comment>A refused installation change; %1 is the game</comment>
         <translation>%1 değiştirilemedi. Yeniden deneyin.</translation>
@@ -6377,7 +6518,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırıldı.</translation>
     </message>
     <message>
-        <location line="+571"/>
+        <location line="+572"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -6399,17 +6540,17 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+213"/>
+        <location line="+206"/>
         <source>The chosen sound theme can&apos;t be used. The standard one plays instead.</source>
         <translation>Seçilen ses teması kullanılamıyor. Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="-250"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2146"/>
+        <location line="-2167"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6424,7 +6565,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+123"/>
+        <location line="+128"/>
         <source>%1 is already running</source>
         <translation>%1 zaten çalışıyor</translation>
     </message>
@@ -6440,20 +6581,20 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1070"/>
+        <location line="+1082"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+797"/>
+        <location line="+801"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+193"/>
+        <location line="+186"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>
@@ -7688,7 +7829,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ThermalNotice</name>
     <message>
-        <location filename="../qml/ThermalNotice.qml" line="+72"/>
+        <location filename="../qml/ThermalNotice.qml" line="+48"/>
         <source>The console is too hot</source>
         <translation>Konsol aşırı sıcak</translation>
     </message>
@@ -7856,18 +7997,18 @@ Bu geri alınamaz.</translation>
 <context>
     <name>UninstallConfirm</name>
     <message>
-        <location filename="../qml/UninstallConfirm.qml" line="+57"/>
-        <location line="+290"/>
+        <location filename="../qml/UninstallConfirm.qml" line="+55"/>
+        <location line="+259"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-290"/>
+        <location line="-259"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+50"/>
         <source>Uninstall and delete data</source>
         <translation>Kaldır ve verileri sil</translation>
     </message>
@@ -7897,7 +8038,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kaldırılsın mı?</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+133"/>
         <source>Goes back to version %1. Saved games and settings stay on this console.</source>
         <translation>%1 sürümüne geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
     </message>
@@ -8145,7 +8286,7 @@ Bu geri alınamaz.</translation>
         <translation>Oynamak için bir kontrolcü aç</translation>
     </message>
     <message>
-        <location line="+170"/>
+        <location line="+165"/>
         <source>Join in or switch to %1?</source>
         <translation>Katıl mı, %1 profiline geç mi?</translation>
     </message>

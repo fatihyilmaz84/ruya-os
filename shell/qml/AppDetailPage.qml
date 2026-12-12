@@ -203,9 +203,12 @@ Page {
             return canResume ? "resume" : "close"
         return "play"
     }
-    // The secondary buttons, "|" separated: update | close | retry.
+    // The secondary buttons, "|" separated: options (the gear) | update | close | retry.
     readonly property string secondaryKeys: {
         const keys = []
+        // A ROM game's options (RUY-1415, 04 §5.6): the gear right after Play.
+        if (isRom)
+            keys.push("options")
         if (!working && installed && !closing) {
             if (running && canResume)
                 keys.push("close")
@@ -253,6 +256,7 @@ Page {
 
     function secondaryText(key) {
         switch (key) {
+        case "options": return qsTr("Game options")
         case "update": return qsTr("Update")
         case "close": return isApp ? qsTr("Close app") : qsTr("Close game")
         case "retry": return qsTr("Try again")
@@ -287,6 +291,10 @@ Page {
             break
         case "retry":
             loadDetails()
+            break
+        case "options":
+            if (hasItem)
+                openRequested("gameOptions", ({ id: item.id }))
             break
         }
     }
@@ -671,8 +679,13 @@ Page {
         let to = null
         if (dy !== 0) {
             const next = r + dy
+            // The header's buttons are one block for Up and Down (RUY-1415, 04 §5.6: Down from the gear continues as
+            // from Play): it is left as from its first button and entered on it.
+            const buttons = header.actionItems()
+            const inButtons = row => buttons.length > 0 && row === 0
+            const column = inButtons(r) || inButtons(next) ? 0 : c
             if (next >= 0 && next < rows.length)
-                to = rows[next][Math.min(c, rows[next].length - 1)]
+                to = rows[next][Math.min(column, rows[next].length - 1)]
         } else if (c + dx >= 0 && c + dx < rows[r].length) {
             to = rows[r][c + dx]
         }
@@ -697,7 +710,11 @@ Page {
 
     // About with "More" reads the whole text on Accept (the Text sheet); without it the block is only read.
     readonly property bool aboutReadable: aboutShown && about.block.activeFocus && about.cut
-    hints: activitySection.block.activeFocus ? activitySection.block.hints
+    // The header's button that took the focus last; the gear names its verb while it has the focus.
+    property Item focusedButton: null
+    readonly property bool gearFocused: focusedButton !== null && focusedButton.activeFocus && focusedButton.objectName === "detail_options"
+    hints: gearFocused ? [{ action: "accept", text: qsTr("Game options") }, { action: "back", text: qsTr("Back") }]
+         : activitySection.block.activeFocus ? activitySection.block.hints
          : shotsSection.strip.activeFocus ? shotsSection.hints
          : aboutReadable ? [{ action: "accept", text: qsTr("Read") }, { action: "back", text: qsTr("Back") }]
          : onFactStop ? backOnlyHints : [
@@ -772,12 +789,15 @@ Page {
                 if (page.primaryKind !== "")
                     list.push({ key: page.primaryKind, name: "detailPrimary", primary: true, text: page.primaryText(), dimmed: page.primaryDimmed() })
                 for (const key of page.secondaryKeys !== "" ? page.secondaryKeys.split("|") : [])
-                    list.push({ key: key, name: "detail_" + key, text: page.secondaryText(key) })
+                    list.push({ key: key, name: "detail_" + key, text: page.secondaryText(key), icon: key === "options" ? "settings" : "" })
                 return list
             }
             onActionAccepted: key => page.press(key)
             onActionBlocked: key => page.say(key)
-            onActionFocused: page.stopFocused(header, false)
+            onActionFocused: button => {
+                page.focusedButton = button
+                page.stopFocused(header, false)
+            }
 
             status: [
                 { name: "detailPhase", shown: page.working,

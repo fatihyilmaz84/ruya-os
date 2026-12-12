@@ -14,8 +14,10 @@ import RuyaKit
 //             badge shows.
 //   line      the line under the badges ("" hides it): who made it, or what it is ("PlayStation · 2 discs")
 //   summary   up to two lines ("" hides it)
-//   actions   [{ key, text, primary, dimmed, name }]: the buttons. The primary ones (`PrimaryButton`) come first, then
-//             the others (`SecondaryButton`), each group in its order. `dimmed` dims either and keeps its focus; one
+//   actions   [{ key, text, primary, dimmed, name, icon }]: the buttons. The primary ones (`PrimaryButton`) come first, then
+//             the others (`SecondaryButton`), each group in its order. A secondary action with an `icon` (a glyph name)
+//             is the icon-only button (04 §5.6 "Gear button": the circle `rowHeight` across, no 280 u minimum; its
+//             `text` is only the accessible name). `dimmed` dims either and keeps its focus; one
 //             rule: Accept on a dimmed action of either kind fires `actionBlocked(key)`, never `actionAccepted` (the
 //             owner says why in a status line or a toast), once per press. Wire `actionBlocked` too, or a dimmed
 //             button does nothing. It plays no sound: an owner whose reason is a refusal plays Sfx.error().
@@ -173,10 +175,12 @@ Item {
                         required property string modelData
                         readonly property var action: header.secondaryAction(modelData)
                         objectName: action.name ?? ""
-                        width: Math.max(280 * header.u, implicitWidth) // token-ok: component-local, 04 §5 "Game page" (button minimum)
+                        // An icon-only action is its circle, without the label buttons' minimum.
+                        width: secondary.iconOnly ? implicitWidth : Math.max(280 * header.u, implicitWidth) // token-ok: component-local, 04 §5 "Game page" (button minimum)
                         height: Theme.rowHeight * header.u
                         u: header.u
                         text: action.text ?? ""
+                        iconName: action.icon ?? ""
                         dimmed: action.dimmed === true
                         onAccepted: header.actionAccepted(modelData)
                         onBlocked: header.actionBlocked(modelData)
