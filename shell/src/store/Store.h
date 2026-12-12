@@ -89,6 +89,11 @@ public:
     // cut to controller "full" or "partial" first, the rule of Search's "gamepad" filter: the page
     // calls it while the results are still those of the other filter.
     Q_INVOKABLE QVariantMap rowIds(bool gamepadOnly) const;
+    // The ids of the apps that play `system` (their record's `systems` names it), in catalogue order: the
+    // Store's "Apps that play <system>" (RUY-1685). A pass over the catalogue the shell holds, no service
+    // call; the controller filter does not apply (an emulator need not name its controller support), the
+    // API level does (an incompatible app is not listed, as in rowIds).
+    Q_INVOKABLE QStringList idsForSystem(const QString &system) const;
 
     // ---- Job actions (RUY-28), by the service's job id (`queue[i].id`) ----
     // Each ends with jobActionDone(action, jobId, status): action "pause" | "resume" | "cancel" | "move",
@@ -127,6 +132,9 @@ public:
     // Tests only, and only with the mock backend (otherwise false / no-op).
     Q_INVOKABLE bool mockDataDeleted(const QString &appId) const;
     Q_INVOKABLE void mockReset();
+    // An App record of the contract (snake_case keys, plain lists) read as the D-Bus client reads it, as QML
+    // sees the result: the client's key names, testable off Linux.
+    Q_INVOKABLE QVariantMap mockParseRecord(const QVariantMap &record) const;
     Q_INVOKABLE void mockServiceLost();
     // The service is back: the backend reads the lists and the job table again. finishedApps: apps
     // whose running install or remove Flatpak completed while the service was away.

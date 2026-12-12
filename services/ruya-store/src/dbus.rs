@@ -301,6 +301,8 @@ pub fn record(app: &App, detail: bool) -> Dict {
         ("update_available", Value::from(app.update_available)),
         ("compatible", Value::from(app.compatible)),
         ("min_api_level", Value::from(app.min_api_level)),
+        // Always present, empty for an app that plays no system (RUY-1685).
+        ("systems", Value::Array(Array::from(app.systems.clone()))),
     ];
     // An unknown rating is left out: the client keeps its own default.
     if !app.age_rating.is_empty() {

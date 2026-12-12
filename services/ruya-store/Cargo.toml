@@ -18,6 +18,7 @@ async-channel = "2"  # job events from the runner thread to the signal emitter; 
 ruya-jobs = { path = "../ruya-jobs" }  # the job record's rate, ETA and the download stats ledger (ADR-026, shared with ruya-update)
 ruya-calendar = { path = "../ruya-calendar" }  # the system zone's offset: the ledger's local day
 ruya-fs = { path = "../ruya-fs" }  # the atomic write of the state files and overrides (RUY-1356)
+ruya-systems = { path = "../ruya-systems" }  # the App record's systems: the one reader of systems.toml and the x-ruya-systems validator (RUY-1685)
 serde = { version = "1", features = ["derive"] }  # the job table's lines (already in the tree)
 serde_json = "1"
 

@@ -6,10 +6,27 @@ import RuyaShell
 // cards. Apps without controller support are hidden unless "Show all apps" is on; the service
 // does the filtering (Store.controllerFilter). A search replaces the rows with its results
 // until Back. Accept on a card opens the detail page.
+//
+// Opened with params { system, systemName } (the "storeSystem" page, RUY-1685: the Play with picker's "Find more apps
+// in the Store" and the game options' "None installed"), it is a pushed view of the apps that play that system: no
+// toolbar and no rows, one grid of Store.idsForSystem (the catalogue the shell holds, filtered in C++, no service
+// call), the focus on its first card, "No apps for <system> yet." when there is none. It ignores the controller filter
+// (an emulator need not name its controller support) and leaves Store.controllerFilter and the Store section's search
+// as they were. Back returns to the page that opened it.
 Page {
     id: page
 
-    title: qsTr("Store")
+    readonly property string system: String((params ?? {}).system ?? "")
+    readonly property string systemName: String((params ?? {}).systemName ?? "") || system
+    readonly property bool bySystem: system !== ""
+    // The apps that play `system` (bySystem only), again whenever the catalogue changes.
+    property var systemIds: []
+    // What the grid shows: the apps of the system, or a search's results.
+    readonly property var gridIds: bySystem ? systemIds : resultIds
+
+    title: bySystem ? qsTr("Apps that play %1").arg(systemName) : qsTr("Store")
+    // The view by system with no app has nothing to select: B only.
+    hints: page.bySystem && page.systemIds.length === 0 ? page.backOnlyHints : page.selectHints
 
     // Row keys never change with the language; titles are bindings (PATTERNS.md).
     readonly property var rowKeys: ["featured", "games", "apps", "installed"]
@@ -100,6 +117,12 @@ Page {
         return source === "official" ? qsTr("Official") : source === "developer" ? qsTr("Developer") : qsTr("Community")
     }
 
+    function rebuildSystem() {
+        const ids = Store.idsForSystem(page.system)
+        if (ids.join("|") !== page.systemIds.join("|"))
+            page.systemIds = ids
+    }
+
     function openApp(id) {
         Sfx.select()
         page.openRequested("appDetail", { appId: id })
@@ -179,17 +202,25 @@ Page {
         }
     }
 
+    // The section sets its controller filter and leaves the whole catalogue behind it; the view by system touches neither.
     Component.onCompleted: {
+        if (page.bySystem) {
+            page.rebuildSystem()
+            return
+        }
         Store.controllerFilter = "gamepad"
         rebuildRows()
     }
     Component.onDestruction: {
+        if (page.bySystem)
+            return          // the section's filter and search are not this view's
         Store.search("")
         Store.controllerFilter = "any"
     }
 
     Connections {
         target: Store
+        enabled: !page.bySystem
         function onResultsChanged() { page.rebuildRows(); Qt.callLater(page.settleFocus) }
         // After Back from a search: the rows are rebuilt (resultsChanged comes first), so focus the first
         // one now rather than on a guessed callLater order (lead-21: Linux CI lost it to another callLater).
@@ -200,7 +231,14 @@ Page {
             }
         }
         function onInstalledChanged() { page.rebuildRows(); Qt.callLater(page.settleFocus) }
-        function onCatalogueChanged() { page.catalogueRevision += 1 }
+    }
+    Connections {
+        target: Store
+        function onCatalogueChanged() {
+            page.catalogueRevision += 1
+            if (page.bySystem)
+                page.rebuildSystem()
+        }
     }
 
     component AppCard: Item {
@@ -409,8 +447,9 @@ Page {
         FocusScope {
             id: toolbar
             objectName: "storeToolbar"
+            visible: !page.bySystem
             width: parent.width
-            height: Theme.rowHeight * page.u
+            height: page.bySystem ? 0 : Theme.rowHeight * page.u      // not `visible`: that follows the page's
             // Search, Show all apps and Install from USB share the width (two when the last is not offered).
             readonly property real gap: 2 * Theme.spaceS * page.u
             readonly property int cells: PlayCopy.installFromUsbAllowed ? 3 : 2
@@ -462,7 +501,7 @@ Page {
         Flickable {
             id: flick
             objectName: "storeRows"
-            visible: !page.searching
+            visible: !page.searching && !page.bySystem
             anchors {
                 left: parent.left; leftMargin: -page.glowPad
                 right: parent.right; rightMargin: -page.glowPad
@@ -483,7 +522,7 @@ Page {
 
                 Repeater {
                     id: rowRepeater
-                    model: page.rowKeys
+                    model: page.bySystem ? [] : page.rowKeys
 
                     delegate: StoreRow { }
                 }
@@ -494,8 +533,10 @@ Page {
             id: resultsGrid
             objectName: "storeResults"
             Accessible.role: Accessible.List
-            Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Search results")
-            visible: page.searching
+            Accessible.name: currentItem ? currentItem.Accessible.name : page.bySystem ? page.title : qsTr("Search results")
+            visible: page.searching || page.bySystem
+            // The view by system opens with its first card focused (Shell focuses the page, the page its grid).
+            focus: page.bySystem
             anchors {
                 left: parent.left; leftMargin: -page.glowPad
                 right: parent.right; rightMargin: -page.glowPad
@@ -510,15 +551,19 @@ Page {
             keyNavigationEnabled: true
             highlightMoveDuration: 0
             // Only while searching: hidden behind the rows, it would build a screen of cards for nothing (T-377).
-            model: page.searching ? page.resultIds : []
+            model: page.searching || page.bySystem ? page.gridIds : []
             onCurrentIndexChanged: if (activeFocus) Sfx.navigate()
 
             delegate: AppCard { u: page.u }
 
-            Keys.onReturnPressed: if (currentIndex >= 0) page.openApp(page.resultIds[currentIndex])
-            Keys.onEnterPressed: if (currentIndex >= 0) page.openApp(page.resultIds[currentIndex])
-            Keys.onUpPressed: {
+            Keys.onReturnPressed: if (currentIndex >= 0) page.openApp(page.gridIds[currentIndex])
+            Keys.onEnterPressed: if (currentIndex >= 0) page.openApp(page.gridIds[currentIndex])
+            Keys.onUpPressed: event => {
                 if (currentIndex < Math.max(1, Math.floor((width - 2 * page.glowPad) / cellWidth))) {
+                    if (page.bySystem) {
+                        event.accepted = false      // no toolbar above: the page's Up
+                        return
+                    }
                     Sfx.navigate()
                     searchRow.forceActiveFocus()
                 } else {
@@ -529,10 +574,10 @@ Page {
 
         Text {
             objectName: "storeNoResults"
-            visible: page.searching && page.resultIds.length === 0
+            visible: (page.searching || page.bySystem) && page.gridIds.length === 0
             anchors { horizontalCenter: parent.horizontalCenter; top: toolbar.bottom; topMargin: Theme.spaceXxl * page.u }
             textFormat: Text.PlainText
-            text: qsTr("No apps found for \"%1\"").arg(page.query)
+            text: page.bySystem ? qsTr("No apps for %1 yet.").arg(page.systemName) : qsTr("No apps found for \"%1\"").arg(page.query)
             color: Theme.text
             font.pixelSize: Theme.typeBody * page.u
         }

@@ -77,6 +77,12 @@ QVariantList parseScreenshots(const QDBusArgument &arg)
     return out;
 }
 
+// An `as` value: a QDBusArgument off the bus, a plain list from a QVariantMap built by hand (appFromRecord's callers).
+QStringList strings(const QVariant &v)
+{
+    return v.canConvert<QDBusArgument>() ? qdbus_cast<QStringList>(v.value<QDBusArgument>()) : v.toStringList();
+}
+
 AppInfo toApp(const QVariantMap &d)
 {
     AppInfo a;
@@ -90,16 +96,8 @@ AppInfo toApp(const QVariantMap &d)
     a.ageRating = d.value(QStringLiteral("age_rating"), a.ageRating).toString();
     a.compatible = d.value(QStringLiteral("compatible"), true).toBool(); // an older service: everything fits
     a.minApiLevel = d.value(QStringLiteral("min_api_level")).toInt();
-    const QVariant perms = d.value(QStringLiteral("permissions"));
-    if (perms.canConvert<QDBusArgument>())
-        a.permissions = qdbus_cast<QStringList>(perms.value<QDBusArgument>());
-    else
-        a.permissions = perms.toStringList();
-    const QVariant added = d.value(QStringLiteral("new_permissions"));
-    if (added.canConvert<QDBusArgument>())
-        a.newPermissions = qdbus_cast<QStringList>(added.value<QDBusArgument>());
-    else
-        a.newPermissions = added.toStringList();
+    a.permissions = strings(d.value(QStringLiteral("permissions")));
+    a.newPermissions = strings(d.value(QStringLiteral("new_permissions")));
     a.installedSize = d.value(QStringLiteral("installed_size")).toULongLong();
     a.downloadSize = d.value(QStringLiteral("download_size")).toULongLong();
     a.version = d.value(QStringLiteral("version")).toString();
@@ -107,9 +105,8 @@ AppInfo toApp(const QVariantMap &d)
     a.releaseNotes = d.value(QStringLiteral("release_notes")).toString();
     a.installedVersion = d.value(QStringLiteral("installed_version")).toString();
     a.license = d.value(QStringLiteral("license")).toString();
-    const QVariant cats = d.value(QStringLiteral("categories"));
-    a.categories = cats.canConvert<QDBusArgument>() ? qdbus_cast<QStringList>(cats.value<QDBusArgument>())
-                                                    : cats.toStringList();
+    a.categories = strings(d.value(QStringLiteral("categories")));
+    a.systems = strings(d.value(QStringLiteral("systems"))); // absent from an older service: none
     const QVariant shots = d.value(QStringLiteral("screenshots"));
     if (shots.canConvert<QDBusArgument>())
         a.screenshots = parseScreenshots(shots.value<QDBusArgument>());
@@ -148,6 +145,11 @@ QList<AppInfo> parseApps(const QDBusArgument &arg)
     return out;
 }
 } // namespace
+
+AppInfo DBusStoreBackend::appFromRecord(const QVariantMap &record)
+{
+    return toApp(record);
+}
 
 DBusStoreBackend::DBusStoreBackend(QObject *parent)
     : StoreBackend(parent)

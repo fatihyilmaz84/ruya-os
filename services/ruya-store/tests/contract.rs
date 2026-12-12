@@ -52,6 +52,7 @@ fn store1_app_records_have_the_documented_keys() {
         installed_version: "1.0".into(),
         license: "GPL-3.0-or-later".into(),
         categories: vec!["Game".into()],
+        systems: vec!["snes".into(), "nes".into()],
         screenshots: vec![Screenshot {
             image: "https://example.org/a.png".into(),
             thumb: "https://example.org/a-thumb.png".into(),

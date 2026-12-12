@@ -37,6 +37,10 @@ pub const MAX_NAME: usize = 128;
 pub const MAX_EXTENSION: usize = 8;
 /// The most systems one app's `x-ruya-systems` value may name (ADR-048 A13.2).
 pub const MAX_DECLARED_SYSTEMS: usize = 32;
+/// The AppStream `<custom><value key=...>` an app names the systems it plays with (ADR-048
+/// A13.2): read by ruya-library from an installed app's metainfo and by ruya-store from a
+/// remote's catalogue, both validated by `Systems::declared` (RUY-1685).
+pub const APPSTREAM_KEY: &str = "x-ruya-systems";
 
 /// One system of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]

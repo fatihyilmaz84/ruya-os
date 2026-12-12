@@ -401,6 +401,14 @@ QVariantMap Store::app(const QString &appId) const
     return it == m_catalogueIndex.cend() ? QVariantMap() : m_catalogue.at(it.value()).toMap();
 }
 
+namespace {
+// Whether a record is listed at all: an app that needs a newer API level is not (its page still opens, RUY-156).
+bool listed(const QVariantMap &record)
+{
+    return record.value(QStringLiteral("compatible"), true).toBool();
+}
+} // namespace
+
 QVariantMap Store::rowIds(bool gamepadOnly) const
 {
     const QString id = QStringLiteral("id");
@@ -412,8 +420,8 @@ QVariantMap Store::rowIds(bool gamepadOnly) const
         const QString c = m.value(controller).toString();
         if (gamepadOnly && c != QLatin1String("full") && c != QLatin1String("partial"))
             continue;
-        if (!m.value(QStringLiteral("compatible"), true).toBool())
-            continue; // needs a newer API level: not listed (its page still opens, RUY-156)
+        if (!listed(m))
+            continue;
         const QString appId = m.value(id).toString();
         all.append(appId);
         if (m.value(source).toString() == QLatin1String("official"))
@@ -430,6 +438,25 @@ QVariantMap Store::rowIds(bool gamepadOnly) const
             {QStringLiteral("games"), games},
             {QStringLiteral("apps"), apps},
             {QStringLiteral("installed"), installed}};
+}
+
+QStringList Store::idsForSystem(const QString &system) const
+{
+    QStringList ids;
+    if (system.isEmpty())
+        return ids;
+    const QString systems = QStringLiteral("systems");
+    for (const QVariant &v : m_catalogue) {
+        const QVariantMap m = v.toMap();
+        if (listed(m) && m.value(systems).toStringList().contains(system))
+            ids.append(m.value(QStringLiteral("id")).toString());
+    }
+    return ids;
+}
+
+QVariantMap Store::mockParseRecord(const QVariantMap &record) const
+{
+    return DBusStoreBackend::appFromRecord(record).toVariant();
 }
 
 void Store::indexCatalogue()

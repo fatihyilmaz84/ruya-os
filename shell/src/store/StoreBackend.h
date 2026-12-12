@@ -32,6 +32,7 @@ struct AppInfo
     QString installedVersion; // installed apps; empty = unknown
     QString license;          // SPDX expression; empty = none
     QStringList categories;   // raw AppStream names
+    QStringList systems;      // the ROM systems it plays (systems.toml ids the service validated, x-ruya-systems)
     QVariantList screenshots; // [{image, thumb, caption}]; only getApp fills it
     QString icon;
     QString tile;
@@ -63,6 +64,7 @@ struct AppInfo
             {QStringLiteral("installedVersion"), installedVersion},
             {QStringLiteral("license"), license},
             {QStringLiteral("categories"), categories},
+            {QStringLiteral("systems"), systems},
             {QStringLiteral("screenshots"), screenshots},
             {QStringLiteral("icon"), icon},
             {QStringLiteral("tile"), tile},

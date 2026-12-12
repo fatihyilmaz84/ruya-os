@@ -31,7 +31,7 @@ Item {
             // A job table the last test asked for lands before the reset, not in this test.
             tryVerify(() => Store.mockPendingJobLists() === 0)
             Store.mockReset()
-            tryVerify(() => Store.catalogue.length === 13)
+            tryVerify(() => Store.catalogue.length === 14)
             tryVerify(() => Store.installed.length === 3)
             tryVerify(() => Store.mockPendingReplies() === 0)   // the reset's own replies have landed
             finished.clear()
@@ -45,7 +45,7 @@ Item {
 
         function test_search() {
             const all = Store.catalogue
-            compare(all.length, 13)
+            compare(all.length, 14)
             const sources = new Set(all.map(a => a.source))
             compare(sources.size, 3)
             const levels = new Set(all.map(a => a.controller))
@@ -57,13 +57,13 @@ Item {
             tryVerify(() => Store.results.length === 1)
             compare(Store.results[0].id, "org.example.Chess")
             Store.search("")
-            tryVerify(() => Store.results.length === 13)
+            tryVerify(() => Store.results.length === 14)
         }
 
         function test_install_patches_flags_without_a_new_search() {
             const id = "org.example.Racer"
             Store.search("")
-            tryVerify(() => Store.results.length === 13)
+            tryVerify(() => Store.results.length === 14)
             const searches = Store.mockSearchCount()
             Store.install(id)
             tryCompare(finished, "count", 1)
@@ -85,22 +85,52 @@ Item {
             tryVerify(() => Store.mockSearchCount() === searches + 2) // the catalogue and the query
             tryVerify(() => Store.results.length === 1)
             compare(Store.results[0].id, "org.example.Chess")
-            compare(Store.catalogue.length, 13)
+            compare(Store.catalogue.length, 14)
             Store.search("")
-            tryVerify(() => Store.results.length === 13)
+            tryVerify(() => Store.results.length === 14)
         }
 
         function test_controller_filter() {
             compare(Store.controllerFilter, "any")
             Store.controllerFilter = "gamepad"
             tryVerify(() => Store.results.length === 10 && Store.results.every(a => a.controller !== "none"))
-            compare(Store.catalogue.length, 13, "the catalogue stays whole")
+            compare(Store.catalogue.length, 14, "the catalogue stays whole")
             Store.search("editor")
             tryVerify(() => Store.results.length === 0)
             Store.controllerFilter = "any"
             tryVerify(() => Store.results.length === 1)
             Store.search("")
-            tryVerify(() => Store.results.length === 13)
+            tryVerify(() => Store.results.length === 14)
+        }
+
+        // RUY-1685: the App record's `systems` reaches QML as the client reads it; an older service's record
+        // without the key reads as no system.
+        function test_the_record_carries_its_systems() {
+            const read = Store.mockParseRecord({ id: "org.example.Emu", name: "Emu", systems: ["snes", "nes"],
+                                                 categories: ["Game"] })
+            compare(read.systems, ["snes", "nes"])
+            compare(read.categories, ["Game"])
+            compare(Store.mockParseRecord({ id: "org.example.Old", name: "Old" }).systems, [])
+        }
+
+        // RUY-1685: the apps that play a system are those whose record names it, in catalogue order, the
+        // controller filter aside and an incompatible app left out (the rule of the Store's lists); the mock's
+        // emulator plays the Library mock's ROM systems.
+        function test_ids_for_a_system_follow_the_records() {
+            const rule = system => Store.catalogue.filter(a => a.compatible && a.systems.indexOf(system) >= 0).map(a => a.id)
+            compare(Store.app("org.example.Mednafen").systems, ["psx", "snes"])
+            compare(Store.idsForSystem("psx"), ["org.example.Mednafen"])
+            compare(Store.idsForSystem("psx"), rule("psx"))
+            compare(Store.idsForSystem("snes"), rule("snes"))
+            compare(Store.idsForSystem("n64"), [])
+            compare(Store.idsForSystem(""), [])
+            Store.controllerFilter = "gamepad"
+            compare(Store.idsForSystem("psx"), ["org.example.Mednafen"], "no controller support named: still listed")
+            Store.controllerFilter = "any"
+            Store.mockSetMinApiLevel("org.example.Mednafen", 1)
+            tryVerify(() => Store.app("org.example.Mednafen").compatible === false)
+            compare(Store.idsForSystem("psx"), [], "needs a newer API level: not listed")
+            compare(Store.idsForSystem("psx"), rule("psx"))
         }
 
         function test_install_lifecycle() {
@@ -419,7 +449,7 @@ Item {
             compare(Object.keys(Store.jobs).length, 0, "no job was started")
             Store.mockReset()
             Store.mockCatalogChanged()                   // the reset does not announce the catalogue
-            tryVerify(() => Store.catalogue.length === 13)
+            tryVerify(() => Store.catalogue.length === 14)
         }
 
         function test_update() {

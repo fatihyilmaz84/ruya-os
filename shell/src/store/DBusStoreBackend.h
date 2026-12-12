@@ -16,6 +16,9 @@ class DBusStoreBackend final : public StoreBackend
 public:
     explicit DBusStoreBackend(QObject *parent = nullptr);
 
+    // The App record (a{sv}) of the contract as the shell holds it; parseApps and GetApp's reply use it.
+    static AppInfo appFromRecord(const QVariantMap &record);
+
     bool isMock() const override { return false; }
     void refresh() override;
     void search(const QString &query, bool gamepadOnly, uint limit) override;

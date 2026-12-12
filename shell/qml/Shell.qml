@@ -1585,6 +1585,8 @@ FocusScope {
         apps: appsPage,
         media: mediaPage,
         store: storePage,
+        // The Store's apps that play one system, params { system, systemName } (RUY-1685): a detail page, not the section.
+        storeSystem: storePage,
         appDetail: appDetailPage,
         settings: settingsPage,
         notifications: notificationsPage,

@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// Store page and app detail page against the mock catalogue (13 apps, 9 with controller support, one needing a newer API level).
+// Store page and app detail page against the mock catalogue (14 apps, 9 with controller support, one needing a newer API level).
 // Controller keys only. Signs in as "Ada" (p2, no PIN).
 Item {
     id: host
@@ -157,7 +157,7 @@ Item {
             compare(find("storeShowAll").checked, false)
             keyClick(Qt.Key_Return)
             tryCompare(Store, "controllerFilter", "any")
-            tryVerify(() => Store.results.length === 13)
+            tryVerify(() => Store.results.length === 14)
             tryVerify(() => apps.ids.indexOf("org.example.Browser") >= 0, 2000, "Browser shows with all apps")
             keyClick(Qt.Key_Return)
             tryCompare(Store, "controllerFilter", "gamepad")
