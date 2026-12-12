@@ -1,0 +1,31 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-11-17T13:30:00Z"},"title":"RuyaOS Play Packages","launch":{"view":"canvas"},"pages":[],
+"boards":{
+"Main.dc.html":{"x":0,"y":0,"w":1920,"h":1080,"title":"Package page · Official (focus: Install)"},
+"Page-signed.dc.html":{"x":2000,"y":0,"w":1920,"h":1080,"title":"Package page · Signed by (focus: trust row)"},
+"Page-unverified.dc.html":{"x":4000,"y":0,"w":1920,"h":1080,"title":"Package page · Unverified"},
+"Page-changed.dc.html":{"x":6000,"y":0,"w":1920,"h":1080,"title":"Package page · Changed since signed"},
+"Page-removed.dc.html":{"x":8000,"y":0,"w":1920,"h":1080,"title":"Package page · Removed for safety"},
+"Page-tr.dc.html":{"x":10000,"y":0,"w":1920,"h":1080,"title":"Package page · Turkish"},
+"Page-720.dc.html":{"x":12000,"y":0,"w":1280,"h":720,"title":"Package page · 720p"},
+"Gallery.dc.html":{"x":0,"y":1500,"w":1920,"h":1080,"title":"Screenshots strip (focus on a shot)"},
+"Gallery-full.dc.html":{"x":2000,"y":1500,"w":1920,"h":1080,"title":"Screenshot full screen"},
+"Trailer.dc.html":{"x":4000,"y":1500,"w":1920,"h":1080,"title":"Trailer playing"},
+"Signer.dc.html":{"x":6000,"y":1500,"w":1920,"h":1080,"title":"Signer sheet"},
+"Signer-tr-720.dc.html":{"x":8000,"y":1500,"w":1280,"h":720,"title":"Signer sheet · Turkish 720p"},
+"Sources.dc.html":{"x":0,"y":3000,"w":1920,"h":1080,"title":"Install from USB · sources"},
+"Sources-empty.dc.html":{"x":2000,"y":3000,"w":1920,"h":1080,"title":"Install from USB · nothing found"},
+"Confirm.dc.html":{"x":4000,"y":3000,"w":1920,"h":1080,"title":"Confirm sheet"},
+"Confirm-tr-720.dc.html":{"x":6000,"y":3000,"w":1280,"h":720,"title":"Confirm sheet · Turkish 720p"},
+"Progress.dc.html":{"x":7360,"y":3000,"w":1920,"h":1080,"title":"Installing · Copying"},
+"Result-ok.dc.html":{"x":9360,"y":3000,"w":1920,"h":1080,"title":"Installed"},
+"Result-error.dc.html":{"x":11360,"y":3000,"w":1920,"h":1080,"title":"Not installed · a failure"},
+"Result-error-tr.dc.html":{"x":13360,"y":3000,"w":1920,"h":1080,"title":"Not installed · Turkish"}
+},
+"order":["Main.dc.html","Page-signed.dc.html","Page-unverified.dc.html","Page-changed.dc.html","Page-removed.dc.html","Page-tr.dc.html","Page-720.dc.html","Gallery.dc.html","Gallery-full.dc.html","Trailer.dc.html","Signer.dc.html","Signer-tr-720.dc.html","Sources.dc.html","Sources-empty.dc.html","Confirm.dc.html","Confirm-tr-720.dc.html","Progress.dc.html","Result-ok.dc.html","Result-error.dc.html","Result-error-tr.dc.html"],
+"notes":{
+"rowA":{"x":0,"y":-300,"text":"Package page and trust badges (RUY-97 → RUY-98)","kind":"title1","maxW":13280},
+"rowB":{"x":0,"y":1200,"text":"Screenshots, trailer, signer","kind":"title1","maxW":9280},
+"rowC":{"x":0,"y":2700,"text":"Install from USB: sources, confirm, progress, result","kind":"title1","maxW":15280}
+},
+"designSystems":[{"title":"RuyaOS Dreamglass","namespace":"ruya","artifact":"https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc","version":"1794569939-f33c","copiedAt":"2026-11-17T13:30:00Z"}]
+}

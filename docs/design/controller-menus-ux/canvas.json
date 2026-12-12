@@ -1,0 +1,465 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-11-13T17:00:00Z"
+ },
+ "title": "RuyaOS Controller Menus UX",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main (parameterised: screen, state, ver, lang, theme)"
+  },
+  "Pane-before.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · BEFORE (as built), Wii U Pro"
+  },
+  "Pane-after.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · AFTER · default (mismatch shown)"
+  },
+  "Pane-focused.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · AFTER · focused, Nintendo labels"
+  },
+  "Pane-empty.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · AFTER · empty (no pad)"
+  },
+  "Pane-error.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · AFTER · error (list failed)"
+  },
+  "Pane-tr.dc.html": {
+   "x": 10000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · AFTER · Turkish"
+  },
+  "Pane-daylight.dc.html": {
+   "x": 12000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pane · AFTER · Daylight theme"
+  },
+  "Pane-after-720.dc.html": {
+   "x": 0,
+   "y": 1500,
+   "w": 1280,
+   "h": 720,
+   "title": "Pane · AFTER · default · 720p"
+  },
+  "Pane-focused-720.dc.html": {
+   "x": 1360,
+   "y": 1500,
+   "w": 1280,
+   "h": 720,
+   "title": "Pane · AFTER · focused · 720p"
+  },
+  "Pane-empty-720.dc.html": {
+   "x": 2720,
+   "y": 1500,
+   "w": 1280,
+   "h": 720,
+   "title": "Pane · AFTER · empty · 720p"
+  },
+  "Pane-error-720.dc.html": {
+   "x": 4080,
+   "y": 1500,
+   "w": 1280,
+   "h": 720,
+   "title": "Pane · AFTER · error · 720p"
+  },
+  "Pane-tr-720.dc.html": {
+   "x": 5440,
+   "y": 1500,
+   "w": 1280,
+   "h": 720,
+   "title": "Pane · AFTER · Turkish · 720p"
+  },
+  "Controls-before.dc.html": {
+   "x": 0,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controls in games · BEFORE"
+  },
+  "Controls-after.dc.html": {
+   "x": 2000,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controls in games · AFTER · focused layout + note"
+  },
+  "Controls-tr.dc.html": {
+   "x": 4000,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controls in games · AFTER · Turkish"
+  },
+  "Stick-before.dc.html": {
+   "x": 6000,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Left stick · BEFORE"
+  },
+  "Stick-after.dc.html": {
+   "x": 8000,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Left stick · AFTER · detail lines"
+  },
+  "Stick-empty.dc.html": {
+   "x": 10000,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Left stick · AFTER · no pad"
+  },
+  "Stick-tr.dc.html": {
+   "x": 12000,
+   "y": 2640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Left stick · AFTER · Turkish"
+  },
+  "Controls-after-720.dc.html": {
+   "x": 0,
+   "y": 4140,
+   "w": 1280,
+   "h": 720,
+   "title": "Controls in games · AFTER · 720p"
+  },
+  "Stick-after-720.dc.html": {
+   "x": 1360,
+   "y": 4140,
+   "w": 1280,
+   "h": 720,
+   "title": "Left stick · AFTER · 720p"
+  },
+  "Stick-tr-720.dc.html": {
+   "x": 2720,
+   "y": 4140,
+   "w": 1280,
+   "h": 720,
+   "title": "Left stick · AFTER · Turkish · 720p"
+  },
+  "Test-before.dc.html": {
+   "x": 0,
+   "y": 5280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Button test · BEFORE · right button pressed"
+  },
+  "Test-idle.dc.html": {
+   "x": 2000,
+   "y": 5280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Button test · AFTER · nothing pressed yet"
+  },
+  "Test-after.dc.html": {
+   "x": 4000,
+   "y": 5280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Button test · AFTER · right button (A) pressed"
+  },
+  "Test-tr.dc.html": {
+   "x": 6000,
+   "y": 5280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Button test · AFTER · Turkish"
+  },
+  "Test-after-720.dc.html": {
+   "x": 0,
+   "y": 6780,
+   "w": 1280,
+   "h": 720,
+   "title": "Button test · AFTER · 720p"
+  },
+  "Test-tr-720.dc.html": {
+   "x": 1360,
+   "y": 6780,
+   "w": 1280,
+   "h": 720,
+   "title": "Button test · AFTER · Turkish · 720p"
+  },
+  "Pair-before.dc.html": {
+   "x": 0,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pairing · BEFORE · Switch chip"
+  },
+  "Pair-after.dc.html": {
+   "x": 2000,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "Pairing · AFTER · Nintendo chip"
+  },
+  "Try-asbuilt.dc.html": {
+   "x": 4000,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "Try your controller · as built (Start continues)"
+  },
+  "Games-step.dc.html": {
+   "x": 6000,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "NEW · Buttons in games · focused on the current value"
+  },
+  "Games-step-error.dc.html": {
+   "x": 8000,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "NEW · Buttons in games · save refused"
+  },
+  "Games-step-tr.dc.html": {
+   "x": 10000,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "NEW · Buttons in games · Turkish"
+  },
+  "Games-step-720.dc.html": {
+   "x": 0,
+   "y": 9420,
+   "w": 1280,
+   "h": 720,
+   "title": "Buttons in games · 720p"
+  },
+  "Games-step-tr-720.dc.html": {
+   "x": 1360,
+   "y": 9420,
+   "w": 1280,
+   "h": 720,
+   "title": "Buttons in games · Turkish · 720p"
+  },
+  "Pair-after-720.dc.html": {
+   "x": 2720,
+   "y": 9420,
+   "w": 1280,
+   "h": 720,
+   "title": "Pairing · AFTER · 720p"
+  },
+  "Pad-before.dc.html": {
+   "x": 0,
+   "y": 10560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controller page · BEFORE"
+  },
+  "Pad-after.dc.html": {
+   "x": 2000,
+   "y": 10560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controller page · AFTER"
+  },
+  "Pad-forget.dc.html": {
+   "x": 4000,
+   "y": 10560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controller page · AFTER · Forget dialog"
+  },
+  "Pad-tr.dc.html": {
+   "x": 6000,
+   "y": 10560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Controller page · AFTER · Turkish"
+  },
+  "Pad-after-720.dc.html": {
+   "x": 0,
+   "y": 12060,
+   "w": 1280,
+   "h": 720,
+   "title": "Controller page · AFTER · 720p"
+  },
+  "Pad-forget-tr-720.dc.html": {
+   "x": 1360,
+   "y": 12060,
+   "w": 1280,
+   "h": 720,
+   "title": "Forget dialog · Turkish · 720p"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Pane-before.dc.html",
+  "Pane-after.dc.html",
+  "Pane-focused.dc.html",
+  "Pane-empty.dc.html",
+  "Pane-error.dc.html",
+  "Pane-tr.dc.html",
+  "Pane-daylight.dc.html",
+  "Pane-after-720.dc.html",
+  "Pane-focused-720.dc.html",
+  "Pane-empty-720.dc.html",
+  "Pane-error-720.dc.html",
+  "Pane-tr-720.dc.html",
+  "Controls-before.dc.html",
+  "Controls-after.dc.html",
+  "Controls-tr.dc.html",
+  "Stick-before.dc.html",
+  "Stick-after.dc.html",
+  "Stick-empty.dc.html",
+  "Stick-tr.dc.html",
+  "Controls-after-720.dc.html",
+  "Stick-after-720.dc.html",
+  "Stick-tr-720.dc.html",
+  "Test-before.dc.html",
+  "Test-idle.dc.html",
+  "Test-after.dc.html",
+  "Test-tr.dc.html",
+  "Test-after-720.dc.html",
+  "Test-tr-720.dc.html",
+  "Pair-before.dc.html",
+  "Pair-after.dc.html",
+  "Try-asbuilt.dc.html",
+  "Games-step.dc.html",
+  "Games-step-error.dc.html",
+  "Games-step-tr.dc.html",
+  "Games-step-720.dc.html",
+  "Games-step-tr-720.dc.html",
+  "Pair-after-720.dc.html",
+  "Pad-before.dc.html",
+  "Pad-after.dc.html",
+  "Pad-forget.dc.html",
+  "Pad-tr.dc.html",
+  "Pad-after-720.dc.html",
+  "Pad-forget-tr-720.dc.html"
+ ],
+ "notes": {
+  "t0": {
+   "x": 0,
+   "y": -300,
+   "text": "1 · Settings > Controllers: menus and games side by side · 1080p",
+   "kind": "title1",
+   "maxW": 14000
+  },
+  "t1": {
+   "x": 0,
+   "y": 1200,
+   "text": "1 · the same pane at 720p (u = 0.667)",
+   "kind": "title1",
+   "maxW": 6800
+  },
+  "t2": {
+   "x": 0,
+   "y": 2340,
+   "text": "2 · Controls in games and the stick editor · 1080p",
+   "kind": "title1",
+   "maxW": 14000
+  },
+  "t3": {
+   "x": 0,
+   "y": 3840,
+   "text": "2 · at 720p",
+   "kind": "title1",
+   "maxW": 4080
+  },
+  "t4": {
+   "x": 0,
+   "y": 4980,
+   "text": "3 · Button test: what a button does in menus and in games · 1080p",
+   "kind": "title1",
+   "maxW": 8000
+  },
+  "t5": {
+   "x": 0,
+   "y": 6480,
+   "text": "3 · at 720p",
+   "kind": "title1",
+   "maxW": 2720
+  },
+  "t6": {
+   "x": 0,
+   "y": 7620,
+   "text": "4 · Pairing: Nintendo chip, then 'Buttons in games' once · 1080p",
+   "kind": "title1",
+   "maxW": 12000
+  },
+  "t7": {
+   "x": 0,
+   "y": 9120,
+   "text": "4 · at 720p",
+   "kind": "title1",
+   "maxW": 4080
+  },
+  "t8": {
+   "x": 0,
+   "y": 10260,
+   "text": "5 · Controller page: Rename and Forget for a Bluetooth pad · 1080p",
+   "kind": "title1",
+   "maxW": 8000
+  },
+  "t9": {
+   "x": 0,
+   "y": 11760,
+   "text": "5 · at 720p",
+   "kind": "title1",
+   "maxW": 2720
+  },
+  "s1": {
+   "x": -1000,
+   "y": -1500,
+   "w": 900,
+   "size": "m",
+   "fill": "blue",
+   "text": "Controller menus UX (design session 2026-11-13). Pad: Wii U Pro Controller (Nintendo family), Confirm 'As on the controller'. A blue outline marks what is new; it is an annotation, not part of the design. The tag at the bottom right says BEFORE (as built on main) or AFTER (proposed). Every number is in the RUY tickets; builders cannot open this canvas."
+  },
+  "s2": {
+   "x": -1000,
+   "y": -300,
+   "w": 900,
+   "size": "m",
+   "fill": "orange",
+   "text": "Owner question (not decided here): should games see a Nintendo pad by its labels by default? Today games get positions (the bottom button is A). The design keeps that default, shows it on the pane ('Games see B as A and A as B, unlike menus.') and asks once after pairing a Nintendo pad."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-11-13T17:00:00Z"
+  }
+ ]
+}

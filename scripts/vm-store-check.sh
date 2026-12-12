@@ -19,6 +19,11 @@ app=${fixture_ns}.TestApp
 # RUY-634: asks for API level 99, far above the console's: Install and Update refuse it, nothing is queued.
 fut=${fixture_ns}.TestFuture
 rt=${fixture_ns}.TestRuntime
+# RUY-1668 (ADR-048 A15 amendment (l).6): an app whose runtime has a name the image reserves (the prefix of its owned
+# extension point org.fedoraproject.Platform.GL in /usr/share/ruyaos/flatpak/reserved-refs): the ready hook refuses the
+# install, nothing is deployed. Not a first-party id: the image's namespace is org.ruyaos.*.
+rapp=${fixture_ns}.TestReserved
+rrt=org.fedoraproject.Platform.GL.ruyatest
 remote=ruyaos-test
 work=/var/lib/ruya-store-test
 uid="$(id -u ruya-shell)"
@@ -102,6 +107,15 @@ EOF
       sed 1d "$work/fut/files/share/metainfo/$fut.metainfo.xml"; echo '</components>'; }         | gzip -9n > "$work/fut/files/share/app-info/xmls/$fut.xml.gz"
     flatpak build-finish --command=hello "$work/fut" || return 1
     flatpak build-export $sign "$work/repo" "$work/fut" stable || return 1
+    # The reserved runtime and its app (RUY-1668): one tiny file each.
+    mkdir -p "$work/rrt/files" "$work/rrt/var" "$work/rapp/files/bin" "$work/rapp/var"
+    echo reserved > "$work/rrt/files/ruyaos-reserved-marker"
+    printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rrt" "$rrt" "$rrt" > "$work/rrt/metadata"
+    flatpak build-export --runtime $sign "$work/repo" "$work/rrt" stable || return 1
+    printf '#!/bin/sh\necho hello\n' > "$work/rapp/files/bin/hello"; chmod 755 "$work/rapp/files/bin/hello"
+    printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=hello\n' "$rapp" "$rrt" "$rrt" > "$work/rapp/metadata"
+    flatpak build-finish --command=hello "$work/rapp" || return 1
+    flatpak build-export $sign "$work/repo" "$work/rapp" stable || return 1
     flatpak build-update-repo $sign "$work/repo" || echo "(build-update-repo warned: appstream data may be missing, the store falls back to the id)"
     {
         printf '[Flatpak Repo]\nTitle=Store check\nUrl=file://%s/repo\n' "$work"
@@ -425,7 +439,7 @@ clean)
     # RUY-28: a check that died while the install was held leaves the test remote on the throttled URL.
     pkill -f "python3 - $work " 2>/dev/null
     flatpak remote-modify --system --url="file://$work/repo" "$remote" >/dev/null 2>&1
-    uninstall_present "$app" "$rt"
+    uninstall_present "$app" "$rt" "$rapp" "$rrt"
     remote_delete_present "$remote"
     rm -rf "$work"
     perms_clean
@@ -955,6 +969,23 @@ for r in json.load(sys.stdin)["data"][0]:
     [ -d "$other" ] && ok "another app's data is untouched" || bad "another app's data was deleted"
     rm -rf "$home"
     case "$(as_shell busctl --system call "$svc" "$path" "$ifc" Uninstall sb "$app" false)" in 'ss "not-installed"'*) ok "Uninstall again: not-installed";; *) bad "Uninstall status";; esac
+
+    echo "--- a reserved runtime (RUY-1668, ADR-048 A15 amendment (l).6)"
+    grep -qx "prefix org.fedoraproject.Platform.GL." /usr/share/ruyaos/flatpak/reserved-refs \
+        && ok "the image reserves the prefix org.fedoraproject.Platform.GL." || bad "/usr/share/ruyaos/flatpak/reserved-refs has no 'prefix org.fedoraproject.Platform.GL.' line"
+    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Install s "$rapp")"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    if [ -z "$job" ]; then
+        bad "Install of $rapp was not queued: $out"
+    else
+        fin="$(wait_job "$job" 120)" || fin=""
+        said="$(job_said "$job")"
+        echo "$fin" | grep -q '"failed"' && ok "the install of $rapp failed: $said" || bad "the install of $rapp did not fail: ${fin:-no JobFinished in 120 s}, $said"
+        case "$said" in *"runtime/$rrt/"*"reserved for the image's own installation"*) ok "the failure names the reserved runtime runtime/$rrt" ;;
+        *) bad "the failure does not name runtime/$rrt as reserved: $said" ;; esac
+        flatpak info --system "$rapp" >/dev/null 2>&1 && bad "$rapp was deployed" || ok "$rapp was not deployed"
+        flatpak info --system "$rrt" >/dev/null 2>&1 && bad "the reserved runtime $rrt was deployed" || ok "the reserved runtime $rrt was not deployed"
+    fi
 
     echo "--- bad input and other users"
     case "$(as_shell busctl --system call -- "$svc" "$path" "$ifc" Install s "--user")" in 'ss "invalid"'*) ok "an option as id is invalid";; *) bad "option id";; esac

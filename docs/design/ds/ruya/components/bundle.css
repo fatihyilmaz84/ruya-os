@@ -1,0 +1,171 @@
+/* RuyaOS Dreamglass tokens: generated from shell/qml/themes/Themes.qml and Theme.qml (main@4402db0). */
+@font-face{font-family:Inter;font-weight:300;src:url("../fonts/Inter-Light.ttf") format("truetype")}
+@font-face{font-family:Inter;font-weight:400;src:url("../fonts/Inter-Regular.ttf") format("truetype")}
+@font-face{font-family:Inter;font-weight:600;src:url("../fonts/Inter-SemiBold.ttf") format("truetype")}
+@font-face{font-family:Inter;font-weight:700;src:url("../fonts/Inter-Bold.ttf") format("truetype")}
+@font-face{font-family:"Material Symbols Rounded";src:url("../fonts/MaterialSymbolsRounded.ttf") format("truetype")}
+@font-face{font-family:"Material Symbols Rounded Filled";src:url("../fonts/MaterialSymbolsRoundedFilled.ttf") format("truetype")}
+:root, [data-theme="dreamglass"]{--background:#05070d;--panel:#1a1d26;--glass:#ffffff1f;--glassStrong:#ffffff1f;--glassOpaque:#182033e6;--glassBorder:#ffffff33;--glassRim:rgba(255, 255, 255, 0.15);--glassRimLit:rgba(255, 255, 255, 0.3);--glassSheen:rgba(255, 255, 255, 0.06);--glassTint:rgba(18, 16, 24, 0.44);--glassSpecular:rgba(255, 255, 255, 0.22);--text:#f2f4f8;--textDim:#a3abbd;--focusRing:#ffffff;--focusFill:rgba(255, 255, 255, 0.2);--selectedFill:rgba(255, 255, 255, 0.1);--keyFocusFill:rgba(255, 255, 255, 0.22);--entryKeyFocusFill:rgba(255, 255, 255, 0.24);--entryKeyActiveFill:rgba(255, 255, 255, 0.3);--scrim:#000000d0;--scrimOverlay:#000000d8;--primaryFill:#f2f4f8;--onPrimary:#05070d;--dangerFill:#8f2d2d;--errorText:#ff8a80;--warningText:#ffb74d;--toastBackground:#161a24f0;--toastInfo:#6ea8ff;--toastSuccess:#4cc38a;--toastWarning:#ffb74d;--toastError:#ff6b6b;--heroScrim:#05070dbf;--artCaptionFade:#05070dd9;--defaultTint:#3a5bd9;--blobA:#3a5bd9;--blobB:#3a5bd9;--blobHighlight:#ffffff;--tileGames:#3a5bd9;--tileMedia:#d9483a;--tileStore:#2fa37a;--tileSettings:#7a5bd9;--tileOther:#5a6478;--lightness:0.0;--shadowStrength:1.0}
+[data-theme="midnight"]{--background:#000000;--panel:#141414;--glass:#ffffff1a;--glassStrong:#ffffff1a;--glassOpaque:#191919e6;--glassBorder:#ffffff2e;--glassRim:rgba(255, 255, 255, 0.14);--glassRimLit:rgba(255, 255, 255, 0.28);--glassSheen:rgba(255, 255, 255, 0.05);--glassTint:rgba(0, 0, 0, 0.5);--glassSpecular:rgba(255, 255, 255, 0.2);--text:#f5f5f5;--textDim:#a9a9a9;--focusRing:#ffffff;--focusFill:rgba(255, 255, 255, 0.2);--selectedFill:rgba(255, 255, 255, 0.1);--keyFocusFill:rgba(255, 255, 255, 0.22);--entryKeyFocusFill:rgba(255, 255, 255, 0.24);--entryKeyActiveFill:rgba(255, 255, 255, 0.3);--scrim:#000000d9;--scrimOverlay:#000000e0;--primaryFill:#ffffff;--onPrimary:#000000;--dangerFill:#8f2d2d;--errorText:#ff8a80;--warningText:#ffb74d;--toastBackground:#0c0c0cf0;--toastInfo:#6ea8ff;--toastSuccess:#4cc38a;--toastWarning:#ffb74d;--toastError:#ff6b6b;--heroScrim:#000000bf;--artCaptionFade:#000000d9;--defaultTint:#6e6e6e;--blobA:#7a7a7a;--blobB:#666666;--blobHighlight:#ffffff;--tileGames:#56627a;--tileMedia:#7a5656;--tileStore:#4f7a68;--tileSettings:#66587a;--tileOther:#5c5c5c;--lightness:0.0;--shadowStrength:1.0}
+[data-theme="aurora"]{--background:#04211e;--panel:#0f3430;--glass:#a6ffe61f;--glassStrong:#a6ffe61f;--glassOpaque:#0d3b37e6;--glassBorder:#a6fff040;--glassRim:rgba(153, 255, 230, 0.2);--glassRimLit:rgba(191, 255, 240, 0.38);--glassSheen:rgba(217, 255, 247, 0.07);--glassTint:rgba(0, 41, 36, 0.46);--glassSpecular:rgba(178, 255, 240, 0.26);--text:#eaf6f4;--textDim:#a8cfca;--focusRing:#9ff5e4;--focusFill:rgba(115, 255, 224, 0.22);--selectedFill:rgba(115, 255, 224, 0.12);--keyFocusFill:rgba(115, 255, 224, 0.24);--entryKeyFocusFill:rgba(115, 255, 224, 0.26);--entryKeyActiveFill:rgba(115, 255, 224, 0.34);--scrim:#021210d0;--scrimOverlay:#021210d8;--primaryFill:#5eead4;--onPrimary:#04211e;--dangerFill:#8f2d44;--errorText:#ff9a94;--warningText:#ffc266;--toastBackground:#0c3430f0;--toastInfo:#8cc3ff;--toastSuccess:#62dca0;--toastWarning:#ffc266;--toastError:#ff7a7a;--heroScrim:#08403abf;--artCaptionFade:#08403ad9;--defaultTint:#1fb5a0;--blobA:#1aa890;--blobB:#2fa85c;--blobHighlight:#9b80f0;--tileGames:#2a9d8f;--tileMedia:#9a5fd9;--tileStore:#2fa37a;--tileSettings:#7a5bd9;--tileOther:#4f6f7a;--lightness:0.0;--shadowStrength:1.0}
+[data-theme="ember"]{--background:#1c0c07;--panel:#3d1d10;--glass:#ffb27a26;--glassStrong:#ffb27a26;--glassOpaque:#482212e6;--glassBorder:#ffc08a40;--glassRim:rgba(255, 199, 140, 0.2);--glassRimLit:rgba(255, 219, 173, 0.38);--glassSheen:rgba(255, 235, 209, 0.07);--glassTint:rgba(56, 20, 8, 0.46);--glassSpecular:rgba(255, 219, 173, 0.26);--text:#f8efe9;--textDim:#c4aa9a;--focusRing:#ffc89a;--focusFill:rgba(255, 184, 115, 0.24);--selectedFill:rgba(255, 184, 115, 0.13);--keyFocusFill:rgba(255, 184, 115, 0.26);--entryKeyFocusFill:rgba(255, 184, 115, 0.28);--entryKeyActiveFill:rgba(255, 184, 115, 0.36);--scrim:#150602d0;--scrimOverlay:#150602d8;--primaryFill:#ffa866;--onPrimary:#1c0c07;--dangerFill:#9c2b2b;--errorText:#ff9a8c;--warningText:#ffc266;--toastBackground:#361a0ef0;--toastInfo:#7ab0ff;--toastSuccess:#5cc88f;--toastWarning:#ffc266;--toastError:#ff7a6b;--heroScrim:#4a1c0cbf;--artCaptionFade:#4a1c0cd9;--defaultTint:#d4502e;--blobA:#d65a24;--blobB:#c9892a;--blobHighlight:#ffb070;--tileGames:#c2492c;--tileMedia:#d9483a;--tileStore:#c98a2c;--tileSettings:#a83a5a;--tileOther:#7a5a4f;--lightness:0.0;--shadowStrength:1.0}
+[data-theme="daylight"]{--background:#eef1f7;--panel:#f8f9fc;--glass:#ffffffa6;--glassStrong:#ffffffb8;--glassOpaque:#f8f9fdf2;--glassBorder:#0f14202e;--glassRim:rgba(15, 20, 32, 0.14);--glassRimLit:rgba(255, 255, 255, 0.95);--glassSheen:rgba(255, 255, 255, 0.5);--glassTint:rgba(255, 255, 255, 0.55);--glassSpecular:rgba(255, 255, 255, 0.7);--text:#0f1420;--textDim:#475066;--focusRing:#0f1420;--focusFill:rgba(15, 20, 32, 0.12);--selectedFill:rgba(15, 20, 32, 0.07);--keyFocusFill:rgba(15, 20, 32, 0.14);--entryKeyFocusFill:rgba(15, 20, 32, 0.16);--entryKeyActiveFill:rgba(15, 20, 32, 0.2);--scrim:#f2f4f9d9;--scrimOverlay:#f2f4f9e0;--primaryFill:#0f1420;--onPrimary:#f5f7fb;--dangerFill:#ec9a91;--errorText:#b3261e;--warningText:#7d4a00;--toastBackground:#f9fafdf0;--toastInfo:#1d57c4;--toastSuccess:#136b42;--toastWarning:#7d4a00;--toastError:#b3261e;--heroScrim:#f2f4f9bf;--artCaptionFade:#f2f4f9d9;--defaultTint:#8ea4f2;--blobA:#8ea4f2;--blobB:#8ea4f2;--blobHighlight:#ffffff;--tileGames:#8ea4f2;--tileMedia:#f29a8e;--tileStore:#7fd0b0;--tileSettings:#b39af2;--tileOther:#a5aec0;--lightness:1.0;--shadowStrength:0.45}
+:root{--spaceXxs:4px;--spaceXs:8px;--spaceS:16px;--spaceM:24px;--spaceL:36px;--spaceXl:48px;--spaceXxl:64px;--spaceXxxl:96px;--radiusS:12px;--radiusM:18px;--radiusL:32px;--radiusPill:9999px;--rowHeight:84px;--buttonHeight:76px;--categoryHeight:72px;--glyphSize:40px;--iconM:40px;--iconL:64px;--avatarSize:200px;--statusAvatarSize:48px;--tileWidth:400px;--cardWidthHero:400px;--cardWidthShelf:320px;--cardWidthCompact:288px;--cardProfileWidth:260px;--focusRingWidth:4px;--focusRingOffset:7px;--hairline:1px;--safeAreaX:96px;--safeAreaY:54px;--typeHero:96px;--typeDisplay:64px;--typeTitle:48px;--typeHeadline:34px;--typeBody:30px;--typeCaption:24px;--typeMicro:20px;--disabledOpacity:0.4;--peekOpacity:0.7;--badgeFillAlpha:0.18;--focusScale:1.08;--font-sans:Inter, "Segoe UI", system-ui, sans-serif;--font-icons:"Material Symbols Rounded";--font-iconsfilled:"Material Symbols Rounded Filled"}
+/* RuyaOS Dreamglass component classes. Every length is a 1080p design px times --k
+   (the shell's u). Previews draw at --k: .5; a 1080p screen board sets .rw-screen (--k: 1). */
+:root{--k:.5}
+.rw-screen{--k:1}
+.rw{font-family:var(--font-sans);color:var(--text);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.rw *{box-sizing:border-box}
+.rw-icon{font-family:var(--font-icons);font-weight:400;font-size:calc(var(--iconM) * var(--k));line-height:1;display:inline-block;width:1em;text-align:center;font-style:normal;font-feature-settings:"liga" 0}
+.rw-icon.filled{font-family:var(--font-iconsfilled)}
+.rw-icon.l{font-size:calc(var(--iconL) * var(--k))}
+
+/* Type scale */
+.t-hero{font-size:calc(var(--typeHero) * var(--k));font-weight:300;line-height:1.15}
+.t-display{font-size:calc(var(--typeDisplay) * var(--k));font-weight:300;line-height:1.2}
+.t-title{font-size:calc(var(--typeTitle) * var(--k));font-weight:600;line-height:1.2}
+.t-headline{font-size:calc(var(--typeHeadline) * var(--k));font-weight:600;line-height:1.2}
+.t-body{font-size:calc(var(--typeBody) * var(--k));font-weight:400;line-height:1.2}
+.t-caption{font-size:calc(var(--typeCaption) * var(--k));font-weight:400;line-height:1.25}
+.t-micro{font-size:calc(var(--typeMicro) * var(--k));font-weight:600;line-height:1.2;text-transform:uppercase;letter-spacing:.04em}
+.w-demi{font-weight:600}.w-regular{font-weight:400}.w-light{font-weight:300}.w-bold{font-weight:700}
+.dim{color:var(--textDim)}
+.c-error{color:var(--errorText)}.c-warning{color:var(--warningText)}
+.c-info{color:var(--toastInfo)}.c-success{color:var(--toastSuccess)}
+.one-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* L0: the blurred backdrop of a page (the theme's blobs over its ground). */
+.rw-backdrop{position:absolute;inset:0;background:
+  radial-gradient(ellipse 60% 70% at 18% 22%, color-mix(in srgb, var(--defaultTint) 55%, transparent), transparent 70%),
+  radial-gradient(ellipse 55% 60% at 82% 70%, color-mix(in srgb, var(--blobB) 40%, transparent), transparent 70%),
+  radial-gradient(ellipse 40% 40% at 60% 20%, color-mix(in srgb, var(--blobHighlight) 10%, transparent), transparent 70%),
+  linear-gradient(180deg, color-mix(in srgb, var(--defaultTint) 30%, var(--background)), var(--background) 80%)}
+.rw-backdrop.art{background:
+  linear-gradient(90deg, var(--heroScrim), transparent 75%),
+  linear-gradient(0deg, var(--artCaptionFade), transparent 45%),
+  radial-gradient(ellipse 50% 60% at 70% 35%, #c86a2a, transparent 70%),
+  radial-gradient(ellipse 60% 50% at 30% 70%, #2a4a7a, transparent 75%),
+  linear-gradient(135deg, #3b2a4a, #142033)}
+
+/* Glass: fill + sheen + lit rim (GlassLayers). .opaque = glassOpaque (no blur). */
+.rw-glass{position:relative;background:var(--glass);-webkit-backdrop-filter:blur(calc(32px * var(--k)));backdrop-filter:blur(calc(32px * var(--k)))}
+.rw-glass.strong{background:var(--glassStrong)}
+.rw-glass.opaque{background:var(--glassOpaque);-webkit-backdrop-filter:none;backdrop-filter:none}
+.rw-glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(180deg, var(--glassSheen), transparent 35%)}
+.rw-glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:inset 1px 1px 0 0 var(--glassRimLit), inset -1px -1px 0 0 var(--glassRim)}
+.rw-glass.tint{background:linear-gradient(var(--glassTint), var(--glassTint)), var(--glassStrong)}
+.rw-panel{background:var(--panel);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.rw-shadow-panel{box-shadow:0 calc(10px * var(--k)) calc(30px * var(--k)) rgba(0,0,0,calc(.35 * var(--shadowStrength)))}
+.rw-shadow-pill{box-shadow:0 calc(14px * var(--k)) calc(40px * var(--k)) rgba(0,0,0,calc(.27 * var(--shadowStrength)))}
+
+/* Focus: 4 px ring, row look (fill + ring on the edge) and card look (ring 7 px outside). */
+.is-focus{background:var(--focusFill) !important;box-shadow:inset 0 0 0 calc(var(--focusRingWidth) * var(--k)) var(--focusRing) !important}
+.is-focus::after{display:none}
+.is-selected{background:var(--selectedFill)}
+.is-selected .lbl{font-weight:600}
+.ring-out{outline:calc(var(--focusRingWidth) * var(--k)) solid var(--focusRing);outline-offset:calc(var(--focusRingOffset) * var(--k))}
+.is-dim .lbl,.is-dim .ico{opacity:var(--disabledOpacity)}
+.is-peek{opacity:var(--peekOpacity)}
+
+/* Setting row (SettingControl): pill rowHeight, label typeBody at spaceL, value at the right. */
+.rw-row{display:flex;align-items:center;height:calc(var(--rowHeight) * var(--k));border-radius:calc(var(--rowHeight) * var(--k) / 2);
+  padding:0 calc(var(--spaceL) * var(--k));gap:calc(var(--spaceS) * var(--k));font-size:calc(var(--typeBody) * var(--k))}
+.rw-row .lbl{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-row .val{flex:0 0 auto;white-space:nowrap}
+.rw-row .two{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:calc(var(--spaceXxs) * var(--k))}
+.rw-row .two .lbl{flex:none}
+.rw-row .two .det{font-size:calc(var(--typeCaption) * var(--k));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-row .ico{flex:0 0 auto}
+.rw-row.indent{margin-left:calc(var(--spaceL) * var(--k))}
+.rw-row.unavailable{background:transparent;box-shadow:none}
+.rw-row.unavailable::before,.rw-row.unavailable::after{display:none}
+.rw-track{position:relative;width:calc(320px * var(--k));height:calc(var(--spaceS) * var(--k));border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.rw-track>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--text)}
+.rw-toggle{width:calc(72px * var(--k));height:calc(40px * var(--k));border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);position:relative}
+.rw-toggle>i{position:absolute;top:calc(4px * var(--k));left:calc(4px * var(--k));width:calc(32px * var(--k));height:calc(32px * var(--k));border-radius:50%;background:var(--textDim)}
+.rw-toggle.on{background:var(--primaryFill)}.rw-toggle.on>i{left:auto;right:calc(4px * var(--k));background:var(--onPrimary)}
+.rw-note{font-size:calc(var(--typeCaption) * var(--k));color:var(--text);padding:0 calc(var(--spaceL) * var(--k))}
+
+/* Settings category item (SettingsPage): pill 72, text at spaceL. */
+.rw-cat{display:flex;align-items:center;height:calc(var(--categoryHeight) * var(--k));border-radius:999px;padding:0 calc(var(--spaceL) * var(--k));font-size:calc(var(--typeBody) * var(--k))}
+
+/* Buttons: PrimaryButton / SecondaryButton (rowHeight pills), dialog pills (buttonHeight). */
+.rw-btn{display:inline-flex;align-items:center;justify-content:center;height:calc(var(--rowHeight) * var(--k));border-radius:999px;
+  padding:0 calc(var(--spaceL) * var(--k));font-size:calc(var(--typeBody) * var(--k));font-weight:600;white-space:nowrap;color:var(--text)}
+.rw-btn.dlg{height:calc(var(--buttonHeight) * var(--k))}
+.rw-btn.primary{background:var(--primaryFill);color:var(--onPrimary)}
+.rw-btn.primary.is-focus{background:var(--primaryFill) !important;box-shadow:none !important;outline:calc(var(--focusRingWidth) * var(--k)) solid var(--focusRing);outline-offset:calc(var(--focusRingOffset) * var(--k))}
+.rw-btn.danger{background:var(--dangerFill);color:var(--text)}
+.rw-btn.danger.is-focus{background:var(--dangerFill) !important;box-shadow:none !important;outline:calc(var(--focusRingWidth) * var(--k)) solid var(--focusRing);outline-offset:calc(var(--focusRingOffset) * var(--k))}
+.rw-btn.secondary{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.rw-btn.cancel{width:calc(300px * var(--k))}
+
+/* Badge: typeMicro caps pill. */
+.rw-badge{display:inline-flex;align-items:center;height:calc(36px * var(--k));padding:0 calc(var(--spaceS) * var(--k));border-radius:999px;
+  font-size:calc(var(--typeMicro) * var(--k));font-weight:600;text-transform:uppercase;letter-spacing:.04em;
+  background:var(--background);color:var(--textDim);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.rw-badge.success{background:color-mix(in srgb, var(--toastSuccess) 18%, transparent);color:var(--toastSuccess);box-shadow:none}
+.rw-badge.info{background:color-mix(in srgb, var(--toastInfo) 18%, transparent);color:var(--toastInfo);box-shadow:none}
+.rw-badge.warning{background:color-mix(in srgb, var(--toastWarning) 18%, transparent);color:var(--toastWarning);box-shadow:none}
+
+/* ButtonGlyph: a letter or shape on a primaryFill circle (glyphSize); pills for shoulder names. */
+.rw-glyph{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:calc(var(--glyphSize) * var(--k));height:calc(var(--glyphSize) * var(--k));
+  border-radius:999px;background:var(--primaryFill);color:var(--onPrimary);font-size:calc(var(--typeMicro) * var(--k));font-weight:600;line-height:1}
+.rw-glyph.pill{padding:0 calc(var(--spaceS) * var(--k) * .75)}
+.rw-glyph svg{width:56%;height:56%;display:block}
+.rw-glyph .rw-icon{font-size:calc(28px * var(--k));color:var(--onPrimary)}
+
+/* Hint bar: glyph + verb (typeCaption, text); spaceS inside a hint, spaceL between hints; max four. */
+.rw-hints{display:flex;align-items:center;gap:calc(var(--spaceL) * var(--k))}
+.rw-hint{display:flex;align-items:center;gap:calc(var(--spaceS) * var(--k));font-size:calc(var(--typeCaption) * var(--k));color:var(--text);white-space:nowrap}
+.rw-hint .pair{display:flex;gap:calc(var(--spaceXs) * var(--k))}
+
+/* Dialog card (PowerConfirm geometry): scrim + panel radiusL, padding 60/48 (width = widest + 120, height = content + 96). */
+.rw-scrim{position:absolute;inset:0;background:var(--scrim)}
+.rw-dialog{background:var(--panel);box-shadow:inset 0 0 0 1px var(--glassBorder);border-radius:calc(var(--radiusL) * var(--k));
+  padding:calc(48px * var(--k)) calc(60px * var(--k));display:flex;flex-direction:column;align-items:center;gap:calc(var(--spaceL) * var(--k));text-align:center}
+.rw-dialog .detail{font-size:calc(var(--typeBody) * var(--k));color:var(--textDim);max-width:calc(1100px * var(--k))}
+.rw-dialog .buttons{display:flex;gap:calc(var(--spaceM) * var(--k))}
+
+/* Glass sheet (GlassSheet): glassStrong + tint over a blur, radiusL, padding spaceXl. */
+.rw-sheet{border-radius:calc(var(--radiusL) * var(--k));padding:calc(var(--spaceXl) * var(--k));display:flex;flex-direction:column;gap:calc(var(--spaceS) * var(--k))}
+
+/* Quick Hub: panel 640 wide on glassOpaque, padding spaceL; Hub pill = buttonHeight pill, glass + 1 px glassBorder. */
+.rw-hub{width:calc(640px * var(--k));border-radius:calc(var(--radiusL) * var(--k));padding:calc(var(--spaceL) * var(--k));display:flex;flex-direction:column;gap:calc(var(--spaceS) * var(--k))}
+.rw-hubpill{display:flex;align-items:center;height:calc(var(--buttonHeight) * var(--k));border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);
+  padding:0 calc(var(--spaceL) * var(--k));gap:calc(var(--spaceS) * var(--k));font-size:calc(var(--typeHeadline) * var(--k));font-weight:600}
+.rw-hubpill .v{margin-left:auto;font-size:calc(var(--typeBody) * var(--k));font-weight:400}
+.rw-hubpill.reading{flex-direction:row}
+.rw-hubpill.reading .two{display:flex;flex-direction:column;min-width:0}
+.rw-hubpill.reading .two .a{font-size:calc(var(--typeCaption) * var(--k));font-weight:600}
+.rw-hubpill.reading .two .b{font-size:calc(var(--typeBody) * var(--k));font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-hubpill.action{justify-content:center}
+.rw-iconrow{display:flex;justify-content:space-between}
+.rw-iconbtn{width:calc(var(--buttonHeight) * var(--k));height:calc(var(--buttonHeight) * var(--k));border-radius:50%;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);display:flex;align-items:center;justify-content:center}
+
+/* Toast v2 (RUY-412): 600 wide, toastBackground, radiusL, padding spaceM, badge 64, title body demi, detail caption dim, timer 3. */
+.rw-toast{position:relative;width:calc(600px * var(--k));min-height:calc(96px * var(--k));border-radius:calc(var(--radiusL) * var(--k));background:var(--toastBackground);
+  padding:calc(var(--spaceM) * var(--k));display:flex;align-items:center;gap:calc(var(--spaceM) * var(--k));overflow:hidden}
+.rw-toast::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 1px 1px 0 0 var(--glassRimLit), inset -1px -1px 0 0 var(--glassRim)}
+.rw-toast .badge{flex:0 0 auto;width:calc(64px * var(--k));height:calc(64px * var(--k));border-radius:50%;display:flex;align-items:center;justify-content:center}
+.rw-toast.info .badge{background:color-mix(in srgb, var(--toastInfo) 18%, transparent);color:var(--toastInfo)}
+.rw-toast.success .badge{background:color-mix(in srgb, var(--toastSuccess) 18%, transparent);color:var(--toastSuccess)}
+.rw-toast.warning .badge{background:color-mix(in srgb, var(--toastWarning) 18%, transparent);color:var(--toastWarning)}
+.rw-toast.error .badge{background:color-mix(in srgb, var(--toastError) 18%, transparent);color:var(--toastError)}
+.rw-toast .txt{display:flex;flex-direction:column;min-width:0;gap:calc(var(--spaceXxs) * var(--k))}
+.rw-toast .title{font-size:calc(var(--typeBody) * var(--k));font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-toast .detail{font-size:calc(var(--typeCaption) * var(--k));color:var(--textDim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-toast .timer{position:absolute;left:0;bottom:0;height:calc(3px * var(--k));opacity:.6}
+.rw-toast.info .timer{background:var(--toastInfo)}.rw-toast.warning .timer{background:var(--toastWarning)}.rw-toast.error .timer{background:var(--toastError)}.rw-toast.success .timer{background:var(--toastSuccess)}
+
+/* Glass pill (top bar): glassStrong pill; section nav current = primaryFill. */
+.rw-pillbar{display:flex;align-items:center;height:calc(80px * var(--k));border-radius:999px;padding:0 calc(var(--spaceXs) * var(--k));gap:calc(var(--spaceXxs) * var(--k))}
+.rw-navpill{display:flex;align-items:center;height:calc(64px * var(--k));border-radius:999px;padding:0 calc(var(--spaceM) * var(--k));font-size:calc(var(--typeBody) * var(--k))}
+.rw-navpill.current{background:var(--primaryFill);color:var(--onPrimary);font-weight:600}
+.rw-navpill.current .rw-icon{color:var(--onPrimary)}
+
+/* Avatar: a circle in the profile colour, initial in typeHero Light. */
+.rw-avatar{border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:300}

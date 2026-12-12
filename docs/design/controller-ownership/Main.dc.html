@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Controller ownership prompts</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+.card{width:320px;height:180px;border-radius:18px;position:relative;overflow:hidden}
+.card .cap{position:absolute;left:0;right:0;bottom:0;padding:16px 20px;font-size:24px;font-weight:600;background:linear-gradient(0deg,var(--artCaptionFade),transparent)}
+.key{width:120px;height:120px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:48px;font-weight:600}
+.key.act{font-size:34px}
+.key.is-dim{opacity:.4}
+.dot{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--text)}
+.dot.on{background:var(--text)}
+</style>
+</helmet>
+<div class="rw rw-screen" data-theme="{{theme}}" style="position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--background)">
+<div class="rw-backdrop art"></div>
+
+<sc-if value="{{showHome}}" hint-placeholder-val="{{ true }}">
+<div style="position:absolute;left:96px;top:54px;right:96px;display:flex;justify-content:space-between;align-items:center">
+<div class="rw-pillbar rw-glass strong rw-shadow-pill">
+<span class="rw-navpill current">{{c.home}}</span><span class="rw-navpill">{{c.games}}</span><span class="rw-navpill">{{c.media}}</span><span class="rw-navpill">{{c.store}}</span>
+<span class="rw-navpill"><span class="rw-icon">{{ic.settings}}</span></span>
+</div>
+<div class="rw-pillbar rw-glass strong rw-shadow-pill" style="padding:0 36px;gap:24px">
+<span class="t-body" style="display:flex;align-items:center;gap:8px"><span class="rw-icon">{{ic.generic}}</span><span class="rw-icon">{{ic.bat4}}</span>62 %</span>
+<span style="display:flex;align-items:center;gap:16px"><span class="rw-avatar" style="width:48px;height:48px;background:#3a5bd9;font-size:24px">P</span><span class="t-body">Player One</span></span>
+<span class="t-body w-demi">20:41</span>
+</div>
+</div>
+<div style="position:absolute;left:96px;top:330px;display:flex;flex-direction:column;gap:16px;max-width:900px">
+<span class="t-caption w-demi" style="text-transform:uppercase;letter-spacing:.06em">{{c.eyebrow}}</span>
+<span class="t-hero w-bold" style="letter-spacing:-.02em">Hollow Peaks</span>
+<span class="t-body">{{c.meta}}</span>
+<div style="display:flex;gap:24px;margin-top:16px"><span class="rw-btn primary">{{c.play}}</span><span class="rw-btn secondary">{{c.details}}</span></div>
+</div>
+<div style="position:absolute;left:96px;top:740px;display:flex;gap:24px">
+<div class="card ring-out" style="background:linear-gradient(135deg,#c86a2a,#3b2a4a);transform:scale(1.08);transform-origin:center"><span class="cap">Hollow Peaks</span></div>
+<div class="card" style="background:linear-gradient(135deg,#2a7a6a,#142033)"><span class="cap">Tide Runner</span></div>
+<div class="card" style="background:linear-gradient(135deg,#6a3ab0,#1a1430)"><span class="cap">Lantern Court</span></div>
+<div class="card" style="background:linear-gradient(135deg,#b03a4a,#30141a)"><span class="cap">Ember Rally</span></div>
+<div class="card" style="background:linear-gradient(135deg,#3a6ab0,#14203a)"><span class="cap">Quiet Orbit</span></div>
+</div>
+</sc-if>
+
+<sc-if value="{{showDialog}}" hint-placeholder-val="{{ false }}">
+<div class="rw-scrim"></div>
+<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">
+<div class="rw-dialog" style="max-width:1300px">
+<div class="t-body" style="display:flex;align-items:center;gap:16px"><span class="rw-icon">{{ic.xbox}}</span><span>Xbox Wireless Controller</span></div>
+<span class="rw-avatar" style="width:120px;height:120px;background:{{d.avatarColor}};font-size:64px">{{d.initial}}</span>
+<div class="t-title" style="max-width:1100px;text-wrap:balance">{{d.title}}</div>
+<div class="detail">{{d.detail}}</div>
+<div class="buttons">
+<span class="rw-btn dlg {{d.b1cls}}">{{d.b1}}</span>
+<span class="rw-btn dlg {{d.b2cls}}">{{d.b2}}</span>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showPin}}" hint-placeholder-val="{{ false }}">
+<div class="rw-scrim"></div>
+<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px">
+<div class="t-title">{{c.pinTitle}}</div>
+<div style="display:flex;gap:16px"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+<div class="t-caption c-error" style="height:36px">{{pinMsg}}</div>
+<div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));width:420px">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="12">
+<div style="width:140px;height:140px;display:flex;align-items:center;justify-content:center"><span class="key {{k.cls}}">{{k.t}}</span></div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showPicker}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;background:color-mix(in srgb, var(--background) 70%, transparent)"></div>
+<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:64px">
+<div class="t-display">{{c.who}}</div>
+<div style="display:flex;gap:24px">
+<div class="ring-out" style="width:260px;height:320px;border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:24px;padding-top:16px;transform:scale(1.08)"><span class="rw-avatar t-hero" style="width:200px;height:200px;background:#3a5bd9">P</span><span class="t-headline">Player One</span></div>
+<div style="width:260px;height:320px;border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:24px;padding-top:16px"><span class="rw-avatar t-hero" style="width:200px;height:200px;background:#2fa37a">A</span><span class="t-body">Ada</span></div>
+<div style="width:260px;height:320px;border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:24px;padding-top:16px"><span class="rw-avatar t-hero" style="width:200px;height:200px;background:#5a6478">G</span><span class="t-body">{{c.guest}}</span></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{toast.show}}" hint-placeholder-val="{{ false }}">
+<div class="rw-toast {{toast.kind}} rw-shadow-panel" style="position:absolute;right:96px;top:150px">
+<span class="badge"><span class="rw-icon">{{toast.icon}}</span></span>
+<span class="txt"><span class="title">{{toast.title}}</span><span class="detail">{{toast.detail}}</span></span>
+<span class="timer" style="width:70%"></span>
+</div>
+</sc-if>
+
+<div class="rw-hints" style="position:absolute;left:96px;bottom:54px">
+<sc-for list="{{hints}}" as="h" hint-placeholder-count="2">
+<span class="rw-hint">
+<sc-if value="{{h.x}}" hint-placeholder-val="{{ true }}"><span class="rw-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"></path></svg></span></sc-if>
+<sc-if value="{{h.letter}}" hint-placeholder-val="{{ false }}"><span class="rw-glyph">{{h.l}}</span></sc-if>
+<sc-if value="{{h.pill}}" hint-placeholder-val="{{ false }}"><span class="rw-glyph pill">{{h.pillText}}</span></sc-if>
+<span>{{h.verb}}</span>
+</span>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"enum","options":["toast","switch","switchgame","takeover","takeoverpin","pin","picker"],"default":"toast"},"state":{"editor":"enum","options":["default","error"],"default":"default"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const screen = this.props.screen ?? 'toast';
+    const state = this.props.state ?? 'default';
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const tr = lang === 'tr';
+    const ic = { settings: '', pad: '', xbox: '', generic: '', bat4: '' };
+    const EN = {
+      home: 'Home', games: 'Games', media: 'Media', store: 'Store', eyebrow: 'Continue', meta: 'Played 2 hours ago', play: 'Play', details: 'Details', sections: 'Sections',
+      fTitle: "Not Player One's controller", fDetail: 'Press Guide to switch or join.',
+      eTitle: 'Could not use this controller', eDetail: 'Try again.',
+      swTitle: 'Switch to Ada?', swDetail: "This controller is Ada's. Player One's games keep running.", cancel: 'Cancel', swBtn: 'Switch to Ada',
+      toTitle: 'Use this controller for Player One?', toDetail: "Player One's controller is gone. This one will move the menus.", notNow: 'Not now', toBtn: 'Use this controller',
+      toPinDetail: "Player One's controller is gone. Enter the PIN to use this one.", pinBtn: 'Enter PIN',
+      pinTitle: 'Enter PIN for Player One', wrong: 'Wrong PIN. 2 tries left.', del: 'Delete', ok: 'OK',
+      who: "Who's playing?", guest: 'Guest', select: 'Select', back: 'Back', resume: 'Resume'
+    };
+    const TR = {
+      home: 'Ana sayfa', games: 'Oyunlar', media: 'Medya', store: 'Mağaza', eyebrow: 'Devam et', meta: '2 saat önce oynandı', play: 'Oyna', details: 'Ayrıntılar', sections: 'Bölümler',
+      fTitle: 'Player One kontrolcüsü değil', fDetail: "Geçmek ya da katılmak için Guide'a bas.",
+      eTitle: 'Bu kontrolcü kullanılamadı', eDetail: 'Yeniden dene.',
+      swTitle: 'Ada profiline geçilsin mi?', swDetail: 'Bu kontrolcü Ada profiline ait. Player One profilinin oyunları açık kalır.', cancel: 'İptal', swBtn: 'Ada profiline geç',
+      toTitle: 'Bu kontrolcü Player One için kullanılsın mı?', toDetail: 'Player One profilinin kontrolcüsü bağlı değil. Menüleri bu kontrolcü yönetecek.', notNow: 'Şimdi değil', toBtn: 'Bu kontrolcüyü kullan',
+      toPinDetail: "Player One profilinin kontrolcüsü bağlı değil. Bunu kullanmak için PIN'i gir.", pinBtn: 'PIN gir',
+      pinTitle: 'Player One için PIN girin', wrong: 'Yanlış PIN. 2 deneme hakkın kaldı.', del: 'Sil', ok: 'Tamam',
+      who: 'Kim oynuyor?', guest: 'Misafir', select: 'Seç', back: 'Geri', resume: 'Devam et'
+    };
+    const c = tr ? TR : EN;
+    const A = (verb) => ({ letter: true, l: 'A', x: false, pill: false, verb });
+    const B = (verb) => ({ letter: true, l: 'B', x: false, pill: false, verb });
+    let hints = [], toast = { show: false, kind: 'info', icon: '', title: '', detail: '' }, d = { avatarColor: '#3a5bd9', initial: 'P', title: '', detail: '', b1: '', b2: '', b1cls: '', b2cls: '' };
+    let showHome = screen !== 'switchgame', showDialog = false, showPin = false, showPicker = false, pinMsg = '';
+    if (screen === 'toast') {
+      hints = [{ x: true, letter: false, pill: false, verb: c.play }, { x: false, letter: false, pill: true, pillText: 'L1  R1', verb: c.sections }];
+      toast = state === 'error'
+        ? { show: true, kind: 'error', icon: '!', title: c.eTitle, detail: c.eDetail }
+        : { show: true, kind: 'info', icon: ic.xbox, title: c.fTitle, detail: c.fDetail };
+    } else if (screen === 'switch' || screen === 'switchgame') {
+      showDialog = true;
+      d = { avatarColor: '#2fa37a', initial: 'A', title: c.swTitle, detail: c.swDetail, b1: c.cancel, b1cls: 'secondary cancel is-focus', b2: c.swBtn, b2cls: 'primary' };
+      hints = [A(c.select), B(c.cancel)];
+    } else if (screen === 'takeover' || screen === 'takeoverpin') {
+      showDialog = true;
+      const pin = screen === 'takeoverpin';
+      d = { avatarColor: '#3a5bd9', initial: 'P', title: c.toTitle, detail: pin ? c.toPinDetail : c.toDetail, b1: c.notNow, b1cls: 'secondary cancel', b2: pin ? c.pinBtn : c.toBtn, b2cls: 'primary is-focus' };
+      hints = [A(c.select), B(c.notNow)];
+    } else if (screen === 'pin') {
+      showPin = true;
+      pinMsg = state === 'error' ? c.wrong : '';
+      hints = [A(c.select), B(c.back)];
+    } else if (screen === 'picker') {
+      showPicker = true;
+      hints = [A(c.select)];
+    }
+    if (state === 'error' && screen !== 'toast' && screen !== 'pin') {
+      toast = { show: true, kind: 'error', icon: '!', title: c.eTitle, detail: c.eDetail };
+    }
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', c.del, '0', c.ok].map((t, i) => ({ t, cls: (i === 4 ? 'is-focus ' : '') + (i === 9 || i === 11 ? 'act' : '') + (i === 11 ? ' is-dim' : '') }));
+    return { theme, c, ic, hints, toast, d, keys, pinMsg, showHome, showDialog, showPin, showPicker };
+  }
+}
+</script>
+</body>
+</html>

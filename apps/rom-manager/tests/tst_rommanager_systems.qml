@@ -401,8 +401,8 @@ Item {
             fuzzyCompare(at(5).y, (258 + 225 + 24) * u, 0.5, "the second row")
             fuzzyCompare(at(0).x, 124 * u, 0.5, "the first card is at x 124 (its scale left out)")
             tryVerify(() => grid.count > 9 && findChild(app, "entryCard_" + grid.items.get(9).entryId) !== null, 2000, "the third row exists")
-            tryVerify(() => card(9).opacity < 1, 2000, "the third row peeks")
-            fuzzyCompare(card(9).opacity, Theme.peekOpacity, 0.01)
+            // The fade-in animation ends at the peek opacity: wait for that end state, never read it mid-fade (RUY-1637).
+            tryCompare(card(9), "opacity", Theme.peekOpacity, 2000, "the third row peeks")
             compare(card(5).opacity, 1)
         }
 

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tray spec sheet</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+.sheet{width:1536px;box-sizing:border-box;padding:48px;display:flex;flex-direction:column;gap:36px;background:#0b0e16;color:#f2f4f8;font-family:Inter, sans-serif}
+.lab{font-size:30px;font-weight:600;line-height:36px;margin-bottom:12px}
+.win{width:1440px;height:180px;overflow:hidden;border-radius:12px}
+.sc{width:1920px;height:240px;transform:scale(0.75);transform-origin:0 0}
+</style>
+</helmet>
+<div class="sheet">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+<div><div class="lab">{{r.label}}</div><div class="win"><div class="sc"><dc-import name="Main" screen="strip" lang="en" theme="{{r.theme}}" dl="{{r.dl}}" devs="{{r.devs}}" tfocus="{{r.tfocus}}" unread="{{r.unread}}" bg="{{r.bg}}" longname="{{r.longname}}" hint-size="1920px,240px"></dc-import></div></div></div>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1536,"height":5340}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const R = (label, o) => Object.assign({ label, theme: 'dreamglass', dl: false, devs: '3', tfocus: 'none', unread: 0, bg: 'backdrop', longname: false }, o);
+    const themes = ['dreamglass', 'midnight', 'aurora', 'ember', 'daylight'];
+    const rows = [
+      R('At rest · no device · no unread (page backdrop)', { devs: '0' }),
+      R('1 device · 3 unread', { devs: '1', unread: 3 }),
+      R('3 devices, headset charging · download pill', { dl: true }),
+      R('5 devices: 3 chips + "2 more" · 12 unread shows 9+', { devs: '5', unread: 12 }),
+      R('Low battery: alert glyph and number in warningText · over bright hero art', { devs: 'low', bg: 'art', dl: true, unread: 3 }),
+      R('Level-only chip (RUY-935: no percentage for a coarse battery)', { devs: 'level', bg: 'art' }),
+      R('Long profile name elides at 220 u', { longname: true, bg: 'art', dl: true }),
+      R('Focus: the bell (the one glass item)', { tfocus: 'bell', bg: 'art', unread: 3, dl: true }),
+      R('Focus: the download pill · Accept opens Downloads', { tfocus: 'dl', bg: 'art', dl: true }),
+      R('Focus: "2 more" · Accept opens More devices', { tfocus: 'more', devs: '5', bg: 'art', dl: true })
+    ];
+    themes.forEach(t => rows.push(R(t.charAt(0).toUpperCase() + t.slice(1) + ' · hero art · low battery, pill, 3 unread', { theme: t, bg: 'art', devs: 'low', dl: true, unread: 3 })));
+    themes.forEach(t => rows.push(R(t.charAt(0).toUpperCase() + t.slice(1) + ' · page backdrop', { theme: t, devs: '5', dl: true, unread: 3 })));
+    return { rows };
+  }
+}
+</script>
+</body>
+</html>

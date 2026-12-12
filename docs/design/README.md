@@ -1,0 +1,77 @@
+# Design canvases (Claude Design sources)
+
+The owner's design canvases live on claude.ai (private to the owner). This
+folder keeps a **versioned copy of their sources**, so a design is in the
+git history and not only on a website. Each folder is one canvas.
+
+The `.dc.html` files are Claude Design canvas sources. They render only
+inside the Claude Design runtime on claude.ai; the copy here is the
+versioned source and the history, **not a viewer**. Builders and reviewers do
+not need to open anything here: the numbers (sizes in `u`, tokens, copy in EN
+and TR, focus order, what Back does) are in `docs/specs/04-design-system.md`
+and in the ticket (`docs/LEAD.md` section 5, "Design first").
+
+## What each folder is
+
+The version id is from `get_artifact` at export time; its first part is a Unix
+time, which gives the date in the last column. Counts are files without the
+shared `ds/` folder.
+
+| Folder | Canvas title | claude.ai URL | Version at export | Files | Used by |
+|---|---|---|---|---|---|
+| `options-menu/` | RuyaOS Options Menu | https://claude.ai/artifact/WDt3LC8VJ2XYjfbZ8ZX2DB | `1794591414-b72d` (2026-11-13) | 24 | `02-shell.md` 1.7 |
+| `game-page/` | RuyaOS Game Page | https://claude.ai/artifact/Q2kou8fr7N5tBTWZUJjEUc | `1794596951-c3ad` (2026-11-13) | 39 | `02-shell.md` 1.8 |
+| `controller-menus-ux/` | RuyaOS Controller Menus UX | https://claude.ai/artifact/29fsicoagE4BvtxL2yvEd7 | `1794681512-37f0` (2026-11-14) | 45 | `02-shell.md` 1.2 (controller menus bullet) |
+| `controller-ownership/` | RuyaOS Controller Ownership | https://claude.ai/artifact/VWCR9PAMvizUMN4iXSaJ1Y | `1794681511-7789` (2026-11-14) | 21 | `04-design-system.md` 5.3 (stale-boards note) |
+| `play-packages/` | RuyaOS Play Packages | https://claude.ai/artifact/SSS7j1ShDEvknxwiv1xsSj | `1795427768-eba6` (2026-11-23) | 21 | `04-design-system.md` 5.4 |
+| `downloads-and-tray/` | RuyaOS Downloads & Tray | https://claude.ai/artifact/UpNJRMUT4jW3JcHkEoPEVa | `1795474864-6106` (2026-11-23) | 32 | `04-design-system.md` 5.5 |
+| `apps-and-rom-manager/` | RuyaOS Apps & ROM Manager | https://claude.ai/artifact/4xDULZ7GDDrLAZUjpAmz7D | `1795476573-d805` (2026-11-23) | 70 | `04-design-system.md` 5.6 (the Apps section, Play with; the ROM Manager in its first design) |
+| `rom-manager/` | RuyaOS ROM Manager | https://claude.ai/artifact/LaWitSmKRxzRk3P34jinvY | `1796587176-5535` (2026-12-06) | 64 | `04-design-system.md` 5.6 (ROM Manager, redrawn by RUY-1403) |
+
+In every folder: `Main.dc.html` is the canvas itself (the components and
+states), the other `*.dc.html` files are one frame each (`-720` is the 720p
+frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
+
+`ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
+`tokens.json` and `components/bundle.css`. All eight canvases carried the
+same two files (same sha256), so they are stored once here and not eight
+times.
+
+## What is not copied
+
+- The artifact type's own files (`app.js`, `app.css`, `dc-runtime.js`,
+  `i18n/`, `thumbnail/`, `SKILL.md`, `reference/` and so on, about 6 MB per
+  artifact) and the type's `index.html`: they are not ours.
+- **No third-party fonts.** `ds/ruya/fonts/` (Inter, Material Symbols
+  Rounded) is left out; the shell already ships its fonts (see `04`, section
+  on typography and icons).
+- Nothing was left out as generated noise: every `project/` file of the
+  eight canvases except the fonts is here, and all of it passes
+  `scripts/lint-text.ps1` (UTF-8, no tabs, no control characters; the
+  claude.ai export used CRLF, the repo copies are LF).
+
+## How to refresh a canvas
+
+Do this in the same commit as the 04 update for the change
+(`docs/LEAD.md` section 5). It needs the claude.ai artifact tools
+(`get_artifact`, `list_files`, `read_file` of the `claude-artifacts` server);
+a session without them asks the lead.
+
+1. `get_artifact` with the canvas URL. Note the `slug` and the `version`.
+2. `list_files` with the slug. Export only what is under `project/`:
+   every `*.dc.html`, `canvas.json` and, if it changed, `ds/ruya/tokens.json`
+   and `ds/ruya/components/bundle.css`. Skip every file marked `of_type`,
+   `index.html`, `SKILL.md` and `project/ds/ruya/fonts/*`.
+3. `read_file` with `paths` (up to 32 per call). The client saves the files
+   to disk; copy each into `docs/design/<name>/` keeping its path under
+   `project/` (for example `project/Rm-game.dc.html` becomes
+   `docs/design/rom-manager/Rm-game.dc.html`). Delete the frames the canvas
+   no longer has, so the folder equals the canvas.
+4. Normalise line endings to LF (the export has CRLF; `.gitattributes` makes
+   git do it too, but the lint reads the working copy).
+5. Update this table (version id, file count) and the canvas link in the spec
+   if the URL changed.
+6. `.\scripts\dev.ps1 docs` must end with `ALL GREEN`, then commit.
+
+A new canvas gets a new folder (lowercase kebab name from its title) and a
+row above.

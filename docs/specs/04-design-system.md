@@ -6,6 +6,8 @@ The shell's visual language: what it looks like, which tokens exist, which compo
 
 Visual reference: the owner's design canvas "RuyaOS Design Language" (claude.ai artifact, private to the owner; boards: Foundations, Type/space/shape, Focus/depth/motion, Home (art-led), Quick menu over a full-screen game, Launch/play/return flow, Settings, system components, art and play components). **This file wins** when the two disagree; whoever changes one updates the other in the same session (§8).
 
+The design canvases the specs link to (claude.ai, private to the owner) are also versioned in the repo as `.dc.html` sources under `docs/design/` (see its `README.md`); the numbers builders use stay in this spec and the ticket.
+
 ## 1. Principles
 
 Rüya is Turkish for *dream*: a dark room lit by the thing you are about to play. The game's art fills the screen, the chrome floats over it on Gaussian-blurred glass, and one bright ring (white; a light mint or peach tint in Aurora and Ember, dark on Daylight, §4) says where you are. When a game runs, it owns the whole screen.

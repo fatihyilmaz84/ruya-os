@@ -1,0 +1,408 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-11-13T19:00:00Z"
+  },
+  "title": "RuyaOS Game Page",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Before-store-1080.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "title": "Before · the Store's app page today (appDetail)"
+    },
+    "Before-home-1080.dc.html": {
+      "x": 2000,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "title": "Before · Home hero Details: the 'Coming soon' page"
+    },
+    "Main.dc.html": {
+      "x": 4000,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "title": "After · one game page · not installed, Install focused"
+    },
+    "Installed-1080.dc.html": {
+      "x": 6000,
+      "y": 0,
+      "w": 1920,
+      "h": 1080,
+      "title": "After · installed, Play focused, activity summary on the first screen"
+    },
+    "Installing-1080.dc.html": {
+      "x": 0,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Installing · dimmed primary, progress, 'keeps going'"
+    },
+    "Update-1080.dc.html": {
+      "x": 2000,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Update ready · Update focused, adds a high-risk permission, admin PIN note"
+    },
+    "Running-1080.dc.html": {
+      "x": 4000,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Running · Resume + Close game"
+    },
+    "Steam-1080.dc.html": {
+      "x": 6000,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Steam game · no Store record, no launch path · first fact focused"
+    },
+    "App-1080.dc.html": {
+      "x": 8000,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Non-game app · Open, 'Time used'"
+    },
+    "Guest-1080.dc.html": {
+      "x": 10000,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Guest · no activity section"
+    },
+    "Daylight-1080.dc.html": {
+      "x": 12000,
+      "y": 1500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Daylight theme · installed"
+    },
+    "Activity-1080.dc.html": {
+      "x": 0,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Scrolled · activity summary focused (A: See all -> activityGame)"
+    },
+    "Shots-1080.dc.html": {
+      "x": 2000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Scrolled · second screenshot focused"
+    },
+    "Viewer-1080.dc.html": {
+      "x": 4000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Screenshot viewer · 2 of 5"
+    },
+    "Viewer-last-1080.dc.html": {
+      "x": 6000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Screenshot viewer · last picture: no right arrow"
+    },
+    "About-1080.dc.html": {
+      "x": 8000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Scrolled · About focused (6 lines, More)"
+    },
+    "Sheet-1080.dc.html": {
+      "x": 10000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "About · the text sheet (A on More)"
+    },
+    "Facts-1080.dc.html": {
+      "x": 12000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Scrolled · Information facts and Manage, a fact focused"
+    },
+    "Manage-1080.dc.html": {
+      "x": 14000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Scrolled · Uninstall… focused (opens RUY-499's confirm)"
+    },
+    "Ratings-1080.dc.html": {
+      "x": 16000,
+      "y": 3000,
+      "w": 1920,
+      "h": 1080,
+      "title": "PROPOSED · optional Ratings block (owner decision RUY-386 follow-up)"
+    },
+    "Empty-1080.dc.html": {
+      "x": 0,
+      "y": 4500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Empty · no summary, screenshots or description"
+    },
+    "Empty-scrolled-1080.dc.html": {
+      "x": 2000,
+      "y": 4500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Empty · scrolled: not played, no permissions, few facts"
+    },
+    "Error-1080.dc.html": {
+      "x": 4000,
+      "y": 4500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Error · the Store does not answer: Library data, Play, Try again"
+    },
+    "Error-scrolled-1080.dc.html": {
+      "x": 6000,
+      "y": 4500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Error · scrolled: activity still works (local ledger)"
+    },
+    "Loading-1080.dc.html": {
+      "x": 8000,
+      "y": 4500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Loading · GetApp pending: shimmer cards, 'Loading…'"
+    },
+    "Viewer-fail-1080.dc.html": {
+      "x": 10000,
+      "y": 4500,
+      "w": 1920,
+      "h": 1080,
+      "title": "Viewer · a picture that fails to load"
+    },
+    "Tr-notinstalled-1080.dc.html": {
+      "x": 0,
+      "y": 6000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Turkish · not installed, long title"
+    },
+    "Tr-update-1080.dc.html": {
+      "x": 2000,
+      "y": 6000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Turkish · update ready, three status lines"
+    },
+    "Tr-activity-1080.dc.html": {
+      "x": 4000,
+      "y": 6000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Turkish · activity summary focused"
+    },
+    "Tr-facts-1080.dc.html": {
+      "x": 6000,
+      "y": 6000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Turkish · Information facts"
+    },
+    "Tr-steam-1080.dc.html": {
+      "x": 8000,
+      "y": 6000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Turkish · Steam game"
+    },
+    "Tr-viewer-1080.dc.html": {
+      "x": 10000,
+      "y": 6000,
+      "w": 1920,
+      "h": 1080,
+      "title": "Turkish · viewer"
+    },
+    "Main-720.dc.html": {
+      "x": 0,
+      "y": 7500,
+      "w": 1280,
+      "h": 720,
+      "title": "720p · not installed"
+    },
+    "Installed-720.dc.html": {
+      "x": 1360,
+      "y": 7500,
+      "w": 1280,
+      "h": 720,
+      "title": "720p · installed"
+    },
+    "Tr-update-720.dc.html": {
+      "x": 2720,
+      "y": 7500,
+      "w": 1280,
+      "h": 720,
+      "title": "720p · Turkish update ready"
+    },
+    "Viewer-720.dc.html": {
+      "x": 4080,
+      "y": 7500,
+      "w": 1280,
+      "h": 720,
+      "title": "720p · viewer"
+    },
+    "Steam-720.dc.html": {
+      "x": 5440,
+      "y": 7500,
+      "w": 1280,
+      "h": 720,
+      "title": "720p · Steam game"
+    },
+    "Tr-sheet-720.dc.html": {
+      "x": 6800,
+      "y": 7500,
+      "w": 1280,
+      "h": 720,
+      "title": "720p · Turkish text sheet"
+    }
+  },
+  "order": [
+    "Before-store-1080.dc.html",
+    "Before-home-1080.dc.html",
+    "Main.dc.html",
+    "Installed-1080.dc.html",
+    "Installing-1080.dc.html",
+    "Update-1080.dc.html",
+    "Running-1080.dc.html",
+    "Steam-1080.dc.html",
+    "App-1080.dc.html",
+    "Guest-1080.dc.html",
+    "Daylight-1080.dc.html",
+    "Activity-1080.dc.html",
+    "Shots-1080.dc.html",
+    "Viewer-1080.dc.html",
+    "Viewer-last-1080.dc.html",
+    "About-1080.dc.html",
+    "Sheet-1080.dc.html",
+    "Facts-1080.dc.html",
+    "Manage-1080.dc.html",
+    "Ratings-1080.dc.html",
+    "Empty-1080.dc.html",
+    "Empty-scrolled-1080.dc.html",
+    "Error-1080.dc.html",
+    "Error-scrolled-1080.dc.html",
+    "Loading-1080.dc.html",
+    "Viewer-fail-1080.dc.html",
+    "Tr-notinstalled-1080.dc.html",
+    "Tr-update-1080.dc.html",
+    "Tr-activity-1080.dc.html",
+    "Tr-facts-1080.dc.html",
+    "Tr-steam-1080.dc.html",
+    "Tr-viewer-1080.dc.html",
+    "Main-720.dc.html",
+    "Installed-720.dc.html",
+    "Tr-update-720.dc.html",
+    "Viewer-720.dc.html",
+    "Steam-720.dc.html",
+    "Tr-sheet-720.dc.html"
+  ],
+  "notes": {
+    "t0": {
+      "kind": "title1",
+      "text": "Game page (one page per game or app): before -> after · 1080p",
+      "x": 0,
+      "y": -300,
+      "maxW": 7920
+    },
+    "t1": {
+      "kind": "title1",
+      "text": "States: installing, update, running, Steam, app, Guest, Daylight · 1080p",
+      "x": 0,
+      "y": 1200,
+      "maxW": 13920
+    },
+    "t2": {
+      "kind": "title1",
+      "text": "Below the fold: activity, screenshots and viewer, About and sheet, facts, Manage, ratings (proposed) · 1080p",
+      "x": 0,
+      "y": 2700,
+      "maxW": 17920
+    },
+    "t3": {
+      "kind": "title1",
+      "text": "Empty, error, loading · 1080p",
+      "x": 0,
+      "y": 4200,
+      "maxW": 11920
+    },
+    "t4": {
+      "kind": "title1",
+      "text": "Turkish (the longest strings) · 1080p",
+      "x": 0,
+      "y": 5700,
+      "maxW": 11920
+    },
+    "t5": {
+      "kind": "title1",
+      "text": "720p (u = 0.667)",
+      "x": 0,
+      "y": 7200,
+      "maxW": 8080
+    },
+    "s1": {
+      "fill": "green",
+      "size": 24,
+      "w": 760,
+      "x": 8100,
+      "y": 0,
+      "text": "Decision (lead, 2026-11-13): MERGE. One page per Library or Store item, key appDetail (AppDetailPage.qml rebuilt); the 'details' placeholder goes. The header changes with the state (Install / Downloading… / Play + Update / Resume + Close game / Open for an app / a message for a Steam game with no launch path); the sections below are the same everywhere: Your activity, Screenshots, About, This app can, Information, Manage. Home's Details, the Games and Store cards, and the Options menu's Details all open it; Back returns where you came from."
+    },
+    "s2": {
+      "fill": "blue",
+      "size": 24,
+      "w": 760,
+      "x": 8940,
+      "y": 0,
+      "text": "Numbers (builders read them in the tickets, not here): title at y 164 (Page.qml); content x 96..1824, y 258..962. Header: left column 960 (badges 36 · 16 · developer typeBody · 8 · controller line 40 · 16 · summary 2 lines of 40 · 32 · buttons rowHeight 84, label + 2 x spaceXl, min 280, spaceM apart · status lines typeCaption 30, first 16 below, then 8), art 704 x 396 radiusM at x 1120. Sections spaceXxl apart, heading typeHeadline DemiBold + spaceS. Activity block 1728 x 176 radiusL glass, padding spaceL: three stats 300 wide (value typeTitle DemiBold, label typeCaption) spaceL 36 apart, chart 560 (caption + 66 u bars, gap spaceXs), chevron. Screenshots: cardWidthHero 400 x 225, cardGap. About: 1200 measure, 6 lines, More. Facts: two columns of flat fact rows (852 each, rowHeight). Manage: action row 852."
+    },
+    "s3": {
+      "fill": "green",
+      "size": 24,
+      "w": 760,
+      "x": 9780,
+      "y": 0,
+      "text": "Owner decision (2026-11-13, RUY-535): no ratings for now. They would need a third-party network service (ODRS, odrs.gnome.org). Revisit with the telemetry/privacy decision (RUY-386). The Ratings board is kept only as a sketch for that case; it is not built."
+    }
+  },
+  "noteOrder": [
+    "t0",
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+    "t5",
+    "s1",
+    "s2",
+    "s3"
+  ],
+  "designSystems": [
+    {
+      "title": "RuyaOS Dreamglass",
+      "namespace": "ruya",
+      "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+      "version": "1794569939-f33c",
+      "copiedAt": "2026-11-13T19:00:00Z"
+    }
+  ]
+}

@@ -1,0 +1,587 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-06T20:00:00Z"
+ },
+ "title": "RuyaOS ROM Manager",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM Manager · the entry (Systems, default)"
+  },
+  "Rm-sys.dc.html": {
+   "x": 0,
+   "y": 260,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · default (first tile focused)"
+  },
+  "Rm-sys-mid.dc.html": {
+   "x": 2000,
+   "y": 260,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · focus on a tile in row 2, row 3 peeks"
+  },
+  "Rm-sys-empty.dc.html": {
+   "x": 4000,
+   "y": 260,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · first run, drive plugged in"
+  },
+  "Rm-sys-nodrive.dc.html": {
+   "x": 6000,
+   "y": 260,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · first run, no drive (primary dimmed)"
+  },
+  "Rm-sys-error.dc.html": {
+   "x": 8000,
+   "y": 260,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · the library does not answer (failed)"
+  },
+  "Rm-sys-denied.dc.html": {
+   "x": 0,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · not-allowed (guest or roms.manage denied)"
+  },
+  "Rm-grid.dc.html": {
+   "x": 0,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "One system · default (first card focused)"
+  },
+  "Rm-grid-set.dc.html": {
+   "x": 2000,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "One system · a 2-disc set focused"
+  },
+  "Rm-grid-gone.dc.html": {
+   "x": 4000,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "One system · an incomplete set focused (Unavailable)"
+  },
+  "Rm-grid-unid.dc.html": {
+   "x": 6000,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "One system · a not identified file focused"
+  },
+  "Rm-grid-error.dc.html": {
+   "x": 8000,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "One system · ListEntries failed"
+  },
+  "Rm-game.dc.html": {
+   "x": 0,
+   "y": 4740,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · one file, Play dimmed, focused"
+  },
+  "Rm-game-set.dc.html": {
+   "x": 2000,
+   "y": 4740,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · a 2-disc set"
+  },
+  "Rm-game-gone.dc.html": {
+   "x": 4000,
+   "y": 4740,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · an incomplete set (missing member named)"
+  },
+  "Rm-game-unid.dc.html": {
+   "x": 6000,
+   "y": 4740,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · not identified, Fix match focused"
+  },
+  "Rm-game-std.dc.html": {
+   "x": 8000,
+   "y": 4740,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · a standard profile (Fix match and Delete dimmed)"
+  },
+  "Rm-game-busy.dc.html": {
+   "x": 0,
+   "y": 5980,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · a refused change (busy) as a caption"
+  },
+  "Rm-game-fix.dc.html": {
+   "x": 2000,
+   "y": 5980,
+   "w": 1920,
+   "h": 1080,
+   "title": "Fix match · candidates"
+  },
+  "Rm-game-fixempty.dc.html": {
+   "x": 4000,
+   "y": 5980,
+   "w": 1920,
+   "h": 1080,
+   "title": "Fix match · no candidates"
+  },
+  "Rm-game-fixsys.dc.html": {
+   "x": 6000,
+   "y": 5980,
+   "w": 1920,
+   "h": 1080,
+   "title": "Fix match · choose a system"
+  },
+  "Rm-game-delone.dc.html": {
+   "x": 8000,
+   "y": 5980,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete confirm · one file (the shell card)"
+  },
+  "Rm-game-del.dc.html": {
+   "x": 0,
+   "y": 7220,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete confirm · a set, whole set"
+  },
+  "Rm-game-move.dc.html": {
+   "x": 2000,
+   "y": 7220,
+   "w": 1920,
+   "h": 1080,
+   "title": "Move confirm · a set (reserved, RUY-1420)"
+  },
+  "Rm-game-files.dc.html": {
+   "x": 4000,
+   "y": 7220,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · Files block focused (scrolled)"
+  },
+  "Rm-game-filesall.dc.html": {
+   "x": 6000,
+   "y": 7220,
+   "w": 1920,
+   "h": 1080,
+   "title": "Files sheet · every member by name"
+  },
+  "Rm-imp-nodrive.dc.html": {
+   "x": 0,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · no drive"
+  },
+  "Rm-imp-drive.dc.html": {
+   "x": 2000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · a drive is plugged in"
+  },
+  "Rm-imp-scan.dc.html": {
+   "x": 4000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · looking at the drive"
+  },
+  "Rm-imp-running.dc.html": {
+   "x": 6000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · a job running, focused"
+  },
+  "Rm-imp-refused.dc.html": {
+   "x": 8000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · cancel refused (not-allowed)"
+  },
+  "Rm-imp-cancel.dc.html": {
+   "x": 0,
+   "y": 10080,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · cancel confirm"
+  },
+  "Rm-imp-done.dc.html": {
+   "x": 2000,
+   "y": 10080,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · finished jobs, a named problem"
+  },
+  "Rm-set.dc.html": {
+   "x": 0,
+   "y": 11700,
+   "w": 1920,
+   "h": 1080,
+   "title": "Settings · default (artwork on, focused)"
+  },
+  "Rm-set-off.dc.html": {
+   "x": 2000,
+   "y": 11700,
+   "w": 1920,
+   "h": 1080,
+   "title": "Settings · artwork off"
+  },
+  "Rm-set-std.dc.html": {
+   "x": 4000,
+   "y": 11700,
+   "w": 1920,
+   "h": 1080,
+   "title": "Settings · standard profile, read-only"
+  },
+  "Rm-set-del.dc.html": {
+   "x": 6000,
+   "y": 11700,
+   "w": 1920,
+   "h": 1080,
+   "title": "Settings · Delete downloaded artwork confirm"
+  },
+  "Rm-sys-tr.dc.html": {
+   "x": 0,
+   "y": 13320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · default (first tile focused) · Turkish"
+  },
+  "Rm-sys-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 13320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · first run, drive plugged in · Turkish"
+  },
+  "Rm-sys-error-tr.dc.html": {
+   "x": 4000,
+   "y": 13320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Systems · the library does not answer (failed) · Turkish"
+  },
+  "Rm-grid-set-tr.dc.html": {
+   "x": 6000,
+   "y": 13320,
+   "w": 1920,
+   "h": 1080,
+   "title": "One system · a 2-disc set focused · Turkish"
+  },
+  "Rm-game-set-tr.dc.html": {
+   "x": 8000,
+   "y": 13320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · a 2-disc set · Turkish"
+  },
+  "Rm-game-gone-tr.dc.html": {
+   "x": 0,
+   "y": 14560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Game page · an incomplete set (missing member named) · Turkish"
+  },
+  "Rm-game-fix-tr.dc.html": {
+   "x": 2000,
+   "y": 14560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Fix match · candidates · Turkish"
+  },
+  "Rm-game-del-tr.dc.html": {
+   "x": 4000,
+   "y": 14560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Delete confirm · a set, whole set · Turkish"
+  },
+  "Rm-imp-running-tr.dc.html": {
+   "x": 6000,
+   "y": 14560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · a job running, focused · Turkish"
+  },
+  "Rm-imp-done-tr.dc.html": {
+   "x": 8000,
+   "y": 14560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import · finished jobs, a named problem · Turkish"
+  },
+  "Rm-set-tr.dc.html": {
+   "x": 0,
+   "y": 15800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Settings · default (artwork on, focused) · Turkish"
+  },
+  "Rm-set-off-tr.dc.html": {
+   "x": 2000,
+   "y": 15800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Settings · artwork off · Turkish"
+  },
+  "Rm-sys-720.dc.html": {
+   "x": 0,
+   "y": 17420,
+   "w": 1280,
+   "h": 720,
+   "title": "Systems · default (first tile focused) · 720p"
+  },
+  "Rm-sys-empty-720.dc.html": {
+   "x": 1360,
+   "y": 17420,
+   "w": 1280,
+   "h": 720,
+   "title": "Systems · first run, drive plugged in · 720p"
+  },
+  "Rm-sys-error-720.dc.html": {
+   "x": 2720,
+   "y": 17420,
+   "w": 1280,
+   "h": 720,
+   "title": "Systems · the library does not answer (failed) · 720p"
+  },
+  "Rm-grid-set-720.dc.html": {
+   "x": 4080,
+   "y": 17420,
+   "w": 1280,
+   "h": 720,
+   "title": "One system · a 2-disc set focused · 720p"
+  },
+  "Rm-game-set-720.dc.html": {
+   "x": 5440,
+   "y": 17420,
+   "w": 1280,
+   "h": 720,
+   "title": "Game page · a 2-disc set · 720p"
+  },
+  "Rm-game-gone-720.dc.html": {
+   "x": 0,
+   "y": 18300,
+   "w": 1280,
+   "h": 720,
+   "title": "Game page · an incomplete set (missing member named) · 720p"
+  },
+  "Rm-imp-running-720.dc.html": {
+   "x": 1360,
+   "y": 18300,
+   "w": 1280,
+   "h": 720,
+   "title": "Import · a job running, focused · 720p"
+  },
+  "Rm-imp-done-720.dc.html": {
+   "x": 2720,
+   "y": 18300,
+   "w": 1280,
+   "h": 720,
+   "title": "Import · finished jobs, a named problem · 720p"
+  },
+  "Rm-set-720.dc.html": {
+   "x": 4080,
+   "y": 18300,
+   "w": 1280,
+   "h": 720,
+   "title": "Settings · default (artwork on, focused) · 720p"
+  },
+  "Rm-sys-tr-720.dc.html": {
+   "x": 5440,
+   "y": 18300,
+   "w": 1280,
+   "h": 720,
+   "title": "Systems · default (first tile focused) · Turkish · 720p"
+  },
+  "Rm-sys-empty-tr-720.dc.html": {
+   "x": 0,
+   "y": 19180,
+   "w": 1280,
+   "h": 720,
+   "title": "Systems · first run, drive plugged in · Turkish · 720p"
+  },
+  "Rm-game-set-tr-720.dc.html": {
+   "x": 1360,
+   "y": 19180,
+   "w": 1280,
+   "h": 720,
+   "title": "Game page · a 2-disc set · Turkish · 720p"
+  },
+  "Rm-imp-running-tr-720.dc.html": {
+   "x": 2720,
+   "y": 19180,
+   "w": 1280,
+   "h": 720,
+   "title": "Import · a job running, focused · Turkish · 720p"
+  },
+  "Rm-set-tr-720.dc.html": {
+   "x": 4080,
+   "y": 19180,
+   "w": 1280,
+   "h": 720,
+   "title": "Settings · default (artwork on, focused) · Turkish · 720p"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Rm-sys.dc.html",
+  "Rm-sys-mid.dc.html",
+  "Rm-sys-empty.dc.html",
+  "Rm-sys-nodrive.dc.html",
+  "Rm-sys-error.dc.html",
+  "Rm-sys-denied.dc.html",
+  "Rm-grid.dc.html",
+  "Rm-grid-set.dc.html",
+  "Rm-grid-gone.dc.html",
+  "Rm-grid-unid.dc.html",
+  "Rm-grid-error.dc.html",
+  "Rm-game.dc.html",
+  "Rm-game-set.dc.html",
+  "Rm-game-gone.dc.html",
+  "Rm-game-unid.dc.html",
+  "Rm-game-std.dc.html",
+  "Rm-game-busy.dc.html",
+  "Rm-game-fix.dc.html",
+  "Rm-game-fixempty.dc.html",
+  "Rm-game-fixsys.dc.html",
+  "Rm-game-delone.dc.html",
+  "Rm-game-del.dc.html",
+  "Rm-game-move.dc.html",
+  "Rm-game-files.dc.html",
+  "Rm-game-filesall.dc.html",
+  "Rm-imp-nodrive.dc.html",
+  "Rm-imp-drive.dc.html",
+  "Rm-imp-scan.dc.html",
+  "Rm-imp-running.dc.html",
+  "Rm-imp-refused.dc.html",
+  "Rm-imp-cancel.dc.html",
+  "Rm-imp-done.dc.html",
+  "Rm-set.dc.html",
+  "Rm-set-off.dc.html",
+  "Rm-set-std.dc.html",
+  "Rm-set-del.dc.html",
+  "Rm-sys-tr.dc.html",
+  "Rm-sys-empty-tr.dc.html",
+  "Rm-sys-error-tr.dc.html",
+  "Rm-grid-set-tr.dc.html",
+  "Rm-game-set-tr.dc.html",
+  "Rm-game-gone-tr.dc.html",
+  "Rm-game-fix-tr.dc.html",
+  "Rm-game-del-tr.dc.html",
+  "Rm-imp-running-tr.dc.html",
+  "Rm-imp-done-tr.dc.html",
+  "Rm-set-tr.dc.html",
+  "Rm-set-off-tr.dc.html",
+  "Rm-sys-720.dc.html",
+  "Rm-sys-empty-720.dc.html",
+  "Rm-sys-error-720.dc.html",
+  "Rm-grid-set-720.dc.html",
+  "Rm-game-set-720.dc.html",
+  "Rm-game-gone-720.dc.html",
+  "Rm-imp-running-720.dc.html",
+  "Rm-imp-done-720.dc.html",
+  "Rm-set-720.dc.html",
+  "Rm-sys-tr-720.dc.html",
+  "Rm-sys-empty-tr-720.dc.html",
+  "Rm-game-set-tr-720.dc.html",
+  "Rm-imp-running-tr-720.dc.html",
+  "Rm-set-tr-720.dc.html"
+ ],
+ "notes": {
+  "g1": {
+   "x": 0,
+   "y": 0,
+   "text": "Systems tab · 1080p",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "g2": {
+   "x": 0,
+   "y": 2860,
+   "text": "One system · 1080p",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "g3": {
+   "x": 0,
+   "y": 4480,
+   "text": "Game page and its sheets · 1080p",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "g4": {
+   "x": 0,
+   "y": 8580,
+   "text": "Import tab · 1080p",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "g5": {
+   "x": 0,
+   "y": 11440,
+   "text": "Settings tab · 1080p",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "g6": {
+   "x": 0,
+   "y": 13060,
+   "text": "Turkish · 1080p",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "g7": {
+   "x": 0,
+   "y": 17160,
+   "text": "720p (every number is 2/3 of the 1080p u)",
+   "kind": "title1",
+   "maxW": 9000
+  },
+  "stk": {
+   "x": 2100,
+   "y": -1400,
+   "text": "ROM Manager (RUY-1403, DS-1). Draws the app on the RuyaOS Dreamglass design system, no new token, typeface, icon or colour. 1080p boards are in u; 720p boards are the same screen at 2/3. BIOS is gone (owner decision (a)); multi-disc sets are one entry (owner, 2026-11-29); the artwork line is the owner's of 2026-11-30 (RUY-1400). The Import sheet and the confirm card are the shell's (RUY-1367): drawn here for their copy only.",
+   "w": 900,
+   "fill": "blue"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-06T20:00:00Z"
+  }
+ ]
+}

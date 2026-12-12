@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Downloads page</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+@font-face{font-family:RuyaIcons;src:url("/_blob/e802049ae88a48edaf56060b3de14aaf") format("truetype")}
+@font-face{font-family:RuyaIconsFilled;src:url("/_blob/b68a720b343a588422376e8e3576db82") format("truetype")}
+.ri{font-family:RuyaIcons;font-size:40px;line-height:1;display:inline-block;width:1em;text-align:center;font-style:normal;font-weight:400;flex:0 0 auto}
+.ri.f{font-family:RuyaIconsFilled}
+.ri.l{font-size:64px}
+.svgi{width:40px;height:40px;flex:0 0 auto;display:block}
+.homeart{position:absolute;inset:0;background:
+ radial-gradient(ellipse 38% 46% at 88% 6%, #fffaf0 0%, #ffe9b8 30%, transparent 70%),
+ radial-gradient(ellipse 50% 60% at 70% 40%, #e8a04c, transparent 70%),
+ radial-gradient(ellipse 60% 50% at 30% 80%, #2a4a7a, transparent 75%),
+ linear-gradient(160deg, #6a4a7a 0%, #c0603a 45%, #142033 100%)}
+.homescrim{position:absolute;inset:0;background:linear-gradient(90deg, var(--heroScrim), transparent 75%)}
+.homefade{position:absolute;left:0;right:0;bottom:0;height:520px;background:linear-gradient(0deg, var(--heroScrim), transparent)}
+.title{position:absolute;left:96px;top:164px}
+.list{position:absolute;left:96px;top:258px;width:1200px;height:704px;overflow:hidden;display:flex;flex-direction:column;gap:16px}
+.cap{font-size:24px;font-weight:600;line-height:29px;height:29px}
+.cap.next{margin-top:20px}
+.drow{position:relative;flex:0 0 auto;display:flex;align-items:center;gap:24px;height:140px;padding:16px;border-radius:32px;box-sizing:border-box}
+.dart{flex:0 0 auto;width:192px;height:108px;border-radius:18px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.a1{background:linear-gradient(150deg,#9ad06a 0%,#3e7a4a 45%,#122418 100%)}
+.a2{background:linear-gradient(135deg,#f2c46b 0%,#c0603a 40%,#3b2148 78%,#140e1f 100%)}
+.a3{background:linear-gradient(200deg,#e07a5f 0%,#7a3b69 50%,#1d1430 100%)}
+.a4{background:linear-gradient(160deg,#5fb0a8 0%,#2d5a7a 45%,#151c33 100%)}
+.a5{background:linear-gradient(120deg,#b9a0ff 0%,#5a3fb0 50%,#1a1438 100%)}
+.aos{background:var(--tileSettings);color:var(--text)}
+.dtext{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:8px}
+.dl1{display:flex;align-items:center;gap:16px;height:36px}
+.dtitle{flex:1 1 auto;font-size:30px;line-height:36px}
+.dstate{flex:0 0 auto;display:flex;align-items:center;gap:8px;font-size:30px;line-height:36px;white-space:nowrap}
+.dstate .ri{font-size:32px}
+.dbar{position:relative;height:16px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.dbar>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--text)}
+.dl3{display:flex;align-items:center;gap:16px;height:36px}
+.dcap{font-size:24px;line-height:29px}
+.err{color:var(--errorText)}
+.warn{color:var(--warningText)}
+.hold{position:absolute;right:8px;top:32px;width:76px;height:76px;border-radius:50%;background:var(--glassOpaque);display:flex;align-items:center;justify-content:center}
+.hold svg{position:absolute;inset:0}
+.sum{position:absolute;left:1360px;top:258px;width:464px;border-radius:32px;padding:48px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px}
+.sum .k{font-size:24px;font-weight:600}
+.sum .v{font-size:64px;font-weight:300;line-height:1.2;white-space:nowrap}
+.sum .h{font-size:34px;font-weight:600;line-height:1.2}
+.sum .l{font-size:30px}
+.empty{position:absolute;left:96px;right:96px;top:258px;height:704px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;text-align:center}
+.empty .msg{font-size:30px;max-width:1100px;line-height:1.3}
+.menu{position:absolute;width:560px;border-radius:32px;padding:36px 16px 16px;box-sizing:border-box;display:flex;flex-direction:column}
+.mtitle{font-size:34px;font-weight:600;line-height:41px;height:41px;padding:0 36px;margin-bottom:16px}
+.mrows{display:flex;flex-direction:column;gap:8px}
+.mrow{display:flex;align-items:center;gap:16px;height:76px;border-radius:38px;padding:0 36px;font-size:30px;box-sizing:border-box}
+.mdiv{height:1px;background:var(--glassBorder);margin:0 36px}
+.hints{position:absolute;left:96px;top:986px}
+.hshade{position:absolute;left:0;right:0;top:898px;bottom:0;background:linear-gradient(180deg, transparent 0, color-mix(in srgb, var(--heroScrim) 70%, transparent) 44px, var(--background) 88px)}
+.nav{position:absolute;left:96px;top:54px;height:92px;border-radius:46px;padding:0 8px;display:flex;align-items:center;gap:4px;box-sizing:border-box}
+.nav .p{display:flex;align-items:center;justify-content:center;height:76px;border-radius:38px;padding:0 36px;font-size:30px}
+.nav .p.cur{background:var(--primaryFill);color:var(--onPrimary);font-weight:600}
+.nav .p.gear{padding:0;width:76px}
+.hero{position:absolute;left:96px;top:330px;width:900px;display:flex;flex-direction:column;gap:16px}
+.recent{position:absolute;left:96px;top:712px;display:flex;gap:24px}
+.card{width:400px;height:225px;border-radius:18px;position:relative;overflow:hidden}
+.card .cc{position:absolute;left:0;right:0;bottom:0;height:72px;padding:0 20px;display:flex;align-items:center;font-size:24px;font-weight:600;background:linear-gradient(0deg,var(--artCaptionFade),transparent)}
+.card.f{transform:scale(1.08);outline:4px solid var(--focusRing);outline-offset:7px;z-index:2;overflow:visible}
+.btnf{outline:4px solid var(--focusRing);outline-offset:7px}
+.shade{position:absolute;left:0;right:0;top:0;height:210px;background:linear-gradient(180deg, color-mix(in srgb, var(--background) 70%, transparent) 0, color-mix(in srgb, var(--background) 70%, transparent) 146px, transparent 210px)}
+.tray{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;gap:36px}
+.bell{position:relative;width:76px;height:76px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 auto;
+ background:linear-gradient(var(--glassStrong),var(--glassStrong)), color-mix(in srgb, var(--background) 70%, transparent);
+ -webkit-backdrop-filter:blur(32px);backdrop-filter:blur(32px);box-shadow:inset 0 0 0 1px var(--glassBorder), 0 14px 40px rgba(0,0,0,calc(.27 * var(--shadowStrength)))}
+.bell.is-focus{box-shadow:inset 0 0 0 4px var(--focusRing) !important}
+.badge{position:absolute;top:-8px;right:-8px;min-width:32px;height:32px;padding:0 8px;box-sizing:border-box;border-radius:16px;background:var(--primaryFill);color:var(--onPrimary);font-size:20px;font-weight:600;display:flex;align-items:center;justify-content:center;line-height:1}
+.ti{display:flex;align-items:center;gap:8px;height:76px;border-radius:38px;padding:0 16px;margin:0 -16px;font-size:30px;white-space:nowrap}
+.chips{display:flex;align-items:center;gap:24px}
+.more{position:relative;width:52px;height:44px;flex:0 0 auto}
+.more .ri{position:absolute}
+.prof{display:flex;align-items:center;gap:16px}
+.av{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:300;flex:0 0 auto;color:var(--text)}
+.pname{font-size:30px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clock{font-size:34px;font-weight:600}
+</style>
+</helmet>
+<div class="rw rw-screen" data-theme="{{theme}}" style="position:relative;width:1920px;height:{{h}}px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+
+<sc-if value="{{showArt}}" hint-placeholder-val="{{ false }}"><div class="homeart" aria-hidden="true"></div><div class="homescrim" aria-hidden="true"></div><div class="homefade" aria-hidden="true"></div></sc-if>
+<sc-if value="{{showBackdrop}}" hint-placeholder-val="{{ true }}"><div class="rw-backdrop" aria-hidden="true" style="filter:blur(48px);inset:-60px"></div></sc-if>
+
+<sc-if value="{{isDownloads}}" hint-placeholder-val="{{ true }}">
+<h1 class="title t-title" style="margin:0">{{c.title}}</h1>
+
+<sc-if value="{{hasJobs}}" hint-placeholder-val="{{ true }}">
+<div class="list">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="5">
+<sc-if value="{{it.isCap}}" hint-placeholder-val="{{ false }}"><div class="cap {{it.capCls}}">{{it.text}}</div></sc-if>
+<sc-if value="{{it.isRow}}" hint-placeholder-val="{{ true }}">
+<div class="drow {{it.cls}}" style="opacity: {{it.op}}">
+<div class="dart {{it.art}}"><sc-if value="{{it.os}}" hint-placeholder-val="{{ false }}"><span class="ri l">{{ic.sysupd}}</span></sc-if></div>
+<div class="dtext">
+<div class="dl1"><span class="dtitle one-line">{{it.title}}</span><sc-if value="{{it.showState}}" hint-placeholder-val="{{ true }}"><span class="dstate {{it.stateCls}}"><sc-if value="{{it.stateIcon}}" hint-placeholder-val="{{ false }}"><span class="ri">{{it.stateIcon}}</span></sc-if><span>{{it.state}}</span></span></sc-if></div>
+<sc-if value="{{it.bar}}" hint-placeholder-val="{{ true }}"><div class="dbar"><i style="width: {{it.pct}}%"></i></div></sc-if>
+<div class="dl3"><span class="rw-badge">{{it.src}}</span><span class="dcap one-line {{it.capCls}}">{{it.cap}}</span></div>
+</div>
+<sc-if value="{{it.hold}}" hint-placeholder-val="{{ false }}"><div class="hold"><svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="36" fill="none" stroke="var(--glassBorder)" stroke-width="4"></circle><circle cx="38" cy="38" r="36" fill="none" stroke="var(--focusRing)" stroke-width="4" stroke-linecap="round" stroke-dasharray="136 226" transform="rotate(-90 38 38)"></circle></svg><span class="ri">{{ic.more}}</span></div></sc-if>
+</div>
+</sc-if>
+</sc-for>
+</div>
+
+<div class="sum rw-glass">
+<span class="k">{{sum.k}}</span>
+<sc-if value="{{sum.running}}" hint-placeholder-val="{{ true }}"><span class="v">{{sum.v}}</span></sc-if>
+<sc-if value="{{sum.idle}}" hint-placeholder-val="{{ false }}"><span class="h">{{sum.v}}</span></sc-if>
+<span class="l">{{sum.q}}</span>
+<span class="l">{{sum.left}}</span>
+</div>
+</sc-if>
+
+<sc-if value="{{isEmpty}}" hint-placeholder-val="{{ false }}">
+<div class="empty"><span class="ri l">{{ic.done}}</span><span class="msg">{{c.empty}}</span></div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{isHome}}" hint-placeholder-val="{{ false }}">
+<div class="nav rw-glass strong rw-shadow-pill">
+<span class="p cur">{{c.home}}</span><span class="p">{{c.games}}</span><span class="p">{{c.media}}</span><span class="p">{{c.store}}</span><span class="p gear"><span class="ri">{{ic.settings}}</span></span>
+</div>
+<sc-if value="{{showHero}}" hint-placeholder-val="{{ true }}">
+<div class="hero">
+<span class="t-caption w-demi" style="text-transform:uppercase;letter-spacing:.06em">{{c.eyebrow}}</span>
+<span style="font-size:96px;font-weight:700;letter-spacing:-0.02em;line-height:1.05">Hollow Pines</span>
+<span class="t-body">2 h 14 min · Adventure</span>
+<div style="display:flex;gap:24px;margin-top:16px"><span class="rw-btn primary {{playFocus}}">{{c.play}}</span><span class="rw-btn secondary">{{c.details}}</span></div>
+</div>
+<div class="recent">
+<div class="card a1"><div class="cc">Hollow Pines</div></div>
+<div class="card a2"><div class="cc">Lantern Court</div></div>
+<div class="card a3"><div class="cc">Moonlit Harbor</div></div>
+<div class="card a4"><div class="cc">Tiny Racers</div></div>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{showTray}}" hint-placeholder-val="{{ false }}">
+<div class="shade" aria-hidden="true"></div>
+<div class="tray">
+<div class="bell {{tr.bellCls}}"><span class="ri {{tr.bellF}}">{{ic.bell}}</span><sc-if value="{{tr.hasBadge}}" hint-placeholder-val="{{ true }}"><span class="badge">{{tr.badge}}</span></sc-if></div>
+<sc-if value="{{tr.dl}}" hint-placeholder-val="{{ true }}">
+<div class="ti {{tr.dlCls}}"><svg class="svgi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10.5M7.5 10.5 12 15l4.5-4.5M5.5 19.5h13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>{{tr.pct}}</span></div>
+</sc-if>
+<sc-if value="{{tr.hasChips}}" hint-placeholder-val="{{ true }}">
+<div class="chips">
+<sc-for list="{{tr.chips}}" as="ch" hint-placeholder-count="3">
+<div class="ti {{ch.cls}}" style="margin:0;padding:0"><span class="ri">{{ch.kind}}</span><span class="ri {{ch.lvlCls}}">{{ch.lvl}}</span><sc-if value="{{ch.showPct}}" hint-placeholder-val="{{ true }}"><span class="{{ch.lvlCls}}">{{ch.pct}}</span></sc-if></div>
+</sc-for>
+<sc-if value="{{tr.more}}" hint-placeholder-val="{{ false }}">
+<div class="ti {{tr.moreCls}}"><span class="more"><span class="ri" style="left:0;top:0;opacity:var(--peekOpacity)">{{ic.bfull}}</span><span class="ri" style="left:12px;top:4px">{{ic.bfull}}</span></span><span>{{tr.moreText}}</span></div>
+</sc-if>
+</div>
+</sc-if>
+<div class="prof"><span class="av" style="background:#d9483a">{{tr.initial}}</span><span class="pname">{{tr.name}}</span></div>
+<span class="clock">10:42</span>
+</div>
+</sc-if>
+
+<sc-if value="{{showMenu}}" hint-placeholder-val="{{ false }}">
+<div class="menu rw-glass opaque rw-shadow-panel" style="left:1264px;top:{{menuTop}}px">
+<div class="mtitle one-line">{{menuTitle}}</div>
+<div class="mrows">
+<sc-for list="{{menuRows}}" as="m" hint-placeholder-count="3">
+<sc-if value="{{m.div}}" hint-placeholder-val="{{ false }}"><div class="mdiv" style="margin-top:1px;margin-bottom:1px"></div></sc-if>
+<sc-if value="{{m.isRow}}" hint-placeholder-val="{{ true }}"><div class="mrow {{m.cls}}"><sc-if value="{{m.svgTop}}" hint-placeholder-val="{{ false }}"><svg class="svgi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h13M12 20V9M7.5 13.5 12 9l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if><sc-if value="{{m.icon}}" hint-placeholder-val="{{ true }}"><span class="ri {{m.f}}">{{m.icon}}</span></sc-if><span>{{m.label}}</span></div></sc-if>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showHints}}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{isDownloads}}" hint-placeholder-val="{{ true }}"><div class="hshade" aria-hidden="true"></div></sc-if>
+<div class="hints rw-hints">
+<sc-for list="{{hints}}" as="hn" hint-placeholder-count="3">
+<span class="rw-hint"><span class="rw-glyph {{hn.pill}}">{{hn.g}}</span><sc-if value="{{hn.g2}}" hint-placeholder-val="{{ false }}"><span class="rw-glyph pill">{{hn.g2}}</span></sc-if><span>{{hn.t}}</span></span>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"enum","options":["downloads","home","strip"],"default":"downloads"},"state":{"editor":"enum","options":["default","focus","menu","menuapp","paused","failed","empty","menuqueued"],"default":"default"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"dl":{"editor":"boolean","default":true},"devs":{"editor":"enum","options":["0","1","3","5","low","level"],"default":"3"},"tfocus":{"editor":"enum","options":["none","bell","dl","more"],"default":"none"},"unread":{"editor":"int","default":3},"bg":{"editor":"enum","options":["art","backdrop"],"default":"art"},"longname":{"editor":"boolean","default":false},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const screen = p.screen ?? 'downloads';
+    const state = p.state ?? 'default';
+    const lang = p.lang ?? 'en';
+    const theme = p.theme ?? 'dreamglass';
+    const X = (h) => String.fromCharCode(parseInt(h, 16));
+    const ic = { sysupd: X('f2cd'), more: X('e5d3'), done: X('f091'), settings: X('e8b8'), bell: X('e7f5'),
+      bfull: X('e1a5'), balert: X('e19c'), bchg: X('e1a3'), b3: X('f09e'), b4: X('f09f'), b2: X('f09d'), b5: X('f0a0'),
+      pause: X('e034'), play: X('e037'), close: X('e5cd'), info: X('e88e'), retry: X('f053'), error: X('f8b6'), check: X('f0be'),
+      ds: X('ee04'), xb: X('ee1b'), wiiu: X('ee16'), head: X('f01f') };
+    const T = {
+      en: { title: 'Downloads', ip: 'In progress', queued: 'Queued', recent: 'Recent',
+        paused: 'Paused', qd: 'Queued', failed: 'Failed', done: 'Done',
+        store: 'Store', system: 'System', epic: 'Epic Games',
+        speedK: 'Download speed', notDl: 'Not downloading',
+        empty: 'Nothing is downloading. Games and updates you start show up here.',
+        pause: 'Pause', resume: 'Resume', retry: 'Retry', details: 'Details', front: 'Move to front', cancel: 'Cancel download',
+        options: 'Options', back: 'Back', select: 'Select', close: 'Close', open: 'Open', sections: 'Sections',
+        home: 'Home', games: 'Games', media: 'Media', store2: 'Store', eyebrow: 'Continue playing', play: 'Play', det: 'Details',
+        more: (n) => n + ' more',
+        A: { hollow: '1.7 of 4.0 GB · 12.4 MB/s · 3 min left', lantern: '2.3 of 25.6 GB · 18.1 MB/s · 21 min left', tiny: 'Update · 860 MB', moss: 'Install · 1.5 GB', moon: '6.2 GB · 09:58',
+          os: '0.2 of 1.1 GB', fail: 'Not enough space. Free up 1.2 GB and try again.' },
+        sums: { A: ['30.5 MB/s', '1 queued', '26.5 GB to go'], B: ['18.1 MB/s', '1 queued', '25.1 GB to go'], C: ['18.1 MB/s', 'Nothing queued', '23.3 GB to go'], D: ['12.4 MB/s', '2 queued', '4.7 GB to go'] } },
+      tr: { title: 'İndirmeler', ip: 'Devam edenler', queued: 'Sırada', recent: 'Son indirilenler',
+        paused: 'Duraklatıldı', qd: 'Sırada', failed: 'Başarısız', done: 'Tamamlandı',
+        store: 'Mağaza', system: 'Sistem', epic: 'Epic Games',
+        speedK: 'İndirme hızı', notDl: 'İndirme yok',
+        empty: 'Şu anda indirilen bir şey yok. Başlattığınız oyunlar ve güncellemeler burada görünür.',
+        pause: 'Duraklat', resume: 'Sürdür', retry: 'Yeniden dene', details: 'Ayrıntılar', front: 'Öne al', cancel: 'İndirmeyi iptal et',
+        options: 'Seçenekler', back: 'Geri', select: 'Seç', close: 'Kapat', open: 'Aç', sections: 'Bölümler',
+        home: 'Ana ekran', games: 'Oyunlar', media: 'Medya', store2: 'Mağaza', eyebrow: 'Oynamaya devam et', play: 'Oyna', det: 'Ayrıntılar',
+        more: (n) => n + ' tane daha',
+        A: { hollow: '1,7 GB / 4,0 GB · 12,4 MB/sn · 3 dk kaldı', lantern: '2,3 GB / 25,6 GB · 18,1 MB/sn · 21 dk kaldı', tiny: 'Güncelleme · 860 MB', moss: 'Kurulum · 1,5 GB', moon: '6,2 GB · 09:58',
+          os: '0,2 GB / 1,1 GB', fail: 'Yeterli alan yok. 1,2 GB yer açıp yeniden deneyin.' },
+        sums: { A: ['30,5 MB/sn', '1 sırada', '26,5 GB kaldı'], B: ['18,1 MB/sn', '1 sırada', '25,1 GB kaldı'], C: ['18,1 MB/sn', 'Sırada bir şey yok', '23,3 GB kaldı'], D: ['12,4 MB/sn', '2 sırada', '4,7 GB kaldı'] } }
+    };
+    const c = T[lang];
+    const up = (s) => s.toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US');
+    const R = (o) => Object.assign({ isRow: true, isCap: false, cls: 'rw-glass', op: 1, os: false, showState: true, stateIcon: '', stateCls: '', bar: false, pct: 0, capCls: '', hold: false }, o);
+    const Cap = (text, first) => ({ isCap: true, isRow: false, text, capCls: first ? '' : 'next' });
+    const hollow = R({ id: 'hollow', title: 'Hollow Pines', art: 'a1', state: '42%', bar: true, pct: 42, src: up(c.store), cap: c.A.hollow, kind: 'run', store: true });
+    const lantern = R({ id: 'lantern', title: 'Lantern Court', art: 'a2', state: '9%', bar: true, pct: 9, src: up(c.epic), cap: c.A.lantern, kind: 'run', store: false });
+    const tiny = R({ id: 'tiny', title: 'Tiny Racers', art: 'a4', state: c.qd, src: up(c.store), cap: c.A.tiny, kind: 'queued', store: true });
+    const moss = R({ id: 'moss', title: 'Moss Garden', art: 'a5', state: c.qd, src: up(c.store), cap: c.A.moss, kind: 'queued', store: true });
+    const moon = R({ id: 'moon', title: 'Moonlit Harbor', art: 'a3', state: c.done, stateIcon: ic.check, src: up(c.store), cap: c.A.moon, kind: 'done', store: true });
+    const os = R({ id: 'os', title: 'RuyaOS 0.0.19', art: 'aos', os: true, state: c.paused, stateIcon: ic.pause, bar: true, pct: 18, src: up(c.system), cap: c.A.os, kind: 'paused', store: false });
+    const tinyFail = R({ id: 'tinyf', title: 'Tiny Racers', art: 'a4', state: c.failed, stateIcon: ic.error, stateCls: 'err', src: up(c.store), cap: c.A.fail, capCls: 'err', kind: 'failed', store: true });
+    let set = 'A', items = [], focusId = 'hollow', moreBelow = false;
+    if (state === 'paused') { set = 'B'; items = [Cap(c.ip, true), lantern, os, Cap(c.queued), tiny]; focusId = 'os'; }
+    else if (state === 'failed') { set = 'C'; items = [Cap(c.ip, true), lantern, Cap(c.recent), tinyFail, moon]; focusId = 'tinyf'; }
+    else if (state === 'menuqueued') { set = 'D'; items = [Cap(c.ip, true), hollow, Cap(c.queued), moss, tiny]; focusId = 'tiny'; moreBelow = true; }
+    else { items = [Cap(c.ip, true), hollow, lantern, Cap(c.queued), tiny]; moreBelow = true; if (state === 'focus' || state === 'menuapp') focusId = 'lantern'; }
+    const rows = items.filter(i => i.isRow);
+    rows.forEach(r => { if (r.id === focusId) r.cls = 'is-focus'; });
+    if (moreBelow) { const last = rows[rows.length - 1]; if (last.id !== focusId) last.op = 'var(--peekOpacity)'; }
+    const fr = rows.find(r => r.id === focusId);
+    if (state === 'focus') { fr.hold = true; fr.showState = false; }
+    const s = c.sums[set];
+    const sum = { k: c.speedK, v: s[0], running: true, idle: false, q: s[1], left: s[2] };
+    const G = (g, t, pill, g2) => ({ g, t, pill: pill ? 'pill' : '', g2: g2 || '' });
+    const isEmpty = state === 'empty';
+    const showMenu = state === 'menu' || state === 'menuapp' || state === 'menuqueued';
+    let hints = [];
+    if (screen === 'downloads') {
+      if (isEmpty) hints = [G('B', c.back)];
+      else if (showMenu) hints = [G('A', c.select), G('B', c.close)];
+      else {
+        const verb = fr.kind === 'run' ? c.pause : fr.kind === 'paused' ? c.resume : fr.kind === 'failed' ? c.retry : (fr.store ? c.details : '');
+        hints = (verb ? [G('A', verb)] : []).concat([G('≡', c.options, true), G('B', c.back)]);
+      }
+    }
+    const Mr = (icon, label, f) => ({ isRow: true, div: false, icon, label, cls: f ? 'is-focus' : '', f: f ? 'f' : '', svgTop: false });
+    const Md = () => ({ isRow: false, div: true });
+    let menuRows = [], menuTitle = '', menuTop = 303;
+    if (state === 'menu') { menuTitle = 'Hollow Pines'; menuRows = [Mr(ic.pause, c.pause, true), Mr(ic.info, c.details), Md(), Mr(ic.close, c.cancel)]; menuTop = 303; }
+    if (state === 'menuapp') { menuTitle = 'Lantern Court'; menuRows = [Mr(ic.pause, c.pause, true), Md(), Mr(ic.close, c.cancel)]; menuTop = 459; }
+    if (state === 'menuqueued') { menuTitle = 'Tiny Racers'; const fm = Mr('', c.front, true); fm.svgTop = true; menuRows = [fm, Mr(ic.info, c.details), Md(), Mr(ic.close, c.cancel)]; menuTop = 600; }
+    // Tray
+    const dev = p.devs ?? '3';
+    const Ch = (kind, lvl, pct, low) => ({ kind, lvl, pct: pct === null ? '' : pct + '%', showPct: pct !== null, lvlCls: low ? 'warn' : '', cls: '' });
+    let chips = [];
+    if (dev === '1') chips = [Ch(ic.ds, ic.b4, 62)];
+    if (dev === '3' || dev === '5') chips = [Ch(ic.xb, ic.b2, 34), Ch(ic.ds, ic.b4, 62), Ch(ic.head, ic.bchg, 80)];
+    if (dev === 'low') chips = [Ch(ic.xb, ic.balert, 12, true), Ch(ic.ds, ic.b4, 62), Ch(ic.head, ic.bchg, 80)];
+    if (dev === 'level') chips = [Ch(ic.wiiu, ic.b3, null), Ch(ic.ds, ic.b4, 62)];
+    const tf = p.tfocus ?? 'none';
+    const unread = p.unread ?? 3;
+    const tr = {
+      bellCls: tf === 'bell' ? 'is-focus' : '', bellF: '',
+      hasBadge: unread > 0, badge: unread > 9 ? '9+' : String(unread),
+      dl: (p.dl ?? true), dlCls: tf === 'dl' ? 'is-focus' : '', pct: '42%',
+      hasChips: chips.length > 0, chips, more: dev === '5', moreText: c.more(2), moreCls: tf === 'more' ? 'is-focus' : '',
+      initial: 'P', name: (p.longname ?? false) ? 'Bartholomew Featherstone' : 'Player One'
+    };
+    if (screen === 'home' || screen === 'strip') {
+      hints = tf === 'none' ? [G('A', c.select), G('≡', c.options, true), G('LB', c.sections, true, 'RB')] : [G('A', c.open), G('LB', c.sections, true, 'RB')];
+    }
+    const bg = p.bg ?? 'art';
+    const isHome = screen === 'home' || screen === 'strip';
+    return {
+      theme, c: Object.assign({}, c, { store: c.store2 }), ic, items, sum, hints, menuRows, menuTitle, menuTop, tr,
+      h: screen === 'strip' ? 240 : 1080,
+      isDownloads: screen === 'downloads', hasJobs: screen === 'downloads' && !isEmpty, isEmpty: screen === 'downloads' && isEmpty,
+      showMenu: screen === 'downloads' && showMenu,
+      isHome, showHero: screen === 'home',
+      showArt: isHome && bg === 'art', showBackdrop: screen === 'downloads' || (isHome && bg === 'backdrop'),
+      showTray: isHome, showHints: screen !== 'strip',
+      playFocus: tf === 'none' ? 'is-focus' : ''
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -21,6 +21,11 @@
 #      holds the same lists (its test reads this file);
 #   4. a tmpfiles.d file makes `d /var/lib/flatpak/overrides` and links
 #      `L+ /var/lib/flatpak/overrides/global` to the image file (bootc never updates /var);
+#   6. "flatpak_shared_extension_points" (ADR-048 A15 amendment (m), RUY-1668: an extension point the
+#      image's runtime declares but does not own, whose refs ruya-store deploys from the flathub remote
+#      only; build-installation.sh writes it into the reserved refs as `flathub <id>.`) is a list of
+#      extension ids (the app-id grammar), each once, none under org.ruyaos. or org.fedoraproject.
+#      (those the image owns: reserved from every remote);
 #   5. a rootfs/usr/lib/systemd/user.conf.d file sets DefaultEnvironment=FLATPAK_USER_DIR=<no-user> in
 #      [Manager] (no user override can undo a deny, amendment (c)), the Containerfile makes that
 #      folder with mkdir, and rootfs ships nothing in it (it stays empty).
@@ -159,6 +164,20 @@ function Find-FlatpakGlobalProblems([string]$root) {
         if ($p -notmatch '^/run/[^\s:;!/]+(/[^\s:;!/]+)*$' -or $p -match '/\.\.?(/|$)') { $problems.Add("security-baseline.json flatpak_run_data_ro: '$p' is not a clean /run/<x> path (no mode)") }
     }
 
+    # Rule 6: the extension points the image shares with Flathub's runtimes.
+    if ($null -eq $baseline.flatpak_shared_extension_points) {
+        $problems.Add("security-baseline.json has no flatpak_shared_extension_points list (build-installation.sh reads it)")
+    } else {
+        $seenPoints = @{}
+        foreach ($p in @($baseline.flatpak_shared_extension_points)) {
+            $p = [string]$p
+            if ($p -cnotmatch '^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}$') { $problems.Add("security-baseline.json flatpak_shared_extension_points: '$p' is not an extension id"); continue }
+            if ($p -clike "org.ruyaos.*" -or $p -clike "org.fedoraproject.*") { $problems.Add("security-baseline.json flatpak_shared_extension_points: $p is in a namespace the image owns (reserved from every remote)") }
+            if ($seenPoints.ContainsKey($p)) { $problems.Add("security-baseline.json flatpak_shared_extension_points: $p is listed twice") }
+            $seenPoints[$p] = $true
+        }
+    }
+
     # Rule 4: tmpfiles makes the folder and the link at every boot.
     $hasDir = $false; $hasLink = $false
     $tmpfiles = Join-Path $image "rootfs/usr/lib/tmpfiles.d"
@@ -204,6 +223,7 @@ if ($SelfTest) {
             @{ token = "--nofilesystem=xdg-run/bus"; reason = "r" })
         flatpak_run_keep = @(@{ path = "xdg-run/pipewire-0"; reason = "r" }, @{ path = "/run/udev"; reason = "r" })
         flatpak_run_data_ro = @(@{ path = "/run/ruya-ui"; reason = "r" })
+        flatpak_shared_extension_points = @("org.freedesktop.Platform.GL")
         flatpak_tokens_version = "1.18.6"
         flatpak_tokens = @(
             @{ token = "home"; stored = "home" },
@@ -233,6 +253,8 @@ if ($SelfTest) {
         @{ Name = "a stored form that is no token stored as itself"; Want = 1; Do = { $b.flatpak_tokens[1].stored = "host" } },
         @{ Name = "a run keep that is denied, one under xdg-run/app, one with a mode"; Want = 3; Do = { $b.flatpak_run_keep += @(@{ path = "xdg-run/bus"; reason = "r" }, @{ path = "xdg-run/app/x"; reason = "r" }, @{ path = "/run/udev:ro"; reason = "r" }) } },
         @{ Name = "run data outside /run, one with a mode, one not clean, one without a reason"; Want = 4; Do = { $b.flatpak_run_data_ro += @(@{ path = "xdg-run/x"; reason = "r" }, @{ path = "/run/x:ro"; reason = "r" }, @{ path = "/run/x/../y"; reason = "r" }, @{ path = "/run/y"; reason = "" }) } },
+        @{ Name = "no shared extension points list"; Want = 1; Do = { $b.PSObject.Properties.Remove("flatpak_shared_extension_points") } },
+        @{ Name = "a shared point that is no id, one the image owns, one listed twice"; Want = 3; Do = { $b.flatpak_shared_extension_points += @("org.freedesktop", "org.fedoraproject.Platform.GL", "org.freedesktop.Platform.GL") } },
         @{ Name = "no tmpfiles link"; Want = 1; Do = { $t = @($t[0]) } },
         @{ Name = "a link to another file"; Want = 1; Do = { $t[1] = "L+ /var/lib/flatpak/overrides/global - - - - /etc/flatpak/global" } },
         @{ Name = "no tmpfiles folder"; Want = 1; Do = { $t = @($t[1]) } },
@@ -243,7 +265,7 @@ if ($SelfTest) {
     )
     foreach ($case in $cases) {
         $b = $goodBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
-        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro); $b.flatpak_tokens = @($b.flatpak_tokens)
+        $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro); $b.flatpak_tokens = @($b.flatpak_tokens); $b.flatpak_shared_extension_points = @($b.flatpak_shared_extension_points)
         $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $script:extra = $false
         . $case.Do
         try {

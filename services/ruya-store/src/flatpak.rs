@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::app::JobStatus;
+use ruya_flatpak::reserved::{ref_id, Reserved, ReservedRefs, SHARED_POINT_REMOTE};
 
 /// An app a remote offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,6 +366,8 @@ pub fn installed_ref_of(
 pub struct ResolvedOp {
     /// The full ref (`app/<id>/<arch>/<branch>`, `runtime/...`).
     pub reference: String,
+    /// The remote it comes from (an update's: the ref's origin); "" when libflatpak names none.
+    pub remote: String,
     /// Anything but an uninstall: an install or an update (a rollback is an update to a given
     /// commit; an operation type libflatpak adds later counts as deploying too).
     pub deploys: bool,
@@ -372,6 +375,54 @@ pub struct ResolvedOp {
     pub skipped: bool,
     /// The metadata it is about to deploy, as keyfile text; `None` when libflatpak has none.
     pub metadata: Option<String>,
+}
+
+/// The first deploy of a resolved transaction that the image's reserved refs forbid (ADR-048 A15
+/// amendment (l).6 and (m), RUY-1668), as the job's failure text naming the ref; the ready hook
+/// asks this before anything else. Every operation that deploys counts, the requested app and the
+/// runtimes and extensions the transaction adds for it alike (an extension reaches an image app by
+/// its name, never by the app the store was asked for); a skipped one deploys nothing. `reserved`
+/// is the parsed file, or why it could not be read: then every deploy is refused (fail closed), an
+/// uninstall still runs.
+pub fn reserved_refusal(
+    reserved: Result<&ReservedRefs, &str>,
+    ops: &[ResolvedOp],
+) -> Result<(), String> {
+    for op in ops.iter().filter(|o| o.deploys && !o.skipped) {
+        let reserved = reserved.map_err(|why| {
+            format!(
+                "{} is not deployed: the image's reserved refs cannot be read ({why})",
+                op.reference
+            )
+        })?;
+        let Some(id) = ref_id(&op.reference) else {
+            return Err(format!(
+                "'{}' is not deployed: not a ref the reserved refs can be checked against",
+                op.reference
+            ));
+        };
+        match reserved.covers(id, &op.remote) {
+            None => {}
+            Some(Reserved::Image) => {
+                return Err(format!(
+                    "{} is reserved for the image's own installation: no remote may deploy it",
+                    op.reference
+                ))
+            }
+            Some(Reserved::SharedPoint) => {
+                return Err(format!(
+                    "{} from {}: this extension's refs come from {SHARED_POINT_REMOTE} only",
+                    op.reference,
+                    if op.remote.is_empty() {
+                        "an unnamed remote"
+                    } else {
+                        &op.remote
+                    }
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The metadata the sandbox floor of `app` is written from before a transaction for it deploys
@@ -431,9 +482,10 @@ pub trait Flatpak: Send + Sync {
     fn installed_metadata(&self, id: &str) -> Option<String>;
     /// Runs a transaction to its end, reporting its progress. `cancel` stops it early
     /// (`FlatpakError::Cancelled`); what was deployed by then stays deployed. Once the transaction
-    /// is resolved and before it downloads or deploys anything, `ready` is called on the caller's
-    /// thread with each metadata of [`metadata_to_check`]; its error (or `metadata_to_check`'s)
-    /// ends the run as `FlatpakError::Other` with that text.
+    /// is resolved and before it downloads or deploys anything, the resolved operations are held
+    /// to the image's reserved refs ([`reserved_refusal`]), then `ready` is called on the caller's
+    /// thread with each metadata of [`metadata_to_check`]; the first error ends the run as
+    /// `FlatpakError::Other` with that text.
     fn run(
         &self,
         op: &Operation,
@@ -668,6 +720,12 @@ struct FakeState {
     resolved_without_metadata: Vec<String>,
     /// Apps whose resolved operation Flatpak skips (already at that commit).
     resolved_skipped: Vec<String>,
+    /// What each transaction of an app resolves besides the app itself, as libflatpak adds them
+    /// (its runtime, a related extension): the app's id, the ref and its remote.
+    related: Vec<(String, String, String)>,
+    /// The image's reserved refs as the transactions read them: nothing by default (`--session`
+    /// and the tests that do not ask), `Err` for a file that cannot be read.
+    reserved: Option<Result<ReservedRefs, String>>,
 }
 
 /// A rendezvous for reads that must be inside the fake at the same time: `arrive` returns once
@@ -1051,6 +1109,27 @@ impl FakeFlatpak {
     pub fn resolve_skipped(&self, id: &str) {
         self.state().resolved_skipped.push(id.to_owned());
     }
+
+    /// Every transaction of `app` also resolves `reference` (a runtime dependency or a related
+    /// extension) from `remote`, deploying, after the app's own operation.
+    pub fn with_related(self, app: &str, reference: &str, remote: &str) -> Self {
+        self.state()
+            .related
+            .push((app.to_owned(), reference.to_owned(), remote.to_owned()));
+        self
+    }
+
+    /// The transactions read these reserved refs (`ReservedRefs::parse` of the file's text).
+    pub fn with_reserved(self, file: &str) -> Self {
+        self.state().reserved = Some(ReservedRefs::parse(file).map_err(|e| e.to_string()));
+        self
+    }
+
+    /// The transactions find the reserved refs unreadable (no file on the image).
+    pub fn with_reserved_unreadable(self) -> Self {
+        self.state().reserved = Some(Err("No such file or directory".to_owned()));
+        self
+    }
 }
 
 /// The machine the fake installs for.
@@ -1195,7 +1274,7 @@ impl Flatpak for FakeFlatpak {
         progress: &mut dyn FnMut(Progress),
         ready: &mut Ready<'_>,
     ) -> Result<(), FlatpakError> {
-        let (steps, total, failure, hook, resolved) = {
+        let (steps, total, failure, hook, resolved, reserved) = {
             let mut state = self.state();
             state.ran.push(op.clone());
             // As libflatpak: an install needs the ref in the remote; an update, a rollback and a
@@ -1226,6 +1305,15 @@ impl Flatpak for FakeFlatpak {
                 Operation::Install { id, .. }
                 | Operation::Update { id }
                 | Operation::Rollback { id, .. } => {
+                    let remote = match op {
+                        Operation::Install { remote, .. } => remote.clone(),
+                        _ => state
+                            .installed
+                            .iter()
+                            .find(|a| a.id == *id)
+                            .map(|a| a.remote.clone())
+                            .unwrap_or_default(),
+                    };
                     let skipped = state.resolved_skipped.contains(id);
                     let metadata = (!skipped && !state.resolved_without_metadata.contains(id))
                         .then(|| {
@@ -1235,18 +1323,42 @@ impl Flatpak for FakeFlatpak {
                                 .cloned()
                                 .unwrap_or_else(|| format!("[Application]\nname={id}\n"))
                         });
-                    vec![ResolvedOp {
+                    let mut ops = vec![ResolvedOp {
                         reference: format!("app/{id}/{FAKE_ARCH}/stable"),
+                        remote,
                         deploys: true,
                         skipped,
                         metadata,
-                    }]
+                    }];
+                    ops.extend(state.related.iter().filter(|(app, ..)| app == id).map(
+                        |(_, reference, remote)| ResolvedOp {
+                            reference: reference.clone(),
+                            remote: remote.clone(),
+                            deploys: true,
+                            skipped: false,
+                            metadata: None,
+                        },
+                    ));
+                    ops
                 }
             };
             let failure = state.fail_next.take().or(missing);
             let hook = state.cancel_hook.take();
-            (state.steps.clone(), state.total, failure, hook, resolved)
+            let reserved = state
+                .reserved
+                .clone()
+                .unwrap_or_else(|| Ok(ReservedRefs::default()));
+            (
+                state.steps.clone(),
+                state.total,
+                failure,
+                hook,
+                resolved,
+                reserved,
+            )
         };
+        reserved_refusal(reserved.as_ref().map_err(String::as_str), &resolved)
+            .map_err(FlatpakError::Other)?;
         for metadata in metadata_to_check(op.app(), &resolved).map_err(FlatpakError::Other)? {
             ready(&metadata).map_err(FlatpakError::Other)?;
         }
@@ -1387,6 +1499,7 @@ mod tests {
     fn op(reference: &str, deploys: bool, skipped: bool, metadata: Option<&str>) -> ResolvedOp {
         ResolvedOp {
             reference: reference.to_owned(),
+            remote: "fedora".to_owned(),
             deploys,
             skipped,
             metadata: metadata.map(str::to_owned),
@@ -1418,6 +1531,115 @@ mod tests {
         // An uninstall deploys nothing, metadata or not.
         let gone = [op("app/org.example.Game/x86_64/stable", false, false, None)];
         assert_eq!(metadata_to_check(app, &gone), Ok(vec![]));
+    }
+
+    /// The image's reserved refs as the build writes them (ADR-048 A15 amendment (m)).
+    const RESERVED: &str = "flathub org.freedesktop.Platform.GL.\n\
+                            name org.fedoraproject.Platform.GL\n\
+                            name org.ruyaos.Platform\n\
+                            name org.ruyaos.RomManager\n\
+                            prefix org.fedoraproject.Platform.GL.\n\
+                            prefix org.ruyaos.Platform.\n";
+
+    fn reserved() -> ReservedRefs {
+        ReservedRefs::parse(RESERVED).expect("the sample parses")
+    }
+
+    fn from(reference: &str, remote: &str) -> ResolvedOp {
+        ResolvedOp {
+            remote: remote.to_owned(),
+            ..op(reference, true, false, None)
+        }
+    }
+
+    #[test]
+    fn a_reserved_ref_in_any_operation_is_refused_by_name() {
+        let r = reserved();
+        let app = from("app/org.example.Game/x86_64/stable", "fedora");
+        for (reserved_op, why) in [
+            // The requested app itself, by a name line.
+            (
+                from("app/org.ruyaos.RomManager/x86_64/stable", "fedora"),
+                "reserved for the image's own installation",
+            ),
+            // A runtime dependency, by a name line.
+            (
+                from("runtime/org.ruyaos.Platform/x86_64/0", "fedora"),
+                "reserved for the image's own installation",
+            ),
+            // A related extension, by a prefix line (an owned point's extension).
+            (
+                from(
+                    "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44",
+                    "flathub",
+                ),
+                "reserved for the image's own installation",
+            ),
+            // A shared point's extension from another remote than its owner.
+            (
+                from(
+                    "runtime/org.freedesktop.Platform.GL.nvidia-x/x86_64/1.4",
+                    "fedora",
+                ),
+                "come from flathub only",
+            ),
+        ] {
+            let err = reserved_refusal(Ok(&r), &[app.clone(), reserved_op.clone()]).unwrap_err();
+            assert!(
+                err.contains(&reserved_op.reference) && err.contains(why),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shared_points_ref_from_flathub_and_an_unrelated_ref_pass() {
+        let r = reserved();
+        let ops = [
+            from("app/org.example.Game/x86_64/stable", "fedora"),
+            from("runtime/org.freedesktop.Platform/x86_64/24.08", "flathub"),
+            from(
+                "runtime/org.freedesktop.Platform.GL.nvidia-x/x86_64/1.4",
+                "flathub",
+            ),
+            from(
+                "runtime/org.freedesktop.Platform.GL.default/x86_64/24.08",
+                "flathub",
+            ),
+        ];
+        assert_eq!(reserved_refusal(Ok(&r), &ops), Ok(()));
+        assert_eq!(reserved_refusal(Ok(&ReservedRefs::default()), &ops), Ok(()));
+    }
+
+    #[test]
+    fn what_deploys_nothing_is_not_held_to_the_reserved_refs() {
+        let r = reserved();
+        let gone = op(
+            "app/org.ruyaos.RomManager/x86_64/stable",
+            false,
+            false,
+            None,
+        );
+        let skipped = op("runtime/org.ruyaos.Platform/x86_64/0", true, true, None);
+        assert_eq!(
+            reserved_refusal(Ok(&r), &[gone.clone(), skipped.clone()]),
+            Ok(())
+        );
+        // An uninstall runs without the file; a deploy does not (fail closed).
+        assert_eq!(reserved_refusal(Err("no file"), &[gone]), Ok(()));
+        let err = reserved_refusal(
+            Err("No such file or directory"),
+            &[from("app/org.example.Game/x86_64/stable", "flathub")],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("app/org.example.Game/x86_64/stable")
+                && err.contains("reserved refs cannot be read (No such file or directory)"),
+            "{err}"
+        );
+        // A deploy whose ref cannot be read is refused, not let through.
+        let err = reserved_refusal(Ok(&r), &[from("", "fedora")]).unwrap_err();
+        assert!(err.contains("not a ref"), "{err}");
     }
 
     #[test]

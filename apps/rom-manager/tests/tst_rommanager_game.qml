@@ -1345,16 +1345,46 @@ Item {
         // The setups of the shots: Rm-game (a game), -set (a set with its Files block, -set-end scrolled to it), -gone (an incomplete set), -unid (no
         // match), -std (a profile that is no admin), -busy (a refused Delete), -files (more than six files, the block focused)
         // -filesall (the Text sheet) and -fix, -fixempty, -fixsys, -fixrefused (a refused FixMatch: the caption), -fixentry (the text entry the
-        // Search row opens) and -fixmany (more candidates than fit: six in view, the sixth peeking) (the Fix match sheet; RUY-1634). The shell's delete card (Rm-delone, Rm-del) is the shell's: this app draws none.
-        // Fix match… pressed and the answer in: the sheet as the player sees it.
-        function openFixForShot(app) {
+        // Search row opens, taken after its fade, in a language set before it opened), -fixmany (more candidates than fit: six in
+        // view, the sixth peeking), -fixworking (a Candidates call still open: the "Working…" line) and -fixnosystems (an entry with no
+        // system and no system to offer: "No systems yet.") (the Fix match sheet; RUY-1634, RUY-1649). The shell's delete card
+        // (Rm-delone, Rm-del) is the shell's: this app draws none.
+        // Fix match… pressed: the sheet is open and has faded in.
+        function openFixSheet(app) {
             child(app, "gameFix").forceActiveFocus()
             press(Qt.Key_Return)
             const sheet = child(app, "gameFixSheet")
             tryVerify(() => sheet.shown)
             tryCompare(sheet, "opacity", 1)
-            tryCompare(sheet, "candidatesCall", 0)
+            return sheet
+        }
+
+        function focusOnFixRow(sheet) {
             tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
+        }
+
+        // Fix match… pressed and the answer in: the sheet as the player sees it.
+        function openFixForShot(app) {
+            const sheet = openFixSheet(app)
+            tryCompare(sheet, "candidatesCall", 0)
+            focusOnFixRow(sheet)
+        }
+
+        // The first Candidates call is held open (the setup's `mockHold`): the line under the rows says "Working…".
+        function finishFixWorking(app) {
+            const sheet = openFixSheet(app)
+            tryVerify(() => sheet.candidatesCall !== 0)
+            tryVerify(() => child(sheet, "fixWorking").visible)
+            focusOnFixRow(sheet)
+        }
+
+        // An entry with no system and no system to offer: the one message row (not a stop), no focus on a row.
+        function finishFixNoSystems(app) {
+            const sheet = openFixSheet(app)
+            sheet.systems = []
+            tryCompare(sheet, "mode", "system")
+            tryCompare(child(sheet, "fixRow_0"), "label", "No systems yet.")
+            tryVerify(() => sheet.activeFocus, 2000, "the sheet keeps the focus: Back closes it")
         }
 
         // A candidate refused (the door says rate-limited): the caption under the rows.
@@ -1374,6 +1404,7 @@ Item {
             tryVerify(() => child(sheet, "fixRow_0").activeFocus)
             press(Qt.Key_Return)
             tryVerify(() => sheet.entry.shown)
+            tryCompare(sheet.entry, "opacity", 1)                    // the entry has faded in: no half-drawn keyboard on record
             typeWord("alph", false)
             compare(sheet.entry.text, "alph")
         }
@@ -1418,8 +1449,14 @@ Item {
                 { name: "fixsys", id: "e5000000000000000000000000000005", title: "mystery", prepare: () => {}, finish: app => openFixForShot(app) },
                 { name: "fixrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("FixMatch", "rate-limited"),
                   finish: app => finishFixRefused(app) },
-                { name: "fixentry", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixEntry(app) },
+                // `inLanguage`: the setup runs once per language, the language set BEFORE the page opens (the entry's own words and
+                // contrast are then the Turkish ones, not an English entry switched after the fact).
+                { name: "fixentry", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixEntry(app), inLanguage: true },
                 { name: "fixmany", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixMany(app) },
+                { name: "fixworking", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockHold("Candidates", true),
+                  finish: app => finishFixWorking(app) },
+                { name: "fixnosystems", id: "e5000000000000000000000000000005", title: "mystery", prepare: () => {},
+                  finish: app => finishFixNoSystems(app) },
                 { name: "filesall", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", discs: 4, members: filesOf(many) }]),
                   finish: app => {
@@ -1437,17 +1474,22 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of shotSetups()) {
-                    init()
-                    setup.prepare()
-                    const app = gameApp(setup.id, setup.title, size.w, size.h)
-                    setup.finish(app)
-                    for (const lang of ["en", "tr"]) {
-                        hooks.setLanguage(lang)
-                        wait(400)                                    // the glide and the focus ring settle
-                        grabImage(app).save(shotsDir + "/rommanager-game-" + setup.name + "-" + lang + "-" + size.tag + ".png")
+                    // A setup that is `inLanguage` is built once per language, the language set first; the others once,
+                    // photographed in both.
+                    for (const langs of setup.inLanguage ? [["en"], ["tr"]] : [["en", "tr"]]) {
+                        init()
+                        hooks.setLanguage(langs[0])
+                        setup.prepare()
+                        const app = gameApp(setup.id, setup.title, size.w, size.h)
+                        setup.finish(app)
+                        for (const lang of langs) {
+                            hooks.setLanguage(lang)
+                            wait(400)                                    // the glide and the focus ring settle
+                            grabImage(app).save(shotsDir + "/rommanager-game-" + setup.name + "-" + lang + "-" + size.tag + ".png")
+                        }
+                        app.destroy()
+                        wait(50)
                     }
-                    app.destroy()
-                    wait(50)
                 }
             }
         }
