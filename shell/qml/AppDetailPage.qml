@@ -42,6 +42,8 @@ Page {
     readonly property string romBlockedReason: !isRom ? ""
         : InstallationText.unavailable(item) ? InstallationText.romPlayReason(item)
         : romPlay.state === "none" ? romPlay.statusLine : ""
+    // The header's status line of a ROM: the reason Play is dimmed, else the Play with line ("" for neither).
+    readonly property string romStatusLine: romBlockedReason !== "" ? romBlockedReason : romPlay.statusLine
     // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
     readonly property var installations: hasItem ? (item.installations ?? []) : []
     readonly property bool isApp: hasItem && item.kind === "app"
@@ -820,8 +822,9 @@ Page {
             }
 
             status: [
-                // A ROM: which app Play starts, or what comes first (RUY-1702).
-                { name: "detailPlayWith", shown: page.isRom && page.romPlay.statusLine !== "", text: page.romPlay.statusLine },
+                // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that
+                // reason in place of the Play with line.
+                { name: "detailPlayWith", shown: page.isRom && page.romStatusLine !== "", text: page.romStatusLine },
                 { name: "detailPhase", shown: page.working,
                   text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0) },
                 { name: "detailDownload", shown: page.downloadLine !== "" && !page.working && !page.installed, text: page.downloadLine },

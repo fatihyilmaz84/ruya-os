@@ -81,7 +81,7 @@ FocusScope {
     // The picker closed, whatever closed it (Back too).
     signal closed()
     // A row's choice was stored ("ok") and the picker has closed (RUY-1702: the game page's Play then starts the game).
-    // Never on Back, a refusal, the toggle or a row that stores nothing.
+    // Never on Back (also a Back before the "ok" came), a refusal, the toggle or a row that stores nothing.
     signal chosen()
     // "Find more apps in the Store" was chosen; the picker has closed.
     signal storeRequested()
@@ -99,10 +99,13 @@ FocusScope {
         focusList()
     }
 
-    // Calls on their way go on (a move clears its old layer even after Back), and the source reads them after the last.
+    // Calls on their way go on (a move clears its old layer even after Back), and the source reads them after the last;
+    // what a choice does after its "ok" (closeChosen: the game page starts the game) is dropped, so nothing starts after
+    // Back, also when the picker is opened again before the "ok" came (RUY-1702 review).
     function close() {
         if (!shown)
             return
+        done = null
         shown = false
         const target = returnTo
         returnTo = null

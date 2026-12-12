@@ -496,6 +496,38 @@ Item {
             compare(playWithLine(), tc.chooseLine)
         }
 
+        // Back while the choice is on its way (Accept, then Back before SetPlayWith answered): the choice is stored and
+        // the line follows it, but nothing starts after Back (review, round 2).
+        function test_back_before_the_choice_is_stored_starts_nothing() {
+            start()
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            keyClick(Qt.Key_Return)
+            const picker = find("detailPlayWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus)
+            keyClick(Qt.Key_Down)
+            verify(findChild(picker, "playWithRow_" + tc.emu).activeFocus)
+            Library.mockPlayWithSetDelayMs(400)         // SetPlayWith's answer is late: Back comes first
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Escape)
+            compare(setSpy.count, 0, "Back came before the answer")
+            verify(!picker.shown, "Back closed the picker")
+            tryVerify(() => play.activeFocus, 2000, "the focus is back on Play")
+            // Play again before the answer: the picker opens again, and the old choice's answer still starts nothing.
+            compare(playWithLine(), tc.chooseLine, "not stored as far as the page knows")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker.shown && picker.activeFocus)
+            tryCompare(setSpy, "count", 1)
+            compare(setSpy.signalArguments[0][3], "ok")
+            tryVerify(() => playWithLine() === "Plays with Mednafen, chosen for this game.", 2000, playWithLine())
+            compare(requestedSpy.count, 0, "nothing starts after Back")
+            verify(!tc.shell.launching)
+            verify(picker.shown, "the reopened picker stays open: its player has not chosen yet")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !picker.shown && play.activeFocus)
+            compare(requestedSpy.count, 0)
+        }
+
         // The only candidate is no choice (Session1 does not start it): Play still opens the picker, with that row.
         function test_the_only_candidate_still_opens_the_picker() {
             start()
@@ -514,12 +546,14 @@ Item {
             compare(setSpy.count, 1)
         }
 
-        // A drive that is absent dims Play; Accept says why and opens nothing (the drive comes before the choice).
+        // A drive that is absent dims Play; the status line is the drive reason in place of the Play with line (the
+        // lead's decision, round 2), Accept toasts the same sentence and opens nothing (the drive comes before the choice).
         function test_an_absent_drive_dims_play_and_says_why() {
             start()
             const play = openGame(tc.kart)
             verify(find("detailUnavailable").visible)
-            tryVerify(() => playWithLine() === tc.chooseLine, 2000, "the line still says what comes next")
+            tryVerify(() => answersFor(tc.kart) >= 1, 2000, "Play with answered (choose: the only candidate)")
+            compare(playWithLine(), "Connect this game's drive.", "the drive reason, not the Play with line")
             verify(play.dimmed, "dimmed: the drive is absent")
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
@@ -622,7 +656,7 @@ Item {
             }
             const tr = data.lang === "tr"
             shoot(tc.rom, "choose", tr ? "Bu oyunu oynatacak uygulamayı seçin." : tc.chooseLine)
-            shoot(tc.kart, "absent-drive", tr ? "Bu oyunu oynatacak uygulamayı seçin." : tc.chooseLine)
+            shoot(tc.kart, "absent-drive", tr ? "Oyunun sürücüsünü takın." : "Connect this game's drive.")
             store("system:psx", tc.emu)
             shoot(tc.rom, "default", tr ? "Mednafen ile oynanır; PlayStation oyunları için varsayılan." : "Plays with Mednafen, the default for PlayStation games.")
             choose(tc.rom, tc.duck)
