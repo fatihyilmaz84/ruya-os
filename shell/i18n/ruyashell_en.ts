@@ -4930,12 +4930,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+70"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+71"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
         <location line="+0"/>
+        <source>Toggle</source>
+        <translation>Toggle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>

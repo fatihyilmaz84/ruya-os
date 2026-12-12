@@ -67,7 +67,9 @@ FocusScope {
     readonly property bool busy: steps.length > 0
     property string errorText: ""
 
-    readonly property var modalHints: [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Close") }]
+    // A names what Accept does where the focus is: Select on an app row, Toggle on "Use for all profiles".
+    readonly property var modalHints: [{ action: "accept", text: toggleRow.activeFocus ? qsTr("Toggle") : qsTr("Select") },
+                                       { action: "back", text: qsTr("Close") }]
 
     signal closed()
 

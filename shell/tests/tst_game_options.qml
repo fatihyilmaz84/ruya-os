@@ -137,6 +137,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => picker() && picker().shown, 2000, "the picker opens")
             tryVerify(() => picker().activeFocus, 2000)
+            tryCompare(picker(), "opacity", 1)          // faded in: its rows are visible
             return picker()
         }
 
@@ -269,6 +270,9 @@ Item {
             compare(focusedApp(), "toggle")
             keyClick(Qt.Key_Down)
             compare(focusedApp(), "toggle", "Down stops at the toggle")
+            tryVerify(() => hintVerbs() === "accept Toggle|back Close", 2000, "the toggle names its verb: " + hintVerbs())
+            keyClick(Qt.Key_Up)
+            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "an app row selects again: " + hintVerbs())
             keyClick(Qt.Key_Escape)
             tryVerify(() => !picker().shown)
             closeOptions()

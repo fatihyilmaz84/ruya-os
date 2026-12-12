@@ -3108,7 +3108,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+8"/>
         <source>Install an app that plays %1 games to play this one.</source>
-        <translation>Bu oyunu oynamak için %1 oyunlarını oynatan bir uygulama yükleyin.</translation>
+        <translation>Bu oyunu oynamak için %1 oyunlarını oynatan bir uygulama kurun.</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -4917,12 +4917,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+70"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+71"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
         <location line="+0"/>
+        <source>Toggle</source>
+        <translation>Aç/Kapat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
