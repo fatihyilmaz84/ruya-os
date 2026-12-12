@@ -152,6 +152,14 @@
     license         s    <project_license> as written (an SPDX expression); absent = none
     categories      as   <categories> in AppStream order, raw names ("Game", "AdventureGame", ...);
                          the shell maps them to words; absent = none
+    systems         as   the ROM systems the app plays (ADR-048 A13.2): its AppStream
+                         <custom><value key="x-ruya-systems">, read by ruya_systems::Systems::declared:
+                         the ids /usr/share/ruyaos/systems.toml names, in the value's order, once each.
+                         Always present; empty when the app has no value, the value is malformed (an
+                         empty element, an id outside [a-z0-9_]{1,32} or more than 32 ids refuses it
+                         whole), the service has no systems file, or no remote offers the app.
+                         Catalogue data only: it grants nothing (ADR-048 A8). The shell filters the
+                         catalogue it holds by it (the Store's "Apps that play <system>", RUY-1685).
     screenshots     aa{sv} GetApp only: absent from Search and ListInstalled. AppStream order, the
                          type="default" one first, at most 10. Each {image s, thumb s, caption s}:
                          image = URL of the widest <image> with a width of at most 1920 px; if none

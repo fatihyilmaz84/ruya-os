@@ -259,13 +259,13 @@ pub fn metainfo_value(xml: &str, key: &str) -> Option<String> {
     }
 }
 
-/// The AppStream key an emulator names the systems it plays with (ADR-048 A13.2).
-pub const SYSTEMS_KEY: &str = "x-ruya-systems";
-
-/// The systems an app's metainfo says it plays (`SYSTEMS_KEY`, validated by
+/// The systems an app's metainfo says it plays (`ruya_systems::APPSTREAM_KEY`, validated by
 /// `ruya_systems::Systems::declared`); none without a systems file.
 pub fn declared_systems(metainfo: &str, systems: Option<&Systems>) -> Vec<String> {
-    match (systems, metainfo_value(metainfo, SYSTEMS_KEY)) {
+    match (
+        systems,
+        metainfo_value(metainfo, ruya_systems::APPSTREAM_KEY),
+    ) {
         (Some(systems), Some(value)) => systems.declared(&value),
         _ => Vec::new(),
     }

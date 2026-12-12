@@ -5,9 +5,11 @@ import RuyaShell
 // The Play with picker (RUY-1415, 04 §5.6, the RUY-838 comment "Design: Play with"): the Controls import picker's
 // look, a GlassSheet 996 u wide centred over `scrim`, padding `spaceXl`; the title "Play with" `typeTitle` DemiBold, the
 // game and its system `typeBody` under it; then two-line SettingRows 900 u wide, `spaceS` apart, at most six visible
-// (the list scrolls by row): the system's default app first (with two or more candidates), the others by name, and
-// the "Use for all profiles" toggle last (not for a temporary guest). The row in use has `check_circle`; the focus
-// opens on it (else on the first row); Up/Down stop at the ends. Modal: it takes every key.
+// (the list scrolls by row): the system's default app first (with two or more candidates), the others by name, then
+// "Find more apps in the Store" (a ROM game's: `storeSystem` set; RUY-1685) and the "Use for all profiles" toggle last
+// (not for a temporary guest). The row in use has `check_circle`; the focus opens on it (else on the first row);
+// Up/Down stop at the ends. Modal: it takes every key. Accept on the Store row closes the picker (the focus back on the
+// row that opened it) and asks its page for the Store's apps that play the system (`storeRequested`).
 //
 // What it stores (Library1 SetPlayWith, through the Library facade, for the signed-in profile):
 //  - an app: the game's key in the toggle's layer, then it closes (focus back on the row that opened it);
@@ -26,6 +28,9 @@ FocusScope {
     property bool shown: false
     property Item returnTo: null
     property int visibleRows: 6
+    // The ROM system of the game (a systems.toml id): the "Find more apps in the Store" row shows for it.
+    property string storeSystem: ""
+    readonly property bool storeShown: storeSystem !== ""
 
     // The signed-in profile is a temporary guest (Profiles.guests): no all-profiles layer for it.
     readonly property bool temporaryGuest: Profiles.guests.some(g => g.id === Library.profile)
@@ -55,7 +60,7 @@ FocusScope {
             close()
             return
         }
-        if (toggleRow.activeFocus)
+        if (toggleRow.activeFocus || storeRow.activeFocus)
             return
         list.currentIndex = Math.max(0, rows.indexOf(source.currentApp))
         focusList()
@@ -72,6 +77,8 @@ FocusScope {
                                        { action: "back", text: qsTr("Close") }]
 
     signal closed()
+    // "Find more apps in the Store" was chosen; the picker has closed.
+    signal storeRequested()
 
     function open() {
         if (!source)
@@ -245,7 +252,7 @@ FocusScope {
             Accessible.name: qsTr("Play with")
             width: parent.width
             readonly property real rowStep: (Theme.rowHeight + Theme.spaceS) * picker.u
-            readonly property int listRows: Math.max(1, picker.visibleRows - (picker.toggleShown ? 1 : 0))
+            readonly property int listRows: Math.max(1, picker.visibleRows - (picker.toggleShown ? 1 : 0) - (picker.storeShown ? 1 : 0))
             height: Math.min(Math.max(1, picker.rows.length), listRows) * rowStep - Theme.spaceS * picker.u
             clip: true
             interactive: false
@@ -255,7 +262,7 @@ FocusScope {
             currentIndex: 0
             onCurrentIndexChanged: {
                 positionViewAtIndex(currentIndex, ListView.Contain)
-                if (currentItem && picker.shown && !toggleRow.activeFocus)
+                if (currentItem && picker.shown && !toggleRow.activeFocus && !storeRow.activeFocus)
                     currentItem.forceActiveFocus()
             }
 
@@ -275,6 +282,21 @@ FocusScope {
                     list.currentIndex = entry.index
                     picker.choose(entry.modelData)
                 }
+            }
+        }
+
+        SettingRow {
+            id: storeRow
+            objectName: "playWithStore"
+            visible: picker.storeShown
+            kind: "page"
+            width: parent.width
+            u: picker.u
+            label: qsTr("Find more apps in the Store")
+            detail: picker.source ? qsTr("Apps that play %1").arg(picker.source.systemName) : ""
+            onActivated: {
+                picker.close()
+                picker.storeRequested()
             }
         }
 
@@ -306,7 +328,8 @@ FocusScope {
         }
     }
 
-    // Modal: every key stops here. Up/Down move between the rows and the toggle by hand and stop at the ends.
+    // Modal: every key stops here. Up/Down move between the rows, the Store row and the toggle by hand and stop at the
+    // ends.
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key)) {
             if (!event.isAutoRepeat) {
@@ -314,15 +337,26 @@ FocusScope {
                 picker.close()
             }
         } else if (event.key === Qt.Key_Down && !toggleRow.activeFocus) {      // the toggle is the last row
-            if (list.currentIndex < picker.rows.length - 1) {
+            if (storeRow.activeFocus) {
+                if (picker.toggleShown) {
+                    Sfx.navigate()
+                    toggleRow.forceActiveFocus()
+                }
+            } else if (list.currentIndex < picker.rows.length - 1) {
                 Sfx.navigate()
                 list.incrementCurrentIndex()
+            } else if (picker.storeShown) {
+                Sfx.navigate()
+                storeRow.forceActiveFocus()
             } else if (picker.toggleShown) {
                 Sfx.navigate()
                 toggleRow.forceActiveFocus()
             }
         } else if (event.key === Qt.Key_Up) {
-            if (toggleRow.activeFocus) {
+            if (toggleRow.activeFocus && picker.storeShown) {
+                Sfx.navigate()
+                storeRow.forceActiveFocus()
+            } else if (toggleRow.activeFocus || storeRow.activeFocus) {
                 Sfx.navigate()
                 picker.focusList()
             } else if (list.currentIndex > 0) {

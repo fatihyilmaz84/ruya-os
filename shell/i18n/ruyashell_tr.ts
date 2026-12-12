@@ -3091,7 +3091,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+53"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+58"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
@@ -3102,8 +3102,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
+        <location line="+1"/>
         <source>Back</source>
         <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open</source>
+        <translation>Aç</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -4917,7 +4923,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+71"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+76"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4932,7 +4938,7 @@ Bu geri alınamaz.</translation>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+50"/>
         <source>Chosen for all profiles.</source>
         <translation>Tüm profiller için seçildi.</translation>
     </message>
@@ -4958,7 +4964,17 @@ Bu geri alınamaz.</translation>
         <translation>Oynatan uygulama</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+43"/>
+        <source>Find more apps in the Store</source>
+        <translation>Mağazada daha fazla uygulama bul</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Apps that play %1</source>
+        <translation>%1 oynatan uygulamalar</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Use for all profiles</source>
         <translation>Tüm profillerde kullan</translation>
     </message>
@@ -6404,7 +6420,7 @@ Bu geri alınamaz.</translation>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi.</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+71"/>
         <source>Wallpaper could not be loaded</source>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
@@ -6555,7 +6571,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2167"/>
+        <location line="-2169"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6586,7 +6602,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1082"/>
+        <location line="+1084"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -7038,9 +7054,14 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StorePage</name>
     <message>
-        <location filename="../qml/StorePage.qml" line="+12"/>
+        <location filename="../qml/StorePage.qml" line="+27"/>
         <source>Store</source>
         <translation>Mağaza</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Apps that play %1</source>
+        <translation>%1 oynatan uygulamalar</translation>
     </message>
     <message>
         <location line="+31"/>
@@ -7059,13 +7080,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+179"/>
+        <location line="+200"/>
         <location line="+70"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-216"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -7080,13 +7101,13 @@ Bu geri alınamaz.</translation>
         <translation>Topluluk</translation>
     </message>
     <message>
-        <location line="+124"/>
+        <location line="+145"/>
         <location line="+70"/>
         <source>Update available</source>
         <translation>Güncelleme var</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+132"/>
         <source>Search</source>
         <translation>Ara</translation>
     </message>
@@ -7111,9 +7132,14 @@ Bu geri alınamaz.</translation>
         <translation>Arama sonuçları</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+44"/>
         <source>No apps found for &quot;%1&quot;</source>
         <translation>&quot;%1&quot; için uygulama bulunamadı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>No apps for %1 yet.</source>
+        <translation>Henüz %1 için uygulama yok.</translation>
     </message>
 </context>
 <context>

@@ -6,9 +6,10 @@ import RuyaShell
 // CompatibilityPage, opened with params { id } (a Library item id) by the game page's gear and by the card's Options
 // menu ("Game options"). Built for a ROM game: one row, Play with (which app starts the game), whose value and detail
 // follow Library1's answer (PlayWithState); Accept opens the picker (PlayWithPicker), built on its first opening. No
-// candidate: the row is a fact ("None installed") with a note; the Store link comes with PW-3d. The page opens with
-// two Library1 calls (PlayWith and PlayWithCandidates) and asks them again after a stored choice. Back (or Left)
-// returns to the page below, whose focus is back on the button that opened this one.
+// candidate: "None installed" with a note, and Accept opens the Store's apps that play the game's system (the
+// "storeSystem" page, RUY-1685), as the picker's "Find more apps in the Store" does. The page opens with two Library1
+// calls (PlayWith and PlayWithCandidates) and asks them again after a stored choice. Back (or Left) returns to the
+// page below, whose focus is back on the button that opened this one (from the Store, on Play with).
 Page {
     id: page
 
@@ -26,6 +27,10 @@ Page {
     }
     // The picker has something to list.
     readonly property bool canPick: playWith.state !== "loading" && playWith.state !== "failed" && playWith.candidates.length > 0
+    // The game's ROM system (a systems.toml id): what the Store is filtered by.
+    readonly property string system: page.item.romSystem ?? ""
+    // Nothing installed plays the game: Accept finds an app in the Store.
+    readonly property bool canFind: playWith.state === "none" && system !== ""
 
     Component.onCompleted: {
         if (lastTitle === "")
@@ -48,14 +53,15 @@ Page {
             id: playWithRow
             objectName: "playWithRow"
             u: page.u
-            // A row that opens the picker; with nothing to pick it states the fact.
-            kind: page.canPick ? "page" : "info"
+            // A row that opens the picker, or the Store when nothing is installed; else (loading, failed) a fact.
+            kind: page.canPick || page.canFind ? "page" : "info"
             label: qsTr("Play with")
             value: page.playWith.value
             detail: page.playWith.detail
             hints: page.canPick ? [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
-                                : page.backOnlyHints
-            onActivated: page.openPicker()
+                 : page.canFind ? [{ action: "accept", text: qsTr("Open") }, { action: "back", text: qsTr("Back") }]
+                 : page.backOnlyHints
+            onActivated: page.canFind ? page.openStore() : page.openPicker()
         }
         SettingNote {
             objectName: "playWithNote"
@@ -93,10 +99,19 @@ Page {
                 u: page.u
                 source: page.playWith
                 gameTitle: page.title
+                storeSystem: page.system
+                onStoreRequested: page.openStore()
             }
         }
     }
     readonly property PlayWithPicker picker: pickerSlot.item as PlayWithPicker
+
+    // The Store's apps that play the game's system, pushed over this page (Back returns here, on Play with).
+    function openStore() {
+        if (page.system === "")
+            return
+        page.openRequested("storeSystem", { system: page.system, systemName: page.playWith.systemName })
+    }
 
     function openPicker() {
         if (!canPick)

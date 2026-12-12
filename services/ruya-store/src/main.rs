@@ -12,6 +12,7 @@ use ruya_store::dbus::{
 };
 use ruya_store::flatpak::FakeFlatpak;
 use ruya_store::service::Store;
+use ruya_systems::{Systems, SYSTEMS_FILE};
 
 fn main() {
     if let Err(err) = run() {
@@ -65,13 +66,24 @@ fn boot_id() -> String {
         .unwrap_or_default()
 }
 
+/// The systems (the one systems file, `RUYA_STORE_SYSTEMS` overrides its path), read once. Without
+/// a readable file (logged) no app's `systems` names one: the Store's filter by system finds none.
+fn systems() -> Option<Systems> {
+    let path = std::env::var_os("RUYA_STORE_SYSTEMS")
+        .map_or_else(|| PathBuf::from(SYSTEMS_FILE), PathBuf::from);
+    Systems::read(&path)
+        .map_err(|err| eprintln!("ruya-store: no systems ({err}): no app names a system it plays"))
+        .ok()
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let session = std::env::args().any(|a| a == "--session");
     let store = match jobs_file() {
         Some(path) => Store::with_jobs_file(flatpak(session), path),
         None => Store::new(flatpak(session)),
     };
-    let store: Arc<Store<DynFlatpak>> = Arc::new(store.with_boot(&boot_id()));
+    let store: Arc<Store<DynFlatpak>> =
+        Arc::new(store.with_systems(systems()).with_boot(&boot_id()));
     let (events, receiver) = async_channel::unbounded();
     spawn_ticker(store.clone(), events.clone());
     // The first read of the catalogue can take a while (remotes are asked over the network):

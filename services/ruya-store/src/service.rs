@@ -18,6 +18,7 @@ use ruya_flatpak::valid_app_id;
 use ruya_jobs::ledger::{self, local_day, oldest_kept, Day, Ledger, KEEP_DAYS};
 use ruya_jobs::rate::{eta_s, Rate};
 use ruya_jobs::table::TableFile;
+use ruya_systems::Systems;
 
 /// The download stats are written at most this often while bytes come in (and at every job
 /// that ends or pauses), in milliseconds of the ticker's monotonic clock.
@@ -166,6 +167,9 @@ pub struct Store<F: Flatpak> {
     jobs_file: Option<TableFile>,
     /// This console's API level (`RUYA_API_LEVEL`); an app asking for more is not `compatible`.
     api_level: u32,
+    /// The systems file (read once at start, `with_systems`): what an app's `x-ruya-systems` is
+    /// validated against. `None` (no file, or not read): every app's `systems` is empty.
+    systems: Option<Systems>,
     /// Whether this console's Flatpak has `--device=input` (read once, `flatpak --version`).
     device_input: OnceLock<bool>,
     /// Where the download stats are kept (beside the job table); `None` keeps them in memory.
@@ -210,6 +214,7 @@ impl<F: Flatpak> Store<F> {
             state: Mutex::new(State::default()),
             jobs_file: None,
             api_level: crate::level::api_level(),
+            systems: None,
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
             stats_file: None,
@@ -242,6 +247,14 @@ impl<F: Flatpak> Store<F> {
             self.changed_jobs(&mut state);
         }
         drop(state);
+        self
+    }
+
+    /// Sets the systems an app's `x-ruya-systems` is validated against (the service reads the
+    /// systems file once at start; `None` keeps every app's `systems` empty). Before the first
+    /// `refresh`: the catalogue is built with it.
+    pub fn with_systems(mut self, systems: Option<Systems>) -> Self {
+        self.systems = systems;
         self
     }
 
@@ -301,6 +314,7 @@ impl<F: Flatpak> Store<F> {
             }),
             jobs_file: Some(table),
             api_level: crate::level::api_level(),
+            systems: None,
             device_input: OnceLock::new(),
             overrides_lock: RwLock::new(()),
             stats_file: Some(stats_file),
@@ -368,7 +382,12 @@ impl<F: Flatpak> Store<F> {
                 .get(&key)
                 .cloned()
                 .unwrap_or_default();
-            let mut app = app_from(entry.id.as_str(), component, self.api_level);
+            let mut app = app_from(
+                entry.id.as_str(),
+                component,
+                self.api_level,
+                self.systems.as_ref(),
+            );
             app.remote = entry.remote.clone();
             app.branch = entry.branch.clone();
             app.source = trust_of(&entry.remote).to_owned();
@@ -1572,7 +1591,15 @@ fn valid_remote_url(url: &str) -> bool {
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-fn app_from(id: &str, component: Option<&Component>, api_level: u32) -> App {
+/// The record of `id` from its AppStream component (`None`: no remote describes it). Its
+/// `systems` are the component's `x-ruya-systems` through the one validator,
+/// `Systems::declared`; none without a systems file.
+fn app_from(
+    id: &str,
+    component: Option<&Component>,
+    api_level: u32,
+    systems: Option<&Systems>,
+) -> App {
     match component {
         Some(c) => App {
             id: id.to_owned(),
@@ -1596,6 +1623,7 @@ fn app_from(id: &str, component: Option<&Component>, api_level: u32) -> App {
             release_notes: c.release_notes.clone(),
             license: c.license.clone(),
             categories: c.categories.clone(),
+            systems: systems.map_or_else(Vec::new, |s| s.declared(&c.systems)),
             screenshots: c.screenshots.clone(),
             ..App::default()
         },
@@ -1612,7 +1640,7 @@ fn app_from(id: &str, component: Option<&Component>, api_level: u32) -> App {
 /// An installed app no remote offers: the record the catalogue lists it with (the installed
 /// flags are set by the caller's pass over the whole catalogue).
 fn unoffered_app(installed: &InstalledApp, api_level: u32) -> App {
-    let mut app = app_from(installed.id.as_str(), None, api_level);
+    let mut app = app_from(installed.id.as_str(), None, api_level, None);
     app.remote = installed.remote.clone();
     app.source = trust_of(&installed.remote).to_owned();
     app.installed_size = installed.installed_size;
@@ -3540,6 +3568,63 @@ mod tests {
         let got = s.get_app("org.ruya.Racer").1;
         assert_eq!(got.release_notes, "New.");
         assert_eq!(got.screenshots[0].image, "https://x/1.png");
+    }
+
+    /// RUY-1685: four apps of one remote: one plays two known systems and names an unknown one, one
+    /// writes a malformed value, one names nothing, and an installed app no remote offers.
+    const EMULATORS: &str = r#"<components origin="ruyaos">
+      <component type="desktop-application"><id>org.ruya.Emu</id><name>Emu</name>
+        <custom><value key="x-ruya-systems">snes, n64 ,nes,snes</value></custom></component>
+      <component type="desktop-application"><id>org.ruya.Bad</id><name>Bad</name>
+        <custom><value key="x-ruya-systems">nes,,snes</value></custom></component>
+      <component type="desktop-application"><id>org.ruya.Plain</id><name>Plain</name></component>
+    </components>"#;
+
+    const TWO_SYSTEMS: &str = "[[system]]\nid = \"nes\"\nname = \"NES\"\nlibretro = \"Nintendo - Nintendo Entertainment System\"\n\
+         [[system]]\nid = \"snes\"\nname = \"SNES\"\nlibretro = \"Nintendo - Super Nintendo Entertainment System\"\n";
+
+    fn emulators(systems: Option<Systems>) -> Store<FakeFlatpak> {
+        let s = Store::new(
+            FakeFlatpak::default()
+                .with_remote("ruyaos", "RuyaOS", true)
+                .with_app("ruyaos", "org.ruya.Emu", 1)
+                .with_app("ruyaos", "org.ruya.Bad", 1)
+                .with_app("ruyaos", "org.ruya.Plain", 1)
+                .with_installed("gone", "org.ruya.Unoffered", 1)
+                .with_appstream("ruyaos", EMULATORS),
+        )
+        .with_systems(systems);
+        s.refresh().unwrap();
+        s
+    }
+
+    #[test]
+    fn an_apps_systems_are_its_declared_known_ids_through_the_one_validator() {
+        let s = emulators(Some(Systems::parse(TWO_SYSTEMS).unwrap()));
+        let systems = |id: &str| s.get_app(id).1.systems;
+        assert_eq!(
+            systems("org.ruya.Emu"),
+            ["snes", "nes"],
+            "the value's order, an unknown id dropped, each once"
+        );
+        assert!(
+            systems("org.ruya.Bad").is_empty(),
+            "malformed: refused whole"
+        );
+        assert!(systems("org.ruya.Plain").is_empty(), "no value");
+        assert!(
+            systems("org.ruya.Unoffered").is_empty(),
+            "no remote offers it"
+        );
+        let listed = s.search("", &ANY);
+        let emu = listed.iter().find(|a| a.id == "org.ruya.Emu").unwrap();
+        assert_eq!(emu.systems, ["snes", "nes"], "the lists carry it too");
+    }
+
+    #[test]
+    fn without_a_systems_file_no_app_plays_a_system() {
+        let s = emulators(None);
+        assert!(s.search("", &ANY).iter().all(|a| a.systems.is_empty()));
     }
 
     #[test]

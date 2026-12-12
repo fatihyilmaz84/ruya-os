@@ -72,7 +72,13 @@ void MockStoreBackend::initState()
             "partial", "all", {"audio"}, 20),
         app("org.example.Future", "Next Gen Studio", "Needs a newer RuyaOS than this mock console has.", "Example Games",
             "official", "none", "all", {"audio"}, 30),
+        app("org.example.Mednafen", "Mednafen", "Plays PlayStation and Super Nintendo games from your collection.",
+            "Open Source Collective", "community", "none", "all", {"audio", "gamepad"}, 35),
     };
+    // The emulator of the Library mock's "playwith" scenario (RUY-1685): its systems, as the service serves them
+    // (validated ids of systems.toml), are the ROM systems of that scenario's games. It names no controller support,
+    // as an emulator need not: the Store's view by system lists it, the controller-filtered rows do not.
+    m_apps[indexOf(QStringLiteral("org.example.Mednafen"))].systems = {QStringLiteral("psx"), QStringLiteral("snes")};
     // The mock console is at API level 0 (like RUYA_API_LEVEL); this app asks for more, so the service
     // would say compatible=false. It has controller support, so the Store rows would list it if they could.
     m_level = 0;

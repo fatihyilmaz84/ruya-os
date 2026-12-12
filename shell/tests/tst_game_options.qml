@@ -144,7 +144,8 @@ Item {
         function pickerRow(app) { return findChild(picker(), "playWithRow_" + app) }
         function focusedApp() {
             const rows = picker().rows
-            return rows.find(a => pickerRow(a) && pickerRow(a).activeFocus) ?? (find("playWithAllProfiles").activeFocus ? "toggle" : "")
+            return rows.find(a => pickerRow(a) && pickerRow(a).activeFocus)
+                ?? (find("playWithAllProfiles").activeFocus ? "toggle" : find("playWithStore").activeFocus ? "store" : "")
         }
 
         // ---- The gear on the game page ----
@@ -221,19 +222,55 @@ Item {
             compare(rowOf(tc.kartId), ["Mednafen", "This game only", "page"], "the only candidate chosen: no other default to name")
         }
 
-        function test_no_candidate_is_none_installed_with_a_note() {
+        // RUY-1685: nothing installed, Accept opens the Store's apps that play the system (no picker); Back returns to
+        // the row.
+        function test_no_candidate_is_none_installed_and_opens_the_store() {
             start("roms")
             openOptions(tc.setId)
             compare(row().value, "None installed")
             compare(row().detail, "No app here plays PlayStation games")
-            compare(row().kind, "info", "nothing to pick: a fact")
+            compare(row().kind, "page", "it leads to the Store")
             verify(find("playWithNote").visible)
             compare(find("playWithNote").text, "Install an app that plays PlayStation games to play this one.")
-            compare(hintVerbs(), "back Back")
+            compare(hintVerbs(), "accept Open|back Back")
             keyClick(Qt.Key_Return)
-            wait(50)
-            verify(!picker(), "Accept opens nothing")
-            verify(row().activeFocus)
+            tryCompare(tc.shell, "currentPage", "storeSystem")
+            verify(!picker(), "no picker: nothing to pick")
+            const store = find("page_storeSystem")
+            compare(store.params.system, "psx")
+            compare(store.title, "Apps that play PlayStation")
+            tryVerify(() => find("appCard_" + tc.mednafen) && find("appCard_" + tc.mednafen).focused, 2000, "on the first card")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => row().activeFocus, 2000, "Back lands on Play with")
+        }
+
+        // RUY-1685: the picker's "Find more apps in the Store" (after the apps, before the toggle) closes it and opens
+        // the Store's apps that play the system; Back returns to the options page with the focus on Play with.
+        function test_the_store_row_opens_the_apps_that_play_the_system() {
+            start()
+            openOptions(tc.kartId)
+            const p = openPicker()
+            compare(p.rows, [tc.mednafen])
+            const storeRow = find("playWithStore")
+            verify(storeRow.visible)
+            compare(storeRow.label, "Find more apps in the Store")
+            compare(storeRow.detail, "Apps that play Super Nintendo")
+            compare(storeRow.kind, "page")
+            keyClick(Qt.Key_Down)
+            compare(focusedApp(), "store")
+            compare(hintVerbs(), "accept Select|back Close")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !picker().shown, 2000, "the picker closes")
+            tryCompare(tc.shell, "currentPage", "storeSystem")
+            compare(storedSpy.count, 0, "nothing stored")
+            const store = find("page_storeSystem")
+            compare(store.params.system, "snes")
+            compare(store.title, "Apps that play Super Nintendo")
+            tryVerify(() => find("appCard_" + tc.mednafen) && find("appCard_" + tc.mednafen).focused, 2000, "on the first card")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => row().activeFocus, 2000, "Back lands on Play with")
         }
 
         // ---- The picker ----
@@ -267,12 +304,17 @@ Item {
             keyClick(Qt.Key_Down)
             compare(focusedApp(), tc.duck)
             keyClick(Qt.Key_Down)
+            compare(focusedApp(), "store", "the Store row after the apps")
+            keyClick(Qt.Key_Down)
             compare(focusedApp(), "toggle")
             keyClick(Qt.Key_Down)
             compare(focusedApp(), "toggle", "Down stops at the toggle")
             tryVerify(() => hintVerbs() === "accept Toggle|back Close", 2000, "the toggle names its verb: " + hintVerbs())
             keyClick(Qt.Key_Up)
-            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "an app row selects again: " + hintVerbs())
+            compare(focusedApp(), "store")
+            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "the Store row selects again: " + hintVerbs())
+            keyClick(Qt.Key_Up)
+            compare(focusedApp(), tc.duck, "Up from the Store row: the last app")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !picker().shown)
             closeOptions()
@@ -359,6 +401,7 @@ Item {
             openPicker()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
             compare(focusedApp(), "toggle")
             const toggle = find("playWithAllProfiles")
             verify(!toggle.checked)
@@ -387,10 +430,13 @@ Item {
             openPicker()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             verify(find("playWithAllProfiles").checked)
             compare(storedSpy.count, 0, "nothing to move")
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            compare(focusedApp(), tc.mednafen)
             keyClick(Qt.Key_Return)
             tryCompare(storedSpy, "count", 1)
             compare(stored(0), ["item:" + tc.setId, tc.mednafen, true, "ok"])
@@ -405,7 +451,9 @@ Item {
             openPicker()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                         // the next choice for all profiles
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
             tryCompare(storedSpy, "count", 1)
@@ -440,7 +488,11 @@ Item {
             verify(!pickerRow(tc.mednafen).dimmed)
             compare(focusedApp(), tc.mednafen)
             keyClick(Qt.Key_Down)
-            compare(focusedApp(), tc.mednafen, "the toggle is not a stop")
+            compare(focusedApp(), "store")
+            keyClick(Qt.Key_Down)
+            compare(focusedApp(), "store", "the toggle is not a stop")
+            keyClick(Qt.Key_Up)
+            compare(focusedApp(), tc.mednafen)
             keyClick(Qt.Key_Up)
             compare(focusedApp(), tc.duck)
             const shown = Notifications.shownCount
@@ -544,7 +596,11 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             settle()
+            grabImage(tc.shell).save(dir + "picker-store" + at)
+            keyClick(Qt.Key_Down)
+            settle()
             grabImage(tc.shell).save(dir + "picker-toggle" + at)
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)                          // Mednafen, for this game
             tryVerify(() => !picker().shown && optionsPage().playWith.state === "override" && row().activeFocus, 2000)

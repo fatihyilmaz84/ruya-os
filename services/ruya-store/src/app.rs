@@ -129,6 +129,9 @@ pub struct App {
     pub installed_version: String,
     pub license: String,
     pub categories: Vec<String>,
+    /// The systems the app plays (AppStream `x-ruya-systems` through `Systems::declared`): ids the
+    /// systems file names, in the value's order, once each; empty without one (RUY-1685).
+    pub systems: Vec<String>,
     /// `get_app` only.
     pub screenshots: Vec<Screenshot>,
     pub icon: String,

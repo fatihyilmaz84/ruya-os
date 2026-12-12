@@ -1867,6 +1867,7 @@ dependencies = [
  "ruya-fs",
  "ruya-jobs",
  "ruya-keyfile",
+ "ruya-systems",
  "serde",
  "serde_json",
  "tempfile",

@@ -33,6 +33,9 @@ pub struct Component {
     pub license: String,
     /// `<categories>` in AppStream order, raw names.
     pub categories: Vec<String>,
+    /// The `<custom>` value `ruya_systems::APPSTREAM_KEY` as written (the systems the app plays,
+    /// ADR-048 A13.2); validated against the systems file when the record is built (`app_from`).
+    pub systems: String,
 }
 
 /// One screenshot: `image` is the widest picture of at most 1920 px, `thumb` the narrowest of at
@@ -160,6 +163,9 @@ struct Builder {
     developer_name: String,
     shots: Vec<ShotBuild>,
     releases: Vec<ReleaseBuild>,
+    /// How many `<custom>` values `ruya_systems::APPSTREAM_KEY` have opened: only the first counts,
+    /// as in ruya-library's reading of an installed app's metainfo.
+    systems_values: u32,
 }
 
 impl Builder {
@@ -314,6 +320,7 @@ fn on_start(b: &mut Builder, stack: &[Open], open: &Open) {
             images: Vec::new(),
             caption: String::new(),
         }),
+        ("value", "custom") if open.key == ruya_systems::APPSTREAM_KEY => b.systems_values += 1,
         ("release", "releases") => {
             let when = open
                 .timestamp
@@ -392,6 +399,7 @@ fn on_text(b: &mut Builder, stack: &[Open], text: &str, icon_base: &str) {
             "x-ruya-min-api-level" => b.c.min_api_level = crate::level::parse_level(text),
             "x-ruya-hero" => b.c.hero = text.to_owned(),
             "x-ruya-logo" => b.c.tile = text.to_owned(),
+            ruya_systems::APPSTREAM_KEY if b.systems_values == 1 => b.c.systems = text.to_owned(),
             _ => {}
         },
         _ => {}
@@ -547,6 +555,47 @@ mod tests {
             "/i",
         );
         assert_eq!(plain[0].min_api_level, 0, "missing");
+    }
+
+    /// RUY-1685: the systems an app plays are its `<custom>` value `x-ruya-systems`, as written
+    /// (the record validates it); a lookalike key or a `<value>` outside `<custom>` is no such value.
+    #[test]
+    fn the_systems_value_is_read_from_custom_only() {
+        let systems = |body: &str| {
+            let xml = format!(
+                "<components><component><id>org.example.A</id><name>A</name>{body}</component></components>"
+            );
+            parse(&xml, "/i")[0].systems.clone()
+        };
+        assert_eq!(
+            systems(r#"<custom><value key="x-ruya-systems"> psx, snes </value></custom>"#),
+            "psx, snes"
+        );
+        assert_eq!(
+            systems(r#"<custom><value key="x-ruya-systemsx">psx</value></custom>"#),
+            "",
+            "a lookalike key"
+        );
+        assert_eq!(
+            systems(r#"<value key="x-ruya-systems">psx</value>"#),
+            "",
+            "outside <custom>"
+        );
+        assert_eq!(
+            systems(
+                r#"<custom><value key="x-ruya-systems">psx</value><value key="x-ruya-systems">snes</value></custom>"#
+            ),
+            "psx",
+            "only the first value counts"
+        );
+        assert_eq!(
+            systems(
+                r#"<custom><value key="x-ruya-systems"/><value key="x-ruya-systems">snes</value></custom>"#
+            ),
+            "",
+            "an empty first value too"
+        );
+        assert_eq!(systems(""), "", "none");
     }
 
     #[test]
