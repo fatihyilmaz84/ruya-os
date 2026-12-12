@@ -2,6 +2,7 @@
 #include "ServicesChoice.h"
 
 #include "DBusSessionBackend.h"
+#include "Library.h"
 #include "MockSessionBackend.h"
 #include "Profiles.h"
 
@@ -110,6 +111,13 @@ Session *Session::create(QQmlEngine *qmlEngine, QJSEngine *)
                 if (!profiles)
                     return std::nullopt;
                 return profiles->activeProfile();
+            },
+            // LaunchItem of a ROM asks Library1 PlayWith, as ruya-session does (RUY-1683): the mock Library's answer.
+            [qmlEngine](const QString &profile, const QString &item) -> std::optional<PlayWithAnswer> {
+                auto *library = qmlEngine ? qmlEngine->singletonInstance<Library *>("RuyaShell", "Library") : nullptr;
+                if (!library)
+                    return std::nullopt;
+                return library->mockPlayWith(profile, item);
             });
         // Like ruya-session (T-165): a profile that leaves has its apps frozen.
         auto *mock = static_cast<MockSessionBackend *>(backend.get());
@@ -240,12 +248,6 @@ void Session::mockEndChild(const QString &instance)
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
         mock->endChild(instance);
-}
-
-void Session::mockRomApp(const QString &item, const QString &appId)
-{
-    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
-        mock->setRomApp(item, appId);
 }
 
 void Session::mockChildLaunchWait(int ms)

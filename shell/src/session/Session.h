@@ -39,6 +39,7 @@ public:
     // Results arrive with launchFinished / stopFinished; the app itself with appStarted.
     Q_INVOKABLE void launch(const QString &appId, const QString &profile);
     // A Library1 item (ADR-041): "flatpak:<id>" is launch(id); the answer comes with launchItemFinished.
+    // The mock answers a "rom:" item from the mock Library's PlayWith (Library.setPlayWith is the choice, RUY-1683).
     Q_INVOKABLE void launchItem(const QString &item, const QString &profile);
     Q_INVOKABLE void stop(const QString &instance);
     // Force quit (RUY-736, the closing screen): ends the whole run at once. The answer comes with
@@ -92,9 +93,6 @@ public:
     // A ListRunning reply computed now reaches this client after `ms` (RUY-1238): the race of a reply that
     // crosses a stop, whose "running" overwrites the "stopping" AppStopping set until the next refresh.
     Q_INVOKABLE void mockListRunningLate(int ms);
-    // The app the player chose to play ROM item `item` ("rom:<entry-id>"), as Library1's stored Play-with
-    // choice; "" clears it (and mockReset clears all): LaunchItem of the ROM answers "no-app" (RUY-1414).
-    Q_INVOKABLE void mockRomApp(const QString &item, const QString &appId);
     // logind's PrepareForSleep(true) as ruya-session follows it (ADR-051): every running app is frozen
     // ("freeze <instance>", FrozenChanged(instance, true, "sleep")); Thaw, Launch and LaunchItem answer
     // "sleeping" until mockWake (PrepareForSleep(false)), which thaws nothing. mockReset wakes it too.

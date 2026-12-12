@@ -298,7 +298,9 @@ FocusScope {
         apps = apps.concat([record])
         // The window of the app being launched ends the splash (T-147); any other window is added
         // behind it and takes the screen when the splash is gone.
-        if (launchState && appShownTo(record.profile) && (record.appId === "" || record.appId === launchState.appId))
+        // A ROM's launch has no app before PlayWith answered: no window is its yet.
+        if (launchState && launchState.appId !== "" && appShownTo(record.profile)
+                && (record.appId === "" || record.appId === launchState.appId))
             endLaunch(false)
         focusApp(item)
         if (record.pending)
@@ -329,7 +331,8 @@ FocusScope {
         if (!ok)
             return
         const st = launchState
-        if (st && appShownTo(record.profile) && (st.instance === instance || appIdOf(recordOf(record.item)) === st.appId)) {
+        if (st && st.appId !== "" && appShownTo(record.profile)
+                && (st.instance === instance || appIdOf(recordOf(record.item)) === st.appId)) {
             endLaunch(false)
             focusApp(record.item)
         }
@@ -844,9 +847,11 @@ FocusScope {
     // where Play was; after `launchStillMs` (20 s) without a window the splash says "Still starting"
     // and offers Close. One launch at a time: a second Accept while one is pending is ignored. An item
     // with no Session1 path (a Steam game: `Library.sessionAppId` is "") is never offered Play, so
-    // nothing asks for it. The pending launch is { appId, title, picture, profile, ok, instance,
-    // slow, restore, started (Session.launch was called, after the pads: RUY-837) }; its toasts
-    // name `title`, the request's own, never the raw launch spec.
+    // nothing asks for it. A ROM (a "rom:" item, PW-3b) takes the same path: Library1 PlayWith names the
+    // app first (the splash is up meanwhile), then the pads, then Session1.LaunchItem, which starts only a
+    // stored choice. The pending launch is { appId ("" while a ROM's app is asked), item (the ROM, else ""),
+    // title, picture, profile, ok, instance, slow, restore, started (Session was asked, after the pads:
+    // RUY-837) }; its toasts name `title`, the request's own, never the raw launch spec.
     property var launchState: null
     property int launchStillMs: 20000
     readonly property bool launching: launchState !== null
@@ -854,13 +859,35 @@ FocusScope {
     Connections {
         target: Library
         function onLaunchRequested(id, launchSpec) {
+            const item = Library.item(id)
+            if (id.startsWith("rom:")) {
+                root.launchApp("", item.title ?? id, ArtRoles.wide(item.art), id)
+                return
+            }
             const appId = root.gameAppIn(id, root.runningAppIds.concat(root.closingAppIds)) || Library.sessionAppId(id)
             if (appId === "") {
                 console.warn("ruya-shell: no Session1 launch path for", id, "(" + launchSpec + ")")
                 return
             }
-            const item = Library.item(id)
             root.launchApp(appId, item.title ?? id, ArtRoles.wide(item.art))
+        }
+        // PlayWith's answer for the ROM being launched (the facade passes the signed-in profile's only): its
+        // app gets the pads, then LaunchItem; no app chosen, or no answer, ends the launch as Session1 would.
+        function onPlayWithAnswered(item, status, app, origin) {
+            const st = root.launchState
+            if (!st || st.item !== item || st.appId !== "" || st.profile !== Library.profile)
+                return                      // not the step the splash waits for (the game page asks too)
+            if (status === "no_app")
+                root.launchAnswered(st, "no-app", "")
+            else if (status !== "ok" || app === "")
+                root.launchAnswered(st, "failed", "")
+            else if (root.closingAppIds.includes(app)) {
+                root.endLaunch(true)
+                root.sayStillClosing(root.titleOfApp(app))
+            } else {
+                root.launchState = Object.assign({}, st, { appId: app })
+                Input.preparePads(app, st.profile)
+            }
         }
     }
 
@@ -869,26 +896,34 @@ FocusScope {
         Notifications.show(qsTr("%1 is still closing.").arg(Notifications.named(title)), "info")
     }
 
-    function launchApp(appId, title, picture) {
+    // `item`: a ROM's item id, with appId "" (PlayWith names the app, onPlayWithAnswered); omitted otherwise.
+    function launchApp(appId, title, picture, item) {
         if (!signedIn || launchState)
             return
-        if (closingAppIds.includes(appId)) {        // T-458: nothing to resume or start until it has ended
+        if (appId !== "" && closingAppIds.includes(appId)) {    // T-458: nothing to resume or start until it has ended
             sayStillClosing(title)
             return
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
+        const rom = item ?? ""
+        // Already on screen behind Home or the menu: bring it back. Never for a ROM (its appId is "" here, so
+        // windowOf finds nothing): its app's window may be playing another ROM; LaunchItem's "already-running"
+        // tells (launchAnswered).
         const open = windowOf(appId)
-        if (open) {                     // already on screen behind Home or the menu: bring it back
+        if (open) {
             focusApp(open.item)
             return
         }
-        launchState = { appId: appId, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
+        launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
                         ok: false, instance: "", slow: false, restore: Window.activeFocusItem, started: false }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
         // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
-        // the game starts (padsPrepared below), whatever the answer.
-        Input.preparePads(appId, Profiles.activeProfile)
+        // the game starts (padsPrepared below), whatever the answer. A ROM's app is asked first.
+        if (rom !== "")
+            Library.playWith(rom)
+        else
+            Input.preparePads(appId, Profiles.activeProfile)
         if (!systemPanel.open)
             focusCurrent()
     }
@@ -897,11 +932,62 @@ FocusScope {
         target: Input
         function onPadsPrepared(appId, profile, status) {
             const st = root.launchState
-            if (!st || st.started || st.appId !== appId || st.profile !== profile)
+            if (!st || st.started || st.appId === "" || st.appId !== appId || st.profile !== profile)
                 return                      // the splash ended meanwhile, or another launch's answer
             root.launchState = Object.assign({}, st, { started: true })
-            Session.launch(appId, profile)
+            if (st.item !== "")
+                Session.launchItem(st.item, profile)
+            else
+                Session.launch(appId, profile)
         }
+    }
+
+    // Session1's answer to the launch the splash is for (Launch, LaunchItem, or the PlayWith step a ROM takes
+    // before them), every status in one place (Session1.xml). "ok" waits for the window; the rest end the
+    // splash with the focus back where Play was.
+    function launchAnswered(st, status, instance) {
+        if (status === "ok") {
+            launchState = Object.assign({}, st, { ok: true, instance: instance })
+            launchFollowsRecord()
+            return
+        }
+        // Already there: bring it to the front. A ROM's answer names no instance: its record is the one
+        // that plays this ROM; none means the app plays another game. With no window yet, say so.
+        const run = st.item !== "" ? Session.running.find(r => r.item === st.item && r.profile === st.profile) : undefined
+        const open = st.item === "" ? windowOf(st.appId) : (run ? windowOf(run.appId) : undefined)
+        endLaunch(true)
+        const name = Notifications.named(st.title)
+        if (status === "already-running") {
+            if (open)
+                focusApp(open.item)
+            else if (st.item !== "" && !run)
+                Notifications.show(qsTr("%1 is busy.").arg(Notifications.named(titleOfApp(st.appId))),
+                                   "info", "", "", qsTr("It is playing another game. Close it first."))
+            else
+                Notifications.show(qsTr("%1 is already running").arg(name), "info")
+            return
+        }
+        if (status === "sleeping")          // ADR-051: the console is going to sleep; nothing to tell
+            return
+        // The choice LaunchItem found is not PlayWith's any more: ask again, so the game page shows the answer.
+        if ((status === "no-app" || status === "unknown-app") && st.started && st.item !== "")
+            Library.playWith(st.item)
+        if (status === "no-app")            // nothing chosen: the game page asks the player (PW-3b-2)
+            return
+        // Critical (RUY-413): the game the player asked for is not running, so there is nothing to
+        // interrupt; the error shows even while its window is still in front.
+        Notifications.show(qsTr("%1 could not start").arg(name), "error", "", "", qsTr("Try again."), { urgency: "critical" })
+    }
+
+    // A ROM's launch goes by the app of its instance's record once Session lists it (it refreshes after
+    // "ok"): the app ruya-session started, which its window and AppExited name.
+    function launchFollowsRecord() {
+        const st = launchState
+        if (!st || st.item === "" || st.instance === "")
+            return
+        const run = Session.running.find(r => r.instance === st.instance)
+        if (run && run.appId !== st.appId)
+            launchState = Object.assign({}, st, { appId: run.appId })
     }
 
     // Ends the splash. `restoreFocus`: it failed, so the focus goes back to where Play was.
@@ -941,26 +1027,15 @@ FocusScope {
         target: Session
         function onLaunchFinished(appId, profile, status, instance) {
             const st = root.launchState
-            if (!st || st.appId !== appId || st.profile !== profile)
+            if (!st || st.item !== "" || st.appId !== appId || st.profile !== profile)
                 return                      // not the launch the splash is for
-            if (status === "ok") {
-                root.launchState = Object.assign({}, st, { ok: true, instance: instance })
+            root.launchAnswered(st, status, instance)
+        }
+        function onLaunchItemFinished(item, profile, status, instance) {
+            const st = root.launchState
+            if (!st || st.item === "" || st.item !== item || st.profile !== profile)
                 return
-            }
-            const name = Notifications.named(st.title)
-            const open = root.windowOf(appId)
-            root.endLaunch(true)
-            if (status === "already-running") {
-                // Already there: bring it to the front, or, with no window yet, say so.
-                if (open)
-                    root.focusApp(open.item)
-                else
-                    Notifications.show(qsTr("%1 is already running").arg(name), "info")
-                return
-            }
-            // Critical (RUY-413): the game the player asked for is not running, so there is nothing to
-            // interrupt; the error shows even while its window is still in front.
-            Notifications.show(qsTr("%1 could not start").arg(name), "error", "", "", qsTr("Try again."), { urgency: "critical" })
+            root.launchAnswered(st, status, instance)
         }
         function onInstanceOfPidFinished(pid, status, instance) {
             root.instanceArrived(pid, status, instance)
@@ -976,12 +1051,13 @@ FocusScope {
             const listed = root.closingInstances.filter(i => Session.running.some(r => r.instance === i))
             if (listed.length !== root.closingInstances.length)
                 root.closingInstances = listed
+            root.launchFollowsRecord()
         }
         // An app that crashed or never got to run is the only exit the user hears about; a normal
         // quit (including a Stop from the shell) is silent. A launch that was waiting for it ends.
         function onAppExited(instance, appId, exitCode, reason) {
             const st = root.launchState
-            const waiting = st !== null && st.appId === appId && (st.instance === "" || st.instance === instance)
+            const waiting = st !== null && st.appId !== "" && st.appId === appId && (st.instance === "" || st.instance === instance)
             const title = waiting ? st.title : root.titleOfApp(appId)
             if (waiting)
                 root.endLaunch(true)
@@ -3078,7 +3154,9 @@ FocusScope {
         closing: !root.launching && root.closingScreen
         stuck: !root.launching && root.closeOffersForceQuit
         killing: !root.launching && root.closeState !== null && root.closeState.killing
-        appId: root.launchState ? root.launchState.appId : (root.closeState ? root.closeState.appId : "")
+        // A ROM's splash is the game's, never its app's art (title and picture are the ROM's).
+        appId: root.launchState ? (root.launchState.item !== "" ? "" : root.launchState.appId)
+                                : (root.closeState ? root.closeState.appId : "")
         title: root.launchState ? root.launchState.title : (root.closeState ? root.closeState.title : "")
         picture: root.launchState ? root.launchState.picture : (root.closeState ? root.closeState.picture : "")
         started: root.launchState ? root.launchState.ok : false

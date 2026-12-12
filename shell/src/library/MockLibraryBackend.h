@@ -49,6 +49,11 @@ public:
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
     void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    // PlayWith's answer computed now, as playWith delivers it: the mock Session's resolver of a ROM's app (RUY-1683).
+    PlayWithAnswer playWithAnswer(const QString &profile, const QString &item) const;
+    // Tests only: an installed emulator app that declares `systems` (a candidate the mock Session may not know,
+    // as after an uninstall Library1 has not seen yet), announced as ItemsChanged.
+    void addEmulator(const QString &appId, const QString &name, const QStringList &systems);
     // Tests only: the profile ids that are temporary guests (setPlayWith with allProfiles answers "not_allowed").
     void setTemporaryGuests(const QStringList &guests) { m_temporaryGuests = guests; }
     // Tests only: the runners ListRunners answers from now on, and a ListRunners reply after ms.
@@ -57,7 +62,8 @@ public:
     // Tests only: what resolveRunner answers for id and choice from now on; for "package" also the item's
     // own runner fields (and the list changes, as after a rescan).
     void setResolution(const QString &id, const QString &choice, const LibraryResolution &resolution);
-    // Tests only: these runner calls ("get", "set", "resolve") answer "failed" (Library1 did not answer)
+    // Tests only: these runner calls ("get", "set", "resolve"; "playwith": PlayWith and PlayWithCandidates, RUY-1683)
+    // answer "failed" (Library1 did not answer)
     // until the list is changed or the mock is reset; an empty list ends it.
     void setFailingRunnerCalls(const QStringList &calls) { m_failing = calls; }
 

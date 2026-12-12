@@ -6331,7 +6331,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+800"/>
+        <location filename="../qml/Shell.qml" line="+803"/>
         <source>Could not %1.</source>
         <translation>Could not %1.</translation>
     </message>
@@ -6367,19 +6367,19 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+61"/>
         <source>%1 is still closing.</source>
         <translation>%1 is still closing.</translation>
     </message>
     <message>
-        <location line="+94"/>
-        <location line="+30"/>
+        <location line="+83"/>
+        <location line="+90"/>
         <source>%1 could not start</source>
         <translation>%1 could not start</translation>
     </message>
     <message>
-        <location line="-30"/>
-        <location line="+30"/>
+        <location line="-90"/>
+        <location line="+90"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
@@ -6464,7 +6464,17 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-1052"/>
+        <location line="-2149"/>
+        <source>%1 is busy.</source>
+        <translation>%1 is busy.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is playing another game. Close it first.</source>
+        <translation>It is playing another game. Close it first.</translation>
+    </message>
+    <message>
+        <location line="+1096"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -6566,17 +6576,17 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+206"/>
+        <location line="+208"/>
         <source>The chosen sound theme can&apos;t be used. The standard one plays instead.</source>
         <translation>The chosen sound theme can&apos;t be used. The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-250"/>
+        <location line="-252"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2167"/>
+        <location line="-2240"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6591,17 +6601,17 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+134"/>
         <source>%1 is already running</source>
         <translation>%1 is already running</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+78"/>
         <source>The game could not be closed. Try again.</source>
         <translation>The game could not be closed. Try again.</translation>
     </message>
     <message>
-        <location line="+63"/>
+        <location line="+64"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Running app</translation>
@@ -6620,7 +6630,7 @@ This can&apos;t be undone.</translation>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+186"/>
+        <location line="+188"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>
