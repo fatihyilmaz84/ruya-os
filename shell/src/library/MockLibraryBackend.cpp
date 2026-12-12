@@ -258,6 +258,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_choices.clear();
     m_resolutions.clear();
     m_failing.clear();
+    m_playWithSetDelayMs = 0;
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
@@ -787,7 +788,7 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         else
             layer.insert(key, app);
     }
-    QTimer::singleShot(0, this, [this, profile, key, app, allProfiles, status] {
+    QTimer::singleShot(m_playWithSetDelayMs, this, [this, profile, key, app, allProfiles, status] {
         emit playWithSet(profile, key, app, allProfiles, status);
     });
 }

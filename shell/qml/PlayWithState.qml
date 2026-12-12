@@ -6,7 +6,7 @@ import RuyaShell
 // they mean for the game options page's row and for the picker. The Library facade follows the signed-in profile; a
 // change of profile reads both again, and so does a change of the library (Library1 ItemsChanged: an emulator came or
 // went). Nothing signals a change of the stored choice, so whoever stores one calls ask()
-// after the "ok" (PlayWithPicker does). The game page's Play (PW-3b) reads the same object.
+// after the "ok" (PlayWithPicker does). The game page's Play and its status line read the same object (RUY-1702).
 //
 // Every word is a binding that calls qsTr, so it follows a change of the UI language.
 QtObject {
@@ -72,6 +72,18 @@ QtObject {
         case "override":
             return defaultApp !== "" && defaultApp !== app ? qsTr("This game only · default: %1").arg(nameOf(defaultApp))
                                                            : qsTr("This game only")
+        }
+        return ""
+    }
+    // The game page's status line under Play (RUY-1702, the RUY-838 table): which app Play starts and why, what the
+    // player does first, or that nothing here plays the game; "" while loading or when Library1 does not answer (Play
+    // then goes ahead and the launch's answer speaks).
+    readonly property string statusLine: {
+        switch (state) {
+        case "default": return qsTr("Plays with %1, the default for %2 games.").arg(nameOf(app)).arg(systemName)
+        case "override": return qsTr("Plays with %1, chosen for this game.").arg(nameOf(app))
+        case "choose": return qsTr("Choose the app that plays this game.")
+        case "none": return qsTr("No app on this console plays %1 games yet.").arg(systemName)
         }
         return ""
     }

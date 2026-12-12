@@ -28,9 +28,22 @@ Page {
     readonly property var app: appId === "" ? ({}) : (Store.catalogue.find(a => a.id === appId) ?? ({}))
     readonly property bool hasRecord: app.id !== undefined
     readonly property bool isSteam: hasItem && item.source === "steam"
-    // A ROM entry of the console's collection (RUY-144): no Store record, no Session1 launch yet. Its Play is shown
-    // dimmed and says why (InstallationText.romPlayReason) until Play with exists (RUY-453, RUY-838).
+    // A ROM entry of the console's collection (RUY-144): no Store record; Play starts it with the app Play with names
+    // (RUY-1702, 02 §1.8): the status line says which, the choose state opens the picker first, and Play is dimmed
+    // (Accept says why) while its drive is absent or no app here plays its system.
     readonly property bool isRom: hasItem && item.source === "rom"
+    // Its Play with answer (Library1 PlayWith and PlayWithCandidates), asked each time the page is shown (open, and
+    // back from the game options page, which may have stored a choice): two calls, none for any other item.
+    readonly property PlayWithState romPlay: PlayWithState {
+        itemId: page.isRom ? page.item.id : ""
+        systemName: page.isRom ? (page.item.romSystemName ?? "") : ""
+    }
+    // Why Play of a ROM cannot start now ("" when it can): the drive first, then no app at all.
+    readonly property string romBlockedReason: !isRom ? ""
+        : InstallationText.unavailable(item) ? InstallationText.romPlayReason(item)
+        : romPlay.state === "none" ? romPlay.statusLine : ""
+    // The header's status line of a ROM: the reason Play is dimmed, else the Play with line ("" for neither).
+    readonly property string romStatusLine: romBlockedReason !== "" ? romBlockedReason : romPlay.statusLine
     // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
     readonly property var installations: hasItem ? (item.installations ?? []) : []
     readonly property bool isApp: hasItem && item.kind === "app"
@@ -192,7 +205,7 @@ Page {
         if (!installed)
             return hasRecord && !isPlay ? "install" : ""
         if (isRom)
-            return "play"       // dimmed: Accept says why (romPlayReason)
+            return "play"       // dimmed while romBlockedReason says why
         if (noLaunch)
             return ""
         if (!hasItem)       // installed, but the Library does not list it (yet): nothing to start, an update is the verb
@@ -240,7 +253,7 @@ Page {
         case "closing": return true
         case "install":
         case "update": return !compatible
-        case "play": return isRom
+        case "play": return romBlockedReason !== ""
         }
         return false
     }
@@ -269,8 +282,8 @@ Page {
     function say(key) {
         if (key === "busy")
             Notifications.show(describe("busy"), "info")
-        else if (key === "play" && isRom)
-            Notifications.show(InstallationText.romPlayReason(item), "info")
+        else if (key === "play" && romBlockedReason !== "")
+            Notifications.show(romBlockedReason, "info")
     }
 
     // Accept on a button that is not dimmed (`actionAccepted`).
@@ -282,7 +295,10 @@ Page {
             break
         case "play":
         case "resume":
-            if (hasItem && !noLaunch && !closing)
+            // A ROM with nothing stored (even its only app): the player chooses first, the game starts on the choice.
+            if (key === "play" && isRom && romPlay.state === "choose")
+                openPicker()
+            else if (hasItem && !noLaunch && !closing)
                 Library.launch(item.id)
             break
         case "close":
@@ -487,6 +503,8 @@ Page {
         loadDetails()
         askRunnerChoice()
         askPrevious()
+        if (enabled)                // a page the Shell opens is enabled later (onEnabledChanged asks then)
+            romPlay.ask()
         Usage.setWatching(page, visible)
         Qt.callLater(ensureFocus)
     }
@@ -558,7 +576,11 @@ Page {
 
     // A .play app was removed while another page covered this one.
     property bool closeWhenShown: false
+    // Shown (the page opens disabled and is enabled when its slot shows it; uncovered again): a ROM's Play with is read
+    // again, as the game options page above may have stored a choice (nothing signals one).
     onEnabledChanged: {
+        if (enabled)
+            romPlay.ask()
         if (enabled && closeWhenShown) {
             closeWhenShown = false
             backRequested()
@@ -800,6 +822,9 @@ Page {
             }
 
             status: [
+                // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that
+                // reason in place of the Play with line.
+                { name: "detailPlayWith", shown: page.isRom && page.romStatusLine !== "", text: page.romStatusLine },
                 { name: "detailPhase", shown: page.working,
                   text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0) },
                 { name: "detailDownload", shown: page.downloadLine !== "" && !page.working && !page.installed, text: page.downloadLine },
@@ -1140,6 +1165,37 @@ Page {
         textSheetSlot.active = true
         const sheet = textSheetSlot.item as TextSheet
         sheet?.open()
+    }
+
+    // The Play with picker of a ROM (RUY-1702), in the modal layer and built on its first opening (the game options
+    // page's pattern): Play in the choose state opens it; a stored choice starts the game, Back starts nothing (the
+    // focus is back on Play), its Store row opens the Store's apps that play the system.
+    Loader {
+        id: pickerSlot
+        parent: page.overlay
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        active: false
+        sourceComponent: Component {
+            PlayWithPicker {
+                id: romPicker
+                objectName: "detailPlayWithPicker"
+                u: page.u
+                source: page.romPlay
+                gameTitle: page.title
+                storeSystem: page.isRom ? (page.item.romSystem ?? "") : ""
+                onChosen: {
+                    if (page.hasItem)
+                        Library.launch(page.item.id)
+                }
+                onStoreRequested: page.openRequested("storeSystem", { system: romPicker.storeSystem, systemName: page.romPlay.systemName })
+            }
+        }
+    }
+    function openPicker() {
+        pickerSlot.active = true
+        const picker = pickerSlot.item as PlayWithPicker
+        picker?.open()
     }
 
     // A stop took the focus: scroll to its section, and the hints of its kind.

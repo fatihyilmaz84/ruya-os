@@ -151,8 +151,9 @@ Item {
             tryVerify(() => grid.activeFocus && grid.ids[grid.currentIndex] === tc.setId, 2000, "Back lands on the card it left")
         }
 
-        // The game page: source ROM Manager, the system line, the facts; Play is there, dimmed and focused, and Accept
-        // says why instead of starting anything; an absent drive says so.
+        // The game page: source ROM Manager, the system line, the facts; Play is there, dimmed and focused (no app here
+        // plays the system: the scenario has no emulator, RUY-1702), and Accept says why instead of starting anything;
+        // an absent drive says so.
         function test_the_game_page_dims_play_and_says_why() {
             start()
             tc.shell.openPage("appDetail", { id: tc.setId })
@@ -160,7 +161,8 @@ Item {
             const play = find("detailPrimary")
             tryVerify(() => play && play.activeFocus, 2000, "Play takes the focus")
             compare(play.text, "Play")
-            verify(play.dimmed, "dimmed: not startable now")
+            tryVerify(() => play.dimmed, 2000, "dimmed once Play with answered: no app plays PlayStation games here")
+            compare(find("detailPlayWith").text, "No app on this console plays PlayStation games yet.")
             compare(find("detailSource").text, "ROM Manager")
             verify(find("detailSource").visible)
             compare(find("detailDeveloper").text, "PlayStation · 2 discs")
@@ -172,7 +174,7 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(lastToast().text, "Open ROM Manager to play.")
+            compare(lastToast().text, "No app on this console plays PlayStation games yet.")
             compare(lastToast().kind, "info")
             compare(launchSpy.count, 0)
             compare(sessionSpy.count, 0)

@@ -135,6 +135,9 @@ public:
     // Tests only, mock only (RUY-1683): an installed emulator app `appId` named `name` that declares `systems`,
     // announced as ItemsChanged (a candidate the mock Session does not know: its LaunchItem answers "unknown-app").
     Q_INVOKABLE void mockAddEmulator(const QString &appId, const QString &name, const QStringList &systems);
+    // Tests only, mock only (RUY-1702): SetPlayWith's answer arrives after ms from now on (the choice is stored at
+    // once, its reply is late); resetMockForTests ends it. A no-op with the D-Bus backend.
+    Q_INVOKABLE void mockPlayWithSetDelayMs(int ms);
     // Mock only, for the mock Session (not QML): Library1 PlayWith's answer for `profile` and `item` now, as
     // ruya-session asks it at LaunchItem of a ROM (RUY-1683); nullopt with the D-Bus backend.
     std::optional<PlayWithAnswer> mockPlayWith(const QString &profile, const QString &item) const;

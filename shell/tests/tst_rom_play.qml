@@ -7,7 +7,9 @@ import RuyaShell
 // Session1.LaunchItem, and every answer ends as Session1.xml says. The mock Session asks the mock Library's
 // PlayWith as ruya-session does, so a choice stored with Library.setPlayWith is what LaunchItem starts.
 // Signs in as Ada (p2) over the "playwith" scenario: Ashen Odyssey (psx: DuckStation, Mednafen) and Cosmic
-// Kart (snes: Mednafen only). Its own file: the stored choices and the added emulators leak.
+// Kart (snes: Mednafen only, its drive absent). Its own file: the stored choices and the added emulators leak.
+// The game page's Play of a ROM (RUY-1702, PW-3b-2): the status line by Play with's state, the choose state's picker
+// that starts the game on a stored choice, Play dimmed for an absent drive or no app, a new read each time it shows.
 Item {
     id: host
     width: 1280
@@ -33,6 +35,9 @@ Item {
     SignalSpy { id: preparedSpy; target: Input; signalName: "padsPrepared" }
     SignalSpy { id: answeredSpy; target: Library; signalName: "playWithAnswered" }
     SignalSpy { id: setSpy; target: Library; signalName: "playWithSet" }
+    SignalSpy { id: listedSpy; target: Library; signalName: "playWithCandidatesListed" }
+    SignalSpy { id: requestedSpy; target: Library; signalName: "launchRequested" }
+    SignalSpy { id: itemsSpy; target: Library; signalName: "itemsChanged" }
 
     // What held when LaunchItem answered: how many PreparePads had ended, and whether the pads were there.
     property int preparedAtItem: -1
@@ -69,6 +74,8 @@ Item {
             preparedSpy.clear()
             answeredSpy.clear()
             setSpy.clear()
+            listedSpy.clear()
+            requestedSpy.clear()
             host.preparedAtItem = -1
             host.padsAtItem = false
             while (Notifications.model.count > 0)
@@ -103,13 +110,15 @@ Item {
                       && !tc.shell.launching, 2000, "Home has the focus")
         }
 
-        // Ada's Play with choice for one game (Library1 SetPlayWith).
-        function choose(item, app) {
+        // Ada's Play with choice for one key (Library1 SetPlayWith): "item:<rom>" or "system:<id>".
+        function store(key, app) {
             const n = setSpy.count
-            Library.setPlayWith("item:" + item, app, false)
+            Library.setPlayWith(key, app, false)
             tryCompare(setSpy, "count", n + 1)
             compare(setSpy.signalArguments[n][3], "ok")
         }
+        // Ada's Play with choice for one game.
+        function choose(item, app) { store("item:" + item, app) }
 
         // The PlayWith answers for `item` so far.
         function answersFor(item) {
@@ -364,6 +373,296 @@ Item {
             compare(answeredSpy.count, 1, "one PlayWith")
             compare(preparedSpy.count, 1, "one PreparePads")
             compare(itemSpy.count, 1, "one LaunchItem")
+        }
+
+        // ---- The game page (RUY-1702) ----
+
+        readonly property string duck: "org.example.DuckStation"
+        readonly property string chooseLine: "Choose the app that plays this game."
+        readonly property string noneLine: "No app on this console plays PlayStation games yet."
+
+        // The game page of `item`, Play focused; returns Play.
+        function openGame(item) {
+            tc.shell.openPage("appDetail", { id: item })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            const play = find("detailPrimary")
+            tryVerify(() => play && play.activeFocus, 2000, "Play has the focus")
+            return play
+        }
+        // The status line Play with gives the page ("" when it shows none).
+        function playWithLine() {
+            const line = find("detailPlayWith")
+            return line && line.visible ? line.text : ""
+        }
+        // No app here plays PlayStation games.
+        function removeEmulators() {
+            Library.mockRemoveItem("flatpak:" + tc.duck)
+            Library.mockRemoveItem("flatpak:" + tc.emu)
+        }
+        // Play with as `state` for Ashen Odyssey: choose (two candidates, nothing stored), default (the system's),
+        // override (this game's), none (no candidate).
+        function arrange(state) {
+            if (state === "default")
+                store("system:psx", tc.emu)
+            else if (state === "override")
+                choose(tc.rom, tc.emu)
+            else if (state === "none")
+                removeEmulators()
+        }
+
+        function test_the_status_line_data() {
+            return [
+                { tag: "choose-en", lang: "en", state: "choose", text: "Choose the app that plays this game." },
+                { tag: "choose-tr", lang: "tr", state: "choose", text: "Bu oyunu oynatacak uygulamayı seçin." },
+                { tag: "default-en", lang: "en", state: "default", text: "Plays with Mednafen, the default for PlayStation games." },
+                { tag: "default-tr", lang: "tr", state: "default", text: "Mednafen ile oynanır; PlayStation oyunları için varsayılan." },
+                { tag: "override-en", lang: "en", state: "override", text: "Plays with Mednafen, chosen for this game." },
+                { tag: "override-tr", lang: "tr", state: "override", text: "Mednafen ile oynanır; bu oyun için seçildi." },
+                { tag: "none-en", lang: "en", state: "none", text: "No app on this console plays PlayStation games yet." },
+                { tag: "none-tr", lang: "tr", state: "none", text: "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." },
+            ]
+        }
+        // The line under Play says which app plays the game and why, or what comes first; only "none" dims Play.
+        function test_the_status_line(data) {
+            DeviceSettings.language = data.lang
+            start()
+            arrange(data.state)
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === data.text, 2000, playWithLine())
+            compare(play.dimmed, data.state === "none", "Play is dimmed for none only")
+        }
+
+        // Opening the page reads Play with once (PlayWith and PlayWithCandidates, one each), whatever the candidates.
+        // A new list of the library (the Library's itemsChanged: an emulator may have come or gone) reads both again, as
+        // on the game options page; nothing else does.
+        function test_the_page_reads_play_with_once_when_it_opens() {
+            start()
+            answeredSpy.clear()
+            listedSpy.clear()
+            tc.shell.openPage("appDetail", { id: tc.rom })     // the page exists (and has asked) when this returns
+            itemsSpy.clear()
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            tryCompare(find("pageSlot_appDetail"), "settled", true)
+            tryVerify(() => answersFor(tc.rom) === 1 + itemsSpy.count && listedSpy.count === 1 + itemsSpy.count, 2000,
+                      "one PlayWith and one PlayWithCandidates, and one each per new library list: " + answersFor(tc.rom)
+                      + " / " + listedSpy.count + " for " + itemsSpy.count + " lists")
+        }
+
+        // Play in the choose state opens the picker (nothing starts yet); a stored choice closes it and starts
+        // the game through the launch path, the choice first.
+        function test_play_in_the_choose_state_opens_the_picker_then_starts_the_game() {
+            start()
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            verify(!play.dimmed, "Play is not dimmed: Accept asks the player")
+            keyClick(Qt.Key_Return)
+            const picker = find("detailPlayWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus, 2000, "the picker opens over the page")
+            compare(picker.rows, [tc.duck, tc.emu])
+            compare(requestedSpy.count, 0, "nothing starts before a choice")
+            tryVerify(() => findChild(picker, "playWithRow_" + tc.duck).activeFocus, 2000, "the focus on the first row")
+            keyClick(Qt.Key_Down)
+            verify(findChild(picker, "playWithRow_" + tc.emu).activeFocus)
+            keyClick(Qt.Key_Return)
+
+            tryCompare(itemSpy, "count", 1)
+            compare(setSpy.count, 1)
+            compare([setSpy.signalArguments[0][0], setSpy.signalArguments[0][1], setSpy.signalArguments[0][3]],
+                    ["item:" + tc.rom, tc.emu, "ok"])
+            compare(requestedSpy.count, 1)
+            compare(requestedSpy.signalArguments[0][0], tc.rom)
+            // Only a stored choice gets this far: with nothing stored PlayWith says no_app and no LaunchItem is asked.
+            compare(itemSpy.signalArguments[0][2], "ok", "Play was asked for after the choice was stored")
+            compare(preparedSpy.signalArguments[0][0], tc.emu, "the chosen app's pads")
+            verify(!picker.shown, "the picker has closed")
+            tryVerify(() => find("launchSplash").activeFocus, 2000, "the splash holds the focus")
+        }
+
+        // Back from the picker starts nothing and stores nothing; the focus is back on Play.
+        function test_back_from_the_picker_starts_nothing() {
+            start()
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            keyClick(Qt.Key_Return)
+            const picker = find("detailPlayWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !picker.shown)
+            tryVerify(() => play.activeFocus, 2000, "the focus is back on Play")
+            compare(tc.shell.currentPage, "appDetail", "Back closed the picker, not the page")
+            compare(setSpy.count, 0)
+            compare(requestedSpy.count, 0)
+            verify(!tc.shell.launching)
+            compare(playWithLine(), tc.chooseLine)
+        }
+
+        // Back while the choice is on its way (Accept, then Back before SetPlayWith answered): the choice is stored and
+        // the line follows it, but nothing starts after Back (review, round 2).
+        function test_back_before_the_choice_is_stored_starts_nothing() {
+            start()
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            keyClick(Qt.Key_Return)
+            const picker = find("detailPlayWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus)
+            keyClick(Qt.Key_Down)
+            verify(findChild(picker, "playWithRow_" + tc.emu).activeFocus)
+            Library.mockPlayWithSetDelayMs(400)         // SetPlayWith's answer is late: Back comes first
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Escape)
+            compare(setSpy.count, 0, "Back came before the answer")
+            verify(!picker.shown, "Back closed the picker")
+            tryVerify(() => play.activeFocus, 2000, "the focus is back on Play")
+            // Play again before the answer: the picker opens again, and the old choice's answer still starts nothing.
+            compare(playWithLine(), tc.chooseLine, "not stored as far as the page knows")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => picker.shown && picker.activeFocus)
+            tryCompare(setSpy, "count", 1)
+            compare(setSpy.signalArguments[0][3], "ok")
+            tryVerify(() => playWithLine() === "Plays with Mednafen, chosen for this game.", 2000, playWithLine())
+            compare(requestedSpy.count, 0, "nothing starts after Back")
+            verify(!tc.shell.launching)
+            verify(picker.shown, "the reopened picker stays open: its player has not chosen yet")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !picker.shown && play.activeFocus)
+            compare(requestedSpy.count, 0)
+        }
+
+        // The only candidate is no choice (Session1 does not start it): Play still opens the picker, with that row.
+        function test_the_only_candidate_still_opens_the_picker() {
+            start()
+            Library.mockRemoveItem("flatpak:" + tc.duck)
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            keyClick(Qt.Key_Return)
+            const picker = find("detailPlayWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus)
+            compare(picker.rows, [tc.emu])
+            compare(requestedSpy.count, 0)
+            tryVerify(() => findChild(picker, "playWithRow_" + tc.emu).activeFocus)
+            keyClick(Qt.Key_Return)
+            tryCompare(itemSpy, "count", 1)
+            compare(itemSpy.signalArguments[0][2], "ok", "stored first: LaunchItem does not start the only candidate unstored")
+            compare(setSpy.count, 1)
+        }
+
+        // A drive that is absent dims Play; the status line is the drive reason in place of the Play with line (the
+        // lead's decision, round 2), Accept toasts the same sentence and opens nothing (the drive comes before the choice).
+        function test_an_absent_drive_dims_play_and_says_why() {
+            start()
+            const play = openGame(tc.kart)
+            verify(find("detailUnavailable").visible)
+            tryVerify(() => answersFor(tc.kart) >= 1, 2000, "Play with answered (choose: the only candidate)")
+            compare(playWithLine(), "Connect this game's drive.", "the drive reason, not the Play with line")
+            verify(play.dimmed, "dimmed: the drive is absent")
+            const shown = Notifications.shownCount
+            keyClick(Qt.Key_Return)
+            tryCompare(Notifications, "shownCount", shown + 1)
+            compare(toastTexts(), ["Connect this game's drive."])
+            compare(find("detailPlayWithPicker"), null, "no picker")
+            compare(requestedSpy.count, 0)
+            verify(play.activeFocus, "the focus stays on Play")
+        }
+
+        // No app here plays the system: Play is dimmed and Accept toasts the status line.
+        function test_no_app_dims_play_and_says_so() {
+            start()
+            removeEmulators()
+            const play = openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.noneLine)
+            verify(play.dimmed)
+            const shown = Notifications.shownCount
+            keyClick(Qt.Key_Return)
+            tryCompare(Notifications, "shownCount", shown + 1)
+            compare(toastTexts(), [tc.noneLine])
+            compare(find("detailPlayWithPicker"), null, "no picker")
+            compare(requestedSpy.count, 0)
+            verify(play.activeFocus)
+        }
+
+        // Library1 not answering: no line, Play stays usable, and the launch's answer speaks (the generic toast).
+        function test_play_with_not_answering_shows_no_line_and_play_goes_ahead() {
+            start()
+            Library.mockFailRunnerCalls(["playwith"])
+            const play = openGame(tc.rom)
+            tryVerify(() => answersFor(tc.rom) === 1)
+            compare(playWithLine(), "")
+            verify(!play.dimmed)
+            keyClick(Qt.Key_Return)
+            tryCompare(requestedSpy, "count", 1)
+            tryVerify(() => toastTexts().includes("Ashen Odyssey could not start"), 2000, toastTexts().join("|"))
+            compare(find("detailPlayWithPicker"), null)
+        }
+
+        // The page reads Play with again each time it shows: after a choice on the game options page, and after one
+        // stored while it was covered by another writer (nothing signals a stored choice).
+        function test_the_page_reads_again_when_it_shows_again() {
+            start()
+            openGame(tc.rom)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            keyClick(Qt.Key_Right)
+            const gear = find("detail_options")
+            verify(gear.activeFocus, "the gear")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => find("playWithRow") && find("playWithRow").activeFocus)
+            keyClick(Qt.Key_Return)
+            const picker = find("playWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !picker.shown)
+            compare(setSpy.signalArguments[0][1], tc.emu)
+            tryCompare(find("playWithRow"), "value", "Mednafen")     // the options page's own read has come back
+            let asked = answersFor(tc.rom)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => gear.activeFocus, 2000, "Back lands on the gear")
+            tryVerify(() => answersFor(tc.rom) === asked + 1, 2000, "read again when shown")
+            tryVerify(() => playWithLine() === "Plays with Mednafen, chosen for this game.", 2000, playWithLine())
+            compare(requestedSpy.count, 0, "a choice on the options page starts nothing")
+
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            choose(tc.rom, tc.duck)              // stored by another writer: no Play with read follows it
+            asked = answersFor(tc.rom)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => answersFor(tc.rom) === asked + 1, 2000, "read again when shown")
+            tryVerify(() => playWithLine() === "Plays with DuckStation, chosen for this game.", 2000, playWithLine())
+        }
+
+        // ---- Screenshots (dev.ps1 shots): the game page's Play with states, EN and TR at 1080p and 720p ----
+
+        function test_zz_game_page_shots_data() {
+            return [{ tag: "en-1080", lang: "en", w: 1920, h: 1080 }, { tag: "en-720", lang: "en", w: 1280, h: 720 },
+                    { tag: "tr-1080", lang: "tr", w: 1920, h: 1080 }, { tag: "tr-720", lang: "tr", w: 1280, h: 720 }]
+        }
+        function test_zz_game_page_shots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            const shoot = (item, state, line) => {
+                openGame(item)
+                tryVerify(() => playWithLine() === line, 2000, state + ": " + playWithLine())
+                tryCompare(find("pageSlot_appDetail"), "settled", true)
+                wait(500)                       // the focus glide and the art, as the other shots settle
+                grabImage(tc.shell).save(shotsDir + "/romplay-page-" + state + "-" + data.tag + ".png")
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => find("page_appDetail") === null, 3000, "the page is gone")
+            }
+            const tr = data.lang === "tr"
+            shoot(tc.rom, "choose", tr ? "Bu oyunu oynatacak uygulamayı seçin." : tc.chooseLine)
+            shoot(tc.kart, "absent-drive", tr ? "Oyunun sürücüsünü takın." : "Connect this game's drive.")
+            store("system:psx", tc.emu)
+            shoot(tc.rom, "default", tr ? "Mednafen ile oynanır; PlayStation oyunları için varsayılan." : "Plays with Mednafen, the default for PlayStation games.")
+            choose(tc.rom, tc.duck)
+            shoot(tc.rom, "override", tr ? "DuckStation ile oynanır; bu oyun için seçildi." : "Plays with DuckStation, chosen for this game.")
+            removeEmulators()
+            shoot(tc.rom, "none", tr ? "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." : tc.noneLine)
         }
 
         // ---- Screenshots (dev.ps1 shots): the new toast, EN and TR ----

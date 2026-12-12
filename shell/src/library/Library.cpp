@@ -343,6 +343,12 @@ void Library::resetMockForTests(const QString &scenario)
         mock->reset(scenario);
 }
 
+void Library::mockPlayWithSetDelayMs(int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setPlayWithSetDelayMs(ms);
+}
+
 void Library::mockListDelayed(int ms)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
