@@ -6450,7 +6450,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>It is playing another game. Close it first.</source>
-        <translation>Başka bir oyun oynatıyor. Önce onu kapatın.</translation>
+        <translation>Başka oyun oynatıyor. Önce kapatın.</translation>
     </message>
     <message>
         <location line="+1096"/>
