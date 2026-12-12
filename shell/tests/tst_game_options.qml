@@ -544,6 +544,12 @@ Item {
 
         // ---- The card's Options menu ----
 
+        // A Flatpak game with one installation that is not a .play: nothing to set.
+        function plainFlatpak(id) {
+            const it = Library.item(id)
+            return it.source === "flatpak" && (it.installations ?? []).length === 1 && !Play.isPlayApp(Library.sessionAppId(id))
+        }
+
         function test_the_options_menu_opens_the_same_page() {
             start()
             keyClick(Qt.Key_PageDown)
@@ -570,10 +576,10 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "games")
             tryVerify(() => grid.activeFocus && grid.ids[grid.currentIndex] === tc.setId, 2000, "Back lands on the card")
-            // A game that is not a ROM has no Game options row.
-            for (let i = 0; i < 20 && grid.ids[grid.currentIndex].indexOf("rom:") === 0; ++i)
+            // A plain Flatpak game (one installation, not a .play) has nothing to set: no Game options row (RUY-1684).
+            for (let i = 0; i < 20 && !plainFlatpak(grid.ids[grid.currentIndex]); ++i)
                 keyClick(Qt.Key_Right)
-            verify(grid.ids[grid.currentIndex].indexOf("rom:") !== 0)
+            verify(plainFlatpak(grid.ids[grid.currentIndex]), grid.ids[grid.currentIndex])
             keyClick(Qt.Key_Menu)
             tryVerify(() => menu.shown, 2000)
             verify(menu.rows.every(r => r.id !== "gameOptions"))

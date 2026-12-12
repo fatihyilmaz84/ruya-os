@@ -231,6 +231,12 @@ void Library::mockFailRunnerCalls(const QStringList &calls)
         mock->setFailingRunnerCalls(calls);
 }
 
+void Library::mockFailInstallationCalls(const QStringList &calls)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setFailingInstallationCalls(calls);
+}
+
 void Library::mockAddEmulator(const QString &appId, const QString &name, const QStringList &systems)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))

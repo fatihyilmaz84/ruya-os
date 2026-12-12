@@ -302,7 +302,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+324"/>
+        <location filename="../qml/AppDetailPage.qml" line="+301"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -506,12 +506,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+388"/>
+        <location line="+385"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-387"/>
+        <location line="-384"/>
         <source>Steam app ID</source>
         <translation>Steam uygulama kimliği</translation>
     </message>
@@ -596,7 +596,7 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+281"/>
+        <location line="+278"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
@@ -633,11 +633,6 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+10"/>
-        <source>Compatibility</source>
-        <translation>Uyumluluk</translation>
-    </message>
-    <message>
-        <location line="+14"/>
         <source>Permissions</source>
         <translation>İzinler</translation>
     </message>
@@ -657,7 +652,7 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-894"/>
+        <location line="-877"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
@@ -668,13 +663,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+562"/>
+        <location line="+559"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-445"/>
-        <location line="+445"/>
+        <location line="-442"/>
+        <location line="+442"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -695,7 +690,7 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-597"/>
+        <location line="-594"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -729,17 +724,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+28"/>
-        <location line="+466"/>
+        <location line="+463"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
     <message>
-        <location line="-463"/>
+        <location line="-460"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+468"/>
+        <location line="+465"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -777,7 +772,7 @@ Bu geri alınamaz.</translation>
         <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="-564"/>
+        <location line="-561"/>
         <source>Download %1 · %2 on disk</source>
         <translation>İndirme %1 · Diskte %2</translation>
     </message>
@@ -792,7 +787,7 @@ Bu geri alınamaz.</translation>
         <translation>Diskte %1</translation>
     </message>
     <message>
-        <location line="+565"/>
+        <location line="+562"/>
         <source>Update ready: version %1</source>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
@@ -3091,12 +3086,20 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+58"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+106"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
-    <message>
+    <message numerus="yes">
         <location line="+3"/>
+        <source>%n installations</source>
+        <comment>Game options: how many installations the game has</comment>
+        <translation>
+            <numerusform>%n kurulum</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -3112,7 +3115,12 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+5"/>
+        <source>Close the game to change this.</source>
+        <translation>Değiştirmek için oyunu kapatın.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Install an app that plays %1 games to play this one.</source>
         <translation>Bu oyunu oynamak için %1 oyunlarını oynatan bir uygulama kurun.</translation>
     </message>
@@ -3125,6 +3133,11 @@ Bu geri alınamaz.</translation>
         <location line="+8"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Compatibility</source>
+        <translation>Uyumluluk</translation>
     </message>
 </context>
 <context>
@@ -3435,6 +3448,14 @@ Bu geri alınamaz.</translation>
         <location line="+11"/>
         <source>Copy a .play folder, or a .zip of one, to a USB drive, then plug it in.</source>
         <translation>Bir .play klasörünü ya da onun .zip dosyasını USB belleğe kopyalayıp takın.</translation>
+    </message>
+</context>
+<context>
+    <name>InstallationChoice</name>
+    <message>
+        <location filename="../qml/InstallationChoice.qml" line="+16"/>
+        <source>Installed copy</source>
+        <translation>Kurulu kopya</translation>
     </message>
 </context>
 <context>
@@ -4918,7 +4939,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+80"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+79"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -4938,27 +4959,17 @@ Bu geri alınamaz.</translation>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+49"/>
         <source>Chosen for all profiles.</source>
         <translation>Tüm profiller için seçildi.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+47"/>
         <source>The choice could not be saved. Try again.</source>
         <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <source>Emulator · default for %1</source>
-        <translation>Emülatör · %1 için varsayılan</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Emulator</source>
-        <translation>Emülatör</translation>
-    </message>
-    <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <location line="+20"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
@@ -4987,7 +4998,17 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+60"/>
+        <location filename="../qml/PlayWithState.qml" line="+66"/>
+        <source>Emulator · default for %1</source>
+        <translation>Emülatör · %1 için varsayılan</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Emulator</source>
+        <translation>Emülatör</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -6467,19 +6488,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+210"/>
+        <location line="+205"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-211"/>
-        <location line="+213"/>
-        <location line="+839"/>
+        <location line="-206"/>
+        <location line="+208"/>
+        <location line="+820"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2151"/>
+        <location line="-2127"/>
         <source>%1 is busy.</source>
         <translation>%1 meşgul.</translation>
     </message>
@@ -6495,24 +6516,24 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+210"/>
+        <location line="+205"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-204"/>
-        <location line="+209"/>
+        <location line="-199"/>
+        <location line="+204"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-189"/>
+        <location line="-184"/>
         <source>Recent</source>
         <translation>Son oynananlar</translation>
     </message>
     <message>
-        <location line="+188"/>
+        <location line="+183"/>
         <source>Close game</source>
         <translation>Oyunu kapat</translation>
     </message>
@@ -6522,7 +6543,7 @@ Bu geri alınamaz.</translation>
         <translation>Uygulamayı kapat</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
@@ -6532,12 +6553,7 @@ Bu geri alınamaz.</translation>
         <translation>Etkinliğiniz</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Choose installation</source>
-        <translation>Kurulumu seç</translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="+8"/>
         <source>Separate %1</source>
         <comment>Options: make an installation a game of its own again</comment>
         <translation>%1 kurulumunu ayır</translation>
@@ -6548,12 +6564,12 @@ Bu geri alınamaz.</translation>
         <translation>Kaldır…</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+6"/>
         <source>Store options are unavailable right now.</source>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+120"/>
         <source>Could not change %1. Try again.</source>
         <comment>A refused installation change; %1 is the game</comment>
         <translation>%1 değiştirilemedi. Yeniden deneyin.</translation>
@@ -6601,7 +6617,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2242"/>
+        <location line="-2218"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6632,13 +6648,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1084"/>
+        <location line="+1078"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+801"/>
+        <location line="+783"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
