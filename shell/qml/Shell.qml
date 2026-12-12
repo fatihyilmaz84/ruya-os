@@ -1027,13 +1027,13 @@ FocusScope {
         target: Session
         function onLaunchFinished(appId, profile, status, instance) {
             const st = root.launchState
-            if (!st || st.item !== "" || st.appId !== appId || st.profile !== profile)
-                return                      // not the launch the splash is for
+            if (!st || !st.started || st.item !== "" || st.appId !== appId || st.profile !== profile)
+                return                      // not the launch the splash is for (before started it has asked Session nothing)
             root.launchAnswered(st, status, instance)
         }
         function onLaunchItemFinished(item, profile, status, instance) {
             const st = root.launchState
-            if (!st || st.item === "" || st.item !== item || st.profile !== profile)
+            if (!st || !st.started || st.item === "" || st.item !== item || st.profile !== profile)
                 return
             root.launchAnswered(st, status, instance)
         }
