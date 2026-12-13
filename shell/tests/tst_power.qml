@@ -287,7 +287,7 @@ Item {
             const texts = []
             for (let i = 0; i < Notifications.model.count; ++i)
                 texts.push(Notifications.model.get(i).text)
-            verify(texts.includes("Suspend: Not available."), "name: reason, never a silent no-op")
+            verify(texts.includes("Suspend: Not available"), "name: reason, never a silent no-op")
             verify(!find("powerConfirmDialog").shown)
             verify(find("powerSuspend").activeFocus, "focus stays on the row")
             compare(Power.actionCount, 0)

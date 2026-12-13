@@ -120,9 +120,18 @@ Item {
             required property string footerAction
             required property string footerIcon
             required property bool sticky
+            required property string subject
 
             readonly property color accent: Theme.toastColor(kind)
             readonly property bool compact: layer.compact
+            // Where the name starts in the title; -1 when the toast names nothing.
+            readonly property int nameAt: subject === "" ? -1 : text.indexOf(subject)
+            // The name as the line leaves it: its end cut, no space left before the ellipsis. When the line leaves
+            // it fewer than `minName` characters (the words around it fill the column), the name does not shrink
+            // to an ellipsis: the title stays whole and the Text cuts its own end, as for a toast with no subject.
+            readonly property int minName: 4
+            readonly property string shownName: nameMetrics.elidedText.replace(/\s+…$/, "…")
+            readonly property bool nameKept: nameAt >= 0 && (shownName === subject || (shownName.indexOf("…") >= 0 && shownName.length - 1 >= minName))
             readonly property bool hasDetail: !compact && detail !== ""
             // A sticky toast keeps its footer over an app too: a title-only restart notice would not say how to wait.
             readonly property bool hasFooter: footer !== "" && (!compact || sticky)
@@ -206,12 +215,28 @@ Item {
                     objectName: "toastTitle"      // the title line; its Text is "toastText" (the toast's own words)
                     width: parent.width
                     height: titleText.implicitHeight
+                    // The name inside the title (`subject`) gives way, never the words around it: the title is
+                    // measured with the name left out and the name is cut to what is left of the line
+                    // (04 section 5, Toast: the title budget). A toast with no subject is cut at its end.
+                    TextMetrics {
+                        id: frameMetrics
+                        font: titleText.font
+                        text: toast.nameAt < 0 ? "" : toast.text.slice(0, toast.nameAt) + toast.text.slice(toast.nameAt + toast.subject.length)
+                    }
+                    TextMetrics {
+                        id: nameMetrics
+                        font: titleText.font
+                        elide: Text.ElideRight
+                        elideWidth: Math.max(0, titleText.width - frameMetrics.advanceWidth)
+                        text: toast.nameAt < 0 ? "" : toast.subject
+                    }
                     Text {
                         id: titleText
                         objectName: "toastText"
                         width: parent.width
                         // A toast may carry a name a device gave itself: never markup (T-260).
-                        text: toast.text
+                        text: toast.nameKept ? toast.text.slice(0, toast.nameAt) + toast.shownName + toast.text.slice(toast.nameAt + toast.subject.length)
+                                              : toast.text
                         textFormat: Text.PlainText
                         color: Theme.text
                         font.pixelSize: Theme.typeBody * layer.u

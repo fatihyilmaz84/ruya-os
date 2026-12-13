@@ -33,7 +33,7 @@ Page {
     function startCapture(source) {
         if (!page.pad) {
             Sfx.back()
-            Notifications.show(qsTr("Connect a controller first."), "info", "", "sports_esports")
+            Notifications.show(qsTr("Connect a controller first"), "info", "", "sports_esports")
             return
         }
         captureSlot.active = true

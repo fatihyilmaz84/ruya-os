@@ -193,11 +193,11 @@ SettingsPane {
         function onOutputsChanged() { pane.syncSinks() }
         function onSetOutputFinished(id, status) {
             if (status !== "ok")
-                Notifications.show(qsTr("Could not switch the audio output."), "warning")
+                Notifications.show(qsTr("Could not switch the audio output"), "warning")
         }
         function onTestOutputFinished(id, status) {
             if (status !== "ok")
-                Notifications.show(qsTr("Could not play the test sound."), "warning")
+                Notifications.show(qsTr("Could not play the test sound"), "warning")
         }
     }
 
@@ -222,7 +222,7 @@ SettingsPane {
             onActiveFocusChanged: if (activeFocus && sinkAvailable !== "no") pane.focusedOutputId = sinkId
             onActivated: {
                 if (sinkAvailable === "no")
-                    Notifications.show(qsTr("%1: %2.").arg(sinkName).arg(value), "warning")
+                    Notifications.show(qsTr("%1: %2").arg(sinkName).arg(value), "warning")
                 else
                     Audio.setOutput(sinkId)
             }

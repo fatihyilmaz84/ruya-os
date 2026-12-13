@@ -181,7 +181,7 @@ Item {
             compare(brightnessSpy.signalArguments[0][0], "failed")
             tryVerify(() => Notifications.model.count > 0)
             compare(Notifications.model.get(0).kind, "warning")
-            compare(Notifications.model.get(0).text, "Could not change the brightness.")
+            compare(Notifications.model.get(0).text, "Could not change the brightness")
             compare(Display.brightness, 60)
             tryCompare(findChild(find("rowBrightness"), "value"), "text", "60%", 2000, "the row shows what the service has")
             // The next press starts from the level the service has, not from the refused target.

@@ -240,7 +240,7 @@ Item {
             compare(tc.shell.quickMenuApp.instance, "")
             goTo("closeGame")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Could not close python3.12."), 2000, "a warning says so")
+            tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000, "a warning says so")
             compare(Notifications.model.get(0).kind, "warning")
             verify(find("systemPanel").open, "the Hub stays open: no silent Home")
             verify(tc.shell.appOpen)
@@ -282,7 +282,7 @@ Item {
             openHub()
             goTo("closeGame")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Could not close python3.12."), 2000, "a warning says so")
+            tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000, "a warning says so")
             verify(find("systemPanel").open, "the Hub stays open")
             verify(find("quickMenuItem_closeGame").focused, "the focus stays on Close game")
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [], "no game was stopped")
@@ -298,7 +298,7 @@ Item {
             openHub()
             goTo("closeGame")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Could not close python3.12."), 2000)
+            tryVerify(() => toastTexts().includes("Could not close python3.12"), 2000)
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [])
             verify(recordOf(lone) !== undefined)
         }
@@ -366,7 +366,7 @@ Item {
             openHub()
             goTo("closeGame")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Could not close the running app."), 2000)
+            tryVerify(() => toastTexts().includes("Could not close the running app"), 2000)
             verify(find("systemPanel").open)
         }
 

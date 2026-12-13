@@ -173,13 +173,13 @@
     </message>
     <message>
         <location line="+59"/>
-        <source>Your activity was cleared.</source>
-        <translation>Etkinliğiniz temizlendi.</translation>
+        <source>Your activity was cleared</source>
+        <translation>Etkinliğiniz temizlendi</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Your activity could not be cleared.</source>
-        <translation>Etkinliğiniz temizlenemedi.</translation>
+        <source>Your activity could not be cleared</source>
+        <translation>Etkinliğiniz temizlenemedi</translation>
     </message>
     <message>
         <location line="+29"/>
@@ -1006,18 +1006,18 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+97"/>
-        <source>Could not switch the audio output.</source>
-        <translation>Ses çıkışı değiştirilemedi.</translation>
+        <source>Could not switch the audio output</source>
+        <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>Could not play the test sound.</source>
-        <translation>Deneme sesi çalınamadı.</translation>
+        <source>Could not play the test sound</source>
+        <translation>Deneme sesi çalınamadı</translation>
     </message>
     <message>
         <location line="+25"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
     <message>
         <location line="+14"/>
@@ -1278,8 +1278,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+17"/>
-        <source>Another device tried to pair and was turned away.</source>
-        <translation>Başka bir cihaz eşleşmeyi denedi ve geri çevrildi.</translation>
+        <source>Another device tried to pair and was turned away</source>
+        <translation>Başka bir cihaz eşleşmeyi denedi ve geri çevrildi</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -1736,8 +1736,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+35"/>
-        <source>Runner: the library isn&apos;t responding.</source>
-        <translation>Çalıştırıcı: kitaplık yanıt vermiyor.</translation>
+        <source>Runner: the library isn&apos;t responding</source>
+        <translation>Çalıştırıcı: kitaplık yanıt vermiyor</translation>
     </message>
     <message>
         <location line="+31"/>
@@ -2156,8 +2156,8 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-44"/>
         <location line="+45"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
     <message>
         <location line="-34"/>
@@ -2354,8 +2354,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+22"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
 </context>
 <context>
@@ -2659,8 +2659,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-102"/>
-        <source>Could not change the brightness.</source>
-        <translation>Parlaklık değiştirilemedi.</translation>
+        <source>Could not change the brightness</source>
+        <translation>Parlaklık değiştirilemedi</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -2679,29 +2679,29 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+14"/>
-        <source>Close running games and apps first: changing the screen mode restarts the console.</source>
-        <translation>Önce çalışan oyunları ve uygulamaları kapatın: ekran modunu değiştirmek konsolu yeniden başlatır.</translation>
+        <source>Close running games and apps first: changing the screen mode restarts the console</source>
+        <translation>Önce çalışan oyunları ve uygulamaları kapatın: ekran modunu değiştirmek konsolu yeniden başlatır</translation>
     </message>
     <message>
         <location line="+52"/>
         <location line="+6"/>
-        <source>Try again in a minute: the console has just restarted several times.</source>
-        <translation>Bir dakika sonra yeniden deneyin: konsol az önce birkaç kez yeniden başladı.</translation>
+        <source>Try again in a minute: the console has just restarted several times</source>
+        <translation>Bir dakika sonra yeniden deneyin: konsol az önce birkaç kez yeniden başladı</translation>
     </message>
     <message>
         <location line="-4"/>
-        <source>The screen mode could not be changed.</source>
-        <translation>Ekran modu değiştirilemedi.</translation>
+        <source>The screen mode could not be changed</source>
+        <translation>Ekran modu değiştirilemedi</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>The display settings could not be reset.</source>
-        <translation>Ekran ayarları sıfırlanamadı.</translation>
+        <source>The display settings could not be reset</source>
+        <translation>Ekran ayarları sıfırlanamadı</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Display settings reset.</source>
-        <translation>Ekran ayarları sıfırlandı.</translation>
+        <source>Display settings reset</source>
+        <translation>Ekran ayarları sıfırlandı</translation>
     </message>
 </context>
 <context>
@@ -3090,16 +3090,8 @@ Bu geri alınamaz.</translation>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
-    <message numerus="yes">
-        <location line="+3"/>
-        <source>%n installations</source>
-        <comment>Game options: how many installations the game has</comment>
-        <translation>
-            <numerusform>%n kurulum</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -3138,6 +3130,14 @@ Bu geri alınamaz.</translation>
         <location line="+10"/>
         <source>Compatibility</source>
         <translation>Uyumluluk</translation>
+    </message>
+    <message numerus="yes">
+        <location line="-43"/>
+        <source>%n installations</source>
+        <comment>Game options: how many installations the game has</comment>
+        <translation>
+            <numerusform>%n kurulum</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -3789,6 +3789,90 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>NamedToasts</name>
+    <message>
+        <location filename="../qml/NamedToasts.qml" line="+10"/>
+        <source>%1 is still closing</source>
+        <translation>%1 hâlâ kapanıyor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 is busy</source>
+        <translation>%1 meşgul</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 is running</source>
+        <translation>%1 çalışıyor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 has no window yet</source>
+        <translation>%1 henüz bir pencere açmadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 could not start</source>
+        <translation>%1 başlatılamadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 stopped unexpectedly</source>
+        <translation>%1 beklenmedik şekilde durdu</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not close %1</source>
+        <translation>%1 kapatılamadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not force quit %1</source>
+        <translation>%1 zorla kapatılamadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 did not close</source>
+        <translation>%1 kapanmadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not change %1</source>
+        <comment>A refused installation change; %1 is the game</comment>
+        <translation>%1 değiştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not uninstall %1</source>
+        <translation>%1 kaldırılamadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 was uninstalled</source>
+        <translation>%1 kaldırıldı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 could not join</source>
+        <translation>%1 katılamadı</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Try again.</source>
+        <translation>Tekrar dene.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is playing another game. Close it first.</source>
+        <translation>Başka oyun oynatıyor. Önce kapatın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Restart the console if it keeps running.</source>
+        <translation>Çalışmaya devam ederse konsolu yeniden başlatın.</translation>
+    </message>
+</context>
+<context>
     <name>NetworkPane</name>
     <message>
         <location filename="../qml/NetworkPane.qml" line="+67"/>
@@ -3868,8 +3952,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+15"/>
-        <source>Could not forget the network.</source>
-        <translation>Ağ unutulamadı.</translation>
+        <source>Could not forget the network</source>
+        <translation>Ağ unutulamadı</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -4004,7 +4088,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+174"/>
+        <location filename="../qml/Notifications.qml" line="+176"/>
         <source>Just now</source>
         <translation>Şimdi</translation>
     </message>
@@ -4960,8 +5044,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+49"/>
-        <source>Chosen for all profiles.</source>
-        <translation>Tüm profiller için seçildi.</translation>
+        <source>Chosen for all profiles</source>
+        <translation>Tüm profiller için seçildi</translation>
     </message>
     <message>
         <location line="+47"/>
@@ -4998,17 +5082,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+66"/>
-        <source>Emulator · default for %1</source>
-        <translation>Emülatör · %1 için varsayılan</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Emulator</source>
-        <translation>Emülatör</translation>
-    </message>
-    <message>
-        <location line="+47"/>
+        <location filename="../qml/PlayWithState.qml" line="+113"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -5028,7 +5102,17 @@ Bu geri alınamaz.</translation>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-50"/>
+        <source>Emulator · default for %1</source>
+        <translation>Emülatör · %1 için varsayılan</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Emulator</source>
+        <translation>Emülatör</translation>
+    </message>
+    <message>
+        <location line="+56"/>
         <source>No app here plays %1 games</source>
         <translation>Burada %1 oyunlarını oynatan uygulama yok</translation>
     </message>
@@ -5167,8 +5251,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-44"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
     <message>
         <location line="+34"/>
@@ -5537,13 +5621,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-254"/>
-        <source>Could not switch the audio output.</source>
-        <translation>Ses çıkışı değiştirilemedi.</translation>
+        <source>Could not switch the audio output</source>
+        <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
         <location line="+5"/>
-        <source>Could not switch the microphone.</source>
-        <translation>Mikrofon değiştirilemedi.</translation>
+        <source>Could not switch the microphone</source>
+        <translation>Mikrofon değiştirilemedi</translation>
     </message>
     <message>
         <location line="+189"/>
@@ -5838,8 +5922,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+121"/>
-        <source>Controllers can&apos;t be read right now.</source>
-        <translation>Kontrolcüler şu an okunamıyor.</translation>
+        <source>Controllers can&apos;t be read right now</source>
+        <translation>Kontrolcüler şu an okunamıyor</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -5871,8 +5955,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+12"/>
-        <source>Connect a controller first.</source>
-        <translation>Önce bir kontrolcü bağla.</translation>
+        <source>Connect a controller first</source>
+        <translation>Önce bir kontrolcü bağla</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -6368,8 +6452,8 @@ Bu geri alınamaz.</translation>
     <name>Shell</name>
     <message>
         <location filename="../qml/Shell.qml" line="+803"/>
-        <source>Could not %1.</source>
-        <translation>%1 işlemi yapılamadı.</translation>
+        <source>Could not %1</source>
+        <translation>%1 işlemi yapılamadı</translation>
     </message>
     <message>
         <location line="+0"/>
@@ -6403,62 +6487,19 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+61"/>
-        <source>%1 is still closing.</source>
-        <translation>%1 hâlâ kapanıyor.</translation>
+        <location line="+383"/>
+        <source>Could not close the running app</source>
+        <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
     <message>
-        <location line="+83"/>
-        <location line="+90"/>
-        <source>%1 could not start</source>
-        <translation>%1 başlatılamadı</translation>
+        <location line="+96"/>
+        <source>Could not force quit the game</source>
+        <translation>Oyun zorla kapatılamadı</translation>
     </message>
     <message>
-        <location line="-90"/>
-        <location line="+90"/>
-        <source>Try again.</source>
-        <translation>Tekrar dene.</translation>
-    </message>
-    <message>
-        <location line="-1"/>
-        <source>%1 stopped unexpectedly</source>
-        <translation>%1 beklenmedik şekilde durdu</translation>
-    </message>
-    <message>
-        <location line="+150"/>
-        <location line="+30"/>
-        <source>Could not close %1.</source>
-        <translation>%1 kapatılamadı.</translation>
-    </message>
-    <message>
-        <location line="-29"/>
-        <source>Could not close the running app.</source>
-        <translation>Çalışan uygulama kapatılamadı.</translation>
-    </message>
-    <message>
-        <location line="+93"/>
-        <source>Could not force quit %1.</source>
-        <translation>%1 zorla kapatılamadı.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Could not force quit the game.</source>
-        <translation>Oyun zorla kapatılamadı.</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>%1 did not close. Restart the console if it keeps running.</source>
-        <translation>%1 kapanmadı. Çalışmaya devam ederse konsolu yeniden başlatın.</translation>
-    </message>
-    <message>
-        <location line="+157"/>
-        <source>%1 has no window yet.</source>
-        <translation>%1 henüz bir pencere açmadı.</translation>
-    </message>
-    <message>
-        <location line="+88"/>
-        <source>The screen did not answer, so the previous resolution is back.</source>
-        <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi.</translation>
+        <location line="+260"/>
+        <source>The screen did not answer, so the previous resolution is back</source>
+        <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
     <message>
         <location line="+71"/>
@@ -6495,22 +6536,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+820"/>
+        <location line="+821"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2127"/>
-        <source>%1 is busy.</source>
-        <translation>%1 meşgul.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>It is playing another game. Close it first.</source>
-        <translation>Başka oyun oynatıyor. Önce kapatın.</translation>
-    </message>
-    <message>
-        <location line="+1098"/>
+        <location line="-1029"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
@@ -6569,23 +6600,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+120"/>
-        <source>Could not change %1. Try again.</source>
-        <comment>A refused installation change; %1 is the game</comment>
-        <translation>%1 değiştirilemedi. Yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+67"/>
-        <source>Could not uninstall %1. Try again.</source>
-        <translation>%1 kaldırılamadı. Yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>%1 was uninstalled.</source>
-        <translation>%1 kaldırıldı.</translation>
-    </message>
-    <message>
-        <location line="+572"/>
+        <location line="+764"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -6617,7 +6632,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2218"/>
+        <location line="-2220"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6632,29 +6647,24 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+134"/>
-        <source>%1 is already running</source>
-        <translation>%1 zaten çalışıyor</translation>
-    </message>
-    <message>
-        <location line="+78"/>
+        <location line="+211"/>
         <source>The game could not be closed. Try again.</source>
         <translation>Oyun kapatılamadı. Tekrar dene.</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+63"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1078"/>
+        <location line="+1081"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+783"/>
+        <location line="+784"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -8056,14 +8066,14 @@ Bu geri alınamaz.</translation>
         <translation>Ayarları aç</translation>
     </message>
     <message numerus="yes">
-        <location line="+267"/>
+        <location line="+292"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>
         </translation>
     </message>
     <message>
-        <location line="-263"/>
+        <location line="-288"/>
         <source>Safe to remove</source>
         <translation>Çıkarmak güvenli</translation>
     </message>
@@ -8263,12 +8273,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+970"/>
+        <location line="+969"/>
         <source>Not now</source>
         <translation>Şimdi değil</translation>
     </message>
     <message>
-        <location line="-969"/>
+        <location line="-968"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -8329,11 +8339,6 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+512"/>
-        <source>%1 could not join</source>
-        <translation>%1 katılamadı</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Try again.</source>
         <translation>Yeniden dene.</translation>
     </message>

@@ -718,8 +718,7 @@ FocusScope {
 
     // The name is the caller's: a refused Switch may be about a profile that is gone.
     function refused(name) {
-        Notifications.show(qsTr("%1 could not join").arg(Notifications.named(name)), "error", "", "",
-                           qsTr("Try again."))
+        Notifications.showNamed(NamedToasts.couldNotJoin, name, "error", "", "", qsTr("Try again."))
     }
 
     // Back (or Cancel) on Join or Switch and on Move: step 1 on that card.

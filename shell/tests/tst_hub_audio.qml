@@ -370,7 +370,7 @@ Item {
             goTo("audio:output")
             const before = Audio.defaultSink
             Audio.setOutput("no-such-output")          // the service refuses it
-            tryVerify(() => toastTexts().indexOf("Could not switch the audio output.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Could not switch the audio output") >= 0, 2000)
             compare(Audio.defaultSink, before)
             verify(find("systemActions").activeFocus && focusedKey() === "audio:output")
         }

@@ -85,12 +85,12 @@ Item {
         function onSetOutputFinished(id, status) {
             menu.answerChoice("audio:output", id, status)
             if (menu.open && menu.panelId === "audio" && status !== "ok")
-                Notifications.show(qsTr("Could not switch the audio output."), "warning")
+                Notifications.show(qsTr("Could not switch the audio output"), "warning")
         }
         function onSetInputFinished(id, status) {
             menu.answerChoice("audio:mic", id, status)
             if (menu.open && menu.panelId === "audio" && status !== "ok")
-                Notifications.show(qsTr("Could not switch the microphone."), "warning")
+                Notifications.show(qsTr("Could not switch the microphone"), "warning")
         }
     }
 

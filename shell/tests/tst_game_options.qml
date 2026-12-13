@@ -520,7 +520,7 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(lastToast().text, "Chosen for all profiles.")
+            compare(lastToast().text, "Chosen for all profiles")
             compare(storedSpy.count, 1, "nothing more stored")
             verify(p.shown)
         }

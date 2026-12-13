@@ -218,7 +218,7 @@ Item {
             const spy = createTemporaryObject(spyComponent, host, { target: Audio, signalName: "setOutputFinished" })
             focusedOutputRow("headphones-0")
             keyClick(Qt.Key_Return)
-            tryVerify(() => tc.toastTexts().includes("Headphones: Not connected."), 2000, "the reason is said")
+            tryVerify(() => tc.toastTexts().includes("Headphones: Not connected"), 2000, "the reason is said")
             compare(spy.count, 0, "no SetOutput call")
             compare(Audio.defaultSink, "hdmi-0")
             verify(find("sink_headphones-0").activeFocus, "focus stays")
@@ -266,8 +266,8 @@ Item {
             tryCompare(spy, "count", 1)
             compare(spy.signalArguments[0][0], "headphones-0", "setOutput was called")
             compare(spy.signalArguments[0][1], "inactive")
-            tryVerify(() => tc.toastTexts().includes("Could not switch the audio output."))
-            verify(!tc.toastTexts().includes("Headphones: Not connected."))
+            tryVerify(() => tc.toastTexts().includes("Could not switch the audio output"))
+            verify(!tc.toastTexts().includes("Headphones: Not connected"))
         }
 
         function test_moved_toast_when_the_default_changes() {

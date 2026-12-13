@@ -360,7 +360,8 @@ Item {
             tryCompare(answerSpy, "count", n + 1)
             compare(answerSpy.signalArguments[n][1], "invalid")
             tryVerify(() => Notifications.model.count > 0)
-            compare(Notifications.model.get(0).text, "Could not change Turbo Racer. Try again.")
+            compare(Notifications.model.get(0).text, "Could not change Turbo Racer")
+            compare(Notifications.model.get(0).detail, "Try again.", "the next step is the detail line")
             focusOnTheCard()
         }
 

@@ -163,7 +163,7 @@ DialogCard {
             if (deviceId !== dialog.padId || !dialog.shown || dialog.closing || status === "ok" || status === "busy")
                 return
             dialog.cancel()
-            Notifications.show(qsTr("Controllers can't be read right now."), "error")
+            Notifications.show(qsTr("Controllers can't be read right now"), "error")
         }
         function onTestEnded(deviceId, reason) {
             if (deviceId === dialog.padId && dialog.shown && !dialog.closing && reason !== "stopped")

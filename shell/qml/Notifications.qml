@@ -28,7 +28,7 @@ QtObject {
     property int durationMs: NotificationCentre.toastSeconds * 1000
 
     // Toasts on screen, oldest first: { toastId, text, kind, iconText, iconName, detail, footer,
-    // footerAction, footerIcon, sticky, key, urgency }.
+    // footerAction, footerIcon, sticky, key, urgency, subject }.
     readonly property ListModel model: ListModel {}
     readonly property int pendingCount: pending.length
     readonly property int shownCount: shown        // toasts that have appeared, ever
@@ -119,9 +119,7 @@ QtObject {
                 const t = model.get(i)
                 if (!t.sticky)
                     continue
-                hold.unshift({ text: t.text, kind: t.kind, iconText: t.iconText, iconName: t.iconName,
-                               detail: t.detail, footer: t.footer, footerAction: t.footerAction,
-                               footerIcon: t.footerIcon, sticky: true, key: t.key, urgency: t.urgency })
+                hold.unshift(entryOf(t))
                 model.remove(i)
             }
             held = held.concat(hold)
@@ -151,15 +149,19 @@ QtObject {
             return false
         return entry.kind === "error" || entry.kind === "warning"
     }
+    // A toast on screen as a queue entry again (what a toast that goes back to the queue is).
+    function entryOf(t) {
+        return { text: t.text, kind: t.kind, iconText: t.iconText, iconName: t.iconName, detail: t.detail,
+                 footer: t.footer, footerAction: t.footerAction, footerIcon: t.footerIcon, sticky: t.sticky,
+                 key: t.key, urgency: t.urgency, subject: t.subject }
+    }
     function requeue() {
         const back = []
         for (let i = model.count - 1; i >= 0; --i) {
             const t = model.get(i)
             if (eligible(t))
                 continue
-            back.unshift({ text: t.text, kind: t.kind, iconText: t.iconText, iconName: t.iconName,
-                           detail: t.detail, footer: t.footer, footerAction: t.footerAction,
-                           footerIcon: t.footerIcon, sticky: t.sticky, key: t.key, urgency: t.urgency })
+            back.unshift(entryOf(t))
             model.remove(i)
         }
         pending = back.concat(pending)
@@ -238,7 +240,8 @@ QtObject {
     // iconName (T-199) is the name of a glyph of the icon font (Icon.qml) drawn instead, e.g. the
     // icon of the device the toast is about (DeviceIcons.iconFor). `text` is the title (one line, the
     // fact); `detail` (RUY-412) is an optional second line. Both are drawn as plain text. `options`:
-    // see keep().
+    // see keep(), and `subject`: the part of `text` that is a name from outside, which the toast shortens
+    // when the line is too narrow (use showNamed).
     function show(text, kind, iconText, iconName, detail, options) {
         const k = normalKind(kind)
         const o = options ?? {}
@@ -248,7 +251,17 @@ QtObject {
         const link = linkFooter(o.actions)
         enqueue({ text: text, kind: k, iconText: iconText ?? "", iconName: iconName ?? "",
                   detail: detail ?? "", footer: link, footerAction: "", footerIcon: link !== "" ? "notifications" : "",
-                  sticky: false, key: "", urgency: o.urgency ?? "normal" })
+                  sticky: false, key: "", urgency: o.urgency ?? "normal", subject: o.subject ?? "" })
+    }
+
+    // A title about one named thing ("%1 is busy", "Could not close %1"): `format` is the translated title
+    // with %1 for the name, `name` what came from outside (a game, an app). The name is capped (`named`)
+    // and the toast cuts the end of the name to fit its line (ToastLayer, `subject`), so the words around it
+    // always survive (04 section 5, Toast: the title budget). `options` as in show(). Every toast about
+    // a named thing goes through here, so they all shorten the same way.
+    function showNamed(format, name, kind, iconText, iconName, detail, options) {
+        const label = named(name)
+        show(format.arg(label), kind, iconText, iconName, detail, Object.assign({}, options ?? {}, { subject: label }))
     }
 
     // A toast that does not dismiss itself; it stays until remove(key). One per key: showing
@@ -266,7 +279,8 @@ QtObject {
         const link = own === "" ? linkFooter(o.actions) : ""
         enqueue({ text: text, kind: k, iconText: iconText ?? "", iconName: "",
                   detail: detail ?? "", footer: link !== "" ? link : own, footerAction: link !== "" ? "" : (footerAction ?? ""),
-                  footerIcon: link !== "" ? "notifications" : "", sticky: true, key: key, urgency: o.urgency ?? "normal" })
+                  footerIcon: link !== "" ? "notifications" : "", sticky: true, key: key, urgency: o.urgency ?? "normal",
+                  subject: "" })
     }
 
     // Takes a sticky toast away, on screen or still waiting, and ends its item in the centre.
@@ -312,7 +326,7 @@ QtObject {
             model.append({ toastId: nextId++, text: next.text, kind: next.kind, iconText: next.iconText,
                            iconName: next.iconName, detail: next.detail, footer: next.footer,
                            footerAction: next.footerAction, footerIcon: next.footerIcon, sticky: next.sticky,
-                           key: next.key, urgency: next.urgency })
+                           key: next.key, urgency: next.urgency, subject: next.subject ?? "" })
             shown += 1
             if (!NotificationCentre.sounds)
                 continue
@@ -334,7 +348,7 @@ QtObject {
             notifications.enqueue({ text: item.title, kind: notifications.normalKind(item.kind), iconText: "",
                                     iconName: item.icon ?? "", detail: item.body ?? "", footer: link, footerAction: "",
                                     footerIcon: link !== "" ? "notifications" : "", sticky: false, key: "",
-                                    urgency: item.urgency ?? "normal" })
+                                    urgency: item.urgency ?? "normal", subject: "" })
         }
         function onSettingsChanged() { notifications.readClock() }      // the schedule was set
         function onProfileChanged() {

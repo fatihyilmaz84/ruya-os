@@ -173,13 +173,13 @@
     </message>
     <message>
         <location line="+59"/>
-        <source>Your activity was cleared.</source>
-        <translation>Your activity was cleared.</translation>
+        <source>Your activity was cleared</source>
+        <translation>Your activity was cleared</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Your activity could not be cleared.</source>
-        <translation>Your activity could not be cleared.</translation>
+        <source>Your activity could not be cleared</source>
+        <translation>Your activity could not be cleared</translation>
     </message>
     <message>
         <location line="+29"/>
@@ -1008,18 +1008,18 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+97"/>
-        <source>Could not switch the audio output.</source>
-        <translation>Could not switch the audio output.</translation>
+        <source>Could not switch the audio output</source>
+        <translation>Could not switch the audio output</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>Could not play the test sound.</source>
-        <translation>Could not play the test sound.</translation>
+        <source>Could not play the test sound</source>
+        <translation>Could not play the test sound</translation>
     </message>
     <message>
         <location line="+25"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
     <message>
         <location line="+14"/>
@@ -1282,8 +1282,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+17"/>
-        <source>Another device tried to pair and was turned away.</source>
-        <translation>Another device tried to pair and was turned away.</translation>
+        <source>Another device tried to pair and was turned away</source>
+        <translation>Another device tried to pair and was turned away</translation>
     </message>
     <message>
         <location line="+16"/>
@@ -1740,8 +1740,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+35"/>
-        <source>Runner: the library isn&apos;t responding.</source>
-        <translation>Runner: the library isn&apos;t responding.</translation>
+        <source>Runner: the library isn&apos;t responding</source>
+        <translation>Runner: the library isn&apos;t responding</translation>
     </message>
     <message>
         <location line="+31"/>
@@ -2160,8 +2160,8 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-44"/>
         <location line="+45"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
     <message>
         <location line="-34"/>
@@ -2358,8 +2358,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+22"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
 </context>
 <context>
@@ -2664,8 +2664,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-102"/>
-        <source>Could not change the brightness.</source>
-        <translation>Could not change the brightness.</translation>
+        <source>Could not change the brightness</source>
+        <translation>Could not change the brightness</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -2684,29 +2684,29 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+14"/>
-        <source>Close running games and apps first: changing the screen mode restarts the console.</source>
-        <translation>Close running games and apps first: changing the screen mode restarts the console.</translation>
+        <source>Close running games and apps first: changing the screen mode restarts the console</source>
+        <translation>Close running games and apps first: changing the screen mode restarts the console</translation>
     </message>
     <message>
         <location line="+52"/>
         <location line="+6"/>
-        <source>Try again in a minute: the console has just restarted several times.</source>
-        <translation>Try again in a minute: the console has just restarted several times.</translation>
+        <source>Try again in a minute: the console has just restarted several times</source>
+        <translation>Try again in a minute: the console has just restarted several times</translation>
     </message>
     <message>
         <location line="-4"/>
-        <source>The screen mode could not be changed.</source>
-        <translation>The screen mode could not be changed.</translation>
+        <source>The screen mode could not be changed</source>
+        <translation>The screen mode could not be changed</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>The display settings could not be reset.</source>
-        <translation>The display settings could not be reset.</translation>
+        <source>The display settings could not be reset</source>
+        <translation>The display settings could not be reset</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Display settings reset.</source>
-        <translation>Display settings reset.</translation>
+        <source>Display settings reset</source>
+        <translation>Display settings reset</translation>
     </message>
 </context>
 <context>
@@ -3095,17 +3095,8 @@ This can&apos;t be undone.</translation>
         <source>Play with</source>
         <translation>Play with</translation>
     </message>
-    <message numerus="yes">
-        <location line="+3"/>
-        <source>%n installations</source>
-        <comment>Game options: how many installations the game has</comment>
-        <translation>
-            <numerusform>%n installation</numerusform>
-            <numerusform>%n installations</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Change</source>
         <translation>Change</translation>
     </message>
@@ -3144,6 +3135,15 @@ This can&apos;t be undone.</translation>
         <location line="+10"/>
         <source>Compatibility</source>
         <translation>Compatibility</translation>
+    </message>
+    <message numerus="yes">
+        <location line="-43"/>
+        <source>%n installations</source>
+        <comment>Game options: how many installations the game has</comment>
+        <translation>
+            <numerusform>%n installation</numerusform>
+            <numerusform>%n installations</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -3798,6 +3798,90 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>NamedToasts</name>
+    <message>
+        <location filename="../qml/NamedToasts.qml" line="+10"/>
+        <source>%1 is still closing</source>
+        <translation>%1 is still closing</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 is busy</source>
+        <translation>%1 is busy</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 is running</source>
+        <translation>%1 is running</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 has no window yet</source>
+        <translation>%1 has no window yet</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 could not start</source>
+        <translation>%1 could not start</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 stopped unexpectedly</source>
+        <translation>%1 stopped unexpectedly</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not close %1</source>
+        <translation>Could not close %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not force quit %1</source>
+        <translation>Could not force quit %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 did not close</source>
+        <translation>%1 did not close</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not change %1</source>
+        <comment>A refused installation change; %1 is the game</comment>
+        <translation>Could not change %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not uninstall %1</source>
+        <translation>Could not uninstall %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 was uninstalled</source>
+        <translation>%1 was uninstalled</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 could not join</source>
+        <translation>%1 could not join</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Try again.</source>
+        <translation>Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is playing another game. Close it first.</source>
+        <translation>It is playing another game. Close it first.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Restart the console if it keeps running.</source>
+        <translation>Restart the console if it keeps running.</translation>
+    </message>
+</context>
+<context>
     <name>NetworkPane</name>
     <message>
         <location filename="../qml/NetworkPane.qml" line="+67"/>
@@ -3877,8 +3961,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+15"/>
-        <source>Could not forget the network.</source>
-        <translation>Could not forget the network.</translation>
+        <source>Could not forget the network</source>
+        <translation>Could not forget the network</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -4014,7 +4098,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+174"/>
+        <location filename="../qml/Notifications.qml" line="+176"/>
         <source>Just now</source>
         <translation>Just now</translation>
     </message>
@@ -4974,8 +5058,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+49"/>
-        <source>Chosen for all profiles.</source>
-        <translation>Chosen for all profiles.</translation>
+        <source>Chosen for all profiles</source>
+        <translation>Chosen for all profiles</translation>
     </message>
     <message>
         <location line="+47"/>
@@ -5012,17 +5096,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+66"/>
-        <source>Emulator · default for %1</source>
-        <translation>Emulator · default for %1</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Emulator</source>
-        <translation>Emulator</translation>
-    </message>
-    <message>
-        <location line="+47"/>
+        <location filename="../qml/PlayWithState.qml" line="+113"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -5042,7 +5116,17 @@ This can&apos;t be undone.</translation>
         <translation>Choose</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-50"/>
+        <source>Emulator · default for %1</source>
+        <translation>Emulator · default for %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Emulator</source>
+        <translation>Emulator</translation>
+    </message>
+    <message>
+        <location line="+56"/>
         <source>No app here plays %1 games</source>
         <translation>No app here plays %1 games</translation>
     </message>
@@ -5181,8 +5265,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-44"/>
-        <source>%1: %2.</source>
-        <translation>%1: %2.</translation>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
     </message>
     <message>
         <location line="+34"/>
@@ -5556,13 +5640,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-254"/>
-        <source>Could not switch the audio output.</source>
-        <translation>Could not switch the audio output.</translation>
+        <source>Could not switch the audio output</source>
+        <translation>Could not switch the audio output</translation>
     </message>
     <message>
         <location line="+5"/>
-        <source>Could not switch the microphone.</source>
-        <translation>Could not switch the microphone.</translation>
+        <source>Could not switch the microphone</source>
+        <translation>Could not switch the microphone</translation>
     </message>
     <message>
         <location line="+189"/>
@@ -5858,8 +5942,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+121"/>
-        <source>Controllers can&apos;t be read right now.</source>
-        <translation>Controllers can&apos;t be read right now.</translation>
+        <source>Controllers can&apos;t be read right now</source>
+        <translation>Controllers can&apos;t be read right now</translation>
     </message>
     <message>
         <location line="+20"/>
@@ -5891,8 +5975,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+12"/>
-        <source>Connect a controller first.</source>
-        <translation>Connect a controller first.</translation>
+        <source>Connect a controller first</source>
+        <translation>Connect a controller first</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -6390,8 +6474,8 @@ This can&apos;t be undone.</translation>
     <name>Shell</name>
     <message>
         <location filename="../qml/Shell.qml" line="+803"/>
-        <source>Could not %1.</source>
-        <translation>Could not %1.</translation>
+        <source>Could not %1</source>
+        <translation>Could not %1</translation>
     </message>
     <message>
         <location line="+0"/>
@@ -6425,62 +6509,19 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+61"/>
-        <source>%1 is still closing.</source>
-        <translation>%1 is still closing.</translation>
+        <location line="+383"/>
+        <source>Could not close the running app</source>
+        <translation>Could not close the running app</translation>
     </message>
     <message>
-        <location line="+83"/>
-        <location line="+90"/>
-        <source>%1 could not start</source>
-        <translation>%1 could not start</translation>
+        <location line="+96"/>
+        <source>Could not force quit the game</source>
+        <translation>Could not force quit the game</translation>
     </message>
     <message>
-        <location line="-90"/>
-        <location line="+90"/>
-        <source>Try again.</source>
-        <translation>Try again.</translation>
-    </message>
-    <message>
-        <location line="-1"/>
-        <source>%1 stopped unexpectedly</source>
-        <translation>%1 stopped unexpectedly</translation>
-    </message>
-    <message>
-        <location line="+150"/>
-        <location line="+30"/>
-        <source>Could not close %1.</source>
-        <translation>Could not close %1.</translation>
-    </message>
-    <message>
-        <location line="-29"/>
-        <source>Could not close the running app.</source>
-        <translation>Could not close the running app.</translation>
-    </message>
-    <message>
-        <location line="+93"/>
-        <source>Could not force quit %1.</source>
-        <translation>Could not force quit %1.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Could not force quit the game.</source>
-        <translation>Could not force quit the game.</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>%1 did not close. Restart the console if it keeps running.</source>
-        <translation>%1 did not close. Restart the console if it keeps running.</translation>
-    </message>
-    <message>
-        <location line="+157"/>
-        <source>%1 has no window yet.</source>
-        <translation>%1 has no window yet.</translation>
-    </message>
-    <message>
-        <location line="+88"/>
-        <source>The screen did not answer, so the previous resolution is back.</source>
-        <translation>The screen did not answer, so the previous resolution is back.</translation>
+        <location line="+260"/>
+        <source>The screen did not answer, so the previous resolution is back</source>
+        <translation>The screen did not answer, so the previous resolution is back</translation>
     </message>
     <message>
         <location line="+71"/>
@@ -6517,22 +6558,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+820"/>
+        <location line="+821"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2127"/>
-        <source>%1 is busy.</source>
-        <translation>%1 is busy.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>It is playing another game. Close it first.</source>
-        <translation>It is playing another game. Close it first.</translation>
-    </message>
-    <message>
-        <location line="+1098"/>
+        <location line="-1029"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -6591,23 +6622,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+120"/>
-        <source>Could not change %1. Try again.</source>
-        <comment>A refused installation change; %1 is the game</comment>
-        <translation>Could not change %1. Try again.</translation>
-    </message>
-    <message>
-        <location line="+67"/>
-        <source>Could not uninstall %1. Try again.</source>
-        <translation>Could not uninstall %1. Try again.</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>%1 was uninstalled.</source>
-        <translation>%1 was uninstalled.</translation>
-    </message>
-    <message>
-        <location line="+572"/>
+        <location line="+764"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -6639,7 +6654,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2218"/>
+        <location line="-2220"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6654,29 +6669,24 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+134"/>
-        <source>%1 is already running</source>
-        <translation>%1 is already running</translation>
-    </message>
-    <message>
-        <location line="+78"/>
+        <location line="+211"/>
         <source>The game could not be closed. Try again.</source>
         <translation>The game could not be closed. Try again.</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+63"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1078"/>
+        <location line="+1081"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+783"/>
+        <location line="+784"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -8081,7 +8091,7 @@ This can&apos;t be undone.</translation>
         <translation>Open Settings</translation>
     </message>
     <message numerus="yes">
-        <location line="+267"/>
+        <location line="+292"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>
@@ -8089,7 +8099,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="-263"/>
+        <location line="-288"/>
         <source>Safe to remove</source>
         <translation>Safe to remove</translation>
     </message>
@@ -8289,12 +8299,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+970"/>
+        <location line="+969"/>
         <source>Not now</source>
         <translation>Not now</translation>
     </message>
     <message>
-        <location line="-969"/>
+        <location line="-968"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -8355,11 +8365,6 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+512"/>
-        <source>%1 could not join</source>
-        <translation>%1 could not join</translation>
-    </message>
-    <message>
-        <location line="+1"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>

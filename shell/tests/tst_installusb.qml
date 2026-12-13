@@ -838,7 +838,7 @@ Item {
             compare(ended.length, 1)
             compare(ended[0].status, "ok")
             tryVerify(() => toastTexts().length > 0, 2000)
-            compare(toastTexts(), ["Old Bad Game was uninstalled."], "the Shell's removal toast, and no Installed")
+            compare(toastTexts(), ["Old Bad Game was uninstalled"], "the Shell's removal toast, and no Installed")
             compare(Play.jobs["play.com.example.oldbad"], undefined)
         }
 
@@ -855,7 +855,7 @@ Item {
             wait(300)
             compare(page().mode, "remove", "still installed")
             verify(find("installRemove").visible)
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Old Bad Game. Try again.") >= 0, 2000, "the failure is told")
+            tryVerify(() => toastTexts().indexOf("Could not uninstall Old Bad Game: Try again.") >= 0, 2000, "the failure is told")
             compare(Notifications.model.get(0).kind, "error")
             tryVerify(() => find("installRemove").activeFocus, 2000, "the focus is back on Remove")
             verify(tc.shell.uninstallRuns["play.com.example.oldbad"] === undefined, "the run is over")
@@ -880,7 +880,7 @@ Item {
             Play.mockPauseJobs(false)
             tryCompare(page(), "mode", "install", 15000)
             tryVerify(() => toastTexts().length > 0, 2000)
-            compare(toastTexts(), ["Old Bad Game was uninstalled."], "the success toast alone, no 'Could not uninstall'")
+            compare(toastTexts(), ["Old Bad Game was uninstalled"], "the success toast alone, no 'Could not uninstall'")
         }
 
         function test_a_refused_remove_ends_like_a_failed_one() {
@@ -893,7 +893,7 @@ Item {
             confirmUninstall()
             tryVerify(() => host.removeAnswers.length === 1, 2000)
             compare(host.removeAnswers[0].status, "busy")
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Old Bad Game. Try again.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Could not uninstall Old Bad Game: Try again.") >= 0, 2000)
             verify(tc.shell.uninstallRuns["play.com.example.oldbad"] === undefined)
             Play.mockPauseJobs(false)
             tryVerify(() => host.finishedJobs.some(j => j.kind === "verify"), 15000)
@@ -918,7 +918,7 @@ Item {
             confirmUninstall()
             tryVerify(() => host.removeAnswers.length === 1, 2000)
             compare(host.removeAnswers[0], { key: "play.com.example.starhopper", status: "ok" })
-            tryVerify(() => toastTexts().indexOf("Star Hopper was uninstalled.") >= 0, 15000)
+            tryVerify(() => toastTexts().indexOf("Star Hopper was uninstalled") >= 0, 15000)
             Library.resetMockForTests("")
         }
 
@@ -987,7 +987,7 @@ Item {
             tryVerify(() => host.removeAnswers.length === 1, 2000)
             compare(host.removeAnswers[0], { key: "play.com.example.oldbad", status: "ok" })
             tryVerify(() => host.finishedJobs.some(j => j.kind === "remove" && j.status === "ok"), 15000)
-            tryVerify(() => toastTexts().indexOf("Old Bad Game was uninstalled.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Old Bad Game was uninstalled") >= 0, 2000)
         }
 
         function test_a_verify_job_does_not_toast_installed() {

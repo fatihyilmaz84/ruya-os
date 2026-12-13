@@ -455,7 +455,7 @@ Item {
             chooseUninstall()
             goAndPin("1234")
             tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
-            tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 2000)
             Library.mockRemoveItem(tc.puzzle)            // Library1 sees the app go
             tryVerify(() => !tc.shell.recentIds.includes(tc.puzzle), 2000, "the card leaves")
             tryVerify(() => row.activeFocus && row.currentIndex === at, 2000, "the focus is at its place")
@@ -481,7 +481,7 @@ Item {
             Library.mockRemoveItem(tc.puzzle)
             tryVerify(() => !tc.shell.recentIds.includes(tc.puzzle), 2000)
             Store.mockPauseJobs(false)
-            tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled.") >= 0, 5000)
+            tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 5000)
             tryVerify(() => row.activeFocus && row.currentIndex === at, 2000)
             verify(row.currentItem.itemId !== tc.puzzle)
         }
@@ -529,7 +529,7 @@ Item {
             keyClick(Qt.Key_Menu)
             chooseUninstall()
             goAndPin("1234")
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Turbo Racer. Try again.") >= 0, 5000)
+            tryVerify(() => toastTexts().indexOf("Could not uninstall Turbo Racer") >= 0, 5000)
             verify(find("recentRow").activeFocus, "the focus stays on the item")
             compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
             verify(Library.items.some(i => i.id === "flatpak:org.example.Racer"))
@@ -545,7 +545,7 @@ Item {
             chooseUninstall()
             goAndPin("1234")
             tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
-            tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 2000)
             Library.mockRemoveItem(tc.puzzle)
             tryVerify(() => grid.count === 7, 2000)
             tryVerify(() => grid.activeFocus && grid.currentIndex === at, 2000, "the next card")
@@ -624,7 +624,7 @@ Item {
             chooseUninstall()
             goAndPin("1234")
             tryVerify(() => Store.app(tc.playerApp).installed === false, 5000)
-            tryVerify(() => toastTexts().indexOf("Open Player was uninstalled.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Open Player was uninstalled") >= 0, 2000)
             Library.mockRemoveItem(tc.player)
             tryVerify(() => grid.count === 1, 2000)
             tryVerify(() => grid.activeFocus && grid.currentIndex === 0 && grid.currentItem.itemId === tc.browser, 2000, "the next card")
@@ -703,10 +703,10 @@ Item {
             Play.mockSetRunning(tc.hopper, true)
             tc.shell.uninstallStarted(tc.hopper, { itemId: "flatpak:" + tc.hopper, surface: "recent", title: "Star Hopper", index: 0 })
             Play.remove(tc.hopper, true)
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Star Hopper. Try again.") >= 0, 5000)
+            tryVerify(() => toastTexts().indexOf("Could not uninstall Star Hopper") >= 0, 5000)
             let detail = ""
             for (let i = 0; i < Notifications.model.count; ++i) {
-                if (Notifications.model.get(i).text === "Could not uninstall Star Hopper. Try again.")
+                if (Notifications.model.get(i).text === "Could not uninstall Star Hopper")
                     detail = Notifications.model.get(i).detail
             }
             compare(detail, "Close the game to uninstall it.")
@@ -758,7 +758,7 @@ Item {
             tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
             tryVerify(() => find("detailPrimary").text === "Install", 2000)
             tryVerify(() => find("detailPrimary").activeFocus, 2000, "focus is not lost")
-            compare(toastTexts().indexOf("Block Puzzle was uninstalled."), -1, "the page shows the result itself")
+            compare(toastTexts().indexOf("Block Puzzle was uninstalled"), -1, "the page shows the result itself")
         }
 
         // ---- screenshots (dev.ps1 shots; English and Turkish) ----

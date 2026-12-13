@@ -58,7 +58,7 @@ Item {
         readonly property string rom: "rom:0123456789abcdef0123456789abcdef"      // Ashen Odyssey, psx
         readonly property string kart: "rom:fedcba9876543210fedcba9876543210"     // Cosmic Kart, snes
         readonly property string emu: "org.example.Mednafen"
-        readonly property string otherGameToast: "Mednafen is busy."
+        readonly property string otherGameToast: "Mednafen is busy"
         property Shell shell: null
 
         function find(name) { return findChild(tc.shell, name) }
@@ -303,7 +303,7 @@ Item {
             compare(itemSpy.signalArguments[2][2], "already-running")
             tryVerify(() => app.activeFocus, 2000, "the window of this ROM comes back")
             verify(!tc.shell.launching)
-            compare(toastTexts().filter(t => t.indexOf("already running") >= 0), [])
+            compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
 
         // The app PlayWith names is still closing (T-458): nothing starts, the toast names the app.
@@ -321,7 +321,7 @@ Item {
             tryVerify(() => !find("launchSplash").shown)
             const prepared = preparedSpy.count
             Library.launch(tc.kart)
-            tryVerify(() => toastTexts().includes("Mednafen is still closing."), 2000, toastTexts().join("|"))
+            tryVerify(() => toastTexts().includes("Mednafen is still closing"), 2000, toastTexts().join("|"))
             verify(!tc.shell.launching)
             compare(preparedSpy.count, prepared, "no pads for an app that is closing")
             compare(itemSpy.count, 1, "no LaunchItem")

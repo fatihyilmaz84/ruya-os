@@ -315,7 +315,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => app.activeFocus, 2000, "Accept on the Running card resumes the window")
             compare(launchedSpy.count, 1, "no new launch")
-            compare(toastTexts().length, 0, "no 'already running' toast")
+            compare(toastTexts().length, 0, "no 'is running' toast")
             // The quick menu over it closes that instance.
             const instance = Session.running[0].instance
             keyClick(Qt.Key_HomePage)
@@ -437,7 +437,7 @@ Item {
             compare(Session.running.length, 1, "the game is still listed")
             // Accept on the card: only a toast, no resume and no launch.
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Turbo Racer is still closing."), 2000)
+            tryVerify(() => toastTexts().includes("Turbo Racer is still closing"), 2000)
             verify(!app.activeFocus, "the window was not brought back")
             verify(!tc.shell.appOpen)
             compare(launchedSpy.count, 1, "no new launch")
@@ -450,7 +450,7 @@ Item {
             compare(find("heroBlock").primaryText, "Closing…")
             verify(find("homePlay").dimmed, "Closing… looks unavailable (dimmed), yet keeps the focus")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Turbo Racer is still closing."), 2000)
+            tryVerify(() => toastTexts().includes("Turbo Racer is still closing"), 2000)
             verify(!tc.shell.appOpen)
             compare(launchedSpy.count, 1)
             // AppExited: the pill becomes nothing.
@@ -469,8 +469,9 @@ Item {
             closeGameFromHub()
             tryCompare(exitedSpy, "count", 1, 3000)
             compare(exitedSpy.signalArguments[0][3], "killed")
-            tryVerify(() => toastTexts().includes("Turbo Racer did not close. Restart the console if it keeps running."), 3000)
+            tryVerify(() => toastTexts().includes("Turbo Racer did not close"), 3000)
             compare(Notifications.model.get(0).kind, "warning")
+            compare(Notifications.model.get(0).detail, "Restart the console if it keeps running.", "the next step is the detail line")
             tryVerify(() => find(tc.racerCard).stateText === "Running", 2000, "it is listed, so the card says Running again")
             verify(!tc.shell.closingScreen)
             verify(app)
@@ -553,7 +554,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(killedSpy, "count", 1)
             compare(killedSpy.signalArguments[0][1], "not-allowed")
-            tryVerify(() => toastTexts().includes("Could not force quit Turbo Racer."), 2000)
+            tryVerify(() => toastTexts().includes("Could not force quit Turbo Racer"), 2000)
             compare(Notifications.model.get(0).kind, "error")
             tryVerify(() => !tc.shell.closingScreen, 2000, "Home")
             tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it")
@@ -721,7 +722,7 @@ Item {
             compare(launchedSpy.signalArguments[1][2], "already-running")
             tryCompare(find("launchSplash"), "shown", false)
             tryCompare(Notifications.model, "count", 1)
-            compare(Notifications.model.get(0).text, "Turbo Racer is already running")
+            compare(Notifications.model.get(0).text, "Turbo Racer is running")
             tryVerify(() => find("homePlay").activeFocus)
         }
 

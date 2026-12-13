@@ -116,7 +116,7 @@ SettingsPane {
         }
         function onForgetFinished(id, status) {
             if (status !== "ok") {
-                Notifications.show(qsTr("Could not forget the network."), "warning")
+                Notifications.show(qsTr("Could not forget the network"), "warning")
             }
         }
         function onNetworksChanged() { pane.syncNetworks() }
