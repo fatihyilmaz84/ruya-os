@@ -72,7 +72,7 @@ Item {
         }
 
         function test_count_refuses_an_unknown_filter_key() {
-            GameData.countEntries({ colour: "red" })
+            GameData.countEntries({ ids: [e1], colour: "red" })   // a good key does not excuse an unknown one
             tryCompare(countSpy, "count", 1)
             compare(countSpy.signalArguments[0][1], "invalid-argument")
             compare(countSpy.signalArguments[0][2], 0)
