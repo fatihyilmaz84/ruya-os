@@ -7516,13 +7516,15 @@ def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/
     d = "%s/%d/.flatpak/%s" % (run, UIDS[profile], iid)
     os.makedirs(d, exist_ok=True)
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
-    open(d + "/info", "w").write("[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n" % (app, iid, path, app, ext))
+    sandboxed = "" if system_bus or "no_sandbox_key" in bugs else "sandbox=true\n"
+    open(d + "/info", "w").write("[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed))
     open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
     t = 1000000 + st["n"]
     os.utime(d + "/info", (t, t))
     os.makedirs("%s/%s" % (proc, cpid), exist_ok=True)
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
-    open("%s/%s/environ" % (proc, cpid), "w").write("\0".join(env) + "\0")
+    if system_bus or "sandbox_gone" not in bugs:  # sandbox_gone: a sandbox without a system bus whose process ended
+        open("%s/%s/environ" % (proc, cpid), "w").write("\0".join(env) + "\0")
     st["inst"][cpid] = i
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
@@ -7775,7 +7777,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match run_dead,no_record"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone run_dead,no_record no_sandbox_key"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -7818,7 +7820,9 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "leak_response:FAIL: B heard: signal org.ruyaos.Platform1.RomsManage.ManageResponse" "leak_requested:FAIL: ruya-p1's watcher: '" \
     "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
     "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
-    "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules"; do
+    "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
+    "sandbox_gone:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "sandbox_gone:its sandbox's process is gone (no readable environ)" \
+    "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true"; do
     g="$(for g in $mb_groups; do case ",$g," in *",${case%%:*},"*) echo "$g" ;; esac; done)"
     out="$(cat "$mb/bug-$g.out" 2>&1)"
     expect_contains "platform manage: ${case%%:*} FAILs" "$out" "${case#*:}"

@@ -145,7 +145,7 @@
 # their form on their merits (invalid-argument, or ok for those that take none). (l).7, each refused (ListSystems and a
 # Delete not-allowed) with no launch record of its scope at the door: (i) a plain `flatpak run --installation=ruyaos
 # --device=input` as the profile user; (ii) the same with --command, --env, --runtime (the fixture runtime in /var),
-# --app-path= (an empty /app), --usr-path, --devel, --sandbox (no system bus at all also counts) and an extra context
+# --app-path= (an empty /app), --usr-path, --devel, --sandbox (no system bus at all also counts, with [Instance] sandbox=true; a process gone before the call fails) and an extra context
 # option; (iv) the portal's Spawn (org.freedesktop.portal.Flatpak, over the launched instance's own session bus) plain,
 # with an empty /app and --sandbox, after which the launched instance is still admitted; (v) the portal's Spawn of A (a
 # third-party fixture), identified as A; (vi) a D-Bus activation when the app exports a name (an info line when it does
@@ -447,14 +447,16 @@ check_deputy() {
 
 # The log the probe of app $1 writes in the profile's data of that app.
 log_of() { echo "$home/.var/app/$1/data/platform.log"; }
-# Waits up to $3 s until the log of app $1 has a line matching $2.
-wait_line() {
+# wait_file <file> <regex> <s>: waits up to <s> s until the file has a line matching the regex.
+wait_file() {
     local n=0
-    while ! grep -qE "$2" "$(log_of "$1")" 2>/dev/null; do
+    while ! grep -qE "$2" "$1" 2>/dev/null; do
         [ "$n" -ge "$3" ] && return 1
         sleep 1; n=$((n + 1))
     done
 }
+# Waits up to $3 s until the log of app $1 has a line matching $2.
+wait_line() { wait_file "$(log_of "$1")" "$2" "$3"; }
 # The Flatpak scope of the running instance of app $1 (one instance at a time here).
 scope_of() {
     systemctl --user -M "$user@.host" list-units --state=active --plain --no-legend --full "app-flatpak-$1-*.scope" </dev/null 2>&1 \
@@ -1739,19 +1741,23 @@ mg_instance() {
 }
 mg_scope() { echo "app-flatpak-$(fp_info_key "$1/info" Application name)-$(basename "$1").scope"; }
 # mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as its sandbox's DBUS_<bus>_BUS_ADDRESS names
-# it, through /proc/<pid>/root; nothing (and 1) when the sandbox has no such bus.
+# it, through /proc/<pid>/root. Nothing and 1 when its process is gone (no child pid, or an environ that cannot be read:
+# the run ended); nothing and 2 when the environ is read and names no such bus (a sandbox without it).
 mg_sock() {
-    local cpid addr
+    local cpid env addr
     cpid="$(fp_child_pid "$1")"
     [ -n "$cpid" ] || return 1
-    addr="$(tr '\0' '\n' < "$proc/$cpid/environ" 2>/dev/null | sed -n "s/^DBUS_$2_BUS_ADDRESS=unix:path=\([^,;]*\).*/\1/p" | head -1)"
-    [ -n "$addr" ] || return 1
+    env="$(tr '\0' '\n' < "$proc/$cpid/environ" 2>/dev/null)" && [ -n "$env" ] || return 1
+    addr="$(echo "$env" | sed -n "s/^DBUS_$2_BUS_ADDRESS=unix:path=\([^,;]*\).*/\1/p" | head -1)"
+    [ -n "$addr" ] || return 2
     echo "$proc/$cpid/root$addr"
 }
-# mg_ask <user> <instance folder> <probe words...>: the probe's calls on the instance's own connection to the door.
+# mg_ask <user> <instance folder> <probe words...>: the probe's calls on the instance's own connection to the door;
+# "manage connect gone" when its sandbox's process is gone, "manage connect no-system-bus" when it has no system bus.
 mg_ask() {
-    local who="$1" sock
-    sock="$(mg_sock "$2" SYSTEM)" || { echo "manage connect no-system-bus"; return; }
+    local who="$1" sock rc=0
+    sock="$(mg_sock "$2" SYSTEM)" || rc=$?
+    case "$rc" in 1) echo "manage connect gone"; return ;; 2) echo "manage connect no-system-bus"; return ;; esac
     shift 2
     mg_probe "$who" manage "$sock" "$@"
 }
@@ -1768,13 +1774,7 @@ mg_door_line() {
 # mg_no_record <t0> <scope>: the door got no launch record of the scope since t0 and bound none to it.
 mg_no_record() { ! door_since "$1" | grep -qF -e "ruya-platform: $pid $2: launch record of " -e "ruya-platform: $pid $2: its launch record is bound"; }
 # mg_wait_out <file> <regex>: waits up to $mg_wait s for a line of a background probe.
-mg_wait_out() {
-    local n=0
-    until grep -qE "$2" "$1" 2>/dev/null; do
-        [ "$n" -ge "$mg_wait" ] && return 1
-        sleep 1; n=$((n + 1))
-    done
-}
+mg_wait_out() { wait_file "$1" "$2" "$mg_wait"; }
 mg_stop() { [ -n "$1" ] && systemctl --user -M "$user@.host" stop "$(mg_scope "$1")" </dev/null >/dev/null 2>&1; }
 # mg_run <flatpak run arguments...>: a run of the manager's id as the profile user that the console did not start, in a
 # unit of its own (offscreen: a Qt app needs no display); prints the new instance's folder, nothing when none came.
@@ -1787,14 +1787,21 @@ mg_run() {
     mg_instance "$uid" "$image_app" "$before"
 }
 # mg_refused <label> <instance folder> <t0> [nobus]: the instance is refused a read and a request (not-allowed) and the
-# door got no launch record of its scope; with nobus a sandbox without a system bus (a --sandbox run) counts as refused.
+# door got no launch record of its scope; with nobus a sandbox without a system bus counts as refused when its
+# [Instance] says sandbox=true (a --sandbox run). A gone process is a failure, never a refusal.
 mg_refused() {
     local scope out
     [ -n "$2" ] || { bad "$1: no instance with its sandbox's process came in $mg_wait s (the run ended first?)"; return; }
     scope="$(mg_scope "$2")"
     out="$(mg_ask "$user" "$2" ListSystems "Delete=$mg_fake_id")"
-    if [ "${4:-}" = nobus ] && [ "$out" = "manage connect no-system-bus" ]; then
-        ok "$1 ($scope): its sandbox has no system bus, it cannot reach the door"
+    if [ "$out" = "manage connect gone" ]; then
+        bad "$1 ($scope): its sandbox's process is gone (no readable environ): the run ended before it could be called"
+    elif [ "${4:-}" = nobus ] && [ "$out" = "manage connect no-system-bus" ]; then
+        if [ "$(fp_info_key "$2/info" Instance sandbox)" = true ]; then
+            ok "$1 ($scope): its sandbox has no system bus, it cannot reach the door"
+        else
+            bad "$1 ($scope): no system bus but no [Instance] sandbox=true: '$(fp_info_key "$2/info" Instance sandbox)'"
+        fi
     elif [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete)" = "not-allowed not-allowed" ]; then
         ok "$1 ($scope): ListSystems and Delete are not-allowed"
     else
@@ -1810,7 +1817,7 @@ mg_spawn() {
     local label="$1" from="$2" app="$3" flags="$4" nobus="$5" sock out before t0
     shift 5
     t0="$(date +%s)"
-    sock="$(mg_sock "$from" SESSION)" || { bad "$label: the instance has no session bus to reach the portal"; return; }
+    sock="$(mg_sock "$from" SESSION)" || { bad "$label: the instance's process is gone or has no session bus to reach the portal"; return; }
     before="$(fp_instance_dir "$run_user/$uid" "$app")"
     out="$(mg_probe "$user" spawn "$sock" "$flags" "$@")"
     case "$out" in "spawn "[0-9]*) ok "$label: the portal started pid ${out#spawn }" ;; *) bad "$label: the portal's Spawn: '$(echo $out)'"; return ;; esac
@@ -2133,9 +2140,9 @@ manage)
     signed_in || exit 1
     stop_all "$image_app"; drop_apps
     # An early end still lets ruya-session go on and removes what the mode made.
-    trap mg_clean EXIT
+    trap mg_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
     check_manage
-    mg_clean; trap - EXIT
+    mg_clean; trap - EXIT TERM INT
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
 *) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox|imageinst|manage]"; exit 2 ;;
