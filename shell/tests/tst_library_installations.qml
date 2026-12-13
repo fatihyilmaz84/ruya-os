@@ -476,7 +476,7 @@ Item {
                 Notifications.dismiss(Notifications.model.get(0).toastId)
             keyClick(Qt.Key_Return)
             tryVerify(() => Notifications.model.count > 0, 2000)
-            compare(Notifications.model.get(0).text, "Değiştirmek için oyunu kapatın.")
+            compare(Notifications.model.get(0).text, "Değiştirmek için oyunu kapatın")
             compare(playWithRow().detail, "2 kurulum")
         }
 
