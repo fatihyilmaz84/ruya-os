@@ -30,6 +30,12 @@ Item {
             countSpy.clear()
         }
 
+        // The filter on the wire (DBusGameDataBackend): ids and sha1s as `as`, never the `av` of a
+        // QML array. A C++ check in tst_main.cpp, since QtDBus runs only on Linux.
+        function test_the_count_filter_goes_out_as_the_service_reads_it() {
+            compare(gameDataFilterCheck, "")
+        }
+
         function test_delete_answers_the_call_with_the_ids_it_removed() {
             const absent = "ffffffffffffffffffffffffffffffff"
             const call = GameData.deleteEntries([e3, absent, e1])

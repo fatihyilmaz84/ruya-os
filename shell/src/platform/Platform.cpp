@@ -79,7 +79,7 @@ Platform *Platform::create(QQmlEngine *qmlEngine, QJSEngine *)
     if (auto *gameData = platform->gameData())
         connect(gameData, &GameData::deleteFinished, platform, &Platform::deleteReplied);
     if (auto *profiles = qmlEngine ? qmlEngine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr) {
-        connect(profiles, &Profiles::activeProfileChanged, platform, &Platform::refreshManageRequests);
+        connect(profiles, &Profiles::activeProfileChanged, platform, &Platform::onActiveProfileChanged);
         platform->refreshManageRequests();
     }
     return platform;
@@ -200,6 +200,21 @@ void Platform::refreshManageRequests()
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
     if (profiles && !profiles->activeProfile().isEmpty())
         m_backend->listAccessRequests();
+}
+
+void Platform::onActiveProfileChanged()
+{
+    // A profile switch freezes the old profile's apps, it does not end them, so their requests stay
+    // open at the service: answer the ones nobody may confirm now (the profile that asked is not the
+    // active admin), or they would hold the card, and the requests behind them, for their 600 s. The
+    // one whose delete runs is answered when the delete returns. The queue is copied: answering
+    // changes it.
+    const QList<ManageEntry> queue = m_manageQueue;
+    for (const ManageEntry &entry : queue) {
+        if (entry.info.request != m_busyRequest && !mayManage(entry.info.profile))
+            answerManage(entry.info.request, QStringLiteral("not-allowed"));
+    }
+    refreshManageRequests();
 }
 
 void Platform::takeManageRequest(const ManageRequestInfo &info)

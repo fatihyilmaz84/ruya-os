@@ -44,8 +44,9 @@ class Platform : public QObject
     Q_PROPERTY(QString permissionsProfile READ permissionsProfile NOTIFY permissionsChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
     // The manager request to show: { request, profile, app, action, args, ids, count, seq }, `ids`
-    // the entry ids once each and `count` how many; empty while none waits. The service
-    // closes the requests of a profile that left (ManageClosed); a card still asks mayManage().
+    // the entry ids once each and `count` how many; empty while none waits. A request
+    // whose profile may no longer manage (another profile signed in) is answered "not-allowed" at
+    // once, so the card never shows it; confirmManage() asks mayManage() again as well.
     Q_PROPERTY(QVariantMap manageRequest READ manageRequest NOTIFY manageRequestChanged)
     // How many requests wait behind `manageRequest`.
     Q_PROPERTY(int manageWaiting READ manageWaiting NOTIFY manageRequestChanged)
@@ -149,6 +150,7 @@ private:
 
     void takeManageRequest(const ManageRequestInfo &info);
     void closeManage(const QString &request);
+    void onActiveProfileChanged();
     void answerManage(const QString &request, const QString &status);
     void manageReplied(const QString &request, const QString &result);
     void deleteReplied(quint64 call, const QString &status);

@@ -25,13 +25,15 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            // First the facade's queue: locking answers every request still queued (its reply would
+            // reach the next test's spy), so nothing may be queued when the profiles are reset.
+            Platform.mockReset()
+            GameData.mockReset()
             Profiles.resetMockForTests("seeded")
             tryVerify(() => Profiles.profiles.length === 3)
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             Platform.manageWaiting   // creates the singleton before anybody signs in
-            Platform.mockReset()
-            GameData.mockReset()
             answeredSpy.clear()
         }
 
@@ -53,8 +55,12 @@ Item {
             return Object.keys(Platform.manageRequest).length === 0
         }
 
+        // The answers were sent and the service's replies are in (a reply landing in the next test
+        // would reach its spy).
         function waitAnswers(count) {
             tryVerify(() => Platform.mockManageAnswers().length === count)
+            tryCompare(answeredSpy, "count", count)
+            tryCompare(answeredSpy, "count", count)
         }
 
         // The answer at `index`: { request, status, job, result }.
@@ -275,18 +281,46 @@ Item {
             compare(Object.keys(GameData.mockEntries()).length, 3, "nothing was deleted")
         }
 
-        function test_confirm_checks_the_role_again() {
+        // A profile switch freezes the old profile's apps, it does not end them: its request is
+        // answered at once, so it never holds the card (or the requests behind it).
+        function test_a_request_of_the_profile_that_left_is_answered_not_allowed() {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            verify(Platform.mayManage("p1"))
             signIn("p2")
-            verify(!Platform.mayManage("p1"))
-            Platform.confirmManage()
             waitAnswers(1)
             compare(answer(0).request, id)
             compare(answer(0).status, "not-allowed")
+            tryVerify(() => noCurrent())
             compare(GameData.mockCalls().length, 0, "nothing was deleted")
+            compare(Platform.manageWaiting, 0)
+        }
+
+        function test_locking_answers_the_waiting_requests_not_allowed() {
+            signIn("p1", "1234")
+            const first = deleteRequest("p1", [e1], false)
+            const second = deleteRequest("p1", [e2], false)
+            waitCurrent(first)
+            tryCompare(Platform, "manageWaiting", 1)
+            Profiles.lock()
+            waitAnswers(2)
+            compare(answer(0).status, "not-allowed")
+            compare(answer(1).status, "not-allowed")
+            tryVerify(() => noCurrent())
+        }
+
+        // The request whose delete runs is not answered by the switch: its answer is the delete's.
+        function test_a_switch_leaves_the_running_delete_to_its_answer() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            GameData.mockReplyDelay(100)
+            Platform.confirmManage()
+            signIn("p2")
+            waitAnswers(1)
+            compare(answer(0).request, id)
+            compare(answer(0).status, "ok", "the delete's outcome, not not-allowed")
+            tryVerify(() => noCurrent())   // the service's reply too, before the next test clears the spy
         }
 
         function test_only_an_admin_who_asked_may_manage() {

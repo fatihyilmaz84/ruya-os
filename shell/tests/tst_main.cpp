@@ -1,4 +1,5 @@
 #include "DeviceSettings.h"
+#include "GameDataFilter.h"
 #include "KeySender.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
@@ -181,6 +182,34 @@ static QString checkServicesChoice()
     expect(nullptr, true);
 #endif
     qputenv("RUYA_SERVICES", before);
+    return problem.trimmed();
+}
+
+// The filter GameData1 CountEntries gets (RUY-1724): `ids` and `sha1s` leave as string lists (`as`:
+// ruya-gamedata refuses the `av` a QML array would become), `system` and an unknown key as they
+// came. QtDBus runs only on Linux, so the conversion is a pure function checked here.
+// Returns "" or what went wrong; tst_gamedata.qml asserts it (`gameDataFilterCheck`).
+static QString checkGameDataFilter()
+{
+    QString problem;
+    const QVariantMap in{{QStringLiteral("ids"), QVariantList{QStringLiteral("a"), QStringLiteral("b")}},
+                         {QStringLiteral("sha1s"), QVariantList{QStringLiteral("c")}},
+                         {QStringLiteral("system"), QStringLiteral("snes")},
+                         {QStringLiteral("colour"), 7}};
+    const QVariantMap out = gameDataWireFilter(in);
+    for (const char *key : {"ids", "sha1s"}) {
+        const QVariant v = out.value(QLatin1String(key));
+        if (v.metaType().id() != QMetaType::QStringList)
+            problem += QStringLiteral(" %1 is not a string list").arg(QLatin1String(key));
+    }
+    if (out.value(QStringLiteral("ids")).toStringList() != QStringList{QStringLiteral("a"), QStringLiteral("b")})
+        problem += QStringLiteral(" ids lost their values");
+    if (out.value(QStringLiteral("system")) != QVariant(QStringLiteral("snes")))
+        problem += QStringLiteral(" system changed");
+    if (out.value(QStringLiteral("colour")) != QVariant(7))
+        problem += QStringLiteral(" an unknown key changed");
+    if (!gameDataWireFilter({}).isEmpty())
+        problem += QStringLiteral(" an empty filter is not empty");
     return problem.trimmed();
 }
 
@@ -459,6 +488,8 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("themePersistence"), persistence);
         static const QString servicesChoice = checkServicesChoice();
         engine->rootContext()->setContextProperty(QStringLiteral("servicesChoice"), servicesChoice);
+        static const QString gameDataFilter = checkGameDataFilter();
+        engine->rootContext()->setContextProperty(QStringLiteral("gameDataFilterCheck"), gameDataFilter);
         static const QString wallpaperCheck = checkWallpaperPersistence();
         engine->rootContext()->setContextProperty(QStringLiteral("wallpaperPersistence"), wallpaperCheck);
         static const QString pauseCheck = checkPausePersistence();

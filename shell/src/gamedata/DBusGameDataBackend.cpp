@@ -1,6 +1,7 @@
 #include "DBusGameDataBackend.h"
 
 #include "DBusValues.h"
+#include "GameDataFilter.h"
 
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -42,7 +43,7 @@ void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
 void DBusGameDataBackend::countEntries(quint64 call, const QVariantMap &filter)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CountEntries"));
-    msg << filter;
+    msg << gameDataWireFilter(filter);
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *w) {
         w->deleteLater();
