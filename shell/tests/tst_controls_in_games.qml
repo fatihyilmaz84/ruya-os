@@ -486,7 +486,7 @@ Item {
             Input.mockSetProfileStatusOnce("ValidateProfile", "invalid")    // the first save is refused
             GameControls.show(pro)
             GameControls.setStick("left", "outer_deadzone", 0.05, false)
-            tryVerify(() => hasToast("Could not save the change for DualSense / Try again."), 3000, toastTexts().join("; "))
+            tryVerify(() => hasToast("Not saved for DualSense / Try again."), 3000, toastTexts().join("; "))
             verify(!hasToast("Could not save the change / Try again."), "the refused pad is named, not the shown one")
             tryVerify(() => savesOf(proOwn).length === 1, 3000, "the other pad's change is saved")
             tryVerify(() => !GameControls.busy, 3000)
@@ -1527,7 +1527,7 @@ Item {
             verify(GameControls.pendingReset !== "")
             GameControls.show(pro)
             Input.mockHoldSaves(false)
-            tryVerify(() => hasToast("Could not save the change for DualSense / Try again."), 3000, toastTexts().join("; "))
+            tryVerify(() => hasToast("Not saved for DualSense / Try again."), 3000, toastTexts().join("; "))
             compare(GameControls.pendingReset, "")
             compare(calls("DeleteProfile").length, 0, "not run on the other pad")
         }

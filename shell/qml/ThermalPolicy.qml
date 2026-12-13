@@ -50,8 +50,8 @@ Item {
             DeviceSettings.thermalLimited = true
             if (!hotNotified) {
                 hotNotified = true
-                Notifications.show(qsTr("The console is running hot (%1). Effects are reduced.").arg(sensorName()), "warning", "",
-                                   "device_thermostat")
+                Notifications.show(qsTr("The console is running hot"), "warning", "", "device_thermostat",
+                                   qsTr("%1 · Effects are reduced.").arg(sensorName()))
             }
         } else if (level === "normal") {
             DeviceSettings.thermalLimited = false

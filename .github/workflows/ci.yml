@@ -42,6 +42,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-ci-lines.ps1
           pwsh -NoProfile -File scripts/lint-ci-lines.ps1 -SelfTest
+      - name: Toast title lint (a title that names a thing goes through showNamed, no full stop, RUY-1712)
+        run: |
+          pwsh -NoProfile -File scripts/lint-toast-titles.ps1
+          pwsh -NoProfile -File scripts/lint-toast-titles.ps1 -SelfTest
       - name: Kit boundary lint (RuyaKit reaches no shell code, RUY-1404)
         run: |
           pwsh -NoProfile -File scripts/lint-kit-boundary.ps1

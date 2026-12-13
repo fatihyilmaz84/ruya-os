@@ -178,7 +178,7 @@ SettingsPane {
             if (status === "ok") {
                 DeviceSettings.soundTheme = id
                 const t = SoundThemes.themes.find(e => e.id === id)
-                Notifications.show(qsTr("Sound theme: %1").arg(t ? t.name : id), "success")
+                Notifications.showNamed(NamedToasts.soundTheme, t ? t.name : id, "success")
             } else {
                 Notifications.show(pane.importFailure(status, problems), "warning")
             }
@@ -222,7 +222,7 @@ SettingsPane {
             onActiveFocusChanged: if (activeFocus && sinkAvailable !== "no") pane.focusedOutputId = sinkId
             onActivated: {
                 if (sinkAvailable === "no")
-                    Notifications.show(qsTr("%1: %2").arg(sinkName).arg(value), "warning")
+                    Notifications.showNamed(NamedToasts.notConnected, sinkName, "warning")
                 else
                     Audio.setOutput(sinkId)
             }

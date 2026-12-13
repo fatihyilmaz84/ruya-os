@@ -431,10 +431,10 @@ SettingsPane {
                 return
             pane.zoneAsked = false
             if (status === "ok") {
-                Notifications.show(qsTr("Time zone set to %1").arg(name.replace(/_/g, " ")), "success")
+                Notifications.show(qsTr("Time zone set to %1").arg(name.replace(/_/g, " ")), "success")   // toast-ok: a place of the fixed time zone list, not a name of the player's
             } else {
-                Notifications.show(status === "forbidden" ? qsTr("Only an admin can do this.")
-                                                          : qsTr("Could not change the time zone."), "error")
+                Notifications.show(status === "forbidden" ? qsTr("Only an admin can do this")
+                                                          : qsTr("Could not change the time zone"), "error")
             }
         }
     }
@@ -481,7 +481,10 @@ SettingsPane {
                 return
             developerModeRow.checked = Play.developerMode      // the change was refused: the switch shows the truth
             Sfx.error()
-            Notifications.show(status === "forbidden" ? qsTr("Only an admin can do this.") : PlayCopy.methodStatusText(status), "error")
+            if (status === "forbidden")
+                Notifications.show(qsTr("Only an admin can do this"), "error")
+            else
+                PlayCopy.showMethodRefused(status)
         }
     }
 

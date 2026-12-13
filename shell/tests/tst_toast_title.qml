@@ -98,15 +98,25 @@ Item {
             compare(c.width, 480 - (24 + 48 + 24) - 24)
         }
 
+        // The characters a format puts around its name, the one space that joins the name to the rest not counted:
+        // "%1 could not start" and "Could not close %1" are 15; a name in the middle has a space on both sides, so
+        // "Profile %1 deleted" is 16.
+        function wordsAround(format) {
+            const at = format.indexOf("%1")
+            const before = format.slice(0, at)
+            const after = format.slice(at + 2)
+            return before.length + after.length - (before === "" || after === "" ? 1 : 0)
+        }
+
         // The titles are one short sentence with no full stop (04 section 6): a next step is the detail line. The
-        // words around the name stay within 26 characters (the longest shipped one, in Turkish, is 25).
+        // words around the name are at most 15 characters, in English and Turkish (04 section 5, the title budget).
         function test_titles_are_one_short_sentence() {
             for (const lang of ["en", "tr"]) {
                 useLanguage(lang)
                 for (const format of titles()) {
                     verify(format.indexOf("%1") >= 0, lang + ": the title names a thing: " + format)
                     verify(format.indexOf(".") < 0, lang + ": no full stop in a title: " + format)
-                    verify(format.length - 2 <= 26, lang + ": the words around the name stay short: " + format)
+                    verify(wordsAround(format) <= 15, lang + ": the words around the name stay within 15 characters: " + format)
                 }
             }
         }
@@ -146,9 +156,9 @@ Item {
                                     verify(visible === name.slice(0, visible.length), label + ": the name is cut at its end: " + t.text)
                                     verify(!/\s…/.test(t.text), label + ": no space before the ellipsis: " + t.text)
                                 } else {
-                                    // Only the compact card, 30 capital Ws, or words around the name of more than 20 characters
-                                    // (the Turkish "has no window yet") may fall back; the title is then the whole sentence, cut at its end.
-                                    verify(compact || name === wide30 || before.length + after.length > 20, label + ": the card does not fall back: " + t.text)
+                                    // Only the compact card or 30 capital Ws may fall back (the words around the name are at most 15
+                                    // characters, so the card keeps the name otherwise); the title is then the whole sentence, cut at its end.
+                                    verify(compact || name === wide30, label + ": the card does not fall back: " + t.text)
                                     verify(t.truncated, label + ": the fallback is the Text's own cut: " + t.text)
                                     verify(t.text.replace("…", "").length > before.length + 3, label + ": the name is not an ellipsis: " + t.text)
                                     ++fellBack
@@ -160,6 +170,17 @@ Item {
             }
             console.log("least visible name " + JSON.stringify(least))
             console.log("titles that fall back in the compact card (of " + titles().length * 8 + " compact cases): " + fellBack)
+        }
+
+        // The low-battery toast says the percent in its detail line, with the sign where each language writes it.
+        function test_battery_detail_has_the_percent_sign_of_the_language() {
+            for (const want of [["en", "12% left"], ["tr", "%12 kaldı"]]) {
+                useLanguage(want[0])
+                clearToasts()
+                Bluetooth.batteryLow("AA:FF:FF:FF:FF:FF", "Stranger", 12, "other", "")
+                tryCompare(Notifications.model, "count", 1)
+                compare(Notifications.model.get(0).detail, want[1], want[0])
+            }
         }
 
         // A short name is untouched, and a toast with no subject is cut at its end as before.
@@ -182,12 +203,18 @@ Item {
                 for (const u of [2 / 3, 1]) {
                     for (const compact of [false, true]) {
                         let least = 1000
+                        let shortest = ""
                         for (const format of titles()) {
                             const t = showTitle(format, name30, compact, u)
-                            least = Math.min(least, t.text.length)
+                            if (t.text.length < least) {
+                                least = t.text.length
+                                shortest = t.text
+                            }
                         }
-                        lines.push(lang + " u " + u.toFixed(2) + (compact ? " compact" : " card   ") + ": shortest title " + least + " characters")
-                        verify(least >= (compact ? 20 : 26), "the title keeps at least " + (compact ? 20 : 26) + " characters: " + least)
+                        lines.push(lang + " u " + u.toFixed(2) + (compact ? " compact" : " card   ") + ": shortest title " + least + " characters: " + shortest)
+                        // The column holds 26 to 27 characters of ordinary text in the card and 19 to 21 in the compact card (wide
+                        // letters, as in "Sound theme: Mehme…", hold 19; 04 section 5).
+                        verify(least >= (compact ? 19 : 26), "the title keeps at least " + (compact ? 19 : 26) + " characters: " + least + " " + shortest)
                     }
                 }
             }
@@ -205,7 +232,12 @@ Item {
                     { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.stillPlaying },
                     { file: "could-not-start", format: NamedToasts.couldNotStart, kind: "error", detail: NamedToasts.tryAgain },
                     { file: "did-not-close", format: NamedToasts.didNotClose, kind: "warning", detail: NamedToasts.restartIfRunning },
-                    { file: "could-not-uninstall", format: NamedToasts.couldNotUninstall, kind: "error", detail: NamedToasts.tryAgain }
+                    { file: "not-removed", format: NamedToasts.notRemoved, kind: "error", detail: NamedToasts.tryAgain },
+                    { file: "crashed", format: NamedToasts.crashed, kind: "error", detail: NamedToasts.tryAgain },
+                    { file: "could-not-stop", format: NamedToasts.couldNotStop, kind: "error", detail: "" },
+                    { file: "not-ready", format: NamedToasts.notReady, kind: "info", detail: "" },
+                    { file: "battery-low", format: NamedToasts.batteryLow, kind: "warning", detail: lang === "tr" ? "%12 kaldı" : "12% left" },
+                    { file: "not-saved-for", format: NamedToasts.notSavedFor, kind: "error", detail: NamedToasts.tryAgain }
                 ]
                 for (const s of shots) {
                     for (const compact of [false, true]) {

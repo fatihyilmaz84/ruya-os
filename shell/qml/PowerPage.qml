@@ -17,7 +17,7 @@ Page {
         if (allowed(action))
             confirm.open(action)
         else
-            Notifications.show(qsTr("%1: %2").arg(name).arg(qsTr("Not available")), "warning")
+            Notifications.show(qsTr("%1: %2").arg(name).arg(qsTr("Not available")), "warning")   // toast-ok: the power action's label and its value
     }
 
     PowerConfirm {

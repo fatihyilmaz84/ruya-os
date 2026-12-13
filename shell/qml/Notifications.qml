@@ -192,6 +192,13 @@ QtObject {
         return text.length > limit ? text.slice(0, limit - 1).replace(/\s+$/, "") + "…" : text
     }
 
+    // `named` for a name that ends in a tail the player tells two like devices apart by (" 2", " (00:05)"): the
+    // name is cut, the tail is kept whole, the two together at most `max` characters.
+    function namedWithTail(name, tail, max) {
+        const t = String(tail ?? "")
+        return named(name, (max ?? 30) - t.length) + t
+    }
+
     property var pending: []
     property int shown: 0
     property int nextId: 1

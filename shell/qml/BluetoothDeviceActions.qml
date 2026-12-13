@@ -44,8 +44,10 @@ Item {
         target: Bluetooth
         function onFinished(op, id, status) {
             if (op === "rename" && status !== "ok") {
-                Notifications.show(status === "invalid" ? qsTr("That name does not work. Try another.")
-                                                          : qsTr("Could not rename the controller."), "warning")
+                if (status === "invalid")
+                    Notifications.show(qsTr("That name does not work"), "warning", "", "", qsTr("Try another."))
+                else
+                    Notifications.show(qsTr("Could not rename the controller"), "warning")
             }
         }
     }

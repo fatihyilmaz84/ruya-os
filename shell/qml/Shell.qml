@@ -801,7 +801,7 @@ FocusScope {
         function onDone(action, ok) {
             if (!ok)
                 Notifications.show(qsTr("Could not %1").arg(action === "suspend" ? qsTr("suspend")
-                                   : action === "restart" ? qsTr("restart") : qsTr("power off")), "error")
+                                   : action === "restart" ? qsTr("restart") : qsTr("power off")), "error")   // toast-ok: a fixed verb
         }
     }
 
@@ -810,7 +810,7 @@ FocusScope {
     Connections {
         target: Audio
         function onOutputSwitched() {
-            Notifications.show(qsTr("Sound moved to %1").arg(Audio.defaultSinkName), "info")
+            Notifications.showNamed(NamedToasts.soundMovedTo, Audio.defaultSinkName, "info")
         }
     }
 
@@ -818,7 +818,7 @@ FocusScope {
     Connections {
         target: Update
         function onStagedReady(version) {
-            Notifications.show(qsTr("Update ready. Restart to finish."), "info", "", "download_done", "",
+            Notifications.show(qsTr("Update ready"), "info", "", "download_done", qsTr("Restart to finish."),
                                { source: "updates", actions: [{ id: "restart", label: qsTr("Restart now") }] })
         }
     }
@@ -1041,7 +1041,7 @@ FocusScope {
         }
         function onStopFinished(instance, status) {
             if (status !== "ok" && status !== "unknown-instance")
-                Notifications.show(qsTr("The game could not be closed. Try again."), "error")
+                Notifications.show(qsTr("The game could not be closed"), "error", "", "", NamedToasts.tryAgain)
             if (status !== "ok")                // nothing is closing (T-458): "unknown-instance" is that nothing runs
                 root.stopRefused(instance)
         }
@@ -1063,7 +1063,7 @@ FocusScope {
             root.closeEnded(instance, appId, reason)
             if (reason !== "crashed" && reason !== "launch-failed")
                 return
-            Notifications.showNamed(reason === "crashed" ? NamedToasts.stoppedUnexpectedly : NamedToasts.couldNotStart,
+            Notifications.showNamed(reason === "crashed" ? NamedToasts.crashed : NamedToasts.couldNotStart,
                                     title, "error", "", "", NamedToasts.tryAgain,
                                     { urgency: "critical" })      // the game is gone: nothing to interrupt (RUY-413)
         }
@@ -1309,7 +1309,7 @@ FocusScope {
             const st = root.closeState
             const title = st && st.instance === instance ? st.title : ""
             if (title !== "")
-                Notifications.showNamed(NamedToasts.couldNotForceQuit, title, "error")
+                Notifications.showNamed(NamedToasts.couldNotStop, title, "error")
             else
                 Notifications.show(qsTr("Could not force quit the game"), "error")
             if (st && st.instance === instance)
@@ -1483,7 +1483,7 @@ FocusScope {
     function switchToApp(appId) {
         const record = windowOf(appId)
         if (!record) {                  // running, but its window has not come (T-467): the Hub stays
-            Notifications.showNamed(NamedToasts.noWindowYet, titleOfApp(appId), "info")
+            Notifications.showNamed(NamedToasts.notReady, titleOfApp(appId), "info")
             return
         }
         focusApp(record.item)           // the menu is open: the focus moves when it closes
@@ -2430,7 +2430,7 @@ FocusScope {
         target: Library
         function onInstallationCallFinished(call, status) {
             if (status !== "ok" && call !== "SetPreferredInstallation")
-                Notifications.showNamed(NamedToasts.couldNotChange, root.installationTitle,
+                Notifications.showNamed(NamedToasts.notChanged, root.installationTitle,
                                         "error", "", "", NamedToasts.tryAgain)
         }
     }
@@ -2498,7 +2498,7 @@ FocusScope {
         if (status !== "ok") {
             Sfx.error()
             // A .play game that runs (Play's running-app guard, RUY-1265) says what to do first.
-            Notifications.showNamed(NamedToasts.couldNotUninstall, run.title, "error", "", "",
+            Notifications.showNamed(NamedToasts.notRemoved, run.title, "error", "", "",
                                     status === "app-running" ? PlayCopy.jobStatusText(status, "", "remove") : NamedToasts.tryAgain)
             return
         }
@@ -2526,7 +2526,7 @@ FocusScope {
         delete runs[appId]
         rollbackRuns = runs
         if (status === "ok") {
-            Notifications.show(PlayCopy.rolledBackToast(run.version), "success", "", "", Notifications.named(run.name))
+            Notifications.showNamed(NamedToasts.rolledBackTo, run.version, "success", "", "", Notifications.named(run.name))
         } else {
             Sfx.error()
             Notifications.show(PlayCopy.notRolledBackToast(), "error", "", "", PlayCopy.rollbackStatusText(status))
@@ -3301,7 +3301,7 @@ FocusScope {
         target: SoundThemes
         function onActiveChanged() {
             if (SoundThemes.selectedBroken)
-                Notifications.show(qsTr("The chosen sound theme can't be used. The standard one plays instead."), "warning")
+                Notifications.show(qsTr("The chosen sound theme can't be used"), "warning", "", "", qsTr("The standard one plays instead."))
         }
     }
 

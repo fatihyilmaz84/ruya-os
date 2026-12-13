@@ -437,7 +437,7 @@ Item {
             compare(Session.running.length, 1, "the game is still listed")
             // Accept on the card: only a toast, no resume and no launch.
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Turbo Racer is still closing"), 2000)
+            tryVerify(() => toastTexts().includes("Turbo Racer is closing"), 2000)
             verify(!app.activeFocus, "the window was not brought back")
             verify(!tc.shell.appOpen)
             compare(launchedSpy.count, 1, "no new launch")
@@ -450,7 +450,7 @@ Item {
             compare(find("heroBlock").primaryText, "Closing…")
             verify(find("homePlay").dimmed, "Closing… looks unavailable (dimmed), yet keeps the focus")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Turbo Racer is still closing"), 2000)
+            tryVerify(() => toastTexts().includes("Turbo Racer is closing"), 2000)
             verify(!tc.shell.appOpen)
             compare(launchedSpy.count, 1)
             // AppExited: the pill becomes nothing.
@@ -554,7 +554,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(killedSpy, "count", 1)
             compare(killedSpy.signalArguments[0][1], "not-allowed")
-            tryVerify(() => toastTexts().includes("Could not force quit Turbo Racer"), 2000)
+            tryVerify(() => toastTexts().includes("Could not stop Turbo Racer"), 2000)
             compare(Notifications.model.get(0).kind, "error")
             tryVerify(() => !tc.shell.closingScreen, 2000, "Home")
             tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it")
@@ -657,7 +657,7 @@ Item {
             tryCompare(splash, "shown", false)
             tryCompare(Notifications.model, "count", 1)
             const toast = Notifications.model.get(0)
-            compare(toast.text, "Crashy stopped unexpectedly")
+            compare(toast.text, "Crashy crashed")
             compare(toast.kind, "error")
             tryVerify(() => find("homePlay").activeFocus, 2000, "focus is back on Play")
             verify(!tc.shell.appOpen)
@@ -674,7 +674,7 @@ Item {
             tryCompare(exitedSpy, "count", 1, 3000)
             tryCompare(Notifications.model, "count", 1)
             // The launch is over, so the name is the app's own: the library or the store do not know "crashy".
-            compare(Notifications.model.get(0).text, "crashy stopped unexpectedly")
+            compare(Notifications.model.get(0).text, "crashy crashed")
             compare(Notifications.model.get(0).kind, "error")
             verify(tc.shell.appOpen, "an error toast over the app does not take it away")
             tc.shell.removeApp(app)                          // the compositor drops the dead window

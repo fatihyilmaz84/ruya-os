@@ -213,7 +213,7 @@ Item {
 
             goTo("to:org.example.Puzzle")                    // no window yet: says so, the Hub stays
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().some(t => t.endsWith("has no window yet")), 2000)
+            tryVerify(() => toastTexts().some(t => t.endsWith("is not ready")), 2000)
             verify(find("systemPanel").open, "the Hub stays open")
             verify(find("quickMenuItem_to:org.example.Puzzle").focused)
             compare(Session.mockCalls().filter(c => c.startsWith("stop")), [], "nothing harmful happened")

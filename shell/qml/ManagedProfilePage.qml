@@ -85,7 +85,7 @@ Page {
                         body.report(qsTr("Profile renamed."), false)
                         Notifications.show(qsTr("Profile renamed"), "success")
                     } else {
-                        Notifications.show(qsTr("Profile “%1” deleted").arg(body.manageFlow.targetName), "success")
+                        Notifications.showNamed(NamedToasts.profileDeleted, body.manageFlow.targetName, "success")
                     }
                 } else {
                     Sfx.back()

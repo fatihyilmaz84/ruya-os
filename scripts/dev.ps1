@@ -1353,6 +1353,15 @@ function Test-RegexAnchors {
     Record "regex anchor lint self-test (a hit, a marked line, one-sided anchors)" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-toast-titles.ps1 (shared with CI): a toast about a name goes through showNamed, a title has no full stop (RUY-1712).
+function Test-ToastTitles {
+    Step "toast title lint (a title that names a thing is a NamedToasts format through showNamed; a title has no full stop, RUY-1712)"
+    & (Join-Path $PSScriptRoot "lint-toast-titles.ps1")
+    Record "toast title lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-toast-titles.ps1") -SelfTest
+    Record "toast title lint self-test (a title built with .arg, a full stop, a format of its own, a helper title with a stop: each found; marked calls, details, comments: not)" ($LASTEXITCODE -eq 0)
+}
+
 # The rules live in scripts\lint-app-table.ps1 (shared with CI): per-app launch behaviour is one table (RUY-1050, ADR-043).
 function Test-AppTable {
     Step "app table lint (the two retired per-app files stay gone: a per-app behaviour is a key in the apps table)"
@@ -1923,6 +1932,7 @@ function Test-ScriptSelfChecks {
     Test-QmlTypesGuard
     Test-SharedHomes
     Test-RegexAnchors
+    Test-ToastTitles
     Test-AppTable
     Test-PrivateState
     Test-FlatpakGlobal

@@ -167,16 +167,16 @@ Page {
             if (op === "inspect" && key === page.path) {
                 page.loading = false
                 Sfx.error()
-                Notifications.show(PlayCopy.methodStatusText(status), "error")
+                PlayCopy.showMethodRefused(status)
                 page.backRequested()
             } else if (op === "install" && key === page.path) {
                 page.requested = false
                 Sfx.error()
-                Notifications.show(PlayCopy.methodStatusText(status), "error")
+                PlayCopy.showMethodRefused(status)
                 Qt.callLater(page.focusMain)
             } else if (op === "cancel" && key === page.path) {
                 Sfx.error()
-                Notifications.show(PlayCopy.methodStatusText(status), "error")
+                PlayCopy.showMethodRefused(status)
             } else if (op === "remove" && key === page.appId) {
                 // Refused: the Shell toasts it (uninstallFinished); the page is no longer busy, so Remove is back.
                 Qt.callLater(page.focusMain)

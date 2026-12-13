@@ -231,7 +231,7 @@ Page {
             u: page.u
             label: qsTr("Confirm in menus")
             value: qsTr("Not available")
-            onActivated: Notifications.show(qsTr("%1: %2").arg(label).arg(value), "info")
+            onActivated: Notifications.show(qsTr("%1: %2").arg(label).arg(value), "info")   // toast-ok: the row's label and its value
         }
 
         // The note under the row: which buttons confirm and go back on this pad, after its setting
@@ -276,7 +276,7 @@ Page {
             u: page.u
             label: qsTr("Button layout in games")
             value: qsTr("Not available")
-            onActivated: Notifications.show(qsTr("%1: %2").arg(label).arg(value), "info")
+            onActivated: Notifications.show(qsTr("%1: %2").arg(label).arg(value), "info")   // toast-ok: the row's label and its value
         }
 
         // What games see of this pad's buttons (06 §7); hidden when a button is remapped away.

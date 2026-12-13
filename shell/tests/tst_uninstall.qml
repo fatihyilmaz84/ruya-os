@@ -529,7 +529,7 @@ Item {
             keyClick(Qt.Key_Menu)
             chooseUninstall()
             goAndPin("1234")
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Turbo Racer") >= 0, 5000)
+            tryVerify(() => toastTexts().indexOf("Turbo Racer was not removed") >= 0, 5000)
             verify(find("recentRow").activeFocus, "the focus stays on the item")
             compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
             verify(Library.items.some(i => i.id === "flatpak:org.example.Racer"))
@@ -703,10 +703,10 @@ Item {
             Play.mockSetRunning(tc.hopper, true)
             tc.shell.uninstallStarted(tc.hopper, { itemId: "flatpak:" + tc.hopper, surface: "recent", title: "Star Hopper", index: 0 })
             Play.remove(tc.hopper, true)
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Star Hopper") >= 0, 5000)
+            tryVerify(() => toastTexts().indexOf("Star Hopper was not removed") >= 0, 5000)
             let detail = ""
             for (let i = 0; i < Notifications.model.count; ++i) {
-                if (Notifications.model.get(i).text === "Could not uninstall Star Hopper")
+                if (Notifications.model.get(i).text === "Star Hopper was not removed")
                     detail = Notifications.model.get(i).detail
             }
             compare(detail, "Close the game to uninstall it.")

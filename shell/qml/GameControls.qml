@@ -506,12 +506,12 @@ QtObject {
             showRefusedToast(asked)
     }
 
-    // "Could not save the change", naming the pad when it is not the shown one (RUY-586).
+    // "Could not save the change", or "Not saved for <pad>" when the pad is not the shown one (RUY-586, RUY-1712).
     function showRefusedToast(forPadKey) {
         const id = String(forPadKey).split("/")[0]
         const other = forPadKey !== padKey ? ControllerPads.controllers().find(p => p.id === id) : null
         if (other)
-            Notifications.show(qsTr("Could not save the change for %1").arg(shortName(other.nameBase, other.nameTail)), "error", "", "", qsTr("Try again."))
+            Notifications.showNamed(NamedToasts.notSavedFor, shortName(other.nameBase, other.nameTail), "error", "", "", NamedToasts.tryAgain)
         else
             Notifications.show(qsTr("Could not save the change"), "error", "", "", qsTr("Try again."))
     }
@@ -779,7 +779,7 @@ QtObject {
     function shortName(name, tail) {
         const t = String(tail ?? "")
         const s = String(name ?? "").replace(/\s+Wireless Controller$/i, "")
-        return Notifications.named(s !== "" ? s : String(name ?? ""), 30 - t.length) + t
+        return Notifications.namedWithTail(s !== "" ? s : String(name ?? ""), t, 30)
     }
     // "PlayStation controllers" for Applies to; "" for a pad without a family.
     function familyControllers(family) {

@@ -1190,7 +1190,7 @@ Item {
                 grabImage(tc.shell).save(shotsDir + "/" + "112-game-page-play-rollback-progress-" + lang + ".png")
                 Play.mockPauseJobs(false)
                 tryVerify(() => !page().working, 15000)
-                tryVerify(() => toastWith(PlayCopy.rolledBackToast("1.2.0")) !== undefined, 5000)
+                tryVerify(() => toastWith(NamedToasts.rolledBackTo.replace("%1", "1.2.0")) !== undefined, 5000)
                 settle()
                 grabImage(tc.shell).save(shotsDir + "/" + "113-game-page-play-rollback-done-" + lang + ".png")
                 tc.shell.destroy()

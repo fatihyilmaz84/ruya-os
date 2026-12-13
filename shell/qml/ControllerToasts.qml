@@ -97,7 +97,7 @@ QtObject {
     // The name to show: the Bluetooth device's alias (what the user renamed it to) when the id is a
     // Bluetooth address, else the family's words, else the kernel's name.
     function displayName(id, name, family) {
-        return DeviceIcons.padName(id, name, family)
+        return DeviceIcons.padNameFit(id, name, family, 30)
     }
 
     // The battery of the pad that just connected, or -1.
@@ -127,15 +127,15 @@ QtObject {
             else if (w.transport === "usb")
                 parts.push(qsTr("USB"))
             toasts.connectedShown += 1
-            Notifications.show(qsTr("%1 connected").arg(name), "success", "", DeviceIcons.iconFor(deviceKind, w.family, w.model),
-                               parts.join(" · "), { source: "devices" })
+            Notifications.showNamed(NamedToasts.connected, name, "success", "", DeviceIcons.iconFor(deviceKind, w.family, w.model),
+                                    parts.join(" · "), { source: "devices" })
         } else {
             const used = shown[w.id] ? shown[w.id].used : false
             delete shown[w.id]
             if (used || !Bluetooth.inputPresent) {
                 toasts.disconnectedShown += 1
-                Notifications.show(qsTr("%1 disconnected").arg(displayName(w.id, w.name, w.family)), "info", "",
-                                   DeviceIcons.iconFor("controller", w.family, w.model), "", { source: "devices" })
+                Notifications.showNamed(NamedToasts.disconnected, displayName(w.id, w.name, w.family), "info", "",
+                                        DeviceIcons.iconFor("controller", w.family, w.model), "", { source: "devices" })
             }
         }
     }

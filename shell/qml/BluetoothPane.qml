@@ -84,9 +84,10 @@ SettingsPane {
         Qt.callLater(pane.ensureFocusedVisible)
     }
 
-    // The words for a failed operation: the one mapping the pairing screen shares (T-301).
-    function statusText(op, status) {
-        return BluetoothText.statusText(op, status, "device")
+    // A toast about a failed operation: the words the pairing screen shares (T-301), the title with the next step under it.
+    function showFailure(op, status) {
+        const t = BluetoothText.toast(op, status, "device")
+        Notifications.show(t.title, "warning", "", "", t.detail)
     }
 
     // "Pair again" (a paired device that is not bonded): the device being repaired, "" if none. Forget
@@ -128,7 +129,7 @@ SettingsPane {
                 Bluetooth.pair(id)
         } else if (repairScanSeen && !Bluetooth.discovering) {
             endRepair()                        // the scan ended and it was not found
-            Notifications.show(qsTr("Could not find it. Put the device in pairing mode and try again."), "warning")
+            Notifications.show(qsTr("Could not find it"), "warning", "", "", qsTr("Put the device in pairing mode and try again."))
         } else if (Bluetooth.discovering) {
             repairScanSeen = true
         }
@@ -187,7 +188,7 @@ SettingsPane {
             if (op === "forget" && id === pane.repairId) {
                 if (status !== "ok") {
                     pane.endRepair()
-                    Notifications.show(BluetoothText.statusText("pair", status, "device"), "warning")
+                    pane.showFailure("pair", status)
                     return
                 }
                 Bluetooth.startScan()          // the device is gone from the list: find it again
@@ -195,7 +196,7 @@ SettingsPane {
             }
             if (op === "scan" && status !== "ok" && pane.repairId !== "") {
                 pane.endRepair()               // the scan that should find it again did not start
-                Notifications.show(BluetoothText.statusText("pair", status, "device"), "warning")
+                pane.showFailure("pair", status)
                 return
             }
             if (op === "power") {
@@ -203,8 +204,10 @@ SettingsPane {
                 return
             }
             if (op === "controller-pairing" && status !== "ok" && status !== "busy") {
-                Notifications.show(status === "unavailable" ? BluetoothText.unavailableText()
-                                                            : qsTr("Could not start looking for controllers."), "warning")
+                if (status === "unavailable")
+                    pane.showFailure("pair", status)
+                else
+                    Notifications.show(qsTr("Could not start looking for controllers"), "warning")
                 return
             }
             if (op === "rename")
@@ -217,7 +220,7 @@ SettingsPane {
             }
             if (op === "forget" || op === "scan" || op === "controller-pairing" || status === "ok")
                 return
-            Notifications.show(pane.statusText(op, status), "warning")
+            pane.showFailure(op, status)
         }
         function onControllerRejected() {
             if (pane.visible)

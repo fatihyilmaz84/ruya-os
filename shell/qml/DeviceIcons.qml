@@ -171,7 +171,7 @@ QtObject {
         const full = padName(id, name, family)
         if (tail === "" || !full.endsWith(tail))
             return Notifications.named(full, max)
-        return Notifications.named(full.slice(0, full.length - tail.length), max - tail.length) + tail
+        return Notifications.namedWithTail(full.slice(0, full.length - tail.length), tail, max)
     }
 
     // A pad's name without a number: the alias of the Bluetooth device with that address, else the family's

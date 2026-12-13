@@ -76,6 +76,15 @@ Item {
             return out
         }
 
+        // The detail line of the toast with this title ("" when there is none or no such toast).
+        function toastDetail(title) {
+            for (let i = 0; i < Notifications.model.count; ++i) {
+                if (Notifications.model.get(i).text === title)
+                    return Notifications.model.get(i).detail
+            }
+            return ""
+        }
+
         function openBluetoothPane() {
             keyClick(Qt.Key_Up)                          // the section nav
             for (let i = 0; i < 5; ++i)
@@ -421,15 +430,15 @@ Item {
             scan()
             goTo("btDev_bt-flaky")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Pairing failed. Put the device in pairing mode and try again."),
-                      2000, "the message is shown")
+            tryVerify(() => toastTexts().includes("Pairing failed"), 2000, "the message is shown")
+            compare(toastDetail("Pairing failed"), "Put the device in pairing mode and try again.")
             verify(!device("bt-flaky").paired)
             tryCompare(find("btDev_bt-flaky"), "value", "Not paired")
             tryVerify(() => find("btDev_bt-flaky").activeFocus, 2000, "focus stays on the row")
 
             goTo("btDev_bt-sleepy")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("The device did not answer."), 2000)
+            tryVerify(() => toastTexts().includes("The device did not answer"), 2000)
             tryVerify(() => find("btDev_bt-sleepy").activeFocus, 2000, "focus stays on the row")
         }
 
@@ -456,14 +465,14 @@ Item {
         function test_failed_disconnect_says_so() {
             openBluetoothPane()
             Bluetooth.disconnectDevice("bt-nobody-paired")   // unknown device
-            tryVerify(() => toastTexts().includes("That device is no longer available."), 2000)
+            tryVerify(() => toastTexts().includes("That device is no longer available"), 2000)
             clearToasts()
             scan()
             Bluetooth.disconnectDevice("bt-flaky")       // found but not paired: the mock answers "failed"
             tryVerify(() => answerFor("disconnect", "bt-flaky") !== undefined, 2000)
             compare(answerFor("disconnect", "bt-flaky").status, "failed")
-            tryVerify(() => toastTexts().includes("Could not disconnect."), 2000, "the disconnect message")
-            verify(!toastTexts().includes("Could not connect."))
+            tryVerify(() => toastTexts().includes("Could not disconnect"), 2000, "the disconnect message")
+            verify(!toastTexts().includes("Could not connect"))
         }
 
         function test_connect_and_disconnect() {
@@ -611,7 +620,8 @@ Item {
             Bluetooth.mockSetSilent("bt-pad-old", true)
             tryCompare(find("btDev_bt-pad-old"), "value", "Not fully paired")
             optionOf("bt-pad-old", "repair")
-            tryVerify(() => toastTexts().includes("Could not find it. Put the device in pairing mode and try again."), 3000)
+            tryVerify(() => toastTexts().includes("Could not find it"), 3000)
+            compare(toastDetail("Could not find it"), "Put the device in pairing mode and try again.")
             compare(Bluetooth.mockPairCalls(), 0, "nothing to pair")
             verify(device("bt-pad-old") === undefined, "it is gone from the list")
             tryVerify(() => find("paneBluetooth").activeFocus, 2000, "focus stays in the pane")
@@ -644,14 +654,18 @@ Item {
                 "invalid": ["Could not pair the device.", "Could not pair the controller."]
             }
             for (const status in words) {
-                compare(pane.statusText("pair", status), words[status][0], "the pane, " + status)
                 compare(onb.reasonText(status), words[status][1], "the pairing screen, " + status)
                 compare(BluetoothText.statusText("pair", status, "device"), words[status][0])
                 compare(BluetoothText.statusText("pair", status, "controller"), words[status][1])
             }
-            compare(pane.statusText("connect", "failed"), "Could not connect.")
-            compare(pane.statusText("disconnect", "failed"), "Could not disconnect.")
-            compare(pane.statusText("connect", "unavailable"), onb.reasonText("unavailable"), "the same words where they do not name the device")
+            compare(BluetoothText.statusText("connect", "failed", "device"), "Could not connect.")
+            compare(BluetoothText.statusText("disconnect", "failed", "device"), "Could not disconnect.")
+            compare(BluetoothText.statusText("connect", "unavailable", "device"), onb.reasonText("unavailable"), "the same words where they do not name the device")
+            // The toast splits the same words into a title with no full stop and the next step under it (04 section 6).
+            compare(BluetoothText.toast("pair", "pairing-failed", "device").title, "Pairing failed")
+            compare(BluetoothText.toast("pair", "pairing-failed", "device").detail, "Put the device in pairing mode and try again.")
+            compare(BluetoothText.toast("pair", "timeout", "controller").title, "The controller did not answer")
+            compare(BluetoothText.toast("pair", "timeout", "controller").detail, "")
         }
 
         // T-300: DeviceIcons.plain (QML) and pairing::is_format_char (Rust) strip the same characters, and
@@ -686,12 +700,13 @@ Item {
         function test_a_name_the_service_refuses_says_so() {
             openBluetoothPane()
             Bluetooth.rename("bt-pad-old", "   ")
-            tryVerify(() => toastTexts().includes("That name does not work. Try another."), 2000)
+            tryVerify(() => toastTexts().includes("That name does not work"), 2000)
+            compare(toastDetail("That name does not work"), "Try another.")
             Bluetooth.rename("bt-pad-old", "a" + String.fromCharCode(7) + "b")      // a control character
             tryVerify(() => host.answers.filter(a => a.op === "rename" && a.status === "invalid").length === 2, 2000)
             Bluetooth.rename("bt-flaky", "Pad")                                      // found, not paired
             Bluetooth.rename("nope", "Pad")
-            tryVerify(() => toastTexts().includes("Could not rename the controller."), 2000)
+            tryVerify(() => toastTexts().includes("Could not rename the controller"), 2000)
             compare(device("bt-pad-old").name, "Retro Pad")
         }
 
@@ -847,15 +862,16 @@ Item {
             Bluetooth.mockSetName("bt-soundbar", "Living room bar")
             tryVerify(() => device("bt-soundbar").name === "Living room bar", 2000)
             Bluetooth.batteryLow("bt-soundbar", "upower-id-7", 10, "other", "")
-            tryVerify(() => toastTexts().includes("Living room bar: battery low (10%)"), 2000)
+            tryVerify(() => toastTexts().includes("Living room bar battery low"), 2000)
+            compare(toastDetail("Living room bar battery low"), "10% left")
             compare(toastTexts().filter(t => t.includes("upower-id-7")).length, 0)
             Bluetooth.mockTwoPads()
             tryVerify(() => Bluetooth.devices.length === 5, 2000)
             Bluetooth.batteryLow("AA:00:00:00:00:05", "Wireless Controller", 9, "controller", "playstation")
-            tryVerify(() => toastTexts().includes("Wireless Controller (00:05): battery low (9%)"), 2000)
+            tryVerify(() => toastTexts().includes("Wireless Controller (00:05) battery low"), 2000)
             // A device the list does not know keeps the name it came with.
             Bluetooth.batteryLow("AA:FF:FF:FF:FF:FF", "Stranger", 9, "other", "")
-            tryVerify(() => toastTexts().includes("Stranger: battery low (9%)"), 2000)
+            tryVerify(() => toastTexts().includes("Stranger battery low"), 2000)
         }
 
         // RUY-21: the main adapter is off and another one is on: the words name the adapter, "Bluetooth is off"
@@ -875,7 +891,8 @@ Item {
             compare(BluetoothText.statusText("pair", "unavailable", "device"), "hci1 is off. Bluetooth uses hci0.")
             clearToasts()
             Bluetooth.startControllerPairing()
-            tryVerify(() => toastTexts().includes("hci1 is off. Bluetooth uses hci0."), 2000)
+            tryVerify(() => toastTexts().includes("hci1 is off"), 2000)
+            compare(toastDetail("hci1 is off"), "Bluetooth uses hci0.")
             Bluetooth.mockReset()
             tryCompare(Bluetooth, "primaryAdapterOff", "")
             compare(BluetoothText.statusText("pair", "unavailable", "device"), "Bluetooth is off.")
@@ -917,7 +934,7 @@ Item {
             compare(lowSpy.count, 0, "16 % is not low")
             Bluetooth.mockSetBattery("bt-soundbar", 15)   // exactly the limit: low, like the status cluster's alert
             tryCompare(lowSpy, "count", 1)
-            tryVerify(() => toastTexts().includes("Soundbar: battery low (15%)"), 2000)
+            tryVerify(() => toastTexts().includes("Soundbar battery low"), 2000)
             Bluetooth.mockSetBattery("bt-soundbar", 14)
             Bluetooth.mockSetBattery("bt-soundbar", 12)
             tryVerify(() => device("bt-soundbar").battery === 12)
@@ -1194,7 +1211,8 @@ Item {
             tryCompare(lowSpy, "count", 1)
             compare(lowSpy.signalArguments[0][3], "headset", "the signal says what the device is")
             compare(lowSpy.signalArguments[0][4], "", "and its family")
-            tryVerify(() => toastTexts().includes("WH-1000XM4: battery low (12%)"), 2000)
+            tryVerify(() => toastTexts().includes("WH-1000XM4 battery low"), 2000)
+            compare(toastDetail("WH-1000XM4 battery low"), "12% left")
             tryVerify(() => find("toastIcon") !== null && find("toastIcon").visible, 2000)
             compare(find("toastIcon").name, "headphones")
             compare(Notifications.model.get(0).iconName, "headphones")
