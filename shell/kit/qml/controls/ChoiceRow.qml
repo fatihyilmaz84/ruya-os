@@ -32,7 +32,7 @@ SettingControl {
     signal blocked()
 
     accessibleValue: currentLabel
-    hintKind: "choice"      // a dimmed row shows Back only (`shownHints`, RUY-1709)
+    hintKind: "choice"      // a dimmed row shows Back only (ControlState.resolveHints, ADR-054)
     trailingWidth: valueLabel.implicitWidth + (arrowsShown ? 2 * (circle + Theme.spaceXs * u) : 0)
     Accessible.role: Accessible.ComboBox
 

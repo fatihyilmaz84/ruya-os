@@ -47,6 +47,9 @@ SettingControl {
     signal activated()
     // Start, a long A, or A on a row that `acceptOpensOptions`: the pane asks the Shell to open the menu.
     signal optionsRequested()
+    // A on a dimmed row that `acceptOpensOptions` (RUY-1719): A opens no menu and says so (a reason is its owner's); the
+    // hint bar names no A (ControlState.resolveHints). Any other dimmed row emits `activated()`, and its owner says why.
+    signal blocked()
 
     flat: isFact || isMessage
     primary: isAction && emphasis === "primary"
@@ -177,7 +180,7 @@ SettingControl {
         if (isFact)
             return
         if (acceptOpensOptions && hasOptions)
-            ControlState.once(event, optionsRequested)      // the Shell plays the select sound
+            ControlState.once(event, dimmed ? blocked : optionsRequested)      // the Shell plays the select sound
         else if (!(holdsAccept && hold.press(event)))
             ControlState.once(event, accept)
     }

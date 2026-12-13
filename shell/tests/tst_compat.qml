@@ -415,7 +415,7 @@ Item {
             keyClick(Qt.Key_Right)
             compare(runner.currentLabel, "Not available")
             verify(runner.activeFocus, "Left and Right stay on the row")
-            compare(find("page_playCompatibility").hints.map(h => h.action + " " + h.text).join("|"), "back Back",
+            compare(tc.shell.hintList.map(h => h.action + " " + h.text).join("|"), "back Back",
                     "a dimmed row names no A (RUY-1709): no Select, no Change, no Next")
             compare(tc.shell.currentPage, "playCompatibility")
             compare(toasts().length, before, "no notice for Left and Right")

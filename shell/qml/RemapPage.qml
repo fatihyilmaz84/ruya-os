@@ -75,7 +75,7 @@ Page {
         signal activated()
 
         accessibleValue: targetName
-        // Back only while the pad is gone (the row is dimmed, `shownHints`).
+        // Back only while the pad is gone (the row is dimmed, ControlState.resolveHints).
         hints: [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
         trailingWidth: valueRow.width + Theme.spaceS * u
 

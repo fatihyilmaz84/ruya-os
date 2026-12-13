@@ -1005,7 +1005,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/27-settings-storage-scan-partial.png")
         }
 
-        function shownHints() { return find("paneStorage").hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|") }
+        function shownHints() { return ControlState.resolveHints(host.Window.activeFocusItem, find("paneStorage").hints).map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|") }
 
         // A row that does nothing on Accept says so: the hint bar offers Back only, and Accept is silent.
         function test_scan_rows_offer_back_only_and_accept_does_nothing() {
