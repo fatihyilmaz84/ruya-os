@@ -360,7 +360,7 @@ Item {
             tryCompare(answerSpy, "count", n + 1)
             compare(answerSpy.signalArguments[n][1], "invalid")
             tryVerify(() => Notifications.model.count > 0)
-            compare(Notifications.model.get(0).text, "Could not change Turbo Racer")
+            compare(Notifications.model.get(0).text, "Turbo Racer was not changed")
             compare(Notifications.model.get(0).detail, "Try again.", "the next step is the detail line")
             focusOnTheCard()
         }
@@ -461,7 +461,7 @@ Item {
             const n = answerSpy.count
             keyClick(Qt.Key_Return)
             tryVerify(() => Notifications.model.count > 0, 2000, "Accept says why")
-            compare(Notifications.model.get(0).text, "Close the game to change this.")
+            compare(Notifications.model.get(0).text, "Close the game to change this")
             verify(!picker() || !picker().shown, "no picker")
             verify(playWithRow().activeFocus)
             Session.mockReset()

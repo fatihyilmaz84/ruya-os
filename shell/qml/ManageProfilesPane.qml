@@ -137,7 +137,7 @@ ProfilePaneBase {
                 pane.newUsePin = false
                 pane.adding = false
                 pane.report(qsTr("Profile “%1” created.").arg(created), false)
-                Notifications.show(qsTr("Profile “%1” created").arg(created), "success")
+                Notifications.showNamed(NamedToasts.profileCreated, created, "success")
                 addRow.forceActiveFocus()
                 pane.ensureFocusedVisible()
             } else {

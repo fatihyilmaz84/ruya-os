@@ -346,7 +346,7 @@ Item {
             tryVerify(() => find("zoneCities").activeFocus)
             keyClick(Qt.Key_Return)                         // UTC again
             tryVerify(() => !find("zonePicker").shown, 2000)
-            tryVerify(() => Notifications.model.count > 0 && Notifications.model.get(0).text === "Only an admin can do this.")
+            tryVerify(() => Notifications.model.count > 0 && Notifications.model.get(0).text === "Only an admin can do this")
             compare(TimeZone.timezone, "UTC")
             tryVerify(() => find("rowTimezone").activeFocus, 2000, "focus is back on the row")
         }

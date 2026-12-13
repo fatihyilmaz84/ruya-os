@@ -967,12 +967,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AudioPane</name>
     <message>
-        <location filename="../qml/AudioPane.qml" line="+181"/>
-        <source>Sound theme: %1</source>
-        <translation>Sound theme: %1</translation>
-    </message>
-    <message>
-        <location line="-90"/>
+        <location filename="../qml/AudioPane.qml" line="+91"/>
         <source>The console keeps up to %1 sound themes. Delete one first, or copy over one with the same name to replace it.</source>
         <translation>The console keeps up to %1 sound themes. Delete one first, or copy over one with the same name to replace it.</translation>
     </message>
@@ -1203,20 +1198,25 @@ This can&apos;t be undone.</translation>
         <translation>Forget %1</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>That name does not work. Try another.</source>
-        <translation>That name does not work. Try another.</translation>
+        <location line="+20"/>
+        <source>That name does not work</source>
+        <translation>That name does not work</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Could not rename the controller.</source>
-        <translation>Could not rename the controller.</translation>
+        <location line="+0"/>
+        <source>Try another.</source>
+        <translation>Try another.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Could not rename the controller</source>
+        <translation>Could not rename the controller</translation>
     </message>
 </context>
 <context>
     <name>BluetoothPane</name>
     <message>
-        <location filename="../qml/BluetoothPane.qml" line="+139"/>
+        <location filename="../qml/BluetoothPane.qml" line="+140"/>
         <source>Pairing…</source>
         <translation>Pairing…</translation>
     </message>
@@ -1236,22 +1236,17 @@ This can&apos;t be undone.</translation>
         <translation>Connected</translation>
     </message>
     <message>
-        <location line="+123"/>
+        <location line="+125"/>
         <source>Pair a new controller</source>
         <translation>Pair a new controller</translation>
     </message>
     <message>
-        <location line="-124"/>
+        <location line="-126"/>
         <source>Paired</source>
         <translation>Paired</translation>
     </message>
     <message>
-        <location line="-14"/>
-        <source>Could not find it. Put the device in pairing mode and try again.</source>
-        <translation>Could not find it. Put the device in pairing mode and try again.</translation>
-    </message>
-    <message>
-        <location line="+12"/>
+        <location line="-2"/>
         <source>Not fully paired</source>
         <translation>Not fully paired</translation>
     </message>
@@ -1276,9 +1271,19 @@ This can&apos;t be undone.</translation>
         <translation>Pair %1</translation>
     </message>
     <message>
-        <location line="+41"/>
-        <source>Could not start looking for controllers.</source>
-        <translation>Could not start looking for controllers.</translation>
+        <location line="-35"/>
+        <source>Could not find it</source>
+        <translation>Could not find it</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Put the device in pairing mode and try again.</source>
+        <translation>Put the device in pairing mode and try again.</translation>
+    </message>
+    <message>
+        <location line="+78"/>
+        <source>Could not start looking for controllers</source>
+        <translation>Could not start looking for controllers</translation>
     </message>
     <message>
         <location line="+17"/>
@@ -1344,94 +1349,105 @@ This can&apos;t be undone.</translation>
 <context>
     <name>BluetoothText</name>
     <message>
-        <location filename="../qml/BluetoothText.qml" line="+53"/>
-        <source>Pairing failed. Put the controller in pairing mode again.</source>
-        <translation>Pairing failed. Put the controller in pairing mode again.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Pairing failed. Put the device in pairing mode and try again.</source>
-        <translation>Pairing failed. Put the device in pairing mode and try again.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The controller did not answer.</source>
-        <translation>The controller did not answer.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>The device did not answer.</source>
-        <translation>The device did not answer.</translation>
-    </message>
-    <message>
-        <location line="-10"/>
-        <source>Bluetooth is off.</source>
-        <translation>Bluetooth is off.</translation>
-    </message>
-    <message>
-        <location line="-25"/>
+        <location filename="../qml/BluetoothText.qml" line="+21"/>
         <source>The USB adapter</source>
-        <extracomment>Starts the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the USB adapter is the SUBJECT, the one that is off (capital T).</extracomment>
+        <extracomment>Starts the toast title &quot;%1 is off&quot;: the USB adapter is the SUBJECT, the one that is off (capital T).</extracomment>
         <translation>The USB adapter</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>the USB adapter</source>
-        <extracomment>Ends the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the USB adapter is the OBJECT, the one in use (lower-case t).</extracomment>
+        <extracomment>Ends the line &quot;Bluetooth uses %1.&quot; under the toast: the USB adapter is the OBJECT, the one in use (lower-case t).</extracomment>
         <translation>the USB adapter</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>The built-in adapter</source>
-        <extracomment>Starts the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the built-in adapter is the SUBJECT, the one that is off (capital T).</extracomment>
+        <extracomment>Starts the toast title &quot;%1 is off&quot;: the built-in adapter is the SUBJECT, the one that is off (capital T).</extracomment>
         <translation>The built-in adapter</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>the built-in adapter</source>
-        <extracomment>Ends the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the built-in adapter is the OBJECT, the one in use (lower-case t).</extracomment>
+        <extracomment>Ends the line &quot;Bluetooth uses %1.&quot; under the toast: the built-in adapter is the OBJECT, the one in use (lower-case t).</extracomment>
         <translation>the built-in adapter</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>%1 is off. Bluetooth uses %2.</source>
-        <extracomment>A toast. %1: the adapter that is off (&quot;The USB adapter&quot;, or a name such as &quot;hci1&quot;), %2: the one in use (&quot;the built-in adapter&quot; or &quot;hci0&quot;). Names such as hci0 stay as they are.</extracomment>
-        <translation>%1 is off. Bluetooth uses %2.</translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>That keyboard was not confirmed.</source>
-        <translation>That keyboard was not confirmed.</translation>
+        <location line="+13"/>
+        <source>%1 is off</source>
+        <extracomment>A toast title. %1: the adapter that is off (&quot;The USB adapter&quot;, or a name such as &quot;hci1&quot;). Names such as hci0 stay as they are.</extracomment>
+        <translation>%1 is off</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>The controller went away.</source>
-        <translation>The controller went away.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>That device is no longer available.</source>
-        <translation>That device is no longer available.</translation>
+        <source>Bluetooth uses %1.</source>
+        <extracomment>The line under &quot;%1 is off&quot;. %1: the adapter in use (&quot;the built-in adapter&quot; or &quot;hci0&quot;).</extracomment>
+        <translation>Bluetooth uses %1.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <source>Could not pair the controller.</source>
-        <translation>Could not pair the controller.</translation>
+        <source>Bluetooth is off</source>
+        <translation>Bluetooth is off</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <source>Could not pair the device.</source>
-        <translation>Could not pair the device.</translation>
+        <location line="+19"/>
+        <source>Pairing failed</source>
+        <translation>Pairing failed</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Could not disconnect.</source>
-        <translation>Could not disconnect.</translation>
+        <source>Put the controller in pairing mode again.</source>
+        <translation>Put the controller in pairing mode again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Put the device in pairing mode and try again.</source>
+        <translation>Put the device in pairing mode and try again.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The controller did not answer</source>
+        <translation>The controller did not answer</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Could not connect.</source>
-        <translation>Could not connect.</translation>
+        <source>The device did not answer</source>
+        <translation>The device did not answer</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>That keyboard was not confirmed</source>
+        <translation>That keyboard was not confirmed</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The controller went away</source>
+        <translation>The controller went away</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>That device is no longer available</source>
+        <translation>That device is no longer available</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Could not pair the controller</source>
+        <translation>Could not pair the controller</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not pair the device</source>
+        <translation>Could not pair the device</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not disconnect</source>
+        <translation>Could not disconnect</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not connect</source>
+        <translation>Could not connect</translation>
     </message>
 </context>
 <context>
@@ -2300,16 +2316,6 @@ This can&apos;t be undone.</translation>
         <source>USB</source>
         <translation>USB</translation>
     </message>
-    <message>
-        <location line="+2"/>
-        <source>%1 connected</source>
-        <translation>%1 connected</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>%1 disconnected</source>
-        <translation>%1 disconnected</translation>
-    </message>
 </context>
 <context>
     <name>ControllersPane</name>
@@ -2944,8 +2950,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not save to the USB drive</translation>
     </message>
     <message>
-        <location line="-217"/>
-        <location line="+2"/>
+        <location line="-215"/>
         <location line="+28"/>
         <location line="+187"/>
         <location line="+36"/>
@@ -2958,12 +2963,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not save the change</translation>
     </message>
     <message>
-        <location line="-2"/>
-        <source>Could not save the change for %1</source>
-        <translation>Could not save the change for %1</translation>
-    </message>
-    <message>
-        <location line="-260"/>
+        <location line="-262"/>
         <source>Left stick</source>
         <translation>Left stick</translation>
     </message>
@@ -3113,8 +3113,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+5"/>
-        <source>Close the game to change this.</source>
-        <translation>Close the game to change this.</translation>
+        <source>Close the game to change this</source>
+        <translation>Close the game to change this</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -3231,8 +3231,13 @@ This can&apos;t be undone.</translation>
     <name>HubPause</name>
     <message>
         <location filename="../qml/HubPause.qml" line="+164"/>
-        <source>Could not resume the game. Open Ruya Hub and choose Resume.</source>
-        <translation>Could not resume the game. Open Ruya Hub and choose Resume.</translation>
+        <source>Could not resume the game</source>
+        <translation>Could not resume the game</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open Ruya Hub and choose Resume.</source>
+        <translation>Open Ruya Hub and choose Resume.</translation>
     </message>
 </context>
 <context>
@@ -3591,12 +3596,7 @@ This can&apos;t be undone.</translation>
         <translation>Profile “%1” created.</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Profile “%1” created</source>
-        <translation>Profile “%1” created</translation>
-    </message>
-    <message>
-        <location line="-56"/>
+        <location line="-55"/>
         <source>Profile “%1” deleted.</source>
         <translation>Profile “%1” deleted.</translation>
     </message>
@@ -3659,12 +3659,7 @@ This can&apos;t be undone.</translation>
         <translation>Profile renamed</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Profile “%1” deleted</source>
-        <translation>Profile “%1” deleted</translation>
-    </message>
-    <message>
-        <location line="+18"/>
+        <location line="+20"/>
         <source>PIN set</source>
         <translation>PIN set</translation>
     </message>
@@ -3709,8 +3704,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-56"/>
-        <source>The setting could not be kept. The previous one comes back when the time is up.</source>
-        <translation>The setting could not be kept. The previous one comes back when the time is up.</translation>
+        <source>The setting could not be kept</source>
+        <translation>The setting could not be kept</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The previous one comes back when the time is up.</source>
+        <translation>The previous one comes back when the time is up.</translation>
     </message>
     <message>
         <location line="+14"/>
@@ -3800,12 +3800,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>NamedToasts</name>
     <message>
-        <location filename="../qml/NamedToasts.qml" line="+10"/>
-        <source>%1 is still closing</source>
-        <translation>%1 is still closing</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location filename="../qml/NamedToasts.qml" line="+13"/>
         <source>%1 is busy</source>
         <translation>%1 is busy</translation>
     </message>
@@ -3815,45 +3810,54 @@ This can&apos;t be undone.</translation>
         <translation>%1 is running</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>%1 has no window yet</source>
-        <translation>%1 has no window yet</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>%1 could not start</source>
         <translation>%1 could not start</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>%1 stopped unexpectedly</source>
-        <translation>%1 stopped unexpectedly</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Could not close %1</source>
         <translation>Could not close %1</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Could not force quit %1</source>
-        <translation>Could not force quit %1</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>%1 did not close</source>
         <translation>%1 did not close</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Could not change %1</source>
+        <location line="-8"/>
+        <source>%1 is closing</source>
+        <translation>%1 is closing</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1 is not ready</source>
+        <comment>A running game or app whose window has not come yet</comment>
+        <translation>%1 is not ready</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 crashed</source>
+        <comment>A game or app that stopped on its own</comment>
+        <translation>%1 crashed</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Could not stop %1</source>
+        <comment>A game or app that did not quit when it was forced to</comment>
+        <translation>Could not stop %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 was not changed</source>
         <comment>A refused installation change; %1 is the game</comment>
-        <translation>Could not change %1</translation>
+        <translation>%1 was not changed</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Could not uninstall %1</source>
-        <translation>Could not uninstall %1</translation>
+        <source>%1 was not removed</source>
+        <comment>An uninstall that failed; %1 is the game or app</comment>
+        <translation>%1 was not removed</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3864,6 +3868,57 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>%1 could not join</source>
         <translation>%1 could not join</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not saved for %1</source>
+        <comment>A refused controls save; %1 is the controller it was for</comment>
+        <translation>Not saved for %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 connected</source>
+        <comment>A controller, keyboard or other device was plugged in or paired</comment>
+        <translation>%1 connected</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 disconnected</source>
+        <translation>%1 disconnected</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 battery low</source>
+        <comment>A device&apos;s battery; %1 is the device</comment>
+        <translation>%1 battery low</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound moved to %1</source>
+        <comment>The sound output changed; %1 is the device</comment>
+        <translation>Sound moved to %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound theme: %1</source>
+        <comment>A sound theme was chosen; %1 is its name</comment>
+        <translation>Sound theme: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Rolled back to %1</source>
+        <comment>Toast: the rollback finished; %1 is the version</comment>
+        <translation>Rolled back to %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Profile %1 created</source>
+        <translation>Profile %1 created</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Profile %1 deleted</source>
+        <translation>Profile %1 deleted</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -4124,7 +4179,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+48"/>
         <source>%1 is in Notifications</source>
         <translation>%1 is in Notifications</translation>
     </message>
@@ -4736,7 +4791,52 @@ This can&apos;t be undone.</translation>
         <translation>Unsigned packages need developer mode. An admin can turn it on in Settings.</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="+15"/>
+        <source>Only an admin can install from USB</source>
+        <translation>Only an admin can install from USB</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another install is running</source>
+        <translation>Another install is running</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Try again when it ends.</source>
+        <translation>Try again when it ends.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The USB drive was removed</source>
+        <translation>The USB drive was removed</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Plug it in, then try again.</source>
+        <translation>Plug it in, then try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It&apos;s too late to cancel</source>
+        <translation>It&apos;s too late to cancel</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The install is finishing.</source>
+        <translation>The install is finishing.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Something went wrong</source>
+        <translation>Something went wrong</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Try again.</source>
+        <translation>Try again.</translation>
+    </message>
+    <message>
+        <location line="-26"/>
         <source>Close the game to roll it back.</source>
         <translation>Close the game to roll it back.</translation>
     </message>
@@ -4776,32 +4876,7 @@ This can&apos;t be undone.</translation>
         <translation>The install didn&apos;t finish. Try again.</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Only an admin can install from USB.</source>
-        <translation>Only an admin can install from USB.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Another install is running. Try again when it ends.</source>
-        <translation>Another install is running. Try again when it ends.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The USB drive was removed. Plug it in, then try again.</source>
-        <translation>The USB drive was removed. Plug it in, then try again.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>It&apos;s too late to cancel. The install is finishing.</source>
-        <translation>It&apos;s too late to cancel. The install is finishing.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Something went wrong. Try again.</source>
-        <translation>Something went wrong. Try again.</translation>
-    </message>
-    <message>
-        <location line="+12"/>
+        <location line="+31"/>
         <source>It can&apos;t be installed. Get a fresh copy from the developer.</source>
         <translation>It can&apos;t be installed. Get a fresh copy from the developer.</translation>
     </message>
@@ -4836,12 +4911,6 @@ This can&apos;t be undone.</translation>
         <location line="+7"/>
         <source>Roll back to %1</source>
         <translation>Roll back to %1</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Rolled back to %1</source>
-        <comment>Toast: the rollback finished</comment>
-        <translation>Rolled back to %1</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6493,17 +6562,7 @@ This can&apos;t be undone.</translation>
         <translation>power off</translation>
     </message>
     <message>
-        <location line="+17"/>
-        <source>Update ready. Restart to finish.</source>
-        <translation>Update ready. Restart to finish.</translation>
-    </message>
-    <message>
-        <location line="-8"/>
-        <source>Sound moved to %1</source>
-        <translation>Sound moved to %1</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+18"/>
         <location line="+13"/>
         <source>Restart now</source>
         <translation>Restart now</translation>
@@ -6563,7 +6622,22 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-1029"/>
+        <location line="-2272"/>
+        <source>Update ready</source>
+        <translation>Update ready</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Restart to finish.</source>
+        <translation>Restart to finish.</translation>
+    </message>
+    <message>
+        <location line="+223"/>
+        <source>The game could not be closed</source>
+        <translation>The game could not be closed</translation>
+    </message>
+    <message>
+        <location line="+1020"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -6645,8 +6719,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+208"/>
-        <source>The chosen sound theme can&apos;t be used. The standard one plays instead.</source>
-        <translation>The chosen sound theme can&apos;t be used. The standard one plays instead.</translation>
+        <source>The chosen sound theme can&apos;t be used</source>
+        <translation>The chosen sound theme can&apos;t be used</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The standard one plays instead.</source>
+        <translation>The standard one plays instead.</translation>
     </message>
     <message>
         <location line="-252"/>
@@ -6669,12 +6748,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+211"/>
-        <source>The game could not be closed. Try again.</source>
-        <translation>The game could not be closed. Try again.</translation>
-    </message>
-    <message>
-        <location line="+63"/>
+        <location line="+274"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Running app</translation>
@@ -7727,18 +7801,18 @@ This can&apos;t be undone.</translation>
     <name>SystemPane</name>
     <message>
         <location filename="../qml/SystemPane.qml" line="+168"/>
-        <location line="+342"/>
+        <location line="+345"/>
         <source>Beta</source>
         <translation>Beta</translation>
     </message>
     <message>
-        <location line="-342"/>
-        <location line="+341"/>
+        <location line="-345"/>
+        <location line="+344"/>
         <source>Stable</source>
         <translation>Stable</translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-339"/>
         <source>Last checked %1</source>
         <translation>Last checked %1</translation>
     </message>
@@ -7853,12 +7927,7 @@ This can&apos;t be undone.</translation>
         <translation>Time zone set to %1</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Could not change the time zone.</source>
-        <translation>Could not change the time zone.</translation>
-    </message>
-    <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>Pause games when Ruya Hub opens</source>
         <translation>Pause games when Ruya Hub opens</translation>
     </message>
@@ -7878,7 +7947,7 @@ This can&apos;t be undone.</translation>
         <translation>Allows unsigned packages. Only turn it on for games you trust.</translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+94"/>
         <source>Device health</source>
         <translation>Device health</translation>
     </message>
@@ -7888,15 +7957,13 @@ This can&apos;t be undone.</translation>
         <translation>No temperature sensors were found on this device.</translation>
     </message>
     <message>
-        <location line="-232"/>
+        <location line="-235"/>
         <location line="+8"/>
-        <location line="+76"/>
-        <location line="+48"/>
         <source>Only an admin can do this.</source>
         <translation>Only an admin can do this.</translation>
     </message>
     <message>
-        <location line="-337"/>
+        <location line="-213"/>
         <source>The console is warm. Nothing needs to be done.</source>
         <translation>The console is warm. Nothing needs to be done.</translation>
     </message>
@@ -7916,7 +7983,18 @@ This can&apos;t be undone.</translation>
         <translation>Language</translation>
     </message>
     <message>
-        <location line="+117"/>
+        <location line="+62"/>
+        <location line="+49"/>
+        <source>Only an admin can do this</source>
+        <translation>Only an admin can do this</translation>
+    </message>
+    <message>
+        <location line="-48"/>
+        <source>Could not change the time zone</source>
+        <translation>Could not change the time zone</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Updates</source>
         <translation>Updates</translation>
     </message>
@@ -7977,11 +8055,16 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+16"/>
-        <source>The console is running hot (%1). Effects are reduced.</source>
-        <translation>The console is running hot (%1). Effects are reduced.</translation>
+        <source>The console is running hot</source>
+        <translation>The console is running hot</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+1"/>
+        <source>%1 · Effects are reduced.</source>
+        <translation>%1 · Effects are reduced.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
         <source>The console is too hot</source>
         <translation>The console is too hot</translation>
     </message>
@@ -8042,12 +8125,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+32"/>
-        <source>%1: battery low (%2%)</source>
-        <translation>%1: battery low (%2%)</translation>
-    </message>
-    <message>
-        <location line="+11"/>
+        <location filename="../qml/ToastLayer.qml" line="+43"/>
         <source>Controller battery low</source>
         <translation>Controller battery low</translation>
     </message>
@@ -8090,8 +8168,13 @@ This can&apos;t be undone.</translation>
         <source>Open Settings</source>
         <translation>Open Settings</translation>
     </message>
+    <message>
+        <location line="-37"/>
+        <source>%1% left</source>
+        <translation>%1% left</translation>
+    </message>
     <message numerus="yes">
-        <location line="+292"/>
+        <location line="+329"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>

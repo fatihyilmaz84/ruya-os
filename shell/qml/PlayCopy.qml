@@ -97,17 +97,23 @@ QtObject {
         return qsTr("The install didn't finish. Try again.")
     }
 
-    // The error toast of a method status other than ok (the call was refused).
-    function methodStatusText(status) {
+    // The error toast of a method status other than ok (the call was refused): { title, detail }, the title one
+    // sentence with no full stop and the next step in the detail line (04 section 6).
+    function methodToast(status) {
         if (language === undefined)
-            return ""
+            return { title: "", detail: "" }
         switch (status) {
-        case "forbidden": return qsTr("Only an admin can install from USB.")
-        case "busy": return qsTr("Another install is running. Try again when it ends.")
-        case "unknown-source": return qsTr("The USB drive was removed. Plug it in, then try again.")
-        case "too-late": return qsTr("It's too late to cancel. The install is finishing.")
+        case "forbidden": return { title: qsTr("Only an admin can install from USB"), detail: "" }
+        case "busy": return { title: qsTr("Another install is running"), detail: qsTr("Try again when it ends.") }
+        case "unknown-source": return { title: qsTr("The USB drive was removed"), detail: qsTr("Plug it in, then try again.") }
+        case "too-late": return { title: qsTr("It's too late to cancel"), detail: qsTr("The install is finishing.") }
         }
-        return qsTr("Something went wrong. Try again.")
+        return { title: qsTr("Something went wrong"), detail: qsTr("Try again.") }
+    }
+
+    function showMethodRefused(status) {
+        const t = methodToast(status)
+        Notifications.show(t.title, "error", "", "", t.detail)
     }
 
     // Why Install is dimmed on the package page: "" when the package can be installed. It follows the service's
@@ -152,10 +158,6 @@ QtObject {
     // The row on the game page: `version` is the kept build's own text (from its play.json), cut so the row survives it.
     function rollbackLabel(version) {
         return language === undefined ? "" : qsTr("Roll back to %1").arg(Notifications.named(version))
-    }
-
-    function rolledBackToast(version) {
-        return language === undefined ? "" : qsTr("Rolled back to %1", "Toast: the rollback finished").arg(Notifications.named(version))
     }
 
     function notRolledBackToast() {

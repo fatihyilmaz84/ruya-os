@@ -830,8 +830,10 @@ Item {
             Session.mockFailThaw(true)
             keyClick(Qt.Key_Escape)
             tryVerify(() => run.app.activeFocus, 2000)
-            tryVerify(() => toastTexts().includes("Could not resume the game. Open Ruya Hub and choose Resume."), 2000,
-                      "a warning toast")
+            tryVerify(() => toastTexts().includes("Could not resume the game"), 2000, "a warning toast")
+            const resumeToast = Array.from({ length: Notifications.model.count }, (v, i) => Notifications.model.get(i))
+                                     .find(t => t.text === "Could not resume the game")
+            compare(resumeToast.detail, "Open Ruya Hub and choose Resume.", "with what to do")
             verify(recordOf(run.instance).frozen, "still frozen")
             Session.mockFailThaw(false)
             openHub()
@@ -904,7 +906,7 @@ Item {
             tryVerify(() => tc.shell.launchState && tc.shell.launchState.started, 2000, "the launch has started")
             const app = createTemporaryObject(appComponent, host, { appId: "crashy" })
             tc.shell.addApp(app, "p2")                       // its window comes, and the game dies
-            tryVerify(() => toastTexts().includes("crashy stopped unexpectedly"), 3000)
+            tryVerify(() => toastTexts().includes("crashy crashed"), 3000)
             tc.shell.removeApp(app)
             app.destroy()
             tryVerify(() => !tc.shell.appOpen, 2000, "Home shows, not the frozen game")

@@ -321,7 +321,7 @@ Item {
             tryVerify(() => !find("launchSplash").shown)
             const prepared = preparedSpy.count
             Library.launch(tc.kart)
-            tryVerify(() => toastTexts().includes("Mednafen is still closing"), 2000, toastTexts().join("|"))
+            tryVerify(() => toastTexts().includes("Mednafen is closing"), 2000, toastTexts().join("|"))
             verify(!tc.shell.launching)
             compare(preparedSpy.count, prepared, "no pads for an app that is closing")
             compare(itemSpy.count, 1, "no LaunchItem")

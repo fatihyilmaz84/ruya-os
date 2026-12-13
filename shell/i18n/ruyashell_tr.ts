@@ -965,12 +965,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AudioPane</name>
     <message>
-        <location filename="../qml/AudioPane.qml" line="+181"/>
-        <source>Sound theme: %1</source>
-        <translation>Ses teması: %1</translation>
-    </message>
-    <message>
-        <location line="-90"/>
+        <location filename="../qml/AudioPane.qml" line="+91"/>
         <source>The console keeps up to %1 sound themes. Delete one first, or copy over one with the same name to replace it.</source>
         <translation>Konsol en fazla %1 ses teması tutar. Önce birini silin ya da aynı adlı bir temanın üzerine kopyalayarak değiştirin.</translation>
     </message>
@@ -1199,20 +1194,25 @@ Bu geri alınamaz.</translation>
         <translation>%1 cihazını unut</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>That name does not work. Try another.</source>
-        <translation>Bu ad olmaz. Başka bir ad deneyin.</translation>
+        <location line="+20"/>
+        <source>That name does not work</source>
+        <translation>Bu ad olmaz</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Could not rename the controller.</source>
-        <translation>Kontrolcünün adı değiştirilemedi.</translation>
+        <location line="+0"/>
+        <source>Try another.</source>
+        <translation>Başka bir ad deneyin.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Could not rename the controller</source>
+        <translation>Kontrolcünün adı değiştirilemedi</translation>
     </message>
 </context>
 <context>
     <name>BluetoothPane</name>
     <message>
-        <location filename="../qml/BluetoothPane.qml" line="+139"/>
+        <location filename="../qml/BluetoothPane.qml" line="+140"/>
         <source>Pairing…</source>
         <translation>Eşleştiriliyor…</translation>
     </message>
@@ -1232,22 +1232,17 @@ Bu geri alınamaz.</translation>
         <translation>Bağlı</translation>
     </message>
     <message>
-        <location line="+123"/>
+        <location line="+125"/>
         <source>Pair a new controller</source>
         <translation>Yeni kontrolcü eşleştir</translation>
     </message>
     <message>
-        <location line="-124"/>
+        <location line="-126"/>
         <source>Paired</source>
         <translation>Eşleşti</translation>
     </message>
     <message>
-        <location line="-14"/>
-        <source>Could not find it. Put the device in pairing mode and try again.</source>
-        <translation>Bulunamadı. Cihazı eşleştirme moduna alıp yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+12"/>
+        <location line="-2"/>
         <source>Not fully paired</source>
         <translation>Tam eşleştirilmedi</translation>
     </message>
@@ -1272,9 +1267,19 @@ Bu geri alınamaz.</translation>
         <translation>%1 cihazını eşleştir</translation>
     </message>
     <message>
-        <location line="+41"/>
-        <source>Could not start looking for controllers.</source>
-        <translation>Kontrolcü aramaya başlanamadı.</translation>
+        <location line="-35"/>
+        <source>Could not find it</source>
+        <translation>Bulunamadı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Put the device in pairing mode and try again.</source>
+        <translation>Cihazı eşleştirme moduna alıp yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+78"/>
+        <source>Could not start looking for controllers</source>
+        <translation>Kontrolcü aramaya başlanamadı</translation>
     </message>
     <message>
         <location line="+17"/>
@@ -1340,94 +1345,105 @@ Bu geri alınamaz.</translation>
 <context>
     <name>BluetoothText</name>
     <message>
-        <location filename="../qml/BluetoothText.qml" line="+53"/>
-        <source>Pairing failed. Put the controller in pairing mode again.</source>
-        <translation>Eşleştirme başarısız. Kontrolcüyü yeniden eşleştirme kipine alın.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Pairing failed. Put the device in pairing mode and try again.</source>
-        <translation>Eşleştirme başarısız. Cihazı eşleştirme moduna alıp yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The controller did not answer.</source>
-        <translation>Kontrolcü yanıt vermedi.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>The device did not answer.</source>
-        <translation>Cihaz yanıt vermedi.</translation>
-    </message>
-    <message>
-        <location line="-10"/>
-        <source>Bluetooth is off.</source>
-        <translation>Bluetooth kapalı.</translation>
-    </message>
-    <message>
-        <location line="-25"/>
+        <location filename="../qml/BluetoothText.qml" line="+21"/>
         <source>The USB adapter</source>
-        <extracomment>Starts the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the USB adapter is the SUBJECT, the one that is off (capital T).</extracomment>
+        <extracomment>Starts the toast title &quot;%1 is off&quot;: the USB adapter is the SUBJECT, the one that is off (capital T).</extracomment>
         <translation>USB adaptörü</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>the USB adapter</source>
-        <extracomment>Ends the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the USB adapter is the OBJECT, the one in use (lower-case t).</extracomment>
+        <extracomment>Ends the line &quot;Bluetooth uses %1.&quot; under the toast: the USB adapter is the OBJECT, the one in use (lower-case t).</extracomment>
         <translation>USB adaptörünü</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>The built-in adapter</source>
-        <extracomment>Starts the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the built-in adapter is the SUBJECT, the one that is off (capital T).</extracomment>
+        <extracomment>Starts the toast title &quot;%1 is off&quot;: the built-in adapter is the SUBJECT, the one that is off (capital T).</extracomment>
         <translation>Yerleşik adaptör</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>the built-in adapter</source>
-        <extracomment>Ends the toast &quot;%1 is off. Bluetooth uses %2.&quot;: the built-in adapter is the OBJECT, the one in use (lower-case t).</extracomment>
+        <extracomment>Ends the line &quot;Bluetooth uses %1.&quot; under the toast: the built-in adapter is the OBJECT, the one in use (lower-case t).</extracomment>
         <translation>yerleşik adaptörü</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>%1 is off. Bluetooth uses %2.</source>
-        <extracomment>A toast. %1: the adapter that is off (&quot;The USB adapter&quot;, or a name such as &quot;hci1&quot;), %2: the one in use (&quot;the built-in adapter&quot; or &quot;hci0&quot;). Names such as hci0 stay as they are.</extracomment>
-        <translation>%1 kapalı. Bluetooth %2 kullanıyor.</translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>That keyboard was not confirmed.</source>
-        <translation>Bu klavye onaylanmadı.</translation>
+        <location line="+13"/>
+        <source>%1 is off</source>
+        <extracomment>A toast title. %1: the adapter that is off (&quot;The USB adapter&quot;, or a name such as &quot;hci1&quot;). Names such as hci0 stay as they are.</extracomment>
+        <translation>%1 kapalı</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>The controller went away.</source>
-        <translation>Kontrolcü kayboldu.</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>That device is no longer available.</source>
-        <translation>Bu cihaz artık kullanılamıyor.</translation>
+        <source>Bluetooth uses %1.</source>
+        <extracomment>The line under &quot;%1 is off&quot;. %1: the adapter in use (&quot;the built-in adapter&quot; or &quot;hci0&quot;).</extracomment>
+        <translation>Bluetooth %1 kullanıyor.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <source>Could not pair the controller.</source>
-        <translation>Kontrolcü eşleştirilemedi.</translation>
+        <source>Bluetooth is off</source>
+        <translation>Bluetooth kapalı</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <source>Could not pair the device.</source>
-        <translation>Cihaz eşleştirilemedi.</translation>
+        <location line="+19"/>
+        <source>Pairing failed</source>
+        <translation>Eşleştirme başarısız</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Could not disconnect.</source>
-        <translation>Bağlantı kesilemedi.</translation>
+        <source>Put the controller in pairing mode again.</source>
+        <translation>Kontrolcüyü yeniden eşleştirme kipine alın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Put the device in pairing mode and try again.</source>
+        <translation>Cihazı eşleştirme moduna alıp yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The controller did not answer</source>
+        <translation>Kontrolcü yanıt vermedi</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Could not connect.</source>
-        <translation>Bağlanılamadı.</translation>
+        <source>The device did not answer</source>
+        <translation>Cihaz yanıt vermedi</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>That keyboard was not confirmed</source>
+        <translation>Bu klavye onaylanmadı</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The controller went away</source>
+        <translation>Kontrolcü kayboldu</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>That device is no longer available</source>
+        <translation>Bu cihaz artık kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Could not pair the controller</source>
+        <translation>Kontrolcü eşleştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not pair the device</source>
+        <translation>Cihaz eşleştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not disconnect</source>
+        <translation>Bağlantı kesilemedi</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not connect</source>
+        <translation>Bağlanılamadı</translation>
     </message>
 </context>
 <context>
@@ -2296,16 +2312,6 @@ Bu geri alınamaz.</translation>
         <source>USB</source>
         <translation>USB</translation>
     </message>
-    <message>
-        <location line="+2"/>
-        <source>%1 connected</source>
-        <translation>%1 bağlandı</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>%1 disconnected</source>
-        <translation>%1 bağlantısı kesildi</translation>
-    </message>
 </context>
 <context>
     <name>ControllersPane</name>
@@ -2939,8 +2945,7 @@ Bu geri alınamaz.</translation>
         <translation>USB belleğe kaydedilemedi</translation>
     </message>
     <message>
-        <location line="-217"/>
-        <location line="+2"/>
+        <location line="-215"/>
         <location line="+28"/>
         <location line="+187"/>
         <location line="+36"/>
@@ -2953,12 +2958,7 @@ Bu geri alınamaz.</translation>
         <translation>Değişiklik kaydedilemedi</translation>
     </message>
     <message>
-        <location line="-2"/>
-        <source>Could not save the change for %1</source>
-        <translation>%1 için değişiklik kaydedilemedi</translation>
-    </message>
-    <message>
-        <location line="-260"/>
+        <location line="-262"/>
         <source>Left stick</source>
         <translation>Sol çubuk</translation>
     </message>
@@ -3108,8 +3108,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
-        <source>Close the game to change this.</source>
-        <translation>Değiştirmek için oyunu kapatın.</translation>
+        <source>Close the game to change this</source>
+        <translation>Değiştirmek için oyunu kapatın</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -3225,8 +3225,13 @@ Bu geri alınamaz.</translation>
     <name>HubPause</name>
     <message>
         <location filename="../qml/HubPause.qml" line="+164"/>
-        <source>Could not resume the game. Open Ruya Hub and choose Resume.</source>
-        <translation>Oyun sürdürülemedi. Ruya Hub&apos;ı açıp Devam et&apos;i seçin.</translation>
+        <source>Could not resume the game</source>
+        <translation>Oyun sürdürülemedi</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open Ruya Hub and choose Resume.</source>
+        <translation>Ruya Hub&apos;ı açıp Devam et&apos;i seçin.</translation>
     </message>
 </context>
 <context>
@@ -3583,12 +3588,7 @@ Bu geri alınamaz.</translation>
         <translation>“%1” profili oluşturuldu.</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Profile “%1” created</source>
-        <translation>“%1” profili oluşturuldu</translation>
-    </message>
-    <message>
-        <location line="-56"/>
+        <location line="-55"/>
         <source>Profile “%1” deleted.</source>
         <translation>“%1” profili silindi.</translation>
     </message>
@@ -3651,12 +3651,7 @@ Bu geri alınamaz.</translation>
         <translation>Profil yeniden adlandırıldı</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Profile “%1” deleted</source>
-        <translation>“%1” profili silindi</translation>
-    </message>
-    <message>
-        <location line="+18"/>
+        <location line="+20"/>
         <source>PIN set</source>
         <translation>PIN ayarlı</translation>
     </message>
@@ -3701,8 +3696,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-56"/>
-        <source>The setting could not be kept. The previous one comes back when the time is up.</source>
-        <translation>Ayar korunamadı. Süre dolunca önceki ayar geri gelir.</translation>
+        <source>The setting could not be kept</source>
+        <translation>Ayar korunamadı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The previous one comes back when the time is up.</source>
+        <translation>Süre dolunca önceki ayar geri gelir.</translation>
     </message>
     <message>
         <location line="+14"/>
@@ -3791,12 +3791,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>NamedToasts</name>
     <message>
-        <location filename="../qml/NamedToasts.qml" line="+10"/>
-        <source>%1 is still closing</source>
-        <translation>%1 hâlâ kapanıyor</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location filename="../qml/NamedToasts.qml" line="+13"/>
         <source>%1 is busy</source>
         <translation>%1 meşgul</translation>
     </message>
@@ -3806,44 +3801,53 @@ Bu geri alınamaz.</translation>
         <translation>%1 çalışıyor</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>%1 has no window yet</source>
-        <translation>%1 henüz bir pencere açmadı</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>%1 could not start</source>
         <translation>%1 başlatılamadı</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>%1 stopped unexpectedly</source>
-        <translation>%1 beklenmedik şekilde durdu</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Could not close %1</source>
         <translation>%1 kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Could not force quit %1</source>
-        <translation>%1 zorla kapatılamadı</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>%1 did not close</source>
         <translation>%1 kapanmadı</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Could not change %1</source>
+        <location line="-8"/>
+        <source>%1 is closing</source>
+        <translation>%1 kapanıyor</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1 is not ready</source>
+        <comment>A running game or app whose window has not come yet</comment>
+        <translation>%1 hazır değil</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 crashed</source>
+        <comment>A game or app that stopped on its own</comment>
+        <translation>%1 çöktü</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Could not stop %1</source>
+        <comment>A game or app that did not quit when it was forced to</comment>
+        <translation>%1 durdurulamadı</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 was not changed</source>
         <comment>A refused installation change; %1 is the game</comment>
         <translation>%1 değiştirilemedi</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Could not uninstall %1</source>
+        <source>%1 was not removed</source>
+        <comment>An uninstall that failed; %1 is the game or app</comment>
         <translation>%1 kaldırılamadı</translation>
     </message>
     <message>
@@ -3855,6 +3859,57 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>%1 could not join</source>
         <translation>%1 katılamadı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not saved for %1</source>
+        <comment>A refused controls save; %1 is the controller it was for</comment>
+        <translation>%1 kaydedilemedi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 connected</source>
+        <comment>A controller, keyboard or other device was plugged in or paired</comment>
+        <translation>%1 bağlandı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 disconnected</source>
+        <translation>%1 koptu</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 battery low</source>
+        <comment>A device&apos;s battery; %1 is the device</comment>
+        <translation>%1 pili azaldı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound moved to %1</source>
+        <comment>The sound output changed; %1 is the device</comment>
+        <translation>Ses çıkışı: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sound theme: %1</source>
+        <comment>A sound theme was chosen; %1 is its name</comment>
+        <translation>Ses teması: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Rolled back to %1</source>
+        <comment>Toast: the rollback finished; %1 is the version</comment>
+        <translation>Geri dönüldü: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Profile %1 created</source>
+        <translation>%1 oluşturuldu</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Profile %1 deleted</source>
+        <translation>%1 silindi</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -4112,7 +4167,7 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+48"/>
         <source>%1 is in Notifications</source>
         <translation>%1: Bildirimlerde</translation>
     </message>
@@ -4722,7 +4777,52 @@ Bu geri alınamaz.</translation>
         <translation>İmzasız paketler için geliştirici modu gerekir. Bir yönetici bunu Ayarlar&apos;dan açabilir.</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="+15"/>
+        <source>Only an admin can install from USB</source>
+        <translation>USB&apos;den yalnızca bir yönetici kurabilir</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Another install is running</source>
+        <translation>Başka bir kurulum sürüyor</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Try again when it ends.</source>
+        <translation>Bitince yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The USB drive was removed</source>
+        <translation>USB bellek çıkarıldı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Plug it in, then try again.</source>
+        <translation>Takıp yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It&apos;s too late to cancel</source>
+        <translation>İptal için çok geç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The install is finishing.</source>
+        <translation>Kurulum bitiyor.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Something went wrong</source>
+        <translation>Bir sorun oluştu</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Try again.</source>
+        <translation>Yeniden dene.</translation>
+    </message>
+    <message>
+        <location line="-26"/>
         <source>Close the game to roll it back.</source>
         <translation>Geri almak için önce oyunu kapatın.</translation>
     </message>
@@ -4762,32 +4862,7 @@ Bu geri alınamaz.</translation>
         <translation>Kurulum tamamlanmadı. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Only an admin can install from USB.</source>
-        <translation>USB&apos;den yalnızca bir yönetici kurabilir.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Another install is running. Try again when it ends.</source>
-        <translation>Başka bir kurulum sürüyor. Bitince yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>The USB drive was removed. Plug it in, then try again.</source>
-        <translation>USB bellek çıkarıldı. Takıp yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>It&apos;s too late to cancel. The install is finishing.</source>
-        <translation>İptal için çok geç. Kurulum bitiyor.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Something went wrong. Try again.</source>
-        <translation>Bir sorun oluştu. Yeniden deneyin.</translation>
-    </message>
-    <message>
-        <location line="+12"/>
+        <location line="+31"/>
         <source>It can&apos;t be installed. Get a fresh copy from the developer.</source>
         <translation>Kurulamaz. Geliştiriciden yeni bir kopya alın.</translation>
     </message>
@@ -4822,12 +4897,6 @@ Bu geri alınamaz.</translation>
         <location line="+7"/>
         <source>Roll back to %1</source>
         <translation>%1 sürümüne geri dön</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Rolled back to %1</source>
-        <comment>Toast: the rollback finished</comment>
-        <translation>%1 sürümüne geri dönüldü</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6471,17 +6540,7 @@ Bu geri alınamaz.</translation>
         <translation>kapatma</translation>
     </message>
     <message>
-        <location line="+17"/>
-        <source>Update ready. Restart to finish.</source>
-        <translation>Güncelleme hazır. Bitirmek için yeniden başlat.</translation>
-    </message>
-    <message>
-        <location line="-8"/>
-        <source>Sound moved to %1</source>
-        <translation>Ses %1 cihazına taşındı</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+18"/>
         <location line="+13"/>
         <source>Restart now</source>
         <translation>Şimdi yeniden başlat</translation>
@@ -6541,7 +6600,22 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-1029"/>
+        <location line="-2272"/>
+        <source>Update ready</source>
+        <translation>Güncelleme hazır</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Restart to finish.</source>
+        <translation>Bitirmek için yeniden başlat.</translation>
+    </message>
+    <message>
+        <location line="+223"/>
+        <source>The game could not be closed</source>
+        <translation>Oyun kapatılamadı</translation>
+    </message>
+    <message>
+        <location line="+1020"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
@@ -6623,8 +6697,13 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+208"/>
-        <source>The chosen sound theme can&apos;t be used. The standard one plays instead.</source>
-        <translation>Seçilen ses teması kullanılamıyor. Bunun yerine standart tema çalıyor.</translation>
+        <source>The chosen sound theme can&apos;t be used</source>
+        <translation>Seçilen ses teması kullanılamıyor</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The standard one plays instead.</source>
+        <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
         <location line="-252"/>
@@ -6647,12 +6726,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+211"/>
-        <source>The game could not be closed. Try again.</source>
-        <translation>Oyun kapatılamadı. Tekrar dene.</translation>
-    </message>
-    <message>
-        <location line="+63"/>
+        <location line="+274"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
@@ -7704,18 +7778,18 @@ Bu geri alınamaz.</translation>
     <name>SystemPane</name>
     <message>
         <location filename="../qml/SystemPane.qml" line="+168"/>
-        <location line="+342"/>
+        <location line="+345"/>
         <source>Beta</source>
         <translation>Beta</translation>
     </message>
     <message>
-        <location line="-342"/>
-        <location line="+341"/>
+        <location line="-345"/>
+        <location line="+344"/>
         <source>Stable</source>
         <translation>Kararlı</translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-339"/>
         <source>Last checked %1</source>
         <translation>Son kontrol: %1</translation>
     </message>
@@ -7830,12 +7904,7 @@ Bu geri alınamaz.</translation>
         <translation>Saat dilimi %1 olarak ayarlandı</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Could not change the time zone.</source>
-        <translation>Saat dilimi değiştirilemedi.</translation>
-    </message>
-    <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>Pause games when Ruya Hub opens</source>
         <translation>Ruya Hub açılınca oyunları duraklat</translation>
     </message>
@@ -7855,7 +7924,7 @@ Bu geri alınamaz.</translation>
         <translation>İmzasız paketlere izin verir. Yalnızca güvendiğiniz oyunlar için açın.</translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+94"/>
         <source>Device health</source>
         <translation>Cihaz sağlığı</translation>
     </message>
@@ -7865,15 +7934,13 @@ Bu geri alınamaz.</translation>
         <translation>Bu cihazda sıcaklık sensörü bulunamadı.</translation>
     </message>
     <message>
-        <location line="-232"/>
+        <location line="-235"/>
         <location line="+8"/>
-        <location line="+76"/>
-        <location line="+48"/>
         <source>Only an admin can do this.</source>
         <translation>Bunu yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-337"/>
+        <location line="-213"/>
         <source>The console is warm. Nothing needs to be done.</source>
         <translation>Konsol sıcak. Yapılması gereken bir şey yok.</translation>
     </message>
@@ -7893,7 +7960,18 @@ Bu geri alınamaz.</translation>
         <translation>Dil</translation>
     </message>
     <message>
-        <location line="+117"/>
+        <location line="+62"/>
+        <location line="+49"/>
+        <source>Only an admin can do this</source>
+        <translation>Bunu yalnızca bir yönetici yapabilir</translation>
+    </message>
+    <message>
+        <location line="-48"/>
+        <source>Could not change the time zone</source>
+        <translation>Saat dilimi değiştirilemedi</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Updates</source>
         <translation>Güncellemeler</translation>
     </message>
@@ -7953,11 +8031,16 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+16"/>
-        <source>The console is running hot (%1). Effects are reduced.</source>
-        <translation>Konsol çok sıcak (%1). Efektler azaltıldı.</translation>
+        <source>The console is running hot</source>
+        <translation>Konsol çok sıcak</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+1"/>
+        <source>%1 · Effects are reduced.</source>
+        <translation>%1 · Efektler azaltıldı.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
         <source>The console is too hot</source>
         <translation>Konsol aşırı sıcak</translation>
     </message>
@@ -8018,12 +8101,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ToastLayer</name>
     <message>
-        <location filename="../qml/ToastLayer.qml" line="+32"/>
-        <source>%1: battery low (%2%)</source>
-        <translation>%1: pil zayıf (%2%)</translation>
-    </message>
-    <message>
-        <location line="+11"/>
+        <location filename="../qml/ToastLayer.qml" line="+43"/>
         <source>Controller battery low</source>
         <translation>Kontrolcü pili zayıf</translation>
     </message>
@@ -8065,8 +8143,13 @@ Bu geri alınamaz.</translation>
         <source>Open Settings</source>
         <translation>Ayarları aç</translation>
     </message>
+    <message>
+        <location line="-37"/>
+        <source>%1% left</source>
+        <translation>%1% kaldı</translation>
+    </message>
     <message numerus="yes">
-        <location line="+292"/>
+        <location line="+329"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>

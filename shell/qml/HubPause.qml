@@ -161,7 +161,7 @@ QtObject {
                 // Still frozen: the next Hub over it freezes it again (a no-op for the service) and
                 // its close thaws it; the sweep also tries again on the next change of the list.
                 // Critical (RUY-413): the game stays frozen in front, so the player must see how to go on.
-                Notifications.show(qsTr("Could not resume the game. Open Ruya Hub and choose Resume."), "warning", "", "", "",
+                Notifications.show(qsTr("Could not resume the game"), "warning", "", "", qsTr("Open Ruya Hub and choose Resume."),
                                    { urgency: "critical" })
             }
             // "sleeping" (ADR-051): the Thaw crossed the sleep, which froze the game again; it is the

@@ -110,7 +110,7 @@ DialogCard {
             if (status === "ok")
                 return
             // The service did not take it: say so, and let the countdown revert.
-            Notifications.show(qsTr("The setting could not be kept. The previous one comes back when the time is up."), "error")
+            Notifications.show(qsTr("The setting could not be kept"), "error", "", "", qsTr("The previous one comes back when the time is up."))
             if (dialog.secondsLeft === 0)
                 dialog.revert()
         }

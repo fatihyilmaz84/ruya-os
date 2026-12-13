@@ -1,25 +1,36 @@
 pragma Singleton
 import QtQuick
 
-// The titles of the toasts that name a game, an app or a person (RUY-1704): the formats `Notifications.showNamed`
-// is given, %1 being the name. One place, so a call site never writes its own words and `tst_toast_title.qml`
+// The titles of the toasts that name a game, an app, a device or a person (RUY-1704, RUY-1712): the formats
+// `Notifications.showNamed` is given, %1 being the name. One place, so a call site never writes its own words
+// (`scripts/lint-toast-titles.ps1` fails on a title built with `.arg(` in a `show(` call) and `tst_toast_title.qml`
 // measures every one of them, in English and Turkish, with a 30-character name. One sentence each, no full stop;
-// a next step is the toast's detail line, never part of the title (04 section 6); the details are below. Keep the words around the name
-// short: they are what the card keeps whole (04 section 5, Toast).
+// a next step is the toast's detail line, never part of the title (04 section 6); the details are below. The words
+// around the name are at most 15 characters, 12 where the compact card should keep the name too (04 section 5,
+// Toast): they are what the card keeps whole.
 QtObject {
-    readonly property string stillClosing: qsTr("%1 is still closing")
+    readonly property string stillClosing: qsTr("%1 is closing")
     readonly property string busy: qsTr("%1 is busy")
     readonly property string running: qsTr("%1 is running")
-    readonly property string noWindowYet: qsTr("%1 has no window yet")
+    readonly property string notReady: qsTr("%1 is not ready", "A running game or app whose window has not come yet")
     readonly property string couldNotStart: qsTr("%1 could not start")
-    readonly property string stoppedUnexpectedly: qsTr("%1 stopped unexpectedly")
+    readonly property string crashed: qsTr("%1 crashed", "A game or app that stopped on its own")
     readonly property string couldNotClose: qsTr("Could not close %1")
-    readonly property string couldNotForceQuit: qsTr("Could not force quit %1")
+    readonly property string couldNotStop: qsTr("Could not stop %1", "A game or app that did not quit when it was forced to")
     readonly property string didNotClose: qsTr("%1 did not close")
-    readonly property string couldNotChange: qsTr("Could not change %1", "A refused installation change; %1 is the game")
-    readonly property string couldNotUninstall: qsTr("Could not uninstall %1")
+    readonly property string notChanged: qsTr("%1 was not changed", "A refused installation change; %1 is the game")
+    readonly property string notRemoved: qsTr("%1 was not removed", "An uninstall that failed; %1 is the game or app")
     readonly property string uninstalled: qsTr("%1 was uninstalled")
     readonly property string couldNotJoin: qsTr("%1 could not join")
+    readonly property string notSavedFor: qsTr("Not saved for %1", "A refused controls save; %1 is the controller it was for")
+    readonly property string connected: qsTr("%1 connected", "A controller, keyboard or other device was plugged in or paired")
+    readonly property string disconnected: qsTr("%1 disconnected")
+    readonly property string batteryLow: qsTr("%1 battery low", "A device's battery; %1 is the device")
+    readonly property string soundMovedTo: qsTr("Sound moved to %1", "The sound output changed; %1 is the device")
+    readonly property string soundTheme: qsTr("Sound theme: %1", "A sound theme was chosen; %1 is its name")
+    readonly property string rolledBackTo: qsTr("Rolled back to %1", "Toast: the rollback finished; %1 is the version")
+    readonly property string profileCreated: qsTr("Profile %1 created")
+    readonly property string profileDeleted: qsTr("Profile %1 deleted")
 
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
     readonly property string tryAgain: qsTr("Try again.")
@@ -27,6 +38,7 @@ QtObject {
     readonly property string restartIfRunning: qsTr("Restart the console if it keeps running.")
 
     // Every title above, for the test that measures them.
-    readonly property var all: [stillClosing, busy, running, noWindowYet, couldNotStart, stoppedUnexpectedly, couldNotClose,
-                                couldNotForceQuit, didNotClose, couldNotChange, couldNotUninstall, uninstalled, couldNotJoin]
+    readonly property var all: [stillClosing, busy, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
+                                didNotClose, notChanged, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
+                                disconnected, batteryLow, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted]
 }

@@ -125,7 +125,8 @@ Item {
             compare(Theme.blurMax, 0, "no blur")
             tryVerify(() => heatToasts().length === 1, 2000)
             compare(Notifications.shownCount - shown0, 1)
-            compare(heatToasts()[0], "The console is running hot (Processor). Effects are reduced.")
+            compare(heatToasts()[0], "The console is running hot")
+            compare(Notifications.model.get(0).detail, "Processor · Effects are reduced.")
             compare(Notifications.model.get(0).kind, "warning")
             compare(find("thermalNotice").shown, false, "hot is a toast, not a notice")
 

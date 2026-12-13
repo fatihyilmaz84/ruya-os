@@ -28,9 +28,9 @@ Item {
             // name the service sent along.
             const wanted = String(id).toLowerCase()
             const paired = Bluetooth.devices.find(d => d.id.toLowerCase() === wanted)
-            const shown = paired ? DeviceIcons.shownName(Bluetooth.devices, paired) : DeviceIcons.plain(name)
-            Notifications.show(qsTr("%1: battery low (%2%)").arg(shown).arg(percent), "warning", "",
-                               DeviceIcons.iconFor(kind, family), "", { source: "devices" })
+            const parts = paired ? DeviceIcons.shownParts(Bluetooth.devices, paired) : { name: DeviceIcons.plain(name), tail: "" }
+            Notifications.showNamed(NamedToasts.batteryLow, Notifications.namedWithTail(parts.name, parts.tail, 30), "warning", "",
+                                    DeviceIcons.iconFor(kind, family), qsTr("%1% left").arg(percent), { source: "devices" })
         }
     }
 

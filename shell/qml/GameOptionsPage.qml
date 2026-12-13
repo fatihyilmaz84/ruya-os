@@ -113,7 +113,7 @@ Page {
             onActivated: {
                 if (page.gameBusy) {
                     Sfx.error()
-                    Notifications.show(qsTr("Close the game to change this."), "info")
+                    Notifications.show(qsTr("Close the game to change this"), "info")
                 } else if (page.canFind) {
                     page.openStore()
                 } else {

@@ -3,7 +3,7 @@ import QtTest
 import RuyaShell
 
 // Session singleton against the mock backend: Launch/Stop statuses, the running list, AppExited
-// reasons and the "stopped unexpectedly" toast (hosted by Shell).
+// reasons and the "crashed" toast (hosted by Shell).
 Item {
     id: host
     width: 640
@@ -551,7 +551,7 @@ Item {
             tryCompare(Notifications, "shownCount", shown + 1)
             wait(50)
             compare(Notifications.shownCount, shown + 1)
-            compare(Notifications.model.get(Notifications.model.count - 1).text, "crashy stopped unexpectedly")
+            compare(Notifications.model.get(Notifications.model.count - 1).text, "crashy crashed")
             tryVerify(() => Session.running.length === 0)
 
             // Never reached running: one toast, reason "launch-failed", no AppStarted.

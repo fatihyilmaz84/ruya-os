@@ -580,14 +580,16 @@ Item {
             compare(PlayCopy.jobStatusText("app-running", "", "remove"), "Close the game to uninstall it.")
             compare(PlayCopy.jobStatusText("app-running", "", "rollback"), "Close the game to roll it back.")
             const methods = {
-                "forbidden": "Only an admin can install from USB.",
-                "busy": "Another install is running. Try again when it ends.",
-                "unknown-source": "The USB drive was removed. Plug it in, then try again.",
-                "too-late": "It's too late to cancel. The install is finishing.",
-                "invalid": "Something went wrong. Try again."
+                "forbidden": ["Only an admin can install from USB", ""],
+                "busy": ["Another install is running", "Try again when it ends."],
+                "unknown-source": ["The USB drive was removed", "Plug it in, then try again."],
+                "too-late": ["It's too late to cancel", "The install is finishing."],
+                "invalid": ["Something went wrong", "Try again."]
             }
-            for (const status of Object.keys(methods))
-                compare(PlayCopy.methodStatusText(status), methods[status], status)
+            for (const status of Object.keys(methods)) {
+                compare(PlayCopy.methodToast(status).title, methods[status][0], status)
+                compare(PlayCopy.methodToast(status).detail, methods[status][1], status)
+            }
         }
 
         function test_a_refused_install_is_an_error_toast() {
@@ -597,7 +599,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => find("installConfirm").shown, 2000)
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().indexOf("Something went wrong. Try again.") >= 0, 3000)
+            tryVerify(() => toastTexts().indexOf("Something went wrong: Try again.") >= 0, 3000)
             verify(!page().working, "the page is not left working")
             tryVerify(() => find("installButton").activeFocus, 3000)
         }
@@ -855,7 +857,7 @@ Item {
             wait(300)
             compare(page().mode, "remove", "still installed")
             verify(find("installRemove").visible)
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Old Bad Game: Try again.") >= 0, 2000, "the failure is told")
+            tryVerify(() => toastTexts().indexOf("Old Bad Game was not removed: Try again.") >= 0, 2000, "the failure is told")
             compare(Notifications.model.get(0).kind, "error")
             tryVerify(() => find("installRemove").activeFocus, 2000, "the focus is back on Remove")
             verify(tc.shell.uninstallRuns["play.com.example.oldbad"] === undefined, "the run is over")
@@ -880,7 +882,7 @@ Item {
             Play.mockPauseJobs(false)
             tryCompare(page(), "mode", "install", 15000)
             tryVerify(() => toastTexts().length > 0, 2000)
-            compare(toastTexts(), ["Old Bad Game was uninstalled"], "the success toast alone, no 'Could not uninstall'")
+            compare(toastTexts(), ["Old Bad Game was uninstalled"], "the success toast alone, no 'was not removed'")
         }
 
         function test_a_refused_remove_ends_like_a_failed_one() {
@@ -893,7 +895,7 @@ Item {
             confirmUninstall()
             tryVerify(() => host.removeAnswers.length === 1, 2000)
             compare(host.removeAnswers[0].status, "busy")
-            tryVerify(() => toastTexts().indexOf("Could not uninstall Old Bad Game: Try again.") >= 0, 2000)
+            tryVerify(() => toastTexts().indexOf("Old Bad Game was not removed: Try again.") >= 0, 2000)
             verify(tc.shell.uninstallRuns["play.com.example.oldbad"] === undefined)
             Play.mockPauseJobs(false)
             tryVerify(() => host.finishedJobs.some(j => j.kind === "verify"), 15000)

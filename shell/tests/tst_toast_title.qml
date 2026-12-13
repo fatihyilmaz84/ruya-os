@@ -98,15 +98,21 @@ Item {
             compare(c.width, 480 - (24 + 48 + 24) - 24)
         }
 
+        // The words a format puts around its name, spaces between them counted once: "%1 could not start" is 15,
+        // "Profile %1 deleted" is 15.
+        function wordsAround(format) {
+            return format.replace("%1", "").replace(/\s+/g, " ").trim().length
+        }
+
         // The titles are one short sentence with no full stop (04 section 6): a next step is the detail line. The
-        // words around the name stay within 26 characters (the longest shipped one, in Turkish, is 25).
+        // words around the name are at most 15 characters, in English and Turkish (04 section 5, the title budget).
         function test_titles_are_one_short_sentence() {
             for (const lang of ["en", "tr"]) {
                 useLanguage(lang)
                 for (const format of titles()) {
                     verify(format.indexOf("%1") >= 0, lang + ": the title names a thing: " + format)
                     verify(format.indexOf(".") < 0, lang + ": no full stop in a title: " + format)
-                    verify(format.length - 2 <= 26, lang + ": the words around the name stay short: " + format)
+                    verify(wordsAround(format) <= 15, lang + ": the words around the name stay within 15 characters: " + format)
                 }
             }
         }
@@ -146,9 +152,9 @@ Item {
                                     verify(visible === name.slice(0, visible.length), label + ": the name is cut at its end: " + t.text)
                                     verify(!/\s…/.test(t.text), label + ": no space before the ellipsis: " + t.text)
                                 } else {
-                                    // Only the compact card, 30 capital Ws, or words around the name of more than 20 characters
-                                    // (the Turkish "has no window yet") may fall back; the title is then the whole sentence, cut at its end.
-                                    verify(compact || name === wide30 || before.length + after.length > 20, label + ": the card does not fall back: " + t.text)
+                                    // Only the compact card or 30 capital Ws may fall back (the words around the name are at most 15
+                                    // characters, so the card keeps the name otherwise); the title is then the whole sentence, cut at its end.
+                                    verify(compact || name === wide30, label + ": the card does not fall back: " + t.text)
                                     verify(t.truncated, label + ": the fallback is the Text's own cut: " + t.text)
                                     verify(t.text.replace("…", "").length > before.length + 3, label + ": the name is not an ellipsis: " + t.text)
                                     ++fellBack
@@ -182,12 +188,18 @@ Item {
                 for (const u of [2 / 3, 1]) {
                     for (const compact of [false, true]) {
                         let least = 1000
+                        let shortest = ""
                         for (const format of titles()) {
                             const t = showTitle(format, name30, compact, u)
-                            least = Math.min(least, t.text.length)
+                            if (t.text.length < least) {
+                                least = t.text.length
+                                shortest = t.text
+                            }
                         }
-                        lines.push(lang + " u " + u.toFixed(2) + (compact ? " compact" : " card   ") + ": shortest title " + least + " characters")
-                        verify(least >= (compact ? 20 : 26), "the title keeps at least " + (compact ? 20 : 26) + " characters: " + least)
+                        lines.push(lang + " u " + u.toFixed(2) + (compact ? " compact" : " card   ") + ": shortest title " + least + " characters: " + shortest)
+                        // The column holds 26 to 27 characters of ordinary text in the card and 19 to 21 in the compact card (wide
+                        // letters, as in "Sound theme: Mehme…", hold 19; 04 section 5).
+                        verify(least >= (compact ? 19 : 26), "the title keeps at least " + (compact ? 19 : 26) + " characters: " + least + " " + shortest)
                     }
                 }
             }
@@ -205,7 +217,12 @@ Item {
                     { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.stillPlaying },
                     { file: "could-not-start", format: NamedToasts.couldNotStart, kind: "error", detail: NamedToasts.tryAgain },
                     { file: "did-not-close", format: NamedToasts.didNotClose, kind: "warning", detail: NamedToasts.restartIfRunning },
-                    { file: "could-not-uninstall", format: NamedToasts.couldNotUninstall, kind: "error", detail: NamedToasts.tryAgain }
+                    { file: "not-removed", format: NamedToasts.notRemoved, kind: "error", detail: NamedToasts.tryAgain },
+                    { file: "crashed", format: NamedToasts.crashed, kind: "error", detail: NamedToasts.tryAgain },
+                    { file: "could-not-stop", format: NamedToasts.couldNotStop, kind: "error", detail: "" },
+                    { file: "not-ready", format: NamedToasts.notReady, kind: "info", detail: "" },
+                    { file: "battery-low", format: NamedToasts.batteryLow, kind: "warning", detail: "12%" },
+                    { file: "not-saved-for", format: NamedToasts.notSavedFor, kind: "error", detail: NamedToasts.tryAgain }
                 ]
                 for (const s of shots) {
                     for (const compact of [false, true]) {
