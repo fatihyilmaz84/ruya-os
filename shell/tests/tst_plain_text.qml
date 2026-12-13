@@ -222,8 +222,8 @@ Item {
         function test_bluetooth_device_name() {
             Bluetooth.mockSetName("bt-pad-old", tc.hostile)
             Bluetooth.mockGamepad(true, "usb-7", tc.hostile, "", "usb")
-            // The toast names the pad through showNamed: a name over 30 characters is cut (RUY-1712), so the start of the markup is what is left to find.
-            const toastNeedle = tc.hostile.slice(0, 20)
+            // The toast names the pad through showNamed: a name over 30 characters is cut (RUY-1712) and the card cuts it to its line, so the start of the markup is what is left to find.
+            const toastNeedle = tc.hostile.slice(0, 12)
             tryVerify(() => find("toastText") !== null && textsWith(find("toastText"), toastNeedle).length > 0, 4000, "the pad's toast")
             expectPlain(tc.shell, toastNeedle, 1, "pad toast", ["toastText"])
             openSettings()
