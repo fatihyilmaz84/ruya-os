@@ -24,7 +24,7 @@ Page {
     // has the Store button to select.
     readonly property string acceptVerb: Library.games.length === 0 ? qsTr("Select")
         : grid.currentRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app")
-    hints: filterRow.activeFocus ? filterRow.hints.concat([{ actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
+    hints: filterRow.activeFocus ? filterRow.shownHints.concat([{ actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }])
          : grid.optionsOffered ? [{ action: "accept", text: page.acceptVerb },
                                   { action: "options", text: qsTr("Options") },
                                   { action: "back", text: qsTr("Back") },

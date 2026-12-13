@@ -1059,9 +1059,9 @@ Item {
             compare(edited.count, 0)
             compare(blocked.count, 2, "A reports it")
             compare(SoundPlayer.navigateCount, navs, "silent")
-            compare(choice.hints.map(h => h.action + " " + h.text).join("|"), "accept Select|back Back", "no Change, no Next")
+            compare(choice.shownHints.map(h => h.action + " " + h.text).join("|"), "back Back", "no Change, no Next, no A")
             choice.dimmed = false
-            compare(choice.hintKind, "choice", "undimmed: Change and Next again")
+            compare(choice.shownHints.map(h => h.action ?? h.actions.join("_")).join("|"), "left_right|accept|back", "undimmed: Change and Next again")
             keyClick(Qt.Key_Right)
             compare(choice.value, "b", "undimmed, it changes again")
         }
@@ -1170,6 +1170,28 @@ Item {
             const own = createTemporaryObject(ownHintsPaneComponent, host)
             findChild(own, "o_toggle").forceActiveFocus()
             compare(hintsOf(own), "back Mine")
+        }
+
+        // RUY-1709: Accept on a dimmed row only says why, so the bar names no A on it, whatever the row's kind or its own
+        // `hints` (the verbed row): Back only; undimmed, the row's hints return. One rule, in SettingControl.shownHints.
+        function test_a_dimmed_row_shows_back_only() {
+            const pane = createTemporaryObject(kindsPaneComponent, host)
+            const kinds = [["k_item", "accept Select|back Back"], ["k_page", "accept Open|back Back"], ["k_action", "accept Select|back Back"],
+                           ["k_toggle", "accept Toggle|back Back"], ["k_choice", "left_right Change|accept Next|back Back"],
+                           ["k_slider", "left_right Adjust|back Back"], ["k_verb", "accept Connect|back Back"]]
+            for (const [name] of kinds)
+                findChild(pane, name).dimmed = true
+            for (const [name] of kinds) {
+                findChild(pane, name).forceActiveFocus()
+                tryCompare(pane, "focusedRow", findChild(pane, name))
+                compare(hintsOf(pane), "back Back", name + " dimmed")
+            }
+            for (const [name, want] of kinds) {
+                findChild(pane, name).dimmed = false
+                findChild(pane, name).forceActiveFocus()
+                tryCompare(pane, "focusedRow", findChild(pane, name))
+                compare(hintsOf(pane), want, name + " undimmed")
+            }
         }
 
         // Shown in the real bar: Settings > Display opens on its Quality choice row.

@@ -120,6 +120,19 @@ Item {
             }
         }
 
+        // RUY-1709: a dimmed row names no A, but Start still opens the menu of a row that has one, so its hint stays.
+        function test_a_dimmed_row_with_a_menu_keeps_only_the_options_hint() {
+            const shown = row => row.shownHints.map(h => h.action + " " + h.text).join("|")
+            withMenu.dimmed = true
+            compare(shown(withMenu), "options Options|back Back")
+            withMenu.dimmed = false
+            compare(shown(withMenu), "accept Select|options Options|back Back")
+            plain.dimmed = true
+            compare(shown(plain), "back Back")
+            plain.dimmed = false
+            compare(shown(plain), "accept Select|back Back")
+        }
+
         // RUY-1177: an item row can name its own verb on A (a network's "Connect"); the Options hint still follows it.
         function test_an_item_row_can_name_its_verb() {
             compare(hintTexts(verbed), "accept Connect|options Options|back Back")

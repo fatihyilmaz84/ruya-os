@@ -515,8 +515,10 @@ Item {
             compare(focusedApp(), "store", "the toggle is not a stop")
             keyClick(Qt.Key_Up)
             compare(focusedApp(), tc.mednafen)
+            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "the row in use: " + hintVerbs())
             keyClick(Qt.Key_Up)
             compare(focusedApp(), tc.duck)
+            tryVerify(() => hintVerbs() === "back Close", 2000, "a dimmed row names no A (RUY-1709): " + hintVerbs())
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
@@ -548,6 +550,21 @@ Item {
         function plainFlatpak(id) {
             const it = Library.item(id)
             return it.source === "flatpak" && (it.installations ?? []).length === 1 && !Play.isPlayApp(Library.sessionAppId(id))
+        }
+
+        // RUY-1711: the item goes while the options page is open (the Library no longer lists it): the page has no row
+        // left, so it goes back by itself, once, to the page below.
+        function test_the_page_goes_back_when_the_item_goes() {
+            start()
+            openGamePage(tc.setId)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => optionsPage() && optionsPage().playWith.ready && row().activeFocus, 2000)
+            Library.mockRemoveItem(tc.setId)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => optionsPage() === null, 3000, "the options page has gone")
+            wait(200)
+            compare(tc.shell.currentPage, "appDetail", "asked once: the game page stays")
         }
 
         function test_the_options_menu_opens_the_same_page() {

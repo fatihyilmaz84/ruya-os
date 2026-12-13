@@ -21,7 +21,7 @@ Page {
     readonly property string family: pad ? pad.family : ""
 
     title: qsTr("Remap buttons")
-    hints: [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
+    hints: body.hints
 
     PadGone { page: page; padId: page.padId }
 
@@ -75,6 +75,8 @@ Page {
         signal activated()
 
         accessibleValue: targetName
+        // Back only while the pad is gone (the row is dimmed, `shownHints`).
+        hints: [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
         trailingWidth: valueRow.width + Theme.spaceS * u
 
         Row {
@@ -120,7 +122,6 @@ Page {
         anchors { left: parent.left; leftMargin: (470 + Theme.spaceXxl) * page.u; right: parent.right; top: parent.top; bottom: parent.bottom }
         u: page.u
         focus: true
-        hints: page.hints
         onExitRequested: page.backRequested()
 
         Repeater {

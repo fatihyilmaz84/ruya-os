@@ -74,10 +74,13 @@ FocusScope {
     property string errorText: ""
 
     // A names what Accept does where the focus is: Select on an app row, Open on "Find more apps in the Store" (it opens
-    // a page), Toggle on "Use for all profiles".
-    readonly property var modalHints: [{ action: "accept", text: toggleRow.activeFocus ? qsTr("Toggle")
+    // a page), Toggle on "Use for all profiles". On a dimmed row (a guest's locked choice: Accept only says "Chosen for
+    // all profiles") A names nothing, as on every dimmed row (04 §5): Close only.
+    readonly property bool onDimmedRow: !toggleRow.activeFocus && !storeRow.activeFocus && ((list.currentItem as SettingRow)?.dimmed ?? false)
+    readonly property var modalHints: onDimmedRow ? [{ action: "back", text: qsTr("Close") }]
+                                      : [{ action: "accept", text: toggleRow.activeFocus ? qsTr("Toggle")
                                                                : storeRow.activeFocus ? qsTr("Open") : qsTr("Select") },
-                                       { action: "back", text: qsTr("Close") }]
+                                         { action: "back", text: qsTr("Close") }]
 
     // The picker closed, whatever closed it (Back too).
     signal closed()

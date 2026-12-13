@@ -13,11 +13,13 @@ import RuyaShell
 //       PlayWithCandidates) when the page opens, asked again after a stored choice.
 //     - a game with two or more installations: which one Play uses (InstallationChoice), read from Library.items (no
 //       call). While any of its installations runs or closes the row is dimmed and Accept says why: the game must not
-//       change under a running instance (the Shell's rule, read through Page.itemRunState).
+//       change under a running instance (the Shell's rule, read through Page.itemRunState); the hint bar then names
+//       no A (a dimmed row shows Back only, SettingControl.shownHints, RUY-1709).
 //  - Compatibility (a .play game Play starts from its .play copy, with a runner or a refusal): the stored runner
 //    choice's word (one Library1 RunnerChoice call while the row shows); Accept opens the Compatibility page.
 // Back (or Left) returns to the page below, whose focus is back on the button that opened this one (from the Store or
-// the Compatibility page, on the row that opened it).
+// the Compatibility page, on the row that opened it). The same when the item stops qualifying while the page is open
+// (`noRows`: it has no row left): the page goes back by itself (RUY-1711).
 Page {
     id: page
 
@@ -34,6 +36,27 @@ Page {
     readonly property bool chooseInstallation: !isRom && GameOptions.playWith(item)
     readonly property bool compatShown: GameOptions.compatibility(item)
     readonly property var installationList: item.installations ?? []
+
+    // The item stops qualifying while the page is open (the Library no longer lists it, the launcher resolves no runner
+    // for it any more, an installation went): no row is left, so the page goes back to the game page itself (RUY-1711;
+    // the gear is gone there too), never a blank page with only Back. Asked once, and only while this page is on top
+    // (the shell's Back closes the top page, and a page covered by another is `enabled: false`, as AppDetailPage's
+    // closeWhenShown): a page below another one asks when it is uncovered. Only a page that had a row leaves: one
+    // opened for an item that has none (no caller does) is left as it is.
+    readonly property bool noRows: !GameOptions.has(item)
+    property bool hadRows: false
+    property bool leaving: false
+    onNoRowsChanged: {
+        if (!noRows)
+            hadRows = true
+        Qt.callLater(page.leaveWhenEmpty)
+    }
+    onEnabledChanged: Qt.callLater(page.leaveWhenEmpty)
+    onBackRequested: leaving = true
+    function leaveWhenEmpty() {
+        if (noRows && hadRows && enabled && !leaving)
+            backRequested()
+    }
 
     readonly property PlayWithState playWith: PlayWithState {
         itemId: page.isRom ? page.itemId : ""
@@ -82,6 +105,7 @@ Page {
             lastTitle = itemTitle
         playWith.load()
         askRunnerChoice()
+        hadRows = !noRows
     }
 
     hints: body.hints
