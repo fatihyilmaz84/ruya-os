@@ -937,3 +937,27 @@ m. **Extension points the image does not own** (*Accepted (architect, 2026-12-11
 Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds the private X server and the bridge, ADR-034/048, and T-457 freezes the run as one whole).
 
 **Consequences.** `Session1.xml` has no new member, only comment text. Spec 03 (Freeze/Thaw, AppExited) and 02 §1.6 get one line each. RUY-1551 is built after RUY-1548: both touch session.rs `freeze_at` and `profile_changed`.
+
+### ADR-053 — The manager admission checks app-extensions too (answers RUY-1686; extends ADR-048 A15 (m).5) — *Accepted (architect, 2026-12-13, audit lead-88)*
+
+**Context.** An image app's `[Instance]` `app-extensions` names the extensions mounted into it, and `org.ruyaos.Platform` at `/app/ruyaos` is among them. A copy in `/var` that shadows one runs inside the admitted manager, exactly like a shadowed runtime extension (RUY-1673).
+
+**Decision.** `instance_keys_refusal` judges `app-extensions` with the same `ruya_flatpak::reserved::extensions_admissible` predicate and the same ImageExtensions read, extended to the image's deployed app-extension refs. An absent key is admitted only when the app's image metadata declares no extension point; otherwise it fails closed. `--check-instance` prints the key, and `imageinst` gets a shadow case for `org.ruyaos.Platform`.
+
+**Consequences.** One more key read per admission, no extra file or spawn. The store's reserved-refs refusal stays the first line; this is defence in depth. RUY-1696 (cancelled) is revived as the builder ticket.
+
+### ADR-054 — One hint resolver for the hint bar — *Accepted (architect, 2026-12-13, audit lead-88)*
+
+**Context.** The dimmed-row rule (RUY-1709) lives in `SettingControl.shownHints` and is copied in `PlayWithPicker` and soon `AppDetailPage` (RUY-1719).
+
+**Decision.** Shell.qml's resolver (the `modalHints` walk) becomes the single place that turns the focused item's hints into what the bar shows. When the focused item or its row has `dimmed: true`, the resolver drops the accept action, whatever the source (page, row, modal). Components declare hints and `dimmed` only, never filtered copies.
+
+**Consequences.** `SettingControl.shownHints` and PlayWithPicker's `onDimmedRow ?` branch go away; the 04 section 5 "dimmed" rule names the resolver; one test covers each channel; a lint refuses `dimmed` inside a hints expression outside the resolver.
+
+### ADR-055 — A public door's VM proof is recorded beside its policy — *Accepted (architect, 2026-12-13, audit lead-88)*
+
+**Context.** RUY-1390 was merged to an image whose proving checks did not run, and only a ticket comment held the gate.
+
+**Decision.** Each `public_bus_doors` entry in `security-baseline.json` gains `vm_proof`, a list of "<script> <mode>" checks. `vm-queue` writes `DOOR UNPROVEN: <interface> (<check> <result>)` into its summary for each listed check that did not PASS, and `lint-bus-policies` refuses a door entry without `vm_proof`.
+
+**Consequences.** Whether an unproven door may ship stays an owner call; before Phase 6 the release gate refuses an image with an unproven door. A data change plus about 40 lines of PowerShell.
