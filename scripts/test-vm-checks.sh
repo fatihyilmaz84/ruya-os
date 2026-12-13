@@ -7018,6 +7018,22 @@ out="$(fp_run FAKE_NO_REPO=1)"; rc=$?
 [ "$rc" != 0 ] && [ ! -e "$fpr/tree/output/flatpak-repo.key" ] && expect_contains "lib-flatpak-repo: a run that leaves no repository fails" "$out" "has no repository after the build" \
     || fail "lib-flatpak-repo: a run without a repository passed: exit $rc, $out"
 
+# RUY-1722: `flatpak build-export --runtime` refuses a build folder without files/ ("not initialized") and exports the
+# runtime's files from usr/ (opendir fails without it): every folder a check exports as a runtime is given both, or is
+# rt_init's (lib/vm-flatpak-rt.sh), which makes both. Two checks once wrote a runtime's files into files/ only.
+rt_layout_bad=""
+for f in "$here"/vm-*.sh; do
+    while IFS= read -r l; do
+        d="$(echo "$l" | grep -o '"[^"]*"' | sed -n 2p | tr -d '"')"
+        case "$d" in
+        '$work/rt'|'$RT_WORK/rt') grep -q 'rt_init' "$f" && continue ;;
+        esac
+        { grep -qF "$d/usr" "$f" && grep -qF "$d/files" "$f"; } || rt_layout_bad="$rt_layout_bad $(basename "$f"):$d"
+    done < <(grep -o 'build-export --runtime [^|&;]*' "$f")
+done
+[ -z "$rt_layout_bad" ] && pass "every runtime a check exports has files/ and its files in usr/ (RUY-1722)" \
+    || fail "a runtime build folder without files/ or usr/:$rt_layout_bad"
+
 #@@ section image-installation
 # RUY-1644 (ADR-048 A15.6): the readers of a running instance's record (lib/vm-flatpak-rt.sh fp_*), and the two checks that
 # ask which installation an app ran from: vm-session-check.sh duplicate-id (an image app's id installed in /var as well:
@@ -7042,7 +7058,7 @@ cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-a
 # The reserved refs as the image build writes them for the fake's installation (RUY-1668).
 printf '%s\n' "flathub org.freedesktop.Platform.GL." "name org.fedoraproject.KDE6Platform" "name org.fedoraproject.Platform.GL" "name org.fedoraproject.Platform.GL.default" \
     "name org.ruyaos.Platform" "name org.ruyaos.RomManager" "prefix org.fedoraproject.Platform.GL." "prefix org.ruyaos.Platform." > "$ii/reserved-refs"
-cat > "$ii/fake.py" <<'PYEOF'
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ii/fake.py" <<'PYEOF'
 import json, os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
@@ -7056,6 +7072,8 @@ REMOTE_PLAT, REMOTE_SESS = "ruya-platform-test", "ruyaos-session-test"
 SHADOW = "runtime/org.fedoraproject.KDE6Platform/x86_64/f44"
 # (l).6, RUY-1668: the image's own GL driver ref, shadowed in /var by the check; its commits in each installation.
 EXT, EXT_ID, EXT_IMG, EXT_VAR = "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44", "org.fedoraproject.Platform.GL.default", "c7img", "c8var"
+# vm-session-check.sh's runtime and the app `display` leaves on it (state flag "wclient", RUY-1722).
+RT, WCLIENT = "@FIXTURE_NS@.TestRuntime", "@FIXTURE_NS@.TestWaylandClient"
 line = " ".join(args)
 def flag(name):
     return os.path.exists(ii + "/state/" + name)
@@ -7068,6 +7086,18 @@ def set_flag(name, on):
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w").write(text)
+PENDING = ii + "/state/pending"
+def put_later(files):
+    # [(path, text), ...] written at the check's next `sleep` (this fake's own, below): what the guest writes after Launch
+    # answered (the instance's folder, RUY-1722) or after bwrap named the child (the sandbox's root). No wall clock:
+    # the prelude's sleep returns at once.
+    put(PENDING, json.dumps(files))
+if tool == "sleep":
+    if os.path.exists(PENDING):
+        for p, t in json.loads(open(PENDING).read()):
+            put(p, t)
+        os.remove(PENDING)
+    sys.exit(0)
 if tool == "flatpak":
     verb = args[0]
     image = "--installation=ruyaos" in args
@@ -7086,8 +7116,9 @@ if tool == "flatpak":
         elif image:
             # The installation has no appstream data: the name falls back to the id's last part (RUY-1667).
             print(APP + "\tRomManager")
-        elif flag("dup"):
-            print(APP + "\t" + REMOTE_SESS)
+        else:
+            for name, on in [(APP, flag("dup")), (RT, flag("wclient")), (WCLIENT, flag("wclient"))]:
+                print(name + "\t" + REMOTE_SESS) if on else None
         sys.exit(0)
     if verb == "remotes":
         if "remote" in bugs:
@@ -7108,6 +7139,12 @@ if tool == "flatpak":
         print("error: Failed to remove %s: Read-only file system" % APP)
         sys.exit(1)
     if verb == "uninstall":
+        # As flatpak: a runtime an installed app still needs is refused, and nothing of the transaction is left out
+        # (the app the runtime is needed for is display's, RUY-1722).
+        if RT in args and WCLIENT not in args and flag("wclient"):
+            print("error: Failed to uninstall %s: Can't remove %s/x86_64/stable, it is needed for: %s" % (RT, RT, WCLIENT))
+            sys.exit(1)
+        set_flag("wclient", False) if WCLIENT in args else None
         if "leftover" not in bugs:
             set_flag("dup", False)
         set_flag("shadow", False) if SHADOW in args else None
@@ -7134,6 +7171,8 @@ if tool == "flatpak":
                 print(REMOTE_PLAT)
                 sys.exit(0)
             sys.exit(1)
+        if args[-1] in (RT, WCLIENT):
+            sys.exit(0 if flag("wclient") else 1)
         sys.exit(0 if flag("dup") and args[-1] == APP else 1)
     if verb == "install":
         if EXT in args:
@@ -7152,6 +7191,15 @@ if tool == "flatpak":
                 sys.exit(1)
             set_flag("dup", True)
         sys.exit(0)
+    if verb == "build-export" and "--runtime" in args:
+        # As flatpak: a runtime's build folder needs files/ (else "not initialized") and its files in usr/ (RUY-1722).
+        d = args[-2]
+        if not os.path.isdir(d + "/files"):
+            print("error: Build directory %s not initialized, use flatpak build-init" % d)
+            sys.exit(1)
+        if not os.path.isdir(d + "/usr"):
+            print("error: opendir(%s/usr): No such file or directory" % d)
+            sys.exit(1)
     sys.exit(0)  # remote-add, remote-delete, build-export, build-finish, override
 if tool == "systemd-run" and "ruyaos-shadow-marker" in line:
     # (l).6: the image's app started as the profile user, printing its whole record and whether the /var copy's marker
@@ -7210,12 +7258,23 @@ if tool == "busctl":
         text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=--device=input;--usb-list=;--usb-list=;\nruntime-extensions=%s=%s\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, EXT_ID, EXT_IMG, sockets, fs)
         if "ctx_talk" in bugs:
             text += "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"
+        # late: the instance's folder comes after Launch answered; late_root: the child's root shows the app's files
+        # after its pid is known (bwrap names it before the child moved into the sandbox, RUY-1722). Both at the
+        # check's next sleep.
+        now, later = [], []
         if "no_record" not in bugs:
-            put("%s/run/1001/.flatpak/%s/info" % (ii, inst), text)
+            now.append(("%s/run/1001/.flatpak/%s/info" % (ii, inst), text))
             if "no_child" not in bugs:
-                put("%s/run/1001/.flatpak/%s/bwrapinfo.json" % (ii, inst), '{\n  "pid": 4241,\n  "child-pid": 4242\n}\n')
+                now.append(("%s/run/1001/.flatpak/%s/bwrapinfo.json" % (ii, inst), '{\n  "pid": 4241,\n  "child-pid": 4242\n}\n'))
                 if "no_qmldir" not in bugs:
-                    put(ii + "/proc/4242/root/app/ruyaos/qml/RuyaKit/qmldir", "module RuyaKit\n")
+                    now.append((ii + "/proc/4242/status", "Name:\tbwrap\n"))
+                    (later if "late_root" in bugs else now).append((ii + "/proc/4242/root/app/ruyaos/qml/RuyaKit/qmldir", "module RuyaKit\n"))
+        if "late" in bugs:
+            now, later = [], now + later
+        for p, t in now:
+            put(p, t)
+        if later:
+            put_later(later)
         if "dup_ran" in bugs:
             put(ii + "/home/.var/app/%s/data/duplicate-id-ran" % APP, "ran\n")
         print('ss "ok" "%s"' % unit)
@@ -7284,7 +7343,7 @@ if tool == "ls":
         sys.exit(0)
     os.execv(os.environ["FAKE_REAL_LS"], ["ls"] + args)
 PYEOF
-for t in flatpak busctl systemd-run journalctl getent ls ruya-platform; do
+for t in flatpak busctl systemd-run journalctl getent ls ruya-platform sleep; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$ii/fake.py" "$t" > "$ii/bin/$t"; chmod +x "$ii/bin/$t"
 done
 # id -u <the profile user> is 1001 (the guest has the user, a host does not); anything else is the real id.
@@ -7299,6 +7358,14 @@ ii_env() { # <command...>: runs it with the fake image installation
         PATH="$ii/bin:$shims:$PATH" "$@" 2>&1
 }
 ii_reset() { rm -rf "$ii/state" "$ii/run/1001/.flatpak" "$ii/home/.var" "$ii/proc/4242"; mkdir -p "$ii/state" "$ii/run/1001/.flatpak"; }
+# ii_stale: a dead instance's folder of the app from an earlier run, as Flatpak keeps it until its next run tidies up:
+# a record of a /var copy without the console's --device=input, and a child that is gone (RUY-1722).
+ii_stale() {
+    mkdir -p "$ii/run/1001/.flatpak/000000009"
+    printf '[Application]\nname=%s\n\n[Instance]\ninstance-id=000000009\napp-path=/var/lib/flatpak/app/%s/x86_64/stable/c9/files\nextra-args=--usb-list=;\n' \
+        "$ii_app" "$ii_app" > "$ii/run/1001/.flatpak/000000009/info"
+    printf '{\n  "pid": 4240,\n  "child-pid": 4239\n}\n' > "$ii/run/1001/.flatpak/000000009/bwrapinfo.json"
+}
 
 # --- the fp_* readers of lib/vm-flatpak-rt.sh
 fpd="$tmp/fp"; mkdir -p "$fpd/.flatpak/100" "$fpd/.flatpak/200" "$fpd/.flatpak/300"
@@ -7366,6 +7433,17 @@ for case in "no_image:FAIL: $ii_app is not in the image's installation" "install
     out="$(FAKE_BUG="${case%%:*}" ii_env bash "$here/vm-session-check.sh" duplicate-id)"
     expect_contains "duplicate-id: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
+# RUY-1722: a dead instance's folder from before, and the launch's own written after Launch answered: the launch's is judged.
+ii_reset; ii_stale
+out="$(FAKE_BUG=late ii_env bash "$here/vm-session-check.sh" duplicate-id)"
+expect_contains "duplicate-id: a stale instance folder is not the launch's" "$out" "PASS: the instance ran from the image's copy"
+expect_lacks "duplicate-id: a stale instance folder and a late record: no FAIL" "$out" "FAIL"
+# RUY-1722: `display` left its app on the shared runtime (the queue runs duplicate-id after it): the cleanup removes it too.
+ii_reset; touch "$ii/state/wclient"
+out="$(ii_env bash "$here/vm-session-check.sh" duplicate-id)"
+expect_lacks "duplicate-id: display's app left on the runtime: no FAIL" "$out" "FAIL"
+[ ! -e "$ii/state/wclient" ] && [ ! -e "$ii/state/dup" ] && pass "duplicate-id: display's app and the /var copy are uninstalled at the end" \
+    || fail "duplicate-id: display's app or the /var copy is still installed"
 mv "$ii_root/exports/share/applications/$ii_app.desktop" "$ii/desktop.away"
 ii_reset
 expect_contains "duplicate-id: an image copy without a desktop entry FAILs" "$(ii_env bash "$here/vm-session-check.sh" duplicate-id)" "FAIL: no Name= in $ii_root/exports/share/applications/$ii_app.desktop"
@@ -7429,6 +7507,18 @@ for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'
     expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+# RUY-1722: a dead instance's folder from before with the launch's own written late, and a child whose root shows the
+# app's files only after its pid is known: the launch's record is judged, and the file is waited for.
+ii_reset; ii_stale
+out="$(FAKE_BUG=late ii_env bash "$here/vm-platform-check.sh" imageinst)"
+for want in "info: [Instance] instance-id=100000001" "PASS: the manager door's key rule admits the launch's [Instance] keys" \
+    "PASS: /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid 4242)" "ALL CHECKS PASSED"; do
+    expect_contains "platform imageinst: a stale instance folder and a late record: $want" "$out" "$want"
+done
+ii_reset
+out="$(FAKE_BUG=late_root ii_env bash "$here/vm-platform-check.sh" imageinst)"
+expect_contains "platform imageinst: a sandbox root that shows the app's files late is waited for" "$out" "PASS: /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid 4242)"
+expect_lacks "platform imageinst: a late sandbox root: no FAIL" "$out" "FAIL"
 # What a file of the installation can say wrong: the conf, the repo's remote, an overrides folder.
 cp "$ii/ruyaos.conf" "$ii/ruyaos.conf.good"
 printf 'Priority=1\n' >> "$ii/ruyaos.conf"
