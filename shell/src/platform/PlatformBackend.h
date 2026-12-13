@@ -5,6 +5,9 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QVariantMap>
+
+#include <optional>
 
 // One capability family of org.ruyaos.Platform1 (ListCapabilities, a(ssb)): its key as the service
 // writes it ("lifecycle", or a form such as "rom.<sha1>"), what it is while unset ("allow" or
@@ -26,6 +29,32 @@ struct PermissionInfo
     bool allowed = false;
 };
 
+// One manager door request the shell has to execute (ManageRequested; a ManageRequest record of
+// ListAccessRequests): `action` is "start-import" or "delete" ("play" is declared for later) and
+// `args` holds the action's arguments with every key written ("ids" as a QStringList for
+// "delete").
+struct ManageRequestInfo
+{
+    QString request;
+    QString profile;
+    QString app;
+    QString action;
+    QVariantMap args;
+
+    // A record of ListAccessRequests as a manager request, or none for a ROM door request (an
+    // AccessRequested record: it has `scope`, no `action`).
+    static std::optional<ManageRequestInfo> fromRecord(const QVariantMap &record)
+    {
+        const QString action = record.value(QStringLiteral("action")).toString();
+        if (action.isEmpty())
+            return std::nullopt;
+        return ManageRequestInfo{record.value(QStringLiteral("request")).toString(),
+                                 record.value(QStringLiteral("profile")).toString(),
+                                 record.value(QStringLiteral("app")).toString(), action,
+                                 record.value(QStringLiteral("args")).toMap()};
+    }
+};
+
 // Transport behind the Platform QML singleton: org.ruyaos.Platform1.Manage over D-Bus
 // (api/dbus/org.ruyaos.Platform1.xml), or an in-memory mock. Results arrive asynchronously through
 // signals, so QML code behaves the same with either. Status strings: see the XML.
@@ -43,6 +72,12 @@ public:
                                bool allowed) = 0;
     // Makes the choice unset again (Manage.ClearPermission).
     virtual void clearPermission(const QString &profileId, const QString &appId, const QString &capability) = 0;
+    // The requests still open at both ROM doors, oldest first (ListAccessRequests): what a
+    // restarted shell asks for.
+    virtual void listAccessRequests() = 0;
+    // The shell's answer to an open manager request (AnswerManage); `job` is "" (an import's job id
+    // joins with the import sheet).
+    virtual void answerManage(const QString &request, const QString &status, const QString &job) = 0;
 
 signals:
     void capabilitiesListed(const QString &status, const QList<CapabilityInfo> &capabilities);
@@ -51,6 +86,16 @@ signals:
                        const QString &status);
     void permissionCleared(const QString &profileId, const QString &appId, const QString &capability,
                            const QString &status);
+    // A manager request was made (ManageRequested), or ended without the shell's answer
+    // (ManageClosed: its instance ended, its profile went, "roms.manage" was denied, 600 s).
+    void manageRequested(const ManageRequestInfo &request);
+    void manageClosed(const QString &request);
+    // ListAccessRequests: the records of both ROM doors, oldest first (ManageRequestInfo::fromRecord
+    // tells a manager request).
+    void accessRequestsListed(const QString &status, const QList<QVariantMap> &records);
+    // AnswerManage's result for `request`: "ok", "invalid-argument" (the service does not know the
+    // request, or the status), "not-allowed" or "failed".
+    void manageAnswered(const QString &request, const QString &result);
 
 protected:
     // Replies can arrive out of order: number each list request when it is sent and report only

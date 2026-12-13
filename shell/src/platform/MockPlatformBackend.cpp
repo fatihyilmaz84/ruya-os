@@ -21,6 +21,9 @@ void MockPlatformBackend::reset()
                       {QStringLiteral("roms.all"), ask, false},
                       {QStringLiteral("roms.manage"), allow, true}};
     m_permissions.clear();
+    m_openRequests.clear();
+    m_answers.clear();
+    m_requestCount = 0;
 }
 
 template<typename F> void MockPlatformBackend::later(F &&reply)
@@ -128,4 +131,85 @@ void MockPlatformBackend::clearPermission(const QString &profileId, const QStrin
     QTimer::singleShot(0, this, [this, profileId, appId, capability, status] {
         emit permissionCleared(profileId, appId, capability, status);
     });
+}
+
+void MockPlatformBackend::listAccessRequests()
+{
+    later([this, snapshot = m_openRequests] { emit accessRequestsListed(QStringLiteral("ok"), snapshot); });
+}
+
+QString MockPlatformBackend::openManageRequest(const QString &profile, const QString &app, const QString &action,
+                                               const QVariantMap &args, bool announce)
+{
+    const QString request = QStringLiteral("mock-request-%1").arg(++m_requestCount);
+    m_openRequests.append({{QStringLiteral("request"), request},
+                           {QStringLiteral("profile"), profile},
+                           {QStringLiteral("app"), app},
+                           {QStringLiteral("action"), action},
+                           {QStringLiteral("args"), args}});
+    if (announce) {
+        QTimer::singleShot(0, this, [this, request, profile, app, action, args] {
+            emit manageRequested({request, profile, app, action, args});
+        });
+    }
+    return request;
+}
+
+QString MockPlatformBackend::openRomRequest(const QString &profile, const QString &app)
+{
+    const QString request = QStringLiteral("mock-request-%1").arg(++m_requestCount);
+    m_openRequests.append({{QStringLiteral("request"), request},
+                           {QStringLiteral("profile"), profile},
+                           {QStringLiteral("app"), app},
+                           {QStringLiteral("scope"), QStringLiteral("pick")},
+                           {QStringLiteral("args"), QVariantMap()}});
+    return request;
+}
+
+int MockPlatformBackend::indexOfRequest(const QString &request) const
+{
+    for (qsizetype i = 0; i < m_openRequests.size(); ++i) {
+        if (m_openRequests.at(i).value(QStringLiteral("request")).toString() == request)
+            return int(i);
+    }
+    return -1;
+}
+
+void MockPlatformBackend::closeManageRequest(const QString &request, bool announce)
+{
+    const int index = indexOfRequest(request);
+    if (index < 0)
+        return;
+    m_openRequests.removeAt(index);
+    if (announce)
+        QTimer::singleShot(0, this, [this, request] { emit manageClosed(request); });
+}
+
+namespace {
+// The statuses of ManageResponse that an answer may carry (Platform1.xml: never the door's own
+// not-an-app or rate-limited).
+bool isAnswerStatus(const QString &status)
+{
+    static const QStringList all{QStringLiteral("ok"),          QStringLiteral("not-found"),
+                                 QStringLiteral("not-allowed"), QStringLiteral("invalid-argument"),
+                                 QStringLiteral("busy"),        QStringLiteral("unavailable"),
+                                 QStringLiteral("failed"),      QStringLiteral("cancelled")};
+    return all.contains(status);
+}
+} // namespace
+
+void MockPlatformBackend::answerManage(const QString &request, const QString &status, const QString &job)
+{
+    // As the service: an unknown request or another status is "invalid-argument" and changes nothing.
+    const int index = indexOfRequest(request);
+    QString result = QStringLiteral("invalid-argument");
+    if (index >= 0 && isAnswerStatus(status)) {
+        m_openRequests.removeAt(index);
+        result = QStringLiteral("ok");
+    }
+    m_answers.append(QVariantMap{{QStringLiteral("request"), request},
+                                 {QStringLiteral("status"), status},
+                                 {QStringLiteral("job"), job},
+                                 {QStringLiteral("result"), result}});
+    QTimer::singleShot(0, this, [this, request, result] { emit manageAnswered(request, result); });
 }

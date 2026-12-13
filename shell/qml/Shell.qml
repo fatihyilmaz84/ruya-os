@@ -480,6 +480,7 @@ FocusScope {
         // else: create it now, not in the frame that builds the pane (T-349). Its first list arrives
         // asynchronously, so the pane has it when it is first shown.
         Network.state
+        Platform.manageWaiting   // creates the singleton now, so a manager request is heard (RUY-1724)
         if (setupNeeded) {
             setupActive = true
             setup.start()

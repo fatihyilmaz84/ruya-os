@@ -20,6 +20,12 @@ public:
     void setPermission(const QString &profileId, const QString &appId, const QString &capability,
                        bool allowed) override;
     void clearPermission(const QString &profileId, const QString &appId, const QString &capability) override;
+    void listAccessRequests() override;
+    void answerManage(const QString &request, const QString &status, const QString &job) override;
+
+private slots:
+    void onManageRequested(const QString &request, const QString &profile, const QString &app,
+                           const QString &action, const QVariantMap &args);
 
 private:
     QDBusConnection m_bus;

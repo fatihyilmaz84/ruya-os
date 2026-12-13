@@ -1,0 +1,356 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// RUY-1724: the shell's side of the manager door's requests (ADR-048 A12.4, A12.9), on the mock
+// backends: ManageRequested and ManageClosed, ListAccessRequests read back, AnswerManage, and the
+// delete through GameData1 that a confirmed request runs first.
+// Mock profiles: p1 Player One (admin, PIN 1234), p2 Ada (standard, no PIN), p3 Sam (guest role).
+Item {
+    id: host
+    width: 320
+    height: 240
+
+    SignalSpy { id: answeredSpy; target: Platform; signalName: "manageAnswered" }
+
+    TestCase {
+        id: tc
+        name: "PlatformManage"
+        when: windowShown
+
+        readonly property string app: "org.ruyaos.RomManager"
+        readonly property string e1: "00000000000000000000000000000001"
+        readonly property string e2: "00000000000000000000000000000002"
+        readonly property string e3: "00000000000000000000000000000003"
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            Profiles.resetMockForTests("seeded")
+            tryVerify(() => Profiles.profiles.length === 3)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            Platform.manageWaiting   // creates the singleton before anybody signs in
+            Platform.mockReset()
+            GameData.mockReset()
+            answeredSpy.clear()
+        }
+
+        function signIn(id, pin) {
+            Profiles.switchTo(id, pin)
+            tryCompare(Profiles, "activeProfile", id)
+        }
+
+        // A delete request of `profile` for the ids; announced to the shell unless `silent`.
+        function deleteRequest(profile, ids, silent) {
+            return Platform.mockManageRequest(profile, app, "delete", { ids: ids }, !silent)
+        }
+
+        function waitCurrent(request) {
+            tryVerify(() => Platform.manageRequest.request === request)
+        }
+
+        function noCurrent() {
+            return Object.keys(Platform.manageRequest).length === 0
+        }
+
+        function waitAnswers(count) {
+            tryVerify(() => Platform.mockManageAnswers().length === count)
+        }
+
+        // The answer at `index`: { request, status, job, result }.
+        function answer(index) {
+            return Platform.mockManageAnswers()[index]
+        }
+
+        function test_an_admins_delete_request_becomes_the_current_one() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1, e2], false)
+            waitCurrent(id)
+            const r = Platform.manageRequest
+            compare(r.app, app)
+            compare(r.profile, "p1")
+            compare(r.action, "delete")
+            compare(JSON.stringify(r.ids), JSON.stringify([e1, e2]))
+            compare(r.count, 2)
+            verify(r.seq > 0)
+            compare(Platform.manageWaiting, 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing is answered before the player decides")
+            compare(GameData.mockCalls().length, 0, "nothing is deleted before the player confirms")
+        }
+
+        function test_an_id_written_twice_counts_once() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1, e1, e2], false)
+            waitCurrent(id)
+            compare(JSON.stringify(Platform.manageRequest.ids), JSON.stringify([e1, e2]))
+            compare(Platform.manageRequest.count, 2)
+        }
+
+        function test_a_standard_profiles_request_is_answered_not_allowed() {
+            signIn("p2")
+            const id = deleteRequest("p2", [e1], false)
+            waitAnswers(1)
+            compare(answer(0).request, id)
+            compare(answer(0).status, "not-allowed")
+            verify(noCurrent(), "no card for a request nobody may confirm")
+        }
+
+        function test_another_profiles_request_is_answered_not_allowed() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p2", [e1], false)
+            waitAnswers(1)
+            compare(answer(0).request, id)
+            compare(answer(0).status, "not-allowed")
+            verify(noCurrent())
+        }
+
+        function test_a_request_while_nobody_is_signed_in_is_answered_not_allowed() {
+            const id = deleteRequest("p1", [e1], false)
+            waitAnswers(1)
+            compare(answer(0).status, "not-allowed")
+            verify(noCurrent())
+        }
+
+        function test_a_closed_request_goes_quietly() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            Platform.mockCloseManage(id)
+            tryVerify(() => noCurrent())
+            compare(Platform.mockManageAnswers().length, 0, "the app is not answered: the service ended it")
+            compare(answeredSpy.count, 0)
+        }
+
+        // The service forgot the request before the shell was told (it ended and ManageClosed is on
+        // its way): the answer is refused with invalid-argument and the request is dropped.
+        function test_an_answer_the_service_refuses_drops_the_request_quietly() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            Platform.mockCloseManage(id, false)
+            Platform.cancelManage()
+            tryCompare(answeredSpy, "count", 1)
+            compare(answeredSpy.signalArguments[0][0], id)
+            compare(answeredSpy.signalArguments[0][1], "cancelled")
+            compare(answeredSpy.signalArguments[0][2], "invalid-argument")
+            verify(noCurrent())
+            compare(Platform.manageBusy, false)
+        }
+
+        function test_two_requests_queue_oldest_first() {
+            signIn("p1", "1234")
+            const first = deleteRequest("p1", [e1], false)
+            const second = deleteRequest("p1", [e2], false)
+            waitCurrent(first)
+            tryCompare(Platform, "manageWaiting", 1)
+            const firstSeq = Platform.manageRequest.seq
+            Platform.cancelManage()
+            waitCurrent(second)
+            compare(Platform.manageWaiting, 0)
+            verify(Platform.manageRequest.seq > firstSeq)
+            compare(answer(0).request, first)
+            compare(answer(0).status, "cancelled")
+            Platform.cancelManage()
+            tryVerify(() => noCurrent())
+            compare(answer(1).request, second)
+        }
+
+        function test_a_request_read_back_is_queued() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e3], true)   // made while the shell was not running
+            verify(noCurrent())
+            Platform.refreshManageRequests()
+            waitCurrent(id)
+            compare(Platform.manageRequest.count, 1)
+        }
+
+        function test_signing_in_reads_the_open_requests_back() {
+            const id = deleteRequest("p1", [e3], true)
+            signIn("p1", "1234")
+            waitCurrent(id)
+        }
+
+        function test_a_request_heard_and_read_back_is_queued_once() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            Platform.refreshManageRequests()
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.manageWaiting, 0)
+            compare(Platform.manageRequest.request, id)
+        }
+
+        // A list read before the answer and landing after it still names the request: it must not
+        // come back (each request is dealt with once).
+        function test_a_late_list_does_not_bring_back_an_answered_request() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            Platform.mockRefreshManageDelayed(150)
+            Platform.cancelManage()
+            tryVerify(() => noCurrent())
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            verify(noCurrent(), "the late list did not queue it again")
+            compare(Platform.mockManageAnswers().length, 1)
+        }
+
+        function test_nothing_is_read_back_while_nobody_is_signed_in() {
+            deleteRequest("p1", [e1], true)
+            Platform.refreshManageRequests()
+            compare(Platform.mockPendingReplies(), 0, "no ListAccessRequests without a profile")
+            verify(noCurrent())
+        }
+
+        function test_a_rom_door_record_is_ignored() {
+            signIn("p1", "1234")
+            Platform.mockRomRequest("p1", "org.example.Emu")
+            const id = deleteRequest("p1", [e1], true)
+            Platform.refreshManageRequests()
+            waitCurrent(id)
+            compare(Platform.manageWaiting, 0, "the ROM request is not queued")
+            compare(Platform.mockManageAnswers().length, 0, "and not answered")
+        }
+
+        function test_a_start_import_request_is_answered_failed_at_once() {
+            signIn("p1", "1234")
+            const id = Platform.mockManageRequest("p1", app, "start-import", { location: "internal" })
+            waitAnswers(1)
+            compare(answer(0).request, id)
+            compare(answer(0).status, "failed")
+            verify(noCurrent())
+        }
+
+        function test_a_request_without_ids_is_answered_invalid_argument() {
+            signIn("p1", "1234")
+            deleteRequest("p1", [], false)
+            waitAnswers(1)
+            compare(answer(0).status, "invalid-argument")
+            verify(noCurrent())
+        }
+
+        function test_confirm_deletes_and_only_then_answers_ok() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1, e3], false)
+            waitCurrent(id)
+            GameData.mockReplyDelay(100)
+            Platform.confirmManage()
+            compare(Platform.manageBusy, true)
+            compare(GameData.mockCalls().length, 1, "the delete reached the service")
+            compare(GameData.mockCalls()[0].op, "delete")
+            compare(JSON.stringify(GameData.mockCalls()[0].ids), JSON.stringify([e1, e3]))
+            compare(GameData.mockPendingReplies(), 1)
+            compare(Platform.mockManageAnswers().length, 0, "no answer before the delete returned")
+            waitAnswers(1)
+            compare(GameData.mockPendingReplies(), 0, "the answer came after the delete's reply")
+            compare(answer(0).request, id)
+            compare(answer(0).status, "ok")
+            compare(answer(0).job, "")
+            compare(JSON.stringify(Object.keys(GameData.mockEntries())), JSON.stringify([e2]))
+            tryVerify(() => noCurrent())
+            compare(Platform.manageBusy, false)
+            compare(answeredSpy.count, 1)
+            compare(answeredSpy.signalArguments[0][2], "ok")
+        }
+
+        function test_a_refused_delete_is_answered_with_the_same_word_data() {
+            return [
+                { tag: "busy", fault: "busy", status: "busy" },
+                { tag: "failed", fault: "failed", status: "failed" },
+                { tag: "invalid-argument", fault: "invalid-argument", status: "invalid-argument" },
+                // A word that is no status of the XML is a failure.
+                { tag: "other", fault: "weird", status: "failed" }
+            ]
+        }
+
+        function test_a_refused_delete_is_answered_with_the_same_word(data) {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            GameData.mockFault(data.fault)
+            Platform.confirmManage()
+            waitAnswers(1)
+            compare(answer(0).status, data.status)
+            tryVerify(() => noCurrent())
+            compare(Platform.manageBusy, false)
+            compare(Object.keys(GameData.mockEntries()).length, 3, "nothing was deleted")
+        }
+
+        function test_confirm_checks_the_role_again() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            verify(Platform.mayManage("p1"))
+            signIn("p2")
+            verify(!Platform.mayManage("p1"))
+            Platform.confirmManage()
+            waitAnswers(1)
+            compare(answer(0).request, id)
+            compare(answer(0).status, "not-allowed")
+            compare(GameData.mockCalls().length, 0, "nothing was deleted")
+        }
+
+        function test_only_an_admin_who_asked_may_manage() {
+            verify(!Platform.mayManage("p1"), "nobody is signed in")
+            signIn("p1", "1234")
+            verify(Platform.mayManage("p1"))
+            verify(!Platform.mayManage("p2"), "another profile's request")
+            verify(!Platform.mayManage(""))
+            signIn("p2")
+            verify(!Platform.mayManage("p2"), "a standard profile")
+        }
+
+        function test_a_request_is_answered_once() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            Platform.cancelManage()
+            Platform.cancelManage()
+            Platform.confirmManage()
+            tryCompare(answeredSpy, "count", 1)
+            compare(Platform.mockManageAnswers().length, 1)
+            compare(GameData.mockCalls().length, 0, "a confirm after the answer deletes nothing")
+        }
+
+        function test_a_second_confirm_while_the_delete_runs_does_nothing() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            GameData.mockReplyDelay(100)
+            Platform.confirmManage()
+            Platform.confirmManage()
+            Platform.cancelManage()
+            compare(GameData.mockCalls().length, 1)
+            waitAnswers(1)
+            compare(answer(0).status, "ok")
+            compare(Platform.mockManageAnswers().length, 1)
+        }
+
+        function test_a_request_closed_during_the_delete_is_not_answered() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            GameData.mockReplyDelay(100)
+            Platform.confirmManage()
+            Platform.mockCloseManage(id)
+            tryVerify(() => noCurrent())
+            tryVerify(() => !Platform.manageBusy)
+            compare(GameData.mockCalls().length, 1, "the delete had begun")
+            compare(Platform.mockManageAnswers().length, 0, "the service ended the request: no answer")
+        }
+
+        function test_the_next_request_follows_a_confirmed_one() {
+            signIn("p1", "1234")
+            const first = deleteRequest("p1", [e1], false)
+            const second = deleteRequest("p1", [e2], false)
+            waitCurrent(first)
+            Platform.confirmManage()
+            waitCurrent(second)
+            compare(answer(0).request, first)
+            compare(Platform.manageBusy, false)
+            Platform.confirmManage()
+            tryVerify(() => noCurrent())
+            compare(answer(1).request, second)
+            compare(Object.keys(GameData.mockEntries()).length, 1)
+        }
+    }
+}
