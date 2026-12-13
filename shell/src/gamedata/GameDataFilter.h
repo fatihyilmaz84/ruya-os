@@ -9,8 +9,7 @@
 // are `as` (ruya-gamedata refuses another type; `system` is already the `s` a QString is). A QML
 // caller's array is a QVariantList, which QtDBus would send as `av`, so the two list keys are
 // converted first; any other key is left as it came, and the service refuses an unknown one.
-// No QtDBus here,
-// so the conversion is tested on every host (tst_main.cpp, checkGameDataFilter).
+// No QtDBus here, so the conversion is tested on every host (tst_main.cpp, checkGameDataFilter).
 inline QVariantMap gameDataWireFilter(const QVariantMap &filter)
 {
     QVariantMap out;
