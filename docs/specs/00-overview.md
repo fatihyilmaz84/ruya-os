@@ -950,7 +950,7 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 
 **Context.** The dimmed-row rule (RUY-1709) lives in `SettingControl.shownHints` and is copied in `PlayWithPicker` and soon `AppDetailPage` (RUY-1719).
 
-**Decision.** Shell.qml's resolver (the `modalHints` walk) becomes the single place that turns the focused item's hints into what the bar shows. When the focused item or its row has `dimmed: true`, the resolver drops the accept action, whatever the source (page, row, modal). Components declare hints and `dimmed` only, never filtered copies.
+**Decision.** One resolver becomes the single place that turns the focused item's hints into what the bar shows (as built, RUY-1719, lead 2026-12-13: `ControlState.resolveHints(item, hints)` in RuyaKit, so standalone panes and apps with their own bars can use it; `Shell.hintList`, the `modalHints` walk, is its only caller in the shell). When the focused item or its row has `dimmed: true`, the resolver drops the accept action, whatever the source (page, row, modal). Components declare hints and `dimmed` only, never filtered copies.
 
 **Consequences.** `SettingControl.shownHints` and PlayWithPicker's `onDimmedRow ?` branch go away; the 04 section 5 "dimmed" rule names the resolver; one test covers each channel; a lint refuses `dimmed` inside a hints expression outside the resolver.
 
