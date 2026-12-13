@@ -177,6 +177,31 @@ Item {
             noGear(tc.hopper, "a native .play game")
         }
 
+        // RUY-1711: the launcher resolves no runner any more while the options page is open (its only row, Compatibility,
+        // goes): the page goes back to the game page by itself, never a blank page with only Back.
+        function test_the_options_page_goes_back_when_the_runner_clears() {
+            signIn()
+            openOptions()
+            Library.mockSetResolution(tc.hopper, "package", {})
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            tryVerify(() => find("page_gameOptions") === null, 3000, "the options page has gone")
+            compare(find("detail_options"), null, "the gear is gone there too")
+        }
+
+        // The same with the Compatibility page over it: that page stays (it is the one the player is on); the options
+        // page, uncovered by Back, leaves at once instead of showing no row.
+        function test_the_options_page_below_another_leaves_when_uncovered() {
+            signIn()
+            openCompat()
+            tryVerify(() => find("compatRunner").activeFocus, 2000)
+            Library.mockSetResolution(tc.hopper, "package", {})
+            tryVerify(() => (Library.item(tc.hopper).playRunner ?? "") === "", 2000)
+            wait(100)
+            compare(tc.shell.currentPage, "playCompatibility", "the page the player is on stays")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+        }
+
         function test_the_rows_preview_the_package_default_and_focus_walks_them_in_order() {
             signIn()
             const page = openCompat()
