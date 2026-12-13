@@ -143,14 +143,50 @@ function Invoke-Native([string]$Name, [scriptblock]$Block) {
 # output\ (<Tag>.out.txt, <Tag>.err.txt) and come back as one text, so the caller prints the report into
 # the log (RUY-1223: a run redirected to a file keeps it) and takes the verdict from the exit code.
 # -ArgumentList: one string per argument, already quoted where it has a space. Runs in the current location.
+# RUY-1714: the step ends when its own process exits. `Start-Process -Wait` also waits for every process the
+# step left behind, and an orphan that inherited the output handles (Visual Studio's vctip.exe, started by
+# cl/link) held a cold configure or the Rust tests for 10 minutes to 2 hours. So: no -Wait, wait on the main
+# process only, read the files with a share mode that lets an orphan keep its write handle open. The same
+# loop is the watchdog: a step whose files stay the same size for RUYA_STALL_MINUTES (default 10) prints one
+# STALLED line naming the step; it never kills anything (the wait goes on).
+function Get-StallMinutes {
+    $n = 0.0
+    if ($env:RUYA_STALL_MINUTES -and [double]::TryParse($env:RUYA_STALL_MINUTES, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n) -and $n -gt 0) { return $n }
+    return 10.0
+}
+function Read-SharedText([string]$Path) {
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    # UTF-8 (BOM detected), as File.ReadAllText
+    try { return (New-Object IO.StreamReader($fs, $true)).ReadToEnd() } finally { $fs.Dispose() }
+}
 function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag) {
     $dir = Join-Path $Repo "output"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $outFile = Join-Path $dir "$Tag.out.txt"
     $errFile = Join-Path $dir "$Tag.err.txt"
     $p = Start-Process $Exe -ArgumentList $ArgumentList -WorkingDirectory (Get-Location).Path `
-        -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-    $text = ([IO.File]::ReadAllText($outFile) + [IO.File]::ReadAllText($errFile)).TrimEnd()
+        -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    $null = $p.Handle   # keeps the exit code readable after the exit
+    $stepName = if ($script:StepName) { $script:StepName } else { $Tag }
+    $stallMin = Get-StallMinutes
+    $files = @(New-Object IO.FileInfo($outFile); New-Object IO.FileInfo($errFile))
+    $lastSize = -1L
+    $quiet = [Diagnostics.Stopwatch]::StartNew()
+    $warned = $false
+    while (-not $p.WaitForExit(250)) {
+        $size = 0L
+        foreach ($f in $files) { $f.Refresh(); if ($f.Exists) { $size += $f.Length } }
+        if ($size -ne $lastSize) { $lastSize = $size; $quiet.Restart(); continue }
+        if (-not $warned -and $quiet.Elapsed.TotalMinutes -ge $stallMin) {
+            $warned = $true
+            $kids = @()
+            try { $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction Stop | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) } catch { }
+            $kidText = if ($kids) { $kids -join ", " } else { "none" }
+            Write-Host ("STALLED: {0} silent for {1} min ({2}, pid {3}, children: {4})" -f $stepName, `
+                ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "{0:0.##}", $stallMin)), $Tag, $p.Id, $kidText) -ForegroundColor Yellow
+        }
+    }
+    $text = ((Read-SharedText $outFile) + (Read-SharedText $errFile)).TrimEnd()
     [pscustomobject]@{ ExitCode = $p.ExitCode; Text = $text }
 }
 
@@ -1924,6 +1960,7 @@ function Test-ScriptSelfChecks {
     Test-ShotsFilterAndRetry
     Test-StageTimesFormat
     Test-NativeCapture
+    Test-NativeCaptureStalls
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
     Test-AppLintCoverage
@@ -1978,6 +2015,59 @@ function Test-NativeCapture {
         -and ($global:Error.Count -eq $errBefore)
     if (-not $ok) { Write-Host "    bad: exit $($bad.ExitCode), text '$($bad.Text)'; good: exit $($good.ExitCode), text '$($good.Text)'; new errors $($global:Error.Count - $errBefore)" -ForegroundColor Yellow }
     Record "native capture self-check (stderr comes back as text and an exit code, with no error record)" $ok
+}
+
+# Self-check (RUY-1714): a step returns when its own process exits even though a child it left behind (the
+# stand-in for vctip.exe) still holds the inherited output handles; a step silent for RUYA_STALL_MINUTES prints
+# one STALLED line naming it and is not killed; a step that keeps writing prints none.
+function Test-NativeCaptureStalls {
+    $fx = Join-Path $Repo "output\native-capture-stall-fixture"
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $fx | Out-Null
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $ps = (Get-Command powershell).Source
+    $pidFile = Join-Path $fx "orphan.pid"
+    # The parent starts a child with no redirection (it inherits the parent's output handles), notes its pid, exits.
+    $parentScript = Join-Path $fx "parent.ps1"
+    [IO.File]::WriteAllText($parentScript, @"
+`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile -Command Start-Sleep 40'
+`$i.UseShellExecute = `$false
+`$c = [Diagnostics.Process]::Start(`$i)
+[IO.File]::WriteAllText('$($pidFile -replace "'", "''")', [string]`$c.Id)
+'parent done'
+exit 4
+"@, $utf8)
+    $stallScript = Join-Path $fx "silent.ps1"
+    [IO.File]::WriteAllText($stallScript, "'start'`nStart-Sleep 4`n'end'`n", $utf8)
+    $chattyScript = Join-Path $fx "chatty.ps1"
+    [IO.File]::WriteAllText($chattyScript, "1..8 | ForEach-Object { 'tick'; Start-Sleep -Milliseconds 500 }`n", $utf8)
+    $savedStall = $env:RUYA_STALL_MINUTES
+    $orphanPid = 0
+    try {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $o = Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$parentScript`"") "native-capture-orphan"
+        $orphanSec = $sw.Elapsed.TotalSeconds
+        if (Test-Path $pidFile) { $orphanPid = [int][IO.File]::ReadAllText($pidFile) }
+        $orphanAlive = $orphanPid -gt 0 -and [bool](Get-Process -Id $orphanPid -ErrorAction SilentlyContinue)
+        $env:RUYA_STALL_MINUTES = "0.03"   # 1.8 s
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-silent" 6>&1)
+        $silent = $all | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }
+        $stalled = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$chattyScript`"") "native-capture-chatty" 6>&1)
+        $chattyStalled = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
+    } finally {
+        if ($orphanPid -gt 0) { Stop-Process -Id $orphanPid -Force -ErrorAction SilentlyContinue }   # by pid, never by name
+        if ($null -eq $savedStall) { Remove-Item Env:\RUYA_STALL_MINUTES -ErrorAction SilentlyContinue } else { $env:RUYA_STALL_MINUTES = $savedStall }
+        Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    }
+    $ok = ($o.ExitCode -eq 4) -and ($o.Text -match 'parent done') -and ($orphanSec -lt 20) -and $orphanAlive
+    Record "native capture returns when the step's process exits, though an orphan child keeps its output handles open (RUY-1714)" $ok
+    if (-not $ok) { Write-Host "    orphan: exit $($o.ExitCode), $([int]$orphanSec) s, child alive $orphanAlive, text '$($o.Text)'" -ForegroundColor Yellow }
+    $ok = ($silent.ExitCode -eq 0) -and ($silent.Text -match 'end') -and ($stalled.Count -eq 1) `
+        -and ($stalled[0] -match '^STALLED: .+ silent for 0\.03 min \(native-capture-silent, pid \d+, children: ')
+    Record "a step silent for RUYA_STALL_MINUTES prints one STALLED line naming it and is not killed (RUY-1714)" $ok
+    if (-not $ok) { Write-Host "    silent: exit $($silent.ExitCode), text '$($silent.Text)', STALLED lines: $($stalled -join ' | ')" -ForegroundColor Yellow }
+    Record "a step that keeps writing prints no STALLED line (RUY-1714)" ($chattyStalled.Count -eq 0)
 }
 
 # Self-check (RUY-1660): a configure whose CMake prints a warning on stderr stays green, shows the warning as
