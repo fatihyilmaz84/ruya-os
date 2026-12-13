@@ -98,10 +98,14 @@ Item {
             compare(c.width, 480 - (24 + 48 + 24) - 24)
         }
 
-        // The words a format puts around its name, spaces between them counted once: "%1 could not start" is 15,
-        // "Profile %1 deleted" is 15.
+        // The characters a format puts around its name, the one space that joins the name to the rest not counted:
+        // "%1 could not start" and "Could not close %1" are 15; a name in the middle has a space on both sides, so
+        // "Profile %1 deleted" is 16.
         function wordsAround(format) {
-            return format.replace("%1", "").replace(/\s+/g, " ").trim().length
+            const at = format.indexOf("%1")
+            const before = format.slice(0, at)
+            const after = format.slice(at + 2)
+            return before.length + after.length - (before === "" || after === "" ? 1 : 0)
         }
 
         // The titles are one short sentence with no full stop (04 section 6): a next step is the detail line. The
@@ -168,6 +172,17 @@ Item {
             console.log("titles that fall back in the compact card (of " + titles().length * 8 + " compact cases): " + fellBack)
         }
 
+        // The low-battery toast says the percent in its detail line, with the sign where each language writes it.
+        function test_battery_detail_has_the_percent_sign_of_the_language() {
+            for (const want of [["en", "12% left"], ["tr", "%12 kaldı"]]) {
+                useLanguage(want[0])
+                clearToasts()
+                Bluetooth.batteryLow("AA:FF:FF:FF:FF:FF", "Stranger", 12, "other", "")
+                tryCompare(Notifications.model, "count", 1)
+                compare(Notifications.model.get(0).detail, want[1], want[0])
+            }
+        }
+
         // A short name is untouched, and a toast with no subject is cut at its end as before.
         function test_short_names_and_plain_titles_are_untouched() {
             const t = showTitle("%1 is busy", "Ada", false, 1)
@@ -221,7 +236,7 @@ Item {
                     { file: "crashed", format: NamedToasts.crashed, kind: "error", detail: NamedToasts.tryAgain },
                     { file: "could-not-stop", format: NamedToasts.couldNotStop, kind: "error", detail: "" },
                     { file: "not-ready", format: NamedToasts.notReady, kind: "info", detail: "" },
-                    { file: "battery-low", format: NamedToasts.batteryLow, kind: "warning", detail: "12%" },
+                    { file: "battery-low", format: NamedToasts.batteryLow, kind: "warning", detail: lang === "tr" ? "%12 kaldı" : "12% left" },
                     { file: "not-saved-for", format: NamedToasts.notSavedFor, kind: "error", detail: NamedToasts.tryAgain }
                 ]
                 for (const s of shots) {

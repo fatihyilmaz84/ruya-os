@@ -1012,12 +1012,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not play the test sound</translation>
     </message>
     <message>
-        <location line="+25"/>
-        <source>%1: %2</source>
-        <translation>%1: %2</translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+39"/>
         <source>Test sound</source>
         <translation>Test sound</translation>
     </message>
@@ -3894,6 +3889,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>%1 not connected</source>
+        <comment>A sound output that is not there; %1 is the device</comment>
+        <translation>%1 not connected</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Sound moved to %1</source>
         <comment>The sound output changed; %1 is the device</comment>
         <translation>Sound moved to %1</translation>
@@ -3912,13 +3913,15 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Profile %1 created</source>
-        <translation>Profile %1 created</translation>
+        <source>%1 was created</source>
+        <comment>A profile was added; %1 is its name</comment>
+        <translation>%1 was created</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Profile %1 deleted</source>
-        <translation>Profile %1 deleted</translation>
+        <source>%1 was deleted</source>
+        <comment>A profile was removed; %1 is its name</comment>
+        <translation>%1 was deleted</translation>
     </message>
     <message>
         <location line="+3"/>

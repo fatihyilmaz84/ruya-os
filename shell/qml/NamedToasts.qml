@@ -26,11 +26,12 @@ QtObject {
     readonly property string connected: qsTr("%1 connected", "A controller, keyboard or other device was plugged in or paired")
     readonly property string disconnected: qsTr("%1 disconnected")
     readonly property string batteryLow: qsTr("%1 battery low", "A device's battery; %1 is the device")
+    readonly property string notConnected: qsTr("%1 not connected", "A sound output that is not there; %1 is the device")
     readonly property string soundMovedTo: qsTr("Sound moved to %1", "The sound output changed; %1 is the device")
     readonly property string soundTheme: qsTr("Sound theme: %1", "A sound theme was chosen; %1 is its name")
     readonly property string rolledBackTo: qsTr("Rolled back to %1", "Toast: the rollback finished; %1 is the version")
-    readonly property string profileCreated: qsTr("Profile %1 created")
-    readonly property string profileDeleted: qsTr("Profile %1 deleted")
+    readonly property string profileCreated: qsTr("%1 was created", "A profile was added; %1 is its name")
+    readonly property string profileDeleted: qsTr("%1 was deleted", "A profile was removed; %1 is its name")
 
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
     readonly property string tryAgain: qsTr("Try again.")
@@ -40,5 +41,5 @@ QtObject {
     // Every title above, for the test that measures them.
     readonly property var all: [stillClosing, busy, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
-                                disconnected, batteryLow, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted]
+                                disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted]
 }

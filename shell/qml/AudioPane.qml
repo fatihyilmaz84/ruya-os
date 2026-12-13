@@ -222,7 +222,7 @@ SettingsPane {
             onActiveFocusChanged: if (activeFocus && sinkAvailable !== "no") pane.focusedOutputId = sinkId
             onActivated: {
                 if (sinkAvailable === "no")
-                    Notifications.show(qsTr("%1: %2").arg(Notifications.named(sinkName)).arg(value), "warning")   // toast-ok: the dimmed row's label and its value
+                    Notifications.showNamed(NamedToasts.notConnected, sinkName, "warning")
                 else
                     Audio.setOutput(sinkId)
             }

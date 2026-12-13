@@ -1010,12 +1010,7 @@ Bu geri alınamaz.</translation>
         <translation>Deneme sesi çalınamadı</translation>
     </message>
     <message>
-        <location line="+25"/>
-        <source>%1: %2</source>
-        <translation>%1: %2</translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+39"/>
         <source>Test sound</source>
         <translation>Deneme sesi</translation>
     </message>
@@ -3885,6 +3880,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>%1 not connected</source>
+        <comment>A sound output that is not there; %1 is the device</comment>
+        <translation>%1 bağlı değil</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Sound moved to %1</source>
         <comment>The sound output changed; %1 is the device</comment>
         <translation>Ses çıkışı: %1</translation>
@@ -3903,12 +3904,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Profile %1 created</source>
+        <source>%1 was created</source>
+        <comment>A profile was added; %1 is its name</comment>
         <translation>%1 oluşturuldu</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Profile %1 deleted</source>
+        <source>%1 was deleted</source>
+        <comment>A profile was removed; %1 is its name</comment>
         <translation>%1 silindi</translation>
     </message>
     <message>
@@ -8146,7 +8149,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-37"/>
         <source>%1% left</source>
-        <translation>%1% kaldı</translation>
+        <translation>%%1 kaldı</translation>
     </message>
     <message numerus="yes">
         <location line="+329"/>
