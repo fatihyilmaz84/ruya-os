@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check clean identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst
-# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst
+# modes: check clean identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst manage
+# needs: profile check identity deputy perms romlaunch roms rom-reader chip8 sandbox imageinst manage
 # (these call the door as the signed-in profile's app, RUY-1129; vm-queue.ps1 reads this line)
 # Checks ruya-platform (org.ruyaos.Platform1, the one door for sandboxed apps; ADR-022, RUY-157) inside a
 # running VM, as root, with a profile signed in (vm-queue.ps1 signs one in). It builds a local Flatpak
@@ -136,6 +136,33 @@
 # extra installations before the default one, so a tie would not) and the door's rule refuses it on runtime-extensions
 # (ADR-048 A15 amendment (m).5, RUY-1673); the conf is restored. Last, no AVC denial since the
 # check began. The /var runtime and extension and their remote are removed at the end (and by `clean`).
+# Mode `manage` (RUY-1678, ADR-048 A15.8, A15 (l).7, (k).6, (m).5; the image's installation and a signed-in admin, the one
+# vm-goto.ps1 signs in with PIN 1234, env PLAT_ADMIN_PIN): the manager door (Platform1.RomsManage) on what a mock cannot
+# show. Every call is the probe's (vm-platform-probe.py manage) on the calling instance's own connection: its sandbox's
+# DBUS_SYSTEM_BUS_ADDRESS socket, its xdg-dbus-proxy's, reached through /proc/<pid>/root as the instance's user, so the
+# door identifies exactly that instance. org.ruyaos.RomManager launched through Session1: the door's journal has its
+# launch record and binds it, ListSystems is ok, and every served member answers the probe's arguments that are not of
+# their form on their merits (invalid-argument, or ok for those that take none). (l).7, each refused (ListSystems and a
+# Delete not-allowed) with no launch record of its scope at the door: (i) a plain `flatpak run --installation=ruyaos
+# --device=input` as the profile user; (ii) the same with --command, --env, --runtime (the fixture runtime in /var),
+# --app-path= (an empty /app), --usr-path, --devel, --sandbox (no system bus at all also counts) and an extra context
+# option; (iv) the portal's Spawn (org.freedesktop.portal.Flatpak, over the launched instance's own session bus) plain,
+# with an empty /app and --sandbox, after which the launched instance is still admitted; (v) the portal's Spawn of A (a
+# third-party fixture), identified as A; (vi) a D-Bus activation when the app exports a name (an info line when it does
+# not). (iii) flatpak-spawn --host is the sandbox mode's: no app reaches org.freedesktop.Flatpak, and the unsandboxed
+# process it would start is not-an-app here. The manager's id installed in /var (the fixture of that id) with a launch
+# record root grants (GrantLaunch): refused, its record bound (the refusal is its keys). A, launched through Session1:
+# not-allowed on every served member whatever the arguments. An unsandboxed process of the profile: not-an-app; Manage
+# stays AccessDenied to it. The admin's Delete of an id no collection holds: ok with a request id; root answers it
+# cancelled and the manager hears ManageResponse(id, cancelled); B, with match rules for RomsManage's and Manage's
+# signals, hears none of them by the time it heard a Resume the door sent after them (the fence); root's watcher hears
+# ManageRequested, a process of the profile with the same match rule does not. (k).6: ruya-session held (SIGSTOP),
+# ruya-platform restarted: the launched instance is not-allowed and the door holds no record of it; ruya-session goes
+# on (SIGCONT), re-grants, and it is admitted again. (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
+# run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
+# /var copy shadows the image's); the conf is restored. A standard profile made for the check, signed in, launches the
+# manager: ListSystems ok, Delete not-allowed; the admin is signed in again and the profile deleted. A trap lets
+# ruya-session go on and removes the runs, the apps, the extension and the profile on any end.
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
@@ -229,6 +256,7 @@ drop_apps() {
         flatpak info --system "$id" >/dev/null 2>&1 && flatpak uninstall --system -y --noninteractive "$id" >/dev/null 2>&1
     done
     image_shadow_clean
+    var_app_clean
     flatpak override --system --reset "$sf_app" >/dev/null 2>&1
     flatpak override --system --reset "$sf_varrun_app" >/dev/null 2>&1
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
@@ -241,7 +269,8 @@ build_repo() {
     # image's global override denies host-os, so a fixture carries its own interpreter).
     . "$here/lib/vm-flatpak-rt.sh" || return 1
     rt_init "$work" && rt_add_python && rt_export || return 1
-    for id in "$appa" "$appb"; do
+    # manage (RUY-1678): $var_app, when set, is one more app of the same make (the manager's id, its copy in /var).
+    for id in "$appa" "$appb" ${var_app:+"$var_app"}; do
         mkdir -p "$work/$id/files/bin" "$work/$id/files/share" "$work/$id/var"
         cp "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$here/vm-roms-probe.py" "$work/$id/files/share/" || return 1
         cat > "$work/$id/files/bin/run" <<'EOF'
@@ -432,6 +461,8 @@ scope_of() {
         | awk '{print $1}' | head -1
 }
 launch() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Launch ss "$1" "$pid" 2>&1; }
+# The instance a Launch reply on stdin names.
+inst_of() { sed -n 's/^ss "ok" "\(.*\)"$/\1/p'; }
 # Manage as the shell: the method, its signature and its arguments.
 manage_as_shell() { as_shell busctl --system call "$dest" "$opath" "$manage" "$@" 2>&1; }
 notify() { busctl --system call "$dest" "$opath" "$manage" NotifyLifecycle ssst "$pid" "$1" "$2" "$3" 2>&1; }
@@ -446,9 +477,10 @@ stop_app() {
         sleep 0.1; n=$((n + 1))
     done
 }
+# stop_all [<more app ids>]: every app unit of the profile, and the Flatpak scopes of A, B and the given ids.
 stop_all() {
     systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
-    for id in "$appa" "$appb"; do
+    for id in "$appa" "$appb" "$@"; do
         for sc in $(systemctl --user -M "$user@.host" list-units --plain --no-legend --full "app-flatpak-$id-*.scope" </dev/null 2>&1 | awk '{print $1}'); do
             systemctl --user -M "$user@.host" stop "$sc" </dev/null 2>&1 | cat >/dev/null
         done
@@ -461,11 +493,14 @@ setup_apps() {
     build_repo && ok "repository built" || { bad "cannot build the test repository"; return 1; }
     put_helpers || { bad "cannot copy the helpers to $helpers"; return 1; }
     flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return 1; }
-    flatpak install --system -y --noninteractive "$remote" "$rt" "$appa" "$appb" >"$work/install.log" 2>&1 \
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$appa" "$appb" ${var_app:+"$var_app"} >"$work/install.log" 2>&1 \
         && ok "test apps installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of the test apps failed"; drop_apps; return 1; }
     stop_all
-    rm -f "$(log_of "$appa")" "$(log_of "$appb")"
+    rm -f "$(log_of "$appa")" "$(log_of "$appb")" "$(dirname "$(log_of "$appb")")/match"
 }
+
+# The role of profile $1, from ListProfiles' (id, name, colour, role, has PIN).
+role_of() { busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"$1\" \"[^\"]*\" \"[^\"]*\" \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/'; }
 
 # The families as ListCapabilities lists them (busctl's text of a(ssb)).
 families='sa(ssb) "ok" 5 "lifecycle" "allow" false "rom.<sha1>" "ask" false "roms.<system>" "ask" false "roms.all" "ask" false "roms.manage" "allow" true'
@@ -495,8 +530,7 @@ check_perm_calls() {
     [ "$out" = 's "ok"' ] && ok "ClearPermission roms.nes as the shell: ok" || bad "ClearPermission roms.nes: $out"
     out="$(manage_as_shell SetPermission sssb "$pid" "$appa" roms.zzzzz true)"
     [ "$out" = 's "invalid-argument"' ] && ok "roms.zzzzz is no system: invalid-argument" || bad "SetPermission roms.zzzzz: $out"
-    # ListProfiles' (id, name, colour, role, has PIN): the signed-in profile's role.
-    role="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE "\"$pid\" \"[^\"]*\" \"[^\"]*\" \"[a-z]+\"" | sed 's/.*"\([a-z]*\)"$/\1/')"
+    role="$(role_of "$pid")"
     out="$(manage_as_shell SetPermission sssb "$pid" "$appa" roms.manage true)"
     if [ "$role" = admin ]; then
         [ "$out" = 's "ok"' ] && ok "roms.manage as the shell with an admin signed in: ok" || bad "roms.manage as the shell, admin $pid: $out"
@@ -1572,6 +1606,22 @@ image_ext_clean() {
     fi
     if [ -f "$image_conf_saved" ]; then cat "$image_conf_saved" > "$image_conf" && rm -f "$image_conf_saved"; fi
 }
+# A fake $shadow_ext_ref with the marker, from a repository of its own through the check's remote, installed into /var
+# (imageinst, manage); image_ext_clean removes it.
+image_ext_install() {
+    rm -rf "$work/ext" "$work/ext-repo"; mkdir -p "$work/ext/files" "$work/ext/var"
+    echo marker > "$work/ext/files/$shadow_marker"
+    printf '[Runtime]\nname=%s\n' "$shadow_ext" > "$work/ext/metadata"
+    flatpak build-export --runtime "$work/ext-repo" "$work/ext" f44 >/dev/null 2>&1 \
+        && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/ext-repo" >/dev/null 2>&1 \
+        && flatpak install --system -y --noninteractive "$remote" "$shadow_ext_ref" >"$work/ext-install.log" 2>&1
+}
+# The conf with the installation below the default one (Priority=-1, the control that can see a shadow); the shipped conf
+# is kept beside it and image_ext_clean writes it back.
+image_conf_below() {
+    cp "$image_conf" "$image_conf_saved"
+    { grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; } > "$image_conf"
+}
 # image_ext_run <label>: the image's app started as the profile user with a console launch's context (--device=input).
 # Prints the raw runtime-extensions of its record and the door's rule on the whole record (`--check-instance`) as info
 # lines, then on the last line "<its commit of the extension> <present|absent> <admitted|refused (<key>)>" (the marker,
@@ -1611,12 +1661,7 @@ check_image_ext() {
     image_ext_clean
     img="$(flatpak info --installation=ruyaos -c "$shadow_ext_ref" 2>/dev/null)"
     [ -n "$img" ] || { bad "the installation has no $shadow_ext_ref"; return; }
-    rm -rf "$work/ext" "$work/ext-repo"; mkdir -p "$work/ext/files" "$work/ext/var"
-    echo marker > "$work/ext/files/$shadow_marker"
-    printf '[Runtime]\nname=%s\n' "$shadow_ext" > "$work/ext/metadata"
-    if flatpak build-export --runtime "$work/ext-repo" "$work/ext" f44 >/dev/null 2>&1 \
-        && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/ext-repo" >/dev/null 2>&1 \
-        && flatpak install --system -y --noninteractive "$remote" "$shadow_ext_ref" >"$work/ext-install.log" 2>&1; then
+    if image_ext_install; then
         var="$(flatpak info --system -c "$shadow_ext_ref" 2>/dev/null)"
         ok "a fake $shadow_ext_ref with a marker is installed in /var (commit $var; the image's is $img)"
         got="$(image_ext_run "Priority=10")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
@@ -1625,8 +1670,7 @@ check_image_ext() {
         dead*) bad "the image's app did not run with $shadow_ext_ref in /var: ${got#dead }" ;;
         *) bad "with Priority=10 the image's app mounts '$got' (commit, marker and the door's rule), want '$img absent admitted': the /var copy shadows the image's, or the rule refuses the image's own" ;;
         esac
-        cp "$image_conf" "$image_conf_saved"
-        { grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; } > "$image_conf"
+        image_conf_below
         got="$(image_ext_run "control, Priority=-1")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
         image_ext_clean
         case "$got" in
@@ -1646,6 +1690,387 @@ image_shadow_build() {
     rt_init "$work" || return 1
     printf '[Runtime]\nname=%s\n' "$shadow_rt" > "$work/rt/metadata"
     flatpak build-export --runtime "$work/repo" "$work/rt" "$shadow_branch" >/dev/null 2>&1
+}
+
+# ---- manage (RUY-1678): the manager door on an image (ADR-048 A15.8, A15 (l).7, (k).6, (m).5) ----
+# What a mock cannot show: the real Session1 launch record as the binding, the real [Instance] keys and installation, the
+# real bus policy, a shadowed extension and the re-grant after a restart. The door's own cases run against the mock in
+# ruya-platform-conformance; the bus policy's ruya-platform cases are vm-roms-check.sh policy's (RUY-1677) and the three
+# public receive doors vm-security-check.sh busrecv's. Every call goes through the calling instance's own xdg-dbus-proxy
+# (its socket reached through /proc/<pid>/root, as the instance's user), so the door identifies exactly that instance.
+# An entry id no collection holds: Delete's request names it, and the request is cancelled, so nothing is deleted.
+mg_fake_id=ffffffffffffffffffffffffffffffff
+# Every served RomsManage member and what the console's own instance gets for the probe's arguments that are not of
+# their form (vm-platform-probe.py INVALID; test-vm-checks.sh holds both to the XML's served members): the members
+# that take arguments judge them, the others answer. A caller that is not admitted gets not-allowed on each.
+mg_invalid_want="ListEntries invalid-argument
+ListSystems ok
+Candidates invalid-argument
+FixMatch invalid-argument
+Delete invalid-argument
+StartImport invalid-argument
+ListLocations ok
+GetSettings ok
+SetSetting invalid-argument
+ListJobs ok
+CancelJob invalid-argument
+ImportAvailable ok"
+# The PIN vm-goto.ps1 gives the admin it signs in (vm-input-check.sh uses the same).
+admin_pin="${PLAT_ADMIN_PIN:-1234}"
+# How many seconds an instance, a journal line or a probe's line gets (the host tests shorten it).
+mg_wait="${PLAT_MG_WAIT:-30}"
+# What a run holds itself with: the image's runtime has sleep, the fixture runtime python3.
+mg_pyhold='import time; time.sleep(300)'
+# The portal's Spawn flags (org.freedesktop.portal.Flatpak): SANDBOX and EMPTY_APP.
+mg_flag_sandbox=4
+mg_flag_empty_app=256
+mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""
+
+mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
+# mg_instance <uid> <app id> <a folder it must not be>: the newest running instance's folder of the app once it is
+# another than $3 and its sandbox's process is known (up to $mg_wait s); nothing when none came.
+mg_instance() {
+    local n=0 dir
+    while [ "$n" -lt "$mg_wait" ]; do
+        dir="$(fp_instance_dir "$run_user/$1" "$2")"
+        if [ -n "$dir" ] && [ "$dir" != "$3" ] && [ -n "$(fp_child_pid "$dir")" ]; then echo "$dir"; return 0; fi
+        sleep 1; n=$((n + 1))
+    done
+}
+mg_scope() { echo "app-flatpak-$(fp_info_key "$1/info" Application name)-$(basename "$1").scope"; }
+# mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as its sandbox's DBUS_<bus>_BUS_ADDRESS names
+# it, through /proc/<pid>/root; nothing (and 1) when the sandbox has no such bus.
+mg_sock() {
+    local cpid addr
+    cpid="$(fp_child_pid "$1")"
+    [ -n "$cpid" ] || return 1
+    addr="$(tr '\0' '\n' < "$proc/$cpid/environ" 2>/dev/null | sed -n "s/^DBUS_$2_BUS_ADDRESS=unix:path=\([^,;]*\).*/\1/p" | head -1)"
+    [ -n "$addr" ] || return 1
+    echo "$proc/$cpid/root$addr"
+}
+# mg_ask <user> <instance folder> <probe words...>: the probe's calls on the instance's own connection to the door.
+mg_ask() {
+    local who="$1" sock
+    sock="$(mg_sock "$2" SYSTEM)" || { echo "manage connect no-system-bus"; return; }
+    shift 2
+    mg_probe "$who" manage "$sock" "$@"
+}
+# mg_status <member>: its status in the probe's lines on stdin.
+mg_status() { sed -n "s/^manage $1 \([^ ]*\).*/\1/p" | head -1; }
+# mg_door_line <t0> <profile> <scope> <text>: waits up to $mg_wait s for the door's "<profile> <scope>: <text>".
+mg_door_line() {
+    local n=0
+    until door_since "$1" | grep -qF "ruya-platform: $2 $3: $4"; do
+        [ "$n" -ge "$mg_wait" ] && return 1
+        sleep 1; n=$((n + 1))
+    done
+}
+# mg_no_record <t0> <scope>: the door got no launch record of the scope since t0 and bound none to it.
+mg_no_record() { ! door_since "$1" | grep -qF -e "ruya-platform: $pid $2: launch record of " -e "ruya-platform: $pid $2: its launch record is bound"; }
+# mg_wait_out <file> <regex>: waits up to $mg_wait s for a line of a background probe.
+mg_wait_out() {
+    local n=0
+    until grep -qE "$2" "$1" 2>/dev/null; do
+        [ "$n" -ge "$mg_wait" ] && return 1
+        sleep 1; n=$((n + 1))
+    done
+}
+mg_stop() { [ -n "$1" ] && systemctl --user -M "$user@.host" stop "$(mg_scope "$1")" </dev/null >/dev/null 2>&1; }
+# mg_run <flatpak run arguments...>: a run of the manager's id as the profile user that the console did not start, in a
+# unit of its own (offscreen: a Qt app needs no display); prints the new instance's folder, nothing when none came.
+mg_run() {
+    local unit before
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
+    unit="ruya-check-manage-$mg_n"; mg_n=$((mg_n + 1)); mg_units="$mg_units $unit"
+    systemd-run --machine="$user@.host" --user --quiet --collect --no-ask-password --unit="$unit" -E QT_QPA_PLATFORM=offscreen \
+        flatpak run "$@" </dev/null >/dev/null 2>&1
+    mg_instance "$uid" "$image_app" "$before"
+}
+# mg_refused <label> <instance folder> <t0> [nobus]: the instance is refused a read and a request (not-allowed) and the
+# door got no launch record of its scope; with nobus a sandbox without a system bus (a --sandbox run) counts as refused.
+mg_refused() {
+    local scope out
+    [ -n "$2" ] || { bad "$1: no instance with its sandbox's process came in $mg_wait s (the run ended first?)"; return; }
+    scope="$(mg_scope "$2")"
+    out="$(mg_ask "$user" "$2" ListSystems "Delete=$mg_fake_id")"
+    if [ "${4:-}" = nobus ] && [ "$out" = "manage connect no-system-bus" ]; then
+        ok "$1 ($scope): its sandbox has no system bus, it cannot reach the door"
+    elif [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete)" = "not-allowed not-allowed" ]; then
+        ok "$1 ($scope): ListSystems and Delete are not-allowed"
+    else
+        bad "$1 ($scope): '$(echo $out)', want ListSystems and Delete not-allowed"
+    fi
+    mg_no_record "$3" "$scope" && ok "$1: no launch record of $scope reached the door, none is bound" \
+        || bad "$1: the door has a launch record of $scope: $(door_since "$3" | grep -F "$scope" | tail -2 | tr '\n' ' ')"
+    mg_stop "$2"
+}
+# mg_spawn <label> <instance folder> <app id> <flags> <nobus|-> <argv...>: the portal's Spawn (org.freedesktop.portal.Flatpak,
+# over that instance's own session bus), then its new instance judged by mg_refused.
+mg_spawn() {
+    local label="$1" from="$2" app="$3" flags="$4" nobus="$5" sock out before t0
+    shift 5
+    t0="$(date +%s)"
+    sock="$(mg_sock "$from" SESSION)" || { bad "$label: the instance has no session bus to reach the portal"; return; }
+    before="$(fp_instance_dir "$run_user/$uid" "$app")"
+    out="$(mg_probe "$user" spawn "$sock" "$flags" "$@")"
+    case "$out" in "spawn "[0-9]*) ok "$label: the portal started pid ${out#spawn }" ;; *) bad "$label: the portal's Spawn: '$(echo $out)'"; return ;; esac
+    mg_refused "$label" "$(mg_instance "$uid" "$app" "$before")" "$t0" "${nobus#-}"
+}
+# mg_admitted <label> <user> <instance folder> <want ListSystems>: one read on the instance's connection.
+mg_admitted() {
+    local out
+    out="$(mg_ask "$2" "$3" ListSystems)"
+    [ "$(echo "$out" | mg_status ListSystems)" = "$4" ] && ok "$1: ListSystems is $4" || bad "$1: '$(echo $out)', want ListSystems $4"
+}
+
+# The console's own launch: its record binds it, and its arguments are judged.
+check_manage_launch() {
+    local t0 out
+    echo "--- the console's launch of $image_app is admitted: the launch record is the binding"
+    t0="$(date +%s)"
+    out="$(launch "$image_app")"; mg_inst="$(echo "$out" | inst_of)"
+    [ -n "$mg_inst" ] && ok "Launch $image_app through Session1: $mg_inst" || { bad "Launch $image_app: $out"; return 1; }
+    mg_dir="$(mg_instance "$uid" "$image_app" "")"
+    [ -n "$mg_dir" ] || { bad "no instance record of $image_app with its sandbox's process in $mg_wait s"; return 1; }
+    mg_sc="$(mg_scope "$mg_dir")"
+    mg_door_line "$t0" "$pid" "$mg_sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($mg_sc)" \
+        || bad "no '$pid $mg_sc: launch record of $image_app (rom none)' in the door's journal"
+    mg_admitted "the launched instance, through its own xdg-dbus-proxy" "$user" "$mg_dir" ok
+    mg_door_line "$t0" "$pid" "$mg_sc" "its launch record is bound (rom none)" && ok "its launch record is bound to $mg_sc" \
+        || bad "no '$pid $mg_sc: its launch record is bound (rom none)' in the door's journal"
+    out="$(mg_ask "$user" "$mg_dir" invalid | sed -n 's/^manage //p')"
+    [ "$out" = "$mg_invalid_want" ] && ok "admitted, every served member judges the arguments (the ones that take them: invalid-argument; the others: ok)" \
+        || bad "the launched instance's calls with arguments not of their form: '$(echo $out)', want '$(echo $mg_invalid_want)'"
+}
+
+# A15 (l).7: runs of the manager's id the console did not launch, each refused and bound to no record.
+check_manage_impersonations() {
+    local t0 dir rtpath
+    echo "--- (l).7: the manager's id started outside ruya-session: refused, no record bound"
+    rtpath="$(flatpak info --system --show-location "runtime/$rt/x86_64/stable" 2>/dev/null)/files"
+    t0="$(date +%s)"
+    mg_refused "(i) a plain run" "$(mg_run --installation=ruyaos --device=input "$image_app")" "$t0"
+    mg_refused "(ii) --command" "$(mg_run --installation=ruyaos --device=input --command=sleep "$image_app" 300)" "$t0"
+    mg_refused "(ii) --env" "$(mg_run --installation=ruyaos --device=input --env=RUYA_CHECK=1 --command=sleep "$image_app" 300)" "$t0"
+    mg_refused "(ii) --runtime from /var" "$(mg_run --installation=ruyaos --device=input --runtime="$rt//stable" --command=python3 "$image_app" -c "$mg_pyhold")" "$t0"
+    mg_refused "(ii) --app-path (an empty /app)" "$(mg_run --installation=ruyaos --device=input --app-path= --command=sleep "$image_app" 300)" "$t0"
+    mg_refused "(ii) --usr-path" "$(mg_run --installation=ruyaos --device=input --usr-path="$rtpath" --command=python3 "$image_app" -c "$mg_pyhold")" "$t0"
+    mg_refused "(ii) --devel" "$(mg_run --installation=ruyaos --device=input --devel --runtime="$rt//stable" --command=python3 "$image_app" -c "$mg_pyhold")" "$t0"
+    mg_refused "(ii) --sandbox" "$(mg_run --installation=ruyaos --device=input --sandbox --command=sleep "$image_app" 300)" "$t0" nobus
+    mg_refused "(ii) an extra context option" "$(mg_run --installation=ruyaos --device=input --nosocket=wayland --command=sleep "$image_app" 300)" "$t0"
+    echo "info: (iii) flatpak-spawn --host: the sandbox mode proves no app reaches org.freedesktop.Flatpak; the unsandboxed process it would start is not-an-app (below)"
+    mg_spawn "(iv) the portal's Spawn from the launched instance" "$mg_dir" "$image_app" 0 - sleep 300
+    mg_spawn "(iv) the portal's Spawn with an empty /app" "$mg_dir" "$image_app" "$mg_flag_empty_app" - sleep 300
+    mg_spawn "(iv) the portal's Spawn --sandbox" "$mg_dir" "$image_app" "$mg_flag_sandbox" nobus sleep 300
+    mg_admitted "(iv) the launching instance stays admitted" "$user" "$mg_dir" ok
+    dir="$image_root/exports/share/dbus-1/services/$image_app.service"
+    if [ -f "$dir" ]; then
+        t0="$(date +%s)"
+        mg_units="$mg_units ruya-check-manage-activate"
+        dir="$(fp_instance_dir "$run_user/$uid" "$image_app")"
+        systemd-run --machine="$user@.host" --user --quiet --collect --no-ask-password --unit=ruya-check-manage-activate \
+            busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su "$image_app" 0 </dev/null >/dev/null 2>&1
+        mg_refused "(vi) a D-Bus activation" "$(mg_instance "$uid" "$image_app" "$dir")" "$t0"
+    else
+        echo "info: (vi) $image_app exports no D-Bus name ($dir): there is no activation to try"
+    fi
+}
+
+# The manager's id in /var (the fixture of the same id), and A, a third-party app: refused even with a launch record.
+check_manage_others() {
+    local t0 dir scope out want
+    echo "--- the manager's id installed in /var, with a launch record root grants: refused on its keys"
+    t0="$(date +%s)"
+    dir="$(mg_run --system "$image_app")"
+    if [ -z "$dir" ]; then
+        bad "the /var copy of $image_app did not start"
+    else
+        echo "info: the /var copy's app-path=$(fp_info_key "$dir/info" Instance app-path)"
+        scope="$(mg_scope "$dir")"
+        out="$(busctl --system call "$dest" "$opath" "$manage" GrantLaunch ssss "$pid" "$image_app" "$scope" "" 2>&1)"
+        [ "$out" = 's "ok"' ] && ok "GrantLaunch as root for the /var copy's $scope: ok" || bad "GrantLaunch for $scope: $out"
+        out="$(mg_ask "$user" "$dir" ListSystems "Delete=$mg_fake_id")"
+        [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete)" = "not-allowed not-allowed" ] \
+            && ok "the /var copy: ListSystems and Delete are not-allowed" || bad "the /var copy: '$(echo $out)', want ListSystems and Delete not-allowed"
+        mg_door_line "$t0" "$pid" "$scope" "its launch record is bound (rom none)" && ok "its record is bound: the refusal is its [Instance] keys" \
+            || bad "no '$pid $scope: its launch record is bound (rom none)': the case does not show the keys refuse it"
+        mg_stop "$dir"
+    fi
+    echo "--- a third-party app (A, launched by the console) is refused on every served member"
+    dir="$(mg_instance "$uid" "$appa" "")"
+    want="$(echo "$mg_invalid_want" | awk '{print $1, "not-allowed"}')"
+    if [ -z "$dir" ]; then
+        bad "no instance of $appa"
+    else
+        out="$(mg_ask "$user" "$dir" invalid | sed -n 's/^manage //p')"
+        [ "$out" = "$want" ] && ok "A: every served member is not-allowed, whatever the arguments" || bad "A's calls: '$(echo $out)', want '$(echo $want)'"
+        mg_spawn "(v) A's portal Spawn (identified as A)" "$dir" "$appa" 0 - python3 -c "$mg_pyhold"
+    fi
+    echo "--- outside a sandbox"
+    out="$(mg_probe "$user" manage - ListSystems)"
+    [ "$(echo "$out" | mg_status ListSystems)" = not-an-app ] && ok "an unsandboxed process of $user: not-an-app" || bad "unsandboxed ListSystems as $user: '$(echo $out)'"
+    out="$(runuser -u "$user" -- busctl --system call "$dest" "$opath" "$manage" ListCapabilities 2>&1)"
+    echo "$out" | grep -qi "access denied\|AccessDenied" && ok "Manage stays AccessDenied to $user" || bad "Manage.ListCapabilities as $user: $out"
+}
+
+# An admin's Delete: its request id, ManageResponse to the manager alone, ManageRequested to root and the shell alone.
+check_manage_signals() {
+    local stop rule wr wu dp req out sb n sock
+    echo "--- an admin's Delete; who hears its signals (B with a match rule, a profile's process, root)"
+    stop="$helpers/watch-stop"; rm -f "$stop"
+    rule="type='signal',interface='$manage',member='ManageRequested'"
+    mg_probe root watch "$stop" "$rule" > "$work/watch-root.out" & wr=$!
+    mg_probe "$user" watch "$stop" "$rule" > "$work/watch-user.out" & wu=$!
+    mg_wait_out "$work/watch-root.out" '^watching$' && mg_wait_out "$work/watch-user.out" '^watching$' \
+        || bad "the watchers did not start: $(cat "$work/watch-root.out" "$work/watch-user.out" 2>&1 | tr '\n' ' ')"
+    n="$(grep -c '^match ok ' "$(log_of "$appb")" 2>/dev/null)"
+    [ "${n:-0}" = 2 ] && ok "B added its match rules for RomsManage's and Manage's signals" || bad "B's match rules: $(grep '^match' "$(log_of "$appb")" 2>&1 | tr '\n' ' ')"
+    sock="$(mg_sock "$mg_dir" SYSTEM)"
+    mg_probe "$user" manage "$sock" register "Delete=$mg_fake_id" "response=$mg_wait" > "$work/delete.out" & dp=$!
+    mg_wait_out "$work/delete.out" '^manage Delete '
+    req="$(sed -n 's/^manage Delete ok \([^ ][^ ]*\)$/\1/p' "$work/delete.out")"
+    [ -n "$req" ] && ok "the admin's Delete: ok and the request id $req" || bad "the admin's Delete: '$(cat "$work/delete.out" | tr '\n' ' ')', want ok and a request id"
+    if [ -n "$req" ]; then
+        out="$(busctl --system call "$dest" "$opath" "$manage" AnswerManage sss "$req" cancelled "" 2>&1)"
+        [ "$out" = 's "ok"' ] && ok "root answered the request: cancelled" || bad "AnswerManage $req cancelled: $out"
+    fi
+    wait "$dp"
+    grep -qxF "response $req cancelled" "$work/delete.out" && ok "the manager heard ManageResponse($req, cancelled)" \
+        || bad "the manager's ManageResponse: '$(grep '^response' "$work/delete.out")', want 'response $req cancelled'"
+    # The fence: the door sends B a Resume after everything above; B has heard what came before it.
+    sb="$(scope_of "$appb")"
+    out="$(notify "$sb" resume 1678)"
+    [ "$out" = 's "ok"' ] || bad "NotifyLifecycle resume for B: $out"
+    wait_line "$appb" '^signal org[.]ruyaos[.]Platform1[.]Lifecycle[.]Resume 1678$' "$mg_wait" && ok "B heard the fence (Resume 1678)" || bad "B did not hear the fence"
+    out="$(grep -E '^signal org[.]ruyaos[.]Platform1[.](RomsManage|Manage)[.]' "$(log_of "$appb")")"
+    [ -z "$out" ] && ok "B heard no RomsManage signal (no ManageResponse) and no ManageRequested" || bad "B heard: $(echo "$out" | tr '\n' ' ')"
+    : > "$stop"
+    wait "$wr" "$wu"
+    grep -qxF "signal $manage.ManageRequested $req" "$work/watch-root.out" && ok "root heard ManageRequested($req)" \
+        || bad "root's watcher: '$(cat "$work/watch-root.out" | tr '\n' ' ')', want ManageRequested $req"
+    if grep -qx end "$work/watch-user.out" && ! grep -q ManageRequested "$work/watch-user.out"; then
+        ok "a process of $user with the same match rule heard no ManageRequested"
+    else
+        bad "$user's watcher: '$(cat "$work/watch-user.out" | tr '\n' ' ')'"
+    fi
+}
+
+# A15 (k).6: after a restart of the door, the manager is admitted again only once ruya-session's re-grant came.
+check_manage_restart() {
+    local t1 n
+    echo "--- (k).6: ruya-platform restarted while the manager runs; admitted again after the re-grant"
+    systemctl kill --kill-whom=main --signal=SIGSTOP ruya-session.service && ok "ruya-session is held (SIGSTOP), it cannot re-grant yet" \
+        || { bad "cannot hold ruya-session"; return; }
+    t1="$(date +%s)"
+    systemctl restart ruya-platform.service
+    n=0; until [ "$(systemctl is-active ruya-platform.service)" = active ] || [ "$n" -ge "$mg_wait" ]; do sleep 1; n=$((n + 1)); done
+    mg_admitted "before the re-grant" "$user" "$mg_dir" not-allowed
+    mg_no_record "$t1" "$mg_sc" && ok "the restarted door holds no record of $mg_sc yet" || bad "the restarted door has a record of $mg_sc while ruya-session is held"
+    systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service
+    mg_door_line "$t1" "$pid" "$mg_sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the record again to the restarted door" \
+        || bad "no re-grant of $mg_sc since the restart"
+    mg_admitted "after the re-grant" "$user" "$mg_dir" ok
+}
+
+# (m).5, RUY-1673: a plain run with a console launch's context and a record root grants is admitted while the image's
+# extension is mounted, refused while a /var copy shadows it.
+check_manage_shadow() {
+    local prio t0 dir scope out want
+    echo "--- (m).5: a shadowed extension refuses a run that has a record (RUY-1673)"
+    image_ext_clean
+    image_ext_install || { tail -n 5 "$work/ext-install.log" 2>/dev/null; bad "cannot install a fake $shadow_ext_ref into /var"; return; }
+    for prio in 10 -1; do
+        [ "$prio" = -1 ] && image_conf_below
+        want=ok; [ "$prio" = -1 ] && want=not-allowed
+        t0="$(date +%s)"
+        dir="$(mg_run --installation=ruyaos --device=input --command=sleep "$image_app" 300)"
+        [ -n "$dir" ] || { bad "Priority=$prio: the run of $image_app did not start"; continue; }
+        scope="$(mg_scope "$dir")"
+        echo "info: Priority=$prio: [Instance] runtime-extensions=$(fp_info_key "$dir/info" Instance runtime-extensions)"
+        out="$(busctl --system call "$dest" "$opath" "$manage" GrantLaunch ssss "$pid" "$image_app" "$scope" "" 2>&1)"
+        [ "$out" = 's "ok"' ] || bad "Priority=$prio: GrantLaunch for $scope: $out"
+        mg_admitted "Priority=$prio, a record granted" "$user" "$dir" "$want"
+        mg_stop "$dir"
+    done
+    image_ext_clean
+    grep -qx 'Priority=10' "$image_conf" && ok "$image_conf is restored (Priority=10)" || bad "$image_conf was not restored"
+}
+
+# A12 point 3: the role is the profile's, read at the call: a standard profile's Delete is refused, its reads are not.
+check_manage_standard() {
+    local out su suid t0 inst dir sc
+    echo "--- a standard profile's manager: its reads admitted, its Delete not-allowed"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$pid" "$admin_pin" "Check Manager" standard "" 2>&1)"
+    case "$out" in 'ssuu "ok" '*) mg_std="$(echo "$out" | cut -d'"' -f4)" ;; esac
+    [ -n "$mg_std" ] && ok "CreateProfile made the standard profile $mg_std" || { bad "CreateProfile Check Manager: $out"; return; }
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$mg_std" "" 2>&1)"
+    case "$out" in 'suu "ok"'*) ok "$mg_std is signed in" ;; *) bad "SwitchTo $mg_std: $out"; return ;; esac
+    su="ruya-$mg_std"; suid="$(id -u "$su")"
+    t0="$(date +%s)"
+    out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Launch ss "$image_app" "$mg_std" 2>&1)"; inst="$(echo "$out" | inst_of)"
+    [ -n "$inst" ] && ok "Launch $image_app for $mg_std: $inst" || { bad "Launch $image_app for $mg_std: $out"; return; }
+    dir="$(mg_instance "$suid" "$image_app" "")"
+    if [ -n "$dir" ]; then
+        sc="$(mg_scope "$dir")"
+        mg_door_line "$t0" "$mg_std" "$sc" "launch record of $image_app (rom none)" || bad "no launch record of $sc for $mg_std"
+        out="$(mg_ask "$su" "$dir" ListSystems "Delete=$mg_fake_id")"
+        [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete)" = "ok not-allowed" ] \
+            && ok "the standard profile's manager: ListSystems ok, Delete not-allowed" || bad "the standard profile's manager: '$(echo $out)', want ListSystems ok and Delete not-allowed"
+    else
+        bad "no instance of $image_app for $mg_std"
+    fi
+    as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Stop s "$inst" >/dev/null 2>&1
+    mg_std_drop
+}
+# Signs the admin in again and deletes the standard profile (also from the trap).
+mg_std_drop() {
+    local out
+    [ -n "$mg_std" ] || return 0
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$pid" "$admin_pin" 2>&1)"
+    case "$out" in 'suu "ok"'*) ok "$pid is signed in again" ;; *) bad "SwitchTo $pid: $out" ;; esac
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" "$admin_pin" "$mg_std" 2>&1)"
+    case "$out" in 'suu "ok"'*) ok "the standard profile $mg_std is deleted"; mg_std="" ;; *) bad "DeleteProfile $mg_std: $out" ;; esac
+}
+
+mg_clean() {
+    local u
+    systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service >/dev/null 2>&1
+    for u in $mg_units; do systemctl --user -M "$user@.host" stop "$u.service" </dev/null >/dev/null 2>&1; done
+    stop_all "$image_app"
+    image_ext_clean
+    mg_std_drop >/dev/null
+    drop_apps
+}
+# var_app_clean: the /var copy of the manager's id (only one from the check's own remote).
+var_app_clean() {
+    if [ "$(flatpak info --system --show-origin "$image_app" 2>/dev/null)" = "$remote" ]; then
+        flatpak uninstall --system -y --noninteractive "app/$image_app/x86_64/stable" >/dev/null 2>&1
+    fi
+}
+
+check_manage() {
+    local role out id
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
+    uid="$(id -u "$user")"
+    role="$(role_of "$pid")"
+    [ "$role" = admin ] && ok "$pid is an admin (the admin's Delete below)" || bad "$pid is '$role': the mode needs the admin vm-goto.ps1 signs in"
+    var_app="$image_app"
+    setup_apps || return
+    # B adds match rules for the manager door's and Manage's signals (vm-platform-probe.py reads "match" beside its log).
+    runuser -u "$user" -- sh -c 'mkdir -p "$1" && printf "%s\n" "$2" "$3" > "$1/match"' _ "$(dirname "$(log_of "$appb")")" \
+        "type='signal',interface='$dest.RomsManage'" "type='signal',interface='$manage'"
+    for id in "$appa" "$appb"; do
+        out="$(launch "$id")"; echo "$out" | grep -q '"ok"' && ok "Launch $id" || bad "Launch $id: $out"
+    done
+    wait_line "$appb" '^listening' "$mg_wait" || bad "B did not get to listening: $(cat "$(log_of "$appb")" 2>&1 | tr '\n' ' ')"
+    check_manage_launch || return
+    check_manage_impersonations
+    check_manage_others
+    check_manage_signals
+    check_manage_restart
+    stop_all "$image_app"; drop_apps; put_helpers
+    check_manage_shadow
+    check_manage_standard
 }
 
 mode="${1:-check}"
@@ -1704,8 +2129,16 @@ imageinst)
     check_imageinst
     drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+manage)
+    signed_in || exit 1
+    stop_all "$image_app"; drop_apps
+    # An early end still lets ruya-session go on and removes what the mode made.
+    trap mg_clean EXIT
+    check_manage
+    mg_clean; trap - EXIT
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
-*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox|imageinst]"; exit 2 ;;
+*) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox|imageinst|manage]"; exit 2 ;;
 esac
 
 echo "--- the service"
@@ -1723,7 +2156,6 @@ permit "$appa" true >/dev/null; permit "$appb" true >/dev/null
 
 echo "--- Register through xdg-dbus-proxy"
 reg_t0="$(date +%s)"
-inst_of() { sed -n 's/^ss "ok" "\(.*\)"$/\1/p'; }
 for id in "$appa" "$appb"; do
     out="$(launch "$id")"
     echo "$out" | grep -q '"ok"' && ok "Launch $id" || bad "Launch $id: $out"

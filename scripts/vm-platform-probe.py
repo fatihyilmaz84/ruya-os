@@ -11,8 +11,24 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
                 Stopping it calls SaveDone ("savedone <status>"); when the check makes "askheld" beside LOG
                 it removes it and lists what it holds again, "held ..." (its first call to a restarted
-                Platform1, RUY-1640). Runs until it is stopped, or 900 s.
+                Platform1, RUY-1640). When "match" is beside LOG, each of its lines is a match rule the app
+                adds after Register ("match ok <rule>" or "match error <error name> <rule>"; RUY-1678: B hears
+                what the bus lets it, and the check fences it). Runs until it is stopped, or 900 s.
   register      one Register, prints "register <status>" or "register error <error name>".
+  manage SOCK WORD...  (RUY-1678) one connection to the system bus at SOCK ("-": this process's own), the
+                calls of the manager door (org.ruyaos.Platform1.RomsManage) the words name, one every 0.6 s
+                (the door's rate: a burst of 10, then 2 a second), each printed "manage <member> <status>"
+                ("manage <member> error <error name>"; "manage connect <exception>" when SOCK takes no
+                connection): `register` (Lifecycle.Register), a member without arguments by its name
+                (ListSystems, ListJobs), `Delete=<id>` (also prints the request id after the status),
+                `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
+                <request> <status>" or "response none"), `invalid` (every served member, INVALID below).
+  spawn SOCK FLAGS ARGV...  (RUY-1678) the Flatpak portal's Spawn over the session bus at SOCK: prints
+                "spawn <pid>" or "spawn error <error name>".
+  watch STOP RULE...  (RUY-1678) adds the match rules on this process's system bus, prints "watching", then
+                each signal that arrives, "signal <interface>.<member> <first string argument>", until the
+                file STOP exists (or 300 s); then one call to the bus (every signal routed to this connection
+                before it has arrived by its reply) and the signals that came with it, then "end".
   helper SOCK UID  one request to the identity helper's socket (RUY-1129, ADR-022 decision 4) with this
                 process's own pidfd, for UID: connects, holds the connection 2 s first (so the check can read
                 the waiting helper's capabilities), then sends (a helper that refused the peer has already
@@ -41,6 +57,8 @@ DEST = "org.ruyaos.Platform1"
 PATH = "/org/ruyaos/Platform1"
 LIFECYCLE = "org.ruyaos.Platform1.Lifecycle"
 MANAGE = "org.ruyaos.Platform1.Manage"
+BUS = "org.freedesktop.DBus"
+BUS_PATH = "/org/freedesktop/DBus"
 
 # What a sandboxed app must not reach: (label, destination, path, interface, member, arguments).
 FORBIDDEN = [
@@ -197,6 +215,14 @@ def app(log_path):
     data = os.path.dirname(log_path)
     bus = Bus()
     log.write("register %s\n" % register(bus))
+    match = os.path.join(data, "match")
+    if os.path.exists(match):
+        for rule in open(match).read().splitlines():
+            try:
+                bus.call(BUS, BUS_PATH, BUS, "AddMatch", [rule])
+                log.write("match ok %s\n" % rule)
+            except DBusError as e:
+                log.write("match error %s %s\n" % (e.name, rule))
     log.write("held %s\n" % held(bus))
     for label, dest, path, iface, member, args in FORBIDDEN:
         try:
@@ -269,6 +295,133 @@ def helper(sock_path, uid):
     return "helper files pid %d info %s" % (struct.unpack_from("<I", r, 2)[0], name_of(FILE_CODES, r[6]))
 
 
+ROMS_MANAGE = "org.ruyaos.Platform1.RomsManage"
+# Longer than every string cap of the manager door (texts 256 bytes, a job id 64).
+TOO_LONG = "x" * 300
+# Every served member of RomsManage (api/dbus/org.ruyaos.Platform1.xml without the planned ones) with arguments that
+# are not of their form, or none: (member, signature, arguments). test-vm-checks.sh holds the members and signatures
+# to the XML; vm-platform-check.sh manage holds what each answers.
+INVALID = [
+    ("ListEntries", "a{sv}uu", ([("zzz", ("s", ""))], 0, 0)),
+    ("ListSystems", "", ()),
+    ("Candidates", "ss", (TOO_LONG, TOO_LONG)),
+    ("FixMatch", "sa{sv}", (TOO_LONG, [])),
+    ("Delete", "as", ([],)),
+    ("StartImport", "a{sv}", ([("zzz", ("s", ""))],)),
+    ("ListLocations", "", ()),
+    ("GetSettings", "", ()),
+    ("SetSetting", "sv", (TOO_LONG, ("s", ""))),
+    ("ListJobs", "", ()),
+    ("CancelJob", "s", (TOO_LONG,)),
+    ("ImportAvailable", "", ()),
+]
+PACE = 0.6
+
+
+def manage_call(rp, conn, iface, member, sig, args):
+    """One call, paced: its reply's values, or "error <error name>"."""
+    time.sleep(PACE)
+    try:
+        return conn.call(DEST, PATH, iface, member, sig, args)[0]
+    except rp.DBusError as e:
+        return "error %s" % e.name
+
+
+def manage_line(member, reply):
+    return "manage %s %s" % (member, reply if isinstance(reply, str) else reply[0])
+
+
+def manage(sock, words):
+    rp = roms_probe()
+    try:
+        conn = rp.Conn(None if sock == "-" else sock)
+    except (OSError, RuntimeError, EOFError) as e:
+        print("manage connect %s" % type(e).__name__, flush=True)
+        return
+    request = ""
+    for word in words:
+        if word == "register":
+            print(manage_line("Register", manage_call(rp, conn, LIFECYCLE, "Register", "", ())), flush=True)
+        elif word == "invalid":
+            for member, sig, args in INVALID:
+                print(manage_line(member, manage_call(rp, conn, ROMS_MANAGE, member, sig, args)), flush=True)
+        elif word.startswith("Delete="):
+            reply = manage_call(rp, conn, ROMS_MANAGE, "Delete", "as", ([word[len("Delete="):]],))
+            if isinstance(reply, str):
+                print(manage_line("Delete", reply), flush=True)
+            else:
+                request = reply[1] if reply[0] == "ok" else ""
+                print("manage Delete %s%s" % (reply[0], " " + request if request else ""), flush=True)
+        elif word.startswith("response="):
+            print(response(conn, request, float(word[len("response="):])), flush=True)
+        else:
+            print(manage_line(word, manage_call(rp, conn, ROMS_MANAGE, word, "", ())), flush=True)
+
+
+def response(conn, request, seconds):
+    """ManageResponse of `request` on `conn`: "response <request> <status>", or "response none"."""
+    end = time.monotonic() + seconds
+    try:
+        while request and time.monotonic() < end:
+            conn.sock.settimeout(max(0.1, end - time.monotonic()))
+            m = conn.next()
+            if (m["type"] == 4 and m["f"].get(2) == ROMS_MANAGE and m["f"].get(3) == "ManageResponse"
+                    and m["args"][0] == request):
+                return "response %s %s" % (request, m["args"][1])
+    except OSError:
+        pass  # nothing more within the time
+    return "response none"
+
+
+PORTAL = "org.freedesktop.portal.Flatpak"
+
+
+def spawn(sock, flags, argv):
+    rp = roms_probe()
+    try:
+        conn = rp.Conn(sock)
+        cwd = list(b"/\0")
+        args = [list(a.encode() + b"\0") for a in argv]
+        reply = conn.call(PORTAL, "/org/freedesktop/portal/Flatpak", PORTAL, "Spawn", "ayaaya{uh}a{ss}ua{sv}",
+                          (cwd, args, [], [], flags, []))[0]
+    except rp.DBusError as e:
+        return "spawn error %s" % e.name
+    except (OSError, RuntimeError, EOFError) as e:
+        return "spawn error %s" % type(e).__name__
+    return "spawn %d" % reply[0]
+
+
+def watched(msg):
+    """A signal's line, or None for anything else (the bus's own signals too)."""
+    kind, fields, body = msg
+    iface = fields.get(2, "")
+    if kind != 4 or iface.startswith("org.freedesktop.DBus"):
+        return None
+    return "signal %s.%s %s" % (iface, fields.get(3, ""), Bus._first_string(body))
+
+
+def watch(stop, rules):
+    bus = Bus()
+    for rule in rules:
+        bus.call(BUS, BUS_PATH, BUS, "AddMatch", [rule])
+    print("watching", flush=True)
+    end = time.monotonic() + 300
+    while time.monotonic() < end and not os.path.exists(stop):
+        msg = bus.next_message(0.5)
+        line = msg and watched(msg)
+        if line:
+            print(line, flush=True)
+    bus.call(BUS, BUS_PATH, BUS, "GetId", [])
+    while True:
+        msg = bus.next_message(0)
+        if msg is None:
+            break
+        line = watched(msg)
+        if line:
+            print(line, flush=True)
+    print("end", flush=True)
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "app":
         app(sys.argv[2])
@@ -276,6 +429,12 @@ def main():
         print("register %s" % register(Bus()))
     elif len(sys.argv) == 4 and sys.argv[1] == "helper":
         print(helper(sys.argv[2], int(sys.argv[3])))
+    elif len(sys.argv) >= 4 and sys.argv[1] == "manage":
+        manage(sys.argv[2], sys.argv[3:])
+    elif len(sys.argv) >= 5 and sys.argv[1] == "spawn":
+        print(spawn(sys.argv[2], int(sys.argv[3]), sys.argv[4:]))
+    elif len(sys.argv) >= 4 and sys.argv[1] == "watch":
+        watch(sys.argv[2], sys.argv[3:])
     else:
         sys.exit(__doc__)
 
