@@ -515,8 +515,10 @@ Item {
             compare(focusedApp(), "store", "the toggle is not a stop")
             keyClick(Qt.Key_Up)
             compare(focusedApp(), tc.mednafen)
+            tryVerify(() => hintVerbs() === "accept Select|back Close", 2000, "the row in use: " + hintVerbs())
             keyClick(Qt.Key_Up)
             compare(focusedApp(), tc.duck)
+            tryVerify(() => hintVerbs() === "back Close", 2000, "a dimmed row names no A (RUY-1709): " + hintVerbs())
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)

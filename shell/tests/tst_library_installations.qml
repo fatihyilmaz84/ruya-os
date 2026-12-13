@@ -180,6 +180,11 @@ Item {
             tryCompare(picker(), "opacity", 1)
         }
 
+        // What the options page's hint bar shows now, "accept Change|back Back".
+        function pageHints() {
+            return optionsPage().hints.map(h => h.action + " " + h.text).join("|")
+        }
+
         function pickerHints() {
             return picker().modalHints.map(h => h.action + " " + h.text).join("|")
         }
@@ -458,6 +463,7 @@ Item {
             openOptionsFromTheCard()
             verify(playWithRow().dimmed, "dimmed while the .play runs")
             compare(playWithRow().value, "Flatpak")
+            compare(pageHints(), "back Back", "a dimmed row names no A (RUY-1709): Accept only says why")
             const n = answerSpy.count
             keyClick(Qt.Key_Return)
             tryVerify(() => Notifications.model.count > 0, 2000, "Accept says why")
@@ -466,6 +472,7 @@ Item {
             verify(playWithRow().activeFocus)
             Session.mockReset()
             tryVerify(() => !playWithRow().dimmed, 2000, "the game has gone")
+            compare(pageHints(), "accept Change|back Back", "the game closed: A changes it again")
             openThePicker()
             keyClick(Qt.Key_Escape)
             compare(answerSpy.count, n)
