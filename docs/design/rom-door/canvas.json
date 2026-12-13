@@ -1,0 +1,558 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-14T00:00:00Z"
+ },
+ "title": "RuyaOS ROM Door",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1300,
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM door: the entry (Manage card, Delete one game)"
+  },
+  "Door-m-del-one.dc.html": {
+   "x": 0,
+   "y": 320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: Delete one game (focus on Cancel)"
+  },
+  "Door-m-del-focus.dc.html": {
+   "x": 2000,
+   "y": 320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: focus moved to the danger Delete pill"
+  },
+  "Door-m-del-set.dc.html": {
+   "x": 4000,
+   "y": 320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: a multi-disc set (\"All 2 discs are deleted.\")"
+  },
+  "Door-m-del-many.dc.html": {
+   "x": 6000,
+   "y": 320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: three games, one is a set"
+  },
+  "Door-m-del-long.dc.html": {
+   "x": 0,
+   "y": 1520,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: long name, only the name is cut"
+  },
+  "Door-m-del-busy.dc.html": {
+   "x": 2000,
+   "y": 1520,
+   "w": 1920,
+   "h": 1080,
+   "title": "After Delete: the library answered busy (error toast, card closed)"
+  },
+  "Door-m-move.dc.html": {
+   "x": 4000,
+   "y": 1520,
+   "w": 1920,
+   "h": 1080,
+   "title": "Reserved: Move confirm (neutral pill, no UI in v1)"
+  },
+  "Door-m-rmloc.dc.html": {
+   "x": 6000,
+   "y": 1520,
+   "w": 1920,
+   "h": 1080,
+   "title": "Reserved: Remove location confirm (neutral pill)"
+  },
+  "Door-m-del-one-tr.dc.html": {
+   "x": 0,
+   "y": 3280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: Delete one game (focus on Cancel) - Turkish"
+  },
+  "Door-m-del-set-tr.dc.html": {
+   "x": 2000,
+   "y": 3280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: a multi-disc set (\"All 2 discs are deleted.\") - Turkish"
+  },
+  "Door-m-del-many-tr.dc.html": {
+   "x": 4000,
+   "y": 3280,
+   "w": 1920,
+   "h": 1080,
+   "title": "Manage card: three games, one is a set - Turkish"
+  },
+  "Door-m-del-busy-tr.dc.html": {
+   "x": 6000,
+   "y": 3280,
+   "w": 1920,
+   "h": 1080,
+   "title": "After Delete: the library answered busy (error toast, card closed) - Turkish"
+  },
+  "Door-m-del-set-720.dc.html": {
+   "x": 0,
+   "y": 5040,
+   "w": 1280,
+   "h": 720,
+   "title": "Manage card: a multi-disc set (\"All 2 discs are deleted.\") - 720p"
+  },
+  "Door-m-del-many-tr-720.dc.html": {
+   "x": 1360,
+   "y": 5040,
+   "w": 1280,
+   "h": 720,
+   "title": "Manage card: three games, one is a set - Turkish - 720p"
+  },
+  "Door-a-pick.dc.html": {
+   "x": 0,
+   "y": 6440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: pick one game (search row, set, incomplete set, not identified)"
+  },
+  "Door-a-pick-many.dc.html": {
+   "x": 2000,
+   "y": 6440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: several (two chosen, footer Share)"
+  },
+  "Door-a-pick-empty.dc.html": {
+   "x": 4000,
+   "y": 6440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: no games yet, drive plugged in"
+  },
+  "Door-a-pick-nodrive.dc.html": {
+   "x": 6000,
+   "y": 6440,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: no games yet, no drive (Import dimmed)"
+  },
+  "Door-a-pick-guest.dc.html": {
+   "x": 0,
+   "y": 7640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: no games yet, a guest (no import)"
+  },
+  "Door-a-pick-importing.dc.html": {
+   "x": 2000,
+   "y": 7640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: an import started from here is running"
+  },
+  "Door-a-pick-error.dc.html": {
+   "x": 4000,
+   "y": 7640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: the library does not answer (failed)"
+  },
+  "Door-a-hash.dc.html": {
+   "x": 6000,
+   "y": 7640,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: by fingerprint, the match (a recomp)"
+  },
+  "Door-a-hash-multi.dc.html": {
+   "x": 0,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: several versions match (no search row)"
+  },
+  "Door-a-hash-none.dc.html": {
+   "x": 2000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: by fingerprint, nothing matches"
+  },
+  "Door-a-sys.dc.html": {
+   "x": 4000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: a whole system (count from CountEntries)"
+  },
+  "Door-a-sys-none.dc.html": {
+   "x": 6000,
+   "y": 8840,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: a whole system with no games yet"
+  },
+  "Door-a-all.dc.html": {
+   "x": 0,
+   "y": 10040,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: all ROMs"
+  },
+  "Door-a-all-guest.dc.html": {
+   "x": 2000,
+   "y": 10040,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: all ROMs, a guest (no Always allow)"
+  },
+  "Door-a-limit.dc.html": {
+   "x": 4000,
+   "y": 10040,
+   "w": 1920,
+   "h": 1080,
+   "title": "limit-reached after Always allow: toast"
+  },
+  "Door-a-priv.dc.html": {
+   "x": 6000,
+   "y": 10040,
+   "w": 1920,
+   "h": 1080,
+   "title": "limit-reached in Settings, Privacy, the app (caption under the row)"
+  },
+  "Door-a-pick-tr.dc.html": {
+   "x": 0,
+   "y": 11800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: pick one game (search row, set, incomplete set, not identified) - Turkish"
+  },
+  "Door-a-hash-tr.dc.html": {
+   "x": 2000,
+   "y": 11800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: by fingerprint, the match (a recomp) - Turkish"
+  },
+  "Door-a-all-tr.dc.html": {
+   "x": 4000,
+   "y": 11800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: all ROMs - Turkish"
+  },
+  "Door-a-pick-empty-tr.dc.html": {
+   "x": 6000,
+   "y": 11800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: no games yet, drive plugged in - Turkish"
+  },
+  "Door-a-hash-none-tr.dc.html": {
+   "x": 0,
+   "y": 13000,
+   "w": 1920,
+   "h": 1080,
+   "title": "Card: by fingerprint, nothing matches - Turkish"
+  },
+  "Door-a-priv-tr.dc.html": {
+   "x": 2000,
+   "y": 13000,
+   "w": 1920,
+   "h": 1080,
+   "title": "limit-reached in Settings, Privacy, the app (caption under the row) - Turkish"
+  },
+  "Door-a-pick-tr-720.dc.html": {
+   "x": 0,
+   "y": 14760,
+   "w": 1280,
+   "h": 720,
+   "title": "Picker: pick one game (search row, set, incomplete set, not identified) - Turkish - 720p"
+  },
+  "Door-a-all-guest-720.dc.html": {
+   "x": 1360,
+   "y": 14760,
+   "w": 1280,
+   "h": 720,
+   "title": "Card: all ROMs, a guest (no Always allow) - 720p"
+  },
+  "Door-a-hash-none-tr-720.dc.html": {
+   "x": 2720,
+   "y": 14760,
+   "w": 1280,
+   "h": 720,
+   "title": "Card: by fingerprint, nothing matches - Turkish - 720p"
+  },
+  "Door-i-choose.dc.html": {
+   "x": 0,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: choose the drive (two drives)"
+  },
+  "Door-i-scan.dc.html": {
+   "x": 2000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: looking at the drive"
+  },
+  "Door-i-preview.dc.html": {
+   "x": 4000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: preview, default (focus on Import)"
+  },
+  "Door-i-rows.dc.html": {
+   "x": 6000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: a system toggled off, focus on its row"
+  },
+  "Door-i-space.dc.html": {
+   "x": 0,
+   "y": 17360,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: not enough space (Import dimmed)"
+  },
+  "Door-i-empty.dc.html": {
+   "x": 2000,
+   "y": 17360,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: no games on the drive"
+  },
+  "Door-i-error.dc.html": {
+   "x": 4000,
+   "y": 17360,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: the drive cannot be read"
+  },
+  "Door-i-gone.dc.html": {
+   "x": 6000,
+   "y": 17360,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: the drive was unplugged"
+  },
+  "Door-i-card.dc.html": {
+   "x": 0,
+   "y": 18560,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet opened from the card (one UI), emulator behind"
+  },
+  "Door-i-started.dc.html": {
+   "x": 2000,
+   "y": 18560,
+   "w": 1920,
+   "h": 1080,
+   "title": "After Import: the job started (info toast)"
+  },
+  "Door-i-choose-tr.dc.html": {
+   "x": 0,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: choose the drive (two drives) - Turkish"
+  },
+  "Door-i-preview-tr.dc.html": {
+   "x": 2000,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: preview, default (focus on Import) - Turkish"
+  },
+  "Door-i-space-tr.dc.html": {
+   "x": 4000,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: not enough space (Import dimmed) - Turkish"
+  },
+  "Door-i-preview-720.dc.html": {
+   "x": 0,
+   "y": 22080,
+   "w": 1280,
+   "h": 720,
+   "title": "Import sheet: preview, default (focus on Import) - 720p"
+  },
+  "Door-i-space-tr-720.dc.html": {
+   "x": 1360,
+   "y": 22080,
+   "w": 1280,
+   "h": 720,
+   "title": "Import sheet: not enough space (Import dimmed) - Turkish - 720p"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Door-m-del-one.dc.html",
+  "Door-m-del-focus.dc.html",
+  "Door-m-del-set.dc.html",
+  "Door-m-del-many.dc.html",
+  "Door-m-del-long.dc.html",
+  "Door-m-del-busy.dc.html",
+  "Door-m-move.dc.html",
+  "Door-m-rmloc.dc.html",
+  "Door-m-del-one-tr.dc.html",
+  "Door-m-del-set-tr.dc.html",
+  "Door-m-del-many-tr.dc.html",
+  "Door-m-del-busy-tr.dc.html",
+  "Door-m-del-set-720.dc.html",
+  "Door-m-del-many-tr-720.dc.html",
+  "Door-a-pick.dc.html",
+  "Door-a-pick-many.dc.html",
+  "Door-a-pick-empty.dc.html",
+  "Door-a-pick-nodrive.dc.html",
+  "Door-a-pick-guest.dc.html",
+  "Door-a-pick-importing.dc.html",
+  "Door-a-pick-error.dc.html",
+  "Door-a-hash.dc.html",
+  "Door-a-hash-multi.dc.html",
+  "Door-a-hash-none.dc.html",
+  "Door-a-sys.dc.html",
+  "Door-a-sys-none.dc.html",
+  "Door-a-all.dc.html",
+  "Door-a-all-guest.dc.html",
+  "Door-a-limit.dc.html",
+  "Door-a-priv.dc.html",
+  "Door-a-pick-tr.dc.html",
+  "Door-a-hash-tr.dc.html",
+  "Door-a-all-tr.dc.html",
+  "Door-a-pick-empty-tr.dc.html",
+  "Door-a-hash-none-tr.dc.html",
+  "Door-a-priv-tr.dc.html",
+  "Door-a-pick-tr-720.dc.html",
+  "Door-a-all-guest-720.dc.html",
+  "Door-a-hash-none-tr-720.dc.html",
+  "Door-i-choose.dc.html",
+  "Door-i-scan.dc.html",
+  "Door-i-preview.dc.html",
+  "Door-i-rows.dc.html",
+  "Door-i-space.dc.html",
+  "Door-i-empty.dc.html",
+  "Door-i-error.dc.html",
+  "Door-i-gone.dc.html",
+  "Door-i-card.dc.html",
+  "Door-i-started.dc.html",
+  "Door-i-choose-tr.dc.html",
+  "Door-i-preview-tr.dc.html",
+  "Door-i-space-tr.dc.html",
+  "Door-i-preview-720.dc.html",
+  "Door-i-space-tr-720.dc.html"
+ ],
+ "notes": {
+  "g0": {
+   "x": 0,
+   "y": 0,
+   "text": "Manage confirm card (ManageRequested: delete) - 1080p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "s0": {
+   "x": 0,
+   "y": 100,
+   "text": "Card over the requesting app, never over a game or the Guide overlay (the request is held until the app is in front). The app is NOT frozen in v1: the card is modal and takes every key. Cancel is focused first; Back = Cancel = ManageResponse cancelled. A non-admin gets not-allowed with no card. FixMatch and SetSetting are direct calls (A12.1.4): no card.",
+   "w": 1900,
+   "fill": "blue"
+  },
+  "g1": {
+   "x": 0,
+   "y": 2960,
+   "text": "Manage confirm card - Turkish 1080p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "g2": {
+   "x": 0,
+   "y": 4720,
+   "text": "Manage confirm card - 720p (every number is 2/3 of the 1080p u)",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "g3": {
+   "x": 0,
+   "y": 6120,
+   "text": "Access card and picker (AccessRequested) - 1080p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "s3": {
+   "x": 0,
+   "y": 6220,
+   "text": "Same rule as the manage card: over the requesting app only, never frozen, held while the app is not in front. pick = always the picker; hash, system, all = a card only when no stored allow or deny applies. Picking a game is the consent for those files (Once, no second question). Multi-disc sets are one row; an incomplete set is dimmed and cannot be chosen.",
+   "w": 1900,
+   "fill": "blue"
+  },
+  "g4": {
+   "x": 0,
+   "y": 11480,
+   "text": "Access card and picker - Turkish 1080p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "g5": {
+   "x": 0,
+   "y": 14440,
+   "text": "Access card and picker - 720p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "g6": {
+   "x": 0,
+   "y": 15840,
+   "text": "Import sheet (StartImport and the card Import from USB) - 1080p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "s6": {
+   "x": 0,
+   "y": 15940,
+   "text": "One sheet, two entry points. With one drive plugged in the choose step is skipped. The drive is read only after the player opens the sheet. Import is focused first; Left goes to the system rows. Back closes the sheet: the app hears cancelled; a card-started import keeps the request open until the job ends.",
+   "w": 1900,
+   "fill": "blue"
+  },
+  "g7": {
+   "x": 0,
+   "y": 20000,
+   "text": "Import sheet - Turkish 1080p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "g8": {
+   "x": 0,
+   "y": 21760,
+   "text": "Import sheet - 720p",
+   "kind": "title1",
+   "maxW": 9800
+  },
+  "top": {
+   "x": 2100,
+   "y": -1300,
+   "text": "ROM door (RUY-1367). The shell side of the ROM door: the manage confirm card (ADR-048 A12.4), the AccessRequested card and picker (A11.3), the one import sheet (A12.6). Draws on the RuyaOS Dreamglass design system: no new token, typeface, icon or colour. 1080p boards are in u; 720p boards are the same screen at 2/3. No Session freeze (lead, 2026-12-13). Proposed addition: none beyond two literals of these dialogs (the 76 u app icon in a header, the match line of the hash card).",
+   "w": 1100,
+   "fill": "blue"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-14T00:00:00Z"
+  }
+ ]
+}
