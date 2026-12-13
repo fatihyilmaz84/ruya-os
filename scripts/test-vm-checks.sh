@@ -7474,6 +7474,385 @@ grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh
     && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (roms_manage::check_instance), no string of the script's own" \
     || fail "platform imageinst: the [Instance] keys are not judged by ruya-platform --check-instance alone"
 
+#@@ section platform-manage
+# RUY-1678: vm-platform-check.sh manage (ADR-048 A15.8, A15 (l).7, (k).6, (m).5): the manager door on an image. One fake
+# door over busctl, runuser (the probe's manage, spawn and watch roles), systemd-run (the runs the console did not
+# start), systemctl, journalctl, flatpak and date: it admits an instance when it has a launch record, is the manager and
+# its keys pass, as the door does; FAKE_BUG breaks one rule (each refusal the check asserts has its mutation).
+echo "== vm-platform-check.sh manage: the manager door on an image (RUY-1678) =="
+mb="$tmp/manage"; mkdir -p "$mb/bin" "$mb/home" "$mb/root"
+mb_app=org.ruyaos.RomManager
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$mb/fake.py" <<'PYEOF'
+import json, os, re, sys, time
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
+MANAGER, APP_A, APP_B = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@FIXTURE_NS@.TestPlatformB"
+REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
+UIDS = {"p1": 1001, "p2": 1002}
+WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
+        ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
+        ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok")]
+def load():
+    try:
+        return json.load(open(state_file))
+    except OSError:
+        return {"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
+                "restarted": False, "request": "", "answered": False, "std": False}
+st = load()
+def save():
+    json.dump(st, open(state_file, "w"))
+def log(line):
+    st["journal"].append([st["clock"], "ruya-platform: " + line])
+def scope(i):
+    return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
+def blog(app):
+    return "%s/.var/app/%s/data/platform.log" % (home, app)
+def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
+    st["n"] += 1
+    iid, cpid = str(100 + st["n"]), str(5000 + st["n"])
+    i = {"app": app, "iid": iid, "cpid": cpid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
+    d = "%s/%d/.flatpak/%s" % (run, UIDS[profile], iid)
+    os.makedirs(d, exist_ok=True)
+    ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
+    sandboxed = "" if system_bus or "no_sandbox_key" in bugs else "sandbox=true\n"
+    open(d + "/info", "w").write("[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed))
+    open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
+    t = 1000000 + st["n"]
+    os.utime(d + "/info", (t, t))
+    os.makedirs("%s/%s" % (proc, cpid), exist_ok=True)
+    env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
+    if system_bus or "sandbox_gone" not in bugs:  # sandbox_gone: a sandbox without a system bus whose process ended
+        open("%s/%s/environ" % (proc, cpid), "w").write("\0".join(env) + "\0")
+    st["inst"][cpid] = i
+    if record:
+        log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
+    if "binds_impersonation" in bugs and not record:
+        log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
+    return i
+def drop(i):
+    d = "%s/%d/.flatpak/%s" % (run, UIDS[i["profile"]], i["iid"])
+    for f in ("info", "bwrapinfo.json"):
+        if os.path.exists(d + "/" + f):
+            os.remove(d + "/" + f)
+    if os.path.isdir(d):
+        os.rmdir(d)
+    st["inst"].pop(i["cpid"], None)
+def admitted(i):
+    if st["restarted"] and not st.get("regranted") and i["app"] == MANAGER and "admits_before_regrant" not in bugs:
+        return False
+    if i["profile"] != st["active"]:
+        return False
+    if not i["record"] and "no_binding" not in bugs:
+        return False
+    if i["app"] != MANAGER and "third_party" not in bugs:
+        return False
+    return i["keys"] or "no_keys" in bugs
+def call(i, member, user):
+    """The door's answer to one call of instance i (None: unsandboxed) as `user`."""
+    if i is None:
+        return "ok" if "unsandboxed_ok" in bugs else "not-an-app"
+    if i["record"] and i["app"] == MANAGER and not i["bound"]:
+        i["bound"] = True
+        log("%s %s: its launch record is bound (rom none)" % (i["profile"], scope(i)))
+    if not admitted(i):
+        return "not-allowed"
+    if member == "Delete" and i["profile"] == "p2" and "role_ignored" not in bugs:
+        return "not-allowed"
+    return "ok"
+if tool == "date":
+    st["clock"] += 1
+    save()
+    print(st["clock"])
+    sys.exit(0)
+if tool == "probe":
+    user, role, rest = args[0], args[1], args[2:]
+    if role == "watch":
+        print("watching", flush=True)
+        while not os.path.exists(rest[0]):
+            time.sleep(0.05)
+        st = load()
+        if st["request"] and (user == "root" or "leak_requested" in bugs):
+            print("signal org.ruyaos.Platform1.Manage.ManageRequested " + st["request"])
+        print("end")
+        sys.exit(0)
+    m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
+    i = st["inst"].get(m.group(1)) if m else None
+    if role == "spawn":
+        if i is None:
+            print("spawn error Gone")
+            sys.exit(0)
+        flags = int(rest[1])
+        new_instance(i["app"], i["profile"], "spawn_records" in bugs and i["record"], flags == 0, system_bus=flags != 4)
+        save()
+        print("spawn 777")
+        sys.exit(0)
+    if m and i is None:
+        print("manage connect FileNotFoundError")
+        sys.exit(0)
+    for word in rest[1:]:
+        if word == "register":
+            print("manage Register ok")
+        elif word == "invalid":
+            for member, want in WANT:
+                st_ = call(i, member, user)
+                print("manage %s %s" % (member, ("ok" if "args_unread" in bugs else want) if st_ == "ok" else st_))
+        elif word.startswith("Delete="):
+            s = call(i, "Delete", user)
+            if s == "ok":
+                st["request"] = "req-1"
+            save()  # before the line: the check answers the request once it reads it
+            print("manage Delete " + s + (" req-1" if s == "ok" else ""), flush=True)
+        elif word.startswith("response="):
+            end = time.monotonic() + 20
+            while time.monotonic() < end and not load().get("answered"):
+                time.sleep(0.05)
+            st = load()
+            print("response none" if "no_response" in bugs or not st.get("answered") else "response req-1 cancelled")
+        else:
+            print("manage %s %s" % (word, call(i, word, user)))
+    save()
+    sys.exit(0)
+if tool == "systemd-run":
+    if "flatpak" not in args:
+        sys.exit(0)
+    fa = args[args.index("flatpak") + 2:]
+    opts = []
+    while fa and fa[0].startswith("-"):
+        opts.append(fa.pop(0))
+    app = fa[0]
+    var = "--system" in opts
+    shadow = st["ext"] and "Priority=-1" in open(os.environ["FAKE_CONF"]).read()
+    keys = "--device=input" in opts and not shadow and not var and not any(o.split("=")[0] in (
+        "--env", "--runtime", "--app-path", "--usr-path", "--devel", "--sandbox", "--nosocket") for o in opts)
+    if "run_dead" in bugs and not [o for o in opts if o.startswith("--command")] and not var:
+        sys.exit(0)
+    new_instance(app, "p1", False, keys, system_bus="--sandbox" not in opts, path="/var/lib/flatpak/app" if var else "/usr/lib/ruyaos/flatpak/app")
+    save()
+    sys.exit(0)
+if tool == "flatpak":
+    verb = args[0]
+    if verb == "install":
+        st["var"] = st["var"] or MANAGER in args
+        st["ext"] = st["ext"] or any(EXT in a for a in args)
+    elif verb == "uninstall":
+        st["var"] = st["var"] and not any(MANAGER in a for a in args)
+        st["ext"] = st["ext"] and not any(EXT in a for a in args)
+    elif verb == "info" and "--show-origin" in args:
+        if (MANAGER in args and st["var"]) or (EXT in args and st["ext"]):
+            print(REMOTE)
+            sys.exit(0)
+        sys.exit(1)
+    elif verb == "info" and "--show-location" in args:
+        print("/var/lib/flatpak/runtime/x/x86_64/stable/c0")
+    elif verb == "info":
+        sys.exit(1)
+    save()
+    sys.exit(0)
+if tool == "systemctl":
+    if "kill" in args:
+        if "--signal=SIGSTOP" in args:
+            st["held"] = True
+        elif "--signal=SIGCONT" in args:
+            st["held"] = False
+            if st["restarted"] and not st.get("regranted"):
+                st["regranted"] = True
+                for i in st["inst"].values():
+                    if i["app"] == MANAGER and i["record"] and "no_regrant" not in bugs:
+                        log("%s %s: launch record of %s (rom none)" % (i["profile"], scope(i), MANAGER))
+    elif "restart" in args:
+        st["restarted"], st["regranted"] = True, not st["held"]
+    elif "is-active" in args:
+        print("active")
+    elif "show" in args:
+        print("4321")
+    elif "stop" in args:
+        for i in list(st["inst"].values()):
+            if scope(i) in args or ("ruya-app-*.service" in args and i.get("unit")):
+                drop(i)
+    elif "list-units" in args:
+        for i in st["inst"].values():
+            if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
+                print(scope(i) + " loaded active running app")
+    save()
+    sys.exit(0)
+if tool == "journalctl":
+    since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
+    for t, line in st["journal"]:
+        if t >= since:
+            print(line)
+    sys.exit(0)
+if tool != "busctl":
+    sys.exit(0)
+as_user = bool(os.environ.get("FAKE_AS_USER"))
+if args[1] == "get-property":
+    print('s "%s"' % st["active"])
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if method == "ListProfiles":
+    print('a(ssssb) %d "p1" "Player One" "#ff7a00" "admin" true%s' % (2 if st["std"] else 1, ' "p2" "Check Manager" "#000000" "standard" false' if st["std"] else ""))
+elif method == "Launch":
+    app, profile = rest[1], rest[2]
+    i = new_instance(app, profile, "no_record" not in bugs or app != MANAGER, True)
+    i["unit"] = True
+    if app in (APP_A, APP_B):
+        os.makedirs(os.path.dirname(blog(app)), exist_ok=True)
+        lines = ["register ok"]
+        match = os.path.join(os.path.dirname(blog(app)), "match")
+        if os.path.exists(match) and "no_match" not in bugs:
+            lines += ["match ok " + r for r in open(match).read().splitlines()]
+        open(blog(app), "w").write("\n".join(lines + ["held ok ", "listening"]) + "\n")
+    save()
+    print('ss "ok" "ruya-app-ruya-%s-%s.service"' % (profile, app))
+elif method == "ListCapabilities" and as_user:
+    if "manage_open" in bugs:
+        print('sa(ssb) "ok" 0')
+        sys.exit(0)
+    print("Call failed: Access denied")
+    sys.exit(1)
+elif method == "GrantLaunch":
+    for i in st["inst"].values():
+        if scope(i) == rest[3]:
+            i["record"] = True
+            log("%s %s: launch record of %s (rom none)" % (rest[1], rest[3], rest[2]))
+    save()
+    print('s "ok"')
+elif method == "AnswerManage":
+    st["answered"] = rest[1] == st["request"]
+    save()
+    print('s "ok"' if st["answered"] else 's "invalid-argument"')
+elif method == "NotifyLifecycle":
+    with open(blog(APP_B), "a") as f:
+        if "leak_response" in bugs:
+            f.write("signal org.ruyaos.Platform1.RomsManage.ManageResponse 0\n")
+        f.write("signal org.ruyaos.Platform1.Lifecycle.Resume %s\n" % rest[4])
+    print('s "ok"')
+elif method == "CreateProfile":
+    st["std"] = True
+    save()
+    print('ssuu "ok" "p2" 0 0')
+elif method == "SwitchTo":
+    st["active"] = rest[1]
+    save()
+    print('suu "ok" 0 0')
+elif method == "DeleteProfile":
+    st["std"] = False
+    save()
+    print('suu "ok" 0 0')
+elif method == "Stop":
+    for i in list(st["inst"].values()):
+        if i.get("unit") and i["profile"] != "p1":
+            drop(i)
+    save()
+    print('s "ok"')
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak systemctl journalctl systemd-run busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$mb/fake.py" "$t" > "$mb/bin/$t"; chmod +x "$mb/bin/$t"
+done
+printf '#!/bin/sh\nexit 0\n' > "$mb/bin/ldd"
+printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$mb/fake.py" > "$mb/bin/date"
+printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$mb/bin/getent"
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$mb/bin/id"
+# runuser: the probe (python3 -I <probe> <role> ...) is the fake's, as the user -u names; anything else runs as it is.
+cat > "$mb/bin/runuser" <<SHIMEOF
+#!/bin/sh
+u=""
+while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do [ "\$1" = -u ] && u="\$2"; shift; done
+shift
+case "\$3" in *vm-platform-probe.py) shift 3; exec "$realpy" "$mb/fake.py" probe "\$u" "\$@" ;; esac
+FAKE_AS_USER=1 exec "\$@"
+SHIMEOF
+chmod +x "$mb/bin/"*
+sed "s|^Path=.*|Path=$mb/root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$mb/ruyaos.conf.good"
+manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
+    local rd="$1"
+    rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
+        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" PLAT_MG_WAIT=3 \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" manage > "$rd.out" 2>&1
+}
+# The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
+# rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone run_dead,no_record no_sandbox_key"
+manage "$mb/good" &
+for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
+wait
+out="$(cat "$mb/good.out")"
+for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-$mb_app.service" \
+    "ruya-session sent the door its launch record (app-flatpak-$mb_app-10" "the launched instance, through its own xdg-dbus-proxy: ListSystems is ok" \
+    "its launch record is bound to app-flatpak-$mb_app-10" "admitted, every served member judges the arguments" \
+    "(i) a plain run (app-flatpak-$mb_app-" "(ii) --command (" "(ii) --env (" "(ii) --runtime from /var (" "(ii) --app-path (an empty /app) (" \
+    "(ii) --usr-path (" "(ii) --devel (" "(ii) --sandbox (app-flatpak-$mb_app-" "its sandbox has no system bus, it cannot reach the door" \
+    "(ii) an extra context option (" "(i) a plain run: no launch record of app-flatpak-$mb_app-" \
+    "(iv) the portal's Spawn from the launched instance: the portal started pid 777" "(iv) the portal's Spawn with an empty /app (" \
+    "(iv) the portal's Spawn --sandbox (" "(iv) the launching instance stays admitted: ListSystems is ok" \
+    "GrantLaunch as root for the /var copy's app-flatpak-$mb_app-" "the /var copy: ListSystems and Delete are not-allowed" \
+    "its record is bound: the refusal is its [Instance] keys" "A: every served member is not-allowed, whatever the arguments" \
+    "(v) A's portal Spawn (identified as A) (app-flatpak-${fixture_ns}.TestPlatformA-" "an unsandboxed process of ruya-p1: not-an-app" \
+    "Manage stays AccessDenied to ruya-p1" "B added its match rules" "the admin's Delete: ok and the request id req-1" \
+    "root answered the request: cancelled" "the manager heard ManageResponse(req-1, cancelled)" "B heard the fence (Resume 1678)" \
+    "B heard no RomsManage signal (no ManageResponse) and no ManageRequested" "root heard ManageRequested(req-1)" \
+    "a process of ruya-p1 with the same match rule heard no ManageRequested" "ruya-session is held (SIGSTOP)" \
+    "before the re-grant: ListSystems is not-allowed" "the restarted door holds no record of app-flatpak-$mb_app-" \
+    "ruya-session sent the record again to the restarted door" "after the re-grant: ListSystems is ok" \
+    "Priority=10, a record granted: ListSystems is ok" "Priority=-1, a record granted: ListSystems is not-allowed" \
+    "info: Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" "$mb/good/ruyaos.conf is restored (Priority=10)" \
+    "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete not-allowed" \
+    "p1 is signed in again" "the standard profile p2 is deleted" \
+    "info: (vi) $mb_app exports no D-Bus name" "ALL CHECKS PASSED"; do
+    expect_contains "platform manage: $want" "$out" "$want"
+done
+expect_lacks "platform manage: no FAIL when all is well" "$out" "FAIL"
+[ "$(cat "$mb/good/ruyaos.conf")" = "$(cat "$mb/ruyaos.conf.good")" ] && [ ! -e "$mb/good/ruyaos.conf.ruya-check-saved" ] \
+    && pass "platform manage: the conf is as shipped at the end" || fail "platform manage: the conf changed or its saved copy is left"
+grep -q '"var": false' "$mb/good/state.json" && grep -q '"ext": false' "$mb/good/state.json" && grep -q '"held": false' "$mb/good/state.json" && grep -q '"std": false' "$mb/good/state.json" \
+    && pass "platform manage: the /var copy and the extension are removed, ruya-session goes on, the profile is deleted" \
+    || fail "platform manage: something the mode made is left: $(head -c 300 "$mb/good/state.json")"
+for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impersonation:FAIL: (i) a plain run: the door has a launch record of" \
+    "run_dead:FAIL: (i) a plain run: no instance with its sandbox's process came" \
+    "spawn_records:FAIL: (iv) the portal's Spawn from the launched instance (" "no_keys:FAIL: the /var copy: '" \
+    "no_keys:FAIL: Priority=-1, a record granted: '" "third_party:FAIL: A's calls: '" "unsandboxed_ok:FAIL: unsandboxed ListSystems as ruya-p1" \
+    "manage_open:FAIL: Manage.ListCapabilities as ruya-p1" "role_ignored:FAIL: the standard profile's manager: '" \
+    "leak_response:FAIL: B heard: signal org.ruyaos.Platform1.RomsManage.ManageResponse" "leak_requested:FAIL: ruya-p1's watcher: '" \
+    "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
+    "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
+    "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
+    "sandbox_gone:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "sandbox_gone:its sandbox's process is gone (no readable environ)" \
+    "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true"; do
+    g="$(for g in $mb_groups; do case ",$g," in *",${case%%:*},"*) echo "$g" ;; esac; done)"
+    out="$(cat "$mb/bug-$g.out" 2>&1)"
+    expect_contains "platform manage: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# The probe's table is the contract's: every served RomsManage member (the XML's, without the planned ones) once, with
+# its signature, and the mode's expectations name the same members in the same order.
+out="$("$realpy" -I - "$here" <<'PYEOF'
+import re, sys
+here = sys.argv[1]
+src = open(here + "/vm-platform-probe.py", encoding="utf-8").read()
+# INVALID's rows, read as text (its arguments name TOO_LONG): the members and signatures.
+probe = re.findall(r'^    \("(\w+)", "([^"]*)",', src.split("INVALID = [", 1)[1].split("\n]", 1)[0], re.M)
+xml = open(here + "/../api/dbus/org.ruyaos.Platform1.xml", encoding="utf-8").read()
+iface = xml.split('<interface name="org.ruyaos.Platform1.RomsManage">', 1)[1].split("</interface>", 1)[0]
+served = []
+for m in re.finditer(r'(<!--((?:(?!-->).)*)-->\s*)?<method name="(\w+)">(.*?)</method>', iface, re.S):
+    if m.group(2) and "Planned (declared only" in m.group(2):
+        continue
+    sig = "".join(re.findall(r'type="([^"]+)" direction="in"', m.group(4)))
+    served.append((m.group(3), sig))
+mode = open(here + "/vm-platform-check.sh", encoding="utf-8").read()
+want = re.findall(r"^(\w+) (?:ok|invalid-argument)$", mode.split('mg_invalid_want="', 1)[1].split('"\n', 1)[0], re.M)
+print("probe", probe == served, len(served))
+print("mode", [m for m, _ in probe] == want)
+PYEOF
+)"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 12"
+expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
+
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).
 echo "$fails" > "$VMT_RESULT"
