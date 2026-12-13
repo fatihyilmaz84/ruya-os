@@ -236,6 +236,7 @@ Item {
             tryVerify(() => Notifications.model.count > 0, 2000)
             compare(Notifications.model.get(0).text, "Another change is running. Try again in a moment.")
             verify(find("detailPrimary").activeFocus, "the dimmed button keeps the focus")
+            compare(hintVerbs(), "back Back", "Accept on a dimmed button only says why: no A verb (RUY-1719)")
         }
 
         function test_running_shows_resume_and_close_and_blocks_uninstall() {

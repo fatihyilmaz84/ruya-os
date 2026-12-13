@@ -3051,7 +3051,11 @@ FocusScope {
         }
         return [{ action: "back", text: qsTr("Cancel") }]
     }
-    readonly property var hintList: {
+    // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
+    // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
+    readonly property var hintList: ControlState.resolveHints(activeItem, declaredHints)
+    // What the screen on top declares, before the resolver.
+    readonly property var declaredHints: {
         if (modeConfirm.shown)
             return modeConfirm.modalHints
         if (whosPlaying.shown)              // over the Hub and over a game too (RUY-122)

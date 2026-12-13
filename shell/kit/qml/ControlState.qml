@@ -38,6 +38,20 @@ QtObject {
             once(event, () => activate(button))
     }
 
+    // The one resolver of the hint bar (ADR-054, 04 section 5 "dimmed"; Shell.hintList is its only caller): what `hints`
+    // (a page, a row, a modal) show for the focus on `item`. The nearest control at or above `item` that has `dimmed`
+    // decides: while it is dimmed, Accept only says why (`blocked()` or the owner's toast), so no A verb and no Left/Right
+    // adjust is shown; Back, Start Options, Sections and the rest stay. A component declares `hints` and `dimmed` and
+    // never a filtered copy of its own (lint-hint-resolver).
+    function resolveHints(item, hints) {
+        for (let p = item; p; p = p.parent) {
+            if (p.dimmed === undefined)
+                continue
+            return p.dimmed ? hints.filter(h => h.action !== "accept" && !(h.actions ?? []).includes("left")) : hints
+        }
+        return hints
+    }
+
     // The accessible name: the label, then "unavailable" while `dimmed`.
     function accessibleName(label, dimmed) {
         return dimmed ? qsTr("%1, unavailable", "A dimmed button's accessible name: its label, then the state").arg(label) : label

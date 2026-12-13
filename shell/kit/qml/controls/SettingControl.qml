@@ -37,7 +37,7 @@ FocusScope {
     // The row is there but cannot be used now (an audio output that is not connected, T-348): its label
     // and icon are drawn at Theme.disabledOpacity (a value text, e.g. the reason, stays whole). It still takes
     // focus, so the reason can be read. Accept on it says why (the owner's toast) and never acts, so its hint bar names
-    // no A (`shownHints`).
+    // no A (the hint bar's resolver, ControlState.resolveHints, ADR-054).
     property bool dimmed: false
 
     // A tall row (a chart, T-247) rounds its corners with a token instead of height / 2, and may
@@ -108,13 +108,6 @@ FocusScope {
             return [{ action: "accept", text: acceptVerb !== "" ? acceptVerb : qsTr("Select") }, ...(optionsHint ? [options] : []), back]
         }
     }
-
-    // What the hint bar reads (SettingsPane, a page that shows a row's hints): `hints`, except on a dimmed row (RUY-1709,
-    // 04 §5 "dimmed"): Accept on it only says why, so no A verb is shown, whatever `hints` is (a row or a page that names
-    // its own verb is covered too). Back stays, and Start Options on a row that has a menu: Start works on a dimmed row.
-    readonly property var shownHints: dimmed ? [...(optionsHint ? [{ action: "options", text: qsTr("Options") }] : []),
-                                                { action: "back", text: qsTr("Back") }]
-                                             : hints
 
     // The pane navigates over children that set this.
     readonly property bool focusable: true
