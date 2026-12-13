@@ -1503,20 +1503,14 @@ Priority=10"
     done
 
     echo "--- $image_app, launched through Session1"
-    # Flatpak keeps a dead instance's folder until its next run tidies up, and Launch answers before the new folder is
-    # written: the launch's folder is the newest one that is not the newest before it (RUY-1722; as mg_instance).
+    # The launch's own folder, not a dead instance's (fp_launch_dir, RUY-1722).
     before="$(fp_instance_dir "$run_user/$(id -u "$user")" "$image_app")"
     out="$(launch "$image_app")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     if [ -z "$inst" ]; then
         bad "Launch of $image_app: $out"
     else
         ok "Launch $image_app: $inst"
-        n=0; dir=""
-        while [ -z "$dir" ] && [ "$n" -lt 30 ]; do
-            dir="$(fp_instance_dir "$run_user/$(id -u "$user")" "$image_app")"
-            [ "$dir" != "$before" ] || dir=""
-            [ -n "$dir" ] || { sleep 1; n=$((n + 1)); }
-        done
+        dir="$(fp_launch_dir "$run_user/$(id -u "$user")" "$image_app" "$before" 30)"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
         else
@@ -1743,14 +1737,7 @@ mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""
 mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
 # mg_instance <uid> <app id> <a folder it must not be>: the newest running instance's folder of the app once it is
 # another than $3 and its sandbox's process is known (up to $mg_wait s); nothing when none came.
-mg_instance() {
-    local n=0 dir
-    while [ "$n" -lt "$mg_wait" ]; do
-        dir="$(fp_instance_dir "$run_user/$1" "$2")"
-        if [ -n "$dir" ] && [ "$dir" != "$3" ] && [ -n "$(fp_child_pid "$dir")" ]; then echo "$dir"; return 0; fi
-        sleep 1; n=$((n + 1))
-    done
-}
+mg_instance() { fp_launch_dir "$run_user/$1" "$2" "$3" "$mg_wait" child; }
 mg_scope() { echo "app-flatpak-$(fp_info_key "$1/info" Application name)-$(basename "$1").scope"; }
 # mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as its sandbox's DBUS_<bus>_BUS_ADDRESS names
 # it, through /proc/<pid>/root. Nothing and 1 when its process is gone (no child pid, or an environ that cannot be read:

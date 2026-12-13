@@ -7020,16 +7020,20 @@ out="$(fp_run FAKE_NO_REPO=1)"; rc=$?
 
 # RUY-1722: `flatpak build-export --runtime` refuses a build folder without files/ ("not initialized") and exports the
 # runtime's files from usr/ (opendir fails without it): every folder a check exports as a runtime is given both, or is
-# rt_init's (lib/vm-flatpak-rt.sh), which makes both. Two checks once wrote a runtime's files into files/ only.
+# rt_init's (lib/vm-flatpak-rt.sh), which makes both. Two checks once wrote a runtime's files into files/ only. Both
+# must be in the function that exports (from its `name() {` line to the export), not anywhere in the file; rt_init's
+# $work/rt is made by rt_init in a script that calls it.
 rt_layout_bad=""
 for f in "$here"/vm-*.sh; do
-    while IFS= read -r l; do
-        d="$(echo "$l" | grep -o '"[^"]*"' | sed -n 2p | tr -d '"')"
+    while IFS=: read -r no l; do
+        d="$(echo "${l#*build-export --runtime }" | grep -o '"[^"]*"' | sed -n 2p | tr -d '"')"
+        from="$(head -n "$no" "$f" | grep -n '^ *[A-Za-z_][A-Za-z0-9_]*() *{' | tail -1 | cut -d: -f1)"
+        body="$(sed -n "${from:-1},${no}p" "$f")"
         case "$d" in
-        '$work/rt'|'$RT_WORK/rt') grep -q 'rt_init' "$f" && continue ;;
+        '$work/rt'|'$RT_WORK/rt') grep -q 'rt_init' "$f" && continue ;;   # rt_init's folder, re-exported where needed
         esac
-        { grep -qF "$d/usr" "$f" && grep -qF "$d/files" "$f"; } || rt_layout_bad="$rt_layout_bad $(basename "$f"):$d"
-    done < <(grep -o 'build-export --runtime [^|&;]*' "$f")
+        { echo "$body" | grep -qF "$d/usr" && echo "$body" | grep -qF "$d/files"; } || rt_layout_bad="$rt_layout_bad $(basename "$f"):$no:$d"
+    done < <(grep -n 'build-export --runtime ' "$f")
 done
 [ -z "$rt_layout_bad" ] && pass "every runtime a check exports has files/ and its files in usr/ (RUY-1722)" \
     || fail "a runtime build folder without files/ or usr/:$rt_layout_bad"
@@ -7384,6 +7388,25 @@ fp() { ( . "$here/lib/vm-flatpak-rt.sh"; "$@" ); }
 [ -z "$(fp fp_info_key "$fpd/.flatpak/100/info" Instance extra-args)" ] && [ -z "$(fp fp_info_key "$fpd/.flatpak/100/info" Context app-path)" ] && [ -z "$(fp fp_info_key "$tmp/none" Instance x)" ] \
     && pass "fp_info_key: nothing for a key of another section, a key that is not there or a file that is not there" || fail "fp_info_key answered for a key it does not have"
 [ "$(fp fp_child_pid "$fpd/.flatpak/200")" = 4242 ] && [ -z "$(fp fp_child_pid "$fpd/.flatpak/100")" ] && pass "fp_child_pid: bwrapinfo.json's child-pid, nothing before it is written" || fail "fp_child_pid: '$(fp fp_child_pid "$fpd/.flatpak/200")'"
+# fp_launch_dir (RUY-1722): the launch's folder is the newest that is not the newest before it. Its `sleep` is a function
+# here: each call is one second, and the folder of a launch that answered early is written at the first one.
+fpl() { # <folder written at the first sleep, or -> <fp_launch_dir arguments...>: prints the answer, then "sleeps=<n>"
+    ( . "$here/lib/vm-flatpak-rt.sh"; late="$1"; shift; slept=0
+      sleep() { slept=$((slept + 1)); [ "$late" = - ] || [ -e "$late/info" ] || { mkdir -p "$late"; printf '[Application]\nname=org.example.One\n' > "$late/info"; touch -d '2026-01-03 00:00:00' "$late/info"; }; }
+      fp_launch_dir "$@"; echo "sleeps=$slept" )
+}
+out="$(fpl - "$fpd" org.example.One "$fpd/.flatpak/100" 5)"
+[ "$out" = "$fpd/.flatpak/300
+sleeps=0" ] && pass "fp_launch_dir: a newer folder than the one before is the launch's, at once" || fail "fp_launch_dir with a newer folder: '$out'"
+out="$(fpl - "$fpd" org.example.One "$fpd/.flatpak/300" 3)"
+[ "$out" = "sleeps=3" ] && pass "fp_launch_dir: only the folder from before (a dead instance's): nothing after the given seconds" || fail "fp_launch_dir with only a stale folder: '$out'"
+out="$(fpl "$fpd/.flatpak/400" "$fpd" org.example.One "$fpd/.flatpak/300" 30)"
+[ "$out" = "$fpd/.flatpak/400
+sleeps=1" ] && pass "fp_launch_dir: a record written after the launch answered is waited for" || fail "fp_launch_dir with a late record: '$out'"
+rm -rf "$fpd/.flatpak/400"
+out="$(fpl - "$fpd" org.example.Two "" 2 child)"; out2="$(fpl - "$fpd" org.example.One "" 2 child)"
+[ "$out" = "$fpd/.flatpak/200
+sleeps=0" ] && [ "$out2" = "sleeps=2" ] && pass "fp_launch_dir child: only a folder whose bwrapinfo.json names the process" || fail "fp_launch_dir child: '$out' / '$out2'"
 img=/usr/lib/ruyaos/flatpak
 [ -z "$(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One $img)" ] && pass "fp_ran_from: an app-path below the installation's app/<id>/ is no problem" || fail "fp_ran_from: a good record is a problem: $(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One $img)"
 out="$(fp fp_ran_from "$fpd/.flatpak/300/info" org.example.One $img)"

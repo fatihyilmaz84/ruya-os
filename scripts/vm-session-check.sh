@@ -1435,18 +1435,12 @@ duplicate-id)
     flatpak info --system "$image_app" >/dev/null 2>&1 && flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 \
         && ok "both installations hold $image_app" || bad "the id is not held by both installations: nothing to decide between"
     rm -f "$ran"
-    # A dead instance's folder stays until Flatpak's next run tidies up, and Launch answers before the new one is
-    # written: the launch's folder is the newest that is not the newest before it (RUY-1722).
+    # The launch's own folder, not a dead instance's (fp_launch_dir, RUY-1722).
     before="$(fp_instance_dir "$rundir" "$image_app")"
     out="$(launch "$image_app" "$pid")"; inst="$(echo "$out" | unit_of)"
     if [ -n "$inst" ]; then
         ok "Launch $image_app: $inst"
-        n=0; dir=""
-        while [ -z "$dir" ] && [ "$n" -lt 30 ]; do
-            dir="$(fp_instance_dir "$rundir" "$image_app")"
-            [ "$dir" != "$before" ] || dir=""
-            [ -n "$dir" ] || { sleep 1; n=$((n + 1)); }
-        done
+        dir="$(fp_launch_dir "$rundir" "$image_app" "$before" 30)"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $rundir/.flatpak in 30 s (the app ended first? ruya-session: $(journalctl -u ruya-session -b --no-pager -o cat -n 3 | tr '\n' ' '))"
         else

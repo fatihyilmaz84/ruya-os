@@ -78,6 +78,12 @@ rt_export() {
 # sandbox's first process. Read from the host, as root, by the checks that ask which installation an app ran from
 # (vm-session-check.sh duplicate-id, vm-platform-check.sh imageinst).
 #   fp_instance_dir <runtime dir> <app id>    the newest running instance's folder ($1/.flatpak/<instance>), nothing when none
+#   fp_launch_dir <runtime dir> <app id> <not> <seconds> [child]
+#                                             the folder of the instance a launch made: the newest one that is not <not>
+#                                             (the newest before the launch: Flatpak keeps a dead instance's folder until its
+#                                             next run, and a launch may answer before its folder is written, RUY-1722),
+#                                             with "child" also once bwrapinfo.json names its process; waits up to
+#                                             <seconds> (1 s steps), nothing when none came
 #   fp_info_key <info file> <section> <key>   a key's value ("" when the section or the key is not there)
 #   fp_child_pid <instance folder>            the sandbox's process id (bwrapinfo.json's child-pid), "" until bwrap has written it
 #   fp_ran_from <info file> <app id> <root>   problems, one a line, with where the instance's app was started from:
@@ -88,6 +94,18 @@ fp_instance_dir() {
         if [ "$(fp_info_key "$f" Application name)" = "$2" ]; then dirname "$f"; return 0; fi
     done
     return 0
+}
+
+fp_launch_dir() {
+    local n=0 dir
+    while :; do
+        dir="$(fp_instance_dir "$1" "$2")"
+        if [ -n "$dir" ] && [ "$dir" != "$3" ] && { [ "${5:-}" != child ] || [ -n "$(fp_child_pid "$dir")" ]; }; then
+            echo "$dir"; return 0
+        fi
+        [ "$n" -lt "$4" ] || return 0
+        sleep 1; n=$((n + 1))
+    done
 }
 
 fp_info_key() {
