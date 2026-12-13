@@ -22,6 +22,24 @@
 //!     close <n>                 -> closed <n>
 //!     (any time)                   signal <n> <Member> [<arguments>] unicast|broadcast
 //!
+//! The manager door (RomsManage, RUY-1390; `<json>` as for `request`, one word, last):
+//!
+//!     entries <n> <json>        -> reply <n> <status> <ids>        (ListEntries(filter, 0, 500))
+//!     systems <n>               -> reply <n> <status> <id>:<entries>|...  (ListSystems, the
+//!                                  systems with entries only)
+//!     candidates <n> <id> <q>   -> reply <n> <status> <matches>    (Candidates; `-` is "")
+//!     fix <n> <id> <json>       -> reply <n> <status>              (FixMatch)
+//!     delete <n> <json>         -> reply <n> <status> <request>    (Delete; json: the ids array)
+//!     import <n> <json>         -> reply <n> <status> <request>    (StartImport)
+//!     locations <n>             -> reply <n> <status> <ids>        (ListLocations)
+//!     settings <n>              -> reply <n> <status> artwork:<b>  (GetSettings; `?` absent)
+//!     set <n> <key> <json>      -> reply <n> <status>              (SetSetting; json: one value)
+//!     jobs <n>                  -> reply <n> <status> <id>:<state>:<mine>|...  (ListJobs)
+//!     cancel-job <n> <job>      -> reply <n> <status>              (CancelJob)
+//!     import-available <n>      -> reply <n> <status> <b>          (ImportAvailable)
+//!     planned <n> <Member>      -> error <n> <D-Bus error name> | reply <n> <status>  (a declared
+//!                                  member that is not built, called with its declared arguments)
+//!
 //! A list of ids or names is joined with `|`, `-` when empty. [`Peer`] is the runner's side.
 
 use std::collections::{HashMap, VecDeque};
@@ -38,11 +56,30 @@ use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::INTERFACE;
 use ruya_platform::mock::APP_ENV;
 use ruya_platform::roms::INTERFACE as ROMS;
-use zbus::zvariant::Value;
+use ruya_platform::roms_manage::INTERFACE as ROMS_MANAGE;
+use zbus::zvariant::{OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream};
 
 /// The peer's commands that call Roms.
 const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "discs", "art"];
+
+/// The peer's commands that call RomsManage, each with its number of words (a JSON argument is
+/// the last word and kept whole).
+const MANAGE_COMMANDS: &[(&str, usize)] = &[
+    ("entries", 3),
+    ("systems", 2),
+    ("candidates", 4),
+    ("fix", 4),
+    ("delete", 3),
+    ("import", 3),
+    ("locations", 2),
+    ("settings", 2),
+    ("set", 4),
+    ("jobs", 2),
+    ("cancel-job", 3),
+    ("import-available", 2),
+    ("planned", 3),
+];
 
 /// The fds an `open-rom-keep` kept, by entry id: (member name, file).
 type Kept = HashMap<String, Vec<(String, std::fs::File)>>;
@@ -87,7 +124,7 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
     let header = msg.header();
     let interface = header.interface().map(|i| i.as_str().to_owned());
     if header.message_type() != zbus::message::Type::Signal
-        || !(interface.as_deref() == Some(INTERFACE) || interface.as_deref() == Some(ROMS))
+        || !matches!(interface.as_deref(), Some(i) if [INTERFACE, ROMS, ROMS_MANAGE].contains(&i))
     {
         return None;
     }
@@ -102,6 +139,29 @@ fn signal_line(n: usize, msg: &zbus::Message, me: &str) -> Option<String> {
                 .ok()?;
             format!(" {request} {status} {}", joined(&roms))
         }
+        // RomsManage (RUY-1390).
+        "ManageResponse" => {
+            let (request, status, job) =
+                msg.body().deserialize::<(String, String, String)>().ok()?;
+            format!(" {request} {status} {}", dash(&job))
+        }
+        "EntriesChanged" => {
+            let (added, removed, changed) = msg
+                .body()
+                .deserialize::<(Vec<String>, Vec<String>, Vec<String>)>()
+                .ok()?;
+            format!(
+                " {} {} {}",
+                joined(&added),
+                joined(&removed),
+                joined(&changed)
+            )
+        }
+        "JobChanged" => {
+            let job = msg.body().deserialize::<Map<String, OwnedValue>>().ok()?;
+            format!(" {}", job_words(&job))
+        }
+        "ImportAvailableChanged" => format!(" {}", msg.body().deserialize::<bool>().ok()?),
         _ => String::new(),
     };
     let to = match header.destination() {
@@ -151,9 +211,11 @@ async fn call(conn: &Connection, member: &str) -> String {
     }
 }
 
-/// A Roms call's reply as `reply <words>`, or `error <name>`; `read` turns the body into words.
-async fn roms_call<B>(
+/// A call of `interface` (Roms or RomsManage) and its reply as `reply <words>`, or
+/// `error <name>`; `read` turns the body into words.
+async fn door_call<B>(
     conn: &Connection,
+    interface: &str,
     member: &str,
     body: &B,
     read: impl FnOnce(&zbus::Message) -> Result<String, String>,
@@ -162,7 +224,7 @@ where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
     match conn
-        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(ROMS), member, body)
+        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(interface), member, body)
         .await
     {
         Ok(msg) => match read(&msg) {
@@ -292,7 +354,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
     match words {
         ["request", _, scope, json] => match args_of(json) {
             Ok(args) => {
-                roms_call(conn, "RequestRomAccess", &(*scope, args), |m| {
+                door_call(conn, ROMS, "RequestRomAccess", &(*scope, args), |m| {
                     let (status, request): (String, String) = body(m)?;
                     Ok(format!(
                         "{status} {}",
@@ -304,11 +366,11 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             Err(err) => format!("error {err}"),
         },
         ["cancel", _, request] => {
-            roms_call(conn, "CancelRomAccess", &(*request,), body::<String>).await
+            door_call(conn, ROMS, "CancelRomAccess", &(*request,), body::<String>).await
         }
         [command @ ("list" | "discs"), _, scope] => {
             let with_discs = *command == "discs";
-            roms_call(conn, "ListRoms", &(*scope, 0u32, 500u32), |m| {
+            door_call(conn, ROMS, "ListRoms", &(*scope, 0u32, 500u32), |m| {
                 let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
                     body(m)?;
                 let words: Vec<String> = roms
@@ -331,10 +393,175 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             .await
         }
         ["art", _, id] => {
-            roms_call(conn, "OpenRomArt", &(*id,), |m| {
+            door_call(conn, ROMS, "OpenRomArt", &(*id,), |m| {
                 body::<(String,)>(m).map(|b| b.0)
             })
             .await
+        }
+        _ => "error unknown-command".to_owned(),
+    }
+}
+
+/// `-` for an empty word.
+fn dash(word: &str) -> &str {
+    if word.is_empty() {
+        "-"
+    } else {
+        word
+    }
+}
+
+/// The string value of `key` in a record, "" when absent or of another type.
+fn text_of<'a>(record: &'a Map<String, OwnedValue>, key: &str) -> &'a str {
+    record
+        .get(key)
+        .and_then(|v| <&str>::try_from(&**v).ok())
+        .unwrap_or_default()
+}
+
+/// A ManageJob record as `<id>:<state>:<mine>` (`?` for a `mine` that is no boolean).
+fn job_words(job: &Map<String, OwnedValue>) -> String {
+    let mine = job
+        .get("mine")
+        .and_then(|v| bool::try_from(&**v).ok())
+        .map_or_else(|| "?".to_owned(), |b| b.to_string());
+    format!("{}:{}:{mine}", text_of(job, "id"), text_of(job, "state"))
+}
+
+/// One JSON value as a D-Bus variant's value: a string, a boolean or a string array.
+fn value_of(json: &str) -> Result<Value<'static>, String> {
+    let wrapped = format!(r#"{{"v":{json}}}"#);
+    args_of(&wrapped)?
+        .remove("v")
+        .ok_or_else(|| "bad-args:no-value".to_owned())
+}
+
+type Records = Vec<Map<String, OwnedValue>>;
+
+/// `(status, records)` as `<status> <the records' words joined>`.
+fn listed(
+    m: &zbus::Message,
+    word: impl Fn(&Map<String, OwnedValue>) -> String,
+) -> Result<String, String> {
+    let (status, records): (String, Records) = body(m)?;
+    let words: Vec<String> = records.iter().map(word).collect();
+    Ok(format!("{status} {}", joined(&words)))
+}
+
+/// `(status, request)` as `<status> <request>`.
+fn requested(m: &zbus::Message) -> Result<String, String> {
+    let (status, request): (String, String) = body(m)?;
+    Ok(format!("{status} {}", dash(&request)))
+}
+
+/// The RomsManage commands (module doc): the reply line's words after `reply`/`error`.
+async fn manage_command(conn: &Connection, words: &[&str]) -> String {
+    let id_of = |r: &Map<String, OwnedValue>| text_of(r, "id").to_owned();
+    match words {
+        ["entries", _, json] => match args_of(json) {
+            Ok(filter) => {
+                door_call(
+                    conn,
+                    ROMS_MANAGE,
+                    "ListEntries",
+                    &(filter, 0u32, 500u32),
+                    |m| listed(m, id_of),
+                )
+                .await
+            }
+            Err(err) => format!("error {err}"),
+        },
+        ["systems", _] => {
+            door_call(conn, ROMS_MANAGE, "ListSystems", &(), |m| {
+                let (status, systems): (String, Vec<(String, String, u32, u64)>) = body(m)?;
+                let words: Vec<String> = systems
+                    .iter()
+                    .filter(|s| s.2 > 0)
+                    .map(|(id, _, entries, _)| format!("{id}:{entries}"))
+                    .collect();
+                Ok(format!("{status} {}", joined(&words)))
+            })
+            .await
+        }
+        ["candidates", _, id, query] => {
+            let query = if *query == "-" { "" } else { query };
+            door_call(conn, ROMS_MANAGE, "Candidates", &(*id, query), |m| {
+                listed(m, |r| text_of(r, "match").to_owned())
+            })
+            .await
+        }
+        ["fix", _, id, json] => match args_of(json) {
+            Ok(fix) => door_call(conn, ROMS_MANAGE, "FixMatch", &(*id, fix), body::<String>).await,
+            Err(err) => format!("error {err}"),
+        },
+        ["delete", _, json] => match value_of(json)
+            .and_then(|v| Vec::<String>::try_from(v).map_err(|e| format!("bad-args:{e}")))
+        {
+            Ok(ids) => door_call(conn, ROMS_MANAGE, "Delete", &(ids,), requested).await,
+            Err(err) => format!("error {err}"),
+        },
+        ["import", _, json] => match args_of(json) {
+            Ok(args) => door_call(conn, ROMS_MANAGE, "StartImport", &(args,), requested).await,
+            Err(err) => format!("error {err}"),
+        },
+        ["locations", _] => {
+            door_call(conn, ROMS_MANAGE, "ListLocations", &(), |m| {
+                listed(m, id_of)
+            })
+            .await
+        }
+        ["settings", _] => {
+            door_call(conn, ROMS_MANAGE, "GetSettings", &(), |m| {
+                let (status, settings): (String, Map<String, OwnedValue>) = body(m)?;
+                let artwork = settings
+                    .get("artwork")
+                    .and_then(|v| bool::try_from(&**v).ok())
+                    .map_or_else(|| "?".to_owned(), |b| b.to_string());
+                Ok(format!("{status} artwork:{artwork}"))
+            })
+            .await
+        }
+        ["set", _, key, json] => match value_of(json) {
+            Ok(value) => {
+                door_call(
+                    conn,
+                    ROMS_MANAGE,
+                    "SetSetting",
+                    &(*key, value),
+                    body::<String>,
+                )
+                .await
+            }
+            Err(err) => format!("error {err}"),
+        },
+        ["jobs", _] => {
+            door_call(conn, ROMS_MANAGE, "ListJobs", &(), |m| listed(m, job_words)).await
+        }
+        ["cancel-job", _, job] => {
+            door_call(conn, ROMS_MANAGE, "CancelJob", &(*job,), body::<String>).await
+        }
+        ["import-available", _] => {
+            door_call(conn, ROMS_MANAGE, "ImportAvailable", &(), |m| {
+                let (status, available): (String, bool) = body(m)?;
+                Ok(format!("{status} {available}"))
+            })
+            .await
+        }
+        ["planned", _, member] => {
+            let id = "0".repeat(32);
+            let ids = vec![id.clone()];
+            let status =
+                |m: &zbus::Message| -> Result<String, String> { body::<(String,)>(m).map(|b| b.0) };
+            match *member {
+                "Move" => door_call(conn, ROMS_MANAGE, "Move", &(ids, "internal"), status).await,
+                "AddLocation" => door_call(conn, ROMS_MANAGE, "AddLocation", &(), status).await,
+                "RemoveLocation" => {
+                    door_call(conn, ROMS_MANAGE, "RemoveLocation", &(id.as_str(),), status).await
+                }
+                "Play" => door_call(conn, ROMS_MANAGE, "Play", &(id.as_str(),), status).await,
+                "OpenArt" => door_call(conn, ROMS_MANAGE, "OpenArt", &(id.as_str(),), status).await,
+                _ => "error unknown-member".to_owned(),
+            }
         }
         _ => "error unknown-command".to_owned(),
     }
@@ -379,6 +606,22 @@ pub fn serve() -> ExitCode {
                 let n = n.parse::<usize>().ok();
                 let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
                     Some(c) => futures_lite::future::block_on(roms_command(c, &words)),
+                    None => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            [command, n, ..] if MANAGE_COMMANDS.iter().any(|(c, _)| c == command) => {
+                // A JSON argument is the last word and stays whole: split into exactly as many
+                // words as the command has.
+                let arity = MANAGE_COMMANDS
+                    .iter()
+                    .find(|(c, _)| c == command)
+                    .map_or(0, |(_, a)| *a);
+                let words: Vec<&str> = line.splitn(arity, ' ').collect();
+                let n = n.parse::<usize>().ok();
+                let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
+                    Some(c) => futures_lite::future::block_on(manage_command(c, &words)),
                     None => "error no-such-connection".into(),
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));

@@ -14,8 +14,10 @@ use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
 use ruya_platform::limits::{CALLER_RATE, MAX_ROM_SCOPE};
 use ruya_platform::mock::{
-    sha1_hex, Scenario, ScenarioApp, ScenarioEntry, ScenarioMember, MOCK_BUS_NAME, MOCK_PATH,
+    sha1_hex, Scenario, ScenarioApp, ScenarioEntry, ScenarioMember, IMAGE_MANAGER_APPS,
+    MOCK_BUS_NAME, MOCK_PATH,
 };
+use ruya_platform::roms_manage::ManagerApps;
 use ruya_platform::Status;
 use zbus::zvariant::OwnedValue;
 use zbus::Connection;
@@ -47,11 +49,41 @@ const HELD: &str = "org.ruyaos.Platform1.Roms.HeldChanged";
 const GRANT: &str = "org.ruyaos.Platform1.Manage.GrantLaunch";
 const END: &str = "org.ruyaos.Platform1.Manage.EndLaunch";
 const ANSWER: &str = "org.ruyaos.Platform1.Manage.AnswerAccess";
-/// The scenario's profiles: every app is the first one's; the second is for "not active".
+/// The manager door (RUY-1390): its public elements and the shell's answer the runner gives as the
+/// player (through the mock's AnswerManage, which answers as Manage.AnswerManage).
+const LIST_ENTRIES: &str = "org.ruyaos.Platform1.RomsManage.ListEntries";
+const LIST_SYSTEMS: &str = "org.ruyaos.Platform1.RomsManage.ListSystems";
+const CANDIDATES: &str = "org.ruyaos.Platform1.RomsManage.Candidates";
+const FIX_MATCH: &str = "org.ruyaos.Platform1.RomsManage.FixMatch";
+const DELETE: &str = "org.ruyaos.Platform1.RomsManage.Delete";
+const MOVE: &str = "org.ruyaos.Platform1.RomsManage.Move";
+const START_IMPORT: &str = "org.ruyaos.Platform1.RomsManage.StartImport";
+const LIST_LOCATIONS: &str = "org.ruyaos.Platform1.RomsManage.ListLocations";
+const ADD_LOCATION: &str = "org.ruyaos.Platform1.RomsManage.AddLocation";
+const REMOVE_LOCATION: &str = "org.ruyaos.Platform1.RomsManage.RemoveLocation";
+const GET_SETTINGS: &str = "org.ruyaos.Platform1.RomsManage.GetSettings";
+const SET_SETTING: &str = "org.ruyaos.Platform1.RomsManage.SetSetting";
+const LIST_JOBS: &str = "org.ruyaos.Platform1.RomsManage.ListJobs";
+const CANCEL_JOB: &str = "org.ruyaos.Platform1.RomsManage.CancelJob";
+const IMPORT_AVAILABLE: &str = "org.ruyaos.Platform1.RomsManage.ImportAvailable";
+const PLAY: &str = "org.ruyaos.Platform1.RomsManage.Play";
+const MANAGE_OPEN_ART: &str = "org.ruyaos.Platform1.RomsManage.OpenArt";
+const MANAGE_RESPONSE: &str = "org.ruyaos.Platform1.RomsManage.ManageResponse";
+const ENTRIES_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.EntriesChanged";
+const JOB_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.JobChanged";
+const LOCATIONS_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.LocationsChanged";
+const IMPORT_AVAILABLE_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.ImportAvailableChanged";
+const ANSWER_MANAGE: &str = "org.ruyaos.Platform1.Manage.AnswerManage";
+/// The scenario's profiles: every app is the first one's, an admin at start (`SetAdmin` makes it
+/// standard for a case); the second is a standard profile, for "not active" and another
+/// profile's job.
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 128;
+const APPS: usize = 160;
+/// How many instances of the image's manager app the scenario has (`Ctx::manager`; no case takes
+/// more than two).
+const MANAGERS: usize = 64;
 /// A process name the scenario lacks: an unsandboxed caller.
 const UNSANDBOXED: &str = "unsandboxed";
 
@@ -64,6 +96,27 @@ fn app_of(n: usize) -> ScenarioApp {
     ScenarioApp {
         app_id: format!("org.ruyaos.conformance.App{n}"),
         instance: n.to_string(),
+    }
+}
+
+/// The app id the manager door admits: the image's manager-apps file's first, the one source
+/// (`mock::IMAGE_MANAGER_APPS`); "" when the file lists none, which the scenario refuses.
+fn manager_id() -> String {
+    ManagerApps::parse(IMAGE_MANAGER_APPS)
+        .ok()
+        .and_then(|apps| apps.ids().next().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The scenario's manager instance number `n`: the image's manager app, an instance of its own.
+fn manager_name(n: usize) -> String {
+    format!("manager{n}")
+}
+
+fn manager_of(n: usize) -> ScenarioApp {
+    ScenarioApp {
+        app_id: manager_id(),
+        instance: (5000 + n).to_string(),
     }
 }
 
@@ -81,6 +134,8 @@ const BIG: &str = "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1";
 const GONE: &str = "60e060e060e060e060e060e060e060e0";
 /// An entry id no entry has.
 const MISSING: &str = "ffffffffffffffffffffffffffffffff";
+/// A single `nes` file the manager's Delete takes out of the collection (RUY-1390).
+const DOOMED: &str = "d00d00d00d00d00d00d00d00d00d00d0";
 
 fn member(name: &str, text: &str) -> ScenarioMember {
     ScenarioMember {
@@ -108,7 +163,8 @@ fn rom_entry(
     }
 }
 
-/// The collection: [`SET3`], [`ONE`], [`BIG`] and [`GONE`], every member's bytes inline.
+/// The collection: [`SET3`], [`ONE`], [`BIG`], [`GONE`] and [`DOOMED`], every member's bytes
+/// inline.
 fn entries() -> Vec<ScenarioEntry> {
     let set = vec![
         member(
@@ -130,6 +186,7 @@ fn entries() -> Vec<ScenarioEntry> {
         rom_entry(ONE, "nes", 0, 1, vec![member("Mock Cart.nes", "cart")]),
         rom_entry(BIG, "psx", 1, 1, big),
         rom_entry(GONE, "nes", 0, 1, vec![member("Gone.nes", "gone")]),
+        rom_entry(DOOMED, "nes", 0, 1, vec![member("Doomed.nes", "doomed")]),
     ]
 }
 
@@ -171,9 +228,13 @@ pub fn scenario() -> Scenario {
         profiles: [PROFILE, OTHER_PROFILE].map(str::to_owned).into(),
         active: None,
         default_app: None,
-        // No admin: an admin-only key is refused (the mock's Manage counts as the shell).
-        admins: BTreeSet::new(),
-        apps: (1..=APPS).map(|n| (app_name(n), app_of(n))).collect(),
+        // The first profile is an admin (the manager door's admin-only members, "roms.manage"
+        // set from the shell, which the mock's Manage counts as); the second is standard.
+        admins: [PROFILE.to_owned()].into(),
+        apps: (1..=APPS)
+            .map(|n| (app_name(n), app_of(n)))
+            .chain((1..=MANAGERS).map(|n| (manager_name(n), manager_of(n))))
+            .collect(),
         entries: entries(),
     }
 }
@@ -224,6 +285,7 @@ pub struct Ctx {
     conn: Connection,
     docs: Docs,
     next_app: usize,
+    next_manager: usize,
 }
 
 /// One app of the scenario, run as a peer process.
@@ -232,6 +294,19 @@ pub struct App {
     pub name: String,
     pub app_id: String,
     pub scope: String,
+}
+
+impl App {
+    /// The scenario app `name`, `app`, as a peer process.
+    fn spawn(name: String, app: ScenarioApp) -> Result<App, String> {
+        let scope = instance_scope(&app.app_id, &app.instance).ok_or("no scope")?;
+        Ok(App {
+            peer: Peer::spawn(&name)?,
+            name,
+            app_id: app.app_id,
+            scope,
+        })
+    }
 }
 
 impl Ctx {
@@ -255,6 +330,7 @@ impl Ctx {
                 conn,
                 docs,
                 next_app: 1,
+                next_manager: 1,
             })
         })
     }
@@ -273,14 +349,37 @@ impl Ctx {
             return Err(format!("the scenario has only {APPS} apps"));
         }
         self.next_app += 1;
-        let app = app_of(n);
-        let scope = instance_scope(&app.app_id, &app.instance).ok_or("no scope")?;
-        Ok(App {
-            peer: Peer::spawn(&app_name(n))?,
-            name: app_name(n),
-            app_id: app.app_id,
-            scope,
-        })
+        App::spawn(app_name(n), app_of(n))
+    }
+
+    /// A fresh instance of the image's manager app (RUY-1390), not launched yet.
+    fn manager(&mut self) -> Result<App, String> {
+        let n = self.next_manager;
+        if n > MANAGERS {
+            return Err(format!(
+                "the scenario has only {MANAGERS} manager instances"
+            ));
+        }
+        self.next_manager += 1;
+        App::spawn(manager_name(n), manager_of(n))
+    }
+
+    /// A fresh manager instance the console launched (no ROM: `Launch` first, as Session1's
+    /// GrantLaunch comes for every run), its connection 0 open.
+    fn launched_manager(&mut self) -> Result<App, String> {
+        let mut app = self.manager()?;
+        self.launch(&app, "", Status::Ok)?;
+        app.peer.open()?;
+        Ok(app)
+    }
+
+    /// A launched manager whose connection 0 is registered for its lifecycle events, the opt-in
+    /// for RomsManage's signals.
+    fn registered_manager(&mut self) -> Result<App, String> {
+        let mut app = self.launched_manager()?;
+        let got = app.peer.call(0, "Register")?;
+        self.expect(REGISTER, &got, Status::Ok)?;
+        Ok(app)
     }
 
     /// `got` must be `want`, and both must be statuses the XML documents for `element`.
@@ -495,10 +594,7 @@ impl Ctx {
         let got = app.peer.command(&format!("request 0 {scope} {args}"))?;
         let (status, request) = got.split_once(' ').unwrap_or((&got, ""));
         self.expect(REQUEST, status, Status::Ok)?;
-        if request.len() != 32 || !request.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("RequestRomAccess gave the request id {request:?}"));
-        }
-        Ok(request.to_owned())
+        request_id(request).map_err(|e| format!("RequestRomAccess gave {e}"))
     }
 
     /// The app's next signal must be RomAccessResponse for `request` with `status` and `roms`,
@@ -524,8 +620,8 @@ impl Ctx {
         self.signal(app, 0, &want)
     }
 
-    /// A Roms command of the app on its connection 0, whose reply starts with a status: that
-    /// status checked against `element`'s, the rest returned.
+    /// A Roms or RomsManage command of the app on its connection 0, whose reply starts with a
+    /// status: that status checked against `element`'s, the rest returned.
     fn roms(
         &self,
         app: &mut App,
@@ -637,12 +733,105 @@ impl Ctx {
 
     /// The mock's RemoveEntry: the entry `id` leaves the collection.
     fn remove_entry(&self, id: &str) -> Result<(), String> {
-        let got = self.call(MOCK_BUS_NAME, MOCK_PATH, MOCK, "RemoveEntry", &(id,))?;
+        self.mock_ok("RemoveEntry", &(id,))
+    }
+
+    /// A call of the mock's control interface that must answer "ok".
+    fn mock_ok(
+        &self,
+        member: &str,
+        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    ) -> Result<(), String> {
+        let got = self.call(MOCK_BUS_NAME, MOCK_PATH, MOCK, member, body)?;
         if got == Status::Ok.as_str() {
             Ok(())
         } else {
-            Err(format!("RemoveEntry {id}: {got}"))
+            Err(format!("{MOCK}.{member}: {got}"))
         }
+    }
+
+    /// A call of the mock's control interface whose answer is (status, value).
+    fn mock_pair(
+        &self,
+        member: &str,
+        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    ) -> Result<(String, String), String> {
+        futures_lite::future::block_on(async {
+            let reply = self
+                .conn
+                .call_method(Some(MOCK_BUS_NAME), MOCK_PATH, Some(MOCK), member, body)
+                .await
+                .map_err(|e| format!("{MOCK}.{member}: {e}"))?;
+            reply
+                .body()
+                .deserialize::<(String, String)>()
+                .map_err(|e| format!("{MOCK}.{member}: {e}"))
+        })
+    }
+
+    /// The shell's answer `status` to the manage request `request` (the mock's AnswerManage, as
+    /// Manage.AnswerManage, its GameData1 side carried out first): "ok" expected; the started
+    /// job's id ("" for none).
+    fn answer_manage(&self, request: &str, status: Status) -> Result<String, String> {
+        let (got, job) = self.mock_pair("AnswerManage", &(request, status.as_str()))?;
+        self.expect(ANSWER_MANAGE, &got, Status::Ok)?;
+        Ok(job)
+    }
+
+    /// The mock's SetAdmin: `profile`'s role changes at once.
+    fn set_admin(&self, profile: &str, admin: bool) -> Result<(), String> {
+        self.mock_ok("SetAdmin", &(profile, admin))
+    }
+
+    /// `f`, with the scenario's profile a standard one meanwhile; it is an admin again afterwards,
+    /// whatever happened.
+    fn as_standard(&self, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.set_admin(PROFILE, false)?;
+        let result = f();
+        let restored = self.set_admin(PROFILE, true);
+        result.and(restored)
+    }
+
+    /// The mock's StartJob: an import the shell started for `profile`; its job id.
+    fn start_job(&self, profile: &str) -> Result<String, String> {
+        let (status, job) = self.mock_pair("StartJob", &(profile,))?;
+        if status == Status::Ok.as_str() && !job.is_empty() {
+            Ok(job)
+        } else {
+            Err(format!("{MOCK}.StartJob {profile}: {status} {job:?}"))
+        }
+    }
+
+    /// The mock's SetImportAvailable: a drive came (true) or the last one went.
+    fn set_import_available(&self, available: bool) -> Result<(), String> {
+        self.mock_ok("SetImportAvailable", &(available,))
+    }
+
+    /// The next `want.len()` signals of the app's connection `n` are `want`, in any order (they
+    /// come from two tasks of the door), each sent to it alone.
+    fn signals_are(&self, app: &mut App, n: usize, want: &[String]) -> Result<(), String> {
+        let mut got = Vec::with_capacity(want.len());
+        for _ in want {
+            got.push(app.peer.signal(n)?);
+        }
+        let mut want: Vec<String> = want.iter().map(|w| format!("{w} unicast")).collect();
+        got.sort();
+        want.sort();
+        if got == want {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} got the signals {got:?}, expected {want:?}",
+                app.name
+            ))
+        }
+    }
+
+    /// The app's own Background is its next signal on its connection 0: nothing else reached it
+    /// before (the fence: the door's messages to one connection keep their order).
+    fn fenced(&self, app: &mut App) -> Result<(), String> {
+        self.expect(NOTIFY, &self.fire(app, "background", 0)?, Status::Ok)?;
+        self.signal(app, 0, "Background")
     }
 
     /// The app asks for `scope` with `args` and the player answers `choice` with `ids`: the
@@ -689,6 +878,15 @@ impl Ctx {
     }
 }
 
+/// A request's id from the words after its "ok": 32 hex digits.
+fn request_id(words: &str) -> Result<String, String> {
+    if words.len() == 32 && words.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(words.to_owned())
+    } else {
+        Err(format!("a request id {words:?}"))
+    }
+}
+
 async fn call(
     conn: &Connection,
     dest: &str,
@@ -732,6 +930,68 @@ fn oversized_requests() -> Vec<(&'static str, String)> {
         ("all", format!(r#"{{"{}":"x"}}"#, "k".repeat(BIG_TEXT))),
     ]
 }
+
+/// The calls of `an-oversized-manage-argument-is-invalid` (RUY-1390) as peer commands without the
+/// connection number, each with the element it calls: a filter of 100k ids, a filter with a 1 MiB
+/// key, a FixMatch title of 1 MiB and a Delete of 100k ids. Each is far past a cap the door applies
+/// after admission (`limits::MANAGE_ARGS` for the dicts, `MAX_PAGE` ids for Delete) and far under
+/// the bus's message limit (`limits::BUS_MESSAGE_MAX`), so it reaches the door, which must refuse
+/// it there (`the_oversized_manage_calls_are_past_the_caps_and_within_the_bus`). The ids are
+/// distinct and well formed: only their number is wrong.
+fn oversized_manage() -> Vec<(&'static str, String)> {
+    let ids = (0..BIG_ARRAY)
+        .map(|n| format!(r#""{n:032x}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    vec![
+        (LIST_ENTRIES, format!(r#"entries {{"ids":[{ids}]}}"#)),
+        (
+            LIST_ENTRIES,
+            format!(r#"entries {{"{}":"x"}}"#, "k".repeat(BIG_TEXT)),
+        ),
+        (
+            FIX_MATCH,
+            format!(r#"fix {ONE} {{"title":"{}"}}"#, "t".repeat(BIG_TEXT)),
+        ),
+        (DELETE, format!("delete [{ids}]")),
+    ]
+}
+
+/// `command` (a peer command without its connection number) on connection 0.
+fn on_zero(command: &str) -> String {
+    match command.split_once(' ') {
+        Some((verb, rest)) => format!("{verb} 0 {rest}"),
+        None => format!("{command} 0"),
+    }
+}
+
+/// Every served member of the manager door as a peer command, with arguments the door would refuse
+/// where it takes any, and the element it calls (RUY-1390: an app that is not admitted gets
+/// `not-allowed` from every one, whatever it sent).
+const MANAGE_CALLS: &[(&str, &str)] = &[
+    (LIST_ENTRIES, r#"entries {"bogus":"x"}"#),
+    (LIST_SYSTEMS, "systems"),
+    (CANDIDATES, "candidates x -"),
+    (FIX_MATCH, "fix x {}"),
+    (DELETE, "delete []"),
+    (START_IMPORT, r#"import {"bogus":"x"}"#),
+    (LIST_LOCATIONS, "locations"),
+    (GET_SETTINGS, "settings"),
+    (SET_SETTING, r#"set bogus "x""#),
+    (LIST_JOBS, "jobs"),
+    (CANCEL_JOB, "cancel-job x"),
+    (IMPORT_AVAILABLE, "import-available"),
+];
+
+/// The declared members of the manager door that are not built: each call is the D-Bus error
+/// UnknownMethod (the OpenRomArt precedent), and LocationsChanged is never sent.
+const MANAGE_PLANNED: &[(&str, &str)] = &[
+    (MOVE, "Move"),
+    (ADD_LOCATION, "AddLocation"),
+    (REMOVE_LOCATION, "RemoveLocation"),
+    (PLAY, "Play"),
+    (MANAGE_OPEN_ART, "OpenArt"),
+];
 
 pub const CASES: &[Case] = &[
     Case {
@@ -978,7 +1238,10 @@ pub const CASES: &[Case] = &[
         name: "roms-manage-needs-an-admin",
         covers: &[],
         run: |ctx| {
+            // The shell (the mock's Manage) sets it only while an admin is signed in: with the
+            // standard profile active it is refused and nothing is written.
             let app = ctx.app()?;
+            ctx.switch(OTHER_PROFILE)?;
             ctx.expect(
                 SET,
                 &ctx.set_key(&app, "roms.manage", true)?,
@@ -989,10 +1252,17 @@ pub const CASES: &[Case] = &[
                 &ctx.clear_key(&app, "roms.manage")?,
                 Status::NotAllowed,
             )?;
+            if !ctx.choices_of(&app)?.is_empty() {
+                return Err("a refused roms.manage was written".into());
+            }
+            // With the admin signed in it is set and cleared.
+            ctx.switch(PROFILE)?;
+            ctx.expect(SET, &ctx.set_key(&app, "roms.manage", false)?, Status::Ok)?;
+            ctx.expect(CLEAR, &ctx.clear_key(&app, "roms.manage")?, Status::Ok)?;
             if ctx.choices_of(&app)?.is_empty() {
                 Ok(())
             } else {
-                Err("a refused roms.manage was written".into())
+                Err("a cleared roms.manage is still listed".into())
             }
         },
     },
@@ -1469,6 +1739,435 @@ pub const CASES: &[Case] = &[
                 .map(|_| ())
         },
     },
+    // ---- the manager door (RUY-1390, ADR-048 A12, A12.2, A15.5 with amendments k.6, l, m.5):
+    // only the image's manager app, in an instance the console launched (`launched_manager`:
+    // the mock's Launch first), is admitted; the scenario's first profile is an admin. ----
+    Case {
+        name: "the-manager-reads-the-collection",
+        covers: &[
+            LIST_ENTRIES,
+            LIST_SYSTEMS,
+            LIST_LOCATIONS,
+            GET_SETTINGS,
+            IMPORT_AVAILABLE,
+        ],
+        run: |ctx| {
+            let mut m = ctx.launched_manager()?;
+            // Ordered by system, then title: the nes file before the psx set.
+            let two = format!(r#"entries 0 {{"ids":["{SET3}","{ONE}"]}}"#);
+            let got = ctx.roms(&mut m, &two, LIST_ENTRIES, Status::Ok)?;
+            if got != format!("{ONE}|{SET3}") {
+                return Err(format!("ListEntries of two ids: {got}"));
+            }
+            // A filter key that is no filter's (a path, say) is refused.
+            let path = r#"entries 0 {"path":"/"}"#;
+            ctx.roms(&mut m, path, LIST_ENTRIES, Status::InvalidArgument)?;
+            let systems = ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)?;
+            if !systems.split('|').any(|w| w == format!("{SET3_SYSTEM}:2")) {
+                return Err(format!("ListSystems: {systems}, expected {SET3_SYSTEM}:2"));
+            }
+            let locations = ctx.roms(&mut m, "locations 0", LIST_LOCATIONS, Status::Ok)?;
+            if locations != "internal" {
+                return Err(format!("ListLocations: {locations}"));
+            }
+            let settings = ctx.roms(&mut m, "settings 0", GET_SETTINGS, Status::Ok)?;
+            if settings != "artwork:true" {
+                return Err(format!("GetSettings: {settings}"));
+            }
+            let drive = ctx.roms(&mut m, "import-available 0", IMPORT_AVAILABLE, Status::Ok)?;
+            if drive != "false" {
+                return Err(format!("ImportAvailable without a drive: {drive}"));
+            }
+            Ok(())
+        },
+    },
+    Case {
+        name: "the-manager-fixes-a-match",
+        covers: &[CANDIDATES, FIX_MATCH, ENTRIES_CHANGED],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            // The mock's one candidate of an entry is its own primary SHA-1.
+            let sha1 = primary_sha1(ONE)?;
+            let ask = format!("candidates 0 {ONE} -");
+            let found = ctx.roms(&mut m, &ask, CANDIDATES, Status::Ok)?;
+            if found != sha1 {
+                return Err(format!("Candidates of {ONE}: {found}, expected {sha1}"));
+            }
+            let missing = format!("candidates 0 {MISSING} -");
+            ctx.roms(&mut m, &missing, CANDIDATES, Status::NotFound)?;
+            let fix = format!(r#"fix 0 {ONE} {{"match":"{sha1}"}}"#);
+            ctx.roms(&mut m, &fix, FIX_MATCH, Status::Ok)?;
+            ctx.signal(&mut m, 0, &format!("EntriesChanged - - {ONE}"))?;
+            // The same fix again changes nothing, so nothing is announced (the fence below).
+            ctx.roms(&mut m, &fix, FIX_MATCH, Status::Ok)?;
+            let empty = format!(r#"fix 0 {ONE} {{"match":""}}"#);
+            ctx.roms(&mut m, &empty, FIX_MATCH, Status::InvalidArgument)?;
+            let two = format!(r#"fix 0 {ONE} {{"match":"{sha1}","title":"x"}}"#);
+            ctx.roms(&mut m, &two, FIX_MATCH, Status::InvalidArgument)?;
+            let gone = format!(r#"fix 0 {MISSING} {{"match":"{sha1}"}}"#);
+            ctx.roms(&mut m, &gone, FIX_MATCH, Status::NotFound)?;
+            ctx.fenced(&mut m)
+        },
+    },
+    Case {
+        name: "the-manager-deletes-through-the-shell",
+        covers: &[DELETE, MANAGE_RESPONSE, ENTRIES_CHANGED, LIST_ENTRIES],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            ctx.roms(&mut m, "delete 0 []", DELETE, Status::InvalidArgument)?;
+            let twice = format!(r#"delete 0 ["{DOOMED}","{DOOMED}"]"#);
+            ctx.roms(&mut m, &twice, DELETE, Status::InvalidArgument)?;
+            let delete = format!(r#"delete 0 ["{DOOMED}"]"#);
+            let request = request_id(&ctx.roms(&mut m, &delete, DELETE, Status::Ok)?)?;
+            // One request per instance: the next is busy until the shell answered.
+            ctx.roms(&mut m, &delete, DELETE, Status::Busy)?;
+            let job = ctx.answer_manage(&request, Status::Ok)?;
+            if !job.is_empty() {
+                return Err(format!("a delete answered the job {job:?}"));
+            }
+            ctx.signals_are(
+                &mut m,
+                0,
+                &[
+                    format!("ManageResponse {request} ok -"),
+                    format!("EntriesChanged - {DOOMED} -"),
+                ],
+            )?;
+            let left = format!(r#"entries 0 {{"ids":["{DOOMED}"]}}"#);
+            let got = ctx.roms(&mut m, &left, LIST_ENTRIES, Status::Ok)?;
+            if got != "-" {
+                return Err(format!("ListEntries of the deleted entry: {got}"));
+            }
+            Ok(())
+        },
+    },
+    Case {
+        name: "the-manager-imports-and-follows-its-job",
+        covers: &[
+            START_IMPORT,
+            MANAGE_RESPONSE,
+            JOB_CHANGED,
+            LIST_JOBS,
+            CANCEL_JOB,
+        ],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            // A location is an opaque id, never a path.
+            let path = r#"import 0 {"location":"/run/media/x"}"#;
+            ctx.roms(&mut m, path, START_IMPORT, Status::InvalidArgument)?;
+            let asked = ctx.roms(&mut m, "import 0 {}", START_IMPORT, Status::Ok)?;
+            let request = request_id(&asked)?;
+            let job = ctx.answer_manage(&request, Status::Ok)?;
+            if job.is_empty() {
+                return Err("an answered import started no job".into());
+            }
+            ctx.signals_are(
+                &mut m,
+                0,
+                &[
+                    format!("ManageResponse {request} ok {job}"),
+                    format!("JobChanged {job}:running:true"),
+                ],
+            )?;
+            let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
+            if !jobs.split('|').any(|w| w == format!("{job}:running:true")) {
+                return Err(format!("ListJobs: {jobs}, expected {job} running and mine"));
+            }
+            ctx.roms(
+                &mut m,
+                "cancel-job 0 job-none",
+                CANCEL_JOB,
+                Status::NotFound,
+            )?;
+            ctx.roms(
+                &mut m,
+                &format!("cancel-job 0 {job}"),
+                CANCEL_JOB,
+                Status::Ok,
+            )?;
+            // A job's final state is always sent.
+            ctx.signal(&mut m, 0, &format!("JobChanged {job}:finished:true"))
+        },
+    },
+    Case {
+        name: "the-manager-settings-are-set",
+        covers: &[GET_SETTINGS, SET_SETTING],
+        run: |ctx| {
+            let mut m = ctx.launched_manager()?;
+            ctx.roms(&mut m, "set 0 artwork false", SET_SETTING, Status::Ok)?;
+            let off = ctx.roms(&mut m, "settings 0", GET_SETTINGS, Status::Ok)?;
+            ctx.roms(&mut m, "set 0 artwork true", SET_SETTING, Status::Ok)?;
+            if off != "artwork:false" {
+                return Err(format!("GetSettings after artwork false: {off}"));
+            }
+            let text = r#"set 0 artwork "yes""#;
+            ctx.roms(&mut m, text, SET_SETTING, Status::InvalidArgument)?;
+            let unknown = "set 0 nothing true";
+            ctx.roms(&mut m, unknown, SET_SETTING, Status::InvalidArgument)?;
+            let on = ctx.roms(&mut m, "settings 0", GET_SETTINGS, Status::Ok)?;
+            if on == "artwork:true" {
+                Ok(())
+            } else {
+                Err(format!("GetSettings after artwork true: {on}"))
+            }
+        },
+    },
+    Case {
+        name: "the-manager-follows-the-drive",
+        covers: &[IMPORT_AVAILABLE, IMPORT_AVAILABLE_CHANGED],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            ctx.set_import_available(true)?;
+            let heard = (|| {
+                ctx.signal(&mut m, 0, "ImportAvailableChanged true")?;
+                let got = ctx.roms(&mut m, "import-available 0", IMPORT_AVAILABLE, Status::Ok)?;
+                if got == "true" {
+                    Ok(())
+                } else {
+                    Err(format!("ImportAvailable with a drive: {got}"))
+                }
+            })();
+            ctx.set_import_available(false)?;
+            heard?;
+            ctx.signal(&mut m, 0, "ImportAvailableChanged false")
+        },
+    },
+    Case {
+        name: "the-planned-manager-members-are-not-built",
+        covers: &[
+            MOVE,
+            ADD_LOCATION,
+            REMOVE_LOCATION,
+            PLAY,
+            MANAGE_OPEN_ART,
+            LOCATIONS_CHANGED,
+        ],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            for (_, member) in MANAGE_PLANNED {
+                let got = m.peer.command(&format!("planned 0 {member}"))?;
+                if got != "error org.freedesktop.DBus.Error.UnknownMethod" {
+                    return Err(format!("{member} answered {got:?}; it is declared only"));
+                }
+            }
+            // LocationsChanged is never sent while "internal" is the only location.
+            ctx.fenced(&mut m)
+        },
+    },
+    // ---- the manager door's abuse cases ----
+    Case {
+        name: "an-app-that-is-no-manager-is-not-allowed-whatever-it-sends",
+        covers: &[
+            LIST_ENTRIES,
+            LIST_SYSTEMS,
+            CANDIDATES,
+            FIX_MATCH,
+            DELETE,
+            START_IMPORT,
+            LIST_LOCATIONS,
+            GET_SETTINGS,
+            SET_SETTING,
+            LIST_JOBS,
+            CANCEL_JOB,
+            IMPORT_AVAILABLE,
+        ],
+        run: |ctx| {
+            // Third-party apps the console launched: the launch record is not enough. Half the
+            // calls each, within the caller's burst.
+            let (mut a, mut b) = (ctx.app()?, ctx.app()?);
+            for app in [&mut a, &mut b] {
+                ctx.launch(app, "", Status::Ok)?;
+                app.peer.open()?;
+            }
+            let half = MANAGE_CALLS.len().div_ceil(2);
+            for (i, (element, command)) in MANAGE_CALLS.iter().enumerate() {
+                let app = if i < half { &mut a } else { &mut b };
+                ctx.roms(app, &on_zero(command), element, Status::NotAllowed)?;
+            }
+            // An unsandboxed caller is no app at all.
+            let mut peer = Peer::spawn(UNSANDBOXED)?;
+            let n = peer.open()?;
+            let got = peer.command(&format!("systems {n}"))?;
+            let status = got.split(' ').next().unwrap_or_default();
+            ctx.expect(LIST_SYSTEMS, status, Status::NotAnApp)
+        },
+    },
+    Case {
+        name: "a-manager-the-console-did-not-launch-is-not-allowed",
+        covers: &[LIST_SYSTEMS, LIST_ENTRIES, DELETE],
+        run: |ctx| {
+            // The listed app with no launch record (a run outside Session1): refused whatever it
+            // sends; admitted once the record comes, refused again once the launch ended.
+            let mut m = ctx.manager()?;
+            m.peer.open()?;
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::NotAllowed)?;
+            let bad = r#"entries 0 {"bogus":"x"}"#;
+            ctx.roms(&mut m, bad, LIST_ENTRIES, Status::NotAllowed)?;
+            ctx.roms(&mut m, "delete 0 []", DELETE, Status::NotAllowed)?;
+            ctx.launch(&m, "", Status::Ok)?;
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)?;
+            ctx.end_launch(&m)?;
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::NotAllowed)
+                .map(|_| ())
+        },
+    },
+    Case {
+        name: "a-standard-profile-reads-and-imports-but-changes-nothing",
+        covers: &[
+            FIX_MATCH,
+            SET_SETTING,
+            DELETE,
+            LIST_SYSTEMS,
+            START_IMPORT,
+            MANAGE_RESPONSE,
+        ],
+        run: |ctx| {
+            let mut m = ctx.launched_manager()?;
+            ctx.as_standard(|| {
+                let fix = format!(r#"fix 0 {ONE} {{"match":"{}"}}"#, primary_sha1(ONE)?);
+                ctx.roms(&mut m, &fix, FIX_MATCH, Status::NotAllowed)?;
+                ctx.roms(
+                    &mut m,
+                    "set 0 artwork false",
+                    SET_SETTING,
+                    Status::NotAllowed,
+                )?;
+                let delete = format!(r#"delete 0 ["{ONE}"]"#);
+                ctx.roms(&mut m, &delete, DELETE, Status::NotAllowed)?;
+                // Admitted for the rest: reads, and an import (anyone admitted may ask).
+                ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)?;
+                let asked = ctx.roms(&mut m, "import 0 {}", START_IMPORT, Status::Ok)?;
+                let request = request_id(&asked)?;
+                ctx.answer_manage(&request, Status::Cancelled)?;
+                ctx.signal(&mut m, 0, &format!("ManageResponse {request} cancelled -"))
+            })
+        },
+    },
+    Case {
+        name: "a-standard-profile-cancels-only-its-own-jobs",
+        covers: &[CANCEL_JOB, LIST_JOBS, JOB_CHANGED],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            // An import the shell started for the other profile: not this profile's.
+            let theirs = ctx.start_job(OTHER_PROFILE)?;
+            ctx.signal(&mut m, 0, &format!("JobChanged {theirs}:running:false"))?;
+            let cancel_theirs = format!("cancel-job 0 {theirs}");
+            ctx.as_standard(|| {
+                ctx.roms(&mut m, &cancel_theirs, CANCEL_JOB, Status::NotAllowed)?;
+                let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
+                if !jobs
+                    .split('|')
+                    .any(|w| w == format!("{theirs}:running:false"))
+                {
+                    return Err(format!("ListJobs: {jobs}, expected {theirs} still running"));
+                }
+                // Its own job it may cancel.
+                let mine = ctx.start_job(PROFILE)?;
+                ctx.signal(&mut m, 0, &format!("JobChanged {mine}:running:true"))?;
+                let cancel = format!("cancel-job 0 {mine}");
+                ctx.roms(&mut m, &cancel, CANCEL_JOB, Status::Ok)?;
+                ctx.signal(&mut m, 0, &format!("JobChanged {mine}:finished:true"))
+            })?;
+            // An admin cancels any job.
+            ctx.roms(&mut m, &cancel_theirs, CANCEL_JOB, Status::Ok)?;
+            ctx.signal(&mut m, 0, &format!("JobChanged {theirs}:finished:false"))
+        },
+    },
+    Case {
+        name: "a-denied-roms-manage-shuts-the-door-for-that-app",
+        covers: &[LIST_SYSTEMS],
+        run: |ctx| {
+            let mut m = ctx.launched_manager()?;
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)?;
+            // The admin denies it for this app and profile in Settings (the mock's Manage).
+            ctx.expect(SET, &ctx.set_key(&m, "roms.manage", false)?, Status::Ok)?;
+            let denied = ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::NotAllowed);
+            ctx.expect(CLEAR, &ctx.clear_key(&m, "roms.manage")?, Status::Ok)?;
+            denied?;
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)
+                .map(|_| ())
+        },
+    },
+    Case {
+        name: "an-inactive-profiles-manager-is-not-allowed",
+        covers: &[LIST_SYSTEMS],
+        run: |ctx| {
+            let mut m = ctx.launched_manager()?;
+            ctx.switch(OTHER_PROFILE)?;
+            let refused = ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::NotAllowed);
+            ctx.switch(PROFILE)?;
+            refused?;
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)
+                .map(|_| ())
+        },
+    },
+    Case {
+        name: "a-third-party-app-hears-nothing-of-the-manager-door",
+        covers: &[
+            MANAGE_RESPONSE,
+            JOB_CHANGED,
+            IMPORT_AVAILABLE_CHANGED,
+            START_IMPORT,
+            CANCEL_JOB,
+        ],
+        run: |ctx| {
+            let mut m = ctx.registered_manager()?;
+            // Registered too: a third-party app, and an instance of the manager app the console
+            // did not launch. Neither may hear the door's signals or another's ManageResponse.
+            let mut other = ctx.registered()?;
+            let mut stray = ctx.manager()?;
+            stray.peer.open()?;
+            ctx.expect(REGISTER, &stray.peer.call(0, "Register")?, Status::Ok)?;
+            ctx.set_import_available(true)?;
+            let heard = (|| {
+                ctx.signal(&mut m, 0, "ImportAvailableChanged true")?;
+                let asked = ctx.roms(&mut m, "import 0 {}", START_IMPORT, Status::Ok)?;
+                let request = request_id(&asked)?;
+                let job = ctx.answer_manage(&request, Status::Ok)?;
+                ctx.signals_are(
+                    &mut m,
+                    0,
+                    &[
+                        format!("ManageResponse {request} ok {job}"),
+                        format!("JobChanged {job}:running:true"),
+                    ],
+                )?;
+                ctx.roms(
+                    &mut m,
+                    &format!("cancel-job 0 {job}"),
+                    CANCEL_JOB,
+                    Status::Ok,
+                )?;
+                ctx.signal(&mut m, 0, &format!("JobChanged {job}:finished:true"))
+            })();
+            ctx.set_import_available(false)?;
+            heard?;
+            ctx.signal(&mut m, 0, "ImportAvailableChanged false")?;
+            // Everything above was sent before these fences, each to one connection in order.
+            ctx.fenced(&mut other)?;
+            ctx.fenced(&mut stray)
+        },
+    },
+    Case {
+        name: "an-oversized-manage-argument-is-invalid",
+        covers: &[LIST_ENTRIES, FIX_MATCH, DELETE, LIST_SYSTEMS],
+        run: |ctx| {
+            // Past the door's caps and within the bus's: refused by the door once admitted, and
+            // the door answers the next call; an app that is not admitted gets not-allowed from
+            // the same calls, whose arguments are never read.
+            let mut m = ctx.launched_manager()?;
+            let mut stranger = ctx.app()?;
+            ctx.launch(&stranger, "", Status::Ok)?;
+            stranger.peer.open()?;
+            for (element, command) in oversized_manage() {
+                let command = on_zero(&command);
+                ctx.roms(&mut m, &command, element, Status::InvalidArgument)?;
+                ctx.roms(&mut stranger, &command, element, Status::NotAllowed)?;
+            }
+            ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)
+                .map(|_| ())
+        },
+    },
 ];
 
 /// The elements each case covers, by name.
@@ -1495,13 +2194,46 @@ mod tests {
         serde_json::Value::Array(entries).to_string()
     }
 
+    /// Every public element the runner knows, OPEN_ART last (`a_case_for_an_element_that_...`).
     const ALL: &[&str] = &[
-        REGISTER, SAVE_DONE, BACKGROUND, RESUME, STOPPING, REQUEST, CANCEL, RESPONSE, LIST_ROMS,
-        OPEN_ROM, HELD, OPEN_ART,
+        REGISTER,
+        SAVE_DONE,
+        BACKGROUND,
+        RESUME,
+        STOPPING,
+        REQUEST,
+        CANCEL,
+        RESPONSE,
+        LIST_ROMS,
+        OPEN_ROM,
+        HELD,
+        LIST_ENTRIES,
+        LIST_SYSTEMS,
+        CANDIDATES,
+        FIX_MATCH,
+        DELETE,
+        MOVE,
+        START_IMPORT,
+        LIST_LOCATIONS,
+        ADD_LOCATION,
+        REMOVE_LOCATION,
+        GET_SETTINGS,
+        SET_SETTING,
+        LIST_JOBS,
+        CANCEL_JOB,
+        IMPORT_AVAILABLE,
+        PLAY,
+        MANAGE_OPEN_ART,
+        MANAGE_RESPONSE,
+        ENTRIES_CHANGED,
+        JOB_CHANGED,
+        LOCATIONS_CHANGED,
+        IMPORT_AVAILABLE_CHANGED,
+        OPEN_ART,
     ];
 
     #[test]
-    fn every_lifecycle_and_roms_element_has_a_case() {
+    fn every_lifecycle_roms_and_roms_manage_element_has_a_case() {
         assert_eq!(coverage(&apis(ALL)), Ok(Vec::new()));
     }
 
@@ -1539,6 +2271,88 @@ mod tests {
         }
     }
 
+    /// RUY-1390: the oversized manage calls are past the door's caps and nothing else makes them
+    /// wrong at the adapter: the dicts read with no bounds succeed and with `MANAGE_ARGS` are
+    /// `invalid-argument`; Delete's ids are distinct, well formed and more than `MAX_PAGE`. Each
+    /// message is far under the bus's limit, so the bus carries it to the door. Raising a cap
+    /// past an input (or lowering an input) fails this.
+    #[test]
+    fn the_oversized_manage_calls_are_past_the_caps_and_within_the_bus() {
+        use ruya_platform::limits::{DictBounds, BUS_MESSAGE_MAX, MANAGE_ARGS, MAX_PAGE};
+        use ruya_platform::roms_dbus::{args_within, Dict};
+        use zbus::message::Message;
+
+        const NONE: DictBounds = DictBounds {
+            keys: usize::MAX,
+            key: usize::MAX,
+            text: usize::MAX,
+            array: usize::MAX,
+        };
+        let dict_of = |json: &str| -> Dict {
+            crate::peer::args_of(json)
+                .expect("the peer reads the JSON")
+                .into_iter()
+                .map(|(k, v)| (k, OwnedValue::try_from(v).expect("no fds")))
+                .collect()
+        };
+        let size = |m: zbus::Result<Message>| m.expect("built").data().len();
+        let call = |member: &'static str| {
+            Message::method_call(OBJECT_PATH, member)
+                .expect("a call")
+                .destination(BUS_NAME)
+                .expect("a name")
+        };
+        let calls = oversized_manage();
+        assert_eq!(
+            calls.len(),
+            4,
+            "an id filter, a filter key, a title and a delete"
+        );
+        for (element, command) in calls {
+            let words: Vec<&str> = command.splitn(3, ' ').collect();
+            let bytes = match (element, words.as_slice()) {
+                (LIST_ENTRIES, ["entries", json]) => {
+                    let dict = dict_of(json);
+                    assert!(
+                        args_within(&dict, &NONE).is_ok(),
+                        "{element}: refused by more"
+                    );
+                    assert_eq!(
+                        args_within(&dict, &MANAGE_ARGS),
+                        Err(Status::InvalidArgument)
+                    );
+                    size(call("ListEntries").build(&(dict, 0u32, MAX_PAGE)))
+                }
+                (FIX_MATCH, ["fix", id, json]) => {
+                    let dict = dict_of(json);
+                    assert!(
+                        args_within(&dict, &NONE).is_ok(),
+                        "{element}: refused by more"
+                    );
+                    assert_eq!(
+                        args_within(&dict, &MANAGE_ARGS),
+                        Err(Status::InvalidArgument)
+                    );
+                    size(call("FixMatch").build(&(*id, dict)))
+                }
+                (DELETE, ["delete", json]) => {
+                    let ids: Vec<String> = serde_json::from_str(json).expect("ids");
+                    let distinct: BTreeSet<&String> = ids.iter().collect();
+                    assert_eq!(distinct.len(), ids.len());
+                    assert!(ids.iter().all(|id| ruya_ids::valid_entry_id(id)));
+                    assert!(ids.len() > MAX_PAGE as usize);
+                    size(call("Delete").build(&(ids,)))
+                }
+                _ => panic!("an unexpected call {element}"),
+            };
+            assert!(bytes > 1 << 20, "{element}: {bytes} bytes is not large");
+            assert!(
+                bytes < BUS_MESSAGE_MAX / 8,
+                "{element}: {bytes} bytes nears the bus limit"
+            );
+        }
+    }
+
     /// The scenario's collection is what the ROM cases expect: a multi-disc set of three whose
     /// record hash is its first disc's, a single file, the largest set and the one the not-found
     /// case removes, of the systems the cases name; no member name holds the peer's separator.
@@ -1546,11 +2360,17 @@ mod tests {
     fn the_rom_cases_use_the_scenarios_collection() {
         let s = scenario();
         let ids: Vec<&str> = s.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, [SET3, ONE, BIG, GONE]);
+        assert_eq!(ids, [SET3, ONE, BIG, GONE, DOOMED]);
         let count = |id: &str| rom(id).expect("there").members.len();
         assert_eq!(
-            [count(SET3), count(ONE), count(BIG), count(GONE)],
-            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1]
+            [
+                count(SET3),
+                count(ONE),
+                count(BIG),
+                count(GONE),
+                count(DOOMED)
+            ],
+            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1]
         );
         assert_eq!(
             primary_sha1(SET3).expect("there"),
@@ -1618,10 +2438,31 @@ mod tests {
     fn the_scenario_parses_and_every_case_has_its_apps() {
         let json = serde_json::to_string(&scenario()).expect("serialises");
         let s = Scenario::parse(&json).expect("a valid scenario");
-        assert_eq!(s.apps.len(), APPS);
+        assert_eq!(s.apps.len(), APPS + MANAGERS);
         assert!(!s.apps.contains_key(UNSANDBOXED));
         // registered() and app() each take one; no case takes more than three.
         assert!(CASES.len() * 3 <= APPS, "{} cases", CASES.len());
+        // The manager instances are the image's manager app, one source (RUY-1390); no case
+        // takes more than two.
+        let manager = manager_id();
+        assert!(!manager.is_empty(), "the image lists a manager app");
+        assert!(ManagerApps::parse(IMAGE_MANAGER_APPS)
+            .expect("parses")
+            .ids()
+            .any(|id| id == manager));
+        let managers = s.apps.values().filter(|a| a.app_id == manager).count();
+        assert_eq!(managers, MANAGERS);
+        let manager_cases = CASES
+            .iter()
+            .filter(|c| c.covers.iter().any(|e| e.contains(".RomsManage.")))
+            .count();
+        assert!(
+            manager_cases * 2 <= MANAGERS,
+            "{manager_cases} manager cases"
+        );
+        // The first profile is the admin the manager cases take; the second is standard.
+        assert_eq!(s.admins, [PROFILE.to_owned()].into());
+        assert!(s.profiles.iter().any(|p| p == OTHER_PROFILE));
     }
 
     #[test]

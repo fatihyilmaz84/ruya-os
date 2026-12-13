@@ -171,7 +171,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 RomsIface::new(core.clone(), gd.clone(), after.clone(), opened.clone()),
             )
             .await?;
-        // The manager door, closed to apps by the bus policy (RUY-1390 opens it): its forwarded
+        // The manager door, open to the image's manager apps (RUY-1390): its forwarded
         // members go to GameData1 through the same client, and GameData1's signals reach the
         // admitted manager apps through its one follower (ADR-048 A12.2 point 5, RUY-1677).
         server

@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use ruya_contract_test::{
-    assert_interfaces_are, assert_record_served, assert_serves, member_comments, parse,
-    parse_records, read_contract, record_signatures, served_xml,
+    assert_interfaces_are, assert_record_served, assert_serves, member_annotations,
+    member_comments, parse, parse_records, read_contract, record_signatures, served_xml,
 };
 use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
 use ruya_platform::gamedata::{
@@ -182,21 +182,36 @@ fn platform1_matches_the_contract() {
     );
 }
 
-/// The manager door is internal until it opens (ADR-048 A12.2 point 6): no element of it is
-/// tagged org.ruyaos.Stability, and DefaultApp and ChooseDefaultApp are not declared (A12.1
-/// point 2).
+/// The manager door is open (RUY-1390, ADR-048 A12.2 points 6 and 7): every element of it, the
+/// declared-only ones included, is tagged org.ruyaos.Stability `experimental` and Since 0 (the
+/// bus-policy lint refuses its `public_bus_doors` entry otherwise), and DefaultApp,
+/// ChooseDefaultApp and CancelManage are not declared (A12.1 point 2, A12.10 point 3).
 #[test]
-fn the_manager_door_is_untagged_and_declares_no_default_app() {
+fn the_manager_door_is_tagged_and_declares_no_default_app() {
     let xml = read_contract(FILE);
-    let start = xml
-        .find("<interface name=\"org.ruyaos.Platform1.RomsManage\">")
-        .expect("declared");
-    let body = &xml[start..];
-    let body = &body[..body.find("</interface>").expect("closed")];
-    assert!(!body.contains("org.ruyaos.Stability"), "untagged");
+    let members = &parse(&xml).expect("the contract parses")[ROMS_MANAGE];
+    let stability = member_annotations(&xml, "org.ruyaos.Stability").expect("parses");
+    let since = member_annotations(&xml, "org.ruyaos.Since").expect("parses");
+    assert_eq!(members.len(), 22, "the manager door's elements");
+    for key in members.keys() {
+        let element = format!(
+            "{ROMS_MANAGE}.{}",
+            key.split_once(' ').expect("kind name").1
+        );
+        assert_eq!(
+            stability.get(&element).map(String::as_str),
+            Some("experimental"),
+            "{element}"
+        );
+        assert_eq!(
+            since.get(&element).map(String::as_str),
+            Some("0"),
+            "{element}"
+        );
+    }
     for member in ["DefaultApp", "ChooseDefaultApp", "CancelManage"] {
         assert!(
-            !body.contains(&format!("name=\"{member}\"")),
+            !members.keys().any(|k| k.ends_with(&format!(" {member}"))),
             "{member} is not declared"
         );
     }
@@ -242,21 +257,56 @@ fn every_served_table_equals_its_record_block() {
 /// RomsManage job record names `detail`, `app`, `source` or a profile.
 #[test]
 fn no_documented_record_key_names_a_path_a_mount_a_volume_or_a_dir() {
-    for file in [FILE, "org.ruyaos.GameData1.xml"] {
+    let names_a_place = |key: &str| {
+        let k = key.to_ascii_lowercase();
+        k.contains("path")
+            || k.starts_with("mount")
+            || k.starts_with("volume")
+            || k.starts_with("dir")
+    };
+    for (file, served) in [
+        // RUY-1390: the open door's records are among those read, so the check is never vacuous.
+        (
+            FILE,
+            &[
+                "Entry",
+                "ManageEntry",
+                "Location",
+                "Candidate",
+                "Settings",
+                "ManageJob",
+            ][..],
+        ),
+        (
+            "org.ruyaos.GameData1.xml",
+            &["ManageEntry", "Location", "Candidate", "Settings"][..],
+        ),
+    ] {
         let records = parse_records(&read_contract(file)).expect("the contract parses");
-        assert!(!records.is_empty(), "{file}");
+        for name in served {
+            assert!(records.contains_key(*name), "{file} documents {name}");
+        }
         for (name, keys) in records {
             for key in keys.keys() {
-                let k = key.to_ascii_lowercase();
-                assert!(
-                    !(k.contains("path")
-                        || k.starts_with("mount")
-                        || k.starts_with("volume")
-                        || k.starts_with("dir")),
-                    "{file} {name}: {key}"
-                );
+                assert!(!names_a_place(key), "{file} {name}: {key}");
             }
         }
+    }
+    // Nor does an argument of the manager door, in or out, of a method or a signal (RUY-1390).
+    let xml = read_contract(FILE);
+    let start = xml
+        .find("<interface name=\"org.ruyaos.Platform1.RomsManage\">")
+        .expect("declared");
+    let body = &xml[start..];
+    let body = &body[..body.find("</interface>").expect("closed")];
+    let args: Vec<&str> = body
+        .split("<arg name=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert!(args.len() > 30, "the door's arguments are read: {args:?}");
+    for arg in args {
+        assert!(!names_a_place(arg), "RomsManage argument {arg}");
     }
     let job = block(FILE, "ManageJob");
     for never in ["detail", "app", "source", "profile", "owner"] {

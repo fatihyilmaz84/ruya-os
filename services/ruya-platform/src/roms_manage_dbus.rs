@@ -1,7 +1,8 @@
 //! The manager door on D-Bus (`org.ruyaos.Platform1.RomsManage`, ADR-048 A12.2, RUY-1365): a thin
 //! adapter over the pure core (`roms_manage.rs`). It converts the bus's types, calls the core and
-//! sends what the core's outbox holds ([`send_manage_notices`]). The interface is served untagged
-//! and closed: the bus policy lets no profile user call it until it opens (RUY-1390). Its
+//! sends what the core's outbox holds ([`send_manage_notices`]). The interface is public and
+//! first-party only (tagged experimental, open in the bus policy since RUY-1390; the core admits
+//! the image's manager apps alone), and nothing of an argument is read before admission. Its
 //! forwarded members go to GameData1 through the one client (`roms_dbus::GameDataClient`, its
 //! `GameDataManage` here, RUY-1677), and what GameData1 announces reaches the apps through one
 //! follower ([`watch_gamedata`] reads it off the bus, [`follow_gamedata`] runs

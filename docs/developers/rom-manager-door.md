@@ -1,0 +1,74 @@
+# The ROM manager door (first-party only)
+
+`org.ruyaos.Platform1.RomsManage` (*experimental*, Since 0; `api/dbus/org.ruyaos.Platform1.xml`) is the console's own door for managing its one ROM collection (ADR-048 A12, A12.1, A12.2, A15.5). The console's ROM Manager app uses it to list the collection, fix what the identification got wrong, delete entries and start imports from a USB drive. **It is not for your app.** The bus lets every app call it, but the service admits only the apps the console image lists, so every call from your app answers `not-allowed`, whatever you send. This chapter exists because the door is reachable from a sandbox: it says what the door does, who gets in, and what it costs a caller that is refused.
+
+If your game or emulator needs ROMs, use the ROM door, [ROMs](roms.md): the player decides there what you may read.
+
+## Why it is public, and why there is no sample
+
+Two rules meet here (ADR-022, [The public surface](api-surface.md)). A first-party app may use only the public surface (rule 5, dogfooding), so the ROM Manager's door must be public. And admin actions are never public. The door keeps both: it is public in the sense that its elements are tagged, documented and covered by conformance cases, and its policy allows every profile user to call it; but its admission lets in only the image's manager apps, installed with the image itself into its read-only installation and listed in a file no app can extend. That is the tier-B exception recorded in [The public surface](api-surface.md) (rule 5 and the tier-B list).
+
+There is no sample (ADR-048 A12.2 point 7): a sample would be an app the door refuses, so it could show nothing but `not-allowed`.
+
+## Who gets in
+
+On every member, in this order, before any argument is read:
+
+1. The caller is a sandboxed app (else `not-an-app`) of the signed-in profile, within its call rate (a burst, then `rate-limited`, as for the other interfaces).
+2. Its app id is listed in the image's `/usr/share/ruyaos/platform/manager-apps` (one id per line; today `org.ruyaos.RomManager`). An app cannot add itself.
+3. The console launched this instance: at the time of the call there is a live launch record of that app id for its profile and instance. That record is the binding; a run the console did not start is refused whatever its files say. After a restart of the service a manager is refused until the session service grants its runs again.
+4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no runtime extension the image did not ship).
+5. The profile is no guest.
+6. The `roms.manage` permission is allowed for that profile and app ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)): allowed while unset, and an admin may deny it.
+7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
+
+Anything else is `not-allowed`, the same answer for every reason, so a refused app learns nothing about the collection or the admission.
+
+## What a refused call costs
+
+Before admission a call costs the service its one message and that message's decoded arguments, nothing more: the system bus refuses a message larger than 128 MiB (dbus-broker's `MESSAGE_SIZE_MAX`; the service's D-Bus library refuses the same), and the door reads nothing of an argument into its own types until the caller is admitted. After admission a dictionary or value argument is checked first and copied only then: at most 4 keys of at most 16 bytes, texts of at most 256 bytes, arrays of at most 500 elements; a larger one is `invalid-argument`, and so is a `Delete` of more than 500 ids.
+
+## The members
+
+Reads, for every admitted manager:
+
+- `org.ruyaos.Platform1.RomsManage.ListEntries`: a page of the collection (ManageEntry records), ordered by system, then title, filtered by system, ids, location or state.
+- `org.ruyaos.Platform1.RomsManage.ListSystems`: every system of the image with its entry count and bytes, as `a(ssut)` (id, name, entries, bytes). A catalogue record of the system's own facts is planned (RUY-1635); the struct stays as it is.
+- `org.ruyaos.Platform1.RomsManage.Candidates`: what an entry could be, from its system's identification table.
+- `org.ruyaos.Platform1.RomsManage.ListLocations`: where the collection lives; today `internal` only. Locations have opaque ids, never a path.
+- `org.ruyaos.Platform1.RomsManage.GetSettings`: the console-wide manager settings (`artwork`).
+- `org.ruyaos.Platform1.RomsManage.ListJobs`: the collection's import jobs, each with `mine` (the caller's profile started it).
+- `org.ruyaos.Platform1.RomsManage.ImportAvailable`: whether a removable drive is mounted; no drive is read.
+
+Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match, a system or a title, one at a time; `busy` while an import runs) and `org.ruyaos.Platform1.RomsManage.SetSetting`.
+
+Requests, which return `ok` and a request id at once; the shell shows its own sheet over the frozen app, acts itself and answers with `org.ruyaos.Platform1.RomsManage.ManageResponse`, sent to the calling instance alone:
+
+- `org.ruyaos.Platform1.RomsManage.Delete` (an admin's): the player confirms; the entries leave the collection.
+- `org.ruyaos.Platform1.RomsManage.StartImport` (anyone admitted): the shell's import sheet; the response carries the import job's id when one started.
+
+One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance or profile, or when `roms.manage` is denied (`cancelled`).
+
+`org.ruyaos.Platform1.RomsManage.CancelJob` cancels a job: an admin any job, anyone else only the jobs their own profile started (`not-allowed` otherwise).
+
+Signals reach only a manager instance that called `Register` (the lifecycle interface) and passes the admission again when the signal is sent; a third-party app never hears them:
+
+- `org.ruyaos.Platform1.RomsManage.EntriesChanged`: entry ids added, removed or changed (all three empty: list again).
+- `org.ruyaos.Platform1.RomsManage.JobChanged`: a job's record, at most twice a second, its final state always.
+- `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
+
+Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420), `org.ruyaos.Platform1.RomsManage.Play` (starting an entry with its Play-with app), `org.ruyaos.Platform1.RomsManage.OpenArt` (an entry's box art as a read-only fd) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
+
+No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
+
+## Residual risk
+
+The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, change a setting or cancel a job with the admitted caller's admin flag, so a compromised `ruya-platform` could change the collection's metadata and cancel its jobs as an admin would. It can never import, delete or move a file: only the shell asks for those.
+
+## Testing
+
+The developer mock (`ruya-platform-mock`, [Testing and debugging](testing-and-debugging.md)) serves the door with the image's manager-apps list, a scenario collection and controls to play the shell's part. The conformance runner (`ruya-platform-conformance`) has a case for every element above, among them the refusals: an app that is no manager, a manager the console did not launch, a standard profile's changes, another profile's job, a denied `roms.manage`, oversized arguments, and a third-party app that must hear nothing.
+
+## Sources
+
+Written on 2026-12-12 for RUY-1390 against: `api/dbus/org.ruyaos.Platform1.xml` (the RomsManage interface, its admission, bounds and residual risk); `docs/specs/00-overview.md` ADR-048 A12, A12.1, A12.2 (points 6 and 7), A15.5 with amendments (k).6, (l) and (m).5; `image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Platform1.conf` and `image/security-baseline.json` (`public_bus_doors`); `services/ruya-platform/src/roms_manage.rs`, `roms_manage_dbus.rs` and `limits.rs` (`MANAGE_ARGS`, `BUS_MESSAGE_MAX`); `services/ruya-platform/src/bin/ruya-platform-conformance/cases.rs`; dbus-broker `src/dbus/message.h` (`MESSAGE_SIZE_MAX`, tag v37 and main).
