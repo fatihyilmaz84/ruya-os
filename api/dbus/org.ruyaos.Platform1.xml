@@ -122,7 +122,13 @@
                         ended, the time ran out, or the app's profile left the active seat (a
                         profile switch or a lock: an app that asks again then gets "not-allowed"
                         until its profile is back). It is not the player's refusal unless the
-                        player was asked: an app must not store it as one
+                        player was asked: an app must not store it as one. A ManageResponse
+                        "cancelled" that came because the profile left (a switch or a lock) does
+                        not prove the action did not run: a delete the player confirmed may
+                        finish, an import the shell started may go on. The truth is in
+                        EntriesChanged, JobChanged and ListJobs: a manager app lists its entries
+                        or checks its jobs again after such a "cancelled" (RUY-1756 plans a
+                        door that knows the action runs)
     "busy"              the ROM doors: the instance has a request open already on Roms or
                         RomsManage, or an OpenRom in flight
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
@@ -662,7 +668,10 @@
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
          "invalid-argument", "not-found", "busy", "unavailable" or "failed". `job` is the import
-         job's id for an "ok" StartImport, else "". -->
+         job's id for an "ok" StartImport, else "". A "cancelled" after the profile left the
+         active seat (a switch or a lock) does not say the action did not run: a confirmed
+         delete may have finished, a started import may still run; list the entries again
+         (EntriesChanged) and check the jobs (JobChanged, ListJobs). -->
     <signal name="ManageResponse">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
