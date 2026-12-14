@@ -44,7 +44,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ruya_flatpak::reserved::{extensions_admissible, ImageExtensions, ReservedRefs};
+use ruya_flatpak::reserved::{extensions_admissible, ExtensionsKey, ImageExtensions, ReservedRefs};
 use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
 use ruya_ids::valid_entry_id;
 use ruya_systems::Systems;
@@ -457,10 +457,11 @@ impl Setting {
 /// [`IMAGE_APPS`]`/<app_id>/` and `runtime-path` under [`IMAGE_RUNTIMES`]`/` (both without `..`,
 /// `identity.rs`); `original-app-path` and `original-runtime-path` are absent (an empty value is
 /// there); `extra-args` is what a console launch records (`ruya_flatpak::launch_extra_args`);
-/// `devel`, `build` and `sandbox` are absent or `false`; every `runtime-extensions` entry is the
-/// image's own at its deployed commit or a shared point's (`ruya_flatpak::reserved::
-/// extensions_admissible` against `image`, amendment (m).5; `None`, the image's extensions could
-/// not be read, refuses). Defence in depth: a plain
+/// `devel`, `build` and `sandbox` are absent or `false`; every `runtime-extensions` and every
+/// `app-extensions` entry is the image's own at its deployed commit or a shared point's
+/// (`ruya_flatpak::reserved::extensions_admissible` against `image`, amendment (m).5 and ADR-053;
+/// an absent `app-extensions` passes only for an app whose image metadata declares no extension
+/// point; `None`, the image's extensions could not be read, refuses). Defence in depth: a plain
 /// `flatpak run --installation=ruyaos --device=input <id>` passes every one of them, and only
 /// its missing launch record refuses it ([`admits`]).
 pub fn instance_keys_refusal(
@@ -474,6 +475,9 @@ pub fn instance_keys_refusal(
         path.as_deref().is_some_and(|path| path.starts_with(root))
     };
     let unset = |flag: &Option<String>| matches!(flag.as_deref(), None | Some("false"));
+    let admissible = |key: ExtensionsKey<'_>, recorded: &Option<String>| {
+        image.is_some_and(|image| extensions_admissible(key, recorded.as_deref(), image))
+    };
     if !under(&keys.app_path, &app_root) {
         Some("app-path")
     } else if !under(&keys.runtime_path, &runtime_root) {
@@ -490,10 +494,10 @@ pub fn instance_keys_refusal(
         Some("build")
     } else if !unset(&keys.sandbox) {
         Some("sandbox")
-    } else if !image
-        .is_some_and(|image| extensions_admissible(keys.runtime_extensions.as_deref(), image))
-    {
-        Some("runtime-extensions")
+    } else if !admissible(ExtensionsKey::Runtime, &keys.runtime_extensions) {
+        Some(ExtensionsKey::Runtime.name())
+    } else if !admissible(ExtensionsKey::App(app_id), &keys.app_extensions) {
+        Some(ExtensionsKey::App(app_id).name())
     } else {
         None
     }
@@ -510,8 +514,8 @@ fn launched_from_image(door: &Platform, who: &Identity) -> bool {
 /// `ruya-platform --check-instance` (vm-platform-check.sh imageinst, ADR-048 A15 amendment l.5):
 /// the `.flatpak-info` `info` judged by the manager door's own key rule against the image's
 /// extensions `image` (`None`: unreadable), without the launch record. One line per key the rule
-/// reads (`<key>=<value>`, `(none)` when absent, the raw `extra-args` and `runtime-extensions` as
-/// written) and a last line, `keys: admitted` or `keys: refused (<key>)`; the bool is the
+/// reads (`<key>=<value>`, `(none)` when absent, the raw `extra-args`, `runtime-extensions` and
+/// `app-extensions` as written, ADR-053) and a last line, `keys: admitted` or `keys: refused (<key>)`; the bool is the
 /// verdict. A file that is no `.flatpak-info` is `keys: refused (flatpak-info)`.
 pub fn check_instance(info: &[u8], image: Option<&ImageExtensions>) -> (String, bool) {
     let Some(info) = parse_flatpak_info(info) else {
@@ -529,6 +533,7 @@ pub fn check_instance(info: &[u8], image: Option<&ImageExtensions>) -> (String, 
         ("build", &k.build),
         ("sandbox", &k.sandbox),
         ("runtime-extensions", &k.runtime_extensions),
+        ("app-extensions", &k.app_extensions),
     ] {
         out.push_str(&format!("{key}={}\n", value.as_deref().unwrap_or("(none)")));
     }
@@ -546,13 +551,22 @@ pub const IMAGE_LAUNCH_EXTENSION: (&str, &str) = (
     "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
 );
 
+/// The extension and its commit [`image_launch_info`] records in `app-extensions`: the Platform
+/// extension every image app declares a point for (ADR-053).
+pub const IMAGE_LAUNCH_APP_EXTENSION: (&str, &str) = (
+    "org.ruyaos.Platform",
+    "decaf000decaf000decaf000decaf000decaf000decaf000decaf000decaf000",
+);
+
 /// The image's extensions that admit [`image_launch_info`]'s record: [`IMAGE_LAUNCH_EXTENSION`]
-/// deployed, nothing reserved (the developer mock and the tests; the console reads its own,
-/// `ImageExtensions::read`).
+/// and [`IMAGE_LAUNCH_APP_EXTENSION`] deployed, every app with an extension point (as every
+/// image app has), nothing reserved (the developer mock and the tests; the console reads its
+/// own, `ImageExtensions::read`).
 pub fn image_launch_extensions() -> ImageExtensions {
-    let (id, commit) = IMAGE_LAUNCH_EXTENSION;
     ImageExtensions::new(
-        [(id.to_owned(), commit.to_owned())],
+        [IMAGE_LAUNCH_EXTENSION, IMAGE_LAUNCH_APP_EXTENSION]
+            .map(|(id, commit)| (id.to_owned(), commit.to_owned())),
+        [],
         ReservedRefs::default(),
     )
 }
@@ -560,8 +574,8 @@ pub fn image_launch_extensions() -> ImageExtensions {
 /// The `.flatpak-info` of a console launch of the image app `app_id` as instance `instance_id`,
 /// as Flatpak writes it for Session1's run (ADR-048 A15 amendment l): `app-path` below
 /// [`IMAGE_APPS`]`/<app_id>/`, `runtime-path` below [`IMAGE_RUNTIMES`], `extra-args` of
-/// `ruya_flatpak::RUN_CONTEXT_ARGS`, `runtime-extensions` of [`IMAGE_LAUNCH_EXTENSION`], nothing
-/// else. `changes` set an `[Instance]` key (`Some(value)`) or remove one (`None`). The developer
+/// `ruya_flatpak::RUN_CONTEXT_ARGS`, `runtime-extensions` of [`IMAGE_LAUNCH_EXTENSION`],
+/// `app-extensions` of [`IMAGE_LAUNCH_APP_EXTENSION`], nothing else. `changes` set an `[Instance]` key (`Some(value)`) or remove one (`None`). The developer
 /// mock serves it (with no change, and [`image_launch_extensions`]) and the tests start from it;
 /// never a judge, that is [`instance_keys_refusal`].
 pub fn image_launch_info(
@@ -583,6 +597,13 @@ pub fn image_launch_info(
         (
             "runtime-extensions".into(),
             format!("{}={}", IMAGE_LAUNCH_EXTENSION.0, IMAGE_LAUNCH_EXTENSION.1),
+        ),
+        (
+            "app-extensions".into(),
+            format!(
+                "{}={}",
+                IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_APP_EXTENSION.1
+            ),
         ),
     ];
     for (key, value) in changes {
@@ -1890,6 +1911,46 @@ mod tests {
                 "runtime-extensions",
                 Some(format!("{}=", IMAGE_LAUNCH_EXTENSION.0)),
             ),
+            // ADR-053, the same for the app's own extension points: absent (the app declares a
+            // point); the Platform extension at another commit (a /var copy that shadowed it);
+            // an extension the image does not deploy; an unmaintained one; a damaged value; the
+            // runtime's extension at its commit does not stand for the app's.
+            ("app-extensions", "app-extensions", None),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!(
+                    "{}={}",
+                    IMAGE_LAUNCH_APP_EXTENSION.0,
+                    "9".repeat(64)
+                )),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!("org.example.Evil={}", IMAGE_LAUNCH_APP_EXTENSION.1)),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!("{}=local", IMAGE_LAUNCH_APP_EXTENSION.0)),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!(
+                    "{}={};",
+                    IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_APP_EXTENSION.1
+                )),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!(
+                    "{}={}",
+                    IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_EXTENSION.1
+                )),
+            ),
         ]
     }
 
@@ -1910,6 +1971,7 @@ mod tests {
         let (out, ok) = check(image_launch_info(MANAGER, "77", &[]).as_bytes());
         assert!(ok, "{out}");
         let (ext, commit) = IMAGE_LAUNCH_EXTENSION;
+        let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
         let want = format!(
             "app={MANAGER}\ninstance-id=77\n\
              app-path={IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files\n\
@@ -1917,7 +1979,8 @@ mod tests {
              original-app-path=(none)\noriginal-runtime-path=(none)\n\
              extra-args=--device=input;--usb-list=;--usb-list=;\n\
              devel=(none)\nbuild=(none)\nsandbox=(none)\n\
-             runtime-extensions={ext}={commit}\nkeys: admitted\n"
+             runtime-extensions={ext}={commit}\napp-extensions={app_ext}={app_commit}\n\
+             keys: admitted\n"
         );
         assert_eq!(out, want);
         let (out, ok) =
@@ -1942,6 +2005,23 @@ mod tests {
             out.ends_with("keys: refused (runtime-extensions)\n"),
             "{out}"
         );
+        // The imageinst shadow case of ADR-053: the apps' Platform extension at the /var copy's
+        // commit, printed raw; and the key absent.
+        let shadow = format!("{app_ext}={}", "9".repeat(64));
+        let (out, ok) = check(
+            image_launch_info(MANAGER, "77", &[("app-extensions", Some(&shadow))]).as_bytes(),
+        );
+        assert!(!ok);
+        assert!(
+            out.contains(&format!("\napp-extensions={shadow}\n")),
+            "{out}"
+        );
+        assert!(out.ends_with("keys: refused (app-extensions)\n"), "{out}");
+        let (out, ok) =
+            check(image_launch_info(MANAGER, "77", &[("app-extensions", None)]).as_bytes());
+        assert!(!ok);
+        assert!(out.contains("\napp-extensions=(none)\n"), "{out}");
+        assert!(out.ends_with("keys: refused (app-extensions)\n"), "{out}");
         // The image's extensions could not be read: refused, whatever the record.
         let (out, ok) = check_instance(image_launch_info(MANAGER, "77", &[]).as_bytes(), None);
         assert!(!ok);
@@ -1976,7 +2056,12 @@ mod tests {
             "flathub org.freedesktop.Platform.GL.\nprefix org.fedoraproject.Platform.GL.\n",
         )
         .expect("parses");
-        let image = ImageExtensions::new([(ext.to_owned(), commit.to_owned())], reserved);
+        let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
+        let image = ImageExtensions::new(
+            [(ext, commit), (app_ext, app_commit)].map(|(i, c)| (i.to_owned(), c.to_owned())),
+            [],
+            reserved,
+        );
         let image_ext = format!("{ext}={commit}");
         for passes in [
             image_ext.clone(),
@@ -1999,6 +2084,82 @@ mod tests {
             instance_keys_refusal(MANAGER, &with(&image_ext), None),
             Some("runtime-extensions"),
             "unreadable image extensions"
+        );
+    }
+
+    /// ADR-053: `app-extensions` is judged by the same predicate, against the same image read:
+    /// the Platform extension at its deployed commit, a shared point's ref and no extension pass;
+    /// a shadowed one does not, and without the image's extensions read nothing passes. Absent,
+    /// it passes only for an app whose image metadata declares no extension point.
+    #[test]
+    fn the_instance_key_rule_checks_the_app_extensions() {
+        let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
+        let shared = format!(
+            "org.freedesktop.Platform.GL.nvidia-580-95-05={}",
+            "7".repeat(64)
+        );
+        let with = |value: Option<&str>| {
+            crate::identity::parse_flatpak_info(
+                image_launch_info(MANAGER, "1", &[("app-extensions", value)]).as_bytes(),
+            )
+            .expect("a flatpak-info")
+            .instance
+        };
+        let reserved =
+            ReservedRefs::parse("flathub org.freedesktop.Platform.GL.\n").expect("parses");
+        let deployed = [IMAGE_LAUNCH_EXTENSION, IMAGE_LAUNCH_APP_EXTENSION]
+            .map(|(i, c)| (i.to_owned(), c.to_owned()));
+        let image = ImageExtensions::new(deployed.clone(), [], reserved.clone());
+        let platform = format!("{app_ext}={app_commit}");
+        for passes in [
+            platform.clone(),
+            shared.clone(),
+            format!("{platform};{shared}"),
+            String::new(),
+        ] {
+            assert_eq!(
+                instance_keys_refusal(MANAGER, &with(Some(&passes)), Some(&image)),
+                None,
+                "{passes:?}"
+            );
+        }
+        let shadow = format!("{app_ext}={}", "9".repeat(64));
+        for refused in [
+            Some(shadow.as_str()),
+            Some(&format!("{platform};{shadow}")[..]),
+            None,
+        ] {
+            assert_eq!(
+                instance_keys_refusal(MANAGER, &with(refused), Some(&image)),
+                Some("app-extensions"),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(Some(&platform)), None),
+            Some("runtime-extensions"),
+            "unreadable image extensions refuse before app-extensions is read"
+        );
+        // An image whose metadata of the manager declares no extension point: absent passes,
+        // for that app only; a shadowed value is still refused.
+        let without_point = ImageExtensions::new(deployed, [MANAGER.to_owned()], reserved);
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(None), Some(&without_point)),
+            None
+        );
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(Some(&shadow)), Some(&without_point)),
+            Some("app-extensions")
+        );
+        let other = crate::identity::parse_flatpak_info(
+            image_launch_info(APP, "1", &[("app-extensions", None)]).as_bytes(),
+        )
+        .expect("a flatpak-info")
+        .instance;
+        assert_eq!(
+            instance_keys_refusal(APP, &other, Some(&without_point)),
+            Some("app-extensions"),
+            "another app, which the image does not list without a point"
         );
     }
 

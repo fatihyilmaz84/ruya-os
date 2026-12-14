@@ -5,7 +5,7 @@
 //! (`image/flatpak/build-installation.sh`, from the installation it built); `ruya-store` reads it
 //! once per transaction and refuses a deploy it covers. `ruya-platform` reads it at its start and
 //! admits a manager app's instance only when [`extensions_admissible`] holds for the extensions
-//! it loaded (amendment (m).5, RUY-1673).
+//! it loaded, its runtime's (amendment (m).5, RUY-1673) and its own app's (ADR-053, RUY-1686).
 //!
 //! The file: sorted LF lines, one rule each, matched on a ref's id only (kind, arch and branch are
 //! not compared):
@@ -131,57 +131,123 @@ impl ReservedRefs {
 }
 
 /// What the manager door's admission compares an instance's extensions with (ADR-048 A15
-/// amendment (m).5): the runtimes the image's installation has deployed, by id and commit
-/// (`installation::deployed_runtimes`), and the reserved refs. Both live under `/usr`, which does
-/// not change while the system runs (an OS update deploys at the next boot), so a service reads
-/// them once, at its start.
+/// amendment (m).5, ADR-053): the runtimes the image's installation has deployed, by id and
+/// commit (`installation::deployed_runtimes`; the extensions an app's own extension point mounts
+/// are runtimes too), the image's apps whose metadata declares no extension point, and the
+/// reserved refs. All live under `/usr`, which does not change while the system runs (an OS
+/// update deploys at the next boot), so a service reads them once, at its start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageExtensions {
     deployed: BTreeSet<(String, String)>,
+    apps_without_points: BTreeSet<String>,
     reserved: ReservedRefs,
 }
 
 impl ImageExtensions {
-    /// The image's extensions from what a caller already has (`deployed` as `(id, commit)`).
+    /// The image's extensions from what a caller already has (`deployed` as `(id, commit)`;
+    /// `apps_without_points`, the ids of the image's apps whose metadata declares no extension
+    /// point: the only apps whose instance may lack `app-extensions`).
     pub fn new(
         deployed: impl IntoIterator<Item = (String, String)>,
+        apps_without_points: impl IntoIterator<Item = String>,
         reserved: ReservedRefs,
     ) -> ImageExtensions {
         ImageExtensions {
             deployed: deployed.into_iter().collect(),
+            apps_without_points: apps_without_points.into_iter().collect(),
             reserved,
         }
     }
 
-    /// Reads the installation at `root` ([`crate::IMAGE_ROOT`] on the console) and the reserved
-    /// refs at `reserved` ([`RESERVED_REFS`]). `Err`, naming what could not be read, when either
-    /// cannot: the caller then admits no instance (fail closed).
+    /// Reads the installation at `root` ([`crate::IMAGE_ROOT`] on the console): its runtimes'
+    /// deployments and the `metadata` of each of its apps' deployments
+    /// (`installation::deployed_apps`; an app is without points only when no deployment of it
+    /// declares one, [`declares_extension_point`]), and the reserved refs at `reserved`
+    /// ([`RESERVED_REFS`]). `Err`, naming what could not be read, when any of them cannot (a
+    /// folder, a metadata file, a metadata text the keyfile reader refuses, the reserved refs):
+    /// the caller then admits no instance (fail closed).
     pub fn read(root: &Path, reserved: &Path) -> Result<ImageExtensions, String> {
         let deployed = crate::installation::deployed_runtimes(root)
             .map_err(|e| format!("{}: {e}", root.join("runtime").display()))?;
+        let apps = crate::installation::deployed_apps(root)
+            .map_err(|e| format!("{}: {e}", root.join("app").display()))?;
+        let (mut all, mut with_point) = (BTreeSet::new(), BTreeSet::new());
+        for (id, folder) in apps {
+            let path = folder.join("metadata");
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if declares_extension_point(&text).map_err(|e| format!("{}: {e}", path.display()))? {
+                with_point.insert(id.clone());
+            }
+            all.insert(id);
+        }
         Ok(ImageExtensions::new(
             deployed,
+            all.difference(&with_point).cloned().collect::<Vec<_>>(),
             ReservedRefs::read(reserved)?,
         ))
     }
 }
 
+/// Does a Flatpak `metadata` text declare an extension point: a group `[Extension <id>]` (with or
+/// without `@<tag>`; what Flatpak reads as one is every group whose name starts with
+/// `Extension `)? Read with GKeyFile's own rules (`ruya_keyfile::Keyfile::parse_lenient`); a text
+/// it refuses is an `Err`, never a "no".
+pub fn declares_extension_point(metadata: &str) -> Result<bool, ruya_keyfile::KeyfileError> {
+    Ok(ruya_keyfile::Keyfile::parse_lenient(metadata)?
+        .groups()
+        .iter()
+        .any(|group| group.name.starts_with("Extension ")))
+}
+
+/// Which `[Instance]` key of a `.flatpak-info` holds the extensions [`extensions_admissible`]
+/// judges: the two differ only in what an absent key means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtensionsKey<'a> {
+    /// `runtime-extensions`, the extensions of the runtime the instance mounted (ADR-048 A15
+    /// amendment (m).5). Flatpak always writes it: absent is refused.
+    Runtime,
+    /// `app-extensions` of an instance of the app with this id, the extensions its own extension
+    /// points mounted (ADR-053; every image app declares `org.ruyaos.Platform` at `/app/ruyaos`).
+    /// Absent is admitted only when the image's metadata of that app declares no extension point
+    /// (an app the image does not have included: refused).
+    App(&'a str),
+}
+
+impl ExtensionsKey<'_> {
+    /// The key's name in `.flatpak-info` (what a refusal names).
+    pub fn name(self) -> &'static str {
+        match self {
+            ExtensionsKey::Runtime => "runtime-extensions",
+            ExtensionsKey::App(_) => "app-extensions",
+        }
+    }
+}
+
 /// Does every extension an instance loaded come from where an image app's may (ADR-048 A15
-/// amendment (m).5, defence in depth)? `recorded` is the raw `[Instance] runtime-extensions` of
-/// its `.flatpak-info` (`None`: absent): Flatpak's `<id>=<commit>` for each extension of the
-/// runtime it mounted, joined by `;`, with `local` for the commit of an unmaintained one
+/// amendment (m).5 and ADR-053, defence in depth)? `recorded` is the raw value of `key` in the
+/// `[Instance]` of its `.flatpak-info` (`None`: absent): Flatpak's `<id>=<commit>` for each
+/// extension it mounted, joined by `;`, with `local` for the commit of an unmaintained one
 /// (`flatpak-run.c` `add_extension_args`; the format is pinned with Flatpak, (l).5). An
-/// allow-list that fails closed at every step: absent is refused (Flatpak always writes the key);
-/// any backslash is refused (GKeyFile's escaping, as for `extra-args`); an empty value is no
-/// extension and passes; otherwise every `;`-separated entry must be `<id>=<commit>` with an id
-/// of the app-id grammar and a full checksum (`crate::valid_checksum`: `local`, an empty or an
-/// abbreviated commit is refused), and must either be deployed in the image's installation at
-/// exactly that commit (an equal commit is identical code, whichever installation it was loaded
-/// from) or be a ref of a shared extension point (a `flathub` line, [`ReservedRefs::shared_point`],
-/// which ruya-store deploys from Flathub only). Anything else, an empty entry included, refuses.
-pub fn extensions_admissible(recorded: Option<&str>, image: &ImageExtensions) -> bool {
+/// allow-list that fails closed at every step: absent is refused, but for `app-extensions` of an
+/// app the image has without an extension point ([`ExtensionsKey`]); any backslash is refused
+/// (GKeyFile's escaping, as for `extra-args`); an empty value is no extension and passes;
+/// otherwise every `;`-separated entry must be `<id>=<commit>` with an id of the app-id grammar
+/// and a full checksum (`crate::valid_checksum`: `local`, an empty or an abbreviated commit is
+/// refused), and must either be deployed in the image's installation at exactly that commit (an
+/// equal commit is identical code, whichever installation it was loaded from) or be a ref of a
+/// shared extension point (a `flathub` line, [`ReservedRefs::shared_point`], which ruya-store
+/// deploys from Flathub only). Anything else, an empty entry included, refuses.
+pub fn extensions_admissible(
+    key: ExtensionsKey<'_>,
+    recorded: Option<&str>,
+    image: &ImageExtensions,
+) -> bool {
     let Some(text) = recorded else {
-        return false;
+        return match key {
+            ExtensionsKey::Runtime => false,
+            ExtensionsKey::App(app) => image.apps_without_points.contains(app),
+        };
     };
     if text.contains('\\') {
         return false;
@@ -352,17 +418,35 @@ mod tests {
     const GL: &str = "org.fedoraproject.Platform.GL.default";
     const PLATFORM: &str = "org.ruyaos.Platform";
 
+    /// An image app that declares the Platform extension point (every first-party app does).
+    const MANAGER: &str = "org.ruyaos.RomManager";
+    /// An image app whose metadata declares no extension point.
+    const PLAIN: &str = "org.ruyaos.samples.Plain";
+
     /// The image's installation as the sample: GL at commit `a` (and an older `b`), the Platform
-    /// extension at `c`; the sample reserved refs.
+    /// extension at `c`, [`PLAIN`] without an extension point; the sample reserved refs.
     fn image() -> ImageExtensions {
         ImageExtensions::new(
             [(GL, 'a'), (GL, 'b'), (PLATFORM, 'c')].map(|(id, c)| (id.to_owned(), commit(c))),
+            [PLAIN.to_owned()],
             file(),
         )
     }
 
+    /// The verdict on a recorded value as `runtime-extensions`, and the same verdict as
+    /// `app-extensions` of an app with and of one without an extension point (one predicate for
+    /// both keys, ADR-053): every row of the tables below is a row of both.
     fn admissible(recorded: &str) -> bool {
-        extensions_admissible(Some(recorded), &image())
+        let image = image();
+        let runtime = extensions_admissible(ExtensionsKey::Runtime, Some(recorded), &image);
+        for app in [MANAGER, PLAIN] {
+            assert_eq!(
+                extensions_admissible(ExtensionsKey::App(app), Some(recorded), &image),
+                runtime,
+                "app-extensions of {app}: {recorded:?}"
+            );
+        }
+        runtime
     }
 
     #[test]
@@ -382,9 +466,14 @@ mod tests {
 
     #[test]
     fn an_image_extension_at_another_commit_is_refused() {
-        // The /var copy that shadows the image's (the imageinst control case): same id, its own
-        // commit.
+        // The /var copy that shadows the image's (the imageinst control cases): same id, its own
+        // commit; the runtime's GL driver and the apps' Platform extension (ADR-053).
         assert!(!admissible(&format!("{GL}={}", commit('9'))));
+        assert!(!admissible(&format!("{PLATFORM}={}", commit('9'))));
+        assert!(
+            admissible(&format!("{PLATFORM}={}", commit('c'))),
+            "the image's own"
+        );
         // One shadowed entry among good ones refuses the whole list.
         assert!(!admissible(&format!(
             "{GL}={};{PLATFORM}={}",
@@ -424,10 +513,17 @@ mod tests {
             ReservedRefs::parse("flathub org.ruyaos.Platform.\nprefix org.ruyaos.Platform.\n")
                 .expect("parses");
         assert!(!both.shared_point("org.ruyaos.Platform.Extra"));
-        assert!(!extensions_admissible(
-            Some(&format!("org.ruyaos.Platform.Extra={}", commit('7'))),
-            &ImageExtensions::new([], both)
-        ));
+        let image = ImageExtensions::new([], [], both);
+        for key in [ExtensionsKey::Runtime, ExtensionsKey::App(MANAGER)] {
+            assert!(
+                !extensions_admissible(
+                    key,
+                    Some(&format!("org.ruyaos.Platform.Extra={}", commit('7'))),
+                    &image
+                ),
+                "{key:?}"
+            );
+        }
     }
 
     #[test]
@@ -448,7 +544,10 @@ mod tests {
     #[test]
     fn a_damaged_record_is_refused() {
         let good = format!("{GL}={}", commit('a'));
-        assert!(!extensions_admissible(None, &image()), "absent");
+        assert!(
+            !extensions_admissible(ExtensionsKey::Runtime, None, &image()),
+            "absent"
+        );
         for bad in [
             format!("{good};"),
             format!(";{good}"),
@@ -465,13 +564,78 @@ mod tests {
         }
     }
 
+    /// ADR-053: an absent `app-extensions` is admitted only for an app the image has whose
+    /// metadata declares no extension point; `runtime-extensions` absent never is.
+    #[test]
+    fn an_absent_app_extensions_passes_only_for_an_image_app_without_a_point() {
+        let image = image();
+        assert!(extensions_admissible(
+            ExtensionsKey::App(PLAIN),
+            None,
+            &image
+        ));
+        for app in [MANAGER, "org.example.NotInTheImage", ""] {
+            assert!(
+                !extensions_admissible(ExtensionsKey::App(app), None, &image),
+                "{app:?}"
+            );
+        }
+        // Only the exact id: a longer or a shorter one is another app.
+        for app in [&format!("{PLAIN}X")[..], "org.ruyaos.samples"] {
+            assert!(
+                !extensions_admissible(ExtensionsKey::App(app), None, &image),
+                "{app:?}"
+            );
+        }
+        assert!(!extensions_admissible(ExtensionsKey::Runtime, None, &image));
+        assert_eq!(ExtensionsKey::Runtime.name(), "runtime-extensions");
+        assert_eq!(ExtensionsKey::App(PLAIN).name(), "app-extensions");
+    }
+
     #[test]
     fn nothing_is_admitted_from_an_empty_image() {
-        let none = ImageExtensions::new([], ReservedRefs::default());
-        assert!(!extensions_admissible(
-            Some(&format!("{GL}={}", commit('a'))),
-            &none
-        ));
+        let none = ImageExtensions::new([], [], ReservedRefs::default());
+        for key in [ExtensionsKey::Runtime, ExtensionsKey::App(MANAGER)] {
+            assert!(
+                !extensions_admissible(key, Some(&format!("{GL}={}", commit('a'))), &none),
+                "{key:?}"
+            );
+            assert!(!extensions_admissible(key, None, &none), "{key:?} absent");
+        }
+    }
+
+    #[test]
+    fn an_extension_point_is_a_group_named_extension() {
+        for (text, want) in [
+            (
+                "[Application]\nname=a.b.C\n\n[Extension org.ruyaos.Platform]\ndirectory=ruyaos\n",
+                true,
+            ),
+            (
+                "[Application]\nname=a.b.C\n[Extension org.ruyaos.Platform@0]\ndirectory=ruyaos\n",
+                true,
+            ),
+            ("  [Extension a.b.D]  \n", true),
+            (
+                "[Application]\nname=a.b.C\n[Context]\nshared=network;\n",
+                false,
+            ),
+            (
+                "[Application]\nname=a.b.C\n[Extensions]\n[ExtensionX a.b]\n",
+                false,
+            ),
+            ("[Application]\nname=Extension a.b\n", false),
+            ("", false),
+        ] {
+            assert_eq!(declares_extension_point(text), Ok(want), "{text:?}");
+        }
+        for bad in [
+            "[Application\nname=a\n",
+            "name=a\n",
+            "[Application]\nnot a line\n",
+        ] {
+            assert!(declares_extension_point(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -479,9 +643,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("flatpak");
         let refs = dir.path().join("reserved-refs");
-        let deploy = root.join(format!("runtime/{GL}/x86_64/f44/{}", commit('a')));
-        std::fs::create_dir_all(&deploy).unwrap();
-        std::fs::write(deploy.join("deploy"), "x").unwrap();
+        let deploy = |kind: &str, id: &str, c: char| {
+            let folder = root.join(format!("{kind}/{id}/x86_64/f44/{}", commit(c)));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("deploy"), "x").unwrap();
+            folder
+        };
+        deploy("runtime", GL, 'a');
+        deploy("runtime", PLATFORM, 'c');
+        // No app/ yet: refused, as no runtime/ is.
+        let err = ImageExtensions::read(&root, &refs).unwrap_err();
+        assert!(err.contains("app"), "{err}");
+        let manager = deploy("app", MANAGER, 'd');
+        let plain = deploy("app", PLAIN, 'e');
+        std::fs::write(plain.join("metadata"), "[Application]\nname=x\n").unwrap();
+        // The manager's metadata is missing: unreadable, refused.
+        let err = ImageExtensions::read(&root, &refs).unwrap_err();
+        assert!(err.contains("metadata"), "{err}");
+        // A metadata the keyfile reader refuses is no "no extension point".
+        std::fs::write(manager.join("metadata"), "[Application]\nnot a line\n").unwrap();
+        let err = ImageExtensions::read(&root, &refs).unwrap_err();
+        assert!(err.contains("metadata") && err.contains("line 2"), "{err}");
+        std::fs::write(
+            manager.join("metadata"),
+            format!("[Application]\nname={MANAGER}\n\n[Extension {PLATFORM}]\ndirectory=ruyaos\n"),
+        )
+        .unwrap();
         // No reserved refs yet.
         let err = ImageExtensions::read(&root, &refs).unwrap_err();
         assert!(err.contains("reserved-refs"), "{err}");
@@ -491,12 +678,49 @@ mod tests {
             .contains("line 2"));
         std::fs::write(&refs, FILE).unwrap();
         let read = ImageExtensions::read(&root, &refs).expect("reads");
+        let runtime = ExtensionsKey::Runtime;
         assert!(extensions_admissible(
+            runtime,
             Some(&format!("{GL}={}", commit('a'))),
             &read
         ));
         assert!(!extensions_admissible(
+            runtime,
             Some(&format!("{GL}={}", commit('b'))),
+            &read
+        ));
+        // The apps' Platform extension is a runtime of the installation; only the app without a
+        // point may lack app-extensions.
+        for app in [MANAGER, PLAIN] {
+            let key = ExtensionsKey::App(app);
+            assert!(extensions_admissible(
+                key,
+                Some(&format!("{PLATFORM}={}", commit('c'))),
+                &read
+            ));
+            assert!(!extensions_admissible(
+                key,
+                Some(&format!("{PLATFORM}={}", commit('9'))),
+                &read
+            ));
+        }
+        assert!(!extensions_admissible(
+            ExtensionsKey::App(MANAGER),
+            None,
+            &read
+        ));
+        assert!(extensions_admissible(
+            ExtensionsKey::App(PLAIN),
+            None,
+            &read
+        ));
+        // A second deployment of the plain app that declares a point: no longer without one.
+        let again = deploy("app", PLAIN, 'f');
+        std::fs::write(again.join("metadata"), "[Extension a.b.C]\ndirectory=c\n").unwrap();
+        let read = ImageExtensions::read(&root, &refs).expect("reads");
+        assert!(!extensions_admissible(
+            ExtensionsKey::App(PLAIN),
+            None,
             &read
         ));
         // No installation.

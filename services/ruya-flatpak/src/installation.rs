@@ -19,12 +19,13 @@
 //!   The objects under `repo/objects` are not in it (too many to list); a change there alone (an
 //!   `ostree prune`, a pull that was never deployed) is not seen: the caller's backstop covers it.
 //!
-//! And one list: [`deployed_runtimes`], the runtimes' complete deployments by id and commit (the
+//! And two lists: [`deployed_runtimes`], the runtimes' complete deployments by id and commit (the
 //! image installation's, which the manager door's admission compares an instance's extensions
-//! with, ADR-048 A15 amendment (m).5).
+//! with, ADR-048 A15 amendment (m).5), and [`deployed_apps`], the apps' complete deployments by
+//! id and folder (whose metadata says which apps declare an extension point, ADR-053).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A sorted list of entries; equal when nothing was installed, updated or removed. The entries
 /// are opaque: only their equality is a contract.
@@ -79,26 +80,54 @@ fn deployments(dir: &Path, id: &str, out: &mut Fingerprint) {
     }
 }
 
-/// Every runtime of the installation at `root` with each commit it has completely deployed, as
-/// `(id, commit)`, whatever its arch and branch (`<root>/runtime/<id>/<arch>/<branch>/<commit>/`
-/// with its `deploy` file): what an instance's `runtime-extensions` is compared with (ADR-048 A15
-/// amendment (m).5, `reserved::extensions_admissible`). An extension is a runtime, and a commit
-/// is a checksum of its whole tree, so an equal commit is identical code. `Err` when
-/// `<root>/runtime` cannot be listed: a caller admits no extension then (fail closed); an entry
-/// below it that cannot be read is a deployment that is not there.
-pub fn deployed_runtimes(root: &Path) -> std::io::Result<BTreeSet<(String, String)>> {
-    let dir = root.join("runtime");
+/// Every complete deployment of the refs of `kind` (`app` or `runtime`) of the installation at
+/// `root`, whatever its arch and branch (`<root>/<kind>/<id>/<arch>/<branch>/<commit>/` with its
+/// `deploy` file), as `(id, commit, its folder)`. `Err` when `<root>/<kind>` cannot be listed; an
+/// entry below it that cannot be read is a deployment that is not there.
+fn complete_deployments(
+    root: &Path,
+    kind: &str,
+) -> std::io::Result<Vec<(String, String, PathBuf)>> {
+    let dir = root.join(kind);
     std::fs::read_dir(&dir)?;
-    let mut out = BTreeSet::new();
+    let mut out = Vec::new();
     for id in subdirs(&dir) {
         for arch in subdirs(&dir.join(&id)) {
             for branch in subdirs(&dir.join(&id).join(&arch)) {
                 let branch_dir = dir.join(&id).join(&arch).join(&branch);
-                out.extend(deployed_commits(&branch_dir).map(|c| (id.clone(), c)));
+                for commit in deployed_commits(&branch_dir) {
+                    let folder = branch_dir.join(&commit);
+                    out.push((id.clone(), commit, folder));
+                }
             }
         }
     }
     Ok(out)
+}
+
+/// Every runtime of the installation at `root` with each commit it has completely deployed, as
+/// `(id, commit)` ([`complete_deployments`]): what an instance's `runtime-extensions` and
+/// `app-extensions` are compared with (ADR-048 A15 amendment (m).5 and ADR-053,
+/// `reserved::extensions_admissible`). An extension is a runtime, the extensions an app's own
+/// extension point mounts included, and a commit is a checksum of its whole tree, so an equal
+/// commit is identical code. `Err` when `<root>/runtime` cannot be listed: a caller admits no
+/// extension then (fail closed).
+pub fn deployed_runtimes(root: &Path) -> std::io::Result<BTreeSet<(String, String)>> {
+    Ok(complete_deployments(root, "runtime")?
+        .into_iter()
+        .map(|(id, commit, _)| (id, commit))
+        .collect())
+}
+
+/// Every app of the installation at `root` with the folder of each deployment it has completely
+/// deployed (its `metadata` is there), as `(id, folder)` ([`complete_deployments`]): where the
+/// manager door's admission reads which apps declare an extension point (ADR-053,
+/// `reserved::ImageExtensions::read`). `Err` when `<root>/app` cannot be listed (fail closed).
+pub fn deployed_apps(root: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+    Ok(complete_deployments(root, "app")?
+        .into_iter()
+        .map(|(id, _, folder)| (id, folder))
+        .collect())
 }
 
 /// `app/<name>` (or `runtime/<name>`) for every ref under `dir`, then the deployments of each.
@@ -419,6 +448,52 @@ mod tests {
         assert!(deployed_runtimes(dir.path()).is_err(), "no runtime/");
         std::fs::create_dir_all(dir.path().join("runtime")).unwrap();
         assert_eq!(deployed_runtimes(dir.path()).unwrap(), BTreeSet::new());
+    }
+
+    // `deployed_apps`: where the admission reads which apps declare an extension point.
+
+    #[test]
+    fn deployed_apps_lists_each_complete_deployment_by_id_and_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        deploy(root, "org.ruyaos.RomManager", "aaaa");
+        deploy(root, "org.ruyaos.RomManager", "bbbb");
+        deploy(root, "org.example.Racer", "cccc");
+        // A runtime, a half-finished deployment and a hidden checkout are no app's deployment.
+        deploy_in(root, "runtime", "org.ruyaos.Platform", "dddd");
+        std::fs::create_dir_all(root.join("app/org.example.Racer/x86_64/stable/eeee/files"))
+            .unwrap();
+        deploy(root, "org.example.Racer", ".ffff-AbC123");
+        let mut got = deployed_apps(root).unwrap();
+        got.sort();
+        let folder =
+            |id: &str, commit: &str| root.join("app").join(id).join("x86_64/stable").join(commit);
+        assert_eq!(
+            got,
+            [
+                (
+                    "org.example.Racer".to_owned(),
+                    folder("org.example.Racer", "cccc")
+                ),
+                (
+                    "org.ruyaos.RomManager".to_owned(),
+                    folder("org.ruyaos.RomManager", "aaaa")
+                ),
+                (
+                    "org.ruyaos.RomManager".to_owned(),
+                    folder("org.ruyaos.RomManager", "bbbb")
+                ),
+            ]
+        );
+        assert!(deployed_apps(&root.join("nothing-here")).is_err());
+        let runtimes_only = tempfile::tempdir().unwrap();
+        deploy_in(
+            runtimes_only.path(),
+            "runtime",
+            "org.ruyaos.Platform",
+            "dddd",
+        );
+        assert!(deployed_apps(runtimes_only.path()).is_err(), "no app/");
     }
 
     #[test]
