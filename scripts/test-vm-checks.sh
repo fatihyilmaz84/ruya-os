@@ -4816,8 +4816,8 @@ if tool == "busctl":
     def var(sig, value):
         return {"type": sig, "data": value}
     if "monitor" in args and "ScanFinished" in line:
-        # RUY-1745: a ScanFinished per scan the check makes (scan-1 to scan-3), at once.
-        for n in (1, 2, 2, 3) if "scan_twice" in bugs else (1, 2, 3):
+        # RUY-1745: a ScanFinished per scan the check makes (scan-1 to scan-4), at once.
+        for n in (1, 2, 2, 3, 4) if "scan_twice" in bugs else (1, 2, 3, 4):
             print(json.dumps({"type": "signal", "member": "ScanFinished", "payload": var("s", ["scan-%d" % n])}))
         sys.exit(0)
     if "monitor" in args:
@@ -4923,6 +4923,18 @@ if tool == "busctl":
         elif rest[1] != "stick-1" or (scan is not None and scan not in held):
             print('ss "not-found" ""')
         else:
+            if scan is not None:
+                # RUY-1745: the import of a scan takes it; with `systems` ["gb"] the index gains the gb entry
+                # alone (import_every: every group of the drive, as an import that ignored `systems`).
+                open(held_p, "w").write(" ".join(h for h in held if h != scan))
+                ip = os.path.join(rt, "state", "index.json")
+                doc = json.load(open(ip, encoding="utf-8"))
+                one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
+                                                 "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
+                doc["entries"].append(one("f" * 32, "gb", "game.gb"))
+                if "import_every" in bugs:
+                    doc["entries"].append(one("f" * 31 + "e", "nes", "good.nes"))
+                json.dump(doc, open(ip, "w", encoding="utf-8"))
             print('ss "ok" "job-1"')
     elif member in ("ListJobs", "CancelJob", "ImportAvailable") and who == "ruya-platform" and "platform_jobs_denied" in bugs:
         print(denied)
@@ -5508,10 +5520,12 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
     "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
     "PASS: the m3u is incomplete, named by its stem and its missing disc" "PASS: the scan staged nothing and wrote nothing of the collection" \
-    "PASS: a second Scan replaces the first" "PASS: CancelScan of the held scan is ok" "PASS: a cancelled scan is not-found" \
+    "PASS: a second Scan replaces the first" "PASS: Import of the scan with systems [gb] answers ok and a job id" \
+    "PASS: its job finished ok in its copy phase" "PASS: the index gains exactly the gb entry, nothing of the other groups" \
+    "PASS: the import took the scan" "PASS: CancelScan of the held scan is ok" "PASS: a cancelled scan is not-found" \
     "PASS: CancelScan of a dropped scan is not-found" "PASS: the unplug drops the held scan" "PASS: the stick is mounted again" \
     "PASS: Import of the dropped scan is not-found" "PASS: ScanFinished came once for scan-1" "PASS: ScanFinished came once for scan-2" \
-    "PASS: ScanFinished came once for scan-3" "ALL CHECKS PASSED"; do
+    "PASS: ScanFinished came once for scan-3" "PASS: ScanFinished came once for scan-4" "ALL CHECKS PASSED"; do
     expect_contains "roms scan: $want" "$out" "$want"
 done
 expect_lacks "roms scan: no FAIL when all is well" "$out" "FAIL"
@@ -5532,7 +5546,7 @@ for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_di
     "scan_order:FAIL: its rows: nes, snes, gb" "scan_path:FAIL: the m3u is incomplete" "scan_staged_bus:FAIL: the scan changed what gamedata writes" \
     "scan_keeps:FAIL: a second Scan replaces the first" "cancel_keeps:FAIL: a cancelled scan is not-found" \
     "unplug_keeps:FAIL: the unplug drops the held scan" "unplug_keeps:FAIL: Import of the dropped scan is not-found" \
-    "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'"; do
+    "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'" "import_every:FAIL: the index gains exactly the gb entry"; do
     out="$(FAKE_BUG="${case%%:*}" roms scan)"
     rm -rf "$rt/romstage"
     expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"

@@ -70,7 +70,8 @@
 #            "" (the cue) in that order, the m3u incomplete by its stem and its missing disc; no job folder in the
 #            staging folder, and the bytes of the staging folder and the collection, the index, the job table and
 #            pending.json unchanged (the service's writable places: /var as a whole moves with the journal); a second
-#            Scan replaces the first (not-found); CancelScan drops the held scan (ok, then not-found); the stick
+#            Scan replaces the first (not-found); Import of that second scan with `systems` ["gb"] ends ok and the
+#            index gains exactly the gb entry (deleted again), the scan taken (not-found); CancelScan drops the held scan (ok, then not-found); the stick
 #            unmounted under the service (an unplug, as root) drops a third scan (ScanResult not-found), and once it
 #            is mounted again Import of that scan is not-found; busctl monitor saw ScanFinished once per scan
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
@@ -914,6 +915,18 @@ scan_wait() {
     done
     echo "$out"
 }
+# index_entries: "<id> <system or -> <member names, comma-separated>" per entry of the index, sorted.
+index_entries() {
+    python3 -I -c '
+import json, sys
+try:
+    entries = json.load(open(sys.argv[1], encoding="utf-8"))["entries"]
+except (OSError, ValueError, KeyError):
+    entries = []
+for e in sorted(entries, key=lambda e: e["id"]):
+    print(e["id"], e["system"] or "-", ",".join(m["name"] for m in e["members"]))
+' "$index" 2>&1 | tr -d '\r'
+}
 # What a scan never changes (A16 point 2), of the service's writable places: the staging folder's entries and its
 # bytes, the collection's bytes, the index, the job table and pending.json. Its state folder also takes the
 # identification tables a restarted service may fetch meanwhile, so it is not measured whole.
@@ -925,7 +938,7 @@ gamedata_writes() {
 
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
 check_scan_bus() {
-    local stick vid mp dir out before after mon signals s1 s2 s3 n src cue_bytes want i
+    local stick vid mp dir out before after mon signals s1 s2 s3 s4 n src cue_bytes want i job added
     echo "--- scan over the bus: GameData1.Scan of a USB stick (RUY-1745)"
     platform_denied "${scan_members[@]}"
     stick="$(import_stick)"
@@ -967,20 +980,34 @@ check_scan_bus() {
     s2="$(scan_as_shell "$vid")"
     expect "a second Scan replaces the first: ScanResult of the first is not-found" "$(shell_call ScanResult s "$s1")" '"not-found"'
     scan_wait "$s2" >/dev/null
-    expect "CancelScan of the held scan is ok" "$(shell_call CancelScan s "$s2")" '^s "ok"$'
-    expect "a cancelled scan is not-found" "$(shell_call ScanResult s "$s2")" '"not-found"'
-    expect "CancelScan of a dropped scan is not-found" "$(shell_call CancelScan s "$s2")" '^s "not-found"$'
+    # Import of the scan with the gb group alone chosen (A16 point 6): the index gains its gb entry and nothing else.
+    before="$(index_entries)"
+    out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s2" systems as 1 gb)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    if [ -n "$job" ]; then pass "Import of the scan with systems [gb] answers ok and a job id"; else bad "Import of the scan with systems [gb]: '$out'"; fi
+    expect "its job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
+    added="$(index_entries | grep -vxF -f <(echo "$before"))"
+    echo "$added" | sed 's/^/    added: /'
+    expect "the index gains exactly the gb entry, nothing of the other groups" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^gb game\.gb;$'
+    # shellcheck disable=SC2046 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    expect "the import took the scan: ScanResult is not-found" "$(shell_call ScanResult s "$s2")" '"not-found"'
     s3="$(scan_as_shell "$vid")"
     scan_wait "$s3" >/dev/null
+    expect "CancelScan of the held scan is ok" "$(shell_call CancelScan s "$s3")" '^s "ok"$'
+    expect "a cancelled scan is not-found" "$(shell_call ScanResult s "$s3")" '"not-found"'
+    expect "CancelScan of a dropped scan is not-found" "$(shell_call CancelScan s "$s3")" '^s "not-found"$'
+    s4="$(scan_as_shell "$vid")"
+    scan_wait "$s4" >/dev/null
     rm -rf "$dir"; sync
     # The unplug: the stick unmounted under the service (as root); Devices1 no longer lists it mounted.
     src="$(findmnt -n -o SOURCE,FSTYPE,OPTIONS --target "$mp" 2>&1 | tr -d '\r' | tail -1)"
     if umount "$mp"; then
         for i in $(seq 1 "$imp_tries"); do
-            case "$(shell_call ScanResult s "$s3")" in *'"not-found"'*) break ;; esac
+            case "$(shell_call ScanResult s "$s4")" in *'"not-found"'*) break ;; esac
             sleep "$imp_pause"
         done
-        expect "the unplug drops the held scan: ScanResult is not-found" "$(shell_call ScanResult s "$s3")" '"not-found"'
+        expect "the unplug drops the held scan: ScanResult is not-found" "$(shell_call ScanResult s "$s4")" '"not-found"'
         # Mounted again as it was (source, file system, options), so Import finds the volume and only the scan is gone.
         # shellcheck disable=SC2086 # source, type and options, split on purpose
         set -- $src
@@ -988,13 +1015,13 @@ check_scan_bus() {
         if mount -t "$2" -o "$3" "$1" "$mp"; then
             for i in $(seq 1 "$imp_tries"); do [ -n "$(import_stick)" ] && break; sleep "$imp_pause"; done
             if [ -n "$(import_stick)" ]; then pass "the stick is mounted again"; else bad "Devices1 does not list the stick again after the mount"; fi
-            expect "Import of the dropped scan is not-found" "$(shell_call Import 'ssa{sv}' "$vid" check 1 scan s "$s3")" '^ss "not-found" ""$'
+            expect "Import of the dropped scan is not-found" "$(shell_call Import 'ssa{sv}' "$vid" check 1 scan s "$s4")" '^ss "not-found" ""$'
         else bad "the stick is not mounted again ($src): attach it again before the next run"; fi
     else bad "cannot unmount the stick at $mp (the unplug case)"; fi
     sleep "$imp_pause"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     out="$(bus_json "$scan_signals_of" < "$signals")"
-    for i in "$s1" "$s2" "$s3"; do
+    for i in "$s1" "$s2" "$s3" "$s4"; do
         n="$(echo "$out" | grep -cx "FINISHED $i")"
         if [ -n "$i" ] && [ "$n" = 1 ]; then pass "ScanFinished came once for $i"; else bad "ScanFinished came $n times for '$i'"; fi
     done
@@ -1035,6 +1062,18 @@ for owner, rec in jobs:
         print(owner, get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
               "mine" if "mine" in rec else "no-mine")
 '
+# job_wait <job>: its ListJobs line ($import_job_of) once it finished, or the last one after $imp_tries polls
+# (nothing without a job).
+job_wait() {
+    local i state=""
+    [ -n "$1" ] || return 0
+    for i in $(seq 1 "$imp_tries"); do
+        state="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$import_job_of" "$1")"
+        case "$state" in *" finished "*) break ;; esac
+        sleep "$imp_pause"
+    done
+    echo "$state"
+}
 # The signals busctl monitor wrote (one JSON object a line): "ENTRIES <added ids, space-separated>" per
 # EntriesChanged and "JOB <owner> <id> <state> <status>" per JobChanged.
 import_signals_of='
@@ -1090,14 +1129,7 @@ check_import_bus() {
     out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" check 0)"
     expect "ruya-shell's Import answers ok with a job id" "$out" '^ss "ok" "job-[0-9]+"$'
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
-    state=""
-    if [ -n "$job" ]; then
-        for i in $(seq 1 "$imp_tries"); do
-            state="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$import_job_of" "$job")"
-            case "$state" in *" finished "*) break ;; esac
-            sleep "$imp_pause"
-        done
-    fi
+    state="$(job_wait "$job")"
     sleep "$imp_pause"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     echo "    ListJobs: ${state:-no record of $job}"

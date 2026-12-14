@@ -8,7 +8,7 @@
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
 //!    `ruya-romimport`'s socket is made and the request (wire version 2: an import of the groups
-//!    `Import`'s `systems` chose, every group without it, [`HelperRun::wanted`]; ADR-048 A16 point
+//!    `Import`'s `systems` chose, every group without it: [`run`]'s `wanted`; ADR-048 A16 point
 //!    6) sent with two descriptors, the drive's folder and the job's
 //!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
 //!    `failed`: each `problem` counted on the job, `progress` its `bytes_done`, each `entry` a set
@@ -17,7 +17,7 @@
 //!    refuses (`no-systems` too: the helper cannot read systems.toml, an image fault the player
 //!    cannot mend) or stops answering for [`WAIT`] is `helper-failed`.
 //! 3. **The mover** (phase `copy`): `mover::import` copies the sets in under the changes' lock and
-//!    writes the index once (an entry of a group not chosen is its `not-chosen`); each refused set's problem is counted on the job, the added ids go
+//!    writes the index once (an entry of a group not chosen, the same `wanted`, is its `not-chosen`); each refused set's problem is counted on the job, the added ids go
 //!    out in `EntriesChanged`.
 //! 4. The job's staging folder is removed, whatever happened; the job ends `ok` (also when some
 //!    sets were refused: their problems are on it) or as above.
@@ -231,15 +231,17 @@ pub trait ImportIo {
     type Conn: Exchange;
     /// The bytes free on /var for the service (`mover::free_bytes` of the collection).
     fn free_bytes(&self) -> io::Result<u64>;
-    /// Make the job's staging folder, connect to the helper and send the request with the drive's
+    /// Make the job's staging folder, connect to the helper and send `request` with the drive's
     /// and the folder's descriptors; `control` gets what ends the wait for the helper.
-    fn open(&mut self, control: &Control) -> io::Result<Self::Conn>;
-    /// `mover::import` of `entries`, every added entry's `added` being `added`.
+    fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<Self::Conn>;
+    /// `mover::import` of `entries` for the groups of `wanted`, every added entry's `added` being
+    /// `added`.
     fn copy_in(
         &mut self,
         shared: &Shared,
         entries: &[StagedEntry],
         added: u64,
+        wanted: &Wanted,
     ) -> Result<Moved, Status>;
     /// `EntriesChanged` for the ids an import added.
     fn announce_added(&self, added: &[String]);
@@ -247,16 +249,19 @@ pub trait ImportIo {
     fn clean_up(&mut self);
 }
 
-/// Run the job `id` (module docs); `clock` is the time in Unix seconds.
+/// Run the job `id` (module docs) for the groups of `wanted`: the one value both the helper's
+/// request and the mover take, so neither can import a group the other was not asked for.
+/// `clock` is the time in Unix seconds.
 pub fn run<I: ImportIo>(
     io: &mut I,
     shared: &Shared,
     jobs: &Jobs,
-    id: &str,
-    control: &Control,
+    job: (&str, &Control),
+    wanted: &Wanted,
     clock: &dyn Fn() -> i64,
 ) {
-    let (status, reason) = steps(io, shared, jobs, id, control, clock);
+    let (id, control) = job;
+    let (status, reason) = steps(io, shared, jobs, job, wanted, clock);
     io.clean_up();
     control.on_cancel(None);
     jobs.finish(id, status, reason, clock());
@@ -266,8 +271,8 @@ fn steps<I: ImportIo>(
     io: &mut I,
     shared: &Shared,
     jobs: &Jobs,
-    id: &str,
-    control: &Control,
+    (id, control): (&str, &Control),
+    wanted: &Wanted,
     clock: &dyn Fn() -> i64,
 ) -> (&'static str, &'static str) {
     match io.free_bytes() {
@@ -281,7 +286,7 @@ fn steps<I: ImportIo>(
     if control.cancelled() {
         return (STATUS_CANCELLED, "");
     }
-    let mut conn = match io.open(control) {
+    let mut conn = match io.open(control, &wire::Request::Import(wanted.clone())) {
         Ok(conn) => conn,
         Err(e) => {
             eprintln!("ruya-gamedata: import {id}: the import helper is not reached: {e}");
@@ -331,7 +336,7 @@ fn steps<I: ImportIo>(
         job.bytes_total = total;
     });
     let added = u64::try_from(clock()).unwrap_or(0);
-    let moved = match io.copy_in(shared, &heard.entries, added) {
+    let moved = match io.copy_in(shared, &heard.entries, added, wanted) {
         Ok(moved) => moved,
         Err(_) => return (STATUS_FAILED, REASON_COLLECTION),
     };
@@ -359,8 +364,6 @@ pub struct HelperRun {
     /// The helper's uid: every staged file must be its.
     pub helper_uid: u32,
     pub added: Added,
-    /// The groups the import stages and copies (`Import`'s `systems`; `Wanted::Every` without).
-    pub wanted: Wanted,
 }
 
 /// What `announce_added` calls with the ids the mover added (`EntriesChanged`, in `dbus.rs`).
@@ -377,7 +380,7 @@ impl ImportIo for HelperRun {
     }
 
     #[cfg(target_os = "linux")]
-    fn open(&mut self, control: &Control) -> io::Result<Self::Conn> {
+    fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<Self::Conn> {
         use std::os::fd::AsFd as _;
         use std::path::Path;
         let stage = ruya_fs::Dir::open(&self.stage)?;
@@ -388,13 +391,13 @@ impl ImportIo for HelperRun {
         ask_helper(
             &self.socket,
             control,
-            &wire::Request::Import(self.wanted.clone()),
+            request,
             &[self.drive.as_fd(), folder.as_fd()],
         )
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn open(&mut self, _control: &Control) -> io::Result<Self::Conn> {
+    fn open(&mut self, _control: &Control, _request: &wire::Request) -> io::Result<Self::Conn> {
         Err(no_helper(&self.socket))
     }
 
@@ -404,6 +407,7 @@ impl ImportIo for HelperRun {
         shared: &Shared,
         entries: &[StagedEntry],
         added: u64,
+        wanted: &Wanted,
     ) -> Result<Moved, Status> {
         use crate::mover::{self, CollectionDir, Job, StageJob, StateDir};
         let opened = CollectionDir::open(&self.folders.collection).and_then(|fs| {
@@ -425,13 +429,19 @@ impl ImportIo for HelperRun {
             random: &mut mover::random_id_bytes,
             index_cap: crate::index::MAX_INDEX,
             added,
-            wanted: &self.wanted,
+            wanted,
         };
         mover::import(shared, &mut job, entries)
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn copy_in(&mut self, _: &Shared, _: &[StagedEntry], _: u64) -> Result<Moved, Status> {
+    fn copy_in(
+        &mut self,
+        _: &Shared,
+        _: &[StagedEntry],
+        _: u64,
+        _: &Wanted,
+    ) -> Result<Moved, Status> {
         Err(Status::Failed)
     }
 
@@ -689,7 +699,8 @@ pub(crate) mod tests {
                 Err(e) => Err(io::Error::new(e.kind(), "statvfs")),
             }
         }
-        fn open(&mut self, control: &Control) -> io::Result<FakeConn> {
+        fn open(&mut self, control: &Control, request: &wire::Request) -> io::Result<FakeConn> {
+            assert_eq!(request, &wire::Request::Import(Wanted::Every));
             self.opened = true;
             if self.open_fails {
                 return Err(io::ErrorKind::ConnectionRefused.into());
@@ -712,8 +723,10 @@ pub(crate) mod tests {
             _: &Shared,
             entries: &[StagedEntry],
             added: u64,
+            wanted: &Wanted,
         ) -> Result<Moved, Status> {
             assert_eq!(added, NOW as u64);
+            assert_eq!(wanted, &Wanted::Every);
             self.copied = Some(entries.len());
             self.moved.clone()
         }
@@ -735,7 +748,14 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
         let (id, control) = jobs.start("p1", "STICK", NOW).unwrap();
-        run(fake, &shared(), &jobs, &id, &control, &|| NOW);
+        run(
+            fake,
+            &shared(),
+            &jobs,
+            (&id, &control),
+            &Wanted::Every,
+            &|| NOW,
+        );
         assert!(
             fake.cleaned,
             "the staging folder is removed whatever happened"

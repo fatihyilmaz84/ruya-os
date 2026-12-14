@@ -20,7 +20,7 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::ident::{self, Tables};
-use crate::import::{self, HelperRun, ImportArgs};
+use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
@@ -237,6 +237,9 @@ impl GameDataIface {
             return Err(Status::InvalidArgument);
         }
         self.read()?.index()?;
+        // Only a read: an Import whose job starts while this Scan asks Devices1 still runs beside
+        // the scan (accepted, RUY-1745 review: both only read the drive, and the job table's
+        // `start` refuses a second job).
         if self.jobs.busy()? {
             return Err(Status::Busy);
         }
@@ -528,9 +531,9 @@ fn open_volume<'a>(
     Ok((found, drive, helper_uid))
 }
 
-/// Start an import of the volume `id` of `volumes` for `owner` (`open_volume`), then its job's
-/// thread (`import::run`); a `scan` in `args` is dropped once the job started (A16 point 6).
-/// Blocking (the bus method runs it off the executor).
+/// Start an import of the volume `id` of `volumes` for `owner` (`open_volume`), then
+/// [`launch_import`] over the helper ([`HelperRun`]). Blocking (the bus method runs it off the
+/// executor).
 fn start_import(
     start: ImportStart,
     volumes: &[Volume],
@@ -540,53 +543,91 @@ fn start_import(
 ) -> Result<String, Status> {
     let (found, drive, helper_uid) =
         open_volume("Import", &start.places, &start.folders, volumes, id)?;
-    let (job, control) = start.jobs.start(owner, &found.title(), now_secs())?;
+    let connection = start.connection;
+    let (places, folders) = (start.places, start.folders);
+    let launched = launch_import(
+        &start.jobs,
+        &start.scans,
+        &start.shared,
+        (id, owner, &found.title()),
+        args,
+        move |job| HelperRun {
+            drive,
+            stage: places.stage,
+            job: job.to_owned(),
+            socket: places.socket,
+            folders,
+            helper_uid,
+            added: Box::new(
+                move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
+                    Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
+                        &emitter,
+                        added,
+                        &[],
+                        &[],
+                    )),
+                    Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
+                },
+            ),
+        },
+    );
+    launched.map(|(job, _)| job)
+}
+
+/// An import once its volume is open, `what` being (volume id, owner, the job's title): the held
+/// `scan` of `args` is taken first, so one dropped since `import_check` (a new Scan or an unplug
+/// while Devices1 was asked) is `NotFound` and no job starts (A16 point 7); then the job starts and
+/// runs on its own thread over the `io` made for its id (`import::run`), for exactly
+/// `args.wanted`, the groups the helper is asked for and the mover takes. A job refused after the
+/// take (two imports at once, both past `import_check`'s read of the table: accepted, as both
+/// checks only read) leaves the scan taken: the shell scans again. The thread's handle (tests
+/// wait on it).
+fn launch_import<I: ImportIo + Send + 'static>(
+    jobs: &Arc<Jobs>,
+    scans: &Scans,
+    shared: &Arc<Shared>,
+    (volume, owner, title): (&str, &str, &str),
+    args: ImportArgs,
+    io: impl FnOnce(&str) -> I,
+) -> Result<(String, std::thread::JoinHandle<()>), Status> {
     if let Some(scan) = &args.scan {
-        // Checked before Devices1 was asked; a scan dropped since (an unplug, a new Scan) leaves
-        // nothing to consume, and the import is still of the groups it was asked for.
-        if let Err(status) = start.scans.claim(scan, id, true, Instant::now()) {
+        if let Err(status) = scans.claim(scan, volume, true, Instant::now()) {
             eprintln!(
-                "ruya-gamedata: Import: scan {scan} was no longer held ({})",
+                "ruya-gamedata: Import: scan {scan} is no longer held ({})",
                 status.as_str()
             );
+            return Err(Status::NotFound);
         }
     }
-    let connection = start.connection;
-    let mut run = HelperRun {
-        drive,
-        stage: start.places.stage,
-        job: job.clone(),
-        socket: start.places.socket,
-        folders: start.folders,
-        helper_uid,
-        wanted: args.wanted,
-        added: Box::new(
-            move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
-                Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
-                    &emitter,
-                    added,
-                    &[],
-                    &[],
-                )),
-                Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
-            },
-        ),
-    };
-    let (jobs, shared, id) = (Arc::clone(&start.jobs), start.shared, job.clone());
+    let (job, control) = jobs.start(owner, title, now_secs())?;
+    let mut run = io(&job);
+    let (jobs_run, shared, id) = (Arc::clone(jobs), Arc::clone(shared), job.clone());
+    let wanted = args.wanted;
     let spawned = std::thread::Builder::new()
         .name("import".into())
-        .spawn(move || import::run(&mut run, &shared, &jobs, &id, &control, &now_secs));
-    if let Err(e) = spawned {
-        eprintln!("ruya-gamedata: Import: the job's thread does not start: {e}");
-        start.jobs.finish(
-            &job,
-            ruya_jobs::record::STATUS_FAILED,
-            REASON_HELPER,
-            now_secs(),
-        );
-        return Err(Status::Failed);
+        .spawn(move || {
+            import::run(
+                &mut run,
+                &shared,
+                &jobs_run,
+                (&id, &control),
+                &wanted,
+                &now_secs,
+            )
+        });
+    match spawned {
+        Ok(handle) => Ok((job, handle)),
+        Err(e) => {
+            eprintln!("ruya-gamedata: Import: the job's thread does not start: {e}");
+            jobs.finish(
+                &job,
+                ruya_jobs::record::STATUS_FAILED,
+                REASON_HELPER,
+                now_secs(),
+            );
+            Err(Status::Failed)
+        }
     }
-    Ok(job)
 }
 
 /// What a scan's start needs off the bus's executor.
@@ -1136,5 +1177,198 @@ mod tests {
         ] {
             assert_eq!(fix_of(&bad), Err(Status::InvalidArgument), "{bad:?}");
         }
+    }
+
+    use ruya_romimport_wire::wire::Wanted;
+
+    /// The helper's side of an import (RUY-1745): the request it was sent, and what it then sends,
+    /// staged in `world`'s staging folder; the mover runs over `world`.
+    struct ImportByScan {
+        world: Arc<std::sync::Mutex<crate::mover::tests::World>>,
+        asked: Arc<std::sync::Mutex<Option<ruya_romimport_wire::wire::Request>>>,
+        messages: Vec<std::io::Result<Vec<u8>>>,
+    }
+
+    impl ImportIo for ImportByScan {
+        type Conn = crate::import::tests::FakeConn;
+        fn free_bytes(&self) -> std::io::Result<u64> {
+            Ok(10 << 30)
+        }
+        fn open(
+            &mut self,
+            _: &crate::jobs::Control,
+            request: &ruya_romimport_wire::wire::Request,
+        ) -> std::io::Result<Self::Conn> {
+            *self.asked.lock().unwrap() = Some(request.clone());
+            Ok(crate::import::tests::FakeConn(
+                std::mem::take(&mut self.messages).into(),
+            ))
+        }
+        fn copy_in(
+            &mut self,
+            _: &Shared,
+            entries: &[crate::mover::StagedEntry],
+            _: u64,
+            wanted: &Wanted,
+        ) -> Result<crate::mover::Moved, Status> {
+            let mut world = self.world.lock().unwrap();
+            world.wanted = wanted.clone();
+            world.run(entries)
+        }
+        fn announce_added(&self, _: &[String]) {}
+        fn clean_up(&mut self) {}
+    }
+
+    /// An entry as the helper sends it of files staged in `world` (`members`: name and bytes).
+    fn helper_entry(
+        world: &mut crate::mover::tests::World,
+        kind: ruya_romimport_wire::wire::EntryKind,
+        primary: u16,
+        members: &[(&str, &[u8])],
+    ) -> std::io::Result<Vec<u8>> {
+        use ruya_romimport_wire::wire::{self, Entry, Member, Message};
+        let members = members
+            .iter()
+            .map(|(name, bytes)| {
+                let staged = world.stage.put(name, bytes);
+                let mut sha1 = [0u8; 20];
+                for (n, b) in sha1.iter_mut().enumerate() {
+                    *b = u8::from_str_radix(&staged.sha1[2 * n..2 * n + 2], 16).unwrap();
+                }
+                Member {
+                    staged: staged.staged,
+                    name: staged.name,
+                    size: staged.size,
+                    hashes: ruya_romimport_wire::Hashes {
+                        sha1,
+                        crc32: 0,
+                        md5: [0; 16],
+                    },
+                }
+            })
+            .collect();
+        Ok(wire::encode(&Message::Entry(Entry {
+            kind,
+            path: "x".into(),
+            inner: String::new(),
+            primary,
+            discs: 1,
+            members,
+        })))
+    }
+
+    /// RUY-1745 (A16 point 6), the path the bus method takes: Import's `args` {scan, systems}
+    /// parsed by `import_check`, the job launched (`launch_import`, as `start_import` does), the
+    /// helper asked for exactly the chosen groups, and the mover adding only those, even when the
+    /// helper sends a group that was not chosen. A scan dropped after `import_check` (a new Scan
+    /// while Devices1 is asked) is `NotFound` and starts no job.
+    #[test]
+    fn an_import_of_a_scan_asks_for_and_adds_only_the_chosen_systems() {
+        use crate::mover::tests::World;
+        use ruya_romimport_wire::wire::{self, EntryKind, Message, Request};
+        use zbus::zvariant::{OwnedValue, Value};
+        let state = tempfile::tempdir().unwrap();
+        let iface = GameDataIface::new(
+            Collection::new(
+                crate::mover::tests::systems(),
+                Ok(crate::index::Index::default()),
+            ),
+            ViewOpener::new(std::path::Path::new("/nonexistent")),
+            crate::settings::SettingsStore::load(crate::settings::SettingsFile::in_state(
+                state.path(),
+            )),
+            Box::new(|| Ok(5 << 30)),
+            Folders {
+                collection: state.path().join("roms"),
+                state: state.path().to_owned(),
+            },
+        );
+        let now = Instant::now();
+        let (scan, _) = iface.scans().start("v1", now).unwrap();
+        iface
+            .scans()
+            .finish(&scan, crate::scan::Summary::ended("ok", ""), now);
+        let args: HashMap<String, OwnedValue> = [
+            ("scan", Value::from(scan.clone())),
+            ("systems", Value::from(vec!["nes".to_owned()])),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
+        .collect();
+        let parsed = iface.import_check("v1", "p1", &args).unwrap();
+
+        let mut world = World::new();
+        let shared = Arc::clone(&world.collection);
+        let messages = vec![
+            helper_entry(&mut world, EntryKind::File, 0, &[("A.nes", b"rom")]),
+            helper_entry(
+                &mut world,
+                EntryKind::Cue,
+                1,
+                &[("B.cue", b"cue"), ("B.bin", b"track")],
+            ),
+            Ok(wire::encode(&Message::Done(wire::Done {
+                walked: 3,
+                entries: 2,
+                problems: 0,
+                bytes: 11,
+            }))),
+        ];
+        let world = Arc::new(std::sync::Mutex::new(world));
+        let asked = Arc::default();
+        let io = ImportByScan {
+            world: Arc::clone(&world),
+            asked: Arc::clone(&asked),
+            messages,
+        };
+        let (job, thread) = launch_import(
+            &iface.jobs(),
+            &iface.scans(),
+            &shared,
+            ("v1", "p1", "STICK"),
+            parsed,
+            |_| io,
+        )
+        .unwrap();
+        thread.join().unwrap();
+        assert_eq!(
+            *asked.lock().unwrap(),
+            Some(Request::Import(Wanted::Only(vec!["nes".into()]))),
+            "the helper is asked for the chosen systems only"
+        );
+        let record = iface.jobs().list().unwrap().into_iter().last().unwrap().1;
+        assert_eq!(<&str>::try_from(&*record["id"]).unwrap(), job);
+        assert_eq!(<&str>::try_from(&*record["status"]).unwrap(), "ok");
+        let index = world.lock().unwrap().reread();
+        let systems: Vec<String> = index.all().iter().map(|e| e.system.clone()).collect();
+        assert_eq!(systems, ["nes"], "the index gains the chosen group only");
+        assert_eq!(
+            iface.scan_result_reply(&scan).0,
+            "not-found",
+            "the import took the scan"
+        );
+
+        // A scan dropped after the checks, before the job: not-found, and no job starts.
+        let (first, _) = iface.scans().start("v1", now).unwrap();
+        iface
+            .scans()
+            .finish(&first, crate::scan::Summary::ended("ok", ""), now);
+        let args: HashMap<String, OwnedValue> = [("scan", Value::from(first.clone()))]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
+            .collect();
+        let parsed = iface.import_check("v1", "p1", &args).unwrap();
+        iface.scans().start("v1", now).unwrap();
+        let jobs_before = iface.jobs().list().unwrap().len();
+        let refused = launch_import(
+            &iface.jobs(),
+            &iface.scans(),
+            &shared,
+            ("v1", "p1", "STICK"),
+            parsed,
+            |_| -> ImportByScan { unreachable!("no job starts") },
+        );
+        assert_eq!(refused.err(), Some(Status::NotFound));
+        assert_eq!(iface.jobs().list().unwrap().len(), jobs_before);
     }
 }
