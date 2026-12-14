@@ -1503,16 +1503,14 @@ Priority=10"
     done
 
     echo "--- $image_app, launched through Session1"
+    # The launch's own folder, not a dead instance's (fp_launch_dir, RUY-1722).
+    before="$(fp_instance_dir "$run_user/$(id -u "$user")" "$image_app")"
     out="$(launch "$image_app")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     if [ -z "$inst" ]; then
         bad "Launch of $image_app: $out"
     else
         ok "Launch $image_app: $inst"
-        n=0; dir=""
-        while [ -z "$dir" ] && [ "$n" -lt 30 ]; do
-            dir="$(fp_instance_dir "$run_user/$(id -u "$user")" "$image_app")"
-            [ -n "$dir" ] || { sleep 1; n=$((n + 1)); }
-        done
+        dir="$(fp_launch_dir "$run_user/$(id -u "$user")" "$image_app" "$before" 30)"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
         else
@@ -1536,6 +1534,12 @@ Priority=10"
             while [ -z "$cpid" ] && [ "$n" -lt 10 ]; do
                 cpid="$(fp_child_pid "$dir")"
                 [ -n "$cpid" ] || { sleep 1; n=$((n + 1)); }
+            done
+            # bwrap writes the child's pid before the child has moved into the sandbox's root: wait for the file
+            # while the process lives (RUY-1722), at most 10 s.
+            n=0
+            while [ -n "$cpid" ] && [ -d "$proc/$cpid" ] && [ ! -e "$proc/$cpid/root/app/ruyaos/qml/RuyaKit/qmldir" ] && [ "$n" -lt 10 ]; do
+                sleep 1; n=$((n + 1))
             done
             [ -n "$cpid" ] && [ -e "$proc/$cpid/root/app/ruyaos/qml/RuyaKit/qmldir" ] \
                 && ok "/app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid ${cpid:-?})" \
@@ -1609,14 +1613,16 @@ image_ext_clean() {
     if [ -f "$image_conf_saved" ]; then cat "$image_conf_saved" > "$image_conf" && rm -f "$image_conf_saved"; fi
 }
 # A fake $shadow_ext_ref with the marker, from a repository of its own through the check's remote, installed into /var
-# (imageinst, manage); image_ext_clean removes it.
+# (imageinst, manage); image_ext_clean removes it. A runtime's build directory holds its files in usr/ (what
+# `build-export --runtime` exports as the ref's files/; it refuses a folder without usr/ and one without files/ as not
+# initialized, RUY-1722). Every step writes to ext-install.log, whose tail the callers print on a failure.
 image_ext_install() {
-    rm -rf "$work/ext" "$work/ext-repo"; mkdir -p "$work/ext/files" "$work/ext/var"
-    echo marker > "$work/ext/files/$shadow_marker"
+    rm -rf "$work/ext" "$work/ext-repo"; mkdir -p "$work/ext/files" "$work/ext/usr" "$work/ext/var"
+    echo marker > "$work/ext/usr/$shadow_marker"
     printf '[Runtime]\nname=%s\n' "$shadow_ext" > "$work/ext/metadata"
-    flatpak build-export --runtime "$work/ext-repo" "$work/ext" f44 >/dev/null 2>&1 \
-        && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/ext-repo" >/dev/null 2>&1 \
-        && flatpak install --system -y --noninteractive "$remote" "$shadow_ext_ref" >"$work/ext-install.log" 2>&1
+    flatpak build-export --runtime "$work/ext-repo" "$work/ext" f44 >"$work/ext-install.log" 2>&1 \
+        && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/ext-repo" >>"$work/ext-install.log" 2>&1 \
+        && flatpak install --system -y --noninteractive "$remote" "$shadow_ext_ref" >>"$work/ext-install.log" 2>&1
 }
 # The conf with the installation below the default one (Priority=-1, the control that can see a shadow); the shipped conf
 # is kept beside it and image_ext_clean writes it back.
@@ -1731,14 +1737,7 @@ mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""
 mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
 # mg_instance <uid> <app id> <a folder it must not be>: the newest running instance's folder of the app once it is
 # another than $3 and its sandbox's process is known (up to $mg_wait s); nothing when none came.
-mg_instance() {
-    local n=0 dir
-    while [ "$n" -lt "$mg_wait" ]; do
-        dir="$(fp_instance_dir "$run_user/$1" "$2")"
-        if [ -n "$dir" ] && [ "$dir" != "$3" ] && [ -n "$(fp_child_pid "$dir")" ]; then echo "$dir"; return 0; fi
-        sleep 1; n=$((n + 1))
-    done
-}
+mg_instance() { fp_launch_dir "$run_user/$1" "$2" "$3" "$mg_wait" child; }
 mg_scope() { echo "app-flatpak-$(fp_info_key "$1/info" Application name)-$(basename "$1").scope"; }
 # mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as its sandbox's DBUS_<bus>_BUS_ADDRESS names
 # it, through /proc/<pid>/root. Nothing and 1 when its process is gone (no child pid, or an environ that cannot be read:

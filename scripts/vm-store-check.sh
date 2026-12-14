@@ -107,9 +107,9 @@ EOF
       sed 1d "$work/fut/files/share/metainfo/$fut.metainfo.xml"; echo '</components>'; }         | gzip -9n > "$work/fut/files/share/app-info/xmls/$fut.xml.gz"
     flatpak build-finish --command=hello "$work/fut" || return 1
     flatpak build-export $sign "$work/repo" "$work/fut" stable || return 1
-    # The reserved runtime and its app (RUY-1668): one tiny file each.
-    mkdir -p "$work/rrt/files" "$work/rrt/var" "$work/rapp/files/bin" "$work/rapp/var"
-    echo reserved > "$work/rrt/files/ruyaos-reserved-marker"
+    # The reserved runtime and its app (RUY-1668): one tiny file each (a runtime's in usr/, as $rt's, RUY-1722).
+    mkdir -p "$work/rrt/files" "$work/rrt/usr" "$work/rrt/var" "$work/rapp/files/bin" "$work/rapp/var"
+    echo reserved > "$work/rrt/usr/ruyaos-reserved-marker"
     printf '[Runtime]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\n' "$rrt" "$rrt" "$rrt" > "$work/rrt/metadata"
     flatpak build-export --runtime $sign "$work/repo" "$work/rrt" stable || return 1
     printf '#!/bin/sh\necho hello\n' > "$work/rapp/files/bin/hello"; chmod 755 "$work/rapp/files/bin/hello"

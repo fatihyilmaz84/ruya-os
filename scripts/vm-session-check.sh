@@ -28,7 +28,8 @@
 # that id through Session1 and reads the instance's record (lib/vm-flatpak-rt.sh, fp_*): PASS when its app-path is
 # below the image installation's app/<id>/ (the image's copy runs, not the one in /var), the fixture's marker file was
 # never written, and Library1's ListItems holds the id once, with the image copy's title (the Name= of its exported desktop entry, as Library1 reads it; dup_listed). Removes the
-# fixture and its remote at the end; the image's app is never touched.
+# fixture, every other test app of this script (display's included: they share the runtime) and the remote at the end;
+# the image's app is never touched.
 # `kill` (RUY-736) runs a test app that ignores SIGTERM (it and a child it forks): Stop leaves it running,
 # Kill ends it within 2 s with AppExited "killed" (no "Failed to kill unit" line: the gone unit is not
 # named), Kill is refused while nobody is signed in, and without Kill the 30 s backstop ends it (about
@@ -1430,18 +1431,16 @@ duplicate-id)
     flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
     flatpak install --system -y --noninteractive "$remote" "$rt" "$image_app" >/tmp/ruya-flatpak-install.log 2>&1 \
         && ok "$image_app installed in /var as well (a fixture, marker file $ran)" \
-        || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the /var copy failed"; drop_test_apps "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1; exit 1; }
+        || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the /var copy failed"; drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1; exit 1; }
     flatpak info --system "$image_app" >/dev/null 2>&1 && flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 \
         && ok "both installations hold $image_app" || bad "the id is not held by both installations: nothing to decide between"
     rm -f "$ran"
+    # The launch's own folder, not a dead instance's (fp_launch_dir, RUY-1722).
+    before="$(fp_instance_dir "$rundir" "$image_app")"
     out="$(launch "$image_app" "$pid")"; inst="$(echo "$out" | unit_of)"
     if [ -n "$inst" ]; then
         ok "Launch $image_app: $inst"
-        n=0; dir=""
-        while [ -z "$dir" ] && [ "$n" -lt 30 ]; do
-            dir="$(fp_instance_dir "$rundir" "$image_app")"
-            [ -n "$dir" ] || { sleep 1; n=$((n + 1)); }
-        done
+        dir="$(fp_launch_dir "$rundir" "$image_app" "$before" 30)"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $rundir/.flatpak in 30 s (the app ended first? ruya-session: $(journalctl -u ruya-session -b --no-pager -o cat -n 3 | tr '\n' ' '))"
         else
@@ -1467,7 +1466,8 @@ duplicate-id)
     done
     [ "$verdict" = PASS ] && ok "ListItems holds flatpak:$image_app once, titled '$image_title' (the image copy's name)" || bad "ListItems: ${verdict#FAIL: }"
 
-    drop_test_apps "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    # A full cleanup, as every mode that removes $rt: `display` leaves its app on that runtime (RUY-1722).
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 && ok "the image's copy of $image_app is still there" || bad "$image_app is gone from the image's installation"
     rm -rf "$work"
     ;;
