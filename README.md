@@ -2,42 +2,44 @@
 
 An immutable, Fedora-bootc-based console OS for living-room PCs. It boots straight into a controller-first, cinematic Qt Quick shell for apps, media and games. Free and open source ([LICENSE.md](LICENSE.md)).
 
-**Status:** Phase 0–2. Not usable yet. Live progress is on the board in [docs/STATUS.md](docs/STATUS.md).
+**Status:** in development, not released and not ready for daily use. The platform boots, updates and rolls back in a VM and on a test machine, and the shell, profiles, devices, store, Steam, `.play` game packages and the ROM door are built to different degrees. The phase plan with its exit criteria is in [docs/specs/00-overview.md](docs/specs/00-overview.md) section 6. Work is tracked in a ticket system (Paper Plane, project `RUY`), not in the repository: the old `docs/STATUS*.md` and `docs/tasks/` are a frozen archive.
+
+## What is in the repository
 
 | Path | What |
 |---|---|
-| `docs/STATUS.md` | Progress board, blockers, session log |
-| `docs/LEAD.md`, `docs/LEAD-NOTES.md` | How AI sessions are organised (Opus lead, Sonnet builders), and the lead's handoff notes |
-| `docs/tasks/` | Work items with acceptance criteria |
-| `docs/specs/` | The specs. Start with [00-overview](docs/specs/00-overview.md), which holds the decisions (ADRs) |
-| `docs/dev-setup.md` | Host setup, build/run/test, update drills |
-| `docs/developers/` | **Build for RuyaOS:** the developer guide for people who make games and apps (start at its [README](docs/developers/README.md)), with a sample game in `samples/hello-game/` |
-| `CLAUDE.md` | Rules for AI contributors (also read by humans) |
-| `api/dbus/` | D-Bus contracts between the shell and services |
-| `shell/` | `ruya-shell`: Qt 6 / QML console UI, with Qt Quick tests in `shell/tests/` |
-| `services/` | Rust services: `ruya-inputd` (Ruya Input: pads, routing, virtual pads), `ruya-profiles` (profiles/PINs) |
-| `image/` | bootc Containerfile, build steps, rootfs overlay |
-| `scripts/` | `dev.ps1` (Windows dev loop); build, disk image, VM and smoke test (Linux) |
-| `docs/REVIEW.md`, `docs/archive/` | Review of the original research docs |
+| `docs/specs/` | The specs. Start with [00-overview](docs/specs/00-overview.md): product, roadmap and the decisions (ADRs). Platform and image `01`, shell UX `02`, services and apps `03`, design system `04`, `.play` packages `05` |
+| `docs/developers/` | **Build for RuyaOS:** the developer guide for people who make games and apps (start at its [README](docs/developers/README.md)), with samples in `samples/` (`hello-game`, `hello-play-native`, `hello-play-wine`, `chip8`, `rom-reader` and more) |
+| `docs/design/` | Versioned copies of the Claude Design canvases the shell screens are drawn on ([README](docs/design/README.md)) |
+| `docs/dev-setup.md` | Host setup, build, run, test, VM checks and update drills |
+| `docs/LEAD.md`, `docs/LEAD-NOTES.md` | How the AI sessions are organised and the lead's handoff notes |
+| `CLAUDE.md` | Rules for AI contributors (also read by humans); area rules in `shell/`, `services/` and `image/` |
+| `api/dbus/` | The D-Bus contracts between the shell, the services and apps |
+| `shell/` | `ruya-shell`: Qt 6 / QML console UI, with Qt Quick tests in `shell/tests/` and the app kit in `shell/kit/` |
+| `services/` | Rust services and libraries (Cargo workspace): profiles, session, input, library, store, update, game data, the `Platform1` door for apps and more |
+| `image/` | bootc Containerfile, build steps, rootfs overlay, Flatpak and system data |
+| `samples/` | Sample apps and games used by the developer guide and the tests |
+| `scripts/` | `dev.ps1` (the Windows dev loop), lints, and the image, disk, VM and smoke-test scripts (Linux) |
 
-**How development runs:** AI sessions, each started with one sentence (details in [docs/LEAD.md](docs/LEAD.md)):
+## How development runs
 
-| Session | Model | Prompt | How often |
-|---|---|---|---|
-| Builder | Sonnet | `Do the next task from docs/STATUS.md, following CLAUDE.md.` | Repeatedly, one task each |
-| Lead | Opus | `Run a lead session following docs/LEAD.md.` | Every 3–5 builder tasks, or when a builder asks for it |
+Development is done by AI sessions under one owner, each with a role: a lead (plans, reviews, merges), builders (one ticket each, in their own git worktree) and reviewers. The rules, the lead procedure and the quality gates are in [CLAUDE.md](CLAUDE.md) and [docs/LEAD.md](docs/LEAD.md). Human contributors should read `CLAUDE.md` too: the commit format, the tests that must pass and the security invariants apply to everyone.
 
-Run one session at a time.
+## Build and run
 
-**Windows dev loop** (Qt 6.10.3 MSVC + VS 2026; setup in `docs/dev-setup.md`):
+**Windows dev loop** (Qt 6.10.3 MSVC and Visual Studio; setup in `docs/dev-setup.md`):
 
 ```powershell
-.\scripts\dev.ps1 test    # everything that must pass before a commit
+.\scripts\dev.ps1 test    # everything that must pass before a commit; ends with ALL GREEN
 .\scripts\dev.ps1 run     # the shell in a window, with mock services
 ```
 
-**Image** (Linux / Podman Machine):
+**Image** (Linux or Podman Machine):
 
 ```bash
 scripts/build.sh && scripts/make-disk.sh qcow2 && scripts/run-vm.sh
 ```
+
+## Licence
+
+See [LICENSE.md](LICENSE.md): it lists the licence of each part of the repository, with the texts in `LICENSES/`.

@@ -888,6 +888,83 @@ m. **Extension points the image does not own** (*Accepted (architect, 2026-12-11
    5. **Admission checks the extensions** (A15.5, defence in depth; RUY-1673). Every `runtime-extensions` entry of the `[Instance]` must name a ref deployed in the ruyaos installation at exactly the recorded commit (read from `/usr/lib/ruyaos/flatpak`, unprivileged) or match a `flathub` line. Otherwise admission refuses. One parser and predicate in `ruya_flatpak`. **As built (RUY-1673):** `ruya_flatpak::reserved::extensions_admissible`, called by the manager door's key rule (`roms_manage::instance_keys_refusal`, refusal key `runtime-extensions`); `identity.rs` reads the raw key with the others. The record is taken in the form of `flatpak-run.c` `add_extension_args`, `<id>=<commit>` joined by `;`, `local` for an unmaintained extension (refused: no checksum); the form on the image is vm pending (imageinst logs it raw and judges it with `--check-instance`). An empty value passes (no extension). The installation's deployments (`installation::deployed_runtimes`) and `reserved-refs` are read once at the service's start (`/usr` does not change while the system runs); either unreadable, admission refuses every manager app. Only `runtime-extensions` is checked, as decided here; `app-extensions` is not.
    If NVIDIA userspace ever ships in the image as an extension, that is a new decision (RUY-1674 measures what happens today).
 
+**A16. The import preview: a scan that stages nothing** (answers RUY-1739; amends A11.4, A11.6, A12.6 and GameData1 `Import`; wins where they differ). *Accepted (architect, 2026-12-14)*
+
+1. **A scan is not a job.** The shell gets a preview from `Scan(volume) -> (s, scan)`, `ScanResult(scan) -> (s, a{sv}, aa{sv}, aa{sv})`, `CancelScan(scan) -> s` and the signal `ScanFinished(scan s)`. All three methods are `org.ruyaos.Caller` "shell", so lint rule 7 keeps them out of every `method_callers` list, and no `service_signals` entry names ScanFinished. A scan lives in memory only: it is never in the job table, `ListJobs`, `JobChanged` or Downloads. It is persisted nowhere and its ids are `scan-<n>`.
+2. **What a scan reads.** The helper (wire v2, op 2 `scan`, one fd: the drive's folder) walks the drive within A11.5's limits. It reads the bytes of each set descriptor (at most MAX_DESCRIPTOR) and recognises the sets with sets.rs, as an import does. Of an archive it reads only the header (the zip end record and central directory, header7z), plus the bytes of any descriptor in it, which go to memory only. It copies, hashes and stages nothing, and gamedata writes nothing to /var. A11.4's single pass still holds for the import: every data byte is read once. The scan reads only the metadata, the descriptors and the archive headers, and the import reads them again. A limit an archive header shows (too many entries, a dictionary, encryption, a declared size over the cap) counts as a problem. Damage and the ratio limits are found only by the import, on the bytes it writes.
+3. **Not a game (amends A11.6).** systems.toml gains a top-level `disc_images = ["bin", "iso", "img", "chd"]` (the builder checks this list against the cores). A set (cue, gdi, m3u) is always a game. A loose file, or an archive member, whose extension no system lists and that is not in `disc_images` is **not a game**: it is never staged and never becomes an entry, only counted. NeedsSystem is left for disc images and for extensions several systems share (pbp). One function in ruya-systems decides the group of an entry: a system id, "" or not-a-game. The helper reads systems.toml through ruya-systems and uses that function for the scan and for the staging filter. The mover uses it in check_form and refuses with `not-a-game` what the helper should have dropped.
+4. **Duplicates are predicted, not decided.** A scanned entry counts as "already in your library" when an index entry of the same group has the same (name, size) multiset of members. For a single file, a member of an entry of that group with the same name and size is enough. The prediction is not hashed. The mover's sha1 rule still decides, and duplicates inside the drive are not predicted. The XML says the counts are a prediction, and the job's outcome is the truth.
+5. **Sets are one entry everywhere.** `games` counts a set once, `multi_disc` counts the entries with more than one disc, and `bytes` sums all members. A set with a missing member is not an entry: it counts in `incomplete` and is named by its descriptor's stem and its missing members' file names. These are names only, never a path.
+6. **Import takes `scan` and `systems`.** `systems` (1 to the number of systems in systems.toml + 1 distinct ids, "" included) needs `scan`. The helper stages only the entries of the wanted groups. It opens an archive only when its header lists a member of a wanted group or a descriptor, and removes the archive's other members as it already removes unkept files. The mover refuses an entry outside `systems` (`not-chosen`). With no args the import takes every group, as before. `location` stays planned (RUY-1420).
+7. **A drive that changes.** One scan is held at a time; a new Scan replaces the old one. The scan is dropped when CancelScan or an Import that names it consumes it, when Devices1 stops listing its volume as removable and mounted, 15 min after it ended, and when the service stops. A dropped scan answers `not-found` in ScanResult and in Import's `scan`, and the shell shows "The drive was unplugged." Only ruya-shell's udisks mount can change a mounted drive and nothing writes to it, so there is no content fingerprint: unplugging is the only staleness the service tracks.
+8. **Cancelling and contention.** CancelScan shuts down the helper connection the way CancelJob does. Scan answers `busy` while an import job runs. ScanFinished is sent once for every scan that stops running, whatever the reason.
+9. **Caps.** The records are bounded by construction: at most systems.toml's count + 1 ScanSystem rows, at most 16 ScanIncomplete rows of at most 4 names each, and the full counts in the Scan record. A11's cap of 500 records does not apply.
+10. **ADR-020 (6) is unchanged.** Scan is the first read of a drive. Only the shell calls it, from the open import sheet. ImportAvailable still opens nothing. StartImport counts as the player's action only because the manager door admits first-party apps in front of the active profile (A12.2.3, A15). If admission ever widens, the sheet must wait for a press before it scans.
+11. **Checks.** The contract test covers the methods and the three records (assert_record_served). In a helper host test, the scan never calls Stage::create. A ruya-systems test runs the group function over the image's systems.toml. `vm-roms-check.sh scan` runs the scan on a real drive. RUY-1386 (the named problems of a job) is not answered here.
+
+XML, inserted before `Import` in `api/dbus/org.ruyaos.GameData1.xml`:
+
+```xml
+<!-- The import preview (ADR-048 A16). Shell only; a scan is not a job (never in ListJobs). The shell
+     scans `volume` (resolved exactly as Import: "not-found" for the same reasons) after the player
+     opened the import sheet (ADR-020 (6)): the helper walks the drive and reads set descriptors and
+     archive headers only; nothing is copied, hashed or staged and /var is not written. Answers at once
+     with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
+     is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
+     removable and mounted, 15 minutes after it ended, and when the service stops.
+     Statuses: "ok", "invalid-argument" (the volume as Import), "not-found", "busy" (an import job
+     runs), "failed" (the helper's user does not exist, the scan's thread did not start). -->
+<method name="Scan">
+  <annotation name="org.ruyaos.Caller" value="shell"/>
+  <arg name="volume" type="s" direction="in"/>
+  <arg name="status" type="s" direction="out"/>
+  <arg name="scan" type="s" direction="out"/>
+</method>
+<!-- What the scan found: a PREDICTION of the import (duplicates by member names and sizes, archive
+     sizes as their headers declare; the job decides). A set is one game.
+     Scan record (a{sv}), keys:
+       state       s  "running" or "finished"
+       status      s  "" while it runs, then "ok", "failed" or "cancelled"
+       reason      s  why it ended "failed": "drive-unreadable", "helper-failed" or "bad-archive"; "" otherwise
+       files       u  regular files the walk saw (hidden ones aside)
+       folders     u  folders the walk saw, the root aside
+       games       u  entries the import would add, each set once
+       bytes       t  the bytes of their members
+       duplicates  u  entries already in the collection (same group, same member names and sizes)
+       not_games   u  files that are not games (A16 point 3), on the drive or in an archive
+       incomplete  u  sets with a missing member (skipped)
+       problems    u  everything else the import would refuse that the scan can see
+     ScanSystem record (a{sv}), keys:
+       system      s  a systems.toml id; "" for the entries that need a system
+       games       u  its entries, each set once
+       multi_disc  u  of them, those with more than one disc
+       bytes       t  the bytes of their members
+     One per group with a game, systems.toml's order, "" last.
+     ScanIncomplete record (a{sv}), keys:
+       title       s  the set descriptor's file stem
+       missing     as the file names of its missing members, at most 4
+     At most 16, in the walk's order. While running: the Scan record only, its counts 0.
+     Statuses: "ok", "not-found" (no scan held has that id). -->
+<method name="ScanResult">
+  <annotation name="org.ruyaos.Caller" value="shell"/>
+  <arg name="scan" type="s" direction="in"/>
+  <arg name="status" type="s" direction="out"/>
+  <arg name="result" type="a{sv}" direction="out"/>
+  <arg name="systems" type="aa{sv}" direction="out"/>
+  <arg name="incomplete" type="aa{sv}" direction="out"/>
+</method>
+<!-- Stops a running scan (the helper's connection is closed) and drops it. Statuses: "ok", "not-found". -->
+<method name="CancelScan">
+  <annotation name="org.ruyaos.Caller" value="shell"/>
+  <arg name="scan" type="s" direction="in"/>
+  <arg name="status" type="s" direction="out"/>
+</method>
+<!-- A scan stopped running (any reason); read it with ScanResult ("not-found": it was dropped). -->
+<signal name="ScanFinished"><arg name="scan" type="s"/></signal>
+```
+
+In the Import comment, `args` becomes: `scan s` (a held scan of this volume that ended "ok"; the import is of what it previewed and the scan is dropped; a scan that is not held or not "ok" is "not-found", one of another volume "invalid-argument") and `systems as` (needs `scan`; 1 to N+1 distinct systems.toml ids or ""; only those groups are staged and copied). No args: every group. Any other key, `location` included, is "invalid-argument". The header comment adds Scan, ScanResult and CancelScan to the list of shell-only methods.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
