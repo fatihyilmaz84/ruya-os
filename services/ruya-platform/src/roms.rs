@@ -642,8 +642,9 @@ pub enum Notice {
     },
     /// `Manage.AccessRequested`, to the shell.
     Requested(Pending),
-    /// `Manage.AccessClosed(request, reason)`, to the shell: a request it was shown ended, by its
-    /// answer or otherwise.
+    /// `Manage.AccessClosed(request, reason)`, to the shell: a request it was shown ended other
+    /// than by its own answer (which it hears as the method's reply). A late shell answer for it
+    /// is then `invalid-argument` and changes nothing, counts nothing.
     Closed { request: String, by: EndedBy },
     /// `HeldChanged`, unicast to `names`, the instance's connections: a launch record bound to it
     /// after its first call gave it its ROM ([`grant_launch`]), or the launch's end took it

@@ -116,11 +116,13 @@
     "saved"             NotifyLifecycle "stopping": the instance called SaveDone
     "timeout"           NotifyLifecycle "stopping": the deadline passed without a SaveDone
     "cancelled"         RomAccessResponse (ADR-048 A11) and ManageResponse (A12): a request ended
-                        without access or without being carried out, for any reason the app is
-                        not told apart (the player cancelled or chose Don't
-                        allow, a stored no, no match and the player imported none, the instance's
-                        earlier refusals, the app's CancelRomAccess, the instance ended, the time
-                        ran out)
+                        without access or without being carried out: the player cancelled or
+                        chose Don't allow, a stored no, no match and the player imported none,
+                        the instance's earlier refusals, the app's CancelRomAccess, the instance
+                        ended, the time ran out, or the app's profile left the active seat (a
+                        profile switch or a lock: an app that asks again then gets "not-allowed"
+                        until its profile is back). It is not the player's refusal unless the
+                        player was asked: an app must not store it as one
     "busy"              the ROM doors: the instance has a request open already on Roms or
                         RomsManage, or an OpenRom in flight
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
@@ -204,9 +206,11 @@
          unset asks the player. "pick" always opens the picker. One request per instance at a
          time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
          when the instance ends, or when the app's profile is no longer the active one (a switch
-         or a lock: the app is frozen, its request is not kept for later). After the player
-         cancelled or denied three requests of an instance, every further request of it ends as
-         cancelled at once; the ends above, which the console gives itself, never count. The
+         or a lock: the app is frozen, its request is not kept for later). After three requests
+         of an instance were cancelled or denied by an AnswerAccess (the player's through the
+         shell, or root's: for now root's counts too, RUY-1753), every further request of it
+         ends as cancelled at once; the ends above, which the console gives itself, never
+         count, nor does the app's own CancelRomAccess. The
          answer itself is one
          of "ok", "not-an-app", "invalid-argument",
          "not-allowed" (the app's profile is not the active one), "busy", "rate-limited",
@@ -222,8 +226,10 @@
 
     <!-- Ends the instance's own open request: it ends as cancelled (RomAccessResponse) and the
          shell closes its card. An id that is not an open request of this instance, unknown or
-         another's, is "not-allowed" alike. Allowed from a profile that is not the active one (the
-         app may still tidy up). "ok", "not-an-app", "invalid-argument", "not-allowed",
+         another's, is "not-allowed" alike, and so is a request the console already ended: once
+         the app's profile left the active seat its request is closed, so a CancelRomAccess from
+         then on is "not-allowed" (nothing is left to tidy up). "ok", "not-an-app",
+         "invalid-argument", "not-allowed",
          "rate-limited", "failed". -->
     <method name="CancelRomAccess">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
@@ -872,10 +878,13 @@
          checked with GameData1 (its system, and for "hash" its primary SHA-1 against the
          request's); empty for "system", "all", "deny" and "cancel". The app then hears
          RomAccessResponse: granted with those ids for "always" and "once", cancelled for "deny"
-         and "cancel". The answer: "ok", "invalid-argument" (an unknown request or one not
-         waiting for the player, another choice, ids that do not fit the scope or are not the
-         request's entries:
-         nothing is granted and the request stays open), "not-allowed" (the caller may not
+         and "cancel". A "deny" or "cancel" counts toward the instance's three refusals
+         (RequestRomAccess), root's as well as the shell's for now (RUY-1753). The answer: "ok",
+         "invalid-argument" (an unknown request or one not waiting for the player, another
+         choice, ids that do not fit the scope or are not the request's entries: nothing is
+         granted and the request stays open; a late answer to a request that already ended,
+         by AccessClosed or a profile switch, is "invalid-argument" too and changes nothing,
+         counts nothing), "not-allowed" (the caller may not
          manage), "limit-reached" (an "always" was granted only this time: the store's caps, as
          SetPermission; or the instance holds as many ROMs as it may: the app hears "failed"),
          "failed" (GameData1 did not answer: the request stays open). -->

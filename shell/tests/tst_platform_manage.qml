@@ -26,8 +26,9 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
-            // First the facade's queue: locking answers every request still queued (its reply would
-            // reach the next test's spy), so nothing may be queued when the profiles are reset.
+            // First the facade's queue and the mock's requests: locking closes every open request
+            // (the mock follows the active profile as the service does, and its ManageClosed would
+            // reach the next test), so nothing may be open when the profiles are reset.
             Platform.mockReset()
             GameData.mockReset()
             total = Object.keys(GameData.mockEntries()).length
@@ -55,6 +56,18 @@ Item {
 
         function noCurrent() {
             return Object.keys(Platform.manageRequest).length === 0
+        }
+
+        // The current request ("" for none) right after the facade handled the active profile's
+        // change that `step` makes, before the service's (the mock's) close can arrive: connected
+        // after the facade's own handler, so it runs after it.
+        function currentAtSwitch(step) {
+            let seen = null
+            const look = () => { if (seen === null) seen = Platform.manageRequest.request || "" }
+            Profiles.activeProfileChanged.connect(look)
+            step()
+            Profiles.activeProfileChanged.disconnect(look)
+            return seen
         }
 
         // The answers were sent and the service's replies are in (a reply landing in the next test
@@ -103,20 +116,26 @@ Item {
             verify(noCurrent(), "no card for a request nobody may confirm")
         }
 
-        function test_another_profiles_request_is_answered_not_allowed() {
+        // Another profile's request is neither shown nor answered: the service ends it (RUY-1720).
+        // The p1 request heard after it proves it was dealt with (signals arrive in order).
+        function test_another_profiles_request_is_neither_answered_nor_current() {
             signIn("p1", "1234")
-            const id = deleteRequest("p2", [e1], false)
-            waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).status, "not-allowed")
-            verify(noCurrent())
+            deleteRequest("p2", [e1], false)
+            const own = deleteRequest("p1", [e2], false)
+            waitCurrent(own)
+            compare(Platform.manageWaiting, 0, "p2's request is not queued")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing is answered")
         }
 
-        function test_a_request_while_nobody_is_signed_in_is_answered_not_allowed() {
+        // The service and the shell hear a sign-in at different moments: a request heard while the
+        // shell still saw nobody signed in is not answered, so the sign-in's read-back shows it.
+        function test_a_request_heard_before_the_sign_in_is_shown_at_the_sign_in() {
             const id = deleteRequest("p1", [e1], false)
-            waitAnswers(1)
-            compare(answer(0).status, "not-allowed")
-            verify(noCurrent())
+            signIn("p1", "1234")
+            waitCurrent(id)
+            compare(Platform.manageWaiting, 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing is answered")
         }
 
         function test_a_closed_request_goes_quietly() {
@@ -285,46 +304,76 @@ Item {
             compare(Object.keys(GameData.mockEntries()).length, tc.total, "nothing was deleted")
         }
 
-        // A profile switch freezes the old profile's apps, it does not end them: its request is
-        // answered at once, so it never holds the card (or the requests behind it).
-        function test_a_request_of_the_profile_that_left_is_answered_not_allowed() {
+        // A profile switch freezes the old profile's apps, it does not end them: the service closes
+        // its request (ManageClosed "profile"), the shell answers nothing and drops it, so it never
+        // holds the card (or the requests behind it).
+        function test_a_request_of_the_profile_that_left_is_dropped_unanswered() {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            signIn("p2")
-            waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).status, "not-allowed")
+            compare(currentAtSwitch(() => signIn("p2")), "", "it left the queue at the switch, before the service's close")
             tryVerify(() => noCurrent())
-            compare(GameData.mockCalls().length, 0, "nothing was deleted")
             compare(Platform.manageWaiting, 0)
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 0, "no not-allowed from the shell")
+            compare(GameData.mockCalls().length, 0, "nothing was deleted")
         }
 
-        function test_locking_answers_the_waiting_requests_not_allowed() {
+        function test_locking_drops_the_waiting_requests_unanswered() {
             signIn("p1", "1234")
             const first = deleteRequest("p1", [e1], false)
             const second = deleteRequest("p1", [e2], false)
             waitCurrent(first)
             tryCompare(Platform, "manageWaiting", 1)
-            Profiles.lock()
-            waitAnswers(2)
-            compare(answer(0).status, "not-allowed")
-            compare(answer(1).status, "not-allowed")
+            const current = currentAtSwitch(() => {
+                Profiles.lock()
+                tryCompare(Profiles, "activeProfile", "")
+            })
+            compare(current, "", "the lock emptied the queue at once")
             tryVerify(() => noCurrent())
+            compare(Platform.manageWaiting, 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing is answered")
+            compare(answeredSpy.count, 0)
         }
 
-        // The request whose delete runs is not answered by the switch: its answer is the delete's.
-        function test_a_switch_leaves_the_running_delete_to_its_answer() {
+        // RUY-1720: whichever comes first, the service's close or the shell's switch, the shell
+        // sends nothing, and the request does not come back when its profile signs in again.
+        function test_a_switch_answers_nothing_whichever_end_comes_first_data() {
+            return [{ tag: "the switch first", closeFirst: false }, { tag: "the close first", closeFirst: true }]
+        }
+
+        function test_a_switch_answers_nothing_whichever_end_comes_first(data) {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            if (data.closeFirst) {
+                Platform.mockCloseRequest(id, true, "profile")
+                tryVerify(() => noCurrent())
+            }
+            compare(currentAtSwitch(() => signIn("p2")), "", "not current once its profile left")
+            tryVerify(() => noCurrent())
+            signIn("p1", "1234")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            verify(noCurrent(), "the ended request is not read back")
+            compare(Platform.mockManageAnswers().length, 0, "the shell answered nothing")
+            compare(answeredSpy.count, 0)
+        }
+
+        // A switch while the delete runs: the switch answers nothing, the delete finishes, and the
+        // service's close (ManageClosed "profile") stands, so the delete's outcome is not sent
+        // either (the service would take it as a late answer to an ended request).
+        function test_a_switch_during_the_delete_lets_it_finish_and_answers_nothing() {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             GameData.mockReplyDelay(100)
             Platform.confirmManage()
             signIn("p2")
-            waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).status, "ok", "the delete's outcome, not not-allowed")
-            tryVerify(() => noCurrent())   // the service's reply too, before the next test clears the spy
+            tryVerify(() => noCurrent())
+            tryVerify(() => !Platform.manageBusy)
+            verify(Object.keys(GameData.mockEntries()).indexOf(e1) < 0, "the delete finished")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 0, "no not-allowed, and no outcome for an ended request")
         }
 
         function test_only_an_admin_who_asked_may_manage() {

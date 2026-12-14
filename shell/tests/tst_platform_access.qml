@@ -4,7 +4,7 @@ import RuyaShell
 
 // RUY-1737: the shell's side of the ROM door's requests (ADR-048 A11.3), on the mock backends:
 // AccessRequested and AccessClosed, ListAccessRequests read back, AnswerAccess and its statuses.
-// A request of another profile is cancelled at once and never shown.
+// A request of another profile is never shown and never answered: the service ends it (RUY-1720).
 // Mock profiles: p1 Player One (admin, PIN 1234), p2 Ada (standard, no PIN), p3 Sam (guest role).
 Item {
     id: host
@@ -28,8 +28,9 @@ Item {
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
-            // First the facade's queues: locking cancels every request still queued (its reply would
-            // reach the next test's spy), so nothing may be queued when the profiles are reset.
+            // First the facade's queues and the mock's requests: locking closes every open request
+            // (the mock follows the active profile as the service does, and its AccessClosed would
+            // reach the next test), so nothing may be open when the profiles are reset.
             Platform.mockReset()
             GameData.mockReset()
             Profiles.resetMockForTests("seeded")
@@ -63,6 +64,18 @@ Item {
 
         function noCurrent() {
             return Object.keys(Platform.accessRequest).length === 0
+        }
+
+        // The current request ("" for none) right after the facade handled the active profile's
+        // change that `step` makes, before the service's (the mock's) close can arrive: connected
+        // after the facade's own handler, so it runs after it.
+        function currentAtSwitch(step) {
+            let seen = null
+            const look = () => { if (seen === null) seen = Platform.accessRequest.request || "" }
+            Profiles.activeProfileChanged.connect(look)
+            step()
+            Profiles.activeProfileChanged.disconnect(look)
+            return seen
         }
 
         // The answers were sent and the service's replies are in (a reply landing in the next test
@@ -115,57 +128,88 @@ Item {
             compare(Platform.accessRequest.profile, "p3")
         }
 
-        // A security filter is not the card's job: the request of another profile never shows.
-        function test_another_profiles_request_is_cancelled_and_never_current() {
+        // A security filter is not the card's job: the request of another profile never shows, and
+        // the shell does not answer it either (the service ends it; RUY-1720). The p1 request heard
+        // after it proves it was dealt with (signals arrive in order).
+        function test_another_profiles_request_is_neither_answered_nor_current() {
             signIn("p1", "1234")
             const id = pick("p2", false)
-            waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).choice, "cancel")
-            compare(answer(0).ids.length, 0)
-            compare(answer(0).result, "ok")
-            verify(noCurrent())
-            compare(changedSpy.count, 0, "it was never the current request")
+            const own = pick("p1", false)
+            waitCurrent(own)
+            compare(Platform.accessWaiting, 0, "p2's request is not queued")
+            compare(changedSpy.count, 1, "it was never the current request")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
             compare(limitSpy.count, 0)
         }
 
-        function test_a_request_while_nobody_is_signed_in_is_cancelled() {
+        // The service and the shell hear a sign-in at different moments: a request heard while the
+        // shell still saw nobody signed in is not answered, so the sign-in's read-back shows it.
+        function test_a_request_heard_before_the_sign_in_is_shown_at_the_sign_in() {
             const id = pick("p1", false)
-            waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).choice, "cancel")
-            verify(noCurrent())
+            signIn("p1", "1234")
+            waitCurrent(id)
+            compare(Platform.accessWaiting, 0)
+            compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
         }
 
-        // A switch freezes the old profile's apps, it does not end them: their request is cancelled at
-        // once, and the new profile's request that was waiting becomes current.
-        function test_a_switch_cancels_the_profile_that_left_and_shows_the_next() {
+        // A switch freezes the old profile's apps, it does not end them: the service closes their
+        // requests (AccessClosed "profile"), the shell answers none of them, and the new profile's
+        // request that was waiting becomes current.
+        function test_a_switch_drops_the_profile_that_left_and_shows_the_next() {
             signIn("p1", "1234")
             const first = pick("p1", false)
             waitCurrent(first)
             const second = pick("p2", true)   // waits at the service for p2
-            signIn("p2")
-            tryVerify(() => Platform.accessRequest.request === second)
-            waitAnswers(1)
-            compare(answer(0).request, first)
-            compare(answer(0).choice, "cancel")
+            const current = currentAtSwitch(() => signIn("p2"))
+            compare(current, "", "p1's request left the queue at the switch, before the service's close")
+            waitCurrent(second)
             compare(Platform.accessRequest.profile, "p2")
             compare(Platform.accessWaiting, 0)
-            compare(Platform.mockAccessAnswers().length, 1, "the new profile's request is not answered")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockAccessAnswers().length, 0, "neither request is answered")
         }
 
-        function test_locking_cancels_the_waiting_requests() {
+        function test_locking_drops_the_waiting_requests_unanswered() {
             signIn("p1", "1234")
             const first = pick("p1", false)
             const second = access("p1", "all", {}, false)
             waitCurrent(first)
             tryCompare(Platform, "accessWaiting", 1)
-            Profiles.lock()
-            waitAnswers(2)
-            compare(answer(0).choice, "cancel")
-            compare(answer(1).choice, "cancel")
+            const current = currentAtSwitch(() => {
+                Profiles.lock()
+                tryCompare(Profiles, "activeProfile", "")
+            })
+            compare(current, "", "the lock emptied the queue at once")
             tryVerify(() => noCurrent())
             compare(Platform.accessWaiting, 0)
+            compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
+            compare(answeredSpy.count, 0)
+        }
+
+        // RUY-1720: whichever comes first, the service's close or the shell's switch, the shell
+        // sends nothing (an answer of its own would count as the player's refusal), and the request
+        // does not come back when its profile signs in again (the service ended it).
+        function test_a_switch_answers_nothing_whichever_end_comes_first_data() {
+            return [{ tag: "the switch first", closeFirst: false }, { tag: "the close first", closeFirst: true }]
+        }
+
+        function test_a_switch_answers_nothing_whichever_end_comes_first(data) {
+            signIn("p1", "1234")
+            const id = pick("p1", false)
+            waitCurrent(id)
+            if (data.closeFirst) {
+                Platform.mockCloseRequest(id, true, "profile")
+                tryVerify(() => noCurrent())
+            }
+            compare(currentAtSwitch(() => signIn("p2")), "", "not current once its profile left")
+            tryVerify(() => noCurrent())
+            signIn("p1", "1234")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            verify(noCurrent(), "the ended request is not read back")
+            compare(Platform.mockAccessAnswers().length, 0, "the shell answered nothing")
+            compare(answeredSpy.count, 0)
+            compare(limitSpy.count, 0)
         }
 
         // The request whose answer is on its way is not cancelled a second time by the switch.
@@ -241,14 +285,16 @@ Item {
             waitCurrent(id)
         }
 
-        // A request read back that is another profile's is cancelled like one that is heard.
-        function test_a_foreign_request_read_back_is_cancelled() {
-            const id = pick("p2", true)
+        // A request read back that is another profile's is dropped unanswered like one that is heard
+        // (the service lists none; the filter is the shell's defence).
+        function test_a_foreign_request_read_back_is_neither_answered_nor_current() {
             signIn("p1", "1234")
-            waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).choice, "cancel")
+            pick("p2", true)
+            Platform.refreshRequests()
+            tryVerify(() => Platform.mockPendingReplies() === 0)
             verify(noCurrent())
+            compare(changedSpy.count, 0, "it was never the current request")
+            compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
         }
 
         function test_a_request_heard_and_read_back_is_queued_once() {
@@ -386,32 +432,37 @@ Item {
 
         // The "failed" reply of an answer can come after a profile switch (the switch skipped the
         // request: its answer was on its way). The request is then another profile's: it is taken
-        // out and cancelled, never left current for the new profile's player to answer.
-        function test_a_failed_reply_after_a_switch_cancels_the_request_of_the_profile_that_left() {
+        // out unanswered (the service closes it), never left current for the new profile's player.
+        function test_a_failed_reply_after_a_switch_drops_the_request_of_the_profile_that_left() {
             signIn("p1", "1234")
             const id = pick("p1", false)
             waitCurrent(id)
             Platform.mockAccessFault("failed")
+            // The current request when the reply is handled: the service's close comes after it.
+            let atReply = null
+            const look = () => { atReply = Platform.accessRequest.request || "" }
+            Platform.accessAnswered.connect(look)
             Profiles.switchTo("p2", "")
             Platform.answerAccess("once", [e1])
             tryCompare(Profiles, "activeProfile", "p2")
-            waitAnswers(2)
+            waitAnswers(1)
+            Platform.accessAnswered.disconnect(look)
+            compare(atReply, "", "judged again at the failed reply and dropped")
             compare(answer(0).request, id)
             compare(answer(0).choice, "once")
-            compare(answer(1).request, id)
-            compare(answer(1).choice, "cancel")
-            compare(answer(1).ids.length, 0)
+            compare(answeredSpy.signalArguments[0][2], "failed")
             verify(noCurrent(), "p1's request is not p2's to answer")
             Platform.answerAccess("always", [])
-            compare(Platform.mockAccessAnswers().length, 2, "nothing is left to answer")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockAccessAnswers().length, 1, "no cancel of the shell's own, nothing left to answer")
         }
 
-        // A "failed" the shell got for its own cancel (a request of another profile) is retried by the
-        // next read-back, not left open for its 600 s.
-        function test_a_failed_cancel_of_a_foreign_request_is_retried_at_the_next_read_back() {
+        // A "failed" the shell got for its own cancel (a request the card cannot show) is retried by
+        // the next read-back, not left open for its 600 s.
+        function test_a_failed_cancel_of_an_unshowable_request_is_retried_at_the_next_read_back() {
             signIn("p1", "1234")
             Platform.mockAccessFault("failed")
-            const id = pick("p2", true)
+            const id = access("p1", "play", { system: "snes" }, true)
             Platform.refreshRequests()
             waitAnswers(1)
             compare(answeredSpy.signalArguments[0][2], "failed")
@@ -419,6 +470,7 @@ Item {
             Platform.refreshRequests()
             waitAnswers(2)
             compare(answer(1).request, id)
+            compare(answer(1).choice, "cancel")
             compare(answer(1).result, "ok")
             verify(noCurrent())
         }
