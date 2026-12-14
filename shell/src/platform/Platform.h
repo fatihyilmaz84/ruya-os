@@ -226,7 +226,11 @@ private:
     std::unique_ptr<PlatformBackend> m_backend;
     RequestBook<ManageEntry> m_manage; // the first of its queue is `manageRequest`
     RequestBook<AccessEntry> m_access; // the first of its queue is `accessRequest`
-    QString m_busyRequest;             // the request whose delete is running
+    // The arrival numbers (`seq`) of both doors' requests: one counter, so the card host compares a
+    // manage request with a ROM request and shows the oldest first (RUY-1736). It goes on counting
+    // across mockReset().
+    quint64 m_seq = 0;
+    QString m_busyRequest;            // the request whose delete is running
     quint64 m_deleteCall = 0;
     QPointer<QQmlEngine> m_engine; // where the Profiles singleton is found (set by create())
     QVariantList m_capabilities;

@@ -10,7 +10,8 @@
 // the one shown; the requests dealt with, so each is answered once and a read-back that lists one
 // again does not bring it back; and what each answer said while its reply has not come.
 //
-// `Entry` has `info.request` (its id) and `seq` (its arrival number, from nextSeq()).
+// `Entry` has `info.request` (its id) and `seq` (its arrival number). The numbers come from one
+// counter of Platform's for both books, so the card host can show the oldest request of either door.
 template<typename Entry>
 class RequestBook
 {
@@ -41,9 +42,7 @@ public:
     // The service did not take an answer and keeps the request open: it may be answered again.
     void forget(const QString &request) { m_handled.removeAll(request); }
 
-    quint64 nextSeq() { return ++m_seq; }
-
-    // Drops the queue and what was remembered (tests only). The arrival numbers go on counting.
+    // Drops the queue and what was remembered (tests only).
     void clear()
     {
         queue.clear();
@@ -55,5 +54,4 @@ private:
     static constexpr qsizetype MaxRemembered = 256;
 
     QStringList m_handled; // newest last
-    quint64 m_seq = 0;
 };

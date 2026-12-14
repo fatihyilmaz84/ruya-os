@@ -42,7 +42,7 @@ Reads, for every admitted manager:
 
 Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match, a system or a title, one at a time; `busy` while an import runs) and `org.ruyaos.Platform1.RomsManage.SetSetting`.
 
-Requests, which return `ok` and a request id at once; the shell shows its own sheet over the frozen app, acts itself and answers with `org.ruyaos.Platform1.RomsManage.ManageResponse`, sent to the calling instance alone:
+Requests, which return `ok` and a request id at once; the shell shows its own card or sheet over your app, acts itself and answers with `org.ruyaos.Platform1.RomsManage.ManageResponse`, sent to the calling instance alone. Your app is **not frozen** while the card is up: it keeps running, but it gets no keys and its controllers stay idle until the card closes, so do not wait on input meanwhile. The card shows only while your app is the one in front; while it is not (the Hub is open, a game or another app is in front) the request waits, and it shows when your app is in front again (the Delete card is built; the import sheet is planned, RUY-1740). A refusal is not shown by the shell: word the outcome yourself from the response.
 
 - `org.ruyaos.Platform1.RomsManage.Delete` (an admin's): the player confirms; the entries leave the collection.
 - `org.ruyaos.Platform1.RomsManage.StartImport` (anyone admitted): the shell's import sheet; the response carries the import job's id when one started.

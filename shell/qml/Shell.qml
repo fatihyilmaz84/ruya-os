@@ -417,6 +417,8 @@ FocusScope {
             launchSplash.focusForceQuit()           // back from the Hub to a stuck close (RUY-736)
         else if (launchState || closeState)
             launchSplash.forceActiveFocus()         // input to the shell is locked while an app starts or closes
+        else if (romDoor.shown)
+            romDoor.focusCard()                     // a ROM door card over the app in front has the keys (RUY-1736)
         else if (focusedApp)
             focusedApp.forceActiveFocus()
         else if (pageOpen)
@@ -601,7 +603,8 @@ FocusScope {
         instance: root.quickMenuApp ? root.quickMenuApp.instance : ""
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
-        overlay: systemPanel.open || whosPlaying.pausing || modeConfirm.shown || IdleClock.covered
+        // A ROM door card over the app (RUY-1736) holds its pads too: the app is not frozen, but the card has the input.
+        overlay: systemPanel.open || whosPlaying.pausing || modeConfirm.shown || IdleClock.covered || romDoor.shown
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
         heldInFront: root.stopHeldInFront
@@ -2908,6 +2911,44 @@ FocusScope {
         onRollbackStarted: (appId, name, version) => root.rollbackStarted(appId, name, version)
         onRollbackFinished: (appId, status) => root.rollbackFinished(appId, status)
     }
+
+    // The ROM door's cards (RUY-1736, ADR-048 A12.4): a manager app's delete request is asked over that app, only
+    // while it is the app in front. The host is read in one place each: the input route, the hint bar, focusCurrent()
+    // and modalShown().
+    RomDoorHost {
+        id: romDoor
+        objectName: "romDoor"
+        parent: modalLayer
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        u: root.u
+        canShowFor: appId => root.romDoorFront(appId)
+        titleOf: appId => root.titleOfApp(appId)
+        guideKey: key => root.isGuideKey(key)
+        // The card went away: the focus goes back to the app (or what is on top now) unless something took it
+        // (the Hub, another modal).
+        onReleased: {
+            const w = root.Window.window
+            const f = w ? w.activeFocusItem : null
+            if (!systemPanel.open && (f === null || f === root || (w && f === w.contentItem) || root.hasAncestor(f, romDoor)))
+                root.focusCurrent()
+        }
+    }
+    // The front-app rule of the ROM door (RUY-1736): a request of `appId` is shown only while that app's own window is
+    // in front for the signed-in profile, by the instance Session1 named for the window's process (a window that only
+    // calls itself by an app id gets no card: it could name itself after the ROM Manager), the app is not frozen,
+    // and no Hub, "Who's playing?", resolution or power question, screen saver, launch or close screen and no other
+    // modal is over it.
+    function romDoorFront(appId) {
+        if (!signedIn || !appOpen || !focusedApp || appId === "")
+            return false
+        const record = recordOf(focusedApp)
+        const front = quickMenuApp
+        if (!record || record.instance === "" || !front || front.instance !== record.instance)
+            return false
+        return front.appId === appId && !front.frozen && !systemPanel.open && !whosPlaying.pausing && !IdleClock.covered
+            && !modeConfirm.shown && !powerConfirm.shown && !launching && !closingScreen && !modalShown(romDoor)
+    }
     // While it is open its rows follow the item's state and the note follows the Store.
     Binding {
         target: optionsMenu
@@ -3069,6 +3110,8 @@ FocusScope {
             return powerConfirm.modalHints
         if (launching || closingScreen)
             return launchSplash.hints
+        if (romDoor.shown)                  // a ROM door card over the app in front (RUY-1736)
+            return romDoor.modalHints
         if (appOpen)
             return []
         const keyboard = activeItem as TextEntry     // Back deletes a letter or cancels: the keyboard says which

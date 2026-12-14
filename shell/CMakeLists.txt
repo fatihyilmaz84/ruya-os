@@ -240,6 +240,8 @@ qt_add_qml_module(ruyashell
         qml/PowerPage.qml
         qml/PowerConfirm.qml
         qml/UninstallConfirm.qml
+        qml/ManageConfirm.qml
+        qml/RomDoorHost.qml
         qml/HubPause.qml
         qml/QuickMenu.qml
         qml/HubGameCard.qml

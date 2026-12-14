@@ -182,6 +182,23 @@ Item {
             compare(answer(1).request, second)
         }
 
+        // RUY-1736: the card host shows the oldest request of either door, so both doors' requests
+        // are numbered by one counter (a per-door counter gave the first of each the same number).
+        function test_both_doors_number_their_requests_with_one_counter() {
+            signIn("p1", "1234")
+            const manage = deleteRequest("p1", [e1], false)
+            waitCurrent(manage)
+            const access = Platform.mockAccessRequest("p1", "org.example.Emu", "all", {})
+            tryVerify(() => Platform.accessRequest.request === access)
+            verify(Platform.accessRequest.seq > Platform.manageRequest.seq, "the ROM request came later")
+            const accessSeq = Platform.accessRequest.seq
+            Platform.cancelManage()
+            tryVerify(() => noCurrent())
+            const later = deleteRequest("p1", [e2], false)
+            waitCurrent(later)
+            verify(Platform.manageRequest.seq > accessSeq, "the next manage request is newer than the ROM one")
+        }
+
         function test_a_request_read_back_is_queued() {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e3], true)   // made while the shell was not running
