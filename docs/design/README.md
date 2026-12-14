@@ -77,3 +77,9 @@ a session without them asks the lead.
 
 A new canvas gets a new folder (lowercase kebab name from its title) and a
 row above.
+
+`scripts/lint-design-exports.ps1` (in `dev.ps1 docs` and `test`, and in CI)
+keeps this honest: it fails when a `claude.ai/artifact/<id>` URL in
+`docs/specs/*.md` has no row in the table, when a row's folder is missing or
+has no `canvas.json` or no `.dc.html` file, or when a folder here (apart from
+`ds/`) has no row.

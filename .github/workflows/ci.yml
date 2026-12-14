@@ -42,6 +42,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-ci-lines.ps1
           pwsh -NoProfile -File scripts/lint-ci-lines.ps1 -SelfTest
+      - name: Design export lint (a claude.ai canvas a spec cites is a committed export, RUY-1742)
+        run: |
+          pwsh -NoProfile -File scripts/lint-design-exports.ps1
+          pwsh -NoProfile -File scripts/lint-design-exports.ps1 -SelfTest
       - name: Toast title lint (a title that names a thing goes through showNamed, no full stop, RUY-1712)
         run: |
           pwsh -NoProfile -File scripts/lint-toast-titles.ps1
