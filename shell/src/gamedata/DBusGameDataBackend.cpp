@@ -7,6 +7,8 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 
+#include <utility>
+
 namespace {
 const QString Service = QStringLiteral("org.ruyaos.GameData1");
 const QString Path = QStringLiteral("/org/ruyaos/GameData1");
@@ -16,6 +18,20 @@ QDBusConnection chooseBus()
 {
     return qEnvironmentVariable("RUYA_DBUS") == QLatin1String("session") ? QDBusConnection::sessionBus()
                                                                           : QDBusConnection::systemBus();
+}
+
+// Sends `msg` and calls `done(status, reply)` when the reply is in: `status` is the reply's first
+// argument, or "failed" for an error or a reply that does not carry `values` values (statusOf).
+template<typename F>
+void ask(const QDBusConnection &bus, QObject *owner, const QDBusMessage &msg, int values, F &&done)
+{
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), owner);
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, owner,
+                     [values, done = std::forward<F>(done)](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        const QDBusMessage reply = w->reply();
+        done(ruya::dbus::statusOf(reply, values), reply);
+    });
 }
 } // namespace
 
@@ -29,11 +45,7 @@ void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Delete"));
     msg << ids;
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        const QString status = ruya::dbus::statusOf(reply, 2);
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
         QStringList removed;
         if (status == QLatin1String("ok"))
             removed = reply.arguments().at(1).toStringList();
@@ -45,11 +57,7 @@ void DBusGameDataBackend::countEntries(quint64 call, const QVariantMap &filter)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CountEntries"));
     msg << gameDataWireFilter(filter);
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        const QString status = ruya::dbus::statusOf(reply, 3);
+    ask(m_bus, this, msg, 3, [this, call](const QString &status, const QDBusMessage &reply) {
         if (status != QLatin1String("ok")) {
             emit countFinished(call, status, 0, 0);
             return;
@@ -62,11 +70,7 @@ void DBusGameDataBackend::listEntries(quint64 call, const QVariantMap &filter, q
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListEntries"));
     msg.setArguments(gameDataListArguments(filter, offset, limit));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        const QString status = ruya::dbus::statusOf(reply, 2);
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
         QList<QVariantMap> records;
         if (status == QLatin1String("ok"))
             records = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
@@ -77,11 +81,7 @@ void DBusGameDataBackend::listEntries(quint64 call, const QVariantMap &filter, q
 void DBusGameDataBackend::listSystems(quint64 call)
 {
     const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ManageSystems"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        const QDBusMessage reply = w->reply();
-        const QString status = ruya::dbus::statusOf(reply, 2);
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
         QList<QVariantMap> systems;
         if (status == QLatin1String("ok")) {
             // a(ssut): (id, display name, entries, bytes)
