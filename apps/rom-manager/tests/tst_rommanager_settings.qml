@@ -470,7 +470,9 @@ Item {
                 { name: "settings-standard", prepare: () => RomsManage.mockRole("standard"), act: true },
                 { name: "settings-refused", prepare: () => RomsManage.mockFail("SetSetting", "failed"), act: true },
                 // The focus on the last fact: the pane has scrolled, the Credits group and its note are in view.
-                { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true }
+                { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true },
+                // The focus on the dimmed delete row: the hint bar names Tabs only, no A (RUY-1734).
+                { name: "settings-delete", prepare: () => {}, act: false, onDelete: true, only1080: true }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
@@ -485,6 +487,11 @@ Item {
                         keyClick(Qt.Key_Return)
                         tryVerify(() => !app.page.settings.pending)
                         tryVerify(() => getSpy.count >= 1)
+                    }
+                    if (setup.onDelete) {
+                        keyClick(Qt.Key_Down)
+                        verify(child(app, "deleteArtworkRow").activeFocus)
+                        compare(hintTexts(app).join("|"), "Tabs")
                     }
                     if (setup.end) {
                         for (let i = 0; i < 4; ++i)
