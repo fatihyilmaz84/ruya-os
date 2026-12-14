@@ -10,7 +10,8 @@
 // cleared per profile. Answers asynchronously, like D-Bus. It accepts exactly the keys the
 // service's table does (the exact keys, `rom.` plus a lowercase SHA-1, `roms.` plus a system id),
 // and leaves the admin rule to Platform::mayChange. The manager door: requests open until they are
-// answered or closed (ListAccessRequests lists them), answers recorded in order.
+// answered or closed (ListAccessRequests lists them), answers recorded in order. The ROM door: its
+// requests are open the same way (AnswerAccess).
 class MockPlatformBackend final : public PlatformBackend
 {
     Q_OBJECT
@@ -26,20 +27,30 @@ public:
     void clearPermission(const QString &profileId, const QString &appId, const QString &capability) override;
     void listAccessRequests() override;
     void answerManage(const QString &request, const QString &status, const QString &job) override;
+    void answerAccess(const QString &request, const QString &choice, const QStringList &ids) override;
 
     // Tests only. A manager request of `profile`'s `app` opens and gets its id. With `announce` the
     // shell hears ManageRequested (on the next turn); without, it only waits to be read back by
     // ListAccessRequests, as a request made while the shell was not running.
     QString openManageRequest(const QString &profile, const QString &app, const QString &action,
                               const QVariantMap &args, bool announce);
-    // A request of the ROM door (scope "pick"): listed by ListAccessRequests, never announced here
-    // (the shell ignores it until the ROM door's picker exists).
-    QString openRomRequest(const QString &profile, const QString &app);
-    // The request ends without an answer and is no longer listed; with `announce` the shell hears
-    // ManageClosed, without it the shell is not told (the service forgot it first).
-    void closeManageRequest(const QString &request, bool announce);
+    // A ROM door request of `profile`'s `app` (`scope` with its `args`, every key written) opens and
+    // gets its id; announced (AccessRequested, on the next turn) or only listed, as a manager
+    // request.
+    QString openAccessRequest(const QString &profile, const QString &app, const QString &scope,
+                              const QVariantMap &args, bool announce);
+    // The request (of either door) ends without an answer and is no longer listed; with `announce`
+    // the shell hears ManageClosed or AccessClosed, without it the shell is not told (the service
+    // forgot it first).
+    void closeRequest(const QString &request, bool announce);
     // Every AnswerManage the shell made, in order: {request, status, job, result}.
     QVariantList answers() const { return m_answers; }
+    // Every AnswerAccess the shell made, in order: {request, choice, ids, result}.
+    QVariantList accessAnswers() const { return m_accessAnswers; }
+    // Every AnswerAccess after this answers `status` ("limit-reached": the answer counted this
+    // time only and the request is over; "failed" or "invalid-argument": it stays open); "" is the
+    // service answering normally again.
+    void setAccessFault(const QString &status) { m_accessFault = status; }
 
     // Tests only. Replies to the list calls arrive after `ms` (0: next event loop turn), with the
     // data as it was when asked; the number of replies still on their way. Lets a test play an old
@@ -58,6 +69,8 @@ private:
     QHash<QString, QList<PermissionInfo>> m_permissions; // by profile id
     QList<QVariantMap> m_openRequests; // the records ListAccessRequests lists, oldest first
     QVariantList m_answers;
+    QVariantList m_accessAnswers;
+    QString m_accessFault;
     int m_requestCount = 0;
     int m_delay = 0;
     int m_pending = 0;

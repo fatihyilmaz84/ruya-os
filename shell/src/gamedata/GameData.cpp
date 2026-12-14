@@ -2,6 +2,7 @@
 #include "ServicesChoice.h"
 
 #include "DBusGameDataBackend.h"
+#include "GameDataEntry.h"
 #include "MockGameDataBackend.h"
 
 GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
@@ -10,6 +11,20 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
 {
     connect(m_backend.get(), &GameDataBackend::deleteFinished, this, &GameData::deleteFinished);
     connect(m_backend.get(), &GameDataBackend::countFinished, this, &GameData::countFinished);
+    connect(m_backend.get(), &GameDataBackend::entriesFinished, this,
+            [this](quint64 call, const QString &status, const QList<QVariantMap> &records) {
+        QVariantList entries;
+        for (const QVariantMap &record : records)
+            entries.append(gameDataEntry(record));
+        emit entriesFinished(call, status, entries);
+    });
+    connect(m_backend.get(), &GameDataBackend::systemsFinished, this,
+            [this](quint64 call, const QString &status, const QList<QVariantMap> &systems) {
+        QVariantList list;
+        for (const QVariantMap &system : systems)
+            list.append(system);
+        emit systemsFinished(call, status, list);
+    });
 }
 
 GameData::~GameData() = default;
@@ -35,6 +50,20 @@ quint64 GameData::countEntries(const QVariantMap &filter)
 {
     const quint64 call = ++m_calls;
     m_backend->countEntries(call, filter);
+    return call;
+}
+
+quint64 GameData::listEntries(const QVariantMap &filter, int offset, int limit)
+{
+    const quint64 call = ++m_calls;
+    m_backend->listEntries(call, filter, quint32(qMax(0, offset)), quint32(qMax(0, limit)));
+    return call;
+}
+
+quint64 GameData::listSystems()
+{
+    const quint64 call = ++m_calls;
+    m_backend->listSystems(call);
     return call;
 }
 

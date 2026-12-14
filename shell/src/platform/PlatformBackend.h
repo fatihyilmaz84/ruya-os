@@ -5,6 +5,9 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <optional>
@@ -41,8 +44,8 @@ struct ManageRequestInfo
     QString action;
     QVariantMap args;
 
-    // A record of ListAccessRequests as a manager request, or none for a ROM door request (an
-    // AccessRequested record: it has `scope`, no `action`).
+    // A record of ListAccessRequests as a manager request, or none for a ROM door request
+    // (AccessRequestInfo::fromRecord takes those: the key `action` tells the two apart).
     static std::optional<ManageRequestInfo> fromRecord(const QVariantMap &record)
     {
         const QString action = record.value(QStringLiteral("action")).toString();
@@ -54,6 +57,40 @@ struct ManageRequestInfo
                                  record.value(QStringLiteral("args")).toMap()};
     }
 };
+
+// One ROM door request the player has to answer (AccessRequested; a Request record of
+// ListAccessRequests): `scope` is "pick", "hash", "system" or "all", and `args` holds the scope's
+// arguments with every key written (`system` s, `several` b, `sha1s` as a QStringList).
+struct AccessRequestInfo
+{
+    QString request;
+    QString profile;
+    QString app;
+    QString scope;
+    QVariantMap args;
+
+    // A record of ListAccessRequests as a ROM door request, or none for a manager request (it
+    // has `action`: ManageRequestInfo::fromRecord takes it) and for a record of neither kind.
+    static std::optional<AccessRequestInfo> fromRecord(const QVariantMap &record)
+    {
+        const QString scope = record.value(QStringLiteral("scope")).toString();
+        if (scope.isEmpty() || record.contains(QStringLiteral("action")))
+            return std::nullopt;
+        return AccessRequestInfo{record.value(QStringLiteral("request")).toString(),
+                                 record.value(QStringLiteral("profile")).toString(),
+                                 record.value(QStringLiteral("app")).toString(), scope,
+                                 record.value(QStringLiteral("args")).toMap()};
+    }
+};
+
+// The arguments of Manage.AnswerAccess as QtDBus marshals them: request s, choice s, ids `as` (a
+// QStringList; a QML array is a QVariantList, which QtDBus would send as `av`, so the caller
+// converts it first). No QtDBus here, so the types are checked on every host (tst_main.cpp,
+// checkAccessAnswerArguments).
+inline QVariantList accessAnswerArguments(const QString &request, const QString &choice, const QStringList &ids)
+{
+    return {request, choice, QVariant::fromValue(ids)};
+}
 
 // Transport behind the Platform QML singleton: org.ruyaos.Platform1.Manage over D-Bus
 // (api/dbus/org.ruyaos.Platform1.xml), or an in-memory mock. Results arrive asynchronously through
@@ -78,6 +115,10 @@ public:
     // The shell's answer to an open manager request (AnswerManage); `job` is "" (an import's job id
     // joins with the import sheet).
     virtual void answerManage(const QString &request, const QString &status, const QString &job) = 0;
+    // The shell's answer to an open ROM door request (AnswerAccess): `choice` is "always", "once",
+    // "deny" or "cancel"; `ids` the entries picked or confirmed (empty for system, all, deny and
+    // cancel).
+    virtual void answerAccess(const QString &request, const QString &choice, const QStringList &ids) = 0;
 
 signals:
     void capabilitiesListed(const QString &status, const QList<CapabilityInfo> &capabilities);
@@ -90,8 +131,17 @@ signals:
     // (ManageClosed: its instance ended, its profile went, "roms.manage" was denied, 600 s).
     void manageRequested(const ManageRequestInfo &request);
     void manageClosed(const QString &request);
-    // ListAccessRequests: the records of both ROM doors, oldest first (ManageRequestInfo::fromRecord
-    // tells a manager request).
+    // A ROM door request was made (AccessRequested), or ended without the shell's answer
+    // (AccessClosed: the app's CancelRomAccess, its instance ended, its profile went, 600 s).
+    void accessRequested(const AccessRequestInfo &request);
+    void accessClosed(const QString &request);
+    // AnswerAccess's result for `request`: "ok", "invalid-argument" (the service does not know the
+    // request, or it does not wait for the player, or the ids do not fit: it stays open if it
+    // knows it), "not-allowed", "limit-reached" (an "always" was granted only this time) or
+    // "failed" (GameData1 did not answer: the request stays open).
+    void accessAnswered(const QString &request, const QString &result);
+    // ListAccessRequests: the records of both ROM doors, oldest first (each request type's
+    // fromRecord takes its own).
     void accessRequestsListed(const QString &status, const QList<QVariantMap> &records);
     // AnswerManage's result for `request`: "ok", "invalid-argument" (the service does not know the
     // request, or the status), "not-allowed" or "failed".

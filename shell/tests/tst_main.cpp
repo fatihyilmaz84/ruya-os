@@ -1,6 +1,8 @@
 #include "DeviceSettings.h"
+#include "GameDataEntry.h"
 #include "GameDataFilter.h"
 #include "KeySender.h"
+#include "PlatformBackend.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
@@ -210,6 +212,77 @@ static QString checkGameDataFilter()
         problem += QStringLiteral(" an unknown key changed");
     if (!gameDataWireFilter({}).isEmpty())
         problem += QStringLiteral(" an empty filter is not empty");
+    // ListEntries: the filter converted as above, `offset` and `limit` as `u` (never the `i` an int is).
+    const QVariantList list = gameDataListArguments(in, 20, 40);
+    if (list.size() != 3)
+        return problem.trimmed() + QStringLiteral(" ListEntries has not three arguments");
+    if (list.at(0).metaType().id() != QMetaType::QVariantMap
+        || list.at(0).toMap().value(QStringLiteral("sha1s")).metaType().id() != QMetaType::QStringList)
+        problem += QStringLiteral(" the ListEntries filter is not the wire filter");
+    for (int i : {1, 2}) {
+        if (list.at(i).metaType().id() != QMetaType::UInt)
+            problem += QStringLiteral(" ListEntries argument %1 is not u").arg(i);
+    }
+    if (list.at(1).toUInt() != 20 || list.at(2).toUInt() != 40)
+        problem += QStringLiteral(" offset or limit changed");
+    return problem.trimmed();
+}
+
+// The Entry record of GameData1.ListEntries as the shell's cards read it (RUY-1737): the size is
+// the bytes of every member, the sha1 the record's, and the keys the service does not serve default
+// so that nothing is flagged that it did not say. Returns "" or what went wrong; tst_gamedata.qml
+// asserts it (`gameDataEntryCheck`).
+static QString checkGameDataEntry()
+{
+    QString problem;
+    const auto member = [](const char *name, qulonglong size) {
+        return QVariantMap{{QStringLiteral("name"), QLatin1String(name)}, {QStringLiteral("size"), size},
+                           {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("sha1"), QStringLiteral("aa")}}}};
+    };
+    const QVariantMap wire{{QStringLiteral("id"), QStringLiteral("e1")},
+                           {QStringLiteral("title"), QStringLiteral("Saga")},
+                           {QStringLiteral("system"), QStringLiteral("psx")},
+                           {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("sha1"), QStringLiteral("bb")}}},
+                           {QStringLiteral("members"), QVariantList{member("a.m3u", 100), member("d1", 5000000000ULL),
+                                                                    member("d2", 6)}},
+                           {QStringLiteral("discs"), quint32(2)},
+                           {QStringLiteral("available"), true}};
+    const QVariantMap entry = gameDataEntry(wire);
+    if (entry.value(QStringLiteral("size")).toULongLong() != 5000000106ULL)
+        problem += QStringLiteral(" the size is not the bytes of every member");
+    if (entry.value(QStringLiteral("sha1")).toString() != QLatin1String("bb"))
+        problem += QStringLiteral(" the sha1 is not the record's");
+    if (entry.value(QStringLiteral("discs")).toInt() != 2 || !entry.value(QStringLiteral("available")).toBool())
+        problem += QStringLiteral(" discs or available lost");
+    if (entry.value(QStringLiteral("region")).toString() != QString())
+        problem += QStringLiteral(" a missing region is not empty");
+    if (!entry.value(QStringLiteral("identified")).toBool() || !entry.value(QStringLiteral("missing")).toStringList().isEmpty())
+        problem += QStringLiteral(" an unserved identified or missing is flagged");
+    if (gameDataEntry({}).value(QStringLiteral("available")).toBool() || gameDataEntry({}).value(QStringLiteral("discs")).toInt() != 1)
+        problem += QStringLiteral(" an empty record is available or has no disc");
+    return problem.trimmed();
+}
+
+// The arguments of Platform1.Manage.AnswerAccess as QtDBus marshals them: request s, choice s and
+// the ids `as` (a QStringList, never the `av` of a QML array). QtDBus runs only on Linux, so the
+// arguments are a pure function checked here. Returns "" or what went wrong; tst_platform_access.qml
+// asserts it (`accessAnswerCheck`).
+static QString checkAccessAnswerArguments()
+{
+    QString problem;
+    const QVariantList args = accessAnswerArguments(QStringLiteral("r1"), QStringLiteral("once"),
+                                                    {QStringLiteral("a"), QStringLiteral("b")});
+    if (args.size() != 3)
+        return QStringLiteral("AnswerAccess has not three arguments");
+    if (args.at(0).metaType().id() != QMetaType::QString || args.at(0).toString() != QLatin1String("r1"))
+        problem += QStringLiteral(" the request is not the first s");
+    if (args.at(1).metaType().id() != QMetaType::QString || args.at(1).toString() != QLatin1String("once"))
+        problem += QStringLiteral(" the choice is not the second s");
+    if (args.at(2).metaType().id() != QMetaType::QStringList
+        || args.at(2).toStringList() != QStringList{QStringLiteral("a"), QStringLiteral("b")})
+        problem += QStringLiteral(" the ids are not an as");
+    if (accessAnswerArguments(QStringLiteral("r"), QStringLiteral("cancel"), {}).at(2).metaType().id() != QMetaType::QStringList)
+        problem += QStringLiteral(" no ids is not an empty as");
     return problem.trimmed();
 }
 
@@ -490,6 +563,10 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("servicesChoice"), servicesChoice);
         static const QString gameDataFilter = checkGameDataFilter();
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataFilterCheck"), gameDataFilter);
+        static const QString entryCheck = checkGameDataEntry();
+        engine->rootContext()->setContextProperty(QStringLiteral("gameDataEntryCheck"), entryCheck);
+        static const QString accessAnswer = checkAccessAnswerArguments();
+        engine->rootContext()->setContextProperty(QStringLiteral("accessAnswerCheck"), accessAnswer);
         static const QString wallpaperCheck = checkWallpaperPersistence();
         engine->rootContext()->setContextProperty(QStringLiteral("wallpaperPersistence"), wallpaperCheck);
         static const QString pauseCheck = checkPausePersistence();
