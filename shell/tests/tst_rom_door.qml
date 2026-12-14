@@ -486,9 +486,9 @@ Item {
         }
 
         // ---- screenshots: EN and TR at 720p and 1080p ----
-        // One card over the stand-in ROM Manager; `mode` "long" hands the card a long title (the mock collection
-        // has none), "generic" makes the list fail.
-        function shoot(ids, name, lang, mode) {
+        // One card over the stand-in ROM Manager, ready to be grabbed; `mode` "long" hands the card a long title (the
+        // mock collection has none), "generic" makes the list fail.
+        function showCard(ids, lang, mode) {
             DeviceSettings.language = lang
             Platform.mockReset()
             GameData.mockReset()
@@ -503,24 +503,25 @@ Item {
             if (mode === "long")
                 card().entries = [{ id: e1, title: "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley", discs: 1 }]
             wait(900)
-            grabImage(tc.shell).save(shotsDir + "/rom-door-" + name + "-" + lang + "-" + host.height + "p.png")
-            GameData.mockFault("")
-            tc.shell.destroy()
-            wait(100)
         }
 
         function test_zz_screenshots_manage_confirm() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            const cards = [{ name: "one", ids: [e1], mode: "" }, { name: "set", ids: [e4], mode: "" },
+                           { name: "three", ids: [e1, e2, e3], mode: "" }, { name: "long-name", ids: [e1], mode: "long" },
+                           { name: "generic", ids: [e1, e2], mode: "generic" }]
             for (const v of [[1280, 720], [1920, 1080]]) {
                 host.width = v[0]
                 host.height = v[1]
                 for (const lang of ["en", "tr"]) {
-                    shoot([e1], "one", lang, "")
-                    shoot([e4], "set", lang, "")
-                    shoot([e1, e2, e3], "three", lang, "")
-                    shoot([e1], "long-name", lang, "long")
-                    shoot([e1, e2], "generic", lang, "generic")
+                    for (const c of cards) {
+                        showCard(c.ids, lang, c.mode)
+                        grabImage(tc.shell).save(shotsDir + "/rom-door-" + c.name + "-" + lang + "-" + host.height + "p.png")
+                        GameData.mockFault("")
+                        tc.shell.destroy()
+                        wait(100)
+                    }
                 }
             }
         }
