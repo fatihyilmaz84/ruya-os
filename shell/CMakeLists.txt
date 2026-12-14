@@ -81,6 +81,8 @@ qt_add_qml_module(ruyashell
         src/gamedata/MockGameDataBackend.h src/gamedata/MockGameDataBackend.cpp
         src/gamedata/DBusGameDataBackend.h src/gamedata/DBusGameDataBackend.cpp
         src/gamedata/GameData.h src/gamedata/GameData.cpp
+        src/gamedata/GameDataImport.h src/gamedata/GameDataJobBook.h src/gamedata/GameDataJobBook.cpp
+        src/gamedata/ImportSession.h src/gamedata/ImportSession.cpp
         src/time/TimeBackend.h
         src/time/MockTimeBackend.h src/time/MockTimeBackend.cpp
         src/time/DBusTimeBackend.h src/time/DBusTimeBackend.cpp

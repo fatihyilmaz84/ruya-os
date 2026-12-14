@@ -1,6 +1,7 @@
 #include "DeviceSettings.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
+#include "GameDataImport.h"
 #include "KeySender.h"
 #include "PlatformBackend.h"
 #include "RuyaKit.h"
@@ -226,6 +227,49 @@ static QString checkGameDataFilter()
     }
     if (list.at(1).toUInt() != 20 || list.at(2).toUInt() != 40)
         problem += QStringLiteral(" offset or limit changed");
+    return problem.trimmed();
+}
+
+// GameData1.Import's arguments (RUY-1492, ADR-048 A16 point 6): volume s, owner s, args a{sv} with
+// `scan` s and `systems` as (a QStringList: never the `av` of a QML array), "" kept, a group named
+// twice once, no `systems` without `scan`, no empty `systems`, never `location`. QtDBus runs only on
+// Linux, so the arguments are a pure function checked here. Returns "" or what went wrong;
+// tst_gamedata.qml asserts it (`gameDataImportCheck`).
+static QString checkGameDataImport()
+{
+    QString problem;
+    const QStringList chosen{QStringLiteral("snes"), QString(), QStringLiteral("snes"), QStringLiteral("psx")};
+    const QVariantList list = gameDataImportArguments(QStringLiteral("vol-1"), QStringLiteral("p1"),
+                                                      QStringLiteral("scan-3"), chosen);
+    if (list.size() != 3)
+        return QStringLiteral("Import has not three arguments");
+    if (list.at(0).metaType().id() != QMetaType::QString || list.at(1).metaType().id() != QMetaType::QString
+        || list.at(0).toString() != QLatin1String("vol-1") || list.at(1).toString() != QLatin1String("p1"))
+        problem += QStringLiteral(" volume or owner is not its s");
+    if (list.at(2).metaType().id() != QMetaType::QVariantMap)
+        return (problem + QStringLiteral(" args is not a{sv}")).trimmed();
+    const QVariantMap args = list.at(2).toMap();
+    if (args.keys() != QStringList{QStringLiteral("scan"), QStringLiteral("systems")})
+        problem += QStringLiteral(" args keys are %1").arg(args.keys().join(QLatin1Char(',')));
+    if (args.value(QStringLiteral("scan")).metaType().id() != QMetaType::QString
+        || args.value(QStringLiteral("scan")).toString() != QLatin1String("scan-3"))
+        problem += QStringLiteral(" scan is not its s");
+    const QVariant systems = args.value(QStringLiteral("systems"));
+    if (systems.metaType().id() != QMetaType::QStringList)
+        problem += QStringLiteral(" systems is not a string list");
+    if (systems.toStringList() != QStringList{QStringLiteral("snes"), QString(), QStringLiteral("psx")})
+        problem += QStringLiteral(" systems are %1").arg(systems.toStringList().join(QLatin1Char(',')));
+    // No scan: no args at all (systems without scan is invalid-argument at the service).
+    if (!gameDataImportArgs(QString(), chosen).isEmpty())
+        problem += QStringLiteral(" systems without a scan were built");
+    // No group chosen: the scan alone.
+    const QVariantMap scanOnly = gameDataImportArgs(QStringLiteral("scan-3"), {});
+    if (scanOnly.keys() != QStringList{QStringLiteral("scan")})
+        problem += QStringLiteral(" an empty selection sent systems");
+    // Only the "" group: kept, not dropped as empty.
+    if (gameDataImportArgs(QStringLiteral("scan-3"), {QString()}).value(QStringLiteral("systems")).toStringList()
+        != QStringList{QString()})
+        problem += QStringLiteral(" the needs-system group was lost");
     return problem.trimmed();
 }
 
@@ -573,6 +617,8 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("servicesChoice"), servicesChoice);
         static const QString gameDataFilter = checkGameDataFilter();
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataFilterCheck"), gameDataFilter);
+        static const QString importCheck = checkGameDataImport();
+        engine->rootContext()->setContextProperty(QStringLiteral("gameDataImportCheck"), importCheck);
         static const QString entryCheck = checkGameDataEntry();
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataEntryCheck"), entryCheck);
         static const QString accessAnswer = checkAccessAnswerArguments();

@@ -2,6 +2,7 @@
 
 #include "DBusValues.h"
 #include "GameDataFilter.h"
+#include "GameDataImport.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -39,6 +40,16 @@ DBusGameDataBackend::DBusGameDataBackend(QObject *parent)
     : GameDataBackend(parent)
     , m_bus(chooseBus())
 {
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ScanFinished"), this, SIGNAL(scanFinished(QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("JobChanged"), this,
+                  SLOT(onJobChanged(QString, QVariantMap)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ImportAvailableChanged"), this,
+                  SIGNAL(importAvailableChanged(bool)));
+}
+
+void DBusGameDataBackend::onJobChanged(const QString &owner, const QVariantMap &job)
+{
+    emit jobChanged({owner, ruya::dbus::plainDict(job)});
 }
 
 void DBusGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
@@ -103,5 +114,105 @@ void DBusGameDataBackend::systemCounts(quint64 call)
             arg.endArray();
         }
         emit systemCountsFinished(call, status, systems);
+    });
+}
+
+void DBusGameDataBackend::previewScan(quint64 call, const QString &volume)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Scan"));
+    msg << volume;
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        emit previewScanFinished(call, status,
+                                 status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
+    });
+}
+
+void DBusGameDataBackend::previewResult(quint64 call, const QString &scan)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ScanResult"));
+    msg << scan;
+    ask(m_bus, this, msg, 4, [this, call](const QString &status, const QDBusMessage &reply) {
+        QVariantMap result;
+        QList<QVariantMap> systems;
+        QList<QVariantMap> incomplete;
+        if (status == QLatin1String("ok")) {
+            // (s, a{sv} Scan record, aa{sv} ScanSystem records, aa{sv} ScanIncomplete records)
+            result = ruya::dbus::parseDict(reply.arguments().at(1).value<QDBusArgument>());
+            systems = ruya::dbus::parseDicts(reply.arguments().at(2).value<QDBusArgument>());
+            incomplete = ruya::dbus::parseDicts(reply.arguments().at(3).value<QDBusArgument>());
+        }
+        emit previewResultFinished(call, status, result, systems, incomplete);
+    });
+}
+
+void DBusGameDataBackend::cancelPreview(quint64 call, const QString &scan)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CancelScan"));
+    msg << scan;
+    ask(m_bus, this, msg, 1, [this, call](const QString &status, const QDBusMessage &) {
+        emit cancelPreviewFinished(call, status);
+    });
+}
+
+void DBusGameDataBackend::importVolume(quint64 call, const QString &volume, const QString &owner, const QString &scan,
+                                       const QStringList &systems)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Import"));
+    msg.setArguments(gameDataImportArguments(volume, owner, scan, systems));
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        emit importFinished(call, status,
+                            status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());
+    });
+}
+
+void DBusGameDataBackend::listJobs(quint64 call)
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListJobs"));
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        QList<GameDataJob> jobs;
+        if (status == QLatin1String("ok")) {
+            // a(sa{sv}): (owner, Job record), oldest first
+            const auto arg = reply.arguments().at(1).value<QDBusArgument>();
+            arg.beginArray();
+            while (!arg.atEnd()) {
+                GameDataJob job;
+                arg.beginStructure();
+                arg >> job.owner;
+                job.record = ruya::dbus::parseDict(arg);
+                arg.endStructure();
+                jobs.append(job);
+            }
+            arg.endArray();
+        }
+        emit jobsListed(call, status, jobs);
+    });
+}
+
+void DBusGameDataBackend::cancelJob(quint64 call, const QString &job, const QString &profile, bool admin)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CancelJob"));
+    msg << job << profile << admin;
+    ask(m_bus, this, msg, 1, [this, call](const QString &status, const QDBusMessage &) {
+        emit cancelJobFinished(call, status);
+    });
+}
+
+void DBusGameDataBackend::importAvailable(quint64 call)
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ImportAvailable"));
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        emit importAvailableFinished(call, status,
+                                     status == QLatin1String("ok") && reply.arguments().at(1).toBool());
+    });
+}
+
+void DBusGameDataBackend::listLocations(quint64 call)
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListLocations"));
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        QList<QVariantMap> locations;
+        if (status == QLatin1String("ok"))
+            locations = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
+        emit locationsFinished(call, status, locations);
     });
 }

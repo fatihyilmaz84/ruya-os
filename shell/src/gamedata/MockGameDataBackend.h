@@ -28,6 +28,15 @@ public:
     void countEntries(quint64 call, const QVariantMap &filter) override;
     void listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) override;
     void systemCounts(quint64 call) override;
+    void previewScan(quint64 call, const QString &volume) override;
+    void previewResult(quint64 call, const QString &scan) override;
+    void cancelPreview(quint64 call, const QString &scan) override;
+    void importVolume(quint64 call, const QString &volume, const QString &owner, const QString &scan,
+                      const QStringList &systems) override;
+    void listJobs(quint64 call) override;
+    void cancelJob(quint64 call, const QString &job, const QString &profile, bool admin) override;
+    void importAvailable(quint64 call) override;
+    void listLocations(quint64 call) override;
 
     // Tests only. Every call after this answers `status` and changes nothing ("busy", "failed",
     // "invalid-argument"); "" is the service answering normally again.
@@ -40,19 +49,81 @@ public:
     void setEntries(const QMap<QString, quint64> &entries);
     QMap<QString, quint64> entries() const;
     // The calls that reached the service, in order: {op: "delete", ids}, {op: "count", filter},
-    // {op: "list", filter, offset, limit} or {op: "systems"}.
+    // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
+    // {op: "scanResult", scan}, {op: "cancelScan", scan}, {op: "import", volume, owner, args},
+    // {op: "listJobs"}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"} or
+    // {op: "locations"}.
     QVariantList calls() const { return m_calls; }
     void reset();
 
+    // What the next scans find: { result, systems, incomplete } with the XML's keys. `result` is
+    // laid over a finished "ok" Scan record with every count 0, except `games` and `bytes`, which
+    // are the sums of `systems` unless given. An empty map is the default drive (three groups, a
+    // duplicate, an incomplete set).
+    void setScan(const QVariantMap &scan);
+    // While held, a scan stays "running" until finishScan(); otherwise it finishes at once and its
+    // ScanFinished is sent before the Scan reply (the race the shell must survive).
+    void holdScan(bool hold) { m_holdScan = hold; }
+    void finishScan();
+    // The volume leaves: Scan and Import of it answer "not-found"; its held scan is dropped (a
+    // running one sends ScanFinished first, a finished one goes silently, as the service does).
+    void unplug(const QString &volume);
+    // The free bytes of "internal" that ListLocations reports.
+    void setFree(quint64 bytes) { m_free = bytes; }
+    void setImportAvailable(bool available);
+    // The next import jobs end "failed" with `reason` after the scan phase ("" : they end "ok").
+    void setJobFailure(const QString &reason) { m_jobFailure = reason; }
+    // While held, a job stays at its current step until stepJob(); otherwise its steps follow one
+    // per event loop turn.
+    void holdJob(bool hold) { m_holdJob = hold; }
+    void stepJob();
+    // The job's first JobChanged is sent before the Import reply.
+    void setJobOvertakes(bool overtakes) { m_jobOvertakes = overtakes; }
+
 private:
+    struct HeldScan
+    {
+        QString id;
+        QString volume;
+        bool running = true;
+        QVariantMap result;
+        QList<QVariantMap> systems;
+        QList<QVariantMap> incomplete;
+    };
+
     template<typename F> void later(F &&reply);
     // Does `filter` hold for every key it gives (false when the service would refuse the filter)?
     // `taken` gets the records it takes.
     bool takes(const QVariantMap &filter, QList<QVariantMap> *taken) const;
+    // The held scan ends: its result is the scan set by setScan; ScanFinished follows.
+    void endScan();
+    // Drops the held scan; a running one sends ScanFinished first.
+    void dropScan();
+    // The status Import answers for these arguments (the service's checks), "ok" or a refusal.
+    QString importStatus(const QString &volume, const QString &owner, const QVariantMap &args) const;
+    bool jobRunning() const;
+    // Sends the running job's next step (its record changes in the table, then JobChanged).
+    void nextStep();
 
     QList<QVariantMap> m_records; // the service's Entry records (plus identified, missing)
     QVariantList m_calls;
     QString m_fault;
     int m_delay = 0;
     int m_pending = 0;
+
+    QVariantMap m_scanSpec;
+    bool m_holdScan = false;
+    bool m_hasScan = false;
+    HeldScan m_scan;
+    int m_scans = 0;
+    QStringList m_unplugged;
+    quint64 m_free = 0;
+    bool m_available = false;
+    QString m_jobFailure;
+    bool m_holdJob = false;
+    bool m_jobOvertakes = false;
+    QList<GameDataJob> m_jobs;     // the job table, oldest first
+    QList<QVariantMap> m_steps;    // the running job's records still to come
+    QString m_stepJob;             // its id
+    int m_jobCount = 0;
 };

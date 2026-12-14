@@ -4,6 +4,7 @@
 #include "DBusGameDataBackend.h"
 #include "GameDataEntry.h"
 #include "MockGameDataBackend.h"
+#include "Profiles.h"
 
 GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     : QObject(parent)
@@ -25,18 +26,112 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
             list.append(system);
         emit systemCountsFinished(call, status, list);
     });
+    connect(m_backend.get(), &GameDataBackend::previewScanFinished, this, &GameData::previewScanFinished);
+    connect(m_backend.get(), &GameDataBackend::previewResultFinished, this,
+            [this](quint64 call, const QString &status, const QVariantMap &result, const QList<QVariantMap> &systems,
+                   const QList<QVariantMap> &incomplete) {
+        QVariantList systemList;
+        for (const QVariantMap &system : systems)
+            systemList.append(system);
+        QVariantList incompleteList;
+        for (const QVariantMap &set : incomplete)
+            incompleteList.append(set);
+        emit previewResultFinished(call, status, result, systemList, incompleteList);
+    });
+    connect(m_backend.get(), &GameDataBackend::cancelPreviewFinished, this, &GameData::cancelPreviewFinished);
+    connect(m_backend.get(), &GameDataBackend::scanFinished, this, &GameData::scanFinished);
+    connect(m_backend.get(), &GameDataBackend::importFinished, this, &GameData::importFinished);
+    connect(m_backend.get(), &GameDataBackend::cancelJobFinished, this, &GameData::cancelJobFinished);
+    connect(m_backend.get(), &GameDataBackend::locationsFinished, this,
+            [this](quint64 call, const QString &status, const QList<QVariantMap> &locations) {
+        QVariantList list;
+        for (const QVariantMap &location : locations)
+            list.append(location);
+        emit locationsFinished(call, status, list);
+    });
+    connect(m_backend.get(), &GameDataBackend::jobsListed, this, &GameData::onJobsListed);
+    connect(m_backend.get(), &GameDataBackend::jobChanged, this, [this](const GameDataJob &job) {
+        m_book.changed(job);
+        rebuildJobs();
+    });
+    connect(m_backend.get(), &GameDataBackend::importAvailableFinished, this,
+            [this](quint64 call, const QString &status, bool available) {
+        // A reply that ImportAvailableChanged overtook is older than what the signal said.
+        if (call != m_availableCall)
+            return;
+        m_availableCall = 0;
+        if (status == QLatin1String("ok"))
+            setImportAvailable(available);
+    });
+    connect(m_backend.get(), &GameDataBackend::importAvailableChanged, this, [this](bool available) {
+        m_availableCall = 0;
+        setImportAvailable(available);
+    });
 }
 
 GameData::~GameData() = default;
 
-GameData *GameData::create(QQmlEngine *, QJSEngine *)
+GameData *GameData::create(QQmlEngine *qmlEngine, QJSEngine *)
 {
     std::unique_ptr<GameDataBackend> backend;
     if (ruya::useMockServices())
         backend = std::make_unique<MockGameDataBackend>();
     else
         backend = std::make_unique<DBusGameDataBackend>();
-    return new GameData(std::move(backend));
+    auto *gameData = new GameData(std::move(backend));
+    gameData->m_engine = qmlEngine;
+    // `mine` is computed against the active profile: a switch recomputes it.
+    if (auto *profiles = gameData->profiles())
+        connect(profiles, &Profiles::activeProfileChanged, gameData, &GameData::rebuildJobs);
+    // Two reads for the whole life of the singleton; the signals keep both current.
+    gameData->refreshJobs();
+    gameData->m_availableCall = ++gameData->m_calls;
+    gameData->m_backend->importAvailable(gameData->m_availableCall);
+    return gameData;
+}
+
+Profiles *GameData::profiles() const
+{
+    return m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
+}
+
+QString GameData::activeProfile() const
+{
+    auto *p = profiles();
+    return p ? p->activeProfile() : QString();
+}
+
+void GameData::rebuildJobs()
+{
+    const QString profile = activeProfile();
+    QVariantList view;
+    for (const GameDataJob &job : m_book.jobs())
+        view.append(gameDataJobRecord(job, profile));
+    m_jobsView = view;
+    emit jobsChanged();
+}
+
+void GameData::onJobsListed(quint64 call, const QString &status, const QList<GameDataJob> &jobs)
+{
+    const auto request = m_listRequests.constFind(call);
+    if (request == m_listRequests.cend())
+        return;
+    const quint64 bookRequest = request.value();
+    m_listRequests.erase(request);
+    if (status != QLatin1String("ok")) {
+        m_book.listFailed(bookRequest);
+        return;
+    }
+    if (m_book.listAnswered(bookRequest, jobs))
+        rebuildJobs();
+}
+
+void GameData::setImportAvailable(bool available)
+{
+    if (m_importAvailable == available)
+        return;
+    m_importAvailable = available;
+    emit importAvailableChanged();
 }
 
 quint64 GameData::deleteEntries(const QStringList &ids)
@@ -67,10 +162,140 @@ quint64 GameData::systemCounts()
     return call;
 }
 
+quint64 GameData::previewScan(const QString &volume)
+{
+    const quint64 call = ++m_calls;
+    m_backend->previewScan(call, volume);
+    return call;
+}
+
+quint64 GameData::previewResult(const QString &scan)
+{
+    const quint64 call = ++m_calls;
+    m_backend->previewResult(call, scan);
+    return call;
+}
+
+quint64 GameData::cancelPreview(const QString &scan)
+{
+    const quint64 call = ++m_calls;
+    m_backend->cancelPreview(call, scan);
+    return call;
+}
+
+quint64 GameData::importVolume(const QString &volume, const QString &owner, const QString &scan,
+                               const QStringList &systems)
+{
+    const quint64 call = ++m_calls;
+    m_backend->importVolume(call, volume, owner, scan, systems);
+    return call;
+}
+
+quint64 GameData::refreshJobs()
+{
+    const quint64 call = ++m_calls;
+    m_listRequests.insert(call, m_book.listSent());
+    m_backend->listJobs(call);
+    return call;
+}
+
+quint64 GameData::cancelJob(const QString &job)
+{
+    const quint64 call = ++m_calls;
+    auto *p = profiles();
+    const bool admin = p && p->active().value(QStringLiteral("role")).toString() == QLatin1String("admin");
+    m_backend->cancelJob(call, job, activeProfile(), admin);
+    return call;
+}
+
+quint64 GameData::listLocations()
+{
+    const quint64 call = ++m_calls;
+    m_backend->listLocations(call);
+    return call;
+}
+
+QVariantMap GameData::job(const QString &id) const
+{
+    const GameDataJob *job = id.isEmpty() ? nullptr : m_book.find(id);
+    return job ? gameDataJobRecord(*job, activeProfile()) : QVariantMap();
+}
+
 void GameData::mockReset()
 {
-    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get())) {
         mock->reset();
+        m_book.clear();
+        m_importAvailable = false;
+        rebuildJobs();
+        emit importAvailableChanged();
+    }
+}
+
+void GameData::mockSetScan(const QVariantMap &scan)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setScan(scan);
+}
+
+void GameData::mockHoldScan(bool hold)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->holdScan(hold);
+}
+
+void GameData::mockFinishScan()
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->finishScan();
+}
+
+void GameData::mockSignalScanFinished(const QString &scan)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        emit mock->scanFinished(scan);
+}
+
+void GameData::mockUnplug(const QString &volume)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->unplug(volume);
+}
+
+void GameData::mockSetFree(double bytes)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setFree(quint64(qMax(0.0, bytes)));
+}
+
+void GameData::mockSetImportAvailable(bool available)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setImportAvailable(available);
+}
+
+void GameData::mockJobFailure(const QString &reason)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setJobFailure(reason);
+}
+
+void GameData::mockHoldJob(bool hold)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->holdJob(hold);
+}
+
+void GameData::mockStepJob()
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->stepJob();
+}
+
+void GameData::mockJobOvertakes(bool overtakes)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->setJobOvertakes(overtakes);
 }
 
 void GameData::mockFault(const QString &status)
