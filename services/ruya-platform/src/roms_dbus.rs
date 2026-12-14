@@ -370,7 +370,9 @@ pub async fn send_notices<G: BusGameData>(conn: &Connection, notices: Vec<Notice
                 )
                 .await
             }
-            Notice::Closed(request) => ManageIface::<G>::access_closed(&emitter, request).await,
+            Notice::Closed { request, by } => {
+                ManageIface::<G>::access_closed(&emitter, request, by.as_str()).await
+            }
         };
         if let Err(err) = sent {
             eprintln!("ruya-platform: {notice:?} not sent: {err}");

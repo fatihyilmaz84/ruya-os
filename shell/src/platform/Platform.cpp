@@ -93,6 +93,13 @@ Platform *Platform::create(QQmlEngine *qmlEngine, QJSEngine *)
         connect(gameData, &GameData::deleteFinished, platform, &Platform::deleteReplied);
     if (auto *profiles = qmlEngine ? qmlEngine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr) {
         connect(profiles, &Profiles::activeProfileChanged, platform, &Platform::onActiveProfileChanged);
+        // The mock stands in for the service, which follows the active profile itself: after the
+        // shell has seen the switch it closes the requests of the profile that left.
+        if (auto *mock = qobject_cast<MockPlatformBackend *>(platform->m_backend.get())) {
+            const auto follow = [mock, profiles] { mock->followActiveProfile(profiles->activeProfile()); };
+            follow(); // who is active now: nothing is open yet, so nothing is closed
+            connect(profiles, &Profiles::activeProfileChanged, mock, follow);
+        }
         platform->refreshRequests();
     }
     return platform;
@@ -217,29 +224,46 @@ void Platform::onRequestsListed(const QString &status, const QList<QVariantMap> 
     }
 }
 
+bool Platform::isOfActiveProfile(const QString &profile) const
+{
+    // The service takes requests of the active profile only and closes a profile's requests when it
+    // leaves the active seat (ManageClosed / AccessClosed "profile"), so it lists none of another
+    // profile. One can still reach the shell in a race: the service and the shell hear a switch or a
+    // sign-in at different moments. The filter stays as defence: such a request is not shown (a
+    // security filter is not the card's job) and not answered (the service ends it; a shell answer
+    // would race that close). Nobody signed in: nobody's request is the active profile's.
+    return !profile.isEmpty() && profile == activeProfile();
+}
+
+template<typename Entry, typename Keep>
+bool Platform::dropForeign(RequestBook<Entry> &book, Keep keep)
+{
+    // Not marked handled: the service closes each one, and a read-back lists one again only while
+    // it is open for the active profile (a sign-in the shell heard after the request), and then it
+    // is the player's to answer.
+    const qsizetype before = book.queue.size();
+    book.queue.removeIf([&](const Entry &entry) { return !isOfActiveProfile(entry.info.profile) && !keep(entry); });
+    return book.queue.size() != before;
+}
+
 void Platform::onActiveProfileChanged()
 {
-    // A profile switch freezes the old profile's apps, it does not end them, so their requests stay
-    // open at the service: answer the ones nobody may confirm now (the profile that asked is not the
-    // active admin), or they would hold the card, and the requests behind them, for their 600 s. The
-    // one whose delete runs is answered when the delete returns. The queue is copied: answering
-    // changes it.
-    const QList<ManageEntry> queue = m_manage.queue;
-    for (const ManageEntry &entry : queue) {
-        if (entry.info.request != m_busyRequest && !mayManage(entry.info.profile))
-            answerManage(entry.info.request, QStringLiteral("not-allowed"));
-    }
-    // A ROM request of the profile that left is cancelled the same way (the app hears cancelled,
-    // nothing is stored) but at once taken out of the queue: it must not be shown while its answer
-    // is on its way. The one whose answer is already on its way is not asked twice.
-    const QList<AccessEntry> access = m_access.queue;
-    for (const AccessEntry &entry : access) {
-        if (mayShowAccess(entry.info) || m_access.handled(entry.info.request))
-            continue;
-        m_access.queue.removeAt(m_access.indexOf(entry.info.request));
-        sendAccessAnswer(entry.info.request, QStringLiteral("cancel"), {});
-    }
-    if (m_access.queue.size() != access.size())
+    // A switch or a lock ends the requests of the profile that left the active seat, and the
+    // service owns that end (RUY-1720): it closes them (the app hears cancelled, no refusal is
+    // counted) and says so (ManageClosed / AccessClosed "profile"). The shell answers none of them,
+    // or its answer would race the service's close (and a cancel or not-allowed is not the
+    // player's); it only takes them out of its queues, so neither card shows them. The one whose
+    // delete runs stays until the delete returns (its answer is a quiet no-op once the service
+    // closed it), and so does one whose answer is on its way (accessReplied judges it again).
+    const bool manageDropped = dropForeign(m_manage, [this](const ManageEntry &entry) {
+        return entry.info.request == m_busyRequest;
+    });
+    const bool accessDropped = dropForeign(m_access, [this](const AccessEntry &entry) {
+        return m_access.handled(entry.info.request);
+    });
+    if (manageDropped)
+        emit manageRequestChanged();
+    if (accessDropped)
         emit accessRequestChanged();
     refreshRequests();
 }
@@ -248,6 +272,9 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
 {
     // Each request is dealt with once: a read-back lists what a signal announced before.
     if (m_manage.known(info.request))
+        return;
+    // Another profile's request is never shown and never answered (isOfActiveProfile).
+    if (!isOfActiveProfile(info.profile))
         return;
     // What the shell cannot execute yet is not left to wait its 600 s.
     if (info.action != QLatin1String("delete")) {
@@ -369,21 +396,18 @@ void Platform::takeAccessRequest(const AccessRequestInfo &info)
     // Each request is dealt with once: a read-back lists what a signal announced before.
     if (m_access.known(info.request))
         return;
-    // Only the active profile's app is asked of the player: the others (a switch freezes the old
-    // profile's apps, it does not end them), and a request the card cannot show, are cancelled at
-    // once. The app hears cancelled, nothing is stored, and nobody waits for the 600 s.
-    if (!mayShowAccess(info) || !isAccessScope(info)) {
+    // Only the active profile's app is asked of the player; another profile's request is neither
+    // shown nor answered (isOfActiveProfile).
+    if (!isOfActiveProfile(info.profile))
+        return;
+    // A request the card cannot show is cancelled at once: the app hears cancelled, nothing is
+    // stored, and nobody waits for the 600 s.
+    if (!isAccessScope(info)) {
         sendAccessAnswer(info.request, QStringLiteral("cancel"), {});
         return;
     }
     m_access.queue.append({m_access.nextSeq(), info});
     emit accessRequestChanged();
-}
-
-bool Platform::mayShowAccess(const AccessRequestInfo &info) const
-{
-    // Only the active profile's app is asked of the player (nobody signed in: nobody is asked).
-    return !info.profile.isEmpty() && info.profile == activeProfile();
 }
 
 void Platform::closeAccess(const QString &request)
@@ -432,12 +456,12 @@ void Platform::accessReplied(const QString &request, const QString &result)
         // The service did not take it and keeps the request open: the player may answer again (or a
         // later read-back asks again for one the shell cancelled on its own). The reply can come
         // after a profile switch, which skipped this request because its answer was on its way: it is
-        // judged again, and one that is no longer the active profile's is cancelled, never shown.
+        // judged again, and one that is no longer the active profile's leaves the queue unanswered,
+        // as the switch would have done (the service closes it).
         m_access.forget(request);
-        if (index >= 0 && !mayShowAccess(m_access.queue.at(index).info)) {
+        if (index >= 0 && !isOfActiveProfile(m_access.queue.at(index).info.profile)) {
             m_access.queue.removeAt(index);
             emit accessRequestChanged();
-            sendAccessAnswer(request, QStringLiteral("cancel"), {});
         }
     } else if (index >= 0) {
         // "invalid-argument" is the service no longer knowing the request (or not waiting for the
@@ -473,10 +497,10 @@ QString Platform::mockAccessRequest(const QString &profile, const QString &app, 
     return mock ? mock->openAccessRequest(profile, app, scope, args, announce) : QString();
 }
 
-void Platform::mockCloseRequest(const QString &request, bool announce)
+void Platform::mockCloseRequest(const QString &request, bool announce, const QString &reason)
 {
     if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get()))
-        mock->closeRequest(request, announce);
+        mock->closeRequest(request, announce, reason);
 }
 
 QVariantList Platform::mockManageAnswers() const

@@ -214,4 +214,24 @@ check("the codec: a(ssut) and x read back as written", got == (1, systems, -5), 
 check("the codec: an x is 8 little-endian bytes at an 8-aligned offset", bytes(w.b)[-8:] == struct.pack("<q", -5) and len(w.b) % 8 == 0,
       bytes(w.b).hex())
 
+
+# RUY-1720: the watcher's line carries every argument of a strings-only signal (ManageClosed's request and reason),
+# the first string of any other (ManageRequested's request).
+def s_arg(text, at):
+    """A D-Bus string at offset `at` of a body: its padding to 4, length, bytes and NUL."""
+    raw = text.encode()
+    return b"\0" * (-at % 4) + struct.pack("<I", len(raw)) + raw + b"\0"
+
+
+closed_body = s_arg("req-1", 0)
+closed_body += s_arg("root", len(closed_body))
+iface = {2: "org.ruyaos.Platform1.Manage"}
+got = probe.watched((4, {**iface, 3: "ManageClosed", 8: "ss"}, closed_body))
+check("watch: ManageClosed prints its request and its reason", got == "signal org.ruyaos.Platform1.Manage.ManageClosed req-1 root",
+      got)
+got = probe.watched((4, {**iface, 3: "ManageRequested", 8: "ssssa{sv}"}, closed_body + b"\0" * 16))
+check("watch: a signal with other arguments prints its first string", got == "signal org.ruyaos.Platform1.Manage.ManageRequested req-1",
+      got)
+check("watch: a method reply is no line", probe.watched((2, iface, closed_body)) is None)
+
 sys.exit(1 if fails else 0)

@@ -1508,6 +1508,94 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-profile-switch-ends-the-request-and-counts-no-refusal",
+        covers: &[REQUEST, RESPONSE],
+        run: |ctx| {
+            // RUY-1720: another profile signing in freezes the app; its open request ends
+            // cancelled, an end the console gives itself, which never counts toward the three
+            // refusals: four switches later the player is still asked.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            for _ in 0..4 {
+                let request = ctx.request(&mut app, "all", "{}")?;
+                ctx.switch(OTHER_PROFILE)?;
+                let ended = ctx.response(&mut app, &request, Status::Cancelled, &[]);
+                ctx.switch(PROFILE)?;
+                ended?;
+                if ctx.waiting()?.iter().any(|w| w.0 == request) {
+                    return Err("a request of the profile that left is still listed".into());
+                }
+            }
+            let request = ctx.request(&mut app, "all", "{}")?;
+            let asked = ctx.waiting()?.iter().any(|w| w.0 == request);
+            ctx.roms(&mut app, &format!("cancel 0 {request}"), CANCEL, Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            if asked {
+                Ok(())
+            } else {
+                Err(
+                    "after four switches the request was not asked: they counted as refusals"
+                        .into(),
+                )
+            }
+        },
+    },
+    Case {
+        name: "a-request-and-own-cancel-loop-is-bounded-by-the-rate-not-the-refusals",
+        covers: &[REQUEST, CANCEL],
+        run: |ctx| {
+            // Abuse case, a documented decision (RUY-1720): the app's own CancelRomAccess is no
+            // refusal, so a loop of RequestRomAccess and CancelRomAccess never reaches the
+            // three-refusal limit, and each round shows the player a card for a moment. What
+            // bounds it is the caller rate (a burst, then 2 a second: "rate-limited") and one
+            // request at a time ("busy"): at most one card, and a few a second at worst.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let rounds = 3 * CALLER_RATE.capacity;
+            for round in 1..=rounds {
+                let got = app.peer.command("request 0 all {}")?;
+                let (status, request) = got.split_once(' ').unwrap_or((&got, ""));
+                if status == Status::RateLimited.as_str() {
+                    // More than three rounds passed before the rate stopped the loop.
+                    return if round > 4 {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "rate-limited in round {round}, before three own cancels"
+                        ))
+                    };
+                }
+                ctx.expect(REQUEST, status, Status::Ok)
+                    .map_err(|e| format!("round {round}: {e}"))?;
+                let request =
+                    request_id(request).map_err(|e| format!("RequestRomAccess gave {e}"))?;
+                if !ctx.waiting()?.iter().any(|w| w.0 == request) {
+                    return Err(format!(
+                        "round {round}: the request was not asked: the own cancels counted as refusals"
+                    ));
+                }
+                // The cancel may meet the limit itself: it is retried after a refill, so no
+                // request is left open.
+                let cancel = format!("cancel 0 {request}");
+                let status_of = |got: String| got.split(' ').next().unwrap_or_default().to_owned();
+                let mut got = status_of(app.peer.command(&cancel)?);
+                for _ in 0..4 {
+                    if got != Status::RateLimited.as_str() {
+                        break;
+                    }
+                    std::thread::sleep(CALLER_RATE.refill);
+                    got = status_of(app.peer.command(&cancel)?);
+                }
+                ctx.expect(CANCEL, &got, Status::Ok)
+                    .map_err(|e| format!("round {round}: {e}"))?;
+                ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            }
+            Err(format!(
+                "{rounds} rounds of request and cancel were never rate-limited"
+            ))
+        },
+    },
+    Case {
         name: "open-rom-art-is-not-built-yet",
         covers: &[OPEN_ART],
         run: |ctx| {
@@ -2099,6 +2187,30 @@ pub const CASES: &[Case] = &[
             refused?;
             ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)
                 .map(|_| ())
+        },
+    },
+    Case {
+        name: "a-profile-switch-ends-the-managers-request",
+        covers: &[DELETE, MANAGE_RESPONSE],
+        run: |ctx| {
+            // RUY-1720: the request of a profile that left ends cancelled; nobody may answer it
+            // now and a restarted shell does not read it back.
+            let mut m = ctx.registered_manager()?;
+            let delete = format!(r#"delete 0 ["{DOOMED}"]"#);
+            let request = request_id(&ctx.roms(&mut m, &delete, DELETE, Status::Ok)?)?;
+            ctx.switch(OTHER_PROFILE)?;
+            let ended = ctx.signals_are(
+                &mut m,
+                0,
+                &[format!("ManageResponse {request} cancelled -")],
+            );
+            ctx.switch(PROFILE)?;
+            ended?;
+            if ctx.waiting()?.iter().any(|w| w.0 == request) {
+                Err("a manage request of the profile that left is still listed".into())
+            } else {
+                Ok(())
+            }
         },
     },
     Case {

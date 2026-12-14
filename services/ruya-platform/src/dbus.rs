@@ -482,7 +482,8 @@ impl<G: BusGameData> ManageIface<G> {
         .await
     }
 
-    /// The shell's answer to a manager door request; the app hears ManageResponse.
+    /// The shell's (or root's) answer to a manager door request; the app hears ManageResponse, and
+    /// the shell ManageClosed "root" when root answered.
     async fn answer_manage(
         &self,
         request: &str,
@@ -491,11 +492,11 @@ impl<G: BusGameData> ManageIface<G> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        if self.manager(&header, conn).await.is_none() {
+        let Some(by) = self.manager(&header, conn).await else {
             return Status::NotAllowed.as_str().to_owned();
-        }
+        };
         let result = answer(with(&self.core, |door| {
-            roms_manage::answer(door, request, status, job)
+            roms_manage::answer(door, request, status, job, by)
         }));
         send_manage_pending(&self.core, conn).await;
         result
@@ -526,7 +527,11 @@ impl<G: BusGameData> ManageIface<G> {
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    pub async fn access_closed(emitter: &SignalEmitter<'_>, request: &str) -> zbus::Result<()>;
+    pub async fn access_closed(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        reason: &str,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     pub async fn manage_requested(
@@ -539,7 +544,11 @@ impl<G: BusGameData> ManageIface<G> {
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    pub async fn manage_closed(emitter: &SignalEmitter<'_>, request: &str) -> zbus::Result<()>;
+    pub async fn manage_closed(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        reason: &str,
+    ) -> zbus::Result<()>;
 }
 
 /// `NotifyLifecycle` once its caller was checked (also the developer mock's `Fire`): the signal to
@@ -623,7 +632,8 @@ pub async fn watch_names(connection: Connection, core: Shared) {
 /// goes to the core, which drops what a removed profile had. Until it first answered nobody is a
 /// profile (every caller is refused). A change of the active profile is logged, as
 /// ruya-notifications does (`vm-profiles-check.sh follow` reads it: nothing on the bus shows it).
-/// The ROM requests of a removed profile end: their notices are sent. `read` gets a message
+/// The ROM doors' requests of a profile that was removed or is no longer the active one (a switch,
+/// a lock) end: their notices are sent (the app hears cancelled, the shell the closing). `read` gets a message
 /// after each answer (the start-up waits for the first one before it takes the name:
 /// [`PROFILES_FIRST_WAIT`]).
 pub async fn watch_profiles<G: BusGameData>(

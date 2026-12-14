@@ -120,6 +120,12 @@ public:
     // cancel).
     virtual void answerAccess(const QString &request, const QString &choice, const QStringList &ids) = 0;
 
+    // The backend signals Manage's closing signals are connected to, exactly their D-Bus arguments
+    // (request s, reason s): QtDBus delivers a signal only to a slot whose parameters it can fill,
+    // so DBusPlatformBackend connects through these and tst_main.cpp checks them on every host.
+    static const char *manageClosedSignal() { return SIGNAL(manageClosed(QString, QString)); }
+    static const char *accessClosedSignal() { return SIGNAL(accessClosed(QString, QString)); }
+
 signals:
     void capabilitiesListed(const QString &status, const QList<CapabilityInfo> &capabilities);
     void permissionsListed(const QString &profileId, const QString &status, const QList<PermissionInfo> &permissions);
@@ -127,14 +133,14 @@ signals:
                        const QString &status);
     void permissionCleared(const QString &profileId, const QString &appId, const QString &capability,
                            const QString &status);
-    // A manager request was made (ManageRequested), or ended without the shell's answer
-    // (ManageClosed: its instance ended, its profile went, "roms.manage" was denied, 600 s).
+    // A manager request was made (ManageRequested), or ended other than by the shell's own answer
+    // (ManageClosed; `reason` "root", "ended", "profile", "denied" or "timeout").
     void manageRequested(const ManageRequestInfo &request);
-    void manageClosed(const QString &request);
-    // A ROM door request was made (AccessRequested), or ended without the shell's answer
-    // (AccessClosed: the app's CancelRomAccess, its instance ended, its profile went, 600 s).
+    void manageClosed(const QString &request, const QString &reason);
+    // A ROM door request was made (AccessRequested), or a request the shell was shown ended other
+    // than by its own answer (AccessClosed; `reason` "root", "app", "ended", "profile", "timeout").
     void accessRequested(const AccessRequestInfo &request);
-    void accessClosed(const QString &request);
+    void accessClosed(const QString &request, const QString &reason);
     // AnswerAccess's result for `request`: "ok", "invalid-argument" (the service does not know the
     // request, or it does not wait for the player, or the ids do not fit: it stays open if it
     // knows it), "not-allowed", "limit-reached" (an "always" was granted only this time) or
