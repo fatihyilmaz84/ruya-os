@@ -5,6 +5,7 @@
 #include <QDBusVariant>
 #include <QStringList>
 #include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 
 namespace ruya::dbus {
@@ -21,9 +22,46 @@ inline QString statusOf(const QDBusMessage &reply, int arguments)
 // a{sv} as the plain QVariantMap the facades work with.
 inline QVariantMap parseDict(const QDBusArgument &arg);
 
+// a{ss} (an Entry record's `hashes`) as a QVariantMap of strings.
+inline QVariantMap parseStringMap(const QDBusArgument &arg)
+{
+    QVariantMap out;
+    arg.beginMap();
+    while (!arg.atEnd()) {
+        QString key;
+        QString value;
+        arg.beginMapEntry();
+        arg >> key >> value;
+        arg.endMapEntry();
+        out.insert(key, value);
+    }
+    arg.endMap();
+    return out;
+}
+
+// a(sta{ss}) (an Entry record's `members`): a list of { name, size, hashes }.
+inline QVariantList parseMembers(const QDBusArgument &arg)
+{
+    QVariantList out;
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        QString name;
+        qulonglong size = 0;
+        arg.beginStructure();
+        arg >> name >> size;
+        const QVariantMap hashes = parseStringMap(arg);
+        arg.endStructure();
+        out.append(QVariantMap{{QStringLiteral("name"), name}, {QStringLiteral("size"), size},
+                               {QStringLiteral("hashes"), hashes}});
+    }
+    arg.endArray();
+    return out;
+}
+
 // A value of an a{sv}, or of a signal slot's QVariantMap, with the nested D-Bus arguments the
-// shell's contracts use turned into plain values: "as" into a QStringList and "a{sv}" into a
-// QVariantMap. Another nested type is left as it came (no contract of the shell sends one).
+// shell's contracts use turned into plain values: "as" into a QStringList, "a{sv}" into a
+// QVariantMap and the two an Entry record has ("a{ss}": hashes, "a(sta{ss})": members). Another
+// nested type is left as it came (no contract of the shell sends one).
 inline QVariant plainValue(const QVariant &value)
 {
     if (!value.canConvert<QDBusArgument>())
@@ -34,6 +72,10 @@ inline QVariant plainValue(const QVariant &value)
         return qdbus_cast<QStringList>(arg);
     if (signature == QLatin1String("a{sv}"))
         return parseDict(arg);
+    if (signature == QLatin1String("a{ss}"))
+        return parseStringMap(arg);
+    if (signature == QLatin1String("a(sta{ss})"))
+        return parseMembers(arg);
     return value;
 }
 

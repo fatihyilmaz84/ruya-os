@@ -12,7 +12,25 @@
 
 namespace {
 constexpr qsizetype MaxManageIds = 500;     // Platform1 Delete: 1 to 500 distinct ids
-constexpr qsizetype MaxHandledRemembered = 256;
+
+// The words of AnswerAccess's `choice`.
+bool isAccessChoice(const QString &choice)
+{
+    return choice == QLatin1String("always") || choice == QLatin1String("once") || choice == QLatin1String("deny")
+        || choice == QLatin1String("cancel");
+}
+
+// The scopes the shell can show a card or picker for, and the argument each needs (A11.3 point 2).
+bool isAccessScope(const AccessRequestInfo &info)
+{
+    const QString &scope = info.scope;
+    const bool system = !info.args.value(QStringLiteral("system")).toString().isEmpty();
+    if (scope == QLatin1String("pick") || scope == QLatin1String("system"))
+        return system;
+    if (scope == QLatin1String("hash"))
+        return system && !info.args.value(QStringLiteral("sha1s")).toStringList().isEmpty();
+    return scope == QLatin1String("all");
+}
 }
 
 Platform::Platform(std::unique_ptr<PlatformBackend> backend, QObject *parent)
@@ -52,16 +70,11 @@ Platform::Platform(std::unique_ptr<PlatformBackend> backend, QObject *parent)
     connect(m_backend.get(), &PlatformBackend::permissionCleared, this, &Platform::clearPermissionFinished);
     connect(m_backend.get(), &PlatformBackend::manageRequested, this, &Platform::takeManageRequest);
     connect(m_backend.get(), &PlatformBackend::manageClosed, this, &Platform::closeManage);
-    connect(m_backend.get(), &PlatformBackend::accessRequestsListed, this,
-            [this](const QString &status, const QList<QVariantMap> &records) {
-        if (status != QLatin1String("ok"))
-            return; // asked again at the next sign-in
-        for (const QVariantMap &record : records) {
-            if (const auto request = ManageRequestInfo::fromRecord(record))
-                takeManageRequest(*request);
-        }
-    });
+    connect(m_backend.get(), &PlatformBackend::accessRequested, this, &Platform::takeAccessRequest);
+    connect(m_backend.get(), &PlatformBackend::accessClosed, this, &Platform::closeAccess);
+    connect(m_backend.get(), &PlatformBackend::accessRequestsListed, this, &Platform::onRequestsListed);
     connect(m_backend.get(), &PlatformBackend::manageAnswered, this, &Platform::manageReplied);
+    connect(m_backend.get(), &PlatformBackend::accessAnswered, this, &Platform::accessReplied);
 }
 
 Platform::~Platform() = default;
@@ -80,7 +93,7 @@ Platform *Platform::create(QQmlEngine *qmlEngine, QJSEngine *)
         connect(gameData, &GameData::deleteFinished, platform, &Platform::deleteReplied);
     if (auto *profiles = qmlEngine ? qmlEngine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr) {
         connect(profiles, &Profiles::activeProfileChanged, platform, &Platform::onActiveProfileChanged);
-        platform->refreshManageRequests();
+        platform->refreshRequests();
     }
     return platform;
 }
@@ -155,9 +168,9 @@ void Platform::clearPermission(const QString &profileId, const QString &appId, c
 
 QVariantMap Platform::manageRequest() const
 {
-    if (m_manageQueue.isEmpty())
+    if (m_manage.queue.isEmpty())
         return {};
-    const ManageEntry &entry = m_manageQueue.first();
+    const ManageEntry &entry = m_manage.queue.first();
     return {{QStringLiteral("request"), entry.info.request},
             {QStringLiteral("profile"), entry.info.profile},
             {QStringLiteral("app"), entry.info.app},
@@ -177,29 +190,31 @@ bool Platform::mayManage(const QString &profileId) const
     return profiles->active().value(QStringLiteral("role")).toString() == QLatin1String("admin");
 }
 
-int Platform::indexOfManage(const QString &request) const
+QString Platform::activeProfile() const
 {
-    for (qsizetype i = 0; i < m_manageQueue.size(); ++i) {
-        if (m_manageQueue.at(i).info.request == request)
-            return int(i);
-    }
-    return -1;
+    auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
+    return profiles ? profiles->activeProfile() : QString();
 }
 
-void Platform::rememberHandled(const QString &request)
-{
-    m_handled.append(request);
-    if (m_handled.size() > MaxHandledRemembered)
-        m_handled.removeFirst();
-}
-
-void Platform::refreshManageRequests()
+void Platform::refreshRequests()
 {
     // Nobody signed in, nobody to show a request to: the next sign-in asks (the service keeps it
     // for its 600 s).
-    auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
-    if (profiles && !profiles->activeProfile().isEmpty())
+    if (!activeProfile().isEmpty())
         m_backend->listAccessRequests();
+}
+
+void Platform::onRequestsListed(const QString &status, const QList<QVariantMap> &records)
+{
+    if (status != QLatin1String("ok"))
+        return; // asked again at the next sign-in
+    // One list holds both doors' requests; each kind's fromRecord takes its own.
+    for (const QVariantMap &record : records) {
+        if (const auto manage = ManageRequestInfo::fromRecord(record))
+            takeManageRequest(*manage);
+        else if (const auto access = AccessRequestInfo::fromRecord(record))
+            takeAccessRequest(*access);
+    }
 }
 
 void Platform::onActiveProfileChanged()
@@ -209,18 +224,30 @@ void Platform::onActiveProfileChanged()
     // active admin), or they would hold the card, and the requests behind them, for their 600 s. The
     // one whose delete runs is answered when the delete returns. The queue is copied: answering
     // changes it.
-    const QList<ManageEntry> queue = m_manageQueue;
+    const QList<ManageEntry> queue = m_manage.queue;
     for (const ManageEntry &entry : queue) {
         if (entry.info.request != m_busyRequest && !mayManage(entry.info.profile))
             answerManage(entry.info.request, QStringLiteral("not-allowed"));
     }
-    refreshManageRequests();
+    // A ROM request of the profile that left is cancelled the same way (the app hears cancelled,
+    // nothing is stored) but at once taken out of the queue: it must not be shown while its answer
+    // is on its way. The one whose answer is already on its way is not asked twice.
+    const QList<AccessEntry> access = m_access.queue;
+    for (const AccessEntry &entry : access) {
+        if (mayShowAccess(entry.info) || m_access.handled(entry.info.request))
+            continue;
+        m_access.queue.removeAt(m_access.indexOf(entry.info.request));
+        sendAccessAnswer(entry.info.request, QStringLiteral("cancel"), {});
+    }
+    if (m_access.queue.size() != access.size())
+        emit accessRequestChanged();
+    refreshRequests();
 }
 
 void Platform::takeManageRequest(const ManageRequestInfo &info)
 {
     // Each request is dealt with once: a read-back lists what a signal announced before.
-    if (m_handled.contains(info.request) || indexOfManage(info.request) >= 0)
+    if (m_manage.known(info.request))
         return;
     // What the shell cannot execute yet is not left to wait its 600 s.
     if (info.action != QLatin1String("delete")) {
@@ -237,19 +264,19 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
         answerManage(info.request, QStringLiteral("not-allowed"));
         return;
     }
-    m_manageQueue.append({++m_manageSeq, info, ids});
+    m_manage.queue.append({m_manage.nextSeq(), info, ids});
     emit manageRequestChanged();
 }
 
 void Platform::closeManage(const QString &request)
 {
     // The service ended it: no answer is owed, and a later read-back must not bring it back.
-    if (!m_handled.contains(request))
-        rememberHandled(request);
-    const int index = indexOfManage(request);
+    if (!m_manage.handled(request))
+        m_manage.rememberHandled(request);
+    const int index = m_manage.indexOf(request);
     // If its delete runs, the delete finishes but the answer is not sent (it is handled).
     if (index >= 0) {
-        m_manageQueue.removeAt(index);
+        m_manage.queue.removeAt(index);
         emit manageRequestChanged();
     }
 }
@@ -257,21 +284,21 @@ void Platform::closeManage(const QString &request)
 void Platform::answerManage(const QString &request, const QString &status)
 {
     // At most one answer per request, and none for one the service closed.
-    if (m_handled.contains(request))
+    if (m_manage.handled(request))
         return;
-    rememberHandled(request);
+    m_manage.rememberHandled(request);
     // It stays in the queue until the service replies, so the card shows it until then.
     m_backend->answerManage(request, status, QString());
     // The status is kept for manageReplied.
-    m_answered.insert(request, status);
+    m_manage.answered.insert(request, status);
 }
 
 void Platform::manageReplied(const QString &request, const QString &result)
 {
-    const QString status = m_answered.take(request);
-    const int index = indexOfManage(request);
+    const QString status = m_manage.answered.take(request);
+    const int index = m_manage.indexOf(request);
     if (index >= 0) {
-        m_manageQueue.removeAt(index);
+        m_manage.queue.removeAt(index);
         emit manageRequestChanged();
     }
     emit manageAnswered(request, status, result);
@@ -279,10 +306,10 @@ void Platform::manageReplied(const QString &request, const QString &result)
 
 void Platform::confirmManage()
 {
-    if (m_manageQueue.isEmpty() || !m_busyRequest.isEmpty())
+    if (m_manage.queue.isEmpty() || !m_busyRequest.isEmpty())
         return;
-    const ManageEntry entry = m_manageQueue.first();
-    if (m_handled.contains(entry.info.request))
+    const ManageEntry entry = m_manage.queue.first();
+    if (m_manage.handled(entry.info.request))
         return; // its answer is on its way
     auto *data = gameData();
     if (!mayManage(entry.info.profile)) {
@@ -315,9 +342,112 @@ void Platform::deleteReplied(quint64 call, const QString &status)
 
 void Platform::cancelManage()
 {
-    if (m_manageQueue.isEmpty() || !m_busyRequest.isEmpty())
+    if (m_manage.queue.isEmpty() || !m_busyRequest.isEmpty())
         return;
-    answerManage(m_manageQueue.first().info.request, QStringLiteral("cancelled"));
+    answerManage(m_manage.queue.first().info.request, QStringLiteral("cancelled"));
+}
+
+QVariantMap Platform::accessRequest() const
+{
+    if (m_access.queue.isEmpty())
+        return {};
+    const AccessEntry &entry = m_access.queue.first();
+    const QVariantMap &args = entry.info.args;
+    return {{QStringLiteral("request"), entry.info.request},
+            {QStringLiteral("profile"), entry.info.profile},
+            {QStringLiteral("app"), entry.info.app},
+            {QStringLiteral("scope"), entry.info.scope},
+            {QStringLiteral("args"), args},
+            {QStringLiteral("system"), args.value(QStringLiteral("system")).toString()},
+            {QStringLiteral("several"), args.value(QStringLiteral("several")).toBool()},
+            {QStringLiteral("sha1s"), args.value(QStringLiteral("sha1s")).toStringList()},
+            {QStringLiteral("seq"), entry.seq}};
+}
+
+void Platform::takeAccessRequest(const AccessRequestInfo &info)
+{
+    // Each request is dealt with once: a read-back lists what a signal announced before.
+    if (m_access.known(info.request))
+        return;
+    // Only the active profile's app is asked of the player: the others (a switch freezes the old
+    // profile's apps, it does not end them), and a request the card cannot show, are cancelled at
+    // once. The app hears cancelled, nothing is stored, and nobody waits for the 600 s.
+    if (!mayShowAccess(info) || !isAccessScope(info)) {
+        sendAccessAnswer(info.request, QStringLiteral("cancel"), {});
+        return;
+    }
+    m_access.queue.append({m_access.nextSeq(), info});
+    emit accessRequestChanged();
+}
+
+bool Platform::mayShowAccess(const AccessRequestInfo &info) const
+{
+    // Only the active profile's app is asked of the player (nobody signed in: nobody is asked).
+    return !info.profile.isEmpty() && info.profile == activeProfile();
+}
+
+void Platform::closeAccess(const QString &request)
+{
+    // The service ended it: no answer is owed, and a later read-back must not bring it back.
+    if (!m_access.handled(request))
+        m_access.rememberHandled(request);
+    const int index = m_access.indexOf(request);
+    if (index >= 0) {
+        m_access.queue.removeAt(index);
+        emit accessRequestChanged();
+    }
+}
+
+void Platform::answerAccess(const QString &choice, const QStringList &ids)
+{
+    if (!isAccessChoice(choice)) {
+        qWarning("ruya-shell: AnswerAccess of an unknown choice '%s' refused", qUtf8Printable(choice));
+        return;
+    }
+    if (m_access.queue.isEmpty())
+        return;
+    // Each id once, in the order given (the service refuses a repeated one).
+    QStringList distinct = ids;
+    distinct.removeDuplicates();
+    sendAccessAnswer(m_access.queue.first().info.request, choice, distinct);
+}
+
+void Platform::sendAccessAnswer(const QString &request, const QString &choice, const QStringList &ids)
+{
+    // At most one answer per request, and none for one the service closed. The request stays in
+    // the queue (when it is queued) until the service replies, so the card shows it until then.
+    if (m_access.handled(request))
+        return;
+    m_access.rememberHandled(request);
+    m_access.answered.insert(request, choice);
+    m_backend->answerAccess(request, choice, ids);
+}
+
+void Platform::accessReplied(const QString &request, const QString &result)
+{
+    const QString choice = m_access.answered.take(request);
+    const int index = m_access.indexOf(request);
+    const QString app = index >= 0 ? m_access.queue.at(index).info.app : QString();
+    if (result == QLatin1String("failed")) {
+        // The service did not take it and keeps the request open: the player may answer again (or a
+        // later read-back asks again for one the shell cancelled on its own). The reply can come
+        // after a profile switch, which skipped this request because its answer was on its way: it is
+        // judged again, and one that is no longer the active profile's is cancelled, never shown.
+        m_access.forget(request);
+        if (index >= 0 && !mayShowAccess(m_access.queue.at(index).info)) {
+            m_access.queue.removeAt(index);
+            emit accessRequestChanged();
+            sendAccessAnswer(request, QStringLiteral("cancel"), {});
+        }
+    } else if (index >= 0) {
+        // "invalid-argument" is the service no longer knowing the request (or not waiting for the
+        // player): dropped quietly like the others.
+        m_access.queue.removeAt(index);
+        emit accessRequestChanged();
+    }
+    emit accessAnswered(request, choice, result);
+    if (result == QLatin1String("limit-reached"))
+        emit limitReached(request, app);
 }
 
 QString Platform::mockManageRequest(const QString &profile, const QString &app, const QString &action,
@@ -327,7 +457,7 @@ QString Platform::mockManageRequest(const QString &profile, const QString &app, 
     return mock ? mock->openManageRequest(profile, app, action, args, announce) : QString();
 }
 
-void Platform::mockRefreshManageDelayed(int ms)
+void Platform::mockRefreshRequestsDelayed(int ms)
 {
     if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get())) {
         mock->setReplyDelay(ms);
@@ -336,16 +466,17 @@ void Platform::mockRefreshManageDelayed(int ms)
     }
 }
 
-QString Platform::mockRomRequest(const QString &profile, const QString &app)
+QString Platform::mockAccessRequest(const QString &profile, const QString &app, const QString &scope,
+                                    const QVariantMap &args, bool announce)
 {
     auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
-    return mock ? mock->openRomRequest(profile, app) : QString();
+    return mock ? mock->openAccessRequest(profile, app, scope, args, announce) : QString();
 }
 
-void Platform::mockCloseManage(const QString &request, bool announce)
+void Platform::mockCloseRequest(const QString &request, bool announce)
 {
     if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get()))
-        mock->closeManageRequest(request, announce);
+        mock->closeRequest(request, announce);
 }
 
 QVariantList Platform::mockManageAnswers() const
@@ -354,19 +485,33 @@ QVariantList Platform::mockManageAnswers() const
     return mock ? mock->answers() : QVariantList();
 }
 
+QVariantList Platform::mockAccessAnswers() const
+{
+    auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get());
+    return mock ? mock->accessAnswers() : QVariantList();
+}
+
+void Platform::mockAccessFault(const QString &status)
+{
+    if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get()))
+        mock->setAccessFault(status);
+}
+
 void Platform::mockReset()
 {
     if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get())) {
         mock->reset();
-        const bool hadRequests = !m_manageQueue.isEmpty();
+        const bool hadRequests = !m_manage.queue.isEmpty();
+        const bool hadAccess = !m_access.queue.isEmpty();
         const bool wasBusy = !m_busyRequest.isEmpty();
-        m_manageQueue.clear();
-        m_handled.clear();
-        m_answered.clear();
+        m_manage.clear();
+        m_access.clear();
         m_busyRequest.clear();
         m_deleteCall = 0;
         if (hadRequests)
             emit manageRequestChanged();
+        if (hadAccess)
+            emit accessRequestChanged();
         if (wasBusy)
             emit manageBusyChanged();
         // Back to the unloaded state: no families listed yet (mayChange fails closed on it).

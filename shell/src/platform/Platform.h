@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlatformBackend.h"
+#include "RequestBook.h"
 
 #include <QHash>
 #include <QList>
@@ -29,6 +30,12 @@ class GameData;
 // profile that is not the active admin "not-allowed", an action the shell cannot execute yet
 // (start-import) "failed", ids that make no request "invalid-argument". The card calls
 // confirmManage() (the delete through GameData, then the answer) or cancelManage().
+//
+// ROM access requests (ADR-048 A11.3): an app asks for ROMs (pick, hash, system, all). The facade
+// queues AccessRequested the same way (one read-back, `accessRequest` the first, oldest first) and
+// the card or picker calls answerAccess(choice, ids). A request of a profile that is not the active
+// one is answered "cancel" at once, when it arrives and when a profile signs in: a security filter is
+// not the card's job. The entries a card shows come from GameData.
 class Platform : public QObject
 {
     Q_OBJECT
@@ -52,6 +59,14 @@ class Platform : public QObject
     Q_PROPERTY(int manageWaiting READ manageWaiting NOTIFY manageRequestChanged)
     // True from confirmManage() until its delete has returned: Confirm and Cancel do nothing then.
     Q_PROPERTY(bool manageBusy READ isManageBusy NOTIFY manageBusyChanged)
+    // The ROM request to show: { request, profile, app, scope, args, system, several, sha1s, seq }:
+    // `args` as the service sent it, and `system` (s), `several` (b, "pick") and `sha1s` (the
+    // distinct values, "hash") read from it, "" / false / [] when the scope has none. Empty while
+    // none waits. Its profile is the active one (the others are answered "cancel" before they get
+    // here), and its scope is one the shell knows.
+    Q_PROPERTY(QVariantMap accessRequest READ accessRequest NOTIFY accessRequestChanged)
+    // How many ROM requests wait behind `accessRequest`.
+    Q_PROPERTY(int accessWaiting READ accessWaiting NOTIFY accessRequestChanged)
 
 public:
     explicit Platform(std::unique_ptr<PlatformBackend> backend, QObject *parent = nullptr);
@@ -64,8 +79,10 @@ public:
     QString permissionsProfile() const { return m_permissionsProfile; }
     bool isMock() const { return m_backend->isMock(); }
     QVariantMap manageRequest() const;
-    int manageWaiting() const { return qMax(0, int(m_manageQueue.size()) - 1); }
+    int manageWaiting() const { return qMax(0, int(m_manage.queue.size()) - 1); }
     bool isManageBusy() const { return !m_busyRequest.isEmpty(); }
+    QVariantMap accessRequest() const;
+    int accessWaiting() const { return qMax(0, int(m_access.queue.size()) - 1); }
 
     // The one rule of who changes what (lead-45, ADR-022): a profile changes its own permissions,
     // an admin any profile's, a guest nobody's and nobody changes a guest's (its choices would die
@@ -91,9 +108,9 @@ public:
     // May the active profile carry out a manager request of `profileId`? Only an admin who is the
     // profile that asked (the role may change within the request's 600 s: the card asks again).
     Q_INVOKABLE bool mayManage(const QString &profileId) const;
-    // Asks the service for the open manager requests (a request outlives the shell). Done once
+    // Asks the service for the open requests of both doors (a request outlives the shell). Done once
     // the facade exists and whenever a profile signs in; nothing is asked while nobody is signed in.
-    Q_INVOKABLE void refreshManageRequests();
+    Q_INVOKABLE void refreshRequests();
     // The player confirmed the current request: checks mayManage again ("not-allowed" if it fails),
     // deletes through GameData and answers the app with the outcome ("ok", or GameData's "busy",
     // "invalid-argument", "failed"). The next request becomes current when the answer is in.
@@ -101,22 +118,36 @@ public:
     // The player declined (Back or Cancel): the app is answered "cancelled".
     Q_INVOKABLE void cancelManage();
 
+    // The player answered the current ROM request: `choice` is "always", "once", "deny" or "cancel"
+    // (another word is refused and logged), `ids` the entries picked or confirmed (empty for
+    // system, all, deny and cancel). Each request is answered once: a second call, and a call
+    // while its answer is on its way, do nothing. The result arrives as accessAnswered.
+    Q_INVOKABLE void answerAccess(const QString &choice, const QStringList &ids = {});
+
     // Tests only, and only with the mock backend (otherwise no-ops).
     Q_INVOKABLE void mockReset();
     // A manager request of `profile`'s `app` (action "delete" with args {ids}); returns its id. With
     // `announce` the service tells the shell (ManageRequested); without, it only waits to be read
-    // back (refreshManageRequests), as a request made while the shell was not running.
+    // back (refreshRequests), as a request made while the shell was not running.
     Q_INVOKABLE QString mockManageRequest(const QString &profile, const QString &app, const QString &action,
                                           const QVariantMap &args, bool announce = true);
     // Asks for the open requests; the reply arrives after `ms` and shows them as they are now.
-    Q_INVOKABLE void mockRefreshManageDelayed(int ms);
-    // A request of the ROM door (it is listed with the manager's; the shell ignores it here).
-    Q_INVOKABLE QString mockRomRequest(const QString &profile, const QString &app);
-    // The request ends without an answer; with `announce` the service tells the shell
-    // (ManageClosed), without it the shell finds out only when its answer is refused.
-    Q_INVOKABLE void mockCloseManage(const QString &request, bool announce = true);
+    Q_INVOKABLE void mockRefreshRequestsDelayed(int ms);
+    // A ROM door request of `profile`'s `app` (`scope` and its `args`, every key written, as
+    // RequestRomAccess takes them); returns its id; `announce` as for mockManageRequest.
+    Q_INVOKABLE QString mockAccessRequest(const QString &profile, const QString &app, const QString &scope,
+                                          const QVariantMap &args, bool announce = true);
+    // The request (of either door) ends without an answer; with `announce` the service tells the
+    // shell (ManageClosed or AccessClosed), without it the shell finds out only when its answer is
+    // refused.
+    Q_INVOKABLE void mockCloseRequest(const QString &request, bool announce = true);
     // The answers the shell sent, in order: { request, status, job, result }.
     Q_INVOKABLE QVariantList mockManageAnswers() const;
+    // The ROM door answers the shell sent, in order: { request, choice, ids, result }.
+    Q_INVOKABLE QVariantList mockAccessAnswers() const;
+    // Every AnswerAccess after this answers `status` ("limit-reached", "failed", "invalid-argument");
+    // "" ends it.
+    Q_INVOKABLE void mockAccessFault(const QString &status);
     // Asks for `profileId`'s list; the reply arrives after `ms` and shows the data as it is now.
     Q_INVOKABLE void mockRefreshDelayed(int ms, const QString &profileId);
     Q_INVOKABLE int mockPendingReplies() const;
@@ -125,6 +156,16 @@ signals:
     // The queue of manager requests changed (a request came, was answered or closed).
     void manageRequestChanged();
     void manageBusyChanged();
+    // The queue of ROM requests changed (a request came, was answered or closed).
+    void accessRequestChanged();
+    // The service replied to the answer of `request` (also to a "cancel" the shell gave on its own):
+    // `result` is "ok", "invalid-argument" (it no longer knew the request), "not-allowed",
+    // "limit-reached" or "failed". Except for "failed" the request is gone from the queue; after
+    // "failed" it is still current and may be answered again.
+    void accessAnswered(const QString &request, const QString &choice, const QString &result);
+    // An "always" was granted only this time (the store's caps; AnswerAccess "limit-reached"): once
+    // per request, for the app that asked.
+    void limitReached(const QString &request, const QString &app);
     // `request` was answered `status`; `result` is the service's reply ("ok", "invalid-argument":
     // it no longer knew the request, ...). The request is gone from the queue either way.
     void manageAnswered(const QString &request, const QString &status, const QString &result);
@@ -148,23 +189,34 @@ private:
         QStringList ids;
     };
 
+    // One queued ROM request: its arrival number and the record.
+    struct AccessEntry
+    {
+        quint64 seq = 0;
+        AccessRequestInfo info;
+    };
+
     void takeManageRequest(const ManageRequestInfo &info);
     void closeManage(const QString &request);
     void onActiveProfileChanged();
+    void onRequestsListed(const QString &status, const QList<QVariantMap> &records);
     void answerManage(const QString &request, const QString &status);
     void manageReplied(const QString &request, const QString &result);
     void deleteReplied(quint64 call, const QString &status);
-    int indexOfManage(const QString &request) const;
-    void rememberHandled(const QString &request);
+    void takeAccessRequest(const AccessRequestInfo &info);
+    void closeAccess(const QString &request);
+    void sendAccessAnswer(const QString &request, const QString &choice, const QStringList &ids);
+    void accessReplied(const QString &request, const QString &result);
+    QString activeProfile() const;
+    // The one profile check of the ROM requests (arrival, read-back, profile switch, a failed answer).
+    bool mayShowAccess(const AccessRequestInfo &info) const;
     GameData *gameData() const;
 
     std::unique_ptr<PlatformBackend> m_backend;
-    QList<ManageEntry> m_manageQueue;   // oldest first; the first is `manageRequest`
-    QStringList m_handled;              // the requests answered or closed, newest last (answered once)
-    QHash<QString, QString> m_answered; // the status of each answer whose reply has not come
-    QString m_busyRequest;              // the request whose delete is running
+    RequestBook<ManageEntry> m_manage; // the first of its queue is `manageRequest`
+    RequestBook<AccessEntry> m_access; // the first of its queue is `accessRequest`
+    QString m_busyRequest;             // the request whose delete is running
     quint64 m_deleteCall = 0;
-    quint64 m_manageSeq = 0;
     QPointer<QQmlEngine> m_engine; // where the Profiles singleton is found (set by create())
     QVariantList m_capabilities;
     QVariantList m_permissions;

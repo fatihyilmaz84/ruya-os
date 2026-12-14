@@ -2,9 +2,10 @@ import QtQuick
 import QtTest
 import RuyaShell
 
-// RUY-1724: the GameData facade (org.ruyaos.GameData1 Delete and CountEntries) against the mock
-// backend: the answer repeats the call's number, ids no entry has are left out, statuses as the XML,
-// and a fault (busy, failed) answers without changing anything.
+// RUY-1724 and RUY-1737: the GameData facade (org.ruyaos.GameData1 Delete, CountEntries, ListEntries
+// and ManageSystems) against the mock backend: the answer repeats the call's number, ids no entry
+// has are left out, statuses as the XML, a fault (busy, failed) answers without changing anything,
+// and the cards' reads: a page of a system's entries, the entries of a hash, the counts.
 Item {
     id: host
     width: 320
@@ -12,6 +13,8 @@ Item {
 
     SignalSpy { id: deleteSpy; target: GameData; signalName: "deleteFinished" }
     SignalSpy { id: countSpy; target: GameData; signalName: "countFinished" }
+    SignalSpy { id: listSpy; target: GameData; signalName: "entriesFinished" }
+    SignalSpy { id: systemsSpy; target: GameData; signalName: "systemCountsFinished" }
 
     TestCase {
         id: tc
@@ -22,18 +25,40 @@ Item {
         readonly property string e2: "00000000000000000000000000000002"
         readonly property string e3: "00000000000000000000000000000003"
         readonly property double mib: 1024 * 1024
+        property int total: 0   // the entries of the default collection
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             GameData.mockReset()
+            total = Object.keys(GameData.mockEntries()).length
             deleteSpy.clear()
             countSpy.clear()
+            listSpy.clear()
+            systemsSpy.clear()
+        }
+
+        // The entries of the last list answer, by id.
+        function listed(index) {
+            return listSpy.signalArguments[index][2]
+        }
+
+        function listAll(filter) {
+            const before = listSpy.count
+            GameData.listEntries(filter, 0, 500)
+            tryCompare(listSpy, "count", before + 1)
+            compare(listSpy.signalArguments[before][1], "ok")
+            return listed(before)
         }
 
         // The filter on the wire (DBusGameDataBackend): ids and sha1s as `as`, never the `av` of a
         // QML array. A C++ check in tst_main.cpp, since QtDBus runs only on Linux.
         function test_the_count_filter_goes_out_as_the_service_reads_it() {
             compare(gameDataFilterCheck, "")
+        }
+
+        // The Entry record as the cards read it (size of every member, the sha1, the defaults).
+        function test_an_entry_record_is_shaped_for_the_cards() {
+            compare(gameDataEntryCheck, "")
         }
 
         function test_delete_answers_the_call_with_the_ids_it_removed() {
@@ -43,7 +68,9 @@ Item {
             compare(deleteSpy.signalArguments[0][0], call)
             compare(deleteSpy.signalArguments[0][1], "ok")
             compare(JSON.stringify(deleteSpy.signalArguments[0][2]), JSON.stringify([e3, e1]), "in the order asked, the absent one left out")
-            compare(JSON.stringify(Object.keys(GameData.mockEntries())), JSON.stringify([e2]))
+            const left = Object.keys(GameData.mockEntries())
+            compare(left.length, total - 2)
+            verify(left.indexOf(e2) >= 0 && left.indexOf(e1) < 0 && left.indexOf(e3) < 0)
         }
 
         function test_each_call_gets_its_own_number() {
@@ -60,7 +87,7 @@ Item {
             GameData.deleteEntries([])
             tryCompare(deleteSpy, "count", 1)
             compare(deleteSpy.signalArguments[0][1], "invalid-argument")
-            compare(Object.keys(GameData.mockEntries()).length, 3)
+            compare(Object.keys(GameData.mockEntries()).length, total)
         }
 
         function test_count_takes_the_entries_and_their_bytes() {
@@ -74,7 +101,7 @@ Item {
         function test_count_of_an_empty_filter_is_the_whole_collection() {
             GameData.countEntries({})
             tryCompare(countSpy, "count", 1)
-            compare(countSpy.signalArguments[0][2], 3)
+            compare(countSpy.signalArguments[0][2], total)
         }
 
         function test_count_refuses_an_unknown_filter_key() {
@@ -93,11 +120,131 @@ Item {
             compare(deleteSpy.signalArguments[0][1], "busy")
             compare(deleteSpy.signalArguments[0][2].length, 0)
             compare(countSpy.signalArguments[0][1], "busy")
-            compare(Object.keys(GameData.mockEntries()).length, 3)
+            compare(Object.keys(GameData.mockEntries()).length, total)
             GameData.mockFault("")
             GameData.deleteEntries([e1])
             tryCompare(deleteSpy, "count", 2)
             compare(deleteSpy.signalArguments[1][1], "ok")
+        }
+
+        // The mock collection the cards are built against: at least 40 entries, a 3-disc set, an
+        // incomplete set and an unidentified file, in the service's order (system, title, id).
+        function test_the_mock_collection_has_the_sets_and_the_odd_files() {
+            verify(total >= 40)
+            const all = listAll({})
+            compare(all.length, total)
+            const set = all.filter(e => e.discs === 3 && e.available)
+            compare(set.length, 1)
+            verify(set[0].size > 1900 * mib, "a set's size is every disc")
+            const incomplete = all.filter(e => !e.available)
+            compare(incomplete.length, 1)
+            compare(incomplete[0].discs, 3)
+            compare(incomplete[0].missing.length, 1)
+            const unidentified = all.filter(e => !e.identified)
+            compare(unidentified.length, 1)
+            compare(unidentified[0].region, "")
+            for (let i = 1; i < all.length; ++i) {
+                const a = all[i - 1], b = all[i]
+                verify(a.system < b.system || (a.system === b.system && (a.title < b.title || (a.title === b.title && a.id < b.id))),
+                       "ordered by system, title, id")
+            }
+        }
+
+        function test_listing_a_system_takes_its_entries_in_pages() {
+            const psx = listAll({ system: "psx" })
+            verify(psx.length >= 8)
+            for (const e of psx)
+                compare(e.system, "psx")
+            const call = GameData.listEntries({ system: "psx" }, 2, 3)
+            tryCompare(listSpy, "count", 2)
+            compare(listSpy.signalArguments[1][0], call)
+            compare(JSON.stringify(listed(1).map(e => e.id)), JSON.stringify(psx.slice(2, 5).map(e => e.id)))
+            GameData.listEntries({ system: "psx" }, 1000, 3)   // past the end: ok and empty
+            tryCompare(listSpy, "count", 3)
+            compare(listSpy.signalArguments[2][1], "ok")
+            compare(listed(2).length, 0)
+            GameData.listEntries({}, 0, 1000)                  // the service caps a page at 500
+            tryCompare(listSpy, "count", 4)
+            compare(listed(3).length, total)
+        }
+
+        function test_the_entries_of_a_hash_are_none_one_or_several() {
+            const all = listAll({ system: "snes" })
+            const one = all[0].sha1
+            const two = all[1].sha1
+            compare(listAll({ system: "snes", sha1s: [one] }).length, 1)
+            compare(listAll({ system: "snes", sha1s: [one] })[0].id, all[0].id)
+            compare(listAll({ system: "snes", sha1s: [one, two] }).length, 2)
+            compare(listAll({ system: "snes", sha1s: ["0123456789012345678901234567890123456789"] }).length, 0)
+            // The system holds: the sha1 of another system's entry matches nothing here.
+            const other = listAll({ system: "n64" })[0]
+            compare(listAll({ system: "snes", sha1s: [other.sha1] }).length, 0)
+        }
+
+        function test_the_primary_sha1_of_a_set_is_a_disc_not_the_playlist() {
+            const set = listAll({ system: "psx" }).filter(e => e.discs === 3 && e.available)[0]
+            compare(listAll({ sha1s: [set.sha1] }).length, 1)
+        }
+
+        function test_a_list_filter_with_a_bad_key_or_value_is_invalid_argument() {
+            const bad = [{ colour: "red" }, { system: "NES" }, { system: "all" }, { system: 7 },
+                         { sha1s: ["abc"] }, { sha1s: "x" }, { ids: ["z" + e1.slice(1)] }]
+            for (const filter of bad) {
+                const before = listSpy.count
+                GameData.listEntries(filter, 0, 10)
+                tryCompare(listSpy, "count", before + 1)
+                compare(listSpy.signalArguments[before][1], "invalid-argument", JSON.stringify(filter))
+                compare(listed(before).length, 0)
+            }
+        }
+
+        function test_counting_a_system_and_the_hash_entries() {
+            const psx = listAll({ system: "psx" })
+            GameData.countEntries({ system: "psx" })
+            tryCompare(countSpy, "count", 1)
+            compare(countSpy.signalArguments[0][1], "ok")
+            compare(countSpy.signalArguments[0][2], psx.length)
+            compare(countSpy.signalArguments[0][3], psx.reduce((sum, e) => sum + e.size, 0))
+            GameData.countEntries({ system: "psx", sha1s: [psx[0].sha1] })
+            tryCompare(countSpy, "count", 2)
+            compare(countSpy.signalArguments[1][2], 1)
+            compare(countSpy.signalArguments[1][3], psx[0].size)
+            GameData.countEntries({ ids: [] })   // takes nothing: ok with 0 and 0
+            tryCompare(countSpy, "count", 3)
+            compare(countSpy.signalArguments[2][1], "ok")
+            compare(countSpy.signalArguments[2][2], 0)
+        }
+
+        // One call gives every system with its counts: the card's systems line.
+        function test_the_systems_come_in_one_call_with_their_counts() {
+            const call = GameData.systemCounts()
+            tryCompare(systemsSpy, "count", 1)
+            compare(systemsSpy.signalArguments[0][0], call)
+            compare(systemsSpy.signalArguments[0][1], "ok")
+            const systems = systemsSpy.signalArguments[0][2]
+            verify(systems.length >= 5)
+            let entries = 0
+            for (const s of systems) {
+                verify(s.id.length > 0 && s.name.length > 0)
+                entries += s.entries
+            }
+            compare(entries, total)
+            const psx = systems.filter(s => s.id === "psx")[0]
+            compare(psx.entries, listAll({ system: "psx" }).length)
+            verify(systems.some(s => s.entries === 0), "a system without games is listed too")
+            compare(GameData.mockCalls().filter(c => c.op === "systems").length, 1, "one call, not one per system")
+        }
+
+        function test_a_fault_answers_a_list_and_the_systems_too() {
+            GameData.mockFault("failed")
+            GameData.listEntries({ system: "psx" }, 0, 10)
+            GameData.systemCounts()
+            tryCompare(listSpy, "count", 1)
+            tryCompare(systemsSpy, "count", 1)
+            compare(listSpy.signalArguments[0][1], "failed")
+            compare(listed(0).length, 0)
+            compare(systemsSpy.signalArguments[0][1], "failed")
+            compare(systemsSpy.signalArguments[0][2].length, 0)
         }
     }
 }

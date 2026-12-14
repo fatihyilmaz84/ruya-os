@@ -72,12 +72,12 @@ qt_add_qml_module(ruyashell
         src/battery/MockBatteryBackend.h src/battery/MockBatteryBackend.cpp
         src/battery/DBusBatteryBackend.h src/battery/DBusBatteryBackend.cpp
         src/battery/Batteries.h src/battery/Batteries.cpp
-        src/platform/PlatformBackend.h
+        src/platform/PlatformBackend.h src/platform/RequestBook.h
         src/platform/MockPlatformBackend.h src/platform/MockPlatformBackend.cpp
         src/platform/DBusPlatformBackend.h src/platform/DBusPlatformBackend.cpp
         src/platform/Platform.h src/platform/Platform.cpp
         src/dbus/DBusValues.h
-        src/gamedata/GameDataBackend.h src/gamedata/GameDataFilter.h
+        src/gamedata/GameDataBackend.h src/gamedata/GameDataFilter.h src/gamedata/GameDataEntry.h
         src/gamedata/MockGameDataBackend.h src/gamedata/MockGameDataBackend.cpp
         src/gamedata/DBusGameDataBackend.h src/gamedata/DBusGameDataBackend.cpp
         src/gamedata/GameData.h src/gamedata/GameData.cpp
@@ -403,7 +403,7 @@ if(RUYA_BUILD_TESTS)
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata src/platform kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

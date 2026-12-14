@@ -60,6 +60,9 @@ DBusPlatformBackend::DBusPlatformBackend(QObject *parent)
     m_bus.connect(Service, Path, Interface, QStringLiteral("ManageRequested"), this,
                   SLOT(onManageRequested(QString, QString, QString, QString, QVariantMap)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("ManageClosed"), this, SIGNAL(manageClosed(QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("AccessRequested"), this,
+                  SLOT(onAccessRequested(QString, QString, QString, QString, QVariantMap)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("AccessClosed"), this, SIGNAL(accessClosed(QString)));
 }
 
 void DBusPlatformBackend::listCapabilities()
@@ -148,6 +151,23 @@ void DBusPlatformBackend::answerManage(const QString &request, const QString &st
         w->deleteLater();
         emit manageAnswered(request, statusOf(w->reply(), 1));
     });
+}
+
+void DBusPlatformBackend::answerAccess(const QString &request, const QString &choice, const QStringList &ids)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("AnswerAccess"));
+    msg.setArguments(accessAnswerArguments(request, choice, ids));
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit accessAnswered(request, statusOf(w->reply(), 1));
+    });
+}
+
+void DBusPlatformBackend::onAccessRequested(const QString &request, const QString &profile, const QString &app,
+                                            const QString &scope, const QVariantMap &args)
+{
+    emit accessRequested({request, profile, app, scope, ruya::dbus::plainDict(args)});
 }
 
 void DBusPlatformBackend::onManageRequested(const QString &request, const QString &profile, const QString &app,

@@ -3,6 +3,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 
 // The filter of GameData1's ListEntries and CountEntries as it goes on the wire: `ids` and `sha1s`
@@ -20,4 +21,12 @@ inline QVariantMap gameDataWireFilter(const QVariantMap &filter)
             out.insert(it.key(), it.value());
     }
     return out;
+}
+
+// The arguments of GameData1.ListEntries as QtDBus marshals them: the wire filter (a{sv}), then
+// `offset` and `limit` as `u` (a quint32; an int would go out as `i`, which the service refuses).
+// The same conversion is checked on every host (tst_main.cpp, checkGameDataFilter).
+inline QVariantList gameDataListArguments(const QVariantMap &filter, quint32 offset, quint32 limit)
+{
+    return {gameDataWireFilter(filter), QVariant::fromValue(offset), QVariant::fromValue(limit)};
 }

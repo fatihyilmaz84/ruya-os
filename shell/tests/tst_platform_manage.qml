@@ -22,6 +22,7 @@ Item {
         readonly property string e1: "00000000000000000000000000000001"
         readonly property string e2: "00000000000000000000000000000002"
         readonly property string e3: "00000000000000000000000000000003"
+        property int total: 0   // the entries of the mock collection before a test deletes
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -29,6 +30,7 @@ Item {
             // reach the next test's spy), so nothing may be queued when the profiles are reset.
             Platform.mockReset()
             GameData.mockReset()
+            total = Object.keys(GameData.mockEntries()).length
             Profiles.resetMockForTests("seeded")
             tryVerify(() => Profiles.profiles.length === 3)
             Profiles.lock()
@@ -121,7 +123,7 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            Platform.mockCloseManage(id)
+            Platform.mockCloseRequest(id)
             tryVerify(() => noCurrent())
             compare(Platform.mockManageAnswers().length, 0, "the app is not answered: the service ended it")
             compare(answeredSpy.count, 0)
@@ -133,7 +135,7 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            Platform.mockCloseManage(id, false)
+            Platform.mockCloseRequest(id, false)
             Platform.cancelManage()
             tryCompare(answeredSpy, "count", 1)
             compare(answeredSpy.signalArguments[0][0], id)
@@ -165,7 +167,7 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e3], true)   // made while the shell was not running
             verify(noCurrent())
-            Platform.refreshManageRequests()
+            Platform.refreshRequests()
             waitCurrent(id)
             compare(Platform.manageRequest.count, 1)
         }
@@ -180,7 +182,7 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            Platform.refreshManageRequests()
+            Platform.refreshRequests()
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(Platform.manageWaiting, 0)
             compare(Platform.manageRequest.request, id)
@@ -192,7 +194,7 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            Platform.mockRefreshManageDelayed(150)
+            Platform.mockRefreshRequestsDelayed(150)
             Platform.cancelManage()
             tryVerify(() => noCurrent())
             tryVerify(() => Platform.mockPendingReplies() === 0)
@@ -202,16 +204,16 @@ Item {
 
         function test_nothing_is_read_back_while_nobody_is_signed_in() {
             deleteRequest("p1", [e1], true)
-            Platform.refreshManageRequests()
+            Platform.refreshRequests()
             compare(Platform.mockPendingReplies(), 0, "no ListAccessRequests without a profile")
             verify(noCurrent())
         }
 
         function test_a_rom_door_record_is_ignored() {
             signIn("p1", "1234")
-            Platform.mockRomRequest("p1", "org.example.Emu")
+            Platform.mockAccessRequest("p1", "org.example.Emu", "all", {}, false)
             const id = deleteRequest("p1", [e1], true)
-            Platform.refreshManageRequests()
+            Platform.refreshRequests()
             waitCurrent(id)
             compare(Platform.manageWaiting, 0, "the ROM request is not queued")
             compare(Platform.mockManageAnswers().length, 0, "and not answered")
@@ -251,7 +253,9 @@ Item {
             compare(answer(0).request, id)
             compare(answer(0).status, "ok")
             compare(answer(0).job, "")
-            compare(JSON.stringify(Object.keys(GameData.mockEntries())), JSON.stringify([e2]))
+            const left = Object.keys(GameData.mockEntries())
+            verify(left.indexOf(e1) < 0 && left.indexOf(e3) < 0 && left.indexOf(e2) >= 0, "e1 and e3 are gone")
+            compare(left.length, tc.total - 2, "only e1 and e3 are gone")
             tryVerify(() => noCurrent())
             compare(Platform.manageBusy, false)
             compare(answeredSpy.count, 1)
@@ -278,7 +282,7 @@ Item {
             compare(answer(0).status, data.status)
             tryVerify(() => noCurrent())
             compare(Platform.manageBusy, false)
-            compare(Object.keys(GameData.mockEntries()).length, 3, "nothing was deleted")
+            compare(Object.keys(GameData.mockEntries()).length, tc.total, "nothing was deleted")
         }
 
         // A profile switch freezes the old profile's apps, it does not end them: its request is
@@ -365,7 +369,7 @@ Item {
             waitCurrent(id)
             GameData.mockReplyDelay(100)
             Platform.confirmManage()
-            Platform.mockCloseManage(id)
+            Platform.mockCloseRequest(id)
             tryVerify(() => noCurrent())
             tryVerify(() => !Platform.manageBusy)
             compare(GameData.mockCalls().length, 1, "the delete had begun")
@@ -384,7 +388,7 @@ Item {
             Platform.confirmManage()
             tryVerify(() => noCurrent())
             compare(answer(1).request, second)
-            compare(Object.keys(GameData.mockEntries()).length, 1)
+            compare(Object.keys(GameData.mockEntries()).length, tc.total - 2)
         }
     }
 }

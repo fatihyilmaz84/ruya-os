@@ -23,6 +23,8 @@ void MockPlatformBackend::reset()
     m_permissions.clear();
     m_openRequests.clear();
     m_answers.clear();
+    m_accessAnswers.clear();
+    m_accessFault.clear();
     m_requestCount = 0;
 }
 
@@ -155,14 +157,20 @@ QString MockPlatformBackend::openManageRequest(const QString &profile, const QSt
     return request;
 }
 
-QString MockPlatformBackend::openRomRequest(const QString &profile, const QString &app)
+QString MockPlatformBackend::openAccessRequest(const QString &profile, const QString &app, const QString &scope,
+                                               const QVariantMap &args, bool announce)
 {
     const QString request = QStringLiteral("mock-request-%1").arg(++m_requestCount);
     m_openRequests.append({{QStringLiteral("request"), request},
                            {QStringLiteral("profile"), profile},
                            {QStringLiteral("app"), app},
-                           {QStringLiteral("scope"), QStringLiteral("pick")},
-                           {QStringLiteral("args"), QVariantMap()}});
+                           {QStringLiteral("scope"), scope},
+                           {QStringLiteral("args"), args}});
+    if (announce) {
+        QTimer::singleShot(0, this, [this, request, profile, app, scope, args] {
+            emit accessRequested({request, profile, app, scope, args});
+        });
+    }
     return request;
 }
 
@@ -175,14 +183,22 @@ int MockPlatformBackend::indexOfRequest(const QString &request) const
     return -1;
 }
 
-void MockPlatformBackend::closeManageRequest(const QString &request, bool announce)
+void MockPlatformBackend::closeRequest(const QString &request, bool announce)
 {
     const int index = indexOfRequest(request);
     if (index < 0)
         return;
+    // The signal that tells the shell is the kind's own: the record's `action` or `scope`.
+    const bool manage = m_openRequests.at(index).contains(QStringLiteral("action"));
     m_openRequests.removeAt(index);
-    if (announce)
-        QTimer::singleShot(0, this, [this, request] { emit manageClosed(request); });
+    if (announce) {
+        QTimer::singleShot(0, this, [this, request, manage] {
+            if (manage)
+                emit manageClosed(request);
+            else
+                emit accessClosed(request);
+        });
+    }
 }
 
 namespace {
@@ -212,4 +228,25 @@ void MockPlatformBackend::answerManage(const QString &request, const QString &st
                                  {QStringLiteral("job"), job},
                                  {QStringLiteral("result"), result}});
     QTimer::singleShot(0, this, [this, request, result] { emit manageAnswered(request, result); });
+}
+
+void MockPlatformBackend::answerAccess(const QString &request, const QString &choice, const QStringList &ids)
+{
+    // As the service: an unknown request or another choice is "invalid-argument" and changes
+    // nothing. A fault answers the way the service does when it cannot do what the player chose:
+    // "limit-reached" took the answer (an "always" counted once), "failed" left the request open.
+    static const QStringList choices{QStringLiteral("always"), QStringLiteral("once"), QStringLiteral("deny"),
+                                     QStringLiteral("cancel")};
+    const int index = indexOfRequest(request);
+    QString result = QStringLiteral("invalid-argument");
+    if (index >= 0 && choices.contains(choice)) {
+        result = m_accessFault.isEmpty() ? QStringLiteral("ok") : m_accessFault;
+        if (result == QLatin1String("ok") || result == QLatin1String("limit-reached"))
+            m_openRequests.removeAt(index);
+    }
+    m_accessAnswers.append(QVariantMap{{QStringLiteral("request"), request},
+                                       {QStringLiteral("choice"), choice},
+                                       {QStringLiteral("ids"), ids},
+                                       {QStringLiteral("result"), result}});
+    QTimer::singleShot(0, this, [this, request, result] { emit accessAnswered(request, result); });
 }

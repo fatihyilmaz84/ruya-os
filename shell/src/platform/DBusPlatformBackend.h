@@ -22,8 +22,11 @@ public:
     void clearPermission(const QString &profileId, const QString &appId, const QString &capability) override;
     void listAccessRequests() override;
     void answerManage(const QString &request, const QString &status, const QString &job) override;
+    void answerAccess(const QString &request, const QString &choice, const QStringList &ids) override;
 
 private slots:
+    void onAccessRequested(const QString &request, const QString &profile, const QString &app,
+                           const QString &scope, const QVariantMap &args);
     void onManageRequested(const QString &request, const QString &profile, const QString &app,
                            const QString &action, const QVariantMap &args);
 
