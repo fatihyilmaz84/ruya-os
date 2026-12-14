@@ -22,7 +22,10 @@
 # ruya-pack on the guest (scripts/play-vm-files.sh builds both into output\play-vm).
 
 # A drive path as WSL sees it: D:\dev\RuyaOS-worktrees\RUY-1 is /mnt/d/dev/RuyaOS-worktrees/RUY-1.
+# A path that already starts with "/" is a Linux path (pwsh on a Linux runner, the lint's temporary tree): it IS the
+# path WSL would see, so it is returned as it is.
 function ConvertTo-WslPath([string]$Path) {
+    if ($Path.StartsWith('/')) { return $Path.TrimEnd('/') }
     if ($Path -notmatch '^([A-Za-z]):[\\/]*(.*?)[\\/]*$') { throw "not a drive path: $Path" }
     $rest = $Matches[2] -replace '\\', '/'
     return "/mnt/$($Matches[1].ToLower())" + $(if ($rest) { "/$rest" } else { "" })
