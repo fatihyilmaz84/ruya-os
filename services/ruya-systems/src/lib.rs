@@ -300,10 +300,15 @@ impl Systems {
 
     /// The systems that list `ext` (lowercase, without the dot), in the file's order.
     pub fn for_extension(&self, ext: &str) -> Vec<&System> {
+        self.listing(ext).collect()
+    }
+
+    /// The systems that list `ext`, in the file's order: the one filter of `for_extension` and
+    /// `group`.
+    fn listing<'a, 'e>(&'a self, ext: &'e str) -> impl Iterator<Item = &'a System> + use<'a, 'e> {
         self.systems
             .iter()
-            .filter(|s| s.extensions.iter().any(|e| e == ext))
-            .collect()
+            .filter(move |s| s.extensions.iter().any(|e| e == ext))
     }
 
     /// The one rule for an entry's group (ADR-048 A16 point 3, amending A11 point 6), given its
@@ -311,15 +316,13 @@ impl Systems {
     /// the primary's extension (any case, `ruya_ids::extension`) names. Otherwise a set (its
     /// first member a cue, gdi or m3u: `ruya_ids::set_kind`) is always a game, and so is a file
     /// whose extension several systems list or that `disc_images` names: they need a system.
-    /// Anything else (another extension, none at all) is not a game. No allocation: the import
-    /// helper asks it for every file of a drive.
+    /// Anything else (another extension, none at all) is not a game. Its one allocation is the
+    /// lowercased extension (`ruya_ids::extension`); the import helper asks it for every file of
+    /// a drive.
     pub fn group(&self, first: &str, primary: &str) -> Group<'_> {
         let ext = ruya_ids::extension(primary);
         let ext = ext.as_deref().unwrap_or("");
-        let mut listing = self
-            .systems
-            .iter()
-            .filter(|s| s.extensions.iter().any(|e| e == ext));
+        let mut listing = self.listing(ext);
         match (listing.next(), listing.next()) {
             (Some(only), None) => Group::System(&only.id),
             (Some(_), Some(_)) => Group::NeedsSystem,

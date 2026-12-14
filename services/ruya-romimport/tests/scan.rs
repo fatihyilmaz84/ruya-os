@@ -654,3 +654,93 @@ fn a_scan_ends_with_scan_done() {
         Ended::Scanned(ruya_romimport::wire::ScanDone::default())
     );
 }
+
+/// A16 point 5 with point 6: a set in an archive is read whole, whatever its members' names say.
+/// A gdi's `.raw` track and a cue's `.wav` track are no game by name, but a folder that holds a
+/// descriptor has every member read, so each set is ONE complete entry, in a zip and a 7z, for an
+/// import of every group and of `""` alone. Without a descriptor a `.raw` is not read: the archive
+/// is never opened (its damaged data would be `bad-archive`).
+#[test]
+fn a_sets_tracks_in_an_archive_are_read_whatever_their_names() {
+    let gdi =
+        "3\n1 0 4 2352 track01.bin 0\n2 756 0 2352 track02.raw 0\n3 45000 4 2352 track03.bin 0\n";
+    let wav = cue(&[
+        ("Game (Track 1).bin", "MODE1/2352"),
+        ("Game (Track 2).wav", "AUDIO"),
+    ]);
+    let files = |tag: &str| -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("Dc/Dc.gdi", gdi.as_bytes().to_vec()),
+            ("Dc/track01.bin", bytes(&format!("{tag} t1"), 2352)),
+            ("Dc/track02.raw", bytes(&format!("{tag} t2"), 1000)),
+            ("Dc/track03.bin", bytes(&format!("{tag} t3"), 2352)),
+            ("Cd/Game.cue", wav.clone().into_bytes()),
+            ("Cd/Game (Track 1).bin", bytes(&format!("{tag} c1"), 2352)),
+            ("Cd/Game (Track 2).wav", bytes(&format!("{tag} c2"), 900)),
+        ]
+    };
+    let in_zip = files("zip");
+    let z = zip(&in_zip
+        .iter()
+        .map(|(n, d)| Z::file(n, d.clone()))
+        .collect::<Vec<_>>());
+    let in_7z = files("7z");
+    let refs: Vec<(&str, &[u8])> = in_7z.iter().map(|(n, d)| (*n, d.as_slice())).collect();
+    let mut d = FakeDrive::new();
+    d.file("sets.zip", z).file("sets.7z", seven_z(&refs, true));
+    let want = |archive: &str| {
+        vec![
+            (
+                "cue".to_string(),
+                archive.to_string(),
+                "Cd/Game.cue".to_string(),
+                vec![
+                    "Game.cue".to_string(),
+                    "Game (Track 1).bin".into(),
+                    "Game (Track 2).wav".into(),
+                ],
+            ),
+            (
+                "gdi".to_string(),
+                archive.to_string(),
+                "Dc/Dc.gdi".to_string(),
+                vec![
+                    "Dc.gdi".to_string(),
+                    "track01.bin".into(),
+                    "track02.raw".into(),
+                    "track03.bin".into(),
+                ],
+            ),
+        ]
+    };
+    for request in [every(), only(&[""])] {
+        let run = common::request(&d, &request, MemoryStage::new());
+        assert_eq!(run.codes(), Vec::<Problem>::new(), "{request:?}");
+        let mut shapes = run.shapes();
+        shapes.sort();
+        let mut all = want("sets.7z");
+        all.extend(want("sets.zip"));
+        all.sort();
+        assert_eq!(shapes, all, "{request:?}");
+        let kept: usize = run.entries().iter().map(|e| e.members.len()).sum();
+        assert_eq!(run.staged().len(), kept, "{request:?}: nothing else staged");
+    }
+    let mut lone = zip(&[
+        Z {
+            deflate: false,
+            ..Z::file("Lone/track02.raw", "rrrr")
+        },
+        Z::file("Lone/README.txt", "read me"),
+    ]);
+    let at = lone
+        .windows(4)
+        .position(|w| w == b"rrrr")
+        .expect("the data");
+    lone[at] = b'x';
+    let mut d = FakeDrive::new();
+    d.file("lone.zip", lone);
+    let run = common::run(&d);
+    assert_eq!(run.codes(), Vec::<Problem>::new(), "the archive was opened");
+    assert!(run.entries().is_empty());
+    assert_eq!(run.stage.memory().creates, 0);
+}
