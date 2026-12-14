@@ -1398,6 +1398,15 @@ function Test-ToastTitles {
     Record "toast title lint self-test (a title built with .arg, a full stop, a format of its own, a helper title with a stop: each found; marked calls, details, comments: not)" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-design-exports.ps1 (shared with CI): a canvas a spec cites is a committed export under docs\design (RUY-1742).
+function Test-DesignExports {
+    Step "design export lint (every claude.ai canvas a spec cites has a docs/design folder and a README row, RUY-1742)"
+    & (Join-Path $PSScriptRoot "lint-design-exports.ps1")
+    Record "design export lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-design-exports.ps1") -SelfTest
+    Record "design export lint self-test (a cited canvas without a row, a row without its folder, canvas.json or .dc.html, a folder without a row: each found)" ($LASTEXITCODE -eq 0)
+}
+
 # The rules live in scripts\lint-app-table.ps1 (shared with CI): per-app launch behaviour is one table (RUY-1050, ADR-043).
 function Test-AppTable {
     Step "app table lint (the two retired per-app files stay gone: a per-app behaviour is a key in the apps table)"
@@ -1970,6 +1979,7 @@ function Test-ScriptSelfChecks {
     Test-SharedHomes
     Test-RegexAnchors
     Test-ToastTitles
+    Test-DesignExports
     Test-AppTable
     Test-PrivateState
     Test-FlatpakGlobal
