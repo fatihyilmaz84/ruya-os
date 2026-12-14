@@ -556,10 +556,7 @@ impl ScanIo for HelperScan {
 
     #[cfg(not(target_os = "linux"))]
     fn open(&mut self, _control: &Control) -> io::Result<Self::Conn> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("{}: no import helper off Linux", self.socket.display()),
-        ))
+        Err(crate::import::no_helper(&self.socket))
     }
 }
 
@@ -569,7 +566,6 @@ mod tests {
     use crate::collection::Collection;
     use ruya_romimport_wire::wire::EntryKind;
     use ruya_romimport_wire::Refusal;
-    use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
 
     const MEDIA: &str = "/run/media/ruya-shell";
@@ -817,17 +813,7 @@ mod tests {
         );
     }
 
-    /// The helper's side of one connection: its messages, then the end.
-    struct FakeConn(VecDeque<io::Result<Vec<u8>>>);
-
-    impl Exchange for FakeConn {
-        fn send(&mut self, _: &[u8]) -> io::Result<()> {
-            Ok(())
-        }
-        fn receive(&mut self, _: usize) -> io::Result<Vec<u8>> {
-            self.0.pop_front().unwrap_or(Ok(Vec::new()))
-        }
-    }
+    use crate::import::tests::FakeConn;
 
     struct FakeIo {
         messages: Vec<io::Result<Vec<u8>>>,

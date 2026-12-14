@@ -697,19 +697,26 @@ check_ident() {
     unplant
 }
 
-# import_drive <dir> [nolink]: the fixture drive of check_import (python3's zipfile writes the archive).
-import_drive() {
-    python3 -I - "$1" <<'PY'
-import io, os, sys, zipfile
+# write_drive <dir> < python: runs the python on stdin, which writes a fixture drive into <dir> with put(<path below
+# it>, <bytes>) (folders 0755, files 0644) and cue([(<track file>, <mode>)...]), the text of a cue sheet; io, os and
+# zipfile are imported (python3's zipfile writes the archives).
+write_drive() {
+    python3 -I -c "import io, os, sys, zipfile
 root = sys.argv[1]
 def put(rel, data):
     p = os.path.join(root, rel)
     os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
-    with open(p, "wb") as f:
+    with open(p, 'wb') as f:
         f.write(data)
     os.chmod(p, 0o644)
 def cue(tracks):
-    return "".join('FILE "%s" BINARY\n  TRACK %02d %s\n    INDEX 01 00:00:00\n' % (t, n + 1, m) for n, (t, m) in enumerate(tracks)).encode()
+    return ''.join('FILE \"%s\" BINARY\n  TRACK %02d %s\n    INDEX 01 00:00:00\n' % (t, n + 1, m) for n, (t, m) in enumerate(tracks)).encode()
+$(cat)" "$1"
+}
+
+# import_drive <dir> [nolink]: the fixture drive of check_import.
+import_drive() {
+    write_drive "$1" <<'PY'
 put("good.nes", os.urandom(256))
 put("cue/Game.cue", cue([("Game (Track 1).bin", "MODE1/2352"), ("Game (Track 2).bin", "AUDIO"), ("Game (Track 3).bin", "AUDIO")]))
 for n in (1, 2, 3):
@@ -846,19 +853,11 @@ check_scan() {
 # file (128), a cue of three tracks, an m3u whose second disc is missing, a README.txt and a cover.jpg (no games), a
 # zip holding an sfc (512 bytes), and dup.nes (64 bytes), the name and size of the entry check_scan_bus plants.
 scan_drive() {
-    python3 -I - "$1" <<'PY'
-import io, os, sys, zipfile
-root = sys.argv[1]
-def put(rel, data):
-    p = os.path.join(root, rel)
-    os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
-    with open(p, "wb") as f:
-        f.write(data)
-    os.chmod(p, 0o644)
+    write_drive "$1" <<'PY'
 tracks = [("Game (Track 1).bin", "MODE1/2352"), ("Game (Track 2).bin", "AUDIO"), ("Game (Track 3).bin", "AUDIO")]
 put("good.nes", os.urandom(256))
 put("game.gb", os.urandom(128))
-put("cue/Game.cue", "".join('FILE "%s" BINARY\n  TRACK %02d %s\n    INDEX 01 00:00:00\n' % (t, n + 1, m) for n, (t, m) in enumerate(tracks)).encode())
+put("cue/Game.cue", cue(tracks))
 for t, _ in tracks:
     put("cue/" + t, os.urandom(2352))
 put("m3u/Two.m3u", b"Two (Disc 1).chd\nTwo (Disc 2).chd\n")

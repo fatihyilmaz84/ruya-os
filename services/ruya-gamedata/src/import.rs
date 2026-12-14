@@ -197,6 +197,15 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
     }
 }
 
+/// What a job or a scan meets off Linux, where there is no helper to ask.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn no_helper(socket: &std::path::Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("{}: no import helper off Linux", socket.display()),
+    )
+}
+
 /// Connect to the helper's `socket` and send `request` with `fds` (the drive's folder first); a
 /// cancel of `control` shuts the connection down from then on, so a receive blocked on it returns.
 #[cfg(target_os = "linux")]
@@ -386,10 +395,7 @@ impl ImportIo for HelperRun {
 
     #[cfg(not(target_os = "linux"))]
     fn open(&mut self, _control: &Control) -> io::Result<Self::Conn> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("{}: no import helper off Linux", self.socket.display()),
-        ))
+        Err(no_helper(&self.socket))
     }
 
     #[cfg(target_os = "linux")]
@@ -462,7 +468,7 @@ impl Exchange for NoConnection {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
     use crate::index::Index;
@@ -477,8 +483,9 @@ mod tests {
     use crate::jobs::tests::NOW;
 
     /// The helper's side of one connection: the messages it sends (an empty one: it closed).
+    /// The scan's tests use it too.
     #[derive(Default)]
-    struct FakeConn(VecDeque<io::Result<Vec<u8>>>);
+    pub(crate) struct FakeConn(pub(crate) VecDeque<io::Result<Vec<u8>>>);
 
     impl Exchange for FakeConn {
         fn send(&mut self, _: &[u8]) -> io::Result<()> {
