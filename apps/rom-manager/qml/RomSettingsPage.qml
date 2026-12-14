@@ -26,8 +26,9 @@ RomPage {
     // The tab has its own doors (GetSettings, ListLocations, SetSetting): a ListSystems that fails, or a library with no
     // game, does not cover it (RUY-1588). Only a profile the app refuses gets the panel.
     condition: library.problem === "not-allowed" ? "not-allowed" : "ready"
-    // What A does: the switch's; nothing on the dimmed row and the facts.
-    readyHints: artworkRow.activeFocus ? [{ action: "accept", text: qsTr("Change") }] : []
+    // What A does in the pane: Change, while the pane has the focus and its hints (the focused row's own, by kind: a fact
+    // says no A) have one. The dimmed delete row loses it in the frame's resolver (ControlState.resolveHints), not here.
+    readyHints: pane.activeFocus && pane.hints.some(h => h.action === "accept") ? [{ action: "accept", text: qsTr("Change") }] : []
 
     // The column's width (04 §5.6 "Settings": 1100 u at 1080p).
     readonly property real columnWidth: 1100 * u     // token-ok: component-local, 04 §5.6 "Settings"

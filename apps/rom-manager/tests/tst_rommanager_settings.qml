@@ -98,6 +98,25 @@ Item {
             compare(child(app, "creditsLabel").text, "Credits")
         }
 
+        // A row that does something says Change; the dimmed delete row and the facts name no A (the resolver, ADR-054): Tabs only.
+        function test_only_a_row_that_acts_says_change() {
+            const app = openSettings()
+            settled(app)
+            verify(child(app, "artworkRow").activeFocus)
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+            keyClick(Qt.Key_Down)
+            verify(child(app, "deleteArtworkRow").activeFocus, "the dimmed delete row is a stop")
+            verify(child(app, "deleteArtworkRow").dimmed)
+            compare(hintTexts(app).join("|"), "Tabs", "a dimmed row names no A")
+            keyClick(Qt.Key_Down)
+            verify(child(app, "storageGames").activeFocus)
+            compare(hintTexts(app).join("|"), "Tabs", "a fact names no A")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            verify(child(app, "artworkRow").activeFocus)
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+        }
+
         // A flips it and asks SetSetting once; "ok" keeps it, the door holds it, and the second note shows while it is off.
         function test_a_flips_the_switch_and_the_door_keeps_it() {
             const app = openSettings()
@@ -451,7 +470,9 @@ Item {
                 { name: "settings-standard", prepare: () => RomsManage.mockRole("standard"), act: true },
                 { name: "settings-refused", prepare: () => RomsManage.mockFail("SetSetting", "failed"), act: true },
                 // The focus on the last fact: the pane has scrolled, the Credits group and its note are in view.
-                { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true }
+                { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true },
+                // The focus on the dimmed delete row: the hint bar names Tabs only, no A (RUY-1734).
+                { name: "settings-delete", prepare: () => {}, act: false, onDelete: true, only1080: true }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
@@ -466,6 +487,11 @@ Item {
                         keyClick(Qt.Key_Return)
                         tryVerify(() => !app.page.settings.pending)
                         tryVerify(() => getSpy.count >= 1)
+                    }
+                    if (setup.onDelete) {
+                        keyClick(Qt.Key_Down)
+                        verify(child(app, "deleteArtworkRow").activeFocus)
+                        compare(hintTexts(app).join("|"), "Tabs")
                     }
                     if (setup.end) {
                         for (let i = 0; i < 4; ++i)
