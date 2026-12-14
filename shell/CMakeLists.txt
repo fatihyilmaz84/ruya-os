@@ -76,6 +76,11 @@ qt_add_qml_module(ruyashell
         src/platform/MockPlatformBackend.h src/platform/MockPlatformBackend.cpp
         src/platform/DBusPlatformBackend.h src/platform/DBusPlatformBackend.cpp
         src/platform/Platform.h src/platform/Platform.cpp
+        src/dbus/DBusValues.h
+        src/gamedata/GameDataBackend.h src/gamedata/GameDataFilter.h
+        src/gamedata/MockGameDataBackend.h src/gamedata/MockGameDataBackend.cpp
+        src/gamedata/DBusGameDataBackend.h src/gamedata/DBusGameDataBackend.cpp
+        src/gamedata/GameData.h src/gamedata/GameData.cpp
         src/time/TimeBackend.h
         src/time/MockTimeBackend.h src/time/MockTimeBackend.cpp
         src/time/DBusTimeBackend.h src/time/DBusTimeBackend.cpp
@@ -323,7 +328,7 @@ if(RUYA_SOUNDS_RESOURCE)
 endif()
 
 # qmltyperegistrar includes the QML_ELEMENT headers by file name.
-target_include_directories(ruyashell PUBLIC src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform)
+target_include_directories(ruyashell PUBLIC src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform src/gamedata src/dbus)
 # Qt6::GuiPrivate: ScreenPower calls QPlatformScreen::setPowerState (DPMS under eglfs_kms, T-202).
 target_include_directories(ruyashell PUBLIC src/performance)   # T-451
 target_link_libraries(ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::DBus Qt6::GuiPrivate)
@@ -398,7 +403,7 @@ if(RUYA_BUILD_TESTS)
     qt_add_executable(tst_ruyashell tests/tst_main.cpp)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")

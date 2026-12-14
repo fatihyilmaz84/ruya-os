@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QDBusArgument>
+#include <QDBusMessage>
+#include <QDBusVariant>
+#include <QStringList>
+#include <QVariant>
+#include <QVariantMap>
+
+namespace ruya::dbus {
+
+// The status string of a reply that carries `arguments` values, or "failed" for an error or a reply
+// of the wrong shape (every contract answers its status first).
+inline QString statusOf(const QDBusMessage &reply, int arguments)
+{
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != arguments)
+        return QStringLiteral("failed");
+    return reply.arguments().constFirst().toString();
+}
+
+// a{sv} as the plain QVariantMap the facades work with.
+inline QVariantMap parseDict(const QDBusArgument &arg);
+
+// A value of an a{sv}, or of a signal slot's QVariantMap, with the nested D-Bus arguments the
+// shell's contracts use turned into plain values: "as" into a QStringList and "a{sv}" into a
+// QVariantMap. Another nested type is left as it came (no contract of the shell sends one).
+inline QVariant plainValue(const QVariant &value)
+{
+    if (!value.canConvert<QDBusArgument>())
+        return value;
+    const QDBusArgument arg = value.value<QDBusArgument>();
+    const QString signature = arg.currentSignature();
+    if (signature == QLatin1String("as"))
+        return qdbus_cast<QStringList>(arg);
+    if (signature == QLatin1String("a{sv}"))
+        return parseDict(arg);
+    return value;
+}
+
+inline QVariantMap parseDict(const QDBusArgument &arg)
+{
+    QVariantMap out;
+    arg.beginMap();
+    while (!arg.atEnd()) {
+        QString key;
+        QDBusVariant value;
+        arg.beginMapEntry();
+        arg >> key >> value;
+        arg.endMapEntry();
+        out.insert(key, plainValue(value.variant()));
+    }
+    arg.endMap();
+    return out;
+}
+
+// A QVariantMap a slot received (a{sv}), its nested values plain (plainValue).
+inline QVariantMap plainDict(const QVariantMap &dict)
+{
+    QVariantMap out;
+    for (auto it = dict.cbegin(); it != dict.cend(); ++it)
+        out.insert(it.key(), plainValue(it.value()));
+    return out;
+}
+
+// aa{sv}
+inline QList<QVariantMap> parseDicts(const QDBusArgument &arg)
+{
+    QList<QVariantMap> out;
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        out.append(parseDict(arg)); // each element is an a{sv}
+    }
+    arg.endArray();
+    return out;
+}
+
+} // namespace ruya::dbus
