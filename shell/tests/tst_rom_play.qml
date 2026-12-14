@@ -69,6 +69,7 @@ Item {
             Session.mockReset()
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
+            Input.mockResetPrepares()
             launchedSpy.clear()
             itemSpy.clear()
             preparedSpy.clear()
@@ -88,6 +89,8 @@ Item {
             host.width = 1280
             host.height = 720
             Input.mockPrepareDelayMs(0)
+            // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
+            Input.mockResetPrepares()
             Session.mockReset()
             Library.resetMockForTests("")
         }

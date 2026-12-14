@@ -86,6 +86,7 @@ Item {
             Session.mockReset()
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
+            Input.mockResetPrepares()
             launchedSpy.clear()
             preparedSpy.clear()
             host.preparedAtLaunch = -1
@@ -805,6 +806,18 @@ Item {
             tc.shell.addApp(next, "p2")
             tryVerify(() => Input.route === "app" && Input.instance === run.instance, 2000, "a second window gives app again")
             Session.mockDelayPidAnswers(0)
+        }
+
+        // A prepare a test holds (delay -1) must die with its test: it carries a real-time 1 s timeout
+        // that otherwise emits padsPrepared into the next test (RUY-1705's held-prepare tests did, a
+        // load-dependent Linux CI failure in tst_rom_play).
+        function test_a_reset_drops_a_held_prepare_and_its_timeout() {
+            Input.mockPrepareDelayMs(-1)
+            Input.preparePads("org.example.Held", "p2")
+            compare(preparedSpy.count, 0, "held: no answer yet")
+            Input.mockResetPrepares()
+            wait(1300) // Input::prepareWaitMs is 1000 real ms; the tests' motion scale does not touch it
+            compare(preparedSpy.count, 0, "a reset prepare never times out into the next test")
         }
     }
 }

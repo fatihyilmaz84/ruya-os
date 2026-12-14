@@ -241,6 +241,9 @@ public:
     // PreparePads (RUY-837): the mock answers after `ms` (0 by default; -1: never); every call as
     // { appId, profile, route }; the app id whose prepared pads wait for a route ("" for none).
     Q_INVOKABLE void mockPrepareDelayMs(int ms);
+    // Drops every PreparePads still waiting, with its timeout timer, and emits nothing: a held
+    // prepare of one test must not time out into the next (a late answer is dropped by endPrepare).
+    Q_INVOKABLE void mockResetPrepares();
     Q_INVOKABLE QVariantList mockPrepareCalls() const;
     Q_INVOKABLE QString mockPreparedAppId() const;
     // What the mock service holds now, and whether it has virtual pads (and how often it made them).
