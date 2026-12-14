@@ -4,7 +4,7 @@ that is not ruya-platform without reading its request, and closes, so the probe'
 gets EPIPE while the refusal is already queued (SOCK_SEQPACKET keeps it). helper() must still read that
 refusal. The sockets, the pidfd and the sleep are fakes, so this runs on a host without AF_UNIX
 SOCK_SEQPACKET. Also (RUY-1307) the probe's `roms` flow over a fake
-connection. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
+connection, and (RUY-1723) the 64-bit types of vm-roms-probe.py's codec. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
 script; exit 1 on a failure."""
 import hashlib
 import importlib.util
@@ -195,5 +195,23 @@ check("roms: a refused request is logged and nothing waits for an answer",
 got, conn, closed = run_roms(answer=False)
 check("roms: no answer within the timeout is 'response none', nothing opened",
       got == ["request ok", "response none"] and len(conn.calls) == 1, got)
+
+# RUY-1723: vm-roms-probe.py's codec reads and writes the 64-bit types (RomsManage.ListSystems answers a(ssut)).
+try:
+    import fcntl  # noqa: F401
+except ImportError:  # a Windows host: the probe imports it for its fd roles, the codec does not use it
+    sys.modules["fcntl"] = types.ModuleType("fcntl")
+rspec = importlib.util.spec_from_file_location("vm_roms_probe", os.path.join(here, "vm-roms-probe.py"))
+roms = importlib.util.module_from_spec(rspec)
+rspec.loader.exec_module(roms)
+systems = [("nes", "Nintendo Entertainment System", 3, 2 ** 40 + 7), ("psx", "PlayStation", 0, 0)]
+w = roms.W()
+w.put("y", 1)  # an odd start: each struct and each x/t is aligned to 8
+w.put("a(ssut)", systems)
+w.put("x", -5)
+got = (lambda r: (r.get("y"), r.get("a(ssut)"), r.get("x")))(roms.R(bytes(w.b), 0))
+check("the codec: a(ssut) and x read back as written", got == (1, systems, -5), got)
+check("the codec: an x is 8 little-endian bytes at an 8-aligned offset", bytes(w.b)[-8:] == struct.pack("<q", -5) and len(w.b) % 8 == 0,
+      bytes(w.b).hex())
 
 sys.exit(1 if fails else 0)

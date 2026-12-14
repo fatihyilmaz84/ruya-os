@@ -103,6 +103,9 @@ class W:
         elif c == "i":
             self.pad(4)
             self.b += struct.pack("<i", v)
+        elif c in "xt":
+            self.pad(8)
+            self.b += struct.pack("<q" if c == "x" else "<Q", int(v))
         elif c in "so":
             e = v.encode()
             self.pad(4)
@@ -155,6 +158,10 @@ class R:
             self.al(4)
             self.p += 4
             return struct.unpack_from("<i", self.b, self.p - 4)[0]
+        if c in "xt":
+            self.al(8)
+            self.p += 8
+            return struct.unpack_from("<q" if c == "x" else "<Q", self.b, self.p - 8)[0]
         if c in "so":
             n = self.u32()
             v = self.b[self.p:self.p + n].decode()
