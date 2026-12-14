@@ -59,10 +59,12 @@ DBusPlatformBackend::DBusPlatformBackend(QObject *parent)
 {
     m_bus.connect(Service, Path, Interface, QStringLiteral("ManageRequested"), this,
                   SLOT(onManageRequested(QString, QString, QString, QString, QVariantMap)));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("ManageClosed"), this, SIGNAL(manageClosed(QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ManageClosed"), QStringLiteral("ss"), this,
+                  manageClosedSignal());
     m_bus.connect(Service, Path, Interface, QStringLiteral("AccessRequested"), this,
                   SLOT(onAccessRequested(QString, QString, QString, QString, QVariantMap)));
-    m_bus.connect(Service, Path, Interface, QStringLiteral("AccessClosed"), this, SIGNAL(accessClosed(QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("AccessClosed"), QStringLiteral("ss"), this,
+                  accessClosedSignal());
 }
 
 void DBusPlatformBackend::listCapabilities()

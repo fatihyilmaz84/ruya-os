@@ -26,16 +26,19 @@ class GameData;
 // Manager requests (ADR-048 A12.4, A12.9): an app of the manager door asks the shell to delete
 // entries of the ROM collection. The facade queues what the service announces (ManageRequested; read
 // back with ListAccessRequests when the shell starts and when a profile signs in), oldest first,
-// and holds the first as `manageRequest`. A request that cannot be shown is answered at once: of a
-// profile that is not the active admin "not-allowed", an action the shell cannot execute yet
-// (start-import) "failed", ids that make no request "invalid-argument". The card calls
+// and holds the first as `manageRequest`. A request of a profile that is not the active one is
+// neither queued nor answered: the service ends it (a switch or a lock closes the profile's
+// requests, ManageClosed "profile"; RUY-1720). Another request that cannot be shown is answered at
+// once: of the active profile when it is no admin "not-allowed", an action the shell cannot
+// execute yet (start-import) "failed", ids that make no request "invalid-argument". The card calls
 // confirmManage() (the delete through GameData, then the answer) or cancelManage().
 //
 // ROM access requests (ADR-048 A11.3): an app asks for ROMs (pick, hash, system, all). The facade
 // queues AccessRequested the same way (one read-back, `accessRequest` the first, oldest first) and
 // the card or picker calls answerAccess(choice, ids). A request of a profile that is not the active
-// one is answered "cancel" at once, when it arrives and when a profile signs in: a security filter is
-// not the card's job. The entries a card shows come from GameData.
+// one is neither queued nor answered, when it arrives, when it is read back and at a switch (a
+// security filter is not the card's job; the service ends it, AccessClosed "profile"), so the
+// shell never counts a refusal for the player. The entries a card shows come from GameData.
 class Platform : public QObject
 {
     Q_OBJECT
@@ -51,9 +54,9 @@ class Platform : public QObject
     Q_PROPERTY(QString permissionsProfile READ permissionsProfile NOTIFY permissionsChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
     // The manager request to show: { request, profile, app, action, args, ids, count, seq }, `ids`
-    // the entry ids once each and `count` how many; empty while none waits. A request
-    // whose profile may no longer manage (another profile signed in) is answered "not-allowed" at
-    // once, so the card never shows it; confirmManage() asks mayManage() again as well.
+    // the entry ids once each and `count` how many; empty while none waits. A request whose
+    // profile left the active seat leaves the queue unanswered at the switch (the service closes
+    // it), so the card never shows it; confirmManage() asks mayManage() again as well.
     Q_PROPERTY(QVariantMap manageRequest READ manageRequest NOTIFY manageRequestChanged)
     // How many requests wait behind `manageRequest`.
     Q_PROPERTY(int manageWaiting READ manageWaiting NOTIFY manageRequestChanged)
@@ -62,8 +65,8 @@ class Platform : public QObject
     // The ROM request to show: { request, profile, app, scope, args, system, several, sha1s, seq }:
     // `args` as the service sent it, and `system` (s), `several` (b, "pick") and `sha1s` (the
     // distinct values, "hash") read from it, "" / false / [] when the scope has none. Empty while
-    // none waits. Its profile is the active one (the others are answered "cancel" before they get
-    // here), and its scope is one the shell knows.
+    // none waits. Its profile is the active one (the others never get here), and its scope is one
+    // the shell knows.
     Q_PROPERTY(QVariantMap accessRequest READ accessRequest NOTIFY accessRequestChanged)
     // How many ROM requests wait behind `accessRequest`.
     Q_PROPERTY(int accessWaiting READ accessWaiting NOTIFY accessRequestChanged)
@@ -137,10 +140,12 @@ public:
     // RequestRomAccess takes them); returns its id; `announce` as for mockManageRequest.
     Q_INVOKABLE QString mockAccessRequest(const QString &profile, const QString &app, const QString &scope,
                                           const QVariantMap &args, bool announce = true);
-    // The request (of either door) ends without an answer; with `announce` the service tells the
-    // shell (ManageClosed or AccessClosed), without it the shell finds out only when its answer is
-    // refused.
-    Q_INVOKABLE void mockCloseRequest(const QString &request, bool announce = true);
+    // The request (of either door) ends without the shell's answer; with `announce` the service
+    // tells the shell (ManageClosed or AccessClosed with `reason`: "timeout", or "profile" for the
+    // service's own close at a switch or lock), without it the shell finds out only when its answer
+    // is refused.
+    Q_INVOKABLE void mockCloseRequest(const QString &request, bool announce = true,
+                                      const QString &reason = QStringLiteral("timeout"));
     // The answers the shell sent, in order: { request, status, job, result }.
     Q_INVOKABLE QVariantList mockManageAnswers() const;
     // The ROM door answers the shell sent, in order: { request, choice, ids, result }.
@@ -208,8 +213,14 @@ private:
     void sendAccessAnswer(const QString &request, const QString &choice, const QStringList &ids);
     void accessReplied(const QString &request, const QString &result);
     QString activeProfile() const;
-    // The one profile check of the ROM requests (arrival, read-back, profile switch, a failed answer).
-    bool mayShowAccess(const AccessRequestInfo &info) const;
+    // The one profile check of both doors' requests (arrival, read-back, profile switch, a failed
+    // answer): is `profile` the active one? A request that is not is never shown and never answered
+    // by the shell (the service ends it, RUY-1720).
+    bool isOfActiveProfile(const QString &profile) const;
+    // Takes the requests of a profile that is not the active one out of `book`'s queue, except those
+    // `keep` holds (their answer is on its way). Returns whether it took any.
+    template<typename Entry, typename Keep>
+    bool dropForeign(RequestBook<Entry> &book, Keep keep);
     GameData *gameData() const;
 
     std::unique_ptr<PlatformBackend> m_backend;

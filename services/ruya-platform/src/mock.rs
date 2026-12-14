@@ -37,7 +37,7 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
-use crate::door::{arg, with, Directory};
+use crate::door::{arg, with, Directory, Manager};
 use crate::gamedata::{
     Actor, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting,
     SystemCount,
@@ -1455,8 +1455,9 @@ impl MockIface {
                 _ => {}
             }
         }
+        // The shell's stand-in, as Manage is unchecked on the session bus (`Manager::of(None)`).
         let answered = with(&self.core, |door| {
-            roms_manage::answer(door, request, status, &job)
+            roms_manage::answer(door, request, status, &job, Manager::Shell)
         })
         .unwrap_or(Status::Failed);
         (answered, job)
@@ -1530,8 +1531,17 @@ impl MockIface {
         status.as_str().to_owned()
     }
 
-    async fn switch_profile(&self, profile_id: &str) -> String {
-        self.switch(profile_id).as_str().to_owned()
+    /// The active profile changes as Profiles1's would; the ROM doors' requests of the profile that
+    /// left end (their notices are sent, as the service's `watch_profiles` sends them).
+    async fn switch_profile(
+        &self,
+        profile_id: &str,
+        #[zbus(connection)] conn: &Connection,
+    ) -> String {
+        let status = self.switch(profile_id);
+        send_pending::<MockGameData>(&self.core, conn).await;
+        send_manage_pending(&self.core, conn).await;
+        status.as_str().to_owned()
     }
 
     async fn set_admin(&self, profile_id: &str, admin: bool) -> String {

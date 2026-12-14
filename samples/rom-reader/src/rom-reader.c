@@ -145,7 +145,8 @@ static int request_pick(sd_bus *bus, const char *system)
     }
     printf("RomAccessResponse: %s\n", resp.status);
     /* "cancelled" is every no (the player declined, a stored no, nothing to pick, the time ran
-     * out): the app cannot tell them apart and should not try. */
+     * out, a profile switch or a lock): the door does not say which, so never store it as the
+     * player's refusal; ask again when the player wants a game. */
     if (strcmp(resp.status, "ok") == 0)
         granted = 1;
     else

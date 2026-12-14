@@ -17,7 +17,7 @@ On every member, in this order, before any argument is read:
 1. The caller is a sandboxed app (else `not-an-app`) of the signed-in profile, within its call rate (a burst, then `rate-limited`, as for the other interfaces).
 2. Its app id is listed in the image's `/usr/share/ruyaos/platform/manager-apps` (one id per line; today `org.ruyaos.RomManager`). An app cannot add itself.
 3. The console launched this instance: at the time of the call there is a live launch record of that app id for its profile and instance. That record is the binding; a run the console did not start is refused whatever its files say. After a restart of the service a manager is refused until the session service grants its runs again.
-4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no runtime extension the image did not ship).
+4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no extension the image did not ship, neither of the runtime nor of the app's own extension points such as `org.ruyaos.Platform`).
 5. The profile is no guest.
 6. The `roms.manage` permission is allowed for that profile and app ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)): allowed while unset, and an admin may deny it.
 7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
@@ -47,7 +47,7 @@ Requests, which return `ok` and a request id at once; the shell shows its own sh
 - `org.ruyaos.Platform1.RomsManage.Delete` (an admin's): the player confirms; the entries leave the collection.
 - `org.ruyaos.Platform1.RomsManage.StartImport` (anyone admitted): the shell's import sheet; the response carries the import job's id when one started.
 
-One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance or profile, or when `roms.manage` is denied (`cancelled`).
+One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A `cancelled` that comes because your profile left the active seat (a switch or a lock) does **not** prove the action did not run: if the player had already confirmed a delete it may finish, and an import the shell had started may go on. The collection tells the truth: after such a `cancelled`, list your entries again (`EntriesChanged` follows a delete) and check your jobs (`JobChanged`, `ListJobs`) before you tell the player nothing happened. A door that knows the action is running is planned (RUY-1756).
 
 `org.ruyaos.Platform1.RomsManage.CancelJob` cancels a job: an admin any job, anyone else only the jobs their own profile started (`not-allowed` otherwise).
 

@@ -18,6 +18,9 @@ pub trait Handler: Any + Send {
     fn name_gone(&mut self, _name: &str) {}
     /// The profile `profile` no longer exists.
     fn profile_gone(&mut self, _profile: &str) {}
+    /// The profile `profile` is no longer the active one (a switch to another, a lock); its apps
+    /// are frozen, not ended. Not told for a removed profile ([`Handler::profile_gone`]).
+    fn profile_left(&mut self, _profile: &str) {}
     /// The instance whose scope is `scope` in `profile`'s user manager ended (ruya-session's
     /// NotifyLifecycle "ended").
     fn instance_ended(&mut self, _profile: &str, _scope: &str) {}
@@ -151,6 +154,12 @@ impl Registry {
         }
     }
 
+    pub(crate) fn profile_left(&mut self, profile: &str) {
+        for e in &mut self.entries {
+            e.handler.profile_left(profile);
+        }
+    }
+
     pub(crate) fn instance_ended(&mut self, profile: &str, scope: &str) {
         for e in &mut self.entries {
             e.handler.instance_ended(profile, scope);
@@ -179,6 +188,9 @@ mod tests {
         }
         fn profile_gone(&mut self, profile: &str) {
             self.seen.push(format!("profile {profile}"));
+        }
+        fn profile_left(&mut self, profile: &str) {
+            self.seen.push(format!("left {profile}"));
         }
         fn instance_ended(&mut self, profile: &str, scope: &str) {
             self.seen.push(format!("ended {profile} {scope}"));
@@ -218,6 +230,7 @@ mod tests {
         r.name_gone(":1.5");
         r.instance_ended("p1", "app-flatpak-org.x.App-7.scope");
         r.profile_gone("p2");
+        r.profile_left("p1");
         r.withdrawn("p1", "org.x.App", "roms.snes");
         let probe = r
             .handler_mut::<Probe>("org.ruyaos.Platform1.Probe")
@@ -228,6 +241,7 @@ mod tests {
                 "gone :1.5",
                 "ended p1 app-flatpak-org.x.App-7.scope",
                 "profile p2",
+                "left p1",
                 "withdrawn p1 org.x.App roms.snes"
             ],
             "every handler hears every key: each keeps what is not of it"

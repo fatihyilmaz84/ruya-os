@@ -18,6 +18,7 @@
 #include <QHostAddress>
 #include <QImage>
 #include <QLinearGradient>
+#include <QMetaMethod>
 #include <QPainter>
 #include <QPolygonF>
 #include <QGuiApplication>
@@ -283,6 +284,15 @@ static QString checkAccessAnswerArguments()
         problem += QStringLiteral(" the ids are not an as");
     if (accessAnswerArguments(QStringLiteral("r"), QStringLiteral("cancel"), {}).at(2).metaType().id() != QMetaType::QStringList)
         problem += QStringLiteral(" no ids is not an empty as");
+    // RUY-1720: ManageClosed and AccessClosed are (request s, reason s); the backend signals they are
+    // connected to must take exactly two strings, or QtDBus would not fill them.
+    for (const char *signal : {PlatformBackend::manageClosedSignal(), PlatformBackend::accessClosedSignal()}) {
+        const int index = PlatformBackend::staticMetaObject.indexOfSignal(QMetaObject::normalizedSignature(signal + 1));
+        const QMetaMethod method = index >= 0 ? PlatformBackend::staticMetaObject.method(index) : QMetaMethod();
+        if (!method.isValid() || method.parameterCount() != 2 || method.parameterMetaType(0) != QMetaType::fromType<QString>()
+            || method.parameterMetaType(1) != QMetaType::fromType<QString>())
+            problem += QStringLiteral(" %1 is not (request s, reason s)").arg(QLatin1String(signal + 1));
+    }
     return problem.trimmed();
 }
 

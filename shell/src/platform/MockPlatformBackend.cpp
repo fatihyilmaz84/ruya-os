@@ -3,6 +3,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 MockPlatformBackend::MockPlatformBackend(QObject *parent)
     : PlatformBackend(parent)
@@ -183,7 +184,7 @@ int MockPlatformBackend::indexOfRequest(const QString &request) const
     return -1;
 }
 
-void MockPlatformBackend::closeRequest(const QString &request, bool announce)
+void MockPlatformBackend::closeRequest(const QString &request, bool announce, const QString &reason)
 {
     const int index = indexOfRequest(request);
     if (index < 0)
@@ -192,13 +193,31 @@ void MockPlatformBackend::closeRequest(const QString &request, bool announce)
     const bool manage = m_openRequests.at(index).contains(QStringLiteral("action"));
     m_openRequests.removeAt(index);
     if (announce) {
-        QTimer::singleShot(0, this, [this, request, manage] {
+        QTimer::singleShot(0, this, [this, request, manage, reason] {
             if (manage)
-                emit manageClosed(request);
+                emit manageClosed(request, reason);
             else
-                emit accessClosed(request);
+                emit accessClosed(request, reason);
         });
     }
+}
+
+void MockPlatformBackend::followActiveProfile(const QString &active)
+{
+    // As the service at a switch or a lock (door.rs, follow_profiles): only a change of the active
+    // profile counts, and the requests of the profile that left are closed.
+    if (active == m_active)
+        return;
+    const QString left = std::exchange(m_active, active);
+    if (left.isEmpty())
+        return;
+    QStringList gone;
+    for (const QVariantMap &record : std::as_const(m_openRequests)) {
+        if (record.value(QStringLiteral("profile")).toString() == left)
+            gone.append(record.value(QStringLiteral("request")).toString());
+    }
+    for (const QString &request : std::as_const(gone))
+        closeRequest(request, true, QStringLiteral("profile"));
 }
 
 namespace {

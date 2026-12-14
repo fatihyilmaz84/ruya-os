@@ -231,6 +231,8 @@ printf '#!/bin/sh\nexit "${FAKE_PKCHECK_RC:-0}"\n' > "$shims/pkcheck"
 printf '#!/bin/sh\nif [ "$2" = ruya-shell ]; then echo 1000; else exec /usr/bin/id "$@"; fi\n' > "$shims/id"
 chmod +x "$shims"/*
 export PATH="$shims:$PATH"
+# The real sleep, for a fixture whose check waits on a fake process (the `sleep` shim above does not wait).
+real_sleep="$(PATH="${PATH//"$shims:"/}" command -v sleep)"
 # Used by more than one section (a section reads nothing another one made, so what two share lives here):
 # the real python the fakes run under, the play check's `parse` mode and the installations list of a ListItems reply.
 realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
@@ -2825,8 +2827,7 @@ busctl() {
     fk_notif "${a[4]}" "${a[@]:6}"
 }
 FAKEEOF
-# The fake monitor's pause is the real sleep; the section's `sleep` is the no-op of $shims.
-real_sleep="$(PATH="${PATH//"$shims:"/}" command -v sleep)"
+# The fake monitor's pause is the real sleep (real_sleep, the prelude's); the section's `sleep` is the no-op of $shims.
 # FAKE_BUG comes from the caller's prefix. $1 = the wait_seen bound in 0.2 s tries: the good run
 # gets the real check's 5 s (it returns as soon as the line shows, so a busy host costs nothing);
 # the bug run is expected to FAIL and waits the whole bound, so it keeps a short one.
@@ -3680,7 +3681,7 @@ rm -f "$lp/off"/routes-*
 
 # The modes in the script: own ids through pkg_id (they differ from every other mode's), the cleanup, the calls
 # against Session1.xml and the profile code the other checks use.
-ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | sort | tr '\n' ',')"
+ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | LC_ALL=C sort | tr '\n' ',')"
 [ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch, launch-windows and bundled install under their own ids (launch, launchwindows, bundled)" || fail "vm-play-check.sh launch ids: '$ids'"
 grep -q 'appid="\$(pkg_id "\$appid" "\$part")"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: launch_run takes its id through pkg_id (RUY-887)" || fail "vm-play-check.sh: launch_run builds its id without pkg_id"
 [ "$(grep -c '^    launch_cleanup$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^cleanup() {/{n;p}' "$here/vm-play-check.sh")" = "    launch_cleanup" ] && pass "vm-play-check.sh: the cleanup stops the launch and gives the routes back before it uninstalls" || fail "vm-play-check.sh: cleanup does not start with launch_cleanup"
@@ -7213,6 +7214,10 @@ REMOTE_PLAT, REMOTE_SESS = "ruya-platform-test", "ruyaos-session-test"
 SHADOW = "runtime/org.fedoraproject.KDE6Platform/x86_64/f44"
 # (l).6, RUY-1668: the image's own GL driver ref, shadowed in /var by the check; its commits in each installation.
 EXT, EXT_ID, EXT_IMG, EXT_VAR = "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44", "org.fedoraproject.Platform.GL.default", "c7img", "c8var"
+# ADR-053, RUY-1686: the extension the app's own point mounts at /app/ruyaos, shadowed the same way (state flag "pext").
+PEXT, PEXT_ID, PEXT_IMG, PEXT_VAR = "runtime/org.ruyaos.Platform/x86_64/0", "org.ruyaos.Platform", "c3img", "c4var"
+# Each shadowed extension: its ref, id, state flag (also the prefix of its FAKE_BUGs) and commits.
+EXTS = [(EXT, EXT_ID, "ext", EXT_IMG, EXT_VAR), (PEXT, PEXT_ID, "pext", PEXT_IMG, PEXT_VAR)]
 # vm-session-check.sh's runtime and the app `display` leaves on it (state flag "wclient", RUY-1722).
 RT, WCLIENT = "@FIXTURE_NS@.TestRuntime", "@FIXTURE_NS@.TestWaylandClient"
 line = " ".join(args)
@@ -7289,21 +7294,23 @@ if tool == "flatpak":
         if "leftover" not in bugs:
             set_flag("dup", False)
         set_flag("shadow", False) if SHADOW in args else None
-        set_flag("ext", False) if EXT in args else None
+        for ref, _, f, _, _ in EXTS:
+            set_flag(f, False) if ref in args else None
         sys.exit(0)
-    if verb == "info" and "-c" in args and EXT in args:
-        if image:
-            print(EXT_IMG)
-        elif flag("ext"):
-            print(EXT_VAR)
-        else:
-            sys.exit(1)
-        sys.exit(0)
-    if verb == "info" and "--show-origin" in args and EXT_ID in args:
-        if flag("ext"):
-            print(REMOTE_PLAT)
+    for ref, ext_id, f, img, var in EXTS:
+        if verb == "info" and "-c" in args and ref in args:
+            if image:
+                print(img)
+            elif flag(f):
+                print(var)
+            else:
+                sys.exit(1)
             sys.exit(0)
-        sys.exit(1)
+        if verb == "info" and "--show-origin" in args and ext_id in args:
+            if flag(f):
+                print(REMOTE_PLAT)
+                sys.exit(0)
+            sys.exit(1)
     if verb == "info":
         if image:
             sys.exit(1 if "no_app" in bugs or "no_image" in bugs else 0)
@@ -7316,12 +7323,13 @@ if tool == "flatpak":
             sys.exit(0 if flag("wclient") else 1)
         sys.exit(0 if flag("dup") and args[-1] == APP else 1)
     if verb == "install":
-        if EXT in args:
-            if "ext_fail" in bugs:
-                print("error: no such remote")
-                sys.exit(1)
-            set_flag("ext", True)
-            sys.exit(0)
+        for ref, _, f, _, _ in EXTS:
+            if ref in args:
+                if f + "_fail" in bugs:
+                    print("error: no such remote")
+                    sys.exit(1)
+                set_flag(f, True)
+                sys.exit(0)
         if SHADOW in args:
             if "shadow_fail" in bugs:
                 print("error: no such remote")
@@ -7343,19 +7351,22 @@ if tool == "flatpak":
             sys.exit(1)
     sys.exit(0)  # remote-add, remote-delete, build-export, build-finish, override
 if tool == "systemd-run" and "ruyaos-shadow-marker" in line:
-    # (l).6: the image's app started as the profile user, printing its whole record and whether the /var copy's marker
-    # is mounted: the /var copy wins when the conf puts ruyaos below the default installation (FAKE_BUG ext_wins: always,
-    # ext_never: never). Its extra-args has --device=input only when the run was given it.
-    if "ext_dead" in bugs:
+    # (l).6 and ADR-053: the image's app started as the profile user, printing its whole record and whether the /var
+    # copy's marker is mounted where the probe looks (the GL driver's folder, or /app/ruyaos for the Platform extension):
+    # a /var copy wins when the conf puts ruyaos below the default installation (FAKE_BUG <flag>_wins: always,
+    # <flag>_never: never; <flag>_dead: the run dies). Its extra-args has --device=input only when the run was given it.
+    probed = "pext" if "/app/ruyaos/ruyaos-shadow-marker" in line else "ext"
+    if probed + "_dead" in bugs:
         print("error: bwrap: no extension")
         sys.exit(1)
     prio = [l for l in open(ii + "/ruyaos.conf").read().splitlines() if l.startswith("Priority=")]
-    var = flag("ext") and "ext_never" not in bugs and ("ext_wins" in bugs or prio == ["Priority=-1"])
+    var = {f: flag(f) and f + "_never" not in bugs and (f + "_wins" in bugs or prio == ["Priority=-1"]) for _, _, f, _, _ in EXTS}
     ctx = "--device=input;" if "--device=input" in args else ""
     for l in ["[Application]", "name=" + APP, "", "[Instance]", "instance-id=4", "extra-args=%s--usb-list=;--usb-list=;" % ctx,
-              "runtime-extensions=%s=%s;org.ruyaos.Platform=c3" % (EXT_ID, EXT_VAR if var else EXT_IMG)]:
+              "runtime-extensions=%s=%s" % (EXT_ID, EXT_VAR if var["ext"] else EXT_IMG),
+              "app-extensions=%s=%s" % (PEXT_ID, PEXT_VAR if var["pext"] else PEXT_IMG)]:
         print("info-file " + l)
-    print("marker present" if var else "marker absent")
+    print("marker present" if var[probed] else "marker absent")
     print("probe end")
     sys.exit(0)
 if tool == "systemd-run":
@@ -7396,7 +7407,7 @@ if tool == "busctl":
             runtime = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files"
         sockets = "wayland;" + ("session-bus;" if "ctx_socket" in bugs else "")
         fs = ("host;" if "ctx_host" in bugs else "") + "/run/ruya-ui:ro;"
-        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=--device=input;--usb-list=;--usb-list=;\nruntime-extensions=%s=%s\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, EXT_ID, EXT_IMG, sockets, fs)
+        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=--device=input;--usb-list=;--usb-list=;\nruntime-extensions=%s=%s\napp-extensions=%s=%s\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, EXT_ID, EXT_IMG, PEXT_ID, PEXT_IMG, sockets, fs)
         if "ctx_talk" in bugs:
             text += "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"
         # late: the instance's folder comes after Launch answered; late_root: the child's root shows the app's files
@@ -7454,8 +7465,9 @@ if tool == "id":
 if tool == "ruya-platform":
     # --check-instance: the door's report on the record on stdin (the rule itself is Rust's, tested by cargo test);
     # keys_refused answers as the rule does for a record it refuses. Beside it the fake answers as the rule does for
-    # the two records the (m).5 case makes: no --device=input refuses extra-args, the /var commit of the image's
-    # extension refuses runtime-extensions (ext_admits: it does not).
+    # the records the (m).5 and ADR-053 cases make: no --device=input refuses extra-args, the /var commit of the image's
+    # GL driver refuses runtime-extensions (ext_admits: it does not), an absent app-extensions (the app declares a
+    # point) or the /var commit of the Platform extension refuses app-extensions (pext_admits: the /var commit does not).
     if args != ["--check-instance"]:
         sys.exit(2)
     sect, keys = "", {}
@@ -7465,7 +7477,8 @@ if tool == "ruya-platform":
         elif sect == "[Instance]" and "=" in l:
             k, v = l.split("=", 1)
             keys[k] = v
-    for k in ["app-path", "runtime-path", "original-app-path", "original-runtime-path", "extra-args", "devel", "build", "sandbox", "runtime-extensions"]:
+    for k in ["app-path", "runtime-path", "original-app-path", "original-runtime-path", "extra-args", "devel", "build", "sandbox",
+              "runtime-extensions", "app-extensions"]:
         print("%s=%s" % (k, keys.get(k, "(none)")))
     ext = keys.get("runtime-extensions", "").split(";")
     if "keys_refused" in bugs or not keys.get("extra-args", "").startswith("--device=input;"):
@@ -7473,6 +7486,9 @@ if tool == "ruya-platform":
         sys.exit(1)
     if "%s=%s" % (EXT_ID, EXT_VAR) in ext and "ext_admits" not in bugs:
         print("keys: refused (runtime-extensions)")
+        sys.exit(1)
+    if "app-extensions" not in keys or ("%s=%s" % (PEXT_ID, PEXT_VAR) in keys["app-extensions"].split(";") and "pext_admits" not in bugs):
+        print("keys: refused (app-extensions)")
         sys.exit(1)
     print("keys: admitted")
     sys.exit(0)
@@ -7646,18 +7662,27 @@ for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_roo
     "PASS: every line is 'name <id>', 'prefix <id>.' or 'flathub <id>.'" "PASS: every ref of the installation has its name line" \
     "PASS: the shared GL point comes from flathub only (flathub org.freedesktop.Platform.GL.)" "PASS: the owned GL point is reserved with its prefix" \
     "PASS: a fake runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 with a marker is installed in /var (commit c8var; the image's is c7img)" \
-    "info: Priority=10: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img;org.ruyaos.Platform=c3" \
-    "info: Priority=10: check-instance: keys: admitted" \
+    "info: org.fedoraproject.Platform.GL.default, Priority=10: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img" \
+    "info: org.fedoraproject.Platform.GL.default, Priority=10: check-instance: keys: admitted" \
     "PASS: with Priority=10 the image's app mounts the image's org.fedoraproject.Platform.GL.default (c7img) and not the /var copy, and the door's rule admits its record" \
-    "info: control, Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var;org.ruyaos.Platform=c3" \
-    "info: control, Priority=-1: check-instance: keys: refused (runtime-extensions)" \
+    "info: org.fedoraproject.Platform.GL.default, control, Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" \
+    "info: org.fedoraproject.Platform.GL.default, control, Priority=-1: check-instance: keys: refused (runtime-extensions)" \
     "PASS: control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on runtime-extensions (A15 (m).5)" \
+    "--- ADR-053: the extension of the apps' own point, org.ruyaos.Platform, in /var (RUY-1686)" \
+    "PASS: a fake runtime/org.ruyaos.Platform/x86_64/0 with a marker is installed in /var (commit c4var; the image's is c3img)" \
+    "info: org.ruyaos.Platform, Priority=10: [Instance] app-extensions=org.ruyaos.Platform=c3img" \
+    "info: org.ruyaos.Platform, Priority=10: check-instance: keys: admitted" \
+    "PASS: with Priority=10 the image's app mounts the image's org.ruyaos.Platform (c3img) and not the /var copy, and the door's rule admits its record" \
+    "info: org.ruyaos.Platform, control, Priority=-1: [Instance] app-extensions=org.ruyaos.Platform=c4var" \
+    "info: org.ruyaos.Platform, control, Priority=-1: check-instance: keys: refused (app-extensions)" \
+    "PASS: control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on app-extensions (ADR-053)" \
     "info: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img" "info: check-instance: runtime-extensions=org.fedoraproject.Platform.GL.default=c7img" \
+    "info: [Instance] app-extensions=org.ruyaos.Platform=c3img" "info: check-instance: app-extensions=org.ruyaos.Platform=c3img" \
     "PASS: $ii/ruyaos.conf is restored (Priority=10)" \
     "PASS: no AVC denial since the check began" "ALL CHECKS PASSED"; do
     expect_contains "platform imageinst: $want" "$out" "$want"
 done
-[ ! -e "$ii/state/ext" ] && pass "platform imageinst: the /var extension is removed at the end" || fail "platform imageinst: the /var extension is still installed"
+[ ! -e "$ii/state/ext" ] && [ ! -e "$ii/state/pext" ] && pass "platform imageinst: the /var extensions are removed at the end" || fail "platform imageinst: a /var extension is still installed"
 [ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform imageinst: the conf is as before, no saved copy left" || fail "platform imageinst: the conf changed or its saved copy is left"
 expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
@@ -7678,7 +7703,12 @@ for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'
     "ext_wins:FAIL: with Priority=10 the image's app mounts 'c8var present refused (runtime-extensions)' (commit, marker and the door's rule), want 'c7img absent admitted'" \
     "ext_never:FAIL: control: with Priority=-1 the image's app mounts 'c7img absent admitted', want 'c8var present refused (runtime-extensions)'" \
     "ext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c8var present admitted', want 'c8var present refused (runtime-extensions)'" \
-    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var"; do
+    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var" \
+    "pext_fail:FAIL: cannot install a fake runtime/org.ruyaos.Platform/x86_64/0 into /var" \
+    "pext_wins:FAIL: with Priority=10 the image's app mounts 'c4var present refused (app-extensions)' (commit, marker and the door's rule), want 'c3img absent admitted' for org.ruyaos.Platform" \
+    "pext_never:FAIL: control: with Priority=-1 the image's app mounts 'c3img absent admitted', want 'c4var present refused (app-extensions)'" \
+    "pext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c4var present admitted', want 'c4var present refused (app-extensions)'" \
+    "pext_dead:FAIL: the image's app did not run with runtime/org.ruyaos.Platform/x86_64/0 in /var"; do
     out="$(FAKE_BUG="${case%%:*}" imginst)"
     expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7846,6 +7876,8 @@ if tool == "probe":
         st = load()
         if st["request"] and (user == "root" or "leak_requested" in bugs):
             print("signal org.ruyaos.Platform1.Manage.ManageRequested " + st["request"])
+        if st.get("answered") and ((user == "root" and "closed_unsaid" not in bugs) or "leak_closed" in bugs):
+            print("signal org.ruyaos.Platform1.Manage.ManageClosed %s root" % st["request"])
         print("end")
         sys.exit(0)
     m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
@@ -8000,6 +8032,9 @@ elif method == "AnswerManage":
     st["answered"] = rest[1] == st["request"]
     save()
     print('s "ok"' if st["answered"] else 's "invalid-argument"')
+elif method == "ListAccessRequests":
+    listed = st["request"] and (not st.get("answered") or "still_listed" in bugs)
+    print('saa{sv} "ok" 1 5 "request" s "%s" "profile" s "p1"' % st["request"] if listed else 'saa{sv} "ok" 0')
 elif method == "NotifyLifecycle":
     with open(blog(APP_B), "a") as f:
         if "leak_response" in bugs:
@@ -8031,6 +8066,10 @@ for t in flatpak systemctl journalctl systemd-run busctl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$mb/fake.py" "$t" > "$mb/bin/$t"; chmod +x "$mb/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$mb/bin/ldd"
+# sleep: the real one (RUY-1755). The prelude's `sleep` does not wait, so the check's `wait_file <file> <re> 3` was three
+# greps in a row, a few milliseconds: Git Bash on Windows spawns so slowly that the fake watcher had printed "watching" by
+# then, a Linux host does not (the runner, WSL: "the watchers did not start"). The check's waits are real seconds on an image.
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$mb/bin/sleep"
 printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$mb/fake.py" > "$mb/bin/date"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$mb/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$mb/bin/id"
@@ -8055,7 +8094,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone run_dead,no_record no_sandbox_key remote_kept,scope_kept"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -8074,7 +8113,9 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "Manage stays AccessDenied to ruya-p1" "B added its match rules" "the admin's Delete: ok and the request id req-1" \
     "root answered the request: cancelled" "the manager heard ManageResponse(req-1, cancelled)" "B heard the fence (Resume 1678)" \
     "B heard no RomsManage signal (no ManageResponse) and no ManageRequested" "root heard ManageRequested(req-1)" \
-    "a process of ruya-p1 with the same match rule heard no ManageRequested" "ruya-session is held (SIGSTOP)" \
+    "root heard ManageClosed(req-1, root): a shell's card for it closes" \
+    "a process of ruya-p1 with the same match rules heard no ManageRequested and no ManageClosed" \
+    "ListAccessRequests no longer lists req-1 (a restarted shell does not show it again)" "ruya-session is held (SIGSTOP)" \
     "before the re-grant: ListSystems is not-allowed" "the restarted door holds no record of app-flatpak-$mb_app-" \
     "ruya-session sent the record again to the restarted door" "after the re-grant: ListSystems is ok" \
     "Priority=10, a record granted: ListSystems is ok" "Priority=-1, a record granted: ListSystems is not-allowed" \
@@ -8096,6 +8137,8 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "no_keys:FAIL: Priority=-1, a record granted: '" "third_party:FAIL: A's calls: '" "unsandboxed_ok:FAIL: unsandboxed ListSystems as ruya-p1" \
     "manage_open:FAIL: Manage.ListCapabilities as ruya-p1" "role_ignored:FAIL: the standard profile's manager: '" \
     "leak_response:FAIL: B heard: signal org.ruyaos.Platform1.RomsManage.ManageResponse" "leak_requested:FAIL: ruya-p1's watcher: '" \
+    "closed_unsaid:FAIL: root heard no ManageClosed(req-1, root): '" "leak_closed:FAIL: ruya-p1's watcher: '" \
+    "still_listed:FAIL: ListAccessRequests still lists the answered req-1" \
     "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
     "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
     "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \

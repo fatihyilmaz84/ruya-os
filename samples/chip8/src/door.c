@@ -184,7 +184,8 @@ int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg
             sd_bus_wait(bus, WAIT_US);
     }
     /* "cancelled" is every no (the player declined, a stored no, nothing to pick, the time ran
-     * out): the app cannot tell them apart and should not try. */
+     * out, a profile switch or a lock): the door does not say which, so never store it as the
+     * player's refusal; ask again when the player wants a game. */
     if (!resp.status || strcmp(resp.status, "ok") != 0 || !resp.id[0]) {
         say(message, cap, "No game was chosen, so there is nothing to play.");
         goto out;

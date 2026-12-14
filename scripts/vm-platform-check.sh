@@ -134,7 +134,10 @@
 # rule (`--check-instance` on its whole record) admits it; a control run with ruyaos.conf at Priority=-1 (below the
 # default installation) holds the /var commit and the marker (the case can see a shadow; Flatpak 1.18.6 lists the
 # extra installations before the default one, so a tie would not) and the door's rule refuses it on runtime-extensions
-# (ADR-048 A15 amendment (m).5, RUY-1673); the conf is restored. Last, no AVC denial since the
+# (ADR-048 A15 amendment (m).5, RUY-1673); the conf is restored. The same case for the app's own extension point
+# (ADR-053, RUY-1686): a fake org.ruyaos.Platform of the image's branch with the marker in /var, its [Instance]
+# app-extensions printed raw, the marker looked for at /app/ruyaos; Priority=10 holds the image's commit and is admitted,
+# the control holds the /var commit and the marker and is refused on app-extensions. Last, no AVC denial since the
 # check began. The /var runtime and extension and their remote are removed at the end (and by `clean`).
 # Mode `manage` (RUY-1678, ADR-048 A15.8, A15 (l).7, (k).6, (m).5; the image's installation and a signed-in admin, the one
 # vm-goto.ps1 signs in with PIN 1234, env PLAT_ADMIN_PIN): the manager door (Platform1.RomsManage) on what a mock cannot
@@ -156,7 +159,8 @@
 # stays AccessDenied to it. The admin's Delete of an id no collection holds: ok with a request id; root answers it
 # cancelled and the manager hears ManageResponse(id, cancelled); B, with match rules for RomsManage's and Manage's
 # signals, hears none of them by the time it heard a Resume the door sent after them (the fence); root's watcher hears
-# ManageRequested, a process of the profile with the same match rule does not. (k).6: ruya-session held (SIGSTOP),
+# ManageRequested and ManageClosed(id, root) (RUY-1720: a live shell's card closes on it), a process of the profile with
+# the same match rules hears neither, and ListAccessRequests no longer lists the id. (k).6: ruya-session held (SIGSTOP),
 # ruya-platform restarted: the launched instance is not-allowed and the door holds no record of it; ruya-session goes
 # on (SIGCONT), re-grants, and it is admitted again. (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
 # run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
@@ -1514,7 +1518,7 @@ Priority=10"
         if [ -z "$dir" ]; then
             bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
         else
-            for p in instance-id app-path runtime-path original-app-path original-runtime-path extra-args devel build sandbox runtime-extensions; do
+            for p in instance-id app-path runtime-path original-app-path original-runtime-path extra-args devel build sandbox runtime-extensions app-extensions; do
                 rpath="$(fp_info_key "$dir/info" Instance "$p")"
                 echo "info: [Instance] $p=${rpath:-(none)}"
             done
@@ -1594,35 +1598,49 @@ Priority=10"
 # (l).6, RUY-1668: an owned extension ref of the image, shadowed in /var.
 shadow_ext=org.fedoraproject.Platform.GL.default
 shadow_ext_ref="runtime/$shadow_ext/x86_64/f44"
+# ADR-053 (RUY-1686): the extension every image app mounts at /app/ruyaos through its own extension point, of the
+# branch the image ships (image_refs).
+shadow_pext=org.ruyaos.Platform
+shadow_pext_ref="$(echo "$image_refs" | tr ' ' '\n' | grep "^runtime/$shadow_pext/")"
 shadow_marker=ruyaos-shadow-marker
 reserved_file="${PLAT_RESERVED_REFS:-/usr/share/ruyaos/flatpak/reserved-refs}"
-# What the image's app prints from inside its sandbox: its whole record, each line after "info-file ", and whether the
-# /var copy's marker is where the GL extension is mounted (directory=lib64/GL, subdirectories: lib64/GL/default).
-# shellcheck disable=SC2016 # expanded inside the sandbox
-ext_probe='while IFS= read -r l; do echo "info-file $l"; done < /.flatpak-info
-[ -e /usr/lib64/GL/default/ruyaos-shadow-marker ] && echo "marker present" || echo "marker absent"
-echo "probe end"'
-# The /var extension (only one from the check's own remote) and the conf as the image ships it. The control run's copy of
-# the conf is kept next to it, outside $work (h.2's rt_init empties that), under a name Flatpak does not read (not *.conf);
-# the conf is written in place (same inode and SELinux label).
+# ref_id <ref> / ref_branch <ref>: the id and the branch of a full ref (<kind>/<id>/<arch>/<branch>).
+ref_id() { local id="${1#*/}"; echo "${id%%/*}"; }
+ref_branch() { echo "${1##*/}"; }
+# ext_probe <folder>: what the image's app prints from inside its sandbox: its whole record, each line after
+# "info-file ", and whether the /var copy's marker is in <folder>, where the extension is mounted (the GL driver:
+# directory=lib64/GL, subdirectories: /usr/lib64/GL/default; the Platform extension: /app/ruyaos).
+ext_probe() {
+    # shellcheck disable=SC2016 # expanded inside the sandbox
+    printf '%s\n[ -e %s/%s ] && echo "marker present" || echo "marker absent"\necho "probe end"' \
+        'while IFS= read -r l; do echo "info-file $l"; done < /.flatpak-info' "$1" "$shadow_marker"
+}
+# The /var extensions (only ones from the check's own remote) and the conf as the image ships it. The control run's copy
+# of the conf is kept next to it, outside $work (h.2's rt_init empties that), under a name Flatpak does not read (not
+# *.conf); the conf is written in place (same inode and SELinux label).
 image_conf_saved="$image_conf.ruya-check-saved"
 image_ext_clean() {
-    if [ "$(flatpak info --system --show-origin "$shadow_ext" f44 2>/dev/null)" = "$remote" ]; then
-        flatpak uninstall --system -y --noninteractive "$shadow_ext_ref" >/dev/null 2>&1
-    fi
+    local ref
+    for ref in "$shadow_ext_ref" "$shadow_pext_ref"; do
+        if [ "$(flatpak info --system --show-origin "$(ref_id "$ref")" "$(ref_branch "$ref")" 2>/dev/null)" = "$remote" ]; then
+            flatpak uninstall --system -y --noninteractive "$ref" >/dev/null 2>&1
+        fi
+    done
     if [ -f "$image_conf_saved" ]; then cat "$image_conf_saved" > "$image_conf" && rm -f "$image_conf_saved"; fi
 }
-# A fake $shadow_ext_ref with the marker, from a repository of its own through the check's remote, installed into /var
-# (imageinst, manage); image_ext_clean removes it. A runtime's build directory holds its files in usr/ (what
-# `build-export --runtime` exports as the ref's files/; it refuses a folder without usr/ and one without files/ as not
-# initialized, RUY-1722). Every step writes to ext-install.log, whose tail the callers print on a failure.
+# image_ext_install [<ref>]: a fake <ref> ($shadow_ext_ref when none is given) with the marker, from a repository of its
+# own through the check's remote, installed into /var (imageinst, manage); image_ext_clean removes it. A runtime's build
+# directory holds its files in usr/ (what `build-export --runtime` exports as the ref's files/; it refuses a folder
+# without usr/ and one without files/ as not initialized, RUY-1722). Every step writes to ext-install.log, whose tail the
+# callers print on a failure.
 image_ext_install() {
+    local ref="${1:-$shadow_ext_ref}"
     rm -rf "$work/ext" "$work/ext-repo"; mkdir -p "$work/ext/files" "$work/ext/usr" "$work/ext/var"
     echo marker > "$work/ext/usr/$shadow_marker"
-    printf '[Runtime]\nname=%s\n' "$shadow_ext" > "$work/ext/metadata"
-    flatpak build-export --runtime "$work/ext-repo" "$work/ext" f44 >"$work/ext-install.log" 2>&1 \
+    printf '[Runtime]\nname=%s\n' "$(ref_id "$ref")" > "$work/ext/metadata"
+    flatpak build-export --runtime "$work/ext-repo" "$work/ext" "$(ref_branch "$ref")" >"$work/ext-install.log" 2>&1 \
         && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/ext-repo" >>"$work/ext-install.log" 2>&1 \
-        && flatpak install --system -y --noninteractive "$remote" "$shadow_ext_ref" >>"$work/ext-install.log" 2>&1
+        && flatpak install --system -y --noninteractive "$remote" "$ref" >>"$work/ext-install.log" 2>&1
 }
 # The conf with the installation below the default one (Priority=-1, the control that can see a shadow); the shipped conf
 # is kept beside it and image_ext_clean writes it back.
@@ -1630,21 +1648,22 @@ image_conf_below() {
     cp "$image_conf" "$image_conf_saved"
     { grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; } > "$image_conf"
 }
-# image_ext_run <label>: the image's app started as the profile user with a console launch's context (--device=input).
-# Prints the raw runtime-extensions of its record and the door's rule on the whole record (`--check-instance`) as info
-# lines, then on the last line "<its commit of the extension> <present|absent> <admitted|refused (<key>)>" (the marker,
-# the rule's verdict), or "dead <why>".
+# image_ext_run <label> <ref> <key> <folder>: the image's app started as the profile user with a console launch's context
+# (--device=input). Prints the raw [Instance] <key> of its record and the door's rule on the whole record
+# (`--check-instance`) as info lines, then on the last line "<its commit of <ref>'s id in <key>> <present|absent>
+# <admitted|refused (<key>)>" (the marker in <folder>, the rule's verdict), or "dead <why>".
 image_ext_run() {
-    local out ext verdict
+    local out ext verdict id
+    id="$(ref_id "$2")"
     out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --installation=ruyaos --device=input --command=sh "$image_app" -c "$ext_probe" </dev/null 2>&1)"
+        flatpak run --installation=ruyaos --device=input --command=sh "$image_app" -c "$(ext_probe "$4")" </dev/null 2>&1)"
     echo "$out" | grep -qx "probe end" || { echo "dead $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     echo "$out" | sed -n 's/^info-file //p' > "$work/ext-info"
-    ext="$(fp_info_key "$work/ext-info" Instance runtime-extensions)"
-    echo "info: $1: [Instance] runtime-extensions=${ext:-(none)}"
+    ext="$(fp_info_key "$work/ext-info" Instance "$3")"
+    echo "info: $1: [Instance] $3=${ext:-(none)}"
     verdict="$("$plat_bin" --check-instance < "$work/ext-info" 2>&1 | tail -1)"
     echo "info: $1: check-instance: $verdict"
-    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$shadow_ext=//p" | head -1) $(echo "$out" | sed -n 's/^marker //p' | head -1) ${verdict#keys: }"
+    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$id=//p" | head -1) $(echo "$out" | sed -n 's/^marker //p' | head -1) ${verdict#keys: }"
 }
 check_reserved_file() {
     local got ref bad_lines
@@ -1664,31 +1683,40 @@ check_reserved_file() {
         || bad "$reserved_file has no 'prefix org.fedoraproject.Platform.GL.' line"
 }
 check_image_ext() {
-    local img var got
     echo "--- (l).6: an owned extension ref of the image in /var (RUY-1668)"
+    check_image_ext_case "$shadow_ext_ref" runtime-extensions /usr/lib64/GL/default "A15 (m).5"
+    echo "--- ADR-053: the extension of the apps' own point, $shadow_pext, in /var (RUY-1686)"
+    check_image_ext_case "$shadow_pext_ref" app-extensions /app/ruyaos "ADR-053"
+}
+# check_image_ext_case <ref> <key> <folder> <rule>: a fake <ref> with a marker in /var; with Priority=10 the image's app
+# mounts the image's (its [Instance] <key> holds the image's commit, no marker in <folder>) and the door's rule admits
+# the record; the control at Priority=-1 mounts the /var copy and the rule refuses the record on <key>.
+check_image_ext_case() {
+    local ref="$1" key="$2" folder="$3" rule="$4" id img var got
+    id="$(ref_id "$ref")"
     image_ext_clean
-    img="$(flatpak info --installation=ruyaos -c "$shadow_ext_ref" 2>/dev/null)"
-    [ -n "$img" ] || { bad "the installation has no $shadow_ext_ref"; return; }
-    if image_ext_install; then
-        var="$(flatpak info --system -c "$shadow_ext_ref" 2>/dev/null)"
-        ok "a fake $shadow_ext_ref with a marker is installed in /var (commit $var; the image's is $img)"
-        got="$(image_ext_run "Priority=10")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
+    img="$(flatpak info --installation=ruyaos -c "$ref" 2>/dev/null)"
+    [ -n "$img" ] || { bad "the installation has no $ref"; return; }
+    if image_ext_install "$ref"; then
+        var="$(flatpak info --system -c "$ref" 2>/dev/null)"
+        ok "a fake $ref with a marker is installed in /var (commit $var; the image's is $img)"
+        got="$(image_ext_run "$id, Priority=10" "$ref" "$key" "$folder")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
         case "$got" in
-        "$img absent admitted") ok "with Priority=10 the image's app mounts the image's $shadow_ext ($img) and not the /var copy, and the door's rule admits its record" ;;
-        dead*) bad "the image's app did not run with $shadow_ext_ref in /var: ${got#dead }" ;;
-        *) bad "with Priority=10 the image's app mounts '$got' (commit, marker and the door's rule), want '$img absent admitted': the /var copy shadows the image's, or the rule refuses the image's own" ;;
+        "$img absent admitted") ok "with Priority=10 the image's app mounts the image's $id ($img) and not the /var copy, and the door's rule admits its record" ;;
+        dead*) bad "the image's app did not run with $ref in /var: ${got#dead }" ;;
+        *) bad "with Priority=10 the image's app mounts '$got' (commit, marker and the door's rule), want '$img absent admitted' for $id: the /var copy shadows the image's, or the rule refuses the image's own" ;;
         esac
         image_conf_below
-        got="$(image_ext_run "control, Priority=-1")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
+        got="$(image_ext_run "$id, control, Priority=-1" "$ref" "$key" "$folder")"; echo "$got" | sed '$d'; got="$(echo "$got" | tail -1)"
         image_ext_clean
         case "$got" in
-        "$var present refused (runtime-extensions)") ok "control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on runtime-extensions (A15 (m).5)" ;;
-        *) bad "control: with Priority=-1 the image's app mounts '$got', want '$var present refused (runtime-extensions)': the case cannot see a shadow, or the door's rule admits a shadowed extension" ;;
+        "$var present refused ($key)") ok "control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on $key ($rule)" ;;
+        *) bad "control: with Priority=-1 the image's app mounts '$got', want '$var present refused ($key)': the case cannot see a shadow of $id, or the door's rule admits a shadowed extension" ;;
         esac
         grep -qx 'Priority=10' "$image_conf" && ok "$image_conf is restored (Priority=10)" || bad "$image_conf was not restored"
     else
         tail -n 5 "$work/ext-install.log" 2>/dev/null
-        bad "cannot install a fake $shadow_ext_ref into /var"
+        bad "cannot install a fake $ref into /var"
     fi
     image_ext_clean
     flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
@@ -1920,14 +1948,17 @@ check_manage_others() {
     echo "$out" | grep -qi "access denied\|AccessDenied" && ok "Manage stays AccessDenied to $user" || bad "Manage.ListCapabilities as $user: $out"
 }
 
-# An admin's Delete: its request id, ManageResponse to the manager alone, ManageRequested to root and the shell alone.
+# An admin's Delete: its request id, ManageResponse to the manager alone, ManageRequested and ManageClosed to root and
+# the shell alone. A live shell queues the admin's Delete for the player's Confirm (it answers nothing on its own), so
+# root's answer is the one taken; ManageClosed(id, "root") is what closes the shell's card for it (RUY-1720).
 check_manage_signals() {
-    local stop rule wr wu dp req out sb n sock
+    local stop rule closed wr wu dp req out sb n sock
     echo "--- an admin's Delete; who hears its signals (B with a match rule, a profile's process, root)"
     stop="$helpers/watch-stop"; rm -f "$stop"
     rule="type='signal',interface='$manage',member='ManageRequested'"
-    mg_probe root watch "$stop" "$rule" > "$work/watch-root.out" & wr=$!
-    mg_probe "$user" watch "$stop" "$rule" > "$work/watch-user.out" & wu=$!
+    closed="type='signal',interface='$manage',member='ManageClosed'"
+    mg_probe root watch "$stop" "$rule" "$closed" > "$work/watch-root.out" & wr=$!
+    mg_probe "$user" watch "$stop" "$rule" "$closed" > "$work/watch-user.out" & wu=$!
     mg_wait_out "$work/watch-root.out" '^watching$' && mg_wait_out "$work/watch-user.out" '^watching$' \
         || bad "the watchers did not start: $(cat "$work/watch-root.out" "$work/watch-user.out" 2>&1 | tr '\n' ' ')"
     n="$(grep -c '^match ok ' "$(log_of "$appb")" 2>/dev/null)"
@@ -1955,11 +1986,19 @@ check_manage_signals() {
     wait "$wr" "$wu"
     grep -qxF "signal $manage.ManageRequested $req" "$work/watch-root.out" && ok "root heard ManageRequested($req)" \
         || bad "root's watcher: '$(cat "$work/watch-root.out" | tr '\n' ' ')', want ManageRequested $req"
-    if grep -qx end "$work/watch-user.out" && ! grep -q ManageRequested "$work/watch-user.out"; then
-        ok "a process of $user with the same match rule heard no ManageRequested"
+    grep -qxF "signal $manage.ManageClosed $req root" "$work/watch-root.out" && ok "root heard ManageClosed($req, root): a shell's card for it closes" \
+        || bad "root heard no ManageClosed($req, root): '$(cat "$work/watch-root.out" | tr '\n' ' ')'"
+    if grep -qx end "$work/watch-user.out" && ! grep -q 'ManageRequested\|ManageClosed' "$work/watch-user.out"; then
+        ok "a process of $user with the same match rules heard no ManageRequested and no ManageClosed"
     else
         bad "$user's watcher: '$(cat "$work/watch-user.out" | tr '\n' ' ')'"
     fi
+    out="$(busctl --system call "$dest" "$opath" "$manage" ListAccessRequests 2>&1)"
+    case "$out" in
+        *"$req"*) bad "ListAccessRequests still lists the answered $req: $out" ;;
+        'saa{sv} "ok" '*) ok "ListAccessRequests no longer lists $req (a restarted shell does not show it again)" ;;
+        *) bad "ListAccessRequests as root: $out" ;;
+    esac
 }
 
 # A15 (k).6: after a restart of the door, the manager is admitted again only once ruya-session's re-grant came.

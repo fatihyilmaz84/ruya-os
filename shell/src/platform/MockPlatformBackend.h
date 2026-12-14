@@ -39,10 +39,14 @@ public:
     // request.
     QString openAccessRequest(const QString &profile, const QString &app, const QString &scope,
                               const QVariantMap &args, bool announce);
-    // The request (of either door) ends without an answer and is no longer listed; with `announce`
-    // the shell hears ManageClosed or AccessClosed, without it the shell is not told (the service
-    // forgot it first).
-    void closeRequest(const QString &request, bool announce);
+    // The request (of either door) ends without the shell's answer and is no longer listed; with
+    // `announce` the shell hears ManageClosed or AccessClosed with `reason`, without it the shell is
+    // not told (the service forgot it first).
+    void closeRequest(const QString &request, bool announce, const QString &reason);
+    // The active profile is now `active` ("": locked): when it changed, every open request of the
+    // profile that left is closed and announced with reason "profile", as the service does at a
+    // switch or a lock.
+    void followActiveProfile(const QString &active);
     // Every AnswerManage the shell made, in order: {request, status, job, result}.
     QVariantList answers() const { return m_answers; }
     // Every AnswerAccess the shell made, in order: {request, choice, ids, result}.
@@ -71,6 +75,7 @@ private:
     QVariantList m_answers;
     QVariantList m_accessAnswers;
     QString m_accessFault;
+    QString m_active; // the active profile as followActiveProfile last heard it (not reset: it is Profiles')
     int m_requestCount = 0;
     int m_delay = 0;
     int m_pending = 0;

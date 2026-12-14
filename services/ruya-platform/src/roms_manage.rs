@@ -20,8 +20,10 @@
 //!   the action itself through GameData1 and answers ([`answer`]); the app hears
 //!   `ManageResponse(request, status, job)`, never before its call replied ([`replied`]). One
 //!   request per instance across both ROM doors (`busy`, `roms::instance_busy`). A request ends
-//!   with the shell's answer, its instance, its profile, [`REQUEST_FOR`] or a deny of
-//!   `roms.manage` (`cancelled`, the shell told). There is no app-side cancel in v1.
+//!   with an answer (the shell's or root's), its instance, its profile leaving the active seat (a
+//!   switch, a lock, its removal), [`REQUEST_FOR`] or a deny of `roms.manage` (`cancelled`); the
+//!   shell hears every end it did not give itself, with who ended it (`ManageClosed`,
+//!   [`EndedBy`]; its own answer it learns from the reply). There is no app-side cancel in v1.
 //! - **Direct calls** forward to GameData1 ([`GameDataManage`]); FixMatch and SetSetting are an
 //!   admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
 //!   the door passes (the caller's profile and whether it is an admin, A12.2 point 1); the door
@@ -44,13 +46,13 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ruya_flatpak::reserved::{extensions_admissible, ImageExtensions, ReservedRefs};
+use ruya_flatpak::reserved::{extensions_admissible, ExtensionsKey, ImageExtensions, ReservedRefs};
 use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
 use ruya_ids::valid_entry_id;
 use ruya_systems::Systems;
 
 use crate::capabilities::{State, ROMS_MANAGE};
-use crate::door::{arg, with, Gate, Platform};
+use crate::door::{arg, with, Gate, Manager, Platform};
 use crate::gamedata::{
     Actor, Fix, GameDataManage, GameDataStatus, ManageFilter, Record, RecordValue, Setting,
     SystemCount,
@@ -62,7 +64,7 @@ use crate::limits::{
 };
 use crate::registry::Handler;
 use crate::roms::{
-    self, instance, system_id, ArgValue, Args, Instance, Outbox, Outgoing, RequestIds,
+    self, instance, system_id, ArgValue, Args, EndedBy, Instance, Outbox, Outgoing, RequestIds,
 };
 use crate::Status;
 
@@ -457,10 +459,11 @@ impl Setting {
 /// [`IMAGE_APPS`]`/<app_id>/` and `runtime-path` under [`IMAGE_RUNTIMES`]`/` (both without `..`,
 /// `identity.rs`); `original-app-path` and `original-runtime-path` are absent (an empty value is
 /// there); `extra-args` is what a console launch records (`ruya_flatpak::launch_extra_args`);
-/// `devel`, `build` and `sandbox` are absent or `false`; every `runtime-extensions` entry is the
-/// image's own at its deployed commit or a shared point's (`ruya_flatpak::reserved::
-/// extensions_admissible` against `image`, amendment (m).5; `None`, the image's extensions could
-/// not be read, refuses). Defence in depth: a plain
+/// `devel`, `build` and `sandbox` are absent or `false`; every `runtime-extensions` and every
+/// `app-extensions` entry is the image's own at its deployed commit or a shared point's
+/// (`ruya_flatpak::reserved::extensions_admissible` against `image`, amendment (m).5 and ADR-053;
+/// an absent `app-extensions` passes only for an app whose image metadata declares no extension
+/// point; `None`, the image's extensions could not be read, refuses). Defence in depth: a plain
 /// `flatpak run --installation=ruyaos --device=input <id>` passes every one of them, and only
 /// its missing launch record refuses it ([`admits`]).
 pub fn instance_keys_refusal(
@@ -474,6 +477,9 @@ pub fn instance_keys_refusal(
         path.as_deref().is_some_and(|path| path.starts_with(root))
     };
     let unset = |flag: &Option<String>| matches!(flag.as_deref(), None | Some("false"));
+    let admissible = |key: ExtensionsKey<'_>, recorded: &Option<String>| {
+        image.is_some_and(|image| extensions_admissible(key, recorded.as_deref(), image))
+    };
     if !under(&keys.app_path, &app_root) {
         Some("app-path")
     } else if !under(&keys.runtime_path, &runtime_root) {
@@ -490,10 +496,10 @@ pub fn instance_keys_refusal(
         Some("build")
     } else if !unset(&keys.sandbox) {
         Some("sandbox")
-    } else if !image
-        .is_some_and(|image| extensions_admissible(keys.runtime_extensions.as_deref(), image))
-    {
-        Some("runtime-extensions")
+    } else if !admissible(ExtensionsKey::Runtime, &keys.runtime_extensions) {
+        Some(ExtensionsKey::Runtime.name())
+    } else if !admissible(ExtensionsKey::App(app_id), &keys.app_extensions) {
+        Some(ExtensionsKey::App(app_id).name())
     } else {
         None
     }
@@ -510,8 +516,8 @@ fn launched_from_image(door: &Platform, who: &Identity) -> bool {
 /// `ruya-platform --check-instance` (vm-platform-check.sh imageinst, ADR-048 A15 amendment l.5):
 /// the `.flatpak-info` `info` judged by the manager door's own key rule against the image's
 /// extensions `image` (`None`: unreadable), without the launch record. One line per key the rule
-/// reads (`<key>=<value>`, `(none)` when absent, the raw `extra-args` and `runtime-extensions` as
-/// written) and a last line, `keys: admitted` or `keys: refused (<key>)`; the bool is the
+/// reads (`<key>=<value>`, `(none)` when absent, the raw `extra-args`, `runtime-extensions` and
+/// `app-extensions` as written, ADR-053) and a last line, `keys: admitted` or `keys: refused (<key>)`; the bool is the
 /// verdict. A file that is no `.flatpak-info` is `keys: refused (flatpak-info)`.
 pub fn check_instance(info: &[u8], image: Option<&ImageExtensions>) -> (String, bool) {
     let Some(info) = parse_flatpak_info(info) else {
@@ -529,6 +535,7 @@ pub fn check_instance(info: &[u8], image: Option<&ImageExtensions>) -> (String, 
         ("build", &k.build),
         ("sandbox", &k.sandbox),
         ("runtime-extensions", &k.runtime_extensions),
+        ("app-extensions", &k.app_extensions),
     ] {
         out.push_str(&format!("{key}={}\n", value.as_deref().unwrap_or("(none)")));
     }
@@ -546,13 +553,22 @@ pub const IMAGE_LAUNCH_EXTENSION: (&str, &str) = (
     "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
 );
 
+/// The extension and its commit [`image_launch_info`] records in `app-extensions`: the Platform
+/// extension every image app declares a point for (ADR-053).
+pub const IMAGE_LAUNCH_APP_EXTENSION: (&str, &str) = (
+    "org.ruyaos.Platform",
+    "decaf000decaf000decaf000decaf000decaf000decaf000decaf000decaf000",
+);
+
 /// The image's extensions that admit [`image_launch_info`]'s record: [`IMAGE_LAUNCH_EXTENSION`]
-/// deployed, nothing reserved (the developer mock and the tests; the console reads its own,
-/// `ImageExtensions::read`).
+/// and [`IMAGE_LAUNCH_APP_EXTENSION`] deployed, every app with an extension point (as every
+/// image app has), nothing reserved (the developer mock and the tests; the console reads its
+/// own, `ImageExtensions::read`).
 pub fn image_launch_extensions() -> ImageExtensions {
-    let (id, commit) = IMAGE_LAUNCH_EXTENSION;
     ImageExtensions::new(
-        [(id.to_owned(), commit.to_owned())],
+        [IMAGE_LAUNCH_EXTENSION, IMAGE_LAUNCH_APP_EXTENSION]
+            .map(|(id, commit)| (id.to_owned(), commit.to_owned())),
+        [],
         ReservedRefs::default(),
     )
 }
@@ -560,8 +576,8 @@ pub fn image_launch_extensions() -> ImageExtensions {
 /// The `.flatpak-info` of a console launch of the image app `app_id` as instance `instance_id`,
 /// as Flatpak writes it for Session1's run (ADR-048 A15 amendment l): `app-path` below
 /// [`IMAGE_APPS`]`/<app_id>/`, `runtime-path` below [`IMAGE_RUNTIMES`], `extra-args` of
-/// `ruya_flatpak::RUN_CONTEXT_ARGS`, `runtime-extensions` of [`IMAGE_LAUNCH_EXTENSION`], nothing
-/// else. `changes` set an `[Instance]` key (`Some(value)`) or remove one (`None`). The developer
+/// `ruya_flatpak::RUN_CONTEXT_ARGS`, `runtime-extensions` of [`IMAGE_LAUNCH_EXTENSION`],
+/// `app-extensions` of [`IMAGE_LAUNCH_APP_EXTENSION`], nothing else. `changes` set an `[Instance]` key (`Some(value)`) or remove one (`None`). The developer
 /// mock serves it (with no change, and [`image_launch_extensions`]) and the tests start from it;
 /// never a judge, that is [`instance_keys_refusal`].
 pub fn image_launch_info(
@@ -583,6 +599,13 @@ pub fn image_launch_info(
         (
             "runtime-extensions".into(),
             format!("{}={}", IMAGE_LAUNCH_EXTENSION.0, IMAGE_LAUNCH_EXTENSION.1),
+        ),
+        (
+            "app-extensions".into(),
+            format!(
+                "{}={}",
+                IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_APP_EXTENSION.1
+            ),
         ),
     ];
     for (key, value) in changes {
@@ -669,8 +692,9 @@ pub enum Notice {
     },
     /// `Manage.ManageRequested`, to the shell.
     Requested(ManagePending),
-    /// `Manage.ManageClosed(request)`, to the shell: the request ended without its answer.
-    Closed(String),
+    /// `Manage.ManageClosed(request, reason)`, to the shell: the request ended, by an answer or
+    /// otherwise (every request was shown to it).
+    Closed { request: String, by: EndedBy },
 }
 
 #[derive(Debug)]
@@ -682,14 +706,14 @@ enum Out {
         job: String,
     },
     Requested(ManagePending),
-    Closed(String),
+    Closed(String, EndedBy),
 }
 
 impl Outgoing for Out {
     fn response_to(&self) -> Option<&str> {
         match self {
             Out::Response { request, .. } => Some(request),
-            Out::Requested(_) | Out::Closed(_) => None,
+            Out::Requested(_) | Out::Closed(..) => None,
         }
     }
 }
@@ -745,16 +769,21 @@ impl RomsManage {
         request
     }
 
-    fn respond(&mut self, request: &str, status: Status, job: &str) {
+    /// The request ends with `status` (and `job`), told to its instance; the shell, which was shown
+    /// every request, hears who ended it (`ManageClosed`) unless it answered itself (its call's
+    /// reply tells it). An unknown request (ended already: a late answer) changes nothing and
+    /// sends nothing.
+    fn respond(&mut self, request: &str, status: Status, job: &str, by: EndedBy) {
         let Some(r) = self.requests.remove(request) else {
             return;
         };
         eprintln!(
-            "ruya-platform: {} {} manage request {request} ({}): {}",
+            "ruya-platform: {} {} manage request {request} ({}): {}, by {}",
             r.who.profile,
             r.who.scope,
             r.action.name(),
-            status.as_str()
+            status.as_str(),
+            by.as_str()
         );
         self.outbox.push(Out::Response {
             instance: instance(&r.who),
@@ -762,18 +791,17 @@ impl RomsManage {
             status,
             job: job.to_owned(),
         });
-    }
-
-    /// The request ends without the shell's answer: `cancelled`, and the shell is told (it was
-    /// shown every request).
-    fn close(&mut self, request: &str) {
-        if self.requests.contains_key(request) {
-            self.respond(request, Status::Cancelled, "");
-            self.outbox.push(Out::Closed(request.to_owned()));
+        if by.tells_the_shell() {
+            self.outbox.push(Out::Closed(request.to_owned(), by));
         }
     }
 
-    fn close_where(&mut self, gone: impl Fn(&Identity) -> bool) {
+    /// The request ends without the shell's answer: `cancelled`.
+    fn close(&mut self, request: &str, by: EndedBy) {
+        self.respond(request, Status::Cancelled, "", by);
+    }
+
+    fn close_where(&mut self, gone: impl Fn(&Identity) -> bool, by: EndedBy) {
         let ended: Vec<String> = self
             .requests
             .iter()
@@ -781,22 +809,32 @@ impl RomsManage {
             .map(|(id, _)| id.clone())
             .collect();
         for request in ended {
-            self.close(&request);
+            self.close(&request, by);
         }
     }
 }
 
 impl Handler for RomsManage {
     fn profile_gone(&mut self, profile: &str) {
-        self.close_where(|who| who.profile == profile);
+        self.close_where(|who| who.profile == profile, EndedBy::Profile);
+    }
+    /// The profile's apps are frozen, not ended: their requests end, nobody may answer them now.
+    fn profile_left(&mut self, profile: &str) {
+        self.close_where(|who| who.profile == profile, EndedBy::Profile);
     }
     fn instance_ended(&mut self, profile: &str, scope: &str) {
-        self.close_where(|who| who.profile == profile && who.scope == scope);
+        self.close_where(
+            |who| who.profile == profile && who.scope == scope,
+            EndedBy::Instance,
+        );
     }
     /// A deny of `roms.manage` ends that app's open requests in that profile.
     fn withdrawn(&mut self, profile: &str, app_id: &str, key: &str) {
         if key == ROMS_MANAGE {
-            self.close_where(|who| who.profile == profile && who.app_id == app_id);
+            self.close_where(
+                |who| who.profile == profile && who.app_id == app_id,
+                EndedBy::Denied,
+            );
         }
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -840,11 +878,13 @@ pub fn replied(door: &mut Platform, request: &str) {
     }
 }
 
-/// `Manage.AnswerManage(request, status, job)` from the shell or root (the adapter checked it may
-/// manage): the request ends with `status` and, for an `ok` `start-import`, the job the shell
-/// started (A12.1 point 4: else `job` is ""). An unknown request, a status that is no answer or
-/// a job that does not fit is `invalid-argument` and the request stays open.
-pub fn answer(door: &mut Platform, request: &str, status: &str, job: &str) -> Status {
+/// `Manage.AnswerManage(request, status, job)` from the shell or root (`by`; the adapter checked
+/// it may manage): the request ends with `status` and, for an `ok` `start-import`, the job the
+/// shell started (A12.1 point 4: else `job` is ""); root's answer is told to the shell as
+/// `ManageClosed` "root" (the shell's own reaches it as this call's reply). A status that is no answer or a job that does not fit is `invalid-argument` and the
+/// request stays open; an unknown request (one that ended already: the shell's late answer) is
+/// `invalid-argument` and sends nothing.
+pub fn answer(door: &mut Platform, request: &str, status: &str, job: &str, by: Manager) -> Status {
     let Ok(request) = arg(request, MAX_REQUEST) else {
         return Status::InvalidArgument;
     };
@@ -867,7 +907,7 @@ pub fn answer(door: &mut Platform, request: &str, status: &str, job: &str) -> St
     if !fits {
         return Status::InvalidArgument;
     }
-    m.respond(request, status, job);
+    m.respond(request, status, job, by.into());
     Status::Ok
 }
 
@@ -893,7 +933,7 @@ pub fn drain(door: &mut Platform) -> Vec<Notice> {
                 job,
             },
             Out::Requested(p) => Notice::Requested(p),
-            Out::Closed(r) => Notice::Closed(r),
+            Out::Closed(request, by) => Notice::Closed { request, by },
         })
         .collect()
 }
@@ -920,7 +960,7 @@ pub fn expire(door: &mut Platform, now: Instant) {
             .map(|(id, _)| id.clone())
             .collect();
         for request in late {
-            m.close(&request);
+            m.close(&request, EndedBy::Timeout);
         }
     }
 }
@@ -1437,7 +1477,7 @@ mod tests {
     use crate::door::tests::{App, World, APP};
     use crate::door::{Directory, Manager};
     use crate::gamedata::fake::{entry, FakeManage, FakeValue};
-    use crate::roms::{Roms, INTERFACE as ROMS};
+    use crate::roms::{closed, ClosedNotice, Roms, INTERFACE as ROMS};
     use futures_lite::future::block_on;
     use std::sync::Arc;
     use std::time::Duration;
@@ -1890,6 +1930,46 @@ mod tests {
                 "runtime-extensions",
                 Some(format!("{}=", IMAGE_LAUNCH_EXTENSION.0)),
             ),
+            // ADR-053, the same for the app's own extension points: absent (the app declares a
+            // point); the Platform extension at another commit (a /var copy that shadowed it);
+            // an extension the image does not deploy; an unmaintained one; a damaged value; the
+            // runtime's extension at its commit does not stand for the app's.
+            ("app-extensions", "app-extensions", None),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!(
+                    "{}={}",
+                    IMAGE_LAUNCH_APP_EXTENSION.0,
+                    "9".repeat(64)
+                )),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!("org.example.Evil={}", IMAGE_LAUNCH_APP_EXTENSION.1)),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!("{}=local", IMAGE_LAUNCH_APP_EXTENSION.0)),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!(
+                    "{}={};",
+                    IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_APP_EXTENSION.1
+                )),
+            ),
+            (
+                "app-extensions",
+                "app-extensions",
+                Some(format!(
+                    "{}={}",
+                    IMAGE_LAUNCH_APP_EXTENSION.0, IMAGE_LAUNCH_EXTENSION.1
+                )),
+            ),
         ]
     }
 
@@ -1910,6 +1990,7 @@ mod tests {
         let (out, ok) = check(image_launch_info(MANAGER, "77", &[]).as_bytes());
         assert!(ok, "{out}");
         let (ext, commit) = IMAGE_LAUNCH_EXTENSION;
+        let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
         let want = format!(
             "app={MANAGER}\ninstance-id=77\n\
              app-path={IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files\n\
@@ -1917,7 +1998,8 @@ mod tests {
              original-app-path=(none)\noriginal-runtime-path=(none)\n\
              extra-args=--device=input;--usb-list=;--usb-list=;\n\
              devel=(none)\nbuild=(none)\nsandbox=(none)\n\
-             runtime-extensions={ext}={commit}\nkeys: admitted\n"
+             runtime-extensions={ext}={commit}\napp-extensions={app_ext}={app_commit}\n\
+             keys: admitted\n"
         );
         assert_eq!(out, want);
         let (out, ok) =
@@ -1942,6 +2024,23 @@ mod tests {
             out.ends_with("keys: refused (runtime-extensions)\n"),
             "{out}"
         );
+        // The imageinst shadow case of ADR-053: the apps' Platform extension at the /var copy's
+        // commit, printed raw; and the key absent.
+        let shadow = format!("{app_ext}={}", "9".repeat(64));
+        let (out, ok) = check(
+            image_launch_info(MANAGER, "77", &[("app-extensions", Some(&shadow))]).as_bytes(),
+        );
+        assert!(!ok);
+        assert!(
+            out.contains(&format!("\napp-extensions={shadow}\n")),
+            "{out}"
+        );
+        assert!(out.ends_with("keys: refused (app-extensions)\n"), "{out}");
+        let (out, ok) =
+            check(image_launch_info(MANAGER, "77", &[("app-extensions", None)]).as_bytes());
+        assert!(!ok);
+        assert!(out.contains("\napp-extensions=(none)\n"), "{out}");
+        assert!(out.ends_with("keys: refused (app-extensions)\n"), "{out}");
         // The image's extensions could not be read: refused, whatever the record.
         let (out, ok) = check_instance(image_launch_info(MANAGER, "77", &[]).as_bytes(), None);
         assert!(!ok);
@@ -1976,7 +2075,12 @@ mod tests {
             "flathub org.freedesktop.Platform.GL.\nprefix org.fedoraproject.Platform.GL.\n",
         )
         .expect("parses");
-        let image = ImageExtensions::new([(ext.to_owned(), commit.to_owned())], reserved);
+        let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
+        let image = ImageExtensions::new(
+            [(ext, commit), (app_ext, app_commit)].map(|(i, c)| (i.to_owned(), c.to_owned())),
+            [],
+            reserved,
+        );
         let image_ext = format!("{ext}={commit}");
         for passes in [
             image_ext.clone(),
@@ -1999,6 +2103,82 @@ mod tests {
             instance_keys_refusal(MANAGER, &with(&image_ext), None),
             Some("runtime-extensions"),
             "unreadable image extensions"
+        );
+    }
+
+    /// ADR-053: `app-extensions` is judged by the same predicate, against the same image read:
+    /// the Platform extension at its deployed commit, a shared point's ref and no extension pass;
+    /// a shadowed one does not, and without the image's extensions read nothing passes. Absent,
+    /// it passes only for an app whose image metadata declares no extension point.
+    #[test]
+    fn the_instance_key_rule_checks_the_app_extensions() {
+        let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
+        let shared = format!(
+            "org.freedesktop.Platform.GL.nvidia-580-95-05={}",
+            "7".repeat(64)
+        );
+        let with = |value: Option<&str>| {
+            crate::identity::parse_flatpak_info(
+                image_launch_info(MANAGER, "1", &[("app-extensions", value)]).as_bytes(),
+            )
+            .expect("a flatpak-info")
+            .instance
+        };
+        let reserved =
+            ReservedRefs::parse("flathub org.freedesktop.Platform.GL.\n").expect("parses");
+        let deployed = [IMAGE_LAUNCH_EXTENSION, IMAGE_LAUNCH_APP_EXTENSION]
+            .map(|(i, c)| (i.to_owned(), c.to_owned()));
+        let image = ImageExtensions::new(deployed.clone(), [], reserved.clone());
+        let platform = format!("{app_ext}={app_commit}");
+        for passes in [
+            platform.clone(),
+            shared.clone(),
+            format!("{platform};{shared}"),
+            String::new(),
+        ] {
+            assert_eq!(
+                instance_keys_refusal(MANAGER, &with(Some(&passes)), Some(&image)),
+                None,
+                "{passes:?}"
+            );
+        }
+        let shadow = format!("{app_ext}={}", "9".repeat(64));
+        for refused in [
+            Some(shadow.as_str()),
+            Some(&format!("{platform};{shadow}")[..]),
+            None,
+        ] {
+            assert_eq!(
+                instance_keys_refusal(MANAGER, &with(refused), Some(&image)),
+                Some("app-extensions"),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(Some(&platform)), None),
+            Some("runtime-extensions"),
+            "unreadable image extensions refuse before app-extensions is read"
+        );
+        // An image whose metadata of the manager declares no extension point: absent passes,
+        // for that app only; a shadowed value is still refused.
+        let without_point = ImageExtensions::new(deployed, [MANAGER.to_owned()], reserved);
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(None), Some(&without_point)),
+            None
+        );
+        assert_eq!(
+            instance_keys_refusal(MANAGER, &with(Some(&shadow)), Some(&without_point)),
+            Some("app-extensions")
+        );
+        let other = crate::identity::parse_flatpak_info(
+            image_launch_info(APP, "1", &[("app-extensions", None)]).as_bytes(),
+        )
+        .expect("a flatpak-info")
+        .instance;
+        assert_eq!(
+            instance_keys_refusal(APP, &other, Some(&without_point)),
+            Some("app-extensions"),
+            "another app, which the image does not list without a point"
         );
     }
 
@@ -2691,7 +2871,10 @@ mod tests {
             t.now,
         )
         .expect("opens");
-        assert_eq!(answer(&mut door, &id, "ok", "job-7"), Status::Ok);
+        assert_eq!(
+            answer(&mut door, &id, "ok", "job-7", Manager::Shell),
+            Status::Ok
+        );
         let notices = drain(&mut door);
         assert!(
             notices
@@ -2719,20 +2902,23 @@ mod tests {
             ("denied", ""),
         ] {
             assert_eq!(
-                answer(&mut door, &id, status, job),
+                answer(&mut door, &id, status, job, Manager::Shell),
                 Status::InvalidArgument,
                 "{status} {job}"
             );
         }
         assert_eq!(
-            answer(&mut door, &entry(9), "ok", ""),
+            answer(&mut door, &entry(9), "ok", "", Manager::Shell),
             Status::InvalidArgument
         );
         assert!(drain(&mut door).is_empty(), "still open");
-        assert_eq!(answer(&mut door, &id, "not-found", ""), Status::Ok);
+        assert_eq!(
+            answer(&mut door, &id, "not-found", "", Manager::Shell),
+            Status::Ok
+        );
         assert_eq!(response(&drain(&mut door)).0, Status::NotFound);
         assert_eq!(
-            answer(&mut door, &id, "ok", ""),
+            answer(&mut door, &id, "ok", "", Manager::Shell),
             Status::InvalidArgument,
             "answered once"
         );
@@ -2742,11 +2928,14 @@ mod tests {
             .expect("opens");
         t.notices();
         assert_eq!(
-            answer(&mut t.door(), &id, "ok", ""),
+            answer(&mut t.door(), &id, "ok", "", Manager::Shell),
             Status::InvalidArgument,
             "an import's ok names its job"
         );
-        assert_eq!(answer(&mut t.door(), &id, "cancelled", ""), Status::Ok);
+        assert_eq!(
+            answer(&mut t.door(), &id, "cancelled", "", Manager::Shell),
+            Status::Ok
+        );
         assert_eq!(
             response(&t.notices()),
             (Status::Cancelled, String::new(), vec![apps[0].name.clone()])
@@ -2758,13 +2947,10 @@ mod tests {
     #[test]
     fn a_request_ends_with_its_time_instance_profile_and_a_deny() {
         let (t, apps) = setup(&[(1, MANAGER, "1"), (1, MANAGER, "2"), (2, MANAGER, "3")]);
-        let ended = |t: &T, id: &str| {
+        let ended = |t: &T, id: &str, by: EndedBy| {
             let notices = t.notices();
             assert_eq!(response(&notices).0, Status::Cancelled, "{notices:?}");
-            assert!(
-                notices.contains(&Notice::Closed(id.to_owned())),
-                "{notices:?}"
-            );
+            assert_eq!(closed(&notices), [(id.to_owned(), by)]);
             assert!(list_manage_requests(&mut t.door())
                 .expect("served")
                 .is_empty());
@@ -2777,7 +2963,7 @@ mod tests {
         expire(&mut t.door(), t.now + REQUEST_FOR - Duration::from_secs(1));
         assert!(t.notices().is_empty(), "not yet");
         expire(&mut t.door(), t.now + REQUEST_FOR);
-        ended(&t, &id);
+        ended(&t, &id, EndedBy::Timeout);
 
         let id = t
             .ask(&apps[0], Asked::StartImport(&import()))
@@ -2785,7 +2971,7 @@ mod tests {
         t.notices();
         let scope = ruya_flatpak::scope::instance_scope(MANAGER, "1").expect("valid");
         crate::lifecycle::notify(&mut t.door(), "p1", &scope, "ended", 0, t.now).expect("ended");
-        ended(&t, &id);
+        ended(&t, &id, EndedBy::Instance);
 
         let id = t
             .ask(&apps[1], Asked::StartImport(&import()))
@@ -2794,7 +2980,7 @@ mod tests {
         t.deny("p1", APP);
         assert!(t.notices().is_empty(), "another app's deny ends nothing");
         t.deny("p1", MANAGER);
-        ended(&t, &id);
+        ended(&t, &id, EndedBy::Denied);
 
         t.active("p2");
         let id = t
@@ -2803,7 +2989,100 @@ mod tests {
         t.notices();
         let known = Directory::of([("p1", "admin")], []);
         t.door().follow_profiles(known, "p1", t.now);
-        ended(&t, &id);
+        ended(&t, &id, EndedBy::Profile);
+    }
+
+    impl ClosedNotice for Notice {
+        fn closing(&self) -> Option<(String, EndedBy)> {
+            match self {
+                Notice::Closed { request, by } => Some((request.clone(), *by)),
+                _ => None,
+            }
+        }
+    }
+
+    /// RUY-1720: an answer that is not the shell's own (root's) is told to the shell as
+    /// `ManageClosed` "root", so a card it shows for the request closes; the shell's own answer
+    /// reaches it only as its call's reply; a late answer for an ended request changes nothing
+    /// and sends nothing.
+    #[test]
+    fn an_answer_not_the_shells_own_is_told_to_the_shell() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        let ids = vec![entry(1)];
+        for (manager, status) in [
+            (Manager::Shell, "ok"),
+            (Manager::Root, "cancelled"),
+            (Manager::Root, "not-found"),
+        ] {
+            let id = t.ask(&apps[0], Asked::Delete(&ids)).expect("opens");
+            t.notices();
+            assert_eq!(
+                answer(&mut t.door(), &id, status, "", manager),
+                Status::Ok,
+                "{status}"
+            );
+            let notices = t.notices();
+            assert_eq!(response(&notices).0.as_str(), status);
+            let told: Vec<(String, EndedBy)> = match manager {
+                Manager::Shell => Vec::new(),
+                Manager::Root => vec![(id.clone(), EndedBy::Root)],
+            };
+            assert_eq!(closed(&notices), told, "{status}");
+            for late in [Manager::Shell, Manager::Root] {
+                assert_eq!(
+                    answer(&mut t.door(), &id, "cancelled", "", late),
+                    Status::InvalidArgument,
+                    "a late answer"
+                );
+            }
+            assert!(t.notices().is_empty(), "a late answer sends nothing");
+        }
+    }
+
+    /// RUY-1720 (RUY-1370 for the manager door): a switch or a lock ends the requests of the
+    /// profile that left (`cancelled` to the app, `ManageClosed` "profile" to the shell), so a
+    /// restarted shell reads none of them back; the shell's own answer that comes after is a
+    /// quiet no-op.
+    #[test]
+    fn a_switch_or_a_lock_ends_the_profiles_manage_requests() {
+        let (t, apps) = setup(&[(1, MANAGER, "1"), (2, MANAGER, "2")]);
+        for away in ["p2", ""] {
+            let id = t
+                .ask(&apps[0], Asked::StartImport(&import()))
+                .expect("opens");
+            t.notices();
+            t.active(away);
+            let notices = t.notices();
+            assert_eq!(response(&notices).0, Status::Cancelled, "{away:?}");
+            assert_eq!(closed(&notices), [(id.clone(), EndedBy::Profile)]);
+            assert!(
+                list_manage_requests(&mut t.door())
+                    .expect("served")
+                    .is_empty(),
+                "{away:?}: nothing of p1 is read back"
+            );
+            assert_eq!(
+                answer(&mut t.door(), &id, "not-allowed", "", Manager::Shell),
+                Status::InvalidArgument
+            );
+            assert!(t.notices().is_empty());
+            t.active("p1");
+            assert!(t.notices().is_empty(), "signing in ends nothing");
+        }
+        // The profile that comes in keeps its requests; only the one that left loses its own.
+        t.active("p2");
+        let theirs = t
+            .ask(&apps[1], Asked::StartImport(&import()))
+            .expect("p2's opens");
+        t.notices();
+        t.active("p2");
+        assert!(t.notices().is_empty(), "the same answer again ends nothing");
+        assert_eq!(
+            list_manage_requests(&mut t.door()).expect("served").len(),
+            1
+        );
+        t.active("p1");
+        assert_eq!(closed(&t.notices()), [(theirs, EndedBy::Profile)]);
     }
 
     // ---- records ----
