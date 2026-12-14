@@ -156,7 +156,8 @@
 # stays AccessDenied to it. The admin's Delete of an id no collection holds: ok with a request id; root answers it
 # cancelled and the manager hears ManageResponse(id, cancelled); B, with match rules for RomsManage's and Manage's
 # signals, hears none of them by the time it heard a Resume the door sent after them (the fence); root's watcher hears
-# ManageRequested, a process of the profile with the same match rule does not. (k).6: ruya-session held (SIGSTOP),
+# ManageRequested and ManageClosed(id, root) (RUY-1720: a live shell's card closes on it), a process of the profile with
+# the same match rules hears neither, and ListAccessRequests no longer lists the id. (k).6: ruya-session held (SIGSTOP),
 # ruya-platform restarted: the launched instance is not-allowed and the door holds no record of it; ruya-session goes
 # on (SIGCONT), re-grants, and it is admitted again. (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
 # run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
@@ -1920,14 +1921,17 @@ check_manage_others() {
     echo "$out" | grep -qi "access denied\|AccessDenied" && ok "Manage stays AccessDenied to $user" || bad "Manage.ListCapabilities as $user: $out"
 }
 
-# An admin's Delete: its request id, ManageResponse to the manager alone, ManageRequested to root and the shell alone.
+# An admin's Delete: its request id, ManageResponse to the manager alone, ManageRequested and ManageClosed to root and
+# the shell alone. A live shell queues the admin's Delete for the player's Confirm (it answers nothing on its own), so
+# root's answer is the one taken; ManageClosed(id, "root") is what closes the shell's card for it (RUY-1720).
 check_manage_signals() {
-    local stop rule wr wu dp req out sb n sock
+    local stop rule closed wr wu dp req out sb n sock
     echo "--- an admin's Delete; who hears its signals (B with a match rule, a profile's process, root)"
     stop="$helpers/watch-stop"; rm -f "$stop"
     rule="type='signal',interface='$manage',member='ManageRequested'"
-    mg_probe root watch "$stop" "$rule" > "$work/watch-root.out" & wr=$!
-    mg_probe "$user" watch "$stop" "$rule" > "$work/watch-user.out" & wu=$!
+    closed="type='signal',interface='$manage',member='ManageClosed'"
+    mg_probe root watch "$stop" "$rule" "$closed" > "$work/watch-root.out" & wr=$!
+    mg_probe "$user" watch "$stop" "$rule" "$closed" > "$work/watch-user.out" & wu=$!
     mg_wait_out "$work/watch-root.out" '^watching$' && mg_wait_out "$work/watch-user.out" '^watching$' \
         || bad "the watchers did not start: $(cat "$work/watch-root.out" "$work/watch-user.out" 2>&1 | tr '\n' ' ')"
     n="$(grep -c '^match ok ' "$(log_of "$appb")" 2>/dev/null)"
@@ -1955,11 +1959,19 @@ check_manage_signals() {
     wait "$wr" "$wu"
     grep -qxF "signal $manage.ManageRequested $req" "$work/watch-root.out" && ok "root heard ManageRequested($req)" \
         || bad "root's watcher: '$(cat "$work/watch-root.out" | tr '\n' ' ')', want ManageRequested $req"
-    if grep -qx end "$work/watch-user.out" && ! grep -q ManageRequested "$work/watch-user.out"; then
-        ok "a process of $user with the same match rule heard no ManageRequested"
+    grep -qxF "signal $manage.ManageClosed $req root" "$work/watch-root.out" && ok "root heard ManageClosed($req, root): a shell's card for it closes" \
+        || bad "root heard no ManageClosed($req, root): '$(cat "$work/watch-root.out" | tr '\n' ' ')'"
+    if grep -qx end "$work/watch-user.out" && ! grep -q 'ManageRequested\|ManageClosed' "$work/watch-user.out"; then
+        ok "a process of $user with the same match rules heard no ManageRequested and no ManageClosed"
     else
         bad "$user's watcher: '$(cat "$work/watch-user.out" | tr '\n' ' ')'"
     fi
+    out="$(busctl --system call "$dest" "$opath" "$manage" ListAccessRequests 2>&1)"
+    case "$out" in
+        *"$req"*) bad "ListAccessRequests still lists the answered $req: $out" ;;
+        'saa{sv} "ok" '*) ok "ListAccessRequests no longer lists $req (a restarted shell does not show it again)" ;;
+        *) bad "ListAccessRequests as root: $out" ;;
+    esac
 }
 
 # A15 (k).6: after a restart of the door, the manager is admitted again only once ruya-session's re-grant came.

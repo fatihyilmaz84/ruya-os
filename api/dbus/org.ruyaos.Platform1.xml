@@ -203,8 +203,11 @@
          ("hash": the matching entries; with none the player is asked as for an unset key), and
          unset asks the player. "pick" always opens the picker. One request per instance at a
          time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
-         or when the instance ends. After the player cancelled or denied three requests of an
-         instance, every further request of it ends as cancelled at once. The answer itself is one
+         when the instance ends, or when the app's profile is no longer the active one (a switch
+         or a lock: the app is frozen, its request is not kept for later). After the player
+         cancelled or denied three requests of an instance, every further request of it ends as
+         cancelled at once; the ends above, which the console gives itself, never count. The
+         answer itself is one
          of "ok", "not-an-app", "invalid-argument",
          "not-allowed" (the app's profile is not the active one), "busy", "rate-limited",
          "failed". -->
@@ -390,8 +393,9 @@
          through GameData1 and answers. The outcome is ManageResponse, sent to the calling
          instance's connections alone (unicast), always after the call replied its id. One
          request per instance across Roms and RomsManage ("busy"); a request ends with the
-         shell's answer, after 600 s, when its instance ends, with its profile, or on a deny of
-         "roms.manage" (then "cancelled"). There is no app-side cancel.
+         shell's answer, after 600 s, when its instance ends, when its profile is no longer the
+         active one (a switch or a lock) or is removed, or on a deny of "roms.manage" (then
+         "cancelled"). There is no app-side cancel.
 
          The signals go only to the connections of instances that called Lifecycle.Register and
          pass the gate above again when the signal is sent. -->
@@ -845,10 +849,18 @@
       <arg name="args" type="a{sv}"/>
     </signal>
 
-    <!-- A request the shell was shown ended without its answer (the app's CancelRomAccess, the
-         instance ended, its profile was removed, the 600 s ran out): close its card. -->
+    <!-- A request the shell was shown ended, and not by the shell's own answer (that one it
+         learns from AnswerAccess's reply): each end reaches the shell exactly once, so a card
+         closes whoever ended its request. `reason` says who or what ended it, one of:
+           "root"     root answered (AnswerAccess)
+           "app"      the app's CancelRomAccess
+           "ended"    its instance ended (NotifyLifecycle "ended")
+           "profile"  its profile is no longer the active one (a switch, a lock) or was removed
+           "timeout"  the 600 s ran out
+         A request the shell was never shown (a stored choice answered it) is not told. -->
     <signal name="AccessClosed">
       <arg name="request" type="s"/>
+      <arg name="reason" type="s"/>
     </signal>
 
     <!-- The player's answer to an open request. `choice`: "always" (stored for the profile: the
@@ -888,11 +900,14 @@
       <arg name="args" type="a{sv}"/>
     </signal>
 
-    <!-- A manager door request the shell was shown ended without its answer (its instance ended,
-         its profile was removed, "roms.manage" was denied, the 600 s ran out): close its card or
-         sheet. -->
+    <!-- A manager door request ended (the shell is shown every one), and not by the shell's own
+         answer (that one it learns from AnswerManage's reply), as AccessClosed: a card or sheet
+         closes whoever ended its request. `reason`: "root" (root's AnswerManage), "ended" (its
+         instance ended), "profile" (its profile is no longer the active one, or was removed),
+         "denied" ("roms.manage" was denied) or "timeout" (the 600 s ran out). -->
     <signal name="ManageClosed">
       <arg name="request" type="s"/>
+      <arg name="reason" type="s"/>
     </signal>
 
     <!-- The shell's answer to an open manager door request: the app hears
@@ -910,8 +925,9 @@
     </method>
 
     <!-- The open requests waiting for the player, oldest first across both ROM doors: what a
-         restarted shell shows again (a request outlives the shell; only its 600 s or its
-         instance's end close it). A ROM request is a Request record, the arguments of
+         restarted shell shows again (a request outlives the shell; its 600 s, its instance's end
+         or its profile leaving the active seat close it, so only the active profile's are
+         listed). A ROM request is a Request record, the arguments of
          AccessRequested:
 
          Request record (a{sv}), keys:

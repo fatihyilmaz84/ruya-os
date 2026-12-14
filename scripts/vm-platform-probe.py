@@ -391,13 +391,27 @@ def spawn(sock, flags, argv):
     return "spawn %d" % reply[0]
 
 
+def strings(body, n):
+    """The n string arguments of a body whose signature is n s's (each one aligned to 4)."""
+    out, off = [], 0
+    for _ in range(n):
+        off = (off + 3) & ~3
+        size = struct.unpack_from("<I", body, off)[0]
+        out.append(body[off + 4:off + 4 + size].decode(errors="replace"))
+        off += 4 + size + 1
+    return out
+
+
 def watched(msg):
-    """A signal's line, or None for anything else (the bus's own signals too)."""
+    """A signal's line, or None for anything else (the bus's own signals too): its first string, or every
+    argument of a signal that carries strings only (ManageClosed's request and reason, RUY-1720)."""
     kind, fields, body = msg
     iface = fields.get(2, "")
     if kind != 4 or iface.startswith("org.freedesktop.DBus"):
         return None
-    return "signal %s.%s %s" % (iface, fields.get(3, ""), Bus._first_string(body))
+    sig = fields.get(8, "")
+    args = strings(body, len(sig)) if sig and set(sig) == {"s"} else [Bus._first_string(body)]
+    return "signal %s.%s %s" % (iface, fields.get(3, ""), " ".join(args))
 
 
 def watch(stop, rules):

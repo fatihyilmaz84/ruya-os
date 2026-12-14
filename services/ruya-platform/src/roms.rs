@@ -13,9 +13,11 @@
 //!   an unset key asks the shell ([`Notice::Requested`]). `pick` always asks the shell. The door
 //!   calls GameData1 only after a stored allow or after the player's answer, to check its ids.
 //! - **One request per instance** (`busy`), ended by the player's answer, the app's cancel, the
-//!   instance's end, the profile's removal, or [`REQUEST_FOR`]. After [`MAX_REFUSALS`] cancels or
-//!   denies by the player every further request of the instance ends `cancelled` at once. A
-//!   request outlives the shell: a restarted shell reads [`list_access_requests`].
+//!   instance's end, its profile leaving the active seat (a switch, a lock, its removal), or
+//!   [`REQUEST_FOR`]; the shell hears every end of a request it was shown that it did not give
+//!   itself, with who ended it ([`EndedBy`]). After [`MAX_REFUSALS`] cancels or denies by the player every further request of
+//!   the instance ends `cancelled` at once; an end the door gives itself never counts. A request
+//!   outlives the shell: a restarted shell reads [`list_access_requests`].
 //! - **ListRoms and OpenRom** outside a grant are `not-allowed` whether or not the id exists;
 //!   `not-found` only for an id the instance holds whose entry has gone. One `OpenRom` in flight
 //!   per instance (`busy`), at most [`MAX_FDS_IN_FLIGHT`] fds in flight in all (`rate-limited`,
@@ -389,6 +391,69 @@ impl<O: Outgoing> Outbox<O> {
     }
 }
 
+/// Who or what ended a request the shell was shown. Each end reaches the shell exactly once: its
+/// own answer as that call's reply, every other end as `Manage.AccessClosed` or
+/// `Manage.ManageClosed` with this as its `reason` ([`EndedBy::tells_the_shell`]). Both doors use
+/// it (`roms_manage.rs` too).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedBy {
+    /// ruya-shell answered (`AnswerAccess`, `AnswerManage`; also the session-bus dev mode): the
+    /// shell learns the end from its call's reply, never from a closing signal.
+    Shell,
+    /// root answered.
+    Root,
+    /// The app cancelled its own request (`CancelRomAccess`; the ROM door only).
+    App,
+    /// Its instance ended (`NotifyLifecycle` "ended").
+    Instance,
+    /// Its profile is no longer the active one (a switch, a lock) or was removed.
+    Profile,
+    /// "roms.manage" was denied (the manager door only).
+    Denied,
+    /// Its 600 s ran out ([`REQUEST_FOR`]).
+    Timeout,
+}
+
+impl EndedBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EndedBy::Shell => "shell",
+            EndedBy::Root => "root",
+            EndedBy::App => "app",
+            EndedBy::Instance => "ended",
+            EndedBy::Profile => "profile",
+            EndedBy::Denied => "denied",
+            EndedBy::Timeout => "timeout",
+        }
+    }
+
+    /// Is this end told to the shell by a closing signal? Every end but the shell's own answer.
+    pub(crate) fn tells_the_shell(self) -> bool {
+        self != EndedBy::Shell
+    }
+}
+
+impl From<Manager> for EndedBy {
+    fn from(by: Manager) -> EndedBy {
+        match by {
+            Manager::Shell => EndedBy::Shell,
+            Manager::Root => EndedBy::Root,
+        }
+    }
+}
+
+/// A door's notice that may be a closing (`AccessClosed`, `ManageClosed`), for both doors' tests.
+#[cfg(test)]
+pub(crate) trait ClosedNotice {
+    fn closing(&self) -> Option<(String, EndedBy)>;
+}
+
+/// The closings among `notices`, in order: (request, who ended it).
+#[cfg(test)]
+pub(crate) fn closed<N: ClosedNotice>(notices: &[N]) -> Vec<(String, EndedBy)> {
+    notices.iter().filter_map(N::closing).collect()
+}
+
 #[derive(Debug, Default)]
 struct FlightState {
     /// The fds the door holds, every call together.
@@ -577,8 +642,9 @@ pub enum Notice {
     },
     /// `Manage.AccessRequested`, to the shell.
     Requested(Pending),
-    /// `Manage.AccessClosed(request)`, to the shell: the request ended without its answer.
-    Closed(String),
+    /// `Manage.AccessClosed(request, reason)`, to the shell: a request it was shown ended, by its
+    /// answer or otherwise.
+    Closed { request: String, by: EndedBy },
     /// `HeldChanged`, unicast to `names`, the instance's connections: a launch record bound to it
     /// after its first call gave it its ROM ([`grant_launch`]), or the launch's end took it
     /// ([`end_launch`]).
@@ -594,7 +660,7 @@ enum Out {
         roms: Vec<String>,
     },
     Requested(Pending),
-    Closed(String),
+    Closed(String, EndedBy),
     HeldChanged(Instance),
 }
 
@@ -602,7 +668,7 @@ impl Outgoing for Out {
     fn response_to(&self) -> Option<&str> {
         match self {
             Out::Response { request, .. } => Some(request),
-            Out::Requested(_) | Out::Closed(_) | Out::HeldChanged(_) => None,
+            Out::Requested(_) | Out::Closed(..) | Out::HeldChanged(_) => None,
         }
     }
 }
@@ -677,7 +743,8 @@ impl Roms {
         }
     }
 
-    /// The request ends with `status` and `roms`, told to its instance.
+    /// The request ends with `status` and `roms`, told to its instance. A request the shell may
+    /// have been shown ends with [`Roms::end`].
     fn respond(&mut self, request: &str, status: Status, roms: Vec<String>) {
         let Some(r) = self.requests.remove(request) else {
             return;
@@ -697,6 +764,16 @@ impl Roms {
         });
     }
 
+    /// The request ends with `status` and `roms`, told to its instance; the shell, when it had
+    /// been shown it and did not end it itself, hears who did (`AccessClosed`).
+    fn end(&mut self, request: &str, status: Status, roms: Vec<String>, by: EndedBy) {
+        let shown = self.requests.get(request).is_some_and(|r| r.shown);
+        self.respond(request, status, roms);
+        if shown && by.tells_the_shell() {
+            self.outbox.push(Out::Closed(request.to_owned(), by));
+        }
+    }
+
     /// The request goes to the shell (the card or the picker).
     fn ask_shell(&mut self, request: &str) {
         let Some(r) = self.requests.get_mut(request) else {
@@ -708,36 +785,39 @@ impl Roms {
         self.outbox.push(Out::Requested(pending));
     }
 
-    /// The request ends without the player's answer: `cancelled`, and the shell is told when it
-    /// had been shown it.
-    fn close(&mut self, request: &str) {
-        let shown = self.requests.get(request).is_some_and(|r| r.shown);
-        self.respond(request, Status::Cancelled, Vec::new());
-        if shown {
-            self.outbox.push(Out::Closed(request.to_owned()));
-        }
+    /// The request ends without the player's answer: `cancelled`, the shell told when it had been
+    /// shown it. Never a refusal: only the player's cancel or deny counts toward
+    /// [`MAX_REFUSALS`] ([`Roms::refuse`]).
+    fn close(&mut self, request: &str, by: EndedBy) {
+        self.end(request, Status::Cancelled, Vec::new(), by);
     }
 
-    /// The player cancelled or denied the request: one more refusal of its instance.
-    fn refuse(&mut self, request: &str) {
+    /// The player cancelled or denied the request (`by` answered it): one more refusal of its
+    /// instance.
+    fn refuse(&mut self, request: &str, by: EndedBy) {
         if let Some(r) = self.requests.get(request) {
             *self.refusals.entry(instance(&r.who)).or_default() += 1;
         }
-        self.respond(request, Status::Cancelled, Vec::new());
+        self.end(request, Status::Cancelled, Vec::new(), by);
+    }
+
+    /// Every request of an instance `of` holds ends without the player's answer ([`Roms::close`]).
+    fn close_where(&mut self, of: impl Fn(&Instance) -> bool, by: EndedBy) {
+        let ended: Vec<String> = self
+            .requests
+            .iter()
+            .filter(|(_, r)| of(&instance(&r.who)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for request in ended {
+            self.close(&request, by);
+        }
     }
 
     /// The instances `gone` ended: their requests (`cancelled`, the shell told), their refusals,
     /// their held-open records, their calls in flight.
-    fn end_where(&mut self, gone: impl Fn(&Instance) -> bool) {
-        let ended: Vec<String> = self
-            .requests
-            .iter()
-            .filter(|(_, r)| gone(&instance(&r.who)))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for request in ended {
-            self.close(&request);
-        }
+    fn end_where(&mut self, gone: impl Fn(&Instance) -> bool, by: EndedBy) {
+        self.close_where(&gone, by);
         self.refusals.retain(|i, _| !gone(i));
         self.held_open.retain(|i, _| !gone(i));
         self.flights.end_where(&gone);
@@ -764,10 +844,15 @@ impl Handler for Roms {
     // A connection that left ends nothing: a request belongs to its instance, whose other
     // connections still get the answer, and an fd handed out stays valid.
     fn profile_gone(&mut self, profile: &str) {
-        self.end_where(|(p, _)| p == profile);
+        self.end_where(|(p, _)| p == profile, EndedBy::Profile);
+    }
+    /// The profile's apps are frozen, not ended: their requests end (nobody may answer them now,
+    /// and none is left for a restarted shell to read back), their grants and records stay.
+    fn profile_left(&mut self, profile: &str) {
+        self.close_where(|(p, _)| p == profile, EndedBy::Profile);
     }
     fn instance_ended(&mut self, profile: &str, scope: &str) {
-        self.end_where(|(p, s)| p == profile && s == scope);
+        self.end_where(|(p, s)| p == profile && s == scope, EndedBy::Instance);
     }
     // A withdrawn key ends no request and no held-open record: the fds already handed out stay
     // valid until closed (ADR-048 A4); new calls see the withdrawal.
@@ -804,7 +889,7 @@ pub fn drain(door: &mut Platform) -> Vec<Notice> {
                 roms,
             },
             Out::Requested(p) => Notice::Requested(p),
-            Out::Closed(r) => Notice::Closed(r),
+            Out::Closed(request, by) => Notice::Closed { request, by },
             Out::HeldChanged((profile, scope)) => Notice::HeldChanged {
                 names: door.names_of(&profile, &scope),
             },
@@ -1237,7 +1322,7 @@ fn apply(
     match choice {
         Choice::Cancel => {
             if let Ok(roms) = handler(door) {
-                roms.refuse(request);
+                roms.refuse(request, by.into());
             }
             Status::Ok
         }
@@ -1246,7 +1331,7 @@ fn apply(
             // the app still hears only `cancelled`.
             let status = store(door, &who, &scope.deny_keys(), false, by);
             if let Ok(roms) = handler(door) {
-                roms.refuse(request);
+                roms.refuse(request, by.into());
             }
             status
         }
@@ -1299,11 +1384,11 @@ fn grant(
         return Status::Failed;
     };
     if granted {
-        r.respond(request, Status::Ok, roms);
+        r.end(request, Status::Ok, roms, by.into());
         status
     } else {
         // The instance holds as many as it may (grants.rs): nothing more this time.
-        r.respond(request, Status::Failed, Vec::new());
+        r.end(request, Status::Failed, Vec::new(), by.into());
         Status::LimitReached
     }
 }
@@ -1334,7 +1419,7 @@ pub fn cancel_access(
     {
         return Status::NotAllowed;
     }
-    roms.close(request);
+    roms.close(request, EndedBy::App);
     Status::Ok
 }
 
@@ -1383,7 +1468,7 @@ pub fn expire(door: &mut Platform, now: Instant) {
         .map(|(id, _)| id.clone())
         .collect();
     for request in late {
-        roms.close(&request);
+        roms.close(&request, EndedBy::Timeout);
     }
 }
 
@@ -1605,7 +1690,7 @@ fn open_end(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::door::tests::{directory, App, World, APP, OTHER};
+    use crate::door::tests::{directory, known, App, World, APP, OTHER};
     use crate::gamedata::fake::{entry, sha1, FakeFd, FakeGameData, FakeValue};
     use crate::gamedata::Record;
     use futures_lite::future::block_on;
@@ -2448,7 +2533,10 @@ mod tests {
         expire(&mut t.door(), deadline);
         let notices = t.notices();
         assert_eq!(response(&notices).0, Status::Cancelled);
-        assert!(notices.contains(&Notice::Closed(opened.request.clone())));
+        assert!(notices.contains(&Notice::Closed {
+            request: opened.request.clone(),
+            by: EndedBy::Timeout
+        }));
         assert_eq!(next_deadline(&mut t.door()), None);
         assert_eq!(
             t.answer(&opened.request, "cancel", &[]),
@@ -2475,7 +2563,10 @@ mod tests {
         crate::lifecycle::notify(&mut t.door(), "p1", &scope, "ended", 0, t.now).expect("ended");
         let notices = t.notices();
         assert_eq!(response(&notices).0, Status::Cancelled);
-        assert!(notices.contains(&Notice::Closed(one.request.clone())));
+        assert!(notices.contains(&Notice::Closed {
+            request: one.request.clone(),
+            by: EndedBy::Instance
+        }));
         let listed = list_access_requests(&mut t.door()).expect("served");
         assert_eq!(
             listed.iter().map(|p| p.request.clone()).collect::<Vec<_>>(),
@@ -2536,9 +2627,128 @@ mod tests {
         assert_eq!(c(&apps[0], &mine.request), Status::Ok);
         let notices = t.notices();
         assert_eq!(response(&notices).0, Status::Cancelled);
-        assert!(notices.contains(&Notice::Closed(mine.request.clone())));
+        assert!(notices.contains(&Notice::Closed {
+            request: mine.request.clone(),
+            by: EndedBy::App
+        }));
         assert_eq!(c(&apps[0], &mine.request), Status::NotAllowed, "ended");
         assert_eq!(t.answer(&theirs.request, "cancel", &[]), Status::Ok);
+    }
+
+    impl ClosedNotice for Notice {
+        fn closing(&self) -> Option<(String, EndedBy)> {
+            match self {
+                Notice::Closed { request, by } => Some((request.clone(), *by)),
+                _ => None,
+            }
+        }
+    }
+
+    /// RUY-1720: each end of a request the shell was shown reaches it once: root's answer as
+    /// `AccessClosed` "root" (a card the shell shows closes), the shell's own answer only as its
+    /// call's reply (no closing signal it would hear before that reply); a request it was never
+    /// shown (a stored allow or no) is not told to it.
+    #[test]
+    fn the_shell_hears_every_end_it_did_not_give_itself() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let a = &apps[0];
+        // Each round asks for another system: a "once" grants its key to the instance.
+        let by = |manager: Manager, choice: &str, system: &str| {
+            let opened = t.request(a, "system", &sys(system));
+            assert!(requested(&t.notices()), "{system}");
+            let answered = block_on(answer_access(
+                &t.core,
+                &t.gd,
+                &opened.request,
+                choice,
+                &[],
+                manager,
+            ));
+            assert_eq!(answered, Status::Ok, "{choice}");
+            let notices = t.notices();
+            (response(&notices).0, closed(&notices), opened.request)
+        };
+        let (status, told, _) = by(Manager::Shell, "once", "snes");
+        assert_eq!((status, told), (Status::Ok, Vec::new()));
+        let (status, told, id) = by(Manager::Root, "once", "nes");
+        assert_eq!((status, told), (Status::Ok, vec![(id, EndedBy::Root)]));
+        let (status, told, id) = by(Manager::Root, "cancel", "psx");
+        assert_eq!(
+            (status, told),
+            (Status::Cancelled, vec![(id, EndedBy::Root)])
+        );
+        // Stored: answered at once, never shown, nothing to close.
+        t.set("p1", APP, "roms.all", true);
+        t.request(a, "all", &Args::new());
+        let notices = t.notices();
+        assert_eq!(response(&notices).0, Status::Ok);
+        assert!(closed(&notices).is_empty(), "{notices:?}");
+    }
+
+    /// RUY-1720: a profile that leaves the active seat (a switch, a lock) has its open requests
+    /// ended by the door (`cancelled`, the shell told why), so a restarted shell reads none of
+    /// them back; and those ends are not the player's refusals: four switches later the app is
+    /// still asked.
+    #[test]
+    fn a_switch_or_a_lock_ends_the_profiles_requests_and_counts_no_refusal() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let a = &apps[0];
+        for (i, away) in ["p2", "", "p2", ""].into_iter().enumerate() {
+            let opened = t.request_at(a, "pick", &pick("snes", false), t.at(i as u64));
+            assert_eq!(opened.status, Status::Ok, "round {i}");
+            assert!(requested(&t.notices()), "round {i}: asked");
+            t.door().follow_profiles(known(&["p1", "p2"]), away, t.now);
+            let notices = t.notices();
+            assert_eq!(response(&notices).0, Status::Cancelled, "round {i}");
+            assert_eq!(
+                closed(&notices),
+                [(opened.request.clone(), EndedBy::Profile)]
+            );
+            assert!(
+                list_access_requests(&mut t.door())
+                    .expect("served")
+                    .is_empty(),
+                "round {i}: nothing of the profile that left is read back"
+            );
+            t.door().follow_profiles(known(&["p1", "p2"]), "p1", t.now);
+            assert!(t.notices().is_empty(), "round {i}: signing in ends nothing");
+        }
+        let opened = t.request_at(a, "pick", &pick("snes", false), t.at(9));
+        assert!(requested(&t.notices()), "still asked: no refusal counted");
+        // A Profiles1 answer that changes nothing ends nothing.
+        t.door().follow_profiles(known(&["p1", "p2"]), "p1", t.now);
+        assert!(t.notices().is_empty());
+        assert_eq!(
+            list_access_requests(&mut t.door()).expect("served").len(),
+            1
+        );
+        assert_eq!(t.answer(&opened.request, "cancel", &[]), Status::Ok);
+    }
+
+    /// RUY-1720: the shell's answer for a request the door ended already (the shell's own cancel
+    /// of a request of the profile that left, arriving after the door's close) is a quiet no-op:
+    /// `invalid-argument`, nothing sent, nothing counted.
+    #[test]
+    fn a_late_answer_for_an_ended_request_is_a_quiet_no_op() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let a = &apps[0];
+        for i in 0..4u64 {
+            let opened = t.request_at(a, "pick", &pick("snes", false), t.at(i));
+            t.notices();
+            t.door().follow_profiles(known(&["p1", "p2"]), "p2", t.now);
+            t.notices();
+            for choice in ["cancel", "deny"] {
+                assert_eq!(
+                    t.answer(&opened.request, choice, &[]),
+                    Status::InvalidArgument,
+                    "round {i}: {choice}"
+                );
+                assert!(t.notices().is_empty(), "round {i}: {choice} sends nothing");
+            }
+            t.door().follow_profiles(known(&["p1", "p2"]), "p1", t.now);
+        }
+        t.request_at(a, "pick", &pick("snes", false), t.at(9));
+        assert!(requested(&t.notices()), "no late answer counted");
     }
 
     // ---- D1a criterion 6: multi-disc sets, held-open, not-found ----

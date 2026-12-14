@@ -375,7 +375,9 @@ impl Platform {
     /// Profiles1 said which profiles exist (with its admins and temporary guests) and which is
     /// active. Everything of a profile that is gone is dropped: its cached identities, the
     /// capabilities' state, its "only this time" grants, its permission file (also a file left of
-    /// a profile removed while the service was down). The profiles whose file was removed.
+    /// a profile removed while the service was down). A profile that is still there but no longer
+    /// the active one (a switch, a lock) is told to the capabilities (`Handler::profile_left`:
+    /// the ROM doors end its requests). The profiles whose file was removed.
     pub fn follow_profiles(&mut self, known: Directory, active: &str, now: Instant) -> Vec<String> {
         let gone: Vec<String> = self
             .profiles
@@ -388,6 +390,9 @@ impl Platform {
         for profile in &gone {
             self.registry.profile_gone(profile);
             self.grants.profile_gone(profile);
+        }
+        if !self.active.is_empty() && self.active != active && !gone.contains(&self.active) {
+            self.registry.profile_left(&self.active);
         }
         self.by_instance.forget_full(now);
         let removed = match self.store.retain(&known.ids) {

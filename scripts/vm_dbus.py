@@ -102,7 +102,8 @@ class Bus:
 
     def next_message(self, timeout):
         """The next message that is no reply to a call (a signal, mostly) as (kind, fields, body), fields
-        keyed by header field code (1 path, 2 interface, 3 member, 4 error name, 6 destination, 7 sender);
+        keyed by header field code (1 path, 2 interface, 3 member, 4 error name, 6 destination, 7 sender,
+        8 signature);
         None when nothing came within `timeout` seconds."""
         if self.backlog:
             return self.backlog.pop(0)
@@ -135,7 +136,9 @@ class Bus:
                     self.member = self.fields[code]
                 i += 4 + n + 1
             elif t == "g":
-                i += 1 + fields[i] + 1
+                n = fields[i]
+                self.fields[code] = fields[i + 1:i + 1 + n].decode(errors="replace")
+                i += 1 + n + 1
             elif t == "u":
                 i += -(16 + i) % 4
                 if code == 5:

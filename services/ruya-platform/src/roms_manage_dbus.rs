@@ -373,7 +373,7 @@ pub async fn send_manage_notices(conn: &Connection, notices: Vec<Notice>) {
                     )
                     .await
             }
-            Notice::Closed(request) => emitter.manage_closed(request).await,
+            Notice::Closed { request, by } => emitter.manage_closed(request, by.as_str()).await,
         };
         if let Err(err) = sent {
             eprintln!("ruya-platform: {notice:?} not sent: {err}");

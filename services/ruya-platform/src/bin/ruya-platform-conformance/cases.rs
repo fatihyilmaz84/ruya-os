@@ -1508,6 +1508,39 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-profile-switch-ends-the-request-and-counts-no-refusal",
+        covers: &[REQUEST, RESPONSE],
+        run: |ctx| {
+            // RUY-1720: another profile signing in freezes the app; its open request ends
+            // cancelled, an end the console gives itself, which never counts toward the three
+            // refusals: four switches later the player is still asked.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            for _ in 0..4 {
+                let request = ctx.request(&mut app, "all", "{}")?;
+                ctx.switch(OTHER_PROFILE)?;
+                let ended = ctx.response(&mut app, &request, Status::Cancelled, &[]);
+                ctx.switch(PROFILE)?;
+                ended?;
+                if ctx.waiting()?.iter().any(|w| w.0 == request) {
+                    return Err("a request of the profile that left is still listed".into());
+                }
+            }
+            let request = ctx.request(&mut app, "all", "{}")?;
+            let asked = ctx.waiting()?.iter().any(|w| w.0 == request);
+            ctx.roms(&mut app, &format!("cancel 0 {request}"), CANCEL, Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Cancelled, &[])?;
+            if asked {
+                Ok(())
+            } else {
+                Err(
+                    "after four switches the request was not asked: they counted as refusals"
+                        .into(),
+                )
+            }
+        },
+    },
+    Case {
         name: "open-rom-art-is-not-built-yet",
         covers: &[OPEN_ART],
         run: |ctx| {
@@ -2099,6 +2132,30 @@ pub const CASES: &[Case] = &[
             refused?;
             ctx.roms(&mut m, "systems 0", LIST_SYSTEMS, Status::Ok)
                 .map(|_| ())
+        },
+    },
+    Case {
+        name: "a-profile-switch-ends-the-managers-request",
+        covers: &[DELETE, MANAGE_RESPONSE],
+        run: |ctx| {
+            // RUY-1720: the request of a profile that left ends cancelled; nobody may answer it
+            // now and a restarted shell does not read it back.
+            let mut m = ctx.registered_manager()?;
+            let delete = format!(r#"delete 0 ["{DOOMED}"]"#);
+            let request = request_id(&ctx.roms(&mut m, &delete, DELETE, Status::Ok)?)?;
+            ctx.switch(OTHER_PROFILE)?;
+            let ended = ctx.signals_are(
+                &mut m,
+                0,
+                &[format!("ManageResponse {request} cancelled -")],
+            );
+            ctx.switch(PROFILE)?;
+            ended?;
+            if ctx.waiting()?.iter().any(|w| w.0 == request) {
+                Err("a manage request of the profile that left is still listed".into())
+            } else {
+                Ok(())
+            }
         },
     },
     Case {

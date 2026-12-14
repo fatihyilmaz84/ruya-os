@@ -7709,6 +7709,8 @@ if tool == "probe":
         st = load()
         if st["request"] and (user == "root" or "leak_requested" in bugs):
             print("signal org.ruyaos.Platform1.Manage.ManageRequested " + st["request"])
+        if st.get("answered") and ((user == "root" and "closed_unsaid" not in bugs) or "leak_closed" in bugs):
+            print("signal org.ruyaos.Platform1.Manage.ManageClosed %s root" % st["request"])
         print("end")
         sys.exit(0)
     m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
@@ -7863,6 +7865,9 @@ elif method == "AnswerManage":
     st["answered"] = rest[1] == st["request"]
     save()
     print('s "ok"' if st["answered"] else 's "invalid-argument"')
+elif method == "ListAccessRequests":
+    listed = st["request"] and (not st.get("answered") or "still_listed" in bugs)
+    print('saa{sv} "ok" 1 5 "request" s "%s" "profile" s "p1"' % st["request"] if listed else 'saa{sv} "ok" 0')
 elif method == "NotifyLifecycle":
     with open(blog(APP_B), "a") as f:
         if "leak_response" in bugs:
@@ -7918,7 +7923,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone run_dead,no_record no_sandbox_key remote_kept,scope_kept"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -7937,7 +7942,9 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "Manage stays AccessDenied to ruya-p1" "B added its match rules" "the admin's Delete: ok and the request id req-1" \
     "root answered the request: cancelled" "the manager heard ManageResponse(req-1, cancelled)" "B heard the fence (Resume 1678)" \
     "B heard no RomsManage signal (no ManageResponse) and no ManageRequested" "root heard ManageRequested(req-1)" \
-    "a process of ruya-p1 with the same match rule heard no ManageRequested" "ruya-session is held (SIGSTOP)" \
+    "root heard ManageClosed(req-1, root): a shell's card for it closes" \
+    "a process of ruya-p1 with the same match rules heard no ManageRequested and no ManageClosed" \
+    "ListAccessRequests no longer lists req-1 (a restarted shell does not show it again)" "ruya-session is held (SIGSTOP)" \
     "before the re-grant: ListSystems is not-allowed" "the restarted door holds no record of app-flatpak-$mb_app-" \
     "ruya-session sent the record again to the restarted door" "after the re-grant: ListSystems is ok" \
     "Priority=10, a record granted: ListSystems is ok" "Priority=-1, a record granted: ListSystems is not-allowed" \
@@ -7959,6 +7966,8 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "no_keys:FAIL: Priority=-1, a record granted: '" "third_party:FAIL: A's calls: '" "unsandboxed_ok:FAIL: unsandboxed ListSystems as ruya-p1" \
     "manage_open:FAIL: Manage.ListCapabilities as ruya-p1" "role_ignored:FAIL: the standard profile's manager: '" \
     "leak_response:FAIL: B heard: signal org.ruyaos.Platform1.RomsManage.ManageResponse" "leak_requested:FAIL: ruya-p1's watcher: '" \
+    "closed_unsaid:FAIL: root heard no ManageClosed(req-1, root): '" "leak_closed:FAIL: ruya-p1's watcher: '" \
+    "still_listed:FAIL: ListAccessRequests still lists the answered req-1" \
     "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
     "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
     "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
