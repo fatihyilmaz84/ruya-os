@@ -1,6 +1,7 @@
 //! RUY-403: the interface ruya-gamedata serves is the one in api/dbus/org.ruyaos.GameData1.xml,
 //! and its records have exactly the documented keys (RUY-885): Entry, and the manager's
-//! ManageEntry, Candidate, Location and Settings (RUY-1366), and the import's Job (RUY-1384).
+//! ManageEntry, Candidate, Location and Settings (RUY-1366), the import's Job (RUY-1384), and the
+//! import preview's Scan, ScanSystem and ScanIncomplete (RUY-1745).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -16,8 +17,10 @@ use ruya_gamedata::dbus::{
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::open::ViewOpener;
+use ruya_gamedata::scan::{Counts, Summary, SystemRow};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
+use ruya_romimport_wire::wire::{ScanIncomplete, Wanted};
 use ruya_systems::Systems;
 use zbus::zvariant::{OwnedValue, Value};
 
@@ -895,5 +898,233 @@ fn gamedata_may_call_list_volumes_only() {
             ruya_gamedata::devices::STORAGE_INTERFACE,
             "ListVolumes"
         )]
+    );
+}
+
+/// RUY-1745 (ADR-048 A16 point 1): Scan, ScanResult and CancelScan are the shell's (org.ruyaos.Caller
+/// "shell", so the test above keeps them out of every method_callers list), and no service may
+/// receive ScanFinished: no service_signals entry and no follower names it.
+#[test]
+fn the_scan_is_the_shells_alone() {
+    let shell = shell_only();
+    for member in ["Scan", "ScanResult", "CancelScan", "Import"] {
+        assert!(
+            shell.iter().any(|m| m == member),
+            "{member} is not the shell's"
+        );
+    }
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+    let text = baseline.to_string();
+    assert!(
+        !text.contains("ScanFinished"),
+        "the baseline lets a service hear ScanFinished"
+    );
+    assert!(
+        !text.contains("\"member\":\"Scan\""),
+        "the baseline lets a service call Scan"
+    );
+}
+
+/// A finished scan with a row per kind of group and an incomplete set.
+fn found() -> Summary {
+    Summary {
+        status: "ok",
+        reason: "",
+        counts: Counts {
+            files: 9,
+            folders: 2,
+            games: 3,
+            bytes: 1234,
+            duplicates: 1,
+            not_games: 2,
+            incomplete: 1,
+            problems: 0,
+        },
+        systems: vec![
+            SystemRow {
+                system: "psx".into(),
+                games: 1,
+                multi_disc: 1,
+                bytes: 1000,
+            },
+            SystemRow {
+                system: String::new(),
+                games: 2,
+                multi_disc: 0,
+                bytes: 234,
+            },
+        ],
+        incomplete: vec![ScanIncomplete {
+            title: "Missing".into(),
+            missing: vec!["Missing (Track 1).bin".into()],
+        }],
+    }
+}
+
+/// RUY-1745 criterion 1: ScanResult's three records have exactly their blocks' keys (a running
+/// scan's Scan record with its counts 0 and no rows, a finished one's with its rows), and none
+/// names a path, a mount or a volume.
+#[test]
+fn the_scan_records_have_the_documented_keys() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let now = std::time::Instant::now();
+    let (running, _) = iface.scans().start("v1", now).unwrap();
+    let (status, scan, systems, incomplete) = iface.scan_result_reply(&running);
+    assert_eq!(status, "ok");
+    assert!(systems.is_empty() && incomplete.is_empty());
+    assert_eq!(<&str>::try_from(&*scan["state"]).unwrap(), "running");
+    assert_eq!(<&str>::try_from(&*scan["status"]).unwrap(), "");
+    assert_eq!(u32::try_from(&*scan["games"]).unwrap(), 0);
+    let running_scan = record_signatures(&scan);
+    iface.scans().finish(&running, found(), now);
+    let (status, scan, systems, incomplete) = iface.scan_result_reply(&running);
+    assert_eq!(status, "ok");
+    assert_eq!(<&str>::try_from(&*scan["state"]).unwrap(), "finished");
+    assert_eq!(u64::try_from(&*scan["bytes"]).unwrap(), 1234);
+    assert_eq!(u32::try_from(&*scan["duplicates"]).unwrap(), 1);
+    assert_record_served(
+        FILE,
+        "Scan",
+        &[
+            ("a running scan", running_scan),
+            ("a finished one", record_signatures(&scan)),
+        ],
+    );
+    assert_record_served(
+        FILE,
+        "ScanSystem",
+        &[
+            ("a system", record_signatures(&systems[0])),
+            ("the entries that need one", record_signatures(&systems[1])),
+        ],
+    );
+    assert_eq!(<&str>::try_from(&*systems[1]["system"]).unwrap(), "");
+    assert_record_served(
+        FILE,
+        "ScanIncomplete",
+        &[("an incomplete set", record_signatures(&incomplete[0]))],
+    );
+    let missing: Vec<String> =
+        Vec::try_from(incomplete[0]["missing"].try_clone().unwrap()).unwrap();
+    assert_eq!(missing, ["Missing (Track 1).bin"]);
+    for record in std::iter::once(&scan).chain(&systems).chain(&incomplete) {
+        for key in record.keys() {
+            assert!(
+                !(key.contains("path") || key.starts_with("mount") || key.starts_with("volume")),
+                "{key}"
+            );
+        }
+    }
+    let empty = ("not-found".to_owned(), Dict::new(), vec![], vec![]);
+    assert_eq!(iface.scan_result_reply("scan-99"), empty);
+    assert_eq!(iface.cancel_scan_reply("scan-99"), "not-found");
+    assert_eq!(iface.cancel_scan_reply(&running), "ok");
+    assert_eq!(iface.scan_result_reply(&running), empty);
+}
+
+/// RUY-1745 criterion 2: Scan's checks before Devices1 is asked: a volume id as Import's is
+/// invalid-argument, a running import job busy, a corrupt index failed.
+#[test]
+fn scan_refuses_a_bad_volume_a_running_job_and_a_corrupt_index() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let check = |v: &str| iface.scan_check(v).err().map(|s| s.as_str());
+    assert_eq!(check("/org/freedesktop/UDisks2/block_devices/sdb1"), None);
+    for bad in ["", &"v".repeat(257), "v\u{202e}1"] {
+        assert_eq!(check(bad), Some("invalid-argument"), "{bad:?}");
+    }
+    let (job, _) = iface.jobs().start("p1", "", 0).unwrap();
+    assert_eq!(check("v1"), Some("busy"), "an import job runs");
+    iface.jobs().finish(&job, "ok", "", 1);
+    assert_eq!(check("v1"), None, "the job ended");
+    let broken = iface_with(
+        Collection::new(
+            Systems::parse(SYSTEMS).unwrap(),
+            Err("index.json: not JSON".into()),
+        ),
+        state.path(),
+    );
+    assert_eq!(broken.scan_check("v1").err(), Some(Status::Failed));
+}
+
+/// RUY-1745 criterion 2 (A16 point 6): Import's `args` over the bus's types: `systems` (only the
+/// chosen groups, "" for the entries that need a system) needs a held `scan` of the same volume
+/// that ended ok; `location` and any other key, a value of another type, `systems` without
+/// `scan`, empty, longer than N+1, naming an unknown system or one twice are invalid-argument; a
+/// scan that is not held, still runs, ended failed or was dropped by an unplug is not-found; one
+/// of another volume invalid-argument; the check takes nothing.
+#[test]
+fn import_takes_a_held_scan_and_its_chosen_systems() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let now = std::time::Instant::now();
+    let check = |args: &HashMap<String, OwnedValue>| iface.import_check("v1", "p1", args);
+    let invalid = Err(Status::InvalidArgument);
+    let (scan, _) = iface.scans().start("v1", now).unwrap();
+    let with = |systems: Vec<&str>| {
+        let systems: Vec<String> = systems.into_iter().map(str::to_owned).collect();
+        dict(&[
+            ("scan", Value::from(scan.clone())),
+            ("systems", Value::from(systems)),
+        ])
+    };
+    assert_eq!(
+        check(&dict(&[("scan", Value::from(scan.clone()))])).err(),
+        Some(Status::NotFound),
+        "it still runs"
+    );
+    iface.scans().finish(&scan, found(), now);
+    let args = check(&with(vec!["psx", ""])).unwrap();
+    assert_eq!(args.scan.as_deref(), Some(scan.as_str()));
+    assert_eq!(args.wanted, Wanted::Only(vec!["psx".into(), String::new()]));
+    let args = check(&dict(&[("scan", Value::from(scan.clone()))])).unwrap();
+    assert_eq!(args.wanted, Wanted::Every, "a scan alone: every group");
+    assert_eq!(check(&dict(&[])).unwrap().wanted, Wanted::Every);
+    for bad in [
+        dict(&[("location", Value::from("internal"))]),
+        dict(&[("systems", Value::from(vec!["psx"]))]),
+        dict(&[("scan", Value::from(7u32))]),
+        dict(&[
+            ("scan", Value::from(scan.clone())),
+            ("systems", Value::from("psx")),
+        ]),
+        dict(&[
+            ("scan", Value::from(scan.clone())),
+            ("location", Value::from("internal")),
+        ]),
+        with(vec![]),
+        with(vec!["psx", "psx"]),
+        with(vec!["snes"]),
+        with(vec!["PSX"]),
+        with(vec!["psx", "", "nes"]),
+    ] {
+        assert_eq!(check(&bad), invalid, "{bad:?}");
+    }
+    assert_eq!(
+        iface.import_check("v2", "p1", &with(vec!["psx"])).err(),
+        Some(Status::InvalidArgument),
+        "a scan of another volume"
+    );
+    assert_eq!(
+        check(&dict(&[("scan", Value::from("scan-99"))])).err(),
+        Some(Status::NotFound)
+    );
+    // The checks took nothing; an unplug drops the scan: not-found in ScanResult and Import.
+    assert_eq!(iface.scan_result_reply(&scan).0, "ok");
+    iface
+        .scans()
+        .volumes(&[], Path::new("/run/media/ruya-shell"), now);
+    assert_eq!(iface.scan_result_reply(&scan).0, "not-found");
+    assert_eq!(check(&with(vec!["psx"])).err(), Some(Status::NotFound));
+    // A scan that ended failed is no preview to import.
+    let (failed, _) = iface.scans().start("v1", now).unwrap();
+    iface
+        .scans()
+        .finish(&failed, Summary::ended("failed", "helper-failed"), now);
+    assert_eq!(
+        check(&dict(&[("scan", Value::from(failed))])).err(),
+        Some(Status::NotFound)
     );
 }

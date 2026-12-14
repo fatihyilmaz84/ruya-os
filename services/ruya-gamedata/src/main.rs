@@ -12,7 +12,8 @@
 //! mounted in `RUYA_GAMEDATA_MEDIA` (else /run/media/ruya-shell) through the import helper's socket
 //! `RUYA_GAMEDATA_ROMIMPORT` (else /run/ruya-romimport.sock); its jobs' table is `jobs` in the state
 //! folder. Two more threads: the announcer of `JobChanged` (`jobs::announcer`) and the follow of
-//! Devices1 (`devices::follow`), which sends `ImportAvailableChanged`.
+//! Devices1 (`devices::follow`), which sends `ImportAvailableChanged` and drops a held scan whose
+//! volume left (`scan.rs`); each scan runs on a thread of its own, as each import job does.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
 use ruya_gamedata::mover::{self, CollectionDir, StateDir};
 use ruya_gamedata::open::{self, ViewOpener};
+use ruya_gamedata::scan::Scans;
 use ruya_gamedata::settings::{SettingsFile, SettingsStore};
 use ruya_gamedata::{devices, volume};
 use ruya_systems::{Systems, SYSTEMS_FILE};
@@ -117,10 +119,12 @@ fn announce_jobs(
 }
 
 /// The follow of Devices1 on its own thread: whether a volume is importable, at the start and on
-/// every change; `ImportAvailableChanged` when that changed.
+/// every change, `ImportAvailableChanged` when that changed; and the held scan dropped when its
+/// volume left (ADR-048 A16 point 7).
 fn follow_devices(
     connection: &zbus::Connection,
     importable: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    scans: std::sync::Arc<Scans>,
     media: PathBuf,
 ) -> Result<(), Box<dyn Error>> {
     let emitter = SignalEmitter::new(connection, OBJECT_PATH)?.into_owned();
@@ -128,7 +132,9 @@ fn follow_devices(
     std::thread::Builder::new()
         .name("devices".into())
         .spawn(move || {
-            futures_lite::future::block_on(devices::follow(&connection, &media, |available| {
+            futures_lite::future::block_on(devices::follow(&connection, |volumes| {
+                scans.volumes(&volumes, &media, std::time::Instant::now());
+                let available = volume::available(&volumes, &media);
                 let changed =
                     importable.swap(available, std::sync::atomic::Ordering::SeqCst) != available;
                 let emitter = emitter.clone();
@@ -202,15 +208,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         )),
     );
     let shared = iface.shared();
-    let (jobs, importable, media) = (
+    let (jobs, importable, scans, media) = (
         iface.jobs(),
         iface.importable(),
+        iface.scans(),
         iface.places().media.clone(),
     );
 
     let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
     announce_jobs(&connection, &jobs)?;
-    follow_devices(&connection, importable, media)?;
+    follow_devices(&connection, importable, scans, media)?;
     let (wake, wakes) = std::sync::mpsc::channel::<Vec<String>>();
     shared.on_unidentified(Box::new(move |systems| {
         // The thread ends only with the process: a send cannot fail but at exit.

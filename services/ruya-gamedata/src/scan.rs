@@ -1,0 +1,1147 @@
+//! The import preview (ADR-048 A16; RUY-1745): `Scan`, `ScanResult`, `CancelScan` and
+//! `ScanFinished`. A scan is not a job: it is never in the job table, `ListJobs`, `JobChanged` or
+//! Downloads, it lives in memory only and its ids are `scan-<n>`.
+//!
+//! **The held scan** ([`Scans`]) is the one state machine of A16 point 7: one scan is held at a
+//! time, and a new `Scan` replaces it. It is dropped by `CancelScan`, by an `Import` that names it
+//! ([`Scans::take`]), when Devices1 no longer lists its volume removable and mounted in the media
+//! folder ([`Scans::volumes`], the rule `Import` resolves a volume by, `volume::find`; Devices1
+//! without an owner lists nothing), [`KEEP`] after it ended (looked at on every call, so a scan
+//! nobody asks about again costs nothing), and when the service stops (memory only). A dropped
+//! scan is `not-found` to `ScanResult`, `CancelScan` and `Import`'s `scan`. A running scan that is
+//! dropped or replaced is cancelled: its helper connection is shut down ([`Control`], CancelJob's).
+//!
+//! **One scan's run** ([`run`], on its own thread, over an injected [`ScanIo`]): the duplicates'
+//! [`Prediction`] is built from the index under one read lock, a connection to `ruya-romimport`
+//! is made and the request `scan` sent with the drive's folder alone (no staging folder exists for
+//! a scan, so nothing can be staged; the helper copies and hashes nothing either, A16 point 2).
+//! The helper's messages are tallied as they arrive ([`Tally`]; no entry is kept): each
+//! `scan-entry` that is not a predicted duplicate counts as a game of its group, with its members'
+//! bytes and its discs; at most [`MAX_INCOMPLETE`] `scan-incomplete` are kept; `scan-done` brings
+//! the counts the service cannot make (files, folders, not games, incomplete sets, problems). It
+//! ends `ok`, `cancelled` (CancelScan, a new Scan, an unplug), or `failed` with a reason:
+//! `drive-unreadable` (the helper's), `bad-archive` (the connection ended after an `archive`
+//! message), `helper-failed` (not reached, refused, `no-systems` included, a broken wire, any other
+//! failure). Then the held scan is told its summary (when it is still the held one) and
+//! `ScanFinished(scan)` is sent: once for every scan that stopped running, whatever the reason.
+//!
+//! **Duplicates are predicted, not decided** (A16 point 4): a scanned entry is "already in the
+//! collection" when an entry of the index of its group has the same (name, size) members, by the
+//! mover's one duplicate rule (`mover::Twins`, its key the member's name and size instead of its
+//! sha1): a set by all its members, a single file also as a member of a known set, a group `""`
+//! against every system (an entry that needs a system could be filed under any, as the mover
+//! decides it). Nothing is hashed; duplicates within the drive are not predicted.
+//!
+//! Cost of one scan: one read lock over the index (one pass, 40 entries: 40 inserts), one
+//! connection and one `sendmsg`, then one `recvmsg` per helper message and one hash lookup per
+//! entry; no spawn, no bus call, no file read or written (the drive is the helper's to read). A
+//! `ScanResult` reads memory only (at most N+1 system rows and 16 incomplete sets).
+
+use std::collections::HashMap;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
+use ruya_romimport_wire::wire::{self, Message, ScanDone, ScanEntry, ScanIncomplete, ScanMember};
+use ruya_romimport_wire::Failure;
+use ruya_systems::Systems;
+
+use crate::collection::Shared;
+use crate::helper::Exchange;
+use crate::import::{converse, Ending};
+use crate::index::Index;
+use crate::jobs::{Control, REASON_BAD_ARCHIVE, REASON_HELPER};
+use crate::mover::Twins;
+use crate::status::Status;
+use crate::volume::{self, Volume};
+
+/// How long a scan that ended stays held (A16 point 7).
+pub const KEEP: Duration = Duration::from_secs(15 * 60);
+/// The incomplete sets a result names (A16 point 9); all are counted.
+pub const MAX_INCOMPLETE: usize = wire::MAX_INCOMPLETE;
+/// The scan record's `state` while the helper reads the drive, and after.
+pub const STATE_RUNNING: &str = "running";
+pub const STATE_FINISHED: &str = "finished";
+
+/// The counts of the Scan record (GameData1.xml); all 0 while it runs and when it did not end ok.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counts {
+    pub files: u32,
+    pub folders: u32,
+    pub games: u32,
+    pub bytes: u64,
+    pub duplicates: u32,
+    pub not_games: u32,
+    pub incomplete: u32,
+    pub problems: u32,
+}
+
+/// One ScanSystem row: a group with a game the import would add.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SystemRow {
+    /// A systems.toml id, `""` for the entries that need a system.
+    pub system: String,
+    pub games: u32,
+    pub multi_disc: u32,
+    pub bytes: u64,
+}
+
+/// How a scan ended, and what it found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    /// `ok`, `failed` or `cancelled`.
+    pub status: &'static str,
+    /// Why it ended `failed`; `""` otherwise.
+    pub reason: &'static str,
+    pub counts: Counts,
+    /// systems.toml's order, `""` last; only groups with a game.
+    pub systems: Vec<SystemRow>,
+    /// At most [`MAX_INCOMPLETE`], in the walk's order.
+    pub incomplete: Vec<ScanIncomplete>,
+}
+
+impl Summary {
+    /// A scan that found nothing to show: `failed` with `reason`, or `cancelled`.
+    pub fn ended(status: &'static str, reason: &'static str) -> Summary {
+        Summary {
+            status,
+            reason,
+            counts: Counts::default(),
+            systems: Vec::new(),
+            incomplete: Vec::new(),
+        }
+    }
+}
+
+/// What `ScanResult` serves of a held scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum View {
+    Running,
+    Finished(Summary),
+}
+
+enum Progress {
+    Running,
+    Finished { summary: Summary, ended: Instant },
+}
+
+struct Held {
+    id: String,
+    /// The Devices1 volume id it reads.
+    volume: String,
+    control: Arc<Control>,
+    progress: Progress,
+}
+
+impl Held {
+    /// Drop it: a running scan's helper connection is shut down.
+    fn drop_now(self, why: &str) {
+        if matches!(self.progress, Progress::Running) {
+            self.control.cancel();
+        }
+        eprintln!("ruya-gamedata: scan {}: dropped ({why})", self.id);
+    }
+}
+
+/// The held scan (module docs): one at a time, memory only.
+#[derive(Default)]
+pub struct Scans {
+    held: Mutex<Option<Held>>,
+    /// The last `scan-<n>` given (never reused while the service runs).
+    counter: AtomicU64,
+}
+
+fn poisoned<T>(_: T) -> Status {
+    eprintln!("ruya-gamedata: the held scan's lock is poisoned");
+    Status::Failed
+}
+
+impl Scans {
+    /// The held scan, after the expiry rule ran at `now`.
+    fn held(&self, now: Instant) -> Result<MutexGuard<'_, Option<Held>>, Status> {
+        let mut held = self.held.lock().map_err(poisoned)?;
+        let expired = matches!(
+            held.as_ref().map(|h| &h.progress),
+            Some(Progress::Finished { ended, .. }) if now.saturating_duration_since(*ended) >= KEEP
+        );
+        if expired {
+            if let Some(h) = held.take() {
+                h.drop_now("15 minutes after it ended");
+            }
+        }
+        Ok(held)
+    }
+
+    /// A new scan of `volume`, held from now on: it replaces the held one (a running one is
+    /// cancelled). Its id and its cancel.
+    pub fn start(&self, volume: &str, now: Instant) -> Result<(String, Arc<Control>), Status> {
+        let mut held = self.held(now)?;
+        let id = format!("scan-{}", self.counter.fetch_add(1, Ordering::SeqCst) + 1);
+        let control = Arc::new(Control::default());
+        if let Some(old) = held.replace(Held {
+            id: id.clone(),
+            volume: volume.to_owned(),
+            control: Arc::clone(&control),
+            progress: Progress::Running,
+        }) {
+            old.drop_now("a new scan replaced it");
+        }
+        Ok((id, control))
+    }
+
+    /// The scan `id` stopped running at `now` with `summary`; nothing when it is no longer held.
+    pub fn finish(&self, id: &str, summary: Summary, now: Instant) {
+        let Ok(mut held) = self.held(now) else { return };
+        if let Some(h) = held.as_mut().filter(|h| h.id == id) {
+            if matches!(h.progress, Progress::Running) {
+                h.progress = Progress::Finished {
+                    summary,
+                    ended: now,
+                };
+            }
+        }
+    }
+
+    /// Forget the scan `id` without a word (its thread did not start: there is no scan).
+    pub fn forget(&self, id: &str) {
+        if let Ok(mut held) = self.held.lock() {
+            if held.as_ref().is_some_and(|h| h.id == id) {
+                *held = None;
+            }
+        }
+    }
+
+    /// `ScanResult`: the held scan `id`, else `NotFound`.
+    pub fn result(&self, id: &str, now: Instant) -> Result<View, Status> {
+        let held = self.held(now)?;
+        match held.as_ref().filter(|h| h.id == id) {
+            Some(Held {
+                progress: Progress::Running,
+                ..
+            }) => Ok(View::Running),
+            Some(Held {
+                progress: Progress::Finished { summary, .. },
+                ..
+            }) => Ok(View::Finished(summary.clone())),
+            None => Err(Status::NotFound),
+        }
+    }
+
+    /// `CancelScan`: the held scan `id` is cancelled (when it runs) and dropped; else `NotFound`.
+    pub fn cancel(&self, id: &str, now: Instant) -> Status {
+        let mut held = match self.held(now) {
+            Ok(held) => held,
+            Err(status) => return status,
+        };
+        match held.take_if(|h| h.id == id) {
+            Some(h) => {
+                h.drop_now("CancelScan");
+                Status::Ok
+            }
+            None => Status::NotFound,
+        }
+    }
+
+    /// `Import`'s `scan`: the held scan `id` ended `ok` and is of `volume`, else `NotFound` (not
+    /// held, still running, not `ok`) or `InvalidArgument` (another volume). `take` drops it
+    /// (the import consumes it, A16 point 6); without, nothing changes (the check before
+    /// Devices1 is asked).
+    pub fn claim(&self, id: &str, volume: &str, take: bool, now: Instant) -> Result<(), Status> {
+        let mut held = self.held(now)?;
+        let h = held
+            .as_ref()
+            .filter(|h| h.id == id)
+            .ok_or(Status::NotFound)?;
+        if !matches!(&h.progress, Progress::Finished { summary, .. } if summary.status == STATUS_OK)
+        {
+            return Err(Status::NotFound);
+        }
+        if h.volume != volume {
+            return Err(Status::InvalidArgument);
+        }
+        if take {
+            if let Some(h) = held.take() {
+                h.drop_now("an Import took it");
+            }
+        }
+        Ok(())
+    }
+
+    /// What Devices1 lists now (`devices::follow`; nothing when it has no owner): the held scan is
+    /// dropped when its volume is no longer one `Import` would take (removable, mounted, one plain
+    /// name in `media`).
+    pub fn volumes(&self, volumes: &[Volume], media: &Path, now: Instant) {
+        let Ok(mut held) = self.held(now) else { return };
+        let gone = held
+            .as_ref()
+            .is_some_and(|h| volume::find(volumes, &h.volume, media).is_none());
+        if gone {
+            if let Some(h) = held.take() {
+                h.drop_now("Devices1 no longer lists its volume removable and mounted");
+            }
+        }
+    }
+}
+
+/// The duplicates a scan predicts (module docs): the index's entries by their members' names and
+/// sizes.
+pub struct Prediction(Twins<(String, u64)>);
+
+fn keys<'a>(members: impl Iterator<Item = (&'a str, u64)>) -> Vec<(String, u64)> {
+    members.map(|(n, s)| (n.to_owned(), s)).collect()
+}
+
+impl Prediction {
+    pub fn of(index: &Index) -> Prediction {
+        let mut twins = Twins::new();
+        for e in index.all() {
+            twins.remember(
+                &e.system,
+                &keys(e.members.iter().map(|m| (m.name.as_str(), m.size))),
+            );
+        }
+        Prediction(twins)
+    }
+
+    /// No entry is known (the index could not be read: nothing is predicted).
+    pub fn none() -> Prediction {
+        Prediction(Twins::new())
+    }
+
+    /// A scanned entry of `group` with these members is already in the collection.
+    pub fn duplicate(&self, group: &str, members: &[ScanMember]) -> bool {
+        self.0.duplicate(
+            group,
+            &keys(members.iter().map(|m| (m.name.as_str(), m.size))),
+        )
+    }
+}
+
+/// The helper's messages of one scan, counted as they arrive (no entry is kept).
+pub struct Tally {
+    counts: Counts,
+    /// One row per system in systems.toml's order, then `""`.
+    rows: Vec<SystemRow>,
+    /// A group's place in `rows`.
+    at: HashMap<String, usize>,
+    incomplete: Vec<ScanIncomplete>,
+    /// Entries of a group systems.toml does not name (the helper reads the same file, so never):
+    /// counted as problems.
+    strays: u32,
+    done: Option<ScanDone>,
+}
+
+fn add(n: &mut u32) {
+    *n = n.saturating_add(1);
+}
+
+impl Tally {
+    pub fn new(systems: &Systems) -> Tally {
+        let rows: Vec<SystemRow> = systems
+            .list()
+            .iter()
+            .map(|s| s.id.as_str())
+            .chain([""])
+            .map(|id| SystemRow {
+                system: id.to_owned(),
+                ..SystemRow::default()
+            })
+            .collect();
+        let at = rows
+            .iter()
+            .enumerate()
+            .map(|(n, r)| (r.system.clone(), n))
+            .collect();
+        Tally {
+            counts: Counts::default(),
+            rows,
+            at,
+            incomplete: Vec::new(),
+            strays: 0,
+            done: None,
+        }
+    }
+
+    /// One scanned entry: a duplicate, or a game of its group.
+    pub fn entry(&mut self, e: &ScanEntry, prediction: &Prediction) {
+        let Some(&at) = self.at.get(&e.group) else {
+            add(&mut self.strays);
+            return;
+        };
+        if prediction.duplicate(&e.group, &e.members) {
+            add(&mut self.counts.duplicates);
+            return;
+        }
+        let bytes = e
+            .members
+            .iter()
+            .fold(0u64, |sum, m| sum.saturating_add(m.size));
+        let row = &mut self.rows[at];
+        add(&mut row.games);
+        if e.discs > 1 {
+            add(&mut row.multi_disc);
+        }
+        row.bytes = row.bytes.saturating_add(bytes);
+        add(&mut self.counts.games);
+        self.counts.bytes = self.counts.bytes.saturating_add(bytes);
+    }
+
+    /// One incomplete set: kept while fewer than [`MAX_INCOMPLETE`] are.
+    pub fn incomplete(&mut self, i: ScanIncomplete) {
+        if self.incomplete.len() < MAX_INCOMPLETE {
+            self.incomplete.push(i);
+        }
+    }
+
+    /// The scan's summary once the helper said `scan-done`.
+    pub fn summary(self) -> Summary {
+        let done = self.done.unwrap_or_default();
+        let counts = Counts {
+            files: done.files,
+            folders: done.folders,
+            not_games: done.not_games,
+            incomplete: done.incomplete,
+            problems: done.problems.saturating_add(self.strays),
+            ..self.counts
+        };
+        Summary {
+            status: STATUS_OK,
+            reason: "",
+            counts,
+            systems: self.rows.into_iter().filter(|r| r.games > 0).collect(),
+            incomplete: self.incomplete,
+        }
+    }
+}
+
+/// Read the helper's messages of a scan until it ends; the tally and how it ended.
+pub fn hear(conn: &mut dyn Exchange, tally: &mut Tally, prediction: &Prediction) -> Ending {
+    converse(conn, |msg| match msg {
+        Message::ScanEntry(e) => {
+            tally.entry(&e, prediction);
+            None
+        }
+        Message::ScanIncomplete(i) => {
+            tally.incomplete(i);
+            None
+        }
+        Message::ScanDone(d) => {
+            tally.done = Some(d);
+            Some(Ending::Done)
+        }
+        // The problems are counted by the helper's scan-done.
+        Message::Problem { .. } => None,
+        _ => Some(Ending::Broken("an import's message in a scan".to_owned())),
+    })
+}
+
+/// How the helper's side of a scan ended, as the Scan record's status and reason (module docs).
+pub fn ending_of(ending: &Ending) -> Option<(&'static str, &'static str)> {
+    match ending {
+        Ending::Done => None,
+        Ending::Failed(Failure::DriveUnreadable) => {
+            Some((STATUS_FAILED, Failure::DriveUnreadable.as_str()))
+        }
+        Ending::BadArchive => Some((STATUS_FAILED, REASON_BAD_ARCHIVE)),
+        Ending::Failed(_) | Ending::Refused(_) | Ending::Broken(_) => {
+            Some((STATUS_FAILED, REASON_HELPER))
+        }
+    }
+}
+
+/// What one scan does outside its own logic: the helper's connection (Linux), a fake in tests.
+pub trait ScanIo {
+    type Conn: Exchange;
+    /// Connect to the helper and send the scan request with the drive's folder; `control` gets
+    /// what ends the wait for the helper.
+    fn open(&mut self, control: &Control) -> io::Result<Self::Conn>;
+}
+
+/// Run the scan `id` (module docs): its summary to the held scan, then `finished(id)` once.
+pub fn run<I: ScanIo>(
+    io: &mut I,
+    scans: &Scans,
+    shared: &Shared,
+    id: &str,
+    control: &Control,
+    finished: &dyn Fn(&str),
+    clock: &dyn Fn() -> Instant,
+) {
+    let summary = steps(io, shared, id, control);
+    control.on_cancel(None);
+    eprintln!(
+        "ruya-gamedata: scan {id}: {} {}: {} games, {} duplicates, {} not games, {} incomplete, {} problems",
+        summary.status,
+        summary.reason,
+        summary.counts.games,
+        summary.counts.duplicates,
+        summary.counts.not_games,
+        summary.counts.incomplete,
+        summary.counts.problems
+    );
+    scans.finish(id, summary, clock());
+    finished(id);
+}
+
+fn steps<I: ScanIo>(io: &mut I, shared: &Shared, id: &str, control: &Control) -> Summary {
+    let (mut tally, prediction) = match shared.read() {
+        Ok(c) => {
+            let prediction = c
+                .index()
+                .map_or_else(|_| Prediction::none(), Prediction::of);
+            (Tally::new(c.systems_file()), prediction)
+        }
+        Err(_) => return Summary::ended(STATUS_FAILED, REASON_HELPER),
+    };
+    if control.cancelled() {
+        return Summary::ended(STATUS_CANCELLED, "");
+    }
+    let mut conn = match io.open(control) {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("ruya-gamedata: scan {id}: the import helper is not reached: {e}");
+            return Summary::ended(STATUS_FAILED, REASON_HELPER);
+        }
+    };
+    let ending = hear(&mut conn, &mut tally, &prediction);
+    drop(conn);
+    control.on_cancel(None);
+    // A cancel shuts the connection down: its end then names no archive.
+    if control.cancelled() {
+        return Summary::ended(STATUS_CANCELLED, "");
+    }
+    match ending_of(&ending) {
+        None => tally.summary(),
+        Some((status, reason)) => {
+            match &ending {
+                Ending::Refused(r) => {
+                    eprintln!("ruya-gamedata: scan {id}: the import helper refused: {r}")
+                }
+                Ending::Broken(why) => {
+                    eprintln!("ruya-gamedata: scan {id}: the import helper: {why}")
+                }
+                _ => {}
+            }
+            Summary::ended(status, reason)
+        }
+    }
+}
+
+/// The Linux scan: the drive's opened folder and the helper's socket.
+pub struct HelperScan {
+    pub drive: ruya_fs::Dir,
+    /// The helper's socket (`/run/ruya-romimport.sock`).
+    pub socket: std::path::PathBuf,
+}
+
+impl ScanIo for HelperScan {
+    #[cfg(target_os = "linux")]
+    type Conn = crate::helper::Connection;
+    #[cfg(not(target_os = "linux"))]
+    type Conn = crate::import::NoConnection;
+
+    #[cfg(target_os = "linux")]
+    fn open(&mut self, control: &Control) -> io::Result<Self::Conn> {
+        use std::os::fd::AsFd as _;
+        crate::import::ask_helper(
+            &self.socket,
+            control,
+            &wire::Request::Scan,
+            &[self.drive.as_fd()],
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open(&mut self, _control: &Control) -> io::Result<Self::Conn> {
+        Err(crate::import::no_helper(&self.socket))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collection::Collection;
+    use ruya_romimport_wire::wire::EntryKind;
+    use ruya_romimport_wire::Refusal;
+    use std::sync::atomic::AtomicUsize;
+
+    const MEDIA: &str = "/run/media/ruya-shell";
+
+    fn systems() -> Systems {
+        Systems::parse(
+            "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
+             [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
+             [[system]]\nid = \"snes\"\nname = \"S\"\nlibretro = \"L\"\nextensions = [\"sfc\"]\n\
+             [[system]]\nid = \"gb\"\nname = \"G\"\nlibretro = \"L\"\nextensions = [\"gb\"]\n\
+             [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
+        )
+        .unwrap()
+    }
+
+    /// The collection: an nes file `Dup.nes` (40 bytes), a psx cue set `Disc.cue` (120) and
+    /// `Disc (Track 1).bin` (4096), and an iso that needs a system, `Mystery.iso` (7).
+    fn index() -> Index {
+        let sha = |c: char| c.to_string().repeat(40);
+        let text = format!(
+            r#"{{"version": 1, "entries": [
+            {{"id": "{}", "system": "nes", "title": "Dup", "discs": 1, "added": 1,
+              "members": [{{"name": "Dup.nes", "size": 40, "sha1": "{}"}}]}},
+            {{"id": "{}", "system": "psx", "title": "Disc", "primary": 1, "discs": 1, "added": 1,
+              "members": [{{"name": "Disc.cue", "size": 120, "sha1": "{}"}},
+                          {{"name": "Disc (Track 1).bin", "size": 4096, "sha1": "{}"}}]}},
+            {{"id": "{}", "system": "", "title": "Mystery", "discs": 1, "added": 1,
+              "members": [{{"name": "Mystery.iso", "size": 7, "sha1": "{}"}}]}}]}}"#,
+            "1".repeat(32),
+            sha('a'),
+            "2".repeat(32),
+            sha('b'),
+            sha('c'),
+            "3".repeat(32),
+            sha('d'),
+        );
+        let (index, left_out) = Index::parse(&text, &systems()).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        index
+    }
+
+    fn shared() -> Shared {
+        Shared::new(Collection::new(systems(), Ok(index())))
+    }
+
+    fn member(name: &str, size: u64) -> ScanMember {
+        ScanMember {
+            name: name.to_owned(),
+            size,
+        }
+    }
+
+    fn entry(group: &str, kind: EntryKind, discs: u16, members: &[(&str, u64)]) -> ScanEntry {
+        ScanEntry {
+            group: group.to_owned(),
+            kind,
+            discs,
+            members: members.iter().map(|(n, s)| member(n, *s)).collect(),
+        }
+    }
+
+    fn file(group: &str, name: &str, size: u64) -> ScanEntry {
+        entry(group, EntryKind::File, 1, &[(name, size)])
+    }
+
+    fn volume(id: &str, removable: bool, mounted: bool) -> Volume {
+        Volume {
+            id: id.to_owned(),
+            label: String::new(),
+            removable,
+            mounted,
+            mount_point: format!("{MEDIA}/{id}"),
+        }
+    }
+
+    fn ok_summary() -> Summary {
+        Summary::ended(STATUS_OK, "")
+    }
+
+    /// The held scan's drop rules (A16 point 7), one row each: the scan is held after `start`,
+    /// ended ok; the rule runs; ScanResult and Import's claim then answer `not-found` (or the scan
+    /// is still there, for the rows that must keep it).
+    #[test]
+    fn the_held_scan_is_dropped_by_each_rule_and_kept_otherwise() {
+        type Rule = fn(&Scans, &str, Instant) -> Instant;
+        let rules: [(&str, Rule, bool); 9] = [
+            (
+                "CancelScan",
+                |s, id, t| {
+                    assert_eq!(s.cancel(id, t), Status::Ok);
+                    t
+                },
+                false,
+            ),
+            (
+                "an Import naming it",
+                |s, id, t| {
+                    assert_eq!(s.claim(id, "v1", true, t), Ok(()));
+                    t
+                },
+                false,
+            ),
+            (
+                "an Import's check (nothing taken)",
+                |s, id, t| {
+                    assert_eq!(s.claim(id, "v1", false, t), Ok(()));
+                    t
+                },
+                true,
+            ),
+            (
+                "Devices1 lists it no longer",
+                |s, _, t| {
+                    s.volumes(&[volume("v2", true, true)], Path::new(MEDIA), t);
+                    t
+                },
+                false,
+            ),
+            (
+                "Devices1 lists it unmounted",
+                |s, _, t| {
+                    s.volumes(&[volume("v1", true, false)], Path::new(MEDIA), t);
+                    t
+                },
+                false,
+            ),
+            (
+                "Devices1 lists it not removable",
+                |s, _, t| {
+                    s.volumes(&[volume("v1", false, true)], Path::new(MEDIA), t);
+                    t
+                },
+                false,
+            ),
+            (
+                "Devices1 has no owner (no volume)",
+                |s, _, t| {
+                    s.volumes(&[], Path::new(MEDIA), t);
+                    t
+                },
+                false,
+            ),
+            (
+                "Devices1 still lists it",
+                |s, _, t| {
+                    s.volumes(
+                        &[volume("v2", true, true), volume("v1", true, true)],
+                        Path::new(MEDIA),
+                        t,
+                    );
+                    t
+                },
+                true,
+            ),
+            (
+                "a moment before 15 minutes",
+                |_, _, t| t + KEEP - Duration::from_secs(1),
+                true,
+            ),
+        ];
+        for (what, rule, kept) in rules {
+            let scans = Scans::default();
+            let t0 = Instant::now();
+            let (id, _) = scans.start("v1", t0).unwrap();
+            scans.finish(&id, ok_summary(), t0);
+            let at = rule(&scans, &id, t0);
+            let found = scans.result(&id, at);
+            if kept {
+                assert_eq!(found, Ok(View::Finished(ok_summary())), "{what}");
+            } else {
+                assert_eq!(found, Err(Status::NotFound), "{what}");
+                assert_eq!(
+                    scans.claim(&id, "v1", false, at),
+                    Err(Status::NotFound),
+                    "{what}"
+                );
+                assert_eq!(scans.cancel(&id, at), Status::NotFound, "{what}");
+            }
+        }
+        // 15 minutes after it ended, and a new scan that replaces the held one.
+        let scans = Scans::default();
+        let t0 = Instant::now();
+        let (id, _) = scans.start("v1", t0).unwrap();
+        scans.finish(&id, ok_summary(), t0);
+        assert_eq!(scans.result(&id, t0 + KEEP), Err(Status::NotFound));
+        let (first, _) = scans.start("v1", t0).unwrap();
+        scans.finish(&first, ok_summary(), t0);
+        let (second, _) = scans.start("v1", t0).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(scans.result(&first, t0), Err(Status::NotFound), "replaced");
+        assert_eq!(scans.result(&second, t0), Ok(View::Running));
+    }
+
+    /// A running scan that is dropped or replaced is cancelled (its connection is shut down); a
+    /// summary that arrives for a scan no longer held is not kept; Import takes only a finished
+    /// `ok` scan of its own volume.
+    #[test]
+    fn a_dropped_running_scan_is_cancelled_and_import_takes_only_an_ok_scan_of_its_volume() {
+        let t0 = Instant::now();
+        let scans = Scans::default();
+        let (a, control_a) = scans.start("v1", t0).unwrap();
+        assert_eq!(
+            scans.claim(&a, "v1", false, t0),
+            Err(Status::NotFound),
+            "it runs"
+        );
+        let (b, control_b) = scans.start("v1", t0).unwrap();
+        assert!(control_a.cancelled(), "a new Scan cancels the running one");
+        scans.finish(&a, ok_summary(), t0);
+        assert_eq!(scans.result(&a, t0), Err(Status::NotFound));
+        assert_eq!(
+            scans.result(&b, t0),
+            Ok(View::Running),
+            "the late summary is not b's"
+        );
+        scans.volumes(&[], Path::new(MEDIA), t0);
+        assert!(control_b.cancelled(), "an unplug cancels the running scan");
+        let (c, control_c) = scans.start("v1", t0).unwrap();
+        assert_eq!(scans.cancel(&c, t0), Status::Ok);
+        assert!(
+            control_c.cancelled(),
+            "CancelScan shuts the helper's connection"
+        );
+        for (status, want) in [
+            (STATUS_FAILED, Err(Status::NotFound)),
+            (STATUS_CANCELLED, Err(Status::NotFound)),
+            (STATUS_OK, Ok(())),
+        ] {
+            let (id, _) = scans.start("v1", t0).unwrap();
+            scans.finish(&id, Summary::ended(status, ""), t0);
+            assert!(scans.claim(&id, "v2", false, t0).is_err(), "{status}");
+            if status == STATUS_OK {
+                assert_eq!(
+                    scans.claim(&id, "v2", true, t0),
+                    Err(Status::InvalidArgument),
+                    "another volume"
+                );
+                assert!(scans.result(&id, t0).is_ok(), "a refused take keeps it");
+            }
+            assert_eq!(scans.claim(&id, "v1", false, t0), want, "{status}");
+        }
+        assert_eq!(
+            scans.claim("scan-99", "v1", false, t0),
+            Err(Status::NotFound)
+        );
+    }
+
+    use crate::import::tests::FakeConn;
+
+    struct FakeIo {
+        messages: Vec<io::Result<Vec<u8>>>,
+        open_fails: bool,
+        /// Cancel the scan while it waits for the helper (as CancelScan from the bus).
+        cancel: bool,
+        opened: usize,
+    }
+
+    impl FakeIo {
+        fn new(messages: Vec<Message>) -> FakeIo {
+            FakeIo {
+                messages: messages.iter().map(|m| Ok(wire::encode(m))).collect(),
+                open_fails: false,
+                cancel: false,
+                opened: 0,
+            }
+        }
+    }
+
+    impl ScanIo for FakeIo {
+        type Conn = FakeConn;
+        fn open(&mut self, control: &Control) -> io::Result<FakeConn> {
+            self.opened += 1;
+            if self.open_fails {
+                return Err(io::ErrorKind::ConnectionRefused.into());
+            }
+            if self.cancel {
+                control.cancel();
+            }
+            Ok(FakeConn(std::mem::take(&mut self.messages).into()))
+        }
+    }
+
+    /// Run one scan of `io` to its end: its held view and how often ScanFinished went out.
+    fn run_scan(io: &mut FakeIo) -> (View, usize) {
+        let scans = Scans::default();
+        let t0 = Instant::now();
+        let (id, control) = scans.start("v1", t0).unwrap();
+        let finished = AtomicUsize::new(0);
+        let shared = shared();
+        run(
+            io,
+            &scans,
+            &shared,
+            &id,
+            &control,
+            &|scan| {
+                assert_eq!(scan, id);
+                finished.fetch_add(1, Ordering::SeqCst);
+            },
+            &|| t0,
+        );
+        (scans.result(&id, t0).unwrap(), finished.into_inner())
+    }
+
+    fn done(d: ScanDone) -> Message {
+        Message::ScanDone(d)
+    }
+
+    /// Criterion 2: a drive of an nes file, an snes file from a zip, two gb files, a cue set, an
+    /// m3u of two discs, an iso, an incomplete set and the collection's own nes file and cue set:
+    /// each set one game, `multi_disc` the m3u, the bytes all members', the duplicates by names
+    /// and sizes (not counted as games), the rows in systems.toml's order with `""` last and only
+    /// groups with a game; the helper's counts as it sent them; ScanFinished once.
+    #[test]
+    fn a_scan_counts_each_set_once_its_discs_and_its_predicted_duplicates() {
+        let cue = entry(
+            "",
+            EntryKind::Cue,
+            1,
+            &[
+                ("Game.cue", 100),
+                ("Game (Track 1).bin", 2000),
+                ("Game (Track 2).bin", 300),
+            ],
+        );
+        let m3u = entry(
+            "",
+            EntryKind::M3u,
+            2,
+            &[
+                ("Two.m3u", 30),
+                ("Two (Disc 1).chd", 700),
+                ("Two (Disc 2).chd", 800),
+            ],
+        );
+        let known_set = entry(
+            "",
+            EntryKind::Cue,
+            1,
+            &[("Disc (Track 1).bin", 4096), ("Disc.cue", 120)],
+        );
+        let mut io = FakeIo::new(vec![
+            Message::Archive {
+                path: "zips/Mario.zip".into(),
+            },
+            Message::ScanEntry(file("nes", "Zelda.nes", 300)),
+            Message::ScanEntry(file("snes", "Mario.sfc", 500)),
+            Message::ScanEntry(file("gb", "A.gb", 32)),
+            Message::ScanEntry(file("gb", "B.gb", 64)),
+            Message::ScanEntry(cue),
+            Message::ScanEntry(m3u),
+            Message::ScanEntry(file("", "Big.iso", 900)),
+            Message::ScanEntry(file("nes", "Dup.nes", 40)),
+            Message::ScanEntry(known_set),
+            Message::ScanIncomplete(ScanIncomplete {
+                title: "Missing".into(),
+                missing: vec![
+                    "Missing (Track 1).bin".into(),
+                    "Missing (Track 2).bin".into(),
+                ],
+            }),
+            Message::Problem {
+                problem: ruya_romimport_wire::Problem::LinkOrDevice,
+                path: "link.nes".into(),
+                inner: String::new(),
+            },
+            done(ScanDone {
+                files: 21,
+                folders: 6,
+                not_games: 3,
+                incomplete: 1,
+                problems: 1,
+            }),
+        ]);
+        let (view, finished) = run_scan(&mut io);
+        assert_eq!(finished, 1);
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!((s.status, s.reason), (STATUS_OK, ""));
+        let cue_bytes = 100 + 2000 + 300;
+        let m3u_bytes = 30 + 700 + 800;
+        assert_eq!(
+            s.counts,
+            Counts {
+                files: 21,
+                folders: 6,
+                games: 7,
+                bytes: 300 + 500 + 32 + 64 + cue_bytes + m3u_bytes + 900,
+                duplicates: 2,
+                not_games: 3,
+                incomplete: 1,
+                problems: 1,
+            }
+        );
+        let row = |system: &str, games, multi_disc, bytes| SystemRow {
+            system: system.into(),
+            games,
+            multi_disc,
+            bytes,
+        };
+        assert_eq!(
+            s.systems,
+            [
+                row("nes", 1, 0, 300),
+                row("snes", 1, 0, 500),
+                row("gb", 2, 0, 96),
+                row("", 3, 1, cue_bytes + m3u_bytes + 900),
+            ]
+        );
+        assert_eq!(
+            s.incomplete,
+            [ScanIncomplete {
+                title: "Missing".into(),
+                missing: vec![
+                    "Missing (Track 1).bin".into(),
+                    "Missing (Track 2).bin".into()
+                ],
+            }]
+        );
+        assert_eq!(io.opened, 1);
+    }
+
+    /// A16 point 4: a duplicate is predicted by the members' names and sizes, never their bytes:
+    /// a set by all its members whatever their order, a single file also as a known set's member,
+    /// within its group, and a group `""` against every system; a renamed or resized file is no
+    /// duplicate, nor is a set that has only some of the members.
+    #[test]
+    fn duplicates_are_predicted_by_names_and_sizes_within_the_group() {
+        let p = Prediction::of(&index());
+        let dup = |group: &str, members: &[(&str, u64)]| {
+            let m: Vec<ScanMember> = members.iter().map(|(n, s)| member(n, *s)).collect();
+            p.duplicate(group, &m)
+        };
+        assert!(dup("nes", &[("Dup.nes", 40)]));
+        assert!(
+            dup("", &[("Dup.nes", 40)]),
+            "an entry that needs a system: any"
+        );
+        assert!(!dup("snes", &[("Dup.nes", 40)]), "another group");
+        assert!(!dup("nes", &[("Dup.nes", 41)]), "another size");
+        assert!(!dup("nes", &[("dup.nes", 40)]), "another name");
+        assert!(dup("", &[("Disc (Track 1).bin", 4096), ("Disc.cue", 120)]));
+        assert!(dup(
+            "psx",
+            &[("Disc.cue", 120), ("Disc (Track 1).bin", 4096)]
+        ));
+        assert!(
+            dup("", &[("Disc (Track 1).bin", 4096)]),
+            "a known set's member"
+        );
+        assert!(
+            !dup(
+                "",
+                &[
+                    ("Disc.cue", 120),
+                    ("Disc (Track 1).bin", 4096),
+                    ("Disc (Track 2).bin", 9)
+                ]
+            ),
+            "a set with a member more"
+        );
+        assert!(dup("", &[("Mystery.iso", 7)]));
+        assert!(
+            !dup("nes", &[("Mystery.iso", 7)]),
+            "a known entry of \"\" is no nes one"
+        );
+        assert!(!Prediction::none().duplicate("nes", &[member("Dup.nes", 40)]));
+    }
+
+    /// At most 16 incomplete sets are kept (all are counted by the helper's scan-done); an entry
+    /// of a group systems.toml does not name is a problem.
+    #[test]
+    fn at_most_sixteen_incomplete_sets_are_kept_and_a_stray_group_is_a_problem() {
+        let mut msgs: Vec<Message> = (0..MAX_INCOMPLETE + 3)
+            .map(|n| {
+                Message::ScanIncomplete(ScanIncomplete {
+                    title: format!("G{n:02}"),
+                    missing: vec!["t1.bin".into()],
+                })
+            })
+            .collect();
+        msgs.push(Message::ScanEntry(file("vb", "A.vb", 1)));
+        msgs.push(done(ScanDone {
+            incomplete: (MAX_INCOMPLETE + 3) as u32,
+            ..ScanDone::default()
+        }));
+        let (view, _) = run_scan(&mut FakeIo::new(msgs));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!(s.incomplete.len(), MAX_INCOMPLETE);
+        assert_eq!(s.incomplete[0].title, "G00");
+        assert_eq!(s.counts.incomplete as usize, MAX_INCOMPLETE + 3);
+        assert_eq!((s.counts.games, s.counts.problems), (0, 1));
+        assert!(s.systems.is_empty());
+    }
+
+    /// Every way a scan ends is named (A16's Scan record) with no count of a scan that did not
+    /// end ok, and ScanFinished goes out once whatever the reason; the helper's `no-systems`
+    /// refusal is `helper-failed`.
+    #[test]
+    fn every_way_a_scan_ends_is_named_and_finished_once() {
+        let archive = || Message::Archive {
+            path: "a.7z".into(),
+        };
+        // The helper's messages, its connection refused, a cancel while it reads; the ending.
+        type Case = (Vec<Message>, bool, bool, (&'static str, &'static str));
+        let cases: Vec<Case> = vec![
+            (
+                vec![archive()],
+                false,
+                false,
+                (STATUS_FAILED, REASON_BAD_ARCHIVE),
+            ),
+            (
+                vec![Message::Failed(Failure::DriveUnreadable)],
+                false,
+                false,
+                (STATUS_FAILED, "drive-unreadable"),
+            ),
+            (
+                vec![Message::Failed(Failure::NoSpace)],
+                false,
+                false,
+                (STATUS_FAILED, REASON_HELPER),
+            ),
+            (
+                vec![Message::Refused(Refusal::NoSystems)],
+                false,
+                false,
+                (STATUS_FAILED, REASON_HELPER),
+            ),
+            (
+                vec![Message::Refused(Refusal::NotThePeer)],
+                false,
+                false,
+                (STATUS_FAILED, REASON_HELPER),
+            ),
+            (
+                vec![Message::Done(wire::Done::default())],
+                false,
+                false,
+                (STATUS_FAILED, REASON_HELPER),
+            ),
+            (vec![], false, false, (STATUS_FAILED, REASON_HELPER)),
+            (vec![], true, false, (STATUS_FAILED, REASON_HELPER)),
+            (
+                vec![archive(), done(ScanDone::default())],
+                false,
+                true,
+                (STATUS_CANCELLED, ""),
+            ),
+            (
+                vec![
+                    Message::ScanEntry(file("nes", "A.nes", 1)),
+                    done(ScanDone::default()),
+                ],
+                false,
+                false,
+                (STATUS_OK, ""),
+            ),
+        ];
+        for (messages, open_fails, cancel, (status, reason)) in cases {
+            let mut io = FakeIo::new(messages);
+            io.open_fails = open_fails;
+            io.cancel = cancel;
+            let (view, finished) = run_scan(&mut io);
+            assert_eq!(finished, 1, "{status} {reason}");
+            let View::Finished(s) = view else {
+                panic!("the scan ended")
+            };
+            assert_eq!((s.status, s.reason), (status, reason));
+            if status != STATUS_OK {
+                assert_eq!(s.counts, Counts::default(), "{status} {reason}");
+            }
+        }
+    }
+}

@@ -9,7 +9,8 @@
 //! RUY-1399), and the identification of the entries against each system's table, fetched through
 //! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418), and the import jobs
 //! (RUY-1384): the job table and who may cancel (`jobs.rs`), one job's steps through the import
-//! helper ruya-romimport and the mover (`import.rs`), which Devices1 volume may be read
+//! helper ruya-romimport and the mover (`import.rs`), the import preview, a scan of a drive held in
+//! memory (`scan.rs`, ADR-048 A16), which Devices1 volume may be read
 //! (`volume.rs`) and the client of Devices1 (`devices.rs`); both helpers' connection is
 //! `helper.rs`. The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
 //! through the read-only view, is Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
@@ -29,6 +30,7 @@ pub mod layout;
 pub mod manage;
 pub mod mover;
 pub mod open;
+pub mod scan;
 pub mod settings;
 pub mod status;
 pub mod volume;

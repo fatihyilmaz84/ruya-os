@@ -19,7 +19,8 @@
   EntriesOn (ADR-048 A11 point 3, RUY-1313), so no sandbox, and no app through the door, can count
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
   RemoveLocation (A12 point 4: the shell confirms, then calls them itself), and Import (A12 point 6: the
-  import sheet is the shell's). The manager's calls
+  import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
+  service receives ScanFinished). The manager's calls
   trust their caller for who may (A12.2 point 1: the admin gate of SetSetting and FixMatch is the
   door's and the shell's). There is no profile argument and no per-profile state: the collection and its
   settings are shared by every profile (ADR-048 point 2); a profile's grants are Platform1's.
@@ -89,20 +90,25 @@
                         plain text, a system that would make the entry a duplicate (another entry of that
                         system has the same member sha1s); Import: an owner that is not a profile id
                         ([A-Za-z0-9_-], 1 to 32 bytes), a volume id that is empty, longer than 256 bytes or not
-                        plain text, any key in `args` (none is defined yet)
+                        plain text, a key in `args` that is not `scan` or `systems` (`location`
+                        included), a value of another type, `systems` without `scan` or not 1 to
+                        N+1 distinct systems.toml ids or "", a `scan` of another volume; Scan: a
+                        volume id as Import's
     "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
                         entry needs a system); Import: the volume cannot be imported from, one answer
                         for every reason (Devices1 lists no removable, mounted volume of that id whose
                         mount point is one plain name in /run/media/ruya-shell; its folder is not the
                         root of a mount, of a file system Devices1 mounts, off /var's device; Devices1
-                        cannot be asked); CancelJob: no job has that id
+                        cannot be asked); Import: a `scan` that is not held or did not end "ok";
+                        Scan: as Import's volume; ScanResult, CancelScan: no scan held has that id
+                        (never one, replaced, dropped); CancelJob: no job has that id
     "not-allowed"       (ADR-048 A12.2 point 1) CancelJob: the profile it is given may not cancel that
                         job (a non-admin another profile's job, an empty or malformed profile);
                         ruya-platform's manager door forwards it unchanged; Import: an empty owner
     "busy"              Delete, FixMatch: an import job or another change of the collection runs;
                         nothing was changed (ask again when it ended); Import: an import job runs (one
-                        at a time)
+                        at a time); Scan: an import job runs
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
@@ -111,7 +117,8 @@
                         FixMatch: the index or a folder could not be written (nothing changed, or
                         the service's next start completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
-                        job's thread did not start (no job); ListJobs, CancelJob: the job table cannot
+                        job's thread did not start (no job); Scan: the import helper's user does not
+                        exist, or the scan's thread did not start (no scan); ListJobs, CancelJob: the job table cannot
                         be read (its lock is poisoned by a panic)
 -->
 <node>
@@ -382,12 +389,73 @@
 
     <!-- The import jobs (ADR-048 A11 points 4-5, A12 point 6, A12.1 point 5, A12.2; RUY-1384). -->
 
+    <!-- The import preview (ADR-048 A16). Shell only; a scan is not a job (never in ListJobs). The shell
+         scans `volume` (resolved exactly as Import: "not-found" for the same reasons) after the player
+         opened the import sheet (ADR-020 (6)): the helper walks the drive and reads set descriptors and
+         archive headers only; nothing is copied, hashed or staged and /var is not written. Answers at once
+         with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
+         is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
+         removable and mounted, 15 minutes after it ended, and when the service stops.
+         Statuses: "ok", "invalid-argument" (the volume as Import), "not-found", "busy" (an import job
+         runs), "failed" (the helper's user does not exist, the scan's thread did not start). -->
+    <method name="Scan">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="volume" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="scan" type="s" direction="out"/>
+    </method>
+    <!-- What the scan found: a PREDICTION of the import (duplicates by member names and sizes, archive
+         sizes as their headers declare; the job decides). A set is one game.
+         Scan record (a{sv}), keys:
+           state       s  "running" or "finished"
+           status      s  "" while it runs, then "ok", "failed" or "cancelled"
+           reason      s  why it ended "failed": "drive-unreadable", "helper-failed" or "bad-archive"; "" otherwise
+           files       u  regular files the walk saw (hidden ones aside)
+           folders     u  folders the walk saw, the root aside
+           games       u  entries the import would add, each set once
+           bytes       t  the bytes of their members
+           duplicates  u  entries already in the collection (same group, same member names and sizes)
+           not_games   u  files that are not games (A16 point 3), on the drive or in an archive
+           incomplete  u  sets with a missing member (skipped)
+           problems    u  everything else the import would refuse that the scan can see
+         ScanSystem record (a{sv}), keys:
+           system      s  a systems.toml id; "" for the entries that need a system
+           games       u  its entries, each set once
+           multi_disc  u  of them, those with more than one disc
+           bytes       t  the bytes of their members
+         One per group with a game, systems.toml's order, "" last.
+         ScanIncomplete record (a{sv}), keys:
+           title       s  the set descriptor's file stem
+           missing     as the file names of its missing members, at most 4
+         At most 16, in the walk's order. While running: the Scan record only, its counts 0.
+         Statuses: "ok", "not-found" (no scan held has that id). -->
+    <method name="ScanResult">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="scan" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="result" type="a{sv}" direction="out"/>
+      <arg name="systems" type="aa{sv}" direction="out"/>
+      <arg name="incomplete" type="aa{sv}" direction="out"/>
+    </method>
+    <!-- Stops a running scan (the helper's connection is closed) and drops it. Statuses: "ok", "not-found". -->
+    <method name="CancelScan">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="scan" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+    <!-- A scan stopped running (any reason); read it with ScanResult ("not-found": it was dropped). -->
+    <signal name="ScanFinished"><arg name="scan" type="s"/></signal>
+
     <!-- The shell imports the ROMs of the removable volume `volume` (a Devices1.Storage volume id)
          into the collection as a job started for `owner`, the profile the player is (the shell
-         gates guests, A12.3; this service trusts its caller for who acts, A12.2 point 1); `args`
-         takes no key yet (the copy target `location` and the preview's `systems` are planned). It
-         answers at once with the job's id; the job then runs on its own and is followed with
-         JobChanged.
+         gates guests, A12.3; this service trusts its caller for who acts, A12.2 point 1). `args`
+         (ADR-048 A16 point 6): `scan s` (a held scan of this volume that ended "ok"; the import is
+         of what it previewed and the scan is dropped; a scan that is not held or not "ok" is
+         "not-found", one of another volume "invalid-argument") and `systems as` (needs `scan`; 1 to
+         N+1 distinct systems.toml ids or ""; only those groups are staged and copied). No args:
+         every group. Any other key, `location` included (planned, RUY-1420), is
+         "invalid-argument". It answers at once with the job's id; the job then runs on its own and
+         is followed with JobChanged.
 
          Who may: root and ruya-shell only (org.ruyaos.Caller "shell"). The volume is resolved by
          this service, never taken on the shell's word: one ListVolumes of Devices1.Storage (a plain
@@ -402,8 +470,10 @@
          The job: when /var holds no more than the 2 GiB reserve it ends "failed" (reason
          "no-space") before the drive is read. Otherwise the import helper ruya-romimport is handed
          the drive's folder and the job's staging folder as descriptors (no path) and walks,
-         unpacks, recognises the sets and stages their files (phase "scan"); the mover then checks
-         every staged file, copies each set into the collection whole and writes the index once
+         unpacks, recognises the sets and stages their files, of the `systems` groups only when
+         `args` names them (phase "scan"); the mover then checks every staged file (an entry of
+         another group is refused, "not-chosen"), copies each set into the collection whole and
+         writes the index once
          (phase "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set
          the helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
          staging folder is removed whatever happened. One import job runs at a time; Delete and

@@ -4815,6 +4815,11 @@ if tool == "busctl":
     bus_ids = ["e" * 31 + str(k) for k in range(4)]
     def var(sig, value):
         return {"type": sig, "data": value}
+    if "monitor" in args and "ScanFinished" in line:
+        # RUY-1745: a ScanFinished per scan the check makes (scan-1 to scan-4), at once.
+        for n in (1, 2, 2, 3, 4) if "scan_twice" in bugs else (1, 2, 3, 4):
+            print(json.dumps({"type": "signal", "member": "ScanFinished", "payload": var("s", ["scan-%d" % n])}))
+        sys.exit(0)
     if "monitor" in args:
         if "no_signals" not in bugs:
             ids = bus_ids[:3] if "few_ids" in bugs else bus_ids
@@ -4823,7 +4828,9 @@ if tool == "busctl":
                 "check", {"id": var("s", "job-1"), "state": var("s", "finished"), "status": var("s", "ok")}])}))
         sys.exit(0)
     if "org.ruyaos.Devices1" in args:
-        vols = [] if "no_stick" in bugs else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
+        # RUY-1745: a stick unmounted under the service (the scan's unplug) is not listed until it is mounted again.
+        gone = "no_stick" in bugs or os.path.exists(os.path.join(rt, "unplugged"))
+        vols = [] if gone else [{"id": var("s", "stick-1"), "removable": var("b", True), "mounted": var("b", True),
                                                "mount_point": var("s", os.environ["ROMS_MEDIA"] + "/STICK")}]
         print(json.dumps(var("aa{sv}", [vols])))
         sys.exit(0)
@@ -4856,15 +4863,78 @@ if tool == "busctl":
             print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 1 1 "id" s "%s"' % bus_ids[3])
             sys.exit(0)
         print(denied if refused else 'saa{sv} "ok" %d' % (n if "seed_lost" not in bugs else 0))
+    elif member in ("Scan", "ScanResult", "CancelScan"):
+        # RUY-1745: the import preview, the shell's. The held scans are the ids in $rt/scan-held (one, unless
+        # scan_keeps: a new Scan keeps the old one); an unplug ($rt/unplugged) drops them unless unplug_keeps, a
+        # CancelScan its id unless cancel_keeps. ScanResult counts the drive the check wrote on the stick.
+        rest = args[args.index(member) + 1:]
+        held_p = os.path.join(rt, "scan-held")
+        held = open(held_p).read().split() if os.path.exists(held_p) else []
+        if os.path.exists(os.path.join(rt, "unplugged")) and "unplug_keeps" not in bugs:
+            held = []
+        if not (who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_scan" in bugs)):
+            print(denied)
+        elif member == "Scan":
+            n_p = os.path.join(rt, "scan-n")
+            n = int(open(n_p).read()) + 1 if os.path.exists(n_p) else 1
+            open(n_p, "w").write(str(n))
+            held = (held if "scan_keeps" in bugs else []) + ["scan-%d" % n]
+            if "scan_staged_bus" in bugs:
+                os.makedirs(os.path.join(rt, "romstage", "1"), exist_ok=True)
+            print('ss "ok" "scan-%d"' % n)
+        elif rest[1] not in held:
+            print('s "not-found"' if member == "CancelScan" else 'sa{sv}aa{sv}aa{sv} "not-found" 0 0 0')
+        elif member == "CancelScan":
+            held = held if "cancel_keeps" in bugs else [h for h in held if h != rest[1]]
+            print('s "ok"')
+        elif "--json=short" not in args:
+            print('sa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0')
+        else:
+            d = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check")
+            size = lambda rel: os.path.getsize(os.path.join(d, rel))
+            cue = size("cue/Game.cue") + sum(size("cue/Game (Track %d).bin" % k) for k in (1, 2, 3))
+            nes = [1, 0, size("good.nes")]
+            dup = 1
+            if "scan_dup_missed" in bugs:
+                nes, dup = [2, 0, size("good.nes") + size("dup.nes")], 0
+            rows = [["nes"] + nes, ["snes", 1, 0, 512], ["gb", 1, 0, size("game.gb")], ["", 1, 0, cue]]
+            if "scan_order" in bugs:
+                rows[1], rows[2] = rows[2], rows[1]
+            games = sum(r[1] for r in rows)
+            total = sum(r[3] for r in rows)
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
+            for k, v in (("files", 12), ("folders", 4), ("games", games), ("duplicates", dup), ("not_games", 2), ("incomplete", 1), ("problems", 0)):
+                rec[k] = var("u", v)
+            rec["bytes"] = var("t", total)
+            systems = [{"system": var("s", r[0]), "games": var("u", r[1]), "multi_disc": var("u", r[2]), "bytes": var("t", r[3])} for r in rows]
+            missing = "m3u/Two (Disc 2).chd" if "scan_path" in bugs else "Two (Disc 2).chd"
+            incomplete = [{"title": var("s", "Two"), "missing": var("as", [missing])}]
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}", ["ok", rec, systems, incomplete])))
+        open(held_p, "w").write(" ".join(held))
     elif member == "Import":
         rest = args[args.index(member) + 1:]
+        held_p = os.path.join(rt, "scan-held")
+        held = open(held_p).read().split() if os.path.exists(held_p) else []
+        scan = rest[rest.index("scan") + 2] if "scan" in rest[4:] else None
         if not (who == "root" or who == "ruya-shell" or (who == "ruya-platform" and "platform_import" in bugs)):
             print(denied)
         elif rest[2] == "":
             print('ss "not-allowed" ""')
-        elif rest[1] != "stick-1":
+        elif rest[1] != "stick-1" or (scan is not None and scan not in held):
             print('ss "not-found" ""')
         else:
+            if scan is not None:
+                # RUY-1745: the import of a scan takes it; with `systems` ["gb"] the index gains the gb entry
+                # alone (import_every: every group of the drive, as an import that ignored `systems`).
+                open(held_p, "w").write(" ".join(h for h in held if h != scan))
+                ip = os.path.join(rt, "state", "index.json")
+                doc = json.load(open(ip, encoding="utf-8"))
+                one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
+                                                 "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
+                doc["entries"].append(one("f" * 32, "gb", "game.gb"))
+                if "import_every" in bugs:
+                    doc["entries"].append(one("f" * 31 + "e", "nes", "good.nes"))
+                json.dump(doc, open(ip, "w", encoding="utf-8"))
             print('ss "ok" "job-1"')
     elif member in ("ListJobs", "CancelJob", "ImportAvailable") and who == "ruya-platform" and "platform_jobs_denied" in bugs:
         print(denied)
@@ -5170,15 +5240,20 @@ chmod +x "$rt/bin/nsenter"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/mkfifo"; chmod +x "$rt/bin/mkfifo"
 printf '#!/bin/sh\nfor a in "$@"; do f="$a"; done\n: > "$f"\n' > "$rt/bin/ln"; chmod +x "$rt/bin/ln"
 # A bind (xdev) is one line in $rt/binds, the drive (inplace) the file $rt/mounted.
+# RUY-1745: the stick of the media folder unmounted is the file $rt/unplugged until it is mounted again (matched by
+# the folder's name: on a Windows host Devices1's fake gives the mount point in its Windows form); findmnt names its source.
 cat > "$rt/bin/mount" <<SHIMEOF
 #!/bin/sh
+case "\$*" in */media/ruya-shell/*) rm -f "$rt/unplugged"; exit 0 ;; esac
 case "\$1" in --bind) echo "\$3" >> "$rt/binds" ;; *) : > "$rt/mounted" ;; esac
 SHIMEOF
 cat > "$rt/bin/umount" <<SHIMEOF
 #!/bin/sh
+case "\$1" in */media/ruya-shell/*) : > "$rt/unplugged"; exit 0 ;; esac
 if grep -qxF "\$1" "$rt/binds" 2>/dev/null; then grep -vxF "\$1" "$rt/binds" > "$rt/binds.new"; mv "$rt/binds.new" "$rt/binds"; else rm -f "$rt/mounted"; fi
 SHIMEOF
-chmod +x "$rt/bin/mount" "$rt/bin/umount"
+printf '#!/bin/sh\necho "/dev/sdb1 vfat rw,nosuid,nodev,relatime"\n' > "$rt/bin/findmnt"
+chmod +x "$rt/bin/mount" "$rt/bin/umount" "$rt/bin/findmnt"
 printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-dbus-proxy"
 # ls of the fake /proc/<pid>/root: closed to the service's own uid (not dumpable) unless FAKE_BUG=dumpable.
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
@@ -5194,7 +5269,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log"; mkdir -p "$rt/gdrun"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/unplugged"; mkdir -p "$rt/gdrun"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
@@ -5442,16 +5517,36 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: the zip inside the zip is not opened" "PASS: the scan ends with its totals" "PASS: four entries" \
     "PASS: the scan sent no entry, progress or done of an import" "PASS: the scan left the staging folder as it was" \
     "PASS: root is not the peer" "PASS: the helper's journal line has the scan's totals" "PASS: the helper's journal names no file of the drive" \
-    "ALL CHECKS PASSED"; do
+    "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
+    "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
+    "PASS: the m3u is incomplete, named by its stem and its missing disc" "PASS: the scan staged nothing and wrote nothing of the collection" \
+    "PASS: a second Scan replaces the first" "PASS: Import of the scan with systems [gb] answers ok and a job id" \
+    "PASS: its job finished ok in its copy phase" "PASS: the index gains exactly the gb entry, nothing of the other groups" \
+    "PASS: the import took the scan" "PASS: CancelScan of the held scan is ok" "PASS: a cancelled scan is not-found" \
+    "PASS: CancelScan of a dropped scan is not-found" "PASS: the unplug drops the held scan" "PASS: the stick is mounted again" \
+    "PASS: Import of the dropped scan is not-found" "PASS: ScanFinished came once for scan-1" "PASS: ScanFinished came once for scan-2" \
+    "PASS: ScanFinished came once for scan-3" "PASS: ScanFinished came once for scan-4" "ALL CHECKS PASSED"; do
     expect_contains "roms scan: $want" "$out" "$want"
 done
 expect_lacks "roms scan: no FAIL when all is well" "$out" "FAIL"
+expect_lacks "roms scan: a stick is there, so no SKIP" "$out" "SKIP"
 [ ! -d "$rt/work/scan-drive" ] && pass "roms scan: the fixture drive is removed afterwards" || fail "roms scan: the fixture drive is left in $rt/work"
+[ -z "$(ls -A "$rt/media/ruya-shell/STICK")" ] && [ ! -e "$rt/unplugged" ] && [ ! -d "$rt/work/index-backup" ] \
+    && pass "roms scan: the stick is empty and mounted again, the real index back" || fail "roms scan: left $(ls -A "$rt/media/ruya-shell/STICK" "$rt/work" | tr '\n' ' ')"
+out="$(FAKE_BUG=no_stick roms scan)"
+expect_contains "roms scan: no stick is a SKIP of the bus part" "$out" "SKIP: Devices1 lists no mounted removable volume"
+expect_contains "roms scan: no stick still checks who may call Scan" "$out" "PASS: ruya-platform may not call Scan"
+expect_contains "roms scan: no stick still passes the helper's part" "$out" "ALL CHECKS PASSED"
 for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_discs:FAIL: the m3u of two discs is one entry, its disc count 2" \
     "scan_missing_problem:FAIL: the cue with a missing track is incomplete" "scan_missing_problem:FAIL: the scan ends with its totals" \
     "scan_games:FAIL: 5 entries, want 4" "scan_games:FAIL: the helper's journal line has the scan's totals" \
     "scan_staged:FAIL: the staging folder changed" "peer_ok:FAIL: root is not the peer" \
-    "journal_names:FAIL: the helper's journal names a file of the drive"; do
+    "journal_names:FAIL: the helper's journal names a file of the drive" \
+    "platform_scan:FAIL: ruya-platform may not call Scan" "scan_dup_missed:FAIL: the scan ended ok with exact counts" \
+    "scan_order:FAIL: its rows: nes, snes, gb" "scan_path:FAIL: the m3u is incomplete" "scan_staged_bus:FAIL: the scan changed what gamedata writes" \
+    "scan_keeps:FAIL: a second Scan replaces the first" "cancel_keeps:FAIL: a cancelled scan is not-found" \
+    "unplug_keeps:FAIL: the unplug drops the held scan" "unplug_keeps:FAIL: Import of the dropped scan is not-found" \
+    "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'" "import_every:FAIL: the index gains exactly the gb entry"; do
     out="$(FAKE_BUG="${case%%:*}" roms scan)"
     rm -rf "$rt/romstage"
     expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"

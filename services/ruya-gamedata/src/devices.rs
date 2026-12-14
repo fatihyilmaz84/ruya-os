@@ -39,22 +39,19 @@ pub async fn list_volumes(connection: &Connection) -> Result<Vec<Volume>, String
     Ok(volume::volumes_of(&records))
 }
 
-/// Whether some removable volume is importable now (`volume::available`); `false` when Devices1
-/// cannot be asked.
-pub async fn importable(connection: &Connection, media: &std::path::Path) -> bool {
-    match list_volumes(connection).await {
-        Ok(volumes) => volume::available(&volumes, media),
-        Err(_) => false,
-    }
+/// Devices1's volumes now; none when it cannot be asked (fail closed: nothing is importable and a
+/// held scan is dropped).
+pub async fn volumes_now(connection: &Connection) -> Vec<Volume> {
+    list_volumes(connection).await.unwrap_or_default()
 }
 
-/// Follow Devices1: `changed` is called (and awaited) with whether a volume is importable at the
-/// start, on every `VolumesChanged` and whenever the name gets a new owner or loses it (none:
-/// `false`). Runs as long as the connection does.
+/// Follow Devices1: `changed` is called (and awaited) with its volumes at the start, on every
+/// `VolumesChanged` and whenever the name gets a new owner or loses it (none: no volume). The
+/// caller makes of them whether a volume is importable (`volume::available`) and whether the
+/// held scan's volume is still there (`Scans::volumes`). Runs as long as the connection does.
 pub async fn follow<F: Future<Output = ()>>(
     connection: &Connection,
-    media: &std::path::Path,
-    changed: impl Fn(bool) -> F,
+    changed: impl Fn(Vec<Volume>) -> F,
 ) {
     let owner = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -77,7 +74,7 @@ pub async fn follow<F: Future<Output = ()>>(
         Ok(rule) => MessageStream::for_match_rule(rule, connection, None).await,
         Err(e) => Err(e),
     };
-    changed(importable(connection, media).await).await;
+    changed(volumes_now(connection).await).await;
     let new_owner = async {
         let mut stream = match owner {
             Ok(stream) => stream,
@@ -93,8 +90,8 @@ pub async fn follow<F: Future<Output = ()>>(
                     .map(|(_, _, new)| new.is_empty())
             });
             match gone {
-                Some(true) => changed(false).await,
-                Some(false) => changed(importable(connection, media).await).await,
+                Some(true) => changed(Vec::new()).await,
+                Some(false) => changed(volumes_now(connection).await).await,
                 None => {}
             }
         }
@@ -110,7 +107,7 @@ pub async fn follow<F: Future<Output = ()>>(
         };
         while let Some(message) = stream.next().await {
             if message.is_ok() {
-                changed(importable(connection, media).await).await;
+                changed(volumes_now(connection).await).await;
             }
         }
     };
