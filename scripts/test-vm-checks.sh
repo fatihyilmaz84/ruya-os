@@ -231,6 +231,8 @@ printf '#!/bin/sh\nexit "${FAKE_PKCHECK_RC:-0}"\n' > "$shims/pkcheck"
 printf '#!/bin/sh\nif [ "$2" = ruya-shell ]; then echo 1000; else exec /usr/bin/id "$@"; fi\n' > "$shims/id"
 chmod +x "$shims"/*
 export PATH="$shims:$PATH"
+# The real sleep, for a fixture whose check waits on a fake process (the `sleep` shim above does not wait).
+real_sleep="$(PATH="${PATH//"$shims:"/}" command -v sleep)"
 # Used by more than one section (a section reads nothing another one made, so what two share lives here):
 # the real python the fakes run under, the play check's `parse` mode and the installations list of a ListItems reply.
 realpy="$(command -v python3 2>/dev/null)"; [ -x "$shims/python3" ] && realpy="$shims/python3"
@@ -2825,8 +2827,7 @@ busctl() {
     fk_notif "${a[4]}" "${a[@]:6}"
 }
 FAKEEOF
-# The fake monitor's pause is the real sleep; the section's `sleep` is the no-op of $shims.
-real_sleep="$(PATH="${PATH//"$shims:"/}" command -v sleep)"
+# The fake monitor's pause is the real sleep (real_sleep, the prelude's); the section's `sleep` is the no-op of $shims.
 # FAKE_BUG comes from the caller's prefix. $1 = the wait_seen bound in 0.2 s tries: the good run
 # gets the real check's 5 s (it returns as soon as the line shows, so a busy host costs nothing);
 # the bug run is expected to FAIL and waits the whole bound, so it keeps a short one.
@@ -3680,7 +3681,7 @@ rm -f "$lp/off"/routes-*
 
 # The modes in the script: own ids through pkg_id (they differ from every other mode's), the cleanup, the calls
 # against Session1.xml and the profile code the other checks use.
-ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | sort | tr '\n' ',')"
+ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | LC_ALL=C sort | tr '\n' ',')"
 [ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch, launch-windows and bundled install under their own ids (launch, launchwindows, bundled)" || fail "vm-play-check.sh launch ids: '$ids'"
 grep -q 'appid="\$(pkg_id "\$appid" "\$part")"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: launch_run takes its id through pkg_id (RUY-887)" || fail "vm-play-check.sh: launch_run builds its id without pkg_id"
 [ "$(grep -c '^    launch_cleanup$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^cleanup() {/{n;p}' "$here/vm-play-check.sh")" = "    launch_cleanup" ] && pass "vm-play-check.sh: the cleanup stops the launch and gives the routes back before it uninstalls" || fail "vm-play-check.sh: cleanup does not start with launch_cleanup"
@@ -7894,6 +7895,10 @@ for t in flatpak systemctl journalctl systemd-run busctl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$mb/fake.py" "$t" > "$mb/bin/$t"; chmod +x "$mb/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$mb/bin/ldd"
+# sleep: the real one (RUY-1755). The prelude's `sleep` does not wait, so the check's `wait_file <file> <re> 3` was three
+# greps in a row, a few milliseconds: Git Bash on Windows spawns so slowly that the fake watcher had printed "watching" by
+# then, a Linux host does not (the runner, WSL: "the watchers did not start"). The check's waits are real seconds on an image.
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$mb/bin/sleep"
 printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$mb/fake.py" > "$mb/bin/date"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$mb/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$mb/bin/id"
