@@ -126,6 +126,7 @@ impl ScanSource for DiskDrive {
         Ok(Meta {
             kind: if m.is_dir() { Kind::Dir } else { Kind::File },
             bytes: m.len(),
+            size: m.len(),
             dev: 1,
             ino: 1 + path.len() as u64,
             links: 1,
@@ -183,7 +184,15 @@ fn bench(label: &str, dir: &Path, archive: &Path, data_bytes: u64) {
     let mut stage = DiskStage(dir.join("stage"));
     let mut messages: Vec<Message> = Vec::new();
     let start = Instant::now();
-    let ended = import::run(&drive, &mut stage, &mut messages, &|| start.elapsed()).expect("sink");
+    let ended = import::run(
+        &drive,
+        &common::systems(),
+        &common::every(),
+        &mut stage,
+        &mut messages,
+        &|| start.elapsed(),
+    )
+    .expect("sink");
     let took = start.elapsed();
     let Ended::Done(done) = ended else {
         panic!("{label}: the job did not finish: {ended:?}");

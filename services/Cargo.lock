@@ -1804,6 +1804,7 @@ dependencies = [
  "ruya-play-format",
  "ruya-romimport-wire",
  "ruya-seqpacket",
+ "ruya-systems",
  "ruya-users",
  "serde_json",
  "sevenz-rust2",

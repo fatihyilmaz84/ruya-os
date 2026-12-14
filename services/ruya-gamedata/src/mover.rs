@@ -9,10 +9,12 @@
 //!    that is a file the descriptor names), a disc count the members hold
 //!    (`ruya_ids::check_disc_count`, RUY-1591), every name `ruya_fs::valid_file_name`
 //!    and `ruya_ids::plain_text`, written once, every sha1 40 lowercase hex, no staged number twice
-//!    (`bad-entry`, `member-name-twice`); its system is the one the primary member's extension names
-//!    and its title the first member's file stem (`Systems::unidentified`; the first member is the
-//!    descriptor of a set), cut to `MAX_TITLE` at a character boundary; an extension that names no
-//!    system or several gives system `""`, an entry that needs a system (A11 point 6, `index.rs`);
+//!    (`bad-entry`, `member-name-twice`); its system is its group (`Systems::group`, the one rule
+//!    of ADR-048 A16 point 3: the system the primary member's extension names; `""`, an entry that
+//!    needs a system (A11 point 6, `index.rs`), for a set, a disc image or an extension several
+//!    systems list; a loose file of any other extension is `not-a-game`, which the helper should
+//!    have dropped) and its title the first member's file stem (`ruya_systems::title`; the first
+//!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate: the same system (or a new entry that needs one) and the same member sha1s as an
 //!    entry of the index or an earlier one of this job (a set by its whole list of member sha1s,
 //!    never the primary alone; a single file also when it is a member of a known set, so it is not
@@ -60,7 +62,7 @@ use crate::index::{Change, Entry, Index, Member, Shape, INDEX_FILE, MAX_TITLE};
 use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
-use ruya_systems::{display_text, Systems, Unidentified};
+use ruya_systems::{display_text, Group, Systems};
 
 /// The planned sets of the running job, in the service's state folder beside the index.
 pub const PENDING_FILE: &str = "pending.json";
@@ -78,6 +80,9 @@ pub enum Problem {
     BadEntry,
     /// Two members have one name.
     MemberNameTwice,
+    /// A loose file whose extension no system lists and that is no disc image (ADR-048 A16 point
+    /// 3, `Systems::group`): the helper never stages one, so this is a helper that broke the rule.
+    NotAGame,
     /// The same system and the same member sha1s as an entry of the collection or of this job.
     Duplicate,
     /// The index file would be larger than `MAX_INDEX`.
@@ -107,6 +112,7 @@ impl Problem {
         match self {
             Problem::BadEntry => "bad-entry",
             Problem::MemberNameTwice => "member-name-twice",
+            Problem::NotAGame => "not-a-game",
             Problem::Duplicate => "duplicate",
             Problem::IndexFull => "index-full",
             Problem::NoSpace => "no-space",
@@ -393,14 +399,13 @@ fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Pr
     if !e.members.iter().all(|m| staged.insert(m.staged)) {
         return Err(Problem::BadEntry);
     }
-    let system = match systems.unidentified(&e.members[e.primary].name) {
-        Unidentified::Under { system, .. } => system,
-        Unidentified::NeedsSystem { .. } => String::new(),
+    let first = &e.members[0].name;
+    let system = match systems.group(first, &e.members[e.primary].name) {
+        Group::System(id) => id.to_owned(),
+        Group::NeedsSystem => String::new(),
+        Group::NotAGame => return Err(Problem::NotAGame),
     };
-    let title = match systems.unidentified(&e.members[0].name) {
-        Unidentified::Under { title, .. } | Unidentified::NeedsSystem { title } => title,
-    };
-    let title = cut(&title, MAX_TITLE);
+    let title = cut(ruya_systems::title(first), MAX_TITLE);
     if !display_text(title, MAX_TITLE) {
         return Err(Problem::BadEntry);
     }
@@ -1112,8 +1117,11 @@ pub(crate) mod tests {
     const ADDED: u64 = 1_764_460_800;
 
     pub(crate) fn systems() -> Systems {
+        // The image's disc images (ADR-048 A16 point 3): a loose `.bin` is a game that needs a
+        // system.
         Systems::parse(
-            "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
+            "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
+             [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
              [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
         )
         .unwrap()
@@ -1977,6 +1985,22 @@ pub(crate) mod tests {
         let refs: Vec<(&str, &[u8])> = at_cap.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
         let full = w.stage.entry(1, &refs);
         assert_eq!(problems(&w.run(&[full]).unwrap()), ["ok"]);
+    }
+
+    /// ADR-048 A16 point 3: a loose file `Systems::group` says is no game (an extension no system
+    /// lists, none at all) is what the helper should have dropped: `not-a-game`, nothing copied.
+    /// A set is a game whatever its primary is called, and a loose file of a system is one.
+    #[test]
+    fn a_loose_file_that_is_no_game_is_refused() {
+        let mut w = World::new();
+        let readme = w.stage.entry(0, &[("README.txt", b"hello")]);
+        let bare = w.stage.entry(0, &[("Game", b"bare")]);
+        let moved = w.run(&[readme, bare]).unwrap();
+        assert_eq!(problems(&moved), ["not-a-game", "not-a-game"]);
+        assert_eq!(w.tree(), Vec::<String>::new());
+        let set = w.stage.entry(1, &[("A.cue", b"cue"), ("A.txt", b"track")]);
+        let nes = w.stage.entry(0, &[("A.nes", b"rom")]);
+        assert_eq!(problems(&w.run(&[set, nes]).unwrap()), ["ok", "ok"]);
     }
 
     /// A title is the first member's stem, cut at a character boundary (never mid-character).

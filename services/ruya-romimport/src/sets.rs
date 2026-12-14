@@ -79,6 +79,10 @@ pub struct Recognised {
     pub sets: Vec<Set>,
     pub loose: Vec<usize>,
     pub problems: Vec<(usize, Problem)>,
+    /// Of the refused sets, those refused as [`Problem::MemberMissing`]: the descriptor's index and
+    /// the names it gives that are not in the folder, in its order (a scan names them, ADR-048 A16
+    /// point 5).
+    pub incomplete: Vec<(usize, Vec<String>)>,
 }
 
 /// A name a descriptor gives, and whether it is a data track (cue, gdi).
@@ -115,12 +119,14 @@ pub fn recognise(items: &[Item]) -> Recognised {
             seen: HashSet::from([d]),
             touched: Vec::new(),
             problem: None,
+            missing: Vec::new(),
         };
         let found = build.set(d, kind);
         let Build {
             members,
             touched,
             problem,
+            missing,
             ..
         } = build;
         match (problem, found) {
@@ -141,6 +147,9 @@ pub fn recognise(items: &[Item]) -> Recognised {
                 claimed[d] = true;
                 for t in touched {
                     claimed[t] = true;
+                }
+                if problem == Problem::MemberMissing {
+                    out.incomplete.push((d, missing));
                 }
                 out.problems.push((d, problem));
             }
@@ -164,6 +173,8 @@ struct Build<'a, 'b> {
     /// The first problem met (the set is then refused; the rest is still resolved, so that all
     /// it names is claimed).
     problem: Option<Problem>,
+    /// The names it gives that are not in the folder, in its order.
+    missing: Vec<String>,
 }
 
 impl Build<'_, '_> {
@@ -252,6 +263,9 @@ impl Build<'_, '_> {
                 Some(i)
             }
             Err(p) => {
+                if p == Problem::MemberMissing {
+                    self.missing.push(name.to_owned());
+                }
                 self.note(p);
                 None
             }

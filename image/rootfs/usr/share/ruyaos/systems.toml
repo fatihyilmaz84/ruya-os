@@ -9,10 +9,17 @@
 # it has no dat to fetch. No BIOS: apps bring their own (owner decision
 # (a)). `extensions` (optional) lists the file extensions that name the system: lowercase
 # [a-z0-9]{1,8}, no dot. A file no database entry matched is imported under the one system its
-# extension names; an extension no system lists, or several do (`pbp` is the PlayStation's and the
-# PSP's), leaves it needing a system in the ROM Manager (ADR-048 A11 point 6). Disc images (cue,
-# chd, iso) name several systems, so they are not listed. The file is data: a new system is a new
-# block here.
+# extension names; one several systems list (`pbp` is the PlayStation's and the PSP's), or one in
+# `disc_images`, leaves it needing a system in the ROM Manager; a cue, gdi or m3u set is always a
+# game. A loose file with any other extension (a README.txt, a cover .jpg, a .srm save) is not a
+# game: the import never stages it (ADR-048 A11 point 6 as A16 point 3 amends it).
+# `disc_images` (the one top-level key) lists the disc images no single system owns, each one a
+# libretro core of a disc system below loads (RUY-1744): bin (a cue's tracks; PCSX2, the PC Engine
+# CD cores; also Mega Drive and Atari 2600 dumps), iso (PCSX2, PPSSPP, the PC Engine CD cores), img
+# (the PC Engine CD cores) and chd (every disc core). The file is data: a new system is a new block
+# here.
+
+disc_images = ["bin", "iso", "img", "chd"]
 
 [[system]]
 id = "nes"

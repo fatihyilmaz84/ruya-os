@@ -78,6 +78,7 @@ fn meta_of(st: &rfs::Stat) -> Meta {
     Meta {
         kind: kind_of(st.st_mode),
         bytes: wide(st.st_blocks).saturating_mul(512),
+        size: wide(st.st_size),
         dev: wide(st.st_dev),
         ino: wide(st.st_ino),
         links: wide(st.st_nlink),

@@ -353,6 +353,8 @@ fn a_zip_holding_a_set_imports_it_as_one_entry() {
         ),
         Z::file("Game/Game (Track 1).bin", t1.clone()),
         Z::file("Game/Game (Track 2).bin", bytes("zip t2", 3000)),
+        Z::file("Bonus.nes", "nes"),
+        // Not a game (ADR-048 A16 point 3): never an entry.
         Z::file("readme.txt", "hello"),
     ]);
     let mut drive = FakeDrive::new();
@@ -373,11 +375,12 @@ fn a_zip_holding_a_set_imports_it_as_one_entry() {
             (
                 "file".to_string(),
                 "roms/Game.zip".to_string(),
-                "readme.txt".to_string(),
-                names(&["readme.txt"])
+                "Bonus.nes".to_string(),
+                names(&["Bonus.nes"])
             ),
         ]
     );
+    assert_eq!(run.staged().len(), 4, "the readme is not staged");
     let set = run
         .entries()
         .into_iter()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import access manage ident clean seed seedids
+# modes: check service policy fd inplace xdev import scan access manage ident clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
@@ -54,6 +54,13 @@
 #            ruya-platform lists the nes file and the three sets (one entry each, needing a system), ListEntries
 #            the nes file; CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted
 #            and the fixture removed again
+#   scan     the helper's scan (ADR-048 A16 point 2, RUY-1744): the import's fixture drive plus a README.txt
+#            and a cover.jpg, scanned as ruya-gamedata (the request with the drive's folder alone): one
+#            SCANENTRY per entry with its group (nes for the loose file, "-" for the sets that need a system),
+#            its members and sizes, the m3u's disc count 2; the cue with a missing track INCOMPLETE by its stem
+#            and the missing file; the problems as in import; SCANDONE with 2 not games, 1 incomplete, 3
+#            problems; no import message and the staging folder unchanged; root refused; the journal line has
+#            the scan's totals and names no file of the drive
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -769,6 +776,46 @@ check_import() {
     check_import_bus
 }
 
+check_scan() {
+    local out drive since before after
+    echo "--- scan: the ROM import helper's scan (ruya-romimport@, ADR-048 A16 point 2)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    drive="$work/scan-drive"
+    rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$work" "$drive"
+    import_drive "$drive" || { bad "cannot make the fixture drive"; return; }
+    # Two files that are no game (A16 point 3): counted, never an entry, never a problem.
+    printf 'read me\n' > "$drive/README.txt"; printf 'jpg' > "$drive/cover.jpg"; chmod 0644 "$drive/README.txt" "$drive/cover.jpg"
+    before="$(ls -A "$romstage" 2>&1 | tr -d '\r' | sort)"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(SCANENTRY|INCOMPLETE|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the loose file is one entry of its system, its size from the drive" "$out" '^SCANENTRY file group=nes members=1 discs=1 bytes=256 names=good\.nes$'
+    expect "the cue and its three tracks are one entry that needs a system" "$out" \
+        '^SCANENTRY cue group=- members=4 discs=1 bytes=[0-9]+ names=Game\.cue,Game \(Track 1\)\.bin,Game \(Track 2\)\.bin,Game \(Track 3\)\.bin$'
+    expect "the m3u of two discs is one entry, its disc count 2" "$out" \
+        '^SCANENTRY m3u group=- members=5 discs=2 bytes=[0-9]+ names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin$'
+    expect "the zip's cue set is one entry, read from its header and its descriptor" "$out" '^SCANENTRY cue group=- members=2 discs=1 bytes=[0-9]+ names=Set\.cue,Set\.bin$'
+    expect "the cue with a missing track is incomplete, named by its stem and the missing file" "$out" '^INCOMPLETE title=Missing missing=Missing\.bin$'
+    expect "the symlink is refused, never followed" "$out" '^PROBLEM link-or-device path=link\.nes inner=$'
+    expect "the zip's ../ entry is refused" "$out" '^PROBLEM unsafe-path path=zip/Set\.zip inner=\.\./evil\.nes$'
+    expect "the zip inside the zip is not opened" "$out" '^PROBLEM nested-archive path=zip/Set\.zip inner=inner\.zip$'
+    expect "the scan ends with its totals: two files no game, one set incomplete, three problems" "$out" \
+        '^SCANDONE files=[0-9]+ folders=[0-9]+ not_games=2 incomplete=1 problems=3$'
+    if [ "$(echo "$out" | grep -c '^SCANENTRY')" = 4 ]; then pass "four entries, no set member and no file that is no game among them"
+    else bad "$(echo "$out" | grep -c '^SCANENTRY') entries, want 4"; fi
+    if echo "$out" | grep -qE '^(ENTRY|PROGRESS|DONE|STAGED) '; then bad "the scan imported: '$(echo "$out" | grep -E '^(ENTRY|PROGRESS|DONE|STAGED) ' | head -1)'"
+    else pass "the scan sent no entry, progress or done of an import"; fi
+    after="$(ls -A "$romstage" 2>&1 | tr -d '\r' | sort)"
+    if [ "$before" = "$after" ]; then pass "the scan left the staging folder as it was"; else bad "the staging folder changed: '$(echo "$after" | tr '\n' ' ')'"; fi
+    out="$(python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
+    expect "root is not the peer" "$out" '^REFUSED not-the-peer$'
+    out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    expect "the helper's journal line has the scan's totals" "$out" '^ruya-romimport: scanned: [0-9]+ files, [0-9]+ folders, 2 not games, 1 incomplete, 3 problems$'
+    if echo "$out" | grep -qE 'good\.nes|Game|Set\.zip|Missing|README'; then bad "the helper's journal names a file of the drive: '$(echo "$out" | grep -E 'good|Game|Set|Missing|README' | head -1)'"
+    else pass "the helper's journal names no file of the drive"; fi
+    rm -rf "$drive"
+}
+
 # The JSON of `busctl --json=short` on stdin, read by python3 (busctl's own text is not split safely); one
 # small program per question, its arguments after it.
 bus_json() { python3 -I -c "$1" "${@:2}" 2>&1 | tr -d '\r'; }
@@ -944,8 +991,8 @@ case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|access|manage|ident) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|access|manage|ident|clean|seed|seedids]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -953,6 +1000,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = inplace ] && check_inplace
 [ "$mode" = check ] || [ "$mode" = xdev ] && check_xdev
 [ "$mode" = check ] || [ "$mode" = import ] && check_import
+[ "$mode" = check ] || [ "$mode" = scan ] && check_scan
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident

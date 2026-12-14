@@ -16,8 +16,14 @@
 //! extensions = ["nes"]   # optional: lowercase [a-z0-9]{1,8}, each once per system
 //! ```
 //!
-//! An extension may be listed under several systems (`pbp` names the PlayStation and the PSP);
-//! `Systems::unidentified` is the rule for a file no database entry matched.
+//! An extension may be listed under several systems (`pbp` names the PlayStation and the PSP).
+//! The file's one top-level key, `disc_images` (ADR-048 A16 point 3), lists the extensions of the
+//! disc images no single system owns (`["bin", "iso", "img", "chd"]`).
+//!
+//! [`Systems::group`] is the one rule for what an entry is to the collection (A16 point 3, which
+//! amends A11 point 6): a system id, a game that needs a system, or not a game. The import
+//! helper's scan and staging filter and `ruya-gamedata`'s mover call it; [`title`] is an entry's
+//! title when no database entry matched it.
 
 use std::path::Path;
 
@@ -79,22 +85,56 @@ impl DatSet {
     }
 }
 
-/// What to do with a file no database entry matched (ADR-048 A11 point 6).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unidentified {
-    /// Imported as unidentified under the one system its extension names.
-    Under { system: String, title: String },
-    /// Its extension names no system, or several: listed in the ROM Manager as needing a system.
-    NeedsSystem { title: String },
+/// What an entry is to the collection (ADR-048 A16 point 3, amending A11 point 6), as
+/// [`Systems::group`] decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group<'a> {
+    /// A game of the one system its extension names (an unidentified one is imported there).
+    System(&'a str),
+    /// A game whose system the player gives in the ROM Manager: a disc image, an extension several
+    /// systems list, or a set whose primary member names no single system. Its index `system` is
+    /// `""`.
+    NeedsSystem,
+    /// A loose file (on the drive or in an archive) whose extension no system lists and that is no
+    /// disc image (a `README.txt`, a `.jpg`, a `.srm` save): never staged, never an entry, only
+    /// counted.
+    NotAGame,
 }
 
-/// The systems, in the file's order.
+impl<'a> Group<'a> {
+    /// The group as the wire and the index write it: a system id, `""` for a game that needs a
+    /// system, `None` for not a game.
+    pub fn id(self) -> Option<&'a str> {
+        match self {
+            Group::System(id) => Some(id),
+            Group::NeedsSystem => Some(""),
+            Group::NotAGame => None,
+        }
+    }
+}
+
+/// The title of an entry no database entry matched (ADR-048 A11 point 6): the file stem of its
+/// first member (a set's descriptor), the name without its last extension. A name that only starts
+/// with a dot (`.nes`) is its own stem.
+pub fn title(file_name: &str) -> &str {
+    match file_name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => file_name,
+    }
+}
+
+/// The systems, in the file's order, and the disc-image extensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Systems(Vec<System>);
+pub struct Systems {
+    systems: Vec<System>,
+    disc_images: Vec<String>,
+}
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // the file: [[system]] blocks only
+#[serde(deny_unknown_fields)] // the file: `disc_images` and [[system]] blocks only
 struct FileDoc {
+    #[serde(default)]
+    disc_images: Vec<String>,
     #[serde(default)]
     system: Vec<SystemDoc>,
 }
@@ -129,10 +169,11 @@ pub fn display_text(text: &str, max: usize) -> bool {
 
 impl Systems {
     /// The systems of the text of a systems file; every rule broken is the error: larger than
-    /// `MAX_SYSTEMS_FILE`, not TOML, a key that is not `id`, `name`, `libretro` or `extensions`, an id outside
+    /// `MAX_SYSTEMS_FILE`, not TOML, a top-level key that is not `disc_images` or `system`, a
+    /// system key that is not `id`, `name`, `libretro`, `extensions` or `dat`, an id outside
     /// `ruya_ids::valid_system_id` (so also `all` and `manage`), an id written twice, a name that is
-    /// not `display_text`, an extension outside `valid_extension` or listed twice by one system, or no
-    /// system at all.
+    /// not `display_text`, an extension outside `valid_extension` or listed twice by one system or in
+    /// `disc_images`, or no system at all.
     pub fn parse(text: &str) -> Result<Systems, String> {
         if text.len() > MAX_SYSTEMS_FILE {
             return Err(format!(
@@ -185,7 +226,22 @@ impl Systems {
         if systems.is_empty() {
             return Err("names no system".into());
         }
-        Ok(Systems(systems))
+        for (n, ext) in doc.disc_images.iter().enumerate() {
+            if !valid_extension(ext) {
+                return Err(format!(
+                    "disc_images: the extension {ext:?} is not [a-z0-9]{{1,{MAX_EXTENSION}}}"
+                ));
+            }
+            if doc.disc_images[..n].contains(ext) {
+                return Err(format!(
+                    "disc_images: the extension {ext:?} is written twice"
+                ));
+            }
+        }
+        Ok(Systems {
+            systems,
+            disc_images: doc.disc_images,
+        })
     }
 
     /// The systems file at `path` (a regular file, never through a link, at most
@@ -203,7 +259,12 @@ impl Systems {
     }
 
     pub fn list(&self) -> &[System] {
-        &self.0
+        &self.systems
+    }
+
+    /// The file's `disc_images`, in its order.
+    pub fn disc_images(&self) -> &[String] {
+        &self.disc_images
     }
 
     /// True when `id` is one of the systems.
@@ -213,7 +274,7 @@ impl Systems {
 
     /// The system of `id`, if it is one of the systems.
     pub fn get(&self, id: &str) -> Option<&System> {
-        self.0.iter().find(|s| s.id == id)
+        self.systems.iter().find(|s| s.id == id)
     }
 
     /// The systems an app says it plays, from its AppStream metainfo
@@ -239,28 +300,32 @@ impl Systems {
 
     /// The systems that list `ext` (lowercase, without the dot), in the file's order.
     pub fn for_extension(&self, ext: &str) -> Vec<&System> {
-        self.0
+        self.systems
             .iter()
             .filter(|s| s.extensions.iter().any(|e| e == ext))
             .collect()
     }
 
-    /// The rule for a file that matched no database entry (ADR-048 A11 point 6): its title is its
-    /// file stem (the name without its last extension); its system is the one its extension (any
-    /// case) names. No extension, an extension no system lists and one several list all give
-    /// `NeedsSystem`. A name that only starts with a dot (`.nes`) has no extension.
-    pub fn unidentified(&self, file_name: &str) -> Unidentified {
-        let (title, ext) = match file_name.rsplit_once('.') {
-            Some((stem, ext)) if !stem.is_empty() => (stem, ext.to_ascii_lowercase()),
-            _ => (file_name, String::new()),
-        };
-        let title = title.to_owned();
-        match self.for_extension(&ext)[..] {
-            [only] => Unidentified::Under {
-                system: only.id.clone(),
-                title,
-            },
-            _ => Unidentified::NeedsSystem { title },
+    /// The one rule for an entry's group (ADR-048 A16 point 3, amending A11 point 6), given its
+    /// first member's name and its primary member's (a loose file is both). The system is the one
+    /// the primary's extension (any case, `ruya_ids::extension`) names. Otherwise a set (its
+    /// first member a cue, gdi or m3u: `ruya_ids::set_kind`) is always a game, and so is a file
+    /// whose extension several systems list or that `disc_images` names: they need a system.
+    /// Anything else (another extension, none at all) is not a game. No allocation: the import
+    /// helper asks it for every file of a drive.
+    pub fn group(&self, first: &str, primary: &str) -> Group<'_> {
+        let ext = ruya_ids::extension(primary);
+        let ext = ext.as_deref().unwrap_or("");
+        let mut listing = self
+            .systems
+            .iter()
+            .filter(|s| s.extensions.iter().any(|e| e == ext));
+        match (listing.next(), listing.next()) {
+            (Some(only), None) => Group::System(&only.id),
+            (Some(_), Some(_)) => Group::NeedsSystem,
+            (None, _) if ruya_ids::set_kind(first).is_some() => Group::NeedsSystem,
+            (None, _) if self.disc_images.iter().any(|d| d == ext) => Group::NeedsSystem,
+            (None, _) => Group::NotAGame,
         }
     }
 }
@@ -495,57 +560,162 @@ extensions = {ext}
         assert!(s.for_extension("zip").is_empty());
     }
 
-    fn under(system: &str, title: &str) -> Unidentified {
-        Unidentified::Under {
-            system: system.into(),
-            title: title.into(),
-        }
+    /// A loose file's group and title (its first member and its primary are the file).
+    fn loose<'a>(s: &'a Systems, name: &'a str) -> (Group<'a>, &'a str) {
+        (s.group(name, name), title(name))
     }
 
-    fn needs(title: &str) -> Unidentified {
-        Unidentified::NeedsSystem {
-            title: title.into(),
-        }
-    }
-
-    /// ADR-048 A11 point 6: the one system the extension names, the file stem as the title; no
-    /// system or several: it needs a system.
+    /// ADR-048 A11 point 6 as A16 point 3 amends it: the one system the extension names, the file
+    /// stem as the title; several systems or a disc image: it needs a system; an extension nobody
+    /// lists, or none at all: not a game.
     #[test]
     fn an_unidentified_file_goes_under_the_one_system_its_extension_names() {
-        let s = with_extensions(&[
+        let mut s = with_extensions(&[
             ("nes", r#"["nes"]"#),
             ("psx", r#"["pbp"]"#),
             ("psp", r#"["pbp", "cso"]"#),
             ("gb", "[]"),
         ]);
+        s.disc_images = vec!["chd".into()];
+        let system = Group::System;
         assert_eq!(
-            s.unidentified("Super Game (USA).nes"),
-            under("nes", "Super Game (USA)")
+            loose(&s, "Super Game (USA).nes"),
+            (system("nes"), "Super Game (USA)")
         );
         // The extension is read in any case; only the last one counts, the rest is the title.
-        assert_eq!(s.unidentified("a.b.NES"), under("nes", "a.b"));
-        assert_eq!(s.unidentified("Game.cso"), under("psp", "Game"));
-        // Several systems name pbp, none names zip or gb: it needs a system, and keeps its stem.
-        assert_eq!(s.unidentified("Game.pbp"), needs("Game"));
-        assert_eq!(s.unidentified("Game.zip"), needs("Game"));
-        assert_eq!(s.unidentified("Game.gb"), needs("Game"));
+        assert_eq!(loose(&s, "a.b.NES"), (system("nes"), "a.b"));
+        assert_eq!(loose(&s, "Game.cso"), (system("psp"), "Game"));
+        // Several systems name pbp, and chd is a disc image: it needs a system, and keeps its stem.
+        assert_eq!(loose(&s, "Game.pbp"), (Group::NeedsSystem, "Game"));
+        assert_eq!(loose(&s, "Game.CHD"), (Group::NeedsSystem, "Game"));
+        // None names zip or gb: not a game.
+        assert_eq!(loose(&s, "Game.zip"), (Group::NotAGame, "Game"));
+        assert_eq!(loose(&s, "Game.gb"), (Group::NotAGame, "Game"));
         // No extension, a name that only starts with a dot, and an extension beyond the grammar.
-        assert_eq!(s.unidentified("Game"), needs("Game"));
-        assert_eq!(s.unidentified(".nes"), needs(".nes"));
-        assert_eq!(s.unidentified("Game."), needs("Game"));
-        assert_eq!(s.unidentified("Game.nes-old"), needs("Game"));
+        assert_eq!(loose(&s, "Game"), (Group::NotAGame, "Game"));
+        assert_eq!(loose(&s, ".nes"), (Group::NotAGame, ".nes"));
+        assert_eq!(loose(&s, "Game."), (Group::NotAGame, "Game"));
+        assert_eq!(loose(&s, "Game.nes-old"), (Group::NotAGame, "Game"));
+        assert_eq!(Group::System("nes").id(), Some("nes"));
+        assert_eq!(Group::NeedsSystem.id(), Some(""));
+        assert_eq!(Group::NotAGame.id(), None);
+    }
+
+    /// A16 point 3: a set (its first member a cue, gdi or m3u) is always a game, of the system its
+    /// primary member's extension names, else one that needs a system.
+    #[test]
+    fn a_set_is_always_a_game_of_its_primary_members_system() {
+        let s = with_extensions(&[("dreamcast", r#"["gdi", "cdi"]"#), ("nes", r#"["nes"]"#)]);
+        assert_eq!(
+            s.group("Game.cue", "Game (Track 1).bin"),
+            Group::NeedsSystem
+        );
+        assert_eq!(s.group("Game.GDI", "track03.bin"), Group::NeedsSystem);
+        assert_eq!(s.group("Game.m3u", "Game (Disc 1).iso"), Group::NeedsSystem);
+        // A primary of no known kind does not make the set no game.
+        assert_eq!(s.group("Game.cue", "Game.txt"), Group::NeedsSystem);
+        assert_eq!(
+            s.group("Game.m3u", "Disc 1.cdi"),
+            Group::System("dreamcast")
+        );
+        // The same names loose: the descriptor alone is a set's first member, a .txt is no game.
+        assert_eq!(s.group("Game.txt", "Game.txt"), Group::NotAGame);
+        assert_eq!(
+            s.group("x.bin", "x.bin"),
+            Group::NotAGame,
+            "no disc_images here"
+        );
     }
 
     #[test]
     fn the_image_file_names_an_extension_for_nes_and_leaves_pbp_ambiguous() {
         let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
         let s = Systems::parse(text).unwrap();
-        assert_eq!(s.unidentified("Zelda.nes"), under("nes", "Zelda"));
-        assert_eq!(s.unidentified("Zelda.sfc"), under("snes", "Zelda"));
-        assert_eq!(s.unidentified("Game.pbp"), needs("Game"));
+        assert_eq!(loose(&s, "Zelda.nes"), (Group::System("nes"), "Zelda"));
+        assert_eq!(loose(&s, "Zelda.sfc"), (Group::System("snes"), "Zelda"));
+        assert_eq!(loose(&s, "Game.pbp"), (Group::NeedsSystem, "Game"));
         // RUY-1315: the first-party CHIP-8 sample's system, the one that names `.ch8`.
-        assert_eq!(s.unidentified("Zelda.ch8"), under("chip8", "Zelda"));
+        assert_eq!(loose(&s, "Zelda.ch8"), (Group::System("chip8"), "Zelda"));
         assert_eq!(s.for_extension("ch8").len(), 1);
+    }
+
+    /// ADR-048 A16 point 3 and 11 over the image's own file: what a drive's other files are (a
+    /// readme, a cover, a save: not games), what a disc image is (it needs a system) and that a set
+    /// is a game whatever its tracks are called.
+    #[test]
+    fn the_image_files_groups_tell_games_from_the_rest() {
+        let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
+        let s = Systems::parse(text).unwrap();
+        assert_eq!(s.disc_images(), ["bin", "iso", "img", "chd"]);
+        for name in [
+            "README.txt",
+            "cover.jpg",
+            "Zelda.srm",
+            "Game.sav",
+            "notes.pdf",
+            "Thumbs.db",
+            "Game",
+        ] {
+            assert_eq!(s.group(name, name), Group::NotAGame, "{name}");
+        }
+        for name in [
+            "Game.cue", "Game.iso", "Game.chd", "Game.bin", "Game.img", "Game.pbp",
+        ] {
+            assert_eq!(s.group(name, name), Group::NeedsSystem, "{name}");
+        }
+        // Sets: a cue with its bin, a gdi with its raw track, an m3u of chds: games.
+        assert_eq!(
+            s.group("Game.cue", "Game (Track 1).bin"),
+            Group::NeedsSystem
+        );
+        assert_eq!(s.group("Game.gdi", "track03.raw"), Group::NeedsSystem);
+        assert_eq!(s.group("Game.m3u", "Game (Disc 1).chd"), Group::NeedsSystem);
+        assert_eq!(
+            s.group("Game.m3u", "Game (Disc 1).cdi"),
+            Group::System("dreamcast")
+        );
+        // Every extension a system lists is a game of that system, or needs one when shared.
+        for system in s.list() {
+            for ext in &system.extensions {
+                let name = format!("x.{ext}");
+                let want = if s.for_extension(ext).len() == 1 {
+                    Group::System(&system.id)
+                } else {
+                    Group::NeedsSystem
+                };
+                assert_eq!(s.group(&name, &name), want, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn disc_images_are_read_and_checked() {
+        let s =
+            Systems::parse(&format!("disc_images = [\"iso\", \"chd\"]\n{}", one("ps2"))).unwrap();
+        assert_eq!(s.disc_images(), ["iso", "chd"]);
+        assert!(Systems::parse(&one("ps2"))
+            .unwrap()
+            .disc_images()
+            .is_empty());
+        for (bad, why) in [
+            ("[\"ISO\"]", "is not [a-z0-9]"),
+            ("[\".iso\"]", "is not [a-z0-9]"),
+            ("[\"\"]", "is not [a-z0-9]"),
+            ("[\"iso\", \"iso\"]", "written twice"),
+        ] {
+            let err = Systems::parse(&format!("disc_images = {bad}\n{}", one("ps2"))).unwrap_err();
+            assert!(err.contains(why), "{bad}: {err}");
+        }
+        assert!(Systems::parse(&format!("disc_images = \"iso\"\n{}", one("ps2"))).is_err());
+    }
+
+    #[test]
+    fn the_title_is_the_file_stem() {
+        assert_eq!(title("Game (Disc 1).cue"), "Game (Disc 1)");
+        assert_eq!(title("a.b.NES"), "a.b");
+        assert_eq!(title("Game"), "Game");
+        assert_eq!(title(".nes"), ".nes");
+        assert_eq!(title("Game."), "Game");
     }
 
     /// ADR-048 A13.2: an app's `x-ruya-systems` value. Known ids in the value's order, once each;

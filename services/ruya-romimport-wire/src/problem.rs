@@ -131,11 +131,15 @@ codes! {
 codes! {
     /// Why a connection got no import at all.
     Refusal {
-        /// Not one request of the wire's size with exactly two folder descriptors.
+        /// Not one request of the wire's grammar with exactly its folder descriptors (two for an
+        /// import, one for a scan), or an import that names a group systems.toml does not.
         BadRequest = 1, "bad-request";
         /// The peer (`SO_PEERCRED`) is not the `ruya-gamedata` user (root is refused too), or
         /// that user does not exist: nothing was received.
         NotThePeer = 2, "not-the-peer";
+        /// The helper could not read `/usr/share/ruyaos/systems.toml` (through `ruya-systems`),
+        /// which decides what is a game (ADR-048 A16 point 3): nothing of the drive was read.
+        NoSystems = 3, "no-systems";
     }
 }
 

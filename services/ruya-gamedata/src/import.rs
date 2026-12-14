@@ -7,12 +7,13 @@
 //! 2. **The helper** (phase `scan`): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
-//!    `ruya-romimport`'s socket is made and the request `[1, 1]` sent with two descriptors, the
-//!    drive's folder and the job's (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its
-//!    messages until `done` or `failed`: each `problem` counted on the job, `progress` its
-//!    `bytes_done`, each `entry` a set for the mover. A connection that ends after an `archive`
-//!    message without `done` or `failed` is `bad-archive`; one that ends otherwise, breaks the
-//!    wire, refuses or stops answering for [`WAIT`] is `helper-failed`.
+//!    `ruya-romimport`'s socket is made and the request (wire version 2: an import of every group;
+//!    the scan's chosen groups are RUY-1745's) sent with two descriptors, the drive's folder and the
+//!    job's (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
+//!    `failed`: each `problem` counted on the job, `progress` its `bytes_done`, each `entry` a set
+//!    for the mover. A connection that ends after an `archive` message without `done` or `failed`
+//!    is `bad-archive`; one that ends otherwise, breaks the wire (a scan's message included),
+//!    refuses or stops answering for [`WAIT`] is `helper-failed`.
 //! 3. **The mover** (phase `copy`): `mover::import` copies the sets in under the changes' lock and
 //!    writes the index once; each refused set's problem is counted on the job, the added ids go
 //!    out in `EntriesChanged`.
@@ -127,6 +128,9 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
             Ok(Message::Done(_)) => break Ending::Done,
             Ok(Message::Failed(failure)) => break Ending::Failed(failure),
             Ok(Message::Refused(refusal)) => break Ending::Refused(refusal),
+            Ok(Message::ScanEntry(_) | Message::ScanIncomplete(_) | Message::ScanDone(_)) => {
+                break Ending::Broken("a scan's message in an import".to_owned())
+            }
             Err(e) => break Ending::Broken(format!("the reply broke the wire: {}", e.0)),
         }
     };
@@ -298,7 +302,7 @@ impl ImportIo for HelperRun {
         })));
         ruya_seqpacket::send_with_fds(
             sock.as_fd(),
-            &wire::encode_request(),
+            &wire::encode_request(&wire::Request::Import(wire::Wanted::Every)),
             &[self.drive.as_fd(), folder.as_fd()],
         )?;
         Ok(crate::helper::Connection(sock))
@@ -538,8 +542,12 @@ mod tests {
                 Ending::Refused(Refusal::NotThePeer),
             ),
             (
-                vec![Ok(vec![1, 99])],
+                vec![Ok(vec![wire::VERSION, 99])],
                 Ending::Broken("the reply broke the wire: unknown kind".into()),
+            ),
+            (
+                vec![msg(&Message::ScanDone(wire::ScanDone::default()))],
+                Ending::Broken("a scan's message in an import".into()),
             ),
             (
                 vec![Err(io::Error::new(io::ErrorKind::WouldBlock, "timed out"))],

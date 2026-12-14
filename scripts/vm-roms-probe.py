@@ -8,12 +8,16 @@ type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.s
                     to that user
   gd-call <socket> <member>   one call without arguments to GameData1 over the bus at <socket> ("-" for
                     the system bus): prints CALL ok or CALL <error name>
-  romimport <drive> <job>   one import job of the ROM import helper (RUY-1309, ADR-048 A11 point 4), as
-                    ruya-gamedata does it: makes <job> (2770), sends the request with the drive's and the
-                    job's folder descriptors to /run/ruya-romimport.sock and prints each message
-                    (PROBLEM, ARCHIVE, PROGRESS, ENTRY, DONE, FAILED, REFUSED; the wire of
-                    services/ruya-romimport/src/wire.rs), then STAGED <name> <mode> <user> <group> <size>
+  romimport <drive> <job> [<group>...]   one import job of the ROM import helper (RUY-1309, ADR-048 A11
+                    point 4), as ruya-gamedata does it: makes <job> (2770), sends the request (every group, or
+                    only the groups given, "-" for the entries that need a system; ADR-048 A16 point 6) with
+                    the drive's and the job's folder descriptors to /run/ruya-romimport.sock and prints each
+                    message (PROBLEM, ARCHIVE, PROGRESS, ENTRY, DONE, FAILED, REFUSED; the wire of
+                    services/ruya-romimport-wire/src/wire.rs), then STAGED <name> <mode> <user> <group> <size>
                     for each file the job left in <job>; CONNECT <errno> when the socket refuses the caller
+  romscan <drive>   one scan of the ROM import helper (ADR-048 A16 point 2): the request with the drive's
+                    folder alone; prints each message (PROBLEM, ARCHIVE, SCANENTRY, INCOMPLETE, SCANDONE,
+                    FAILED, REFUSED)
 Roles of vm-roms-check.sh access (RUY-1449, ADR-048 A11.4 and A11.5), each as the caller's own user:
   media-list <dir>   LIST ok <n names> or LIST <errno>: whether the caller may list the folder
   media-open <dir> <file>   opens <dir> with O_DIRECTORY|O_NOFOLLOW, then <file> in it by descriptor:
@@ -534,9 +538,10 @@ def role_gd_call(sock, member):
         print(f"CALL failed {type(e).__name__}: {e}")
 
 
-# The ROM import helper's wire (services/ruya-romimport/src/wire.rs) and its codes
-# (services/ruya-romimport/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds these
-# tables to the crate's).
+# The ROM import helper's wire, version 2 (services/ruya-romimport-wire/src/wire.rs) and its codes
+# (services/ruya-romimport-wire/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds
+# these tables and the version to the crate's).
+ROMIMPORT_VERSION = 2
 ROMIMPORT_SOCKET = "/run/ruya-romimport.sock"
 PROBLEMS = {
     1: "unreadable",
@@ -577,6 +582,7 @@ FAILURES = {
 REFUSALS = {
     1: "bad-request",
     2: "not-the-peer",
+    3: "no-systems",
 }
 ENTRY_KINDS = {0: "file", 1: "cue", 2: "gdi", 3: "m3u"}
 
@@ -607,7 +613,7 @@ class Wire:
 def romimport_line(msg):
     """The probe's line for one message, and whether it ends the connection."""
     w = Wire(msg)
-    if w.u8() != 1:
+    if w.u8() != ROMIMPORT_VERSION:
         return "BADWIRE version", True
     kind = w.u8()
     if kind == 1:
@@ -639,25 +645,49 @@ def romimport_line(msg):
     if kind == 7:
         code = w.u8()
         return f"REFUSED {REFUSALS.get(code, code)}", True
+    if kind == 8:
+        group = w.str() or "-"
+        ek = ENTRY_KINDS.get(w.u8(), "?")
+        discs, count = w.num("H", 2), w.num("H", 2)
+        members = [(w.str(), w.num("Q", 8)) for _ in range(count)]
+        names = ",".join(m[0] for m in members)
+        size = sum(m[1] for m in members)
+        return f"SCANENTRY {ek} group={group} members={count} discs={discs} bytes={size} names={names}", False
+    if kind == 9:
+        title = w.str()
+        missing = [w.str() for _ in range(w.u8())]
+        return f"INCOMPLETE title={title} missing={','.join(missing)}", False
+    if kind == 10:
+        files, folders, not_games, incomplete, problems = (w.num("I", 4) for _ in range(5))
+        return f"SCANDONE files={files} folders={folders} not_games={not_games} incomplete={incomplete} problems={problems}", True
     return f"BADWIRE kind {kind}", True
 
 
-def role_romimport(drive, job):
-    import grp
-    import pwd
-    os.mkdir(job, 0o2770)
-    os.chmod(job, 0o2770)
-    dfd = os.open(drive, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    jfd = os.open(job, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def romimport_request(op, groups=None):
+    """The request bytes: an import of every group, of the groups given ("-" is ""), or a scan."""
+    if op == "scan":
+        return bytes([ROMIMPORT_VERSION, 2])
+    if not groups:
+        return bytes([ROMIMPORT_VERSION, 1, 0])
+    out = bytearray([ROMIMPORT_VERSION, 1, 1, len(groups)])
+    for g in groups:
+        b = b"" if g == "-" else g.encode()
+        out += struct.pack("<H", len(b)) + b
+    return bytes(out)
+
+
+def romimport_talk(request, fds):
+    """Send one request with its descriptors and print every message until the last; False when the
+    socket refused the caller."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     try:
         s.connect(ROMIMPORT_SOCKET)
     except OSError as e:
         print(f"CONNECT {errno.errorcode.get(e.errno, e.errno)}")
-        return
-    socket.send_fds(s, [bytes([1, 1])], [dfd, jfd])
-    os.close(dfd)
-    os.close(jfd)
+        return False
+    socket.send_fds(s, [request], fds)
+    for fd in fds:
+        os.close(fd)
     s.settimeout(600)
     while True:
         msg = s.recv(65536)
@@ -669,6 +699,23 @@ def role_romimport(drive, job):
         if last:
             break
     s.close()
+    return True
+
+
+def role_romscan(drive):
+    dfd = os.open(drive, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    romimport_talk(romimport_request("scan"), [dfd])
+
+
+def role_romimport(drive, job, groups=None):
+    import grp
+    import pwd
+    os.mkdir(job, 0o2770)
+    os.chmod(job, 0o2770)
+    dfd = os.open(drive, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    jfd = os.open(job, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if not romimport_talk(romimport_request("import", groups), [dfd, jfd]):
+        return
     for name in sorted(os.listdir(job), key=lambda n: (len(n), n)):
         st = os.lstat(os.path.join(job, name))
         user = pwd.getpwuid(st.st_uid).pw_name
@@ -787,7 +834,9 @@ def main(a):
     elif a[0] == "stage-read":
         role_stage_read(a[1], a[2])
     elif a[0] == "romimport":
-        role_romimport(a[1], a[2])
+        role_romimport(a[1], a[2], a[3:])
+    elif a[0] == "romscan":
+        role_romscan(a[1])
     elif a[0] == "romfetch":
         role_romfetch(a[1])
     elif a[0] == "gd-open":
