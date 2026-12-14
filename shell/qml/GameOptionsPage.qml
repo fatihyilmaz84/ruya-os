@@ -14,7 +14,7 @@ import RuyaShell
 //     - a game with two or more installations: which one Play uses (InstallationChoice), read from Library.items (no
 //       call). While any of its installations runs or closes the row is dimmed and Accept says why: the game must not
 //       change under a running instance (the Shell's rule, read through Page.itemRunState); the hint bar then names
-//       no A (a dimmed row shows Back only, SettingControl.shownHints, RUY-1709).
+//       no A (a dimmed row shows Back only, ControlState.resolveHints, ADR-054).
 //  - Compatibility (a .play game Play starts from its .play copy, with a runner or a refusal): the stored runner
 //    choice's word (one Library1 RunnerChoice call while the row shows); Accept opens the Compatibility page.
 // Back (or Left) returns to the page below, whose focus is back on the button that opened this one (from the Store or

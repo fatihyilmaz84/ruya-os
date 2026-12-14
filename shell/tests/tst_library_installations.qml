@@ -180,9 +180,9 @@ Item {
             tryCompare(picker(), "opacity", 1)
         }
 
-        // What the options page's hint bar shows now, "accept Change|back Back".
+        // What the options page's hint bar shows now, "accept Change|back Back": the Shell's, after the one resolver (ADR-054).
         function pageHints() {
-            return optionsPage().hints.map(h => h.action + " " + h.text).join("|")
+            return tc.shell.hintList.map(h => h.action + " " + h.text).join("|")
         }
 
         function pickerHints() {

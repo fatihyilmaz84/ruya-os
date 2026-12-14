@@ -13,10 +13,10 @@ FocusScope {
     property real u: 1
 
     // What the buttons do while this pane has focus (the hint bar, T-158): a list of
-    // { button, text }. By default the focused row's own (`SettingControl.shownHints`: its `hints` by kind, RUY-512, but
-    // Back only while the row is dimmed, RUY-1709); a pane that sets `hints:` itself still wins (a pane with nothing to
-    // select sets `hints: [{ action: "back", text: qsTr("Back") }]`; a pane with dimmed rows leaves the hints to its rows).
-    property var hints: focusedRow ? focusedRow.shownHints
+    // { button, text }. By default the focused row's own (`SettingControl.hints`, by kind, RUY-512); a pane that sets
+    // `hints:` itself still wins (a pane with nothing to select sets `hints: [{ action: "back", text: qsTr("Back") }]`).
+    // A dimmed row names no A: the hint bar's resolver drops it (ControlState.resolveHints, ADR-054), so a pane never filters.
+    property var hints: focusedRow ? focusedRow.hints
                        : focusableCount > 0 ? [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Back") }]
                        : [{ action: "back", text: qsTr("Back") }]
 

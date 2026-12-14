@@ -1,5 +1,7 @@
 #include "DBusPlatformBackend.h"
 
+#include "DBusValues.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -15,13 +17,7 @@ QDBusConnection chooseBus()
                                                                           : QDBusConnection::systemBus();
 }
 
-// The status string of a reply, or "failed" for an error or a reply of the wrong shape.
-QString statusOf(const QDBusMessage &reply, int arguments)
-{
-    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != arguments)
-        return QStringLiteral("failed");
-    return reply.arguments().constFirst().toString();
-}
+using ruya::dbus::statusOf;
 
 // a(ssb): (key, default, admin only)
 QList<CapabilityInfo> parseCapabilities(const QDBusArgument &arg)
@@ -54,12 +50,16 @@ QList<PermissionInfo> parsePermissions(const QDBusArgument &arg)
     arg.endArray();
     return out;
 }
+
 } // namespace
 
 DBusPlatformBackend::DBusPlatformBackend(QObject *parent)
     : PlatformBackend(parent)
     , m_bus(chooseBus())
 {
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ManageRequested"), this,
+                  SLOT(onManageRequested(QString, QString, QString, QString, QVariantMap)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("ManageClosed"), this, SIGNAL(manageClosed(QString)));
 }
 
 void DBusPlatformBackend::listCapabilities()
@@ -122,4 +122,36 @@ void DBusPlatformBackend::clearPermission(const QString &profileId, const QStrin
         w->deleteLater();
         emit permissionCleared(profileId, appId, capability, statusOf(w->reply(), 1));
     });
+}
+
+void DBusPlatformBackend::listAccessRequests()
+{
+    const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListAccessRequests"));
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        const QDBusMessage reply = w->reply();
+        const QString status = statusOf(reply, 2);
+        QList<QVariantMap> records;
+        if (status == QLatin1String("ok"))
+            records = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
+        emit accessRequestsListed(status, records);
+    });
+}
+
+void DBusPlatformBackend::answerManage(const QString &request, const QString &status, const QString &job)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("AnswerManage"));
+    msg << request << status << job;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit manageAnswered(request, statusOf(w->reply(), 1));
+    });
+}
+
+void DBusPlatformBackend::onManageRequested(const QString &request, const QString &profile, const QString &app,
+                                            const QString &action, const QVariantMap &args)
+{
+    emit manageRequested({request, profile, app, action, ruya::dbus::plainDict(args)});
 }

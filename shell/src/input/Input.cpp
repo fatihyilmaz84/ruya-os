@@ -816,6 +816,15 @@ void Input::mockPrepareDelayMs(int ms)
         mock->setPrepareDelayMs(ms);
 }
 
+void Input::mockResetPrepares()
+{
+    for (auto it = m_prepares.begin(); it != m_prepares.end(); ++it) {
+        it->timer->stop();
+        it->timer->deleteLater();
+    }
+    m_prepares.clear();
+}
+
 QVariantList Input::mockPrepareCalls() const
 {
     if (auto *mock = qobject_cast<MockInputBackend *>(m_backend.get()))

@@ -64,6 +64,7 @@ Item {
     SignalSpy { id: mainOptions; target: withMenu; signalName: "optionsRequested" }
     SignalSpy { id: severalActivated; target: opensMenu; signalName: "activated" }
     SignalSpy { id: severalOptions; target: opensMenu; signalName: "optionsRequested" }
+    SignalSpy { id: severalBlocked; target: opensMenu; signalName: "blocked" }
 
     // Start on the page above the pane: a row that has no menu lets it through.
     Keys.onMenuPressed: host.menuKeys += 1
@@ -76,7 +77,7 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             host.menuKeys = 0
-            for (const spy of [plainActivated, plainOptions, mainActivated, mainOptions, severalActivated, severalOptions])
+            for (const spy of [plainActivated, plainOptions, mainActivated, mainOptions, severalActivated, severalOptions, severalBlocked])
                 spy.clear()
             pane.forceActiveFocus()
         }
@@ -122,7 +123,7 @@ Item {
 
         // RUY-1709: a dimmed row names no A, but Start still opens the menu of a row that has one, so its hint stays.
         function test_a_dimmed_row_with_a_menu_keeps_only_the_options_hint() {
-            const shown = row => row.shownHints.map(h => h.action + " " + h.text).join("|")
+            const shown = row => ControlState.resolveHints(row, row.hints).map(h => h.action + " " + h.text).join("|")
             withMenu.dimmed = true
             compare(shown(withMenu), "options Options|back Back")
             withMenu.dimmed = false
@@ -131,6 +132,24 @@ Item {
             compare(shown(plain), "back Back")
             plain.dimmed = false
             compare(shown(plain), "accept Select|back Back")
+        }
+
+        // RUY-1719: a dimmed row whose A opens the menu ignores A (it says so with `blocked()`) and names no A.
+        function test_a_dimmed_row_that_opens_its_menu_on_a_is_blocked() {
+            const shown = row => ControlState.resolveHints(row, row.hints).map(h => h.action + " " + h.text).join("|")
+            compare(shown(opensMenu), "accept Options|back Back")
+            opensMenu.dimmed = true
+            compare(shown(opensMenu), "back Back")
+            focusRow(opensMenu)
+            keyClick(Qt.Key_Return)
+            compare(severalBlocked.count, 1, "A says it is blocked")
+            compare(severalOptions.count, 0, "and opens no menu")
+            compare(severalActivated.count, 0)
+            opensMenu.dimmed = false
+            keyClick(Qt.Key_Return)
+            compare(severalOptions.count, 1, "undimmed: A opens the menu again")
+            compare(severalBlocked.count, 1)
+            compare(shown(opensMenu), "accept Options|back Back")
         }
 
         // RUY-1177: an item row can name its own verb on A (a network's "Connect"); the Options hint still follows it.

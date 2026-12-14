@@ -27,15 +27,17 @@ shared `ds/` folder.
 | `downloads-and-tray/` | RuyaOS Downloads & Tray | https://claude.ai/artifact/UpNJRMUT4jW3JcHkEoPEVa | `1795474864-6106` (2026-11-23) | 32 | `04-design-system.md` 5.5 |
 | `apps-and-rom-manager/` | RuyaOS Apps & ROM Manager | https://claude.ai/artifact/4xDULZ7GDDrLAZUjpAmz7D | `1795476573-d805` (2026-11-23) | 70 | `04-design-system.md` 5.6 (the Apps section, Play with; the ROM Manager in its first design) |
 | `rom-manager/` | RuyaOS ROM Manager | https://claude.ai/artifact/LaWitSmKRxzRk3P34jinvY | `1796587176-5535` (2026-12-06) | 64 | `04-design-system.md` 5.6 (ROM Manager, redrawn by RUY-1403) |
+| `rom-door/` | RuyaOS ROM Door | https://claude.ai/artifact/6Tqfesk9SsMpdrFp6VnVUb | `1797236476-1109` (2026-12-14) | 66 | `04-design-system.md` 5.6 (the ROM door's shell surfaces, RUY-1367; the import sheet's "Needs a system" group, RUY-1740) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p
 frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
-`tokens.json` and `components/bundle.css`. All eight canvases carried the
+`tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times.
+times; `rom-door/` links the same `ds/ruya` (its `tokens.json` and `bundle.css`
+were copied from the ROM Manager canvas).
 
 ## What is not copied
 
@@ -75,3 +77,9 @@ a session without them asks the lead.
 
 A new canvas gets a new folder (lowercase kebab name from its title) and a
 row above.
+
+`scripts/lint-design-exports.ps1` (in `dev.ps1 docs` and `test`, and in CI)
+keeps this honest: it fails when a `claude.ai/artifact/<id>` URL in
+`docs/specs/*.md` has no row in the table, when a row's folder is missing or
+has no `canvas.json` or no `.dc.html` file, or when a folder here (apart from
+`ds/`) has no row.

@@ -69,6 +69,7 @@ Item {
             Session.mockReset()
             Input.mockFail(false)
             Input.mockPrepareDelayMs(0)
+            Input.mockResetPrepares()
             launchedSpy.clear()
             itemSpy.clear()
             preparedSpy.clear()
@@ -88,6 +89,8 @@ Item {
             host.width = 1280
             host.height = 720
             Input.mockPrepareDelayMs(0)
+            // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
+            Input.mockResetPrepares()
             Session.mockReset()
             Library.resetMockForTests("")
         }
@@ -615,6 +618,9 @@ Item {
             tryVerify(() => answersFor(tc.kart) >= 1, 2000, "Play with answered (choose: the only candidate)")
             compare(playWithLine(), "Connect this game's drive.", "the drive reason, not the Play with line")
             verify(play.dimmed, "dimmed: the drive is absent")
+            // A dimmed Play promises nothing (RUY-1719): the hint bar names no A, only Back.
+            tryVerify(() => findChild(find("hintBar"), "hint_back") !== null && findChild(find("hintBar"), "hint_accept") === null, 2000,
+                      "Back only on a dimmed Play")
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)

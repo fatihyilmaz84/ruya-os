@@ -792,7 +792,8 @@ Item {
         }
 
         // Hints as "accept Select|back Back" from a pane's `hints` (what Settings shows in the bar).
-        function hintsOf(pane) { return pane.hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|") }
+        // What the bar shows for the focus now: the pane's hints through the one resolver (ADR-054).
+        function hintsOf(pane) { return ControlState.resolveHints(host.Window.activeFocusItem, pane.hints).map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|") }
 
         // RUY-512: a fact has no pill at rest, a hairline only between two facts, the normal focus ring when
         // focused, and A is silent.
@@ -1059,9 +1060,9 @@ Item {
             compare(edited.count, 0)
             compare(blocked.count, 2, "A reports it")
             compare(SoundPlayer.navigateCount, navs, "silent")
-            compare(choice.shownHints.map(h => h.action + " " + h.text).join("|"), "back Back", "no Change, no Next, no A")
+            compare(ControlState.resolveHints(choice, choice.hints).map(h => h.action + " " + h.text).join("|"), "back Back", "no Change, no Next, no A")
             choice.dimmed = false
-            compare(choice.shownHints.map(h => h.action ?? h.actions.join("_")).join("|"), "left_right|accept|back", "undimmed: Change and Next again")
+            compare(ControlState.resolveHints(choice, choice.hints).map(h => h.action ?? h.actions.join("_")).join("|"), "left_right|accept|back", "undimmed: Change and Next again")
             keyClick(Qt.Key_Right)
             compare(choice.value, "b", "undimmed, it changes again")
         }
@@ -1173,7 +1174,7 @@ Item {
         }
 
         // RUY-1709: Accept on a dimmed row only says why, so the bar names no A on it, whatever the row's kind or its own
-        // `hints` (the verbed row): Back only; undimmed, the row's hints return. One rule, in SettingControl.shownHints.
+        // `hints` (the verbed row): Back only; undimmed, the row's hints return. One rule, ControlState.resolveHints.
         function test_a_dimmed_row_shows_back_only() {
             const pane = createTemporaryObject(kindsPaneComponent, host)
             const kinds = [["k_item", "accept Select|back Back"], ["k_page", "accept Open|back Back"], ["k_action", "accept Select|back Back"],
