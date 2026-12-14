@@ -70,6 +70,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.language = "en"
+            Display.setUiScale(100)
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
             host.width = 1280
@@ -236,6 +237,28 @@ Item {
             verify(title.text.length < data.head.length + longTitle.length + data.tail.length)
             compare(title.lineCount, 1, "one line")
             verify(title.implicitWidth <= card().contentWidth + 1, "within the card: " + title.implicitWidth)
+        }
+
+        // At 200 % the Turkish card of four games (names, the sets line) is the tallest: it is scaled down into the
+        // band above the hint bar (DialogCard.fitAboveHints).
+        function test_the_tallest_card_fits_above_the_hint_bar() {
+            DeviceSettings.language = "tr"
+            start()
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            openApp(manager)
+            ask([e1, e4, e2, e3])
+            waitCard()
+            const c = card()
+            const panel = find("manageConfirmPanel")
+            verify(panel.scale < 1, "it needs scaling at this size: " + panel.scale)
+            const bandTop = tc.shell.height * Theme.safeArea
+            const bandBottom = tc.shell.height - tc.shell.height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * tc.shell.u
+            const top = panel.mapToItem(c, 0, 0).y
+            const bottom = panel.mapToItem(c, 0, panel.height).y
+            verify(bottom <= bandBottom + 0.5, "the bottom " + bottom + " is above the hint band " + bandBottom)
+            verify(top >= bandTop - 0.5, "the top " + top + " is below the safe area " + bandTop)
+            verify(bottom <= find("hintBar").y + 0.5, "and above the hint bar itself")
         }
 
         function test_right_moves_to_delete_and_back_cancels() {

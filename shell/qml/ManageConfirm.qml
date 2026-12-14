@@ -45,14 +45,10 @@ DialogCard {
     readonly property int firstDiscs: ordered.length > 0 ? (ordered[0].discs ?? 1) : 1
     readonly property int sets: ordered.filter(e => (e.discs ?? 1) > 1).length
 
-    // ---- geometry (pixels), as UninstallConfirm: content 900 u, capped by the screen minus `spaceXl` each side ----
+    // ---- geometry (pixels): content 900 u, capped by the screen minus `spaceXl` each side; the band is DialogCard's ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
     readonly property real cancelWidth: cancelButton.naturalWidth
     readonly property bool stacked: cancelWidth + Theme.spaceM * u + goButton.naturalWidth > contentWidth
-    readonly property real bandTop: height * Theme.safeArea
-    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
-    readonly property real fit: Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY))
-    readonly property real bandShift: (bandTop + bandBottom) / 2 - height / 2
 
     // The question, with the game's (cut) name in it.
     function titleText(name) {
@@ -82,8 +78,7 @@ DialogCard {
     panel.objectName: "manageConfirmPanel"
     column.objectName: "manageConfirmCard"
     column.width: card.contentWidth
-    cardScale: card.fit
-    cardShift: card.bandShift
+    fitAboveHints: true                     // centred above the hint bar, scaled down where it is taller
 
     // Only the game's name is cut, so the question always survives ("“%1” silinsin mi?").
     TextMetrics {

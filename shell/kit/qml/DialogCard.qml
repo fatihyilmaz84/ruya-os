@@ -17,6 +17,10 @@ import RuyaKit
 //   scrimShown, cardShown   hide the scrim, or the scrim and the card (a step of the dialog that shows something else,
 //                such as a PIN pad in `above`)
 //   cardScale, cardShift    scale the card about its centre and move it down, for a dialog that fits it into a band
+//   fitAboveHints  the console's confirm cards: the card is centred in the band from the top safe-area edge down to the
+//                hint bar's band (screen height - safe area - glyphSize - spaceM, the bound the Options menu and
+//                TextSheet keep to) and, where it is taller (stacked buttons at a big UI size), scaled down about its
+//                centre until it fits (1 whenever it already does), so it never covers the hint bar
 //   above        items over the card, filling the dialog (a PIN pad that replaces it)
 //   panel, column           the card and the content's column, for an owner that names or measures them
 FocusScope {
@@ -29,8 +33,9 @@ FocusScope {
     property bool modal: true
     property bool scrimShown: true
     property bool cardShown: true
-    property real cardScale: 1
-    property real cardShift: 0
+    property bool fitAboveHints: false
+    property real cardScale: fitAboveHints ? Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY)) : 1
+    property real cardShift: fitAboveHints ? (bandTop + bandBottom) / 2 - height / 2 : 0
 
     default property alias content: column.data
     property alias above: aboveLayer.data
@@ -44,6 +49,9 @@ FocusScope {
     // The widest the content may be, and a wrapped text in it (never under 200 u: a tiny window still shows a word).
     readonly property real contentMax: Math.max(200 * u, Math.min(maxWidth * u, room) - 2 * paddingX) // token-ok: component-local, 04 §5
     readonly property real textMax: Math.min(1100 * u, contentMax) // token-ok: component-local, 04 §5 "Dialog card"
+    // The band of `fitAboveHints`.
+    readonly property real bandTop: height * Theme.safeArea
+    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
 
     visible: opacity > 0
     opacity: shown ? 1 : 0

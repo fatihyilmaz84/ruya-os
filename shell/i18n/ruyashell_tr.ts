@@ -3574,12 +3574,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+152"/>
+        <location line="+147"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-123"/>
+        <location line="-122"/>
         <source>Delete “%1”?</source>
         <translation>“%1” silinsin mi?</translation>
     </message>
@@ -3591,7 +3591,7 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+42"/>
+        <location line="+41"/>
         <source>Delete %n game(s)?</source>
         <translation>
             <numerusform>%n oyun silinsin mi?</numerusform>
@@ -8250,12 +8250,12 @@ Bu geri alınamaz.</translation>
     <name>UninstallConfirm</name>
     <message>
         <location filename="../qml/UninstallConfirm.qml" line="+55"/>
-        <location line="+259"/>
+        <location line="+250"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-250"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -8275,7 +8275,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri dön</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+8"/>
         <source>Roll back %1?</source>
         <translation>%1 eski sürüme dönsün mü?</translation>
     </message>
