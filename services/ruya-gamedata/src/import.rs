@@ -7,15 +7,17 @@
 //! 2. **The helper** (phase `scan`): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
-//!    `ruya-romimport`'s socket is made and the request (wire version 2: an import of every group;
-//!    the scan's chosen groups are RUY-1745's) sent with two descriptors, the drive's folder and the
-//!    job's (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
+//!    `ruya-romimport`'s socket is made and the request (wire version 2: an import of the groups
+//!    `Import`'s `systems` chose, every group without it, [`HelperRun::wanted`]; ADR-048 A16 point
+//!    6) sent with two descriptors, the drive's folder and the job's
+//!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
 //!    `failed`: each `problem` counted on the job, `progress` its `bytes_done`, each `entry` a set
 //!    for the mover. A connection that ends after an `archive` message without `done` or `failed`
 //!    is `bad-archive`; one that ends otherwise, breaks the wire (a scan's message included),
-//!    refuses or stops answering for [`WAIT`] is `helper-failed`.
+//!    refuses (`no-systems` too: the helper cannot read systems.toml, an image fault the player
+//!    cannot mend) or stops answering for [`WAIT`] is `helper-failed`.
 //! 3. **The mover** (phase `copy`): `mover::import` copies the sets in under the changes' lock and
-//!    writes the index once; each refused set's problem is counted on the job, the added ids go
+//!    writes the index once (an entry of a group not chosen is its `not-chosen`); each refused set's problem is counted on the job, the added ids go
 //!    out in `EntriesChanged`.
 //! 4. The job's staging folder is removed, whatever happened; the job ends `ok` (also when some
 //!    sets were refused: their problems are on it) or as above.
@@ -35,7 +37,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
-use ruya_romimport_wire::wire::{self, Message, MAX_MESSAGE};
+use ruya_romimport_wire::wire::{self, Message, Wanted, MAX_MESSAGE};
 use ruya_romimport_wire::{Failure, Refusal};
 
 use crate::collection::Shared;
@@ -46,6 +48,7 @@ use crate::jobs::{
 };
 use crate::mover::{Moved, StagedEntry, StagedMember};
 use crate::status::Status;
+use ruya_systems::Systems;
 
 /// How long one receive from the helper may wait: its walk sends nothing for up to its
 /// `WALK_TIME` (600 s); after that it sends progress at least while it writes. The helper's unit
@@ -76,6 +79,44 @@ pub struct Heard {
     pub ending: Ending,
 }
 
+/// `Import`'s `args` (ADR-048 A16 point 6) once their values were read off the bus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportArgs {
+    /// A held scan of the volume that ended `ok`, which the import consumes.
+    pub scan: Option<String>,
+    /// The groups staged and copied.
+    pub wanted: Wanted,
+}
+
+impl ImportArgs {
+    /// The rules of `scan` and `systems`: `systems` needs `scan`, and is 1 to N+1 distinct ids of
+    /// `systems` or `""` (N: its count); no `systems` is every group. Anything else is
+    /// `InvalidArgument` (whether the scan is held is `Scans::claim`'s).
+    pub fn new(
+        scan: Option<String>,
+        chosen: Option<Vec<String>>,
+        systems: &Systems,
+    ) -> Result<ImportArgs, Status> {
+        let wanted = match chosen {
+            None => Wanted::Every,
+            Some(_) if scan.is_none() => return Err(Status::InvalidArgument),
+            Some(groups) => {
+                // Distinct ids of systems.toml or "": so at most N+1 of them.
+                let known = groups.iter().all(|g| g.is_empty() || systems.contains(g));
+                let once = groups
+                    .iter()
+                    .enumerate()
+                    .all(|(n, g)| !groups[..n].contains(g));
+                if groups.is_empty() || !known || !once {
+                    return Err(Status::InvalidArgument);
+                }
+                Wanted::Only(groups)
+            }
+        };
+        Ok(ImportArgs { scan, wanted })
+    }
+}
+
 /// A set as the mover takes it, from the helper's entry.
 pub fn staged(entry: wire::Entry) -> StagedEntry {
     StagedEntry {
@@ -94,47 +135,86 @@ pub fn staged(entry: wire::Entry) -> StagedEntry {
     }
 }
 
-/// Read the helper's messages until the job ends (module docs, step 2); `progress` is told the
-/// bytes it has staged so far.
-pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
-    let mut heard = Heard {
-        entries: Vec::new(),
-        problems: BTreeMap::new(),
-        ending: Ending::Done,
-    };
+/// Read the helper's messages until its side ends, an import's or a scan's: `archive` is
+/// remembered (the end after one is `bad-archive`), `failed` and `refused` end it, a message off the
+/// wire or a receive error breaks it, and every other message goes to `on`, which may end it.
+pub(crate) fn converse(
+    conn: &mut dyn Exchange,
+    mut on: impl FnMut(Message) -> Option<Ending>,
+) -> Ending {
     let mut archive = false;
-    heard.ending = loop {
+    loop {
         let bytes = match conn.receive(MAX_MESSAGE) {
             Ok(bytes) => bytes,
-            Err(e) => break Ending::Broken(e.to_string()),
+            Err(e) => return Ending::Broken(e.to_string()),
         };
         if bytes.is_empty() {
-            break if archive {
+            return if archive {
                 Ending::BadArchive
             } else {
                 Ending::Broken("the connection ended without done or failed".to_owned())
             };
         }
         match wire::decode(&bytes) {
-            Ok(Message::Problem { problem, .. }) => {
-                *heard
-                    .problems
-                    .entry(problem.as_str().to_owned())
-                    .or_insert(0) += 1;
-            }
             Ok(Message::Archive { .. }) => archive = true,
-            Ok(Message::Progress { bytes, .. }) => progress(bytes),
-            Ok(Message::Entry(entry)) => heard.entries.push(staged(entry)),
-            Ok(Message::Done(_)) => break Ending::Done,
-            Ok(Message::Failed(failure)) => break Ending::Failed(failure),
-            Ok(Message::Refused(refusal)) => break Ending::Refused(refusal),
-            Ok(Message::ScanEntry(_) | Message::ScanIncomplete(_) | Message::ScanDone(_)) => {
-                break Ending::Broken("a scan's message in an import".to_owned())
+            Ok(Message::Failed(failure)) => return Ending::Failed(failure),
+            Ok(Message::Refused(refusal)) => return Ending::Refused(refusal),
+            Ok(msg) => {
+                if let Some(end) = on(msg) {
+                    return end;
+                }
             }
-            Err(e) => break Ending::Broken(format!("the reply broke the wire: {}", e.0)),
+            Err(e) => return Ending::Broken(format!("the reply broke the wire: {}", e.0)),
         }
-    };
-    heard
+    }
+}
+
+/// Read the helper's messages until the job ends (module docs, step 2); `progress` is told the
+/// bytes it has staged so far.
+pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
+    let mut entries = Vec::new();
+    let mut problems: BTreeMap<String, u32> = BTreeMap::new();
+    let ending = converse(conn, |msg| match msg {
+        Message::Problem { problem, .. } => {
+            *problems.entry(problem.as_str().to_owned()).or_insert(0) += 1;
+            None
+        }
+        Message::Progress { bytes, .. } => {
+            progress(bytes);
+            None
+        }
+        Message::Entry(entry) => {
+            entries.push(staged(entry));
+            None
+        }
+        Message::Done(_) => Some(Ending::Done),
+        _ => Some(Ending::Broken("a scan's message in an import".to_owned())),
+    });
+    Heard {
+        entries,
+        problems,
+        ending,
+    }
+}
+
+/// Connect to the helper's `socket` and send `request` with `fds` (the drive's folder first); a
+/// cancel of `control` shuts the connection down from then on, so a receive blocked on it returns.
+#[cfg(target_os = "linux")]
+pub(crate) fn ask_helper(
+    socket: &std::path::Path,
+    control: &Control,
+    request: &wire::Request,
+    fds: &[std::os::fd::BorrowedFd<'_>],
+) -> io::Result<crate::helper::Connection> {
+    use std::os::fd::AsFd as _;
+    let sock = ruya_seqpacket::connect(socket, WAIT)?;
+    let stop = sock.try_clone()?;
+    control.on_cancel(Some(Box::new(move || {
+        // A receive blocked on the connection returns at once; an error means it ended already.
+        let _ = ruya_seqpacket::shutdown(stop.as_fd());
+    })));
+    ruya_seqpacket::send_with_fds(sock.as_fd(), &wire::encode_request(request), fds)?;
+    Ok(crate::helper::Connection(sock))
 }
 
 /// What one job does outside its own logic (module docs): [`HelperRun`] on Linux, a fake in tests.
@@ -270,6 +350,8 @@ pub struct HelperRun {
     /// The helper's uid: every staged file must be its.
     pub helper_uid: u32,
     pub added: Added,
+    /// The groups the import stages and copies (`Import`'s `systems`; `Wanted::Every` without).
+    pub wanted: Wanted,
 }
 
 /// What `announce_added` calls with the ids the mover added (`EntriesChanged`, in `dbus.rs`).
@@ -294,18 +376,12 @@ impl ImportIo for HelperRun {
         let folder = stage.make_dirs(rel)?;
         // The group came from the staging folder's setgid bit; 0770 lets the helper's group write.
         stage.set_mode(rel, 0o770)?;
-        let sock = ruya_seqpacket::connect(&self.socket, WAIT)?;
-        let stop = sock.try_clone()?;
-        control.on_cancel(Some(Box::new(move || {
-            // A receive blocked on the connection returns at once; an error means it ended already.
-            let _ = ruya_seqpacket::shutdown(stop.as_fd());
-        })));
-        ruya_seqpacket::send_with_fds(
-            sock.as_fd(),
-            &wire::encode_request(&wire::Request::Import(wire::Wanted::Every)),
+        ask_helper(
+            &self.socket,
+            control,
+            &wire::Request::Import(self.wanted.clone()),
             &[self.drive.as_fd(), folder.as_fd()],
-        )?;
-        Ok(crate::helper::Connection(sock))
+        )
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -343,6 +419,7 @@ impl ImportIo for HelperRun {
             random: &mut mover::random_id_bytes,
             index_cap: crate::index::MAX_INDEX,
             added,
+            wanted: &self.wanted,
         };
         mover::import(shared, &mut job, entries)
     }

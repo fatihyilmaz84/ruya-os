@@ -13,7 +13,9 @@
 //!    of ADR-048 A16 point 3: the system the primary member's extension names; `""`, an entry that
 //!    needs a system (A11 point 6, `index.rs`), for a set, a disc image or an extension several
 //!    systems list; a loose file of any other extension is `not-a-game`, which the helper should
-//!    have dropped) and its title the first member's file stem (`ruya_systems::title`; the first
+//!    have dropped; an entry of a group the import did not choose, `Job::wanted` from `Import`'s
+//!    `systems` (A16 point 6), is `not-chosen`, as the helper should have dropped it too) and its
+//!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate: the same system (or a new entry that needs one) and the same member sha1s as an
 //!    entry of the index or an earlier one of this job (a set by its whole list of member sha1s,
@@ -62,6 +64,7 @@ use crate::index::{Change, Entry, Index, Member, Shape, INDEX_FILE, MAX_TITLE};
 use crate::layout::{self, FILE_MODE, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
+use ruya_romimport_wire::wire::Wanted;
 use ruya_systems::{display_text, Group, Systems};
 
 /// The planned sets of the running job, in the service's state folder beside the index.
@@ -83,6 +86,9 @@ pub enum Problem {
     /// A loose file whose extension no system lists and that is no disc image (ADR-048 A16 point
     /// 3, `Systems::group`): the helper never stages one, so this is a helper that broke the rule.
     NotAGame,
+    /// An entry of a group the import did not choose (ADR-048 A16 point 6: `Import`'s `systems`):
+    /// the helper stages only the chosen groups, so this too is a helper that broke the rule.
+    NotChosen,
     /// The same system and the same member sha1s as an entry of the collection or of this job.
     Duplicate,
     /// The index file would be larger than `MAX_INDEX`.
@@ -113,6 +119,7 @@ impl Problem {
             Problem::BadEntry => "bad-entry",
             Problem::MemberNameTwice => "member-name-twice",
             Problem::NotAGame => "not-a-game",
+            Problem::NotChosen => "not-chosen",
             Problem::Duplicate => "duplicate",
             Problem::IndexFull => "index-full",
             Problem::NoSpace => "no-space",
@@ -222,6 +229,9 @@ pub struct Job<'a, C: CollectionFs, S: Staging> {
     /// When the job runs, seconds since the epoch: every entry it adds has this `added` (the
     /// caller reads the clock; RUY-1366).
     pub added: u64,
+    /// The groups the import chose (`Import`'s `systems`, ADR-048 A16 point 6): an entry of
+    /// another is `not-chosen`.
+    pub wanted: &'a Wanted,
 }
 
 /// What a job did: per entry given, its new id or its problem, in order; and the new ids (the
@@ -316,28 +326,74 @@ impl Plan {
     }
 }
 
-/// The sha1s of an entry's members, sorted: a set's key, whatever the order of its members.
-fn set_key(sha1s: impl Iterator<Item = String>) -> Vec<String> {
-    let mut key: Vec<String> = sha1s.collect();
-    key.sort();
-    key
+/// The one duplicate rule (module docs, step 2), over any key of a member: the mover's is its
+/// sha1, the scan's prediction its (name, size) (ADR-048 A16 point 4, `scan.rs`). A set is a
+/// duplicate by the sorted keys of all its members, never one alone; a single file also when it is
+/// a member of a known set; and only within its group: a known entry of the same system, or of any
+/// system for a new entry that needs one (`""`), as that entry could be filed under any.
+pub(crate) struct Twins<K> {
+    /// A set's sorted member keys -> the systems of the entries that have them.
+    sets: HashMap<Vec<K>, Vec<String>>,
+    /// Any member's key -> the systems of the entries that have it.
+    files: HashMap<K, Vec<String>>,
+}
+
+impl<K: Clone + Eq + Ord + std::hash::Hash> Twins<K> {
+    pub(crate) fn new() -> Twins<K> {
+        Twins {
+            sets: HashMap::new(),
+            files: HashMap::new(),
+        }
+    }
+
+    /// The members' keys, sorted: a set's key, whatever the order of its members.
+    fn set_key(keys: &[K]) -> Vec<K> {
+        let mut key = keys.to_vec();
+        key.sort();
+        key
+    }
+
+    /// An entry of `system` with members of `keys` is known from now on.
+    pub(crate) fn remember(&mut self, system: &str, keys: &[K]) {
+        let push = |list: &mut Vec<String>| {
+            if !list.iter().any(|s| s == system) {
+                list.push(system.to_owned());
+            }
+        };
+        if keys.len() > 1 {
+            push(self.sets.entry(Self::set_key(keys)).or_default());
+        }
+        for k in keys {
+            push(self.files.entry(k.clone()).or_default());
+        }
+    }
+
+    /// An entry of `system` (`""`: a new one that needs a system) with members of `keys` would be
+    /// a duplicate.
+    pub(crate) fn duplicate(&self, system: &str, keys: &[K]) -> bool {
+        let same = |systems: &Vec<String>| system.is_empty() || systems.iter().any(|s| s == system);
+        match keys {
+            [one] => self.files.get(one).is_some_and(same),
+            _ => self.sets.get(&Self::set_key(keys)).is_some_and(same),
+        }
+    }
 }
 
 /// What the collection and the job so far hold, for the duplicate rule (an import's and
-/// FixMatch's, `manage.rs`).
+/// FixMatch's, `manage.rs`): the members' sha1s, and the ids taken.
 pub(crate) struct Known {
-    /// A set's sorted member sha1s -> the systems of the entries that have them.
-    sets: HashMap<Vec<String>, Vec<String>>,
-    /// Any member's sha1 -> the systems of the entries that have it.
-    files: HashMap<String, Vec<String>>,
+    twins: Twins<String>,
     ids: HashSet<String>,
+}
+
+fn sha1s(members: &[Member]) -> Vec<String> {
+    members.iter().map(|m| m.sha1.clone()).collect()
 }
 
 impl Known {
     pub(crate) fn of(index: &Index) -> Known {
         let mut known = Known {
-            sets: HashMap::new(),
-            files: HashMap::new(),
+            twins: Twins::new(),
             ids: HashSet::new(),
         };
         for e in index.all() {
@@ -349,35 +405,14 @@ impl Known {
     }
 
     fn remember(&mut self, system: &str, id: &str, members: &[Member]) {
-        let push = |list: &mut Vec<String>| {
-            if !list.iter().any(|s| s == system) {
-                list.push(system.to_owned());
-            }
-        };
-        if members.len() > 1 {
-            push(
-                self.sets
-                    .entry(set_key(members.iter().map(|m| m.sha1.clone())))
-                    .or_default(),
-            );
-        }
-        for m in members {
-            push(self.files.entry(m.sha1.clone()).or_default());
-        }
+        self.twins.remember(system, &sha1s(members));
         self.ids.insert(id.to_owned());
     }
 
     /// Module docs, step 2: an entry of `system` (`""`: a new one that needs a system) with these
     /// members would be a duplicate.
     pub(crate) fn duplicate(&self, system: &str, members: &[Member]) -> bool {
-        let same = |systems: &Vec<String>| system.is_empty() || systems.iter().any(|s| s == system);
-        match members {
-            [one] => self.files.get(&one.sha1).is_some_and(same),
-            _ => self
-                .sets
-                .get(&set_key(members.iter().map(|m| m.sha1.clone())))
-                .is_some_and(same),
-        }
+        self.twins.duplicate(system, &sha1s(members))
     }
 }
 
@@ -592,6 +627,9 @@ pub fn import<C: CollectionFs, S: Staging>(
     let mut planned = Vec::new();
     for (at, e) in entries.iter().enumerate() {
         let entry = check_form(&systems, e).and_then(|(system, title)| {
+            if !job.wanted.takes(&system) {
+                return Err(Problem::NotChosen);
+            }
             let members: Vec<Member> = e
                 .members
                 .iter()
@@ -1350,6 +1388,8 @@ pub(crate) mod tests {
         free: u64,
         draws: Vec<[u8; ENTRY_ID_BYTES]>,
         index_cap: u64,
+        /// The import's groups (`Wanted::Every` unless a test chooses).
+        pub(crate) wanted: Wanted,
     }
 
     impl World {
@@ -1384,6 +1424,7 @@ pub(crate) mod tests {
                 free: u64::MAX,
                 draws: Vec::new(),
                 index_cap: MAX_INDEX,
+                wanted: Wanted::Every,
             }
         }
 
@@ -1404,6 +1445,7 @@ pub(crate) mod tests {
                 random: &mut random,
                 index_cap: self.index_cap,
                 added: ADDED,
+                wanted: &self.wanted,
             };
             import(&self.collection, &mut job, entries)
         }
@@ -2003,6 +2045,32 @@ pub(crate) mod tests {
         assert_eq!(problems(&w.run(&[set, nes]).unwrap()), ["ok", "ok"]);
     }
 
+    /// ADR-048 A16 point 6 (RUY-1745): an import of chosen groups copies only their entries; an
+    /// entry of another group (one the helper should not have staged) is `not-chosen`, nothing of
+    /// it copied, and `""` chooses the entries that need a system.
+    #[test]
+    fn an_entry_of_a_group_not_chosen_is_refused() {
+        let mut w = World::new();
+        w.wanted = Wanted::Only(vec!["nes".into()]);
+        let nes = w.stage.entry(0, &[("A.nes", b"rom")]);
+        let set = w.stage.entry(1, &[("B.cue", b"cue"), ("B.bin", b"track")]);
+        let moved = w.run(&[nes, set]).unwrap();
+        assert_eq!(problems(&moved), ["ok", "not-chosen"]);
+        assert_eq!(w.reread().len(), 1);
+        assert!(
+            w.tree().iter().all(|p| !p.starts_with(NEEDS_SYSTEM_DIR)),
+            "{:?}",
+            w.tree()
+        );
+        w.wanted = Wanted::Only(vec![String::new()]);
+        let set = w.stage.entry(1, &[("B.cue", b"cue"), ("B.bin", b"track")]);
+        let other = w.stage.entry(0, &[("C.nes", b"other")]);
+        assert_eq!(
+            problems(&w.run(&[set, other]).unwrap()),
+            ["ok", "not-chosen"]
+        );
+    }
+
     /// A title is the first member's stem, cut at a character boundary (never mid-character).
     #[test]
     fn a_title_is_cut_at_a_character_boundary() {
@@ -2180,6 +2248,7 @@ pub(crate) mod tests {
                     random: &mut random,
                     index_cap: MAX_INDEX,
                     added: ADDED,
+                    wanted: &Wanted::Every,
                 };
                 import(&shared, &mut job, &[set]).unwrap()
             })

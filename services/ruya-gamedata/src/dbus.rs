@@ -1,16 +1,18 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
 //! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs` and
-//! `volume.rs`; this file converts the filters, the records and the id lists, runs Delete,
-//! FixMatch and an import's start off the bus's executor, starts an import job's thread, and sends
-//! `EntriesChanged` (the identification's and an import's too, from their threads: `announce`),
-//! `JobChanged` (`announce_job`, paced by `jobs::announcer`) and `ImportAvailableChanged`
-//! (`announce_import_available`, from the follow of Devices1).
+//! `volume.rs` and `scan.rs`; this file converts the filters, the records and the id lists, runs
+//! Delete, FixMatch and an import's or a scan's start off the bus's executor, starts an import
+//! job's or a scan's thread, and sends `EntriesChanged` (the identification's and an import's too,
+//! from their threads: `announce`), `JobChanged` (`announce_job`, paced by `jobs::announcer`),
+//! `ImportAvailableChanged` (`announce_import_available`, from the follow of Devices1) and
+//! `ScanFinished` (from the scan's thread).
 
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLockReadGuard};
+use std::time::Instant;
 
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
@@ -18,12 +20,13 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::ident::{self, Tables};
-use crate::import::{self, HelperRun};
+use crate::import::{self, HelperRun, ImportArgs};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
 use crate::mover::{CollectionDir, StateDir};
 use crate::open::ViewOpener;
+use crate::scan::{self, HelperScan, Scans, SystemRow, View};
 use crate::settings::{Setting, Settings, SettingsStore};
 use crate::status::Status;
 use crate::volume::{self, Volume};
@@ -140,6 +143,9 @@ pub struct GameDataIface {
     /// last read it; false until then.
     importable: Arc<AtomicBool>,
     places: ImportPlaces,
+    /// The held scan (Scan, ScanResult, CancelScan, Import's `scan`), shared with the scan's thread
+    /// and the follow of Devices1 (an unplug drops it).
+    scans: Arc<Scans>,
 }
 
 impl GameDataIface {
@@ -164,6 +170,7 @@ impl GameDataIface {
             jobs: Arc::new(jobs),
             importable: Arc::new(AtomicBool::new(false)),
             places: ImportPlaces::default(),
+            scans: Arc::new(Scans::default()),
         }
     }
 
@@ -188,23 +195,45 @@ impl GameDataIface {
         Arc::clone(&self.importable)
     }
 
+    /// The held scan, for the follow of Devices1 (`Scans::volumes`).
+    pub fn scans(&self) -> Arc<Scans> {
+        Arc::clone(&self.scans)
+    }
+
     /// Import's checks before Devices1 is asked: an empty owner is `NotAllowed` (as CancelJob's
     /// empty profile); an owner that is not a profile id, a volume id that is empty, longer than
-    /// `MAX_VOLUME_ID` or not plain text, and any key in `args` (none is defined yet) are
-    /// `InvalidArgument`; an index that could not be read is `Failed`; a job that runs is `Busy`.
+    /// `MAX_VOLUME_ID` or not plain text, and `args` off their rules (`import_args_of`,
+    /// `ImportArgs::new`) or naming a scan of another volume are `InvalidArgument`; a `scan` that is
+    /// not held or did not end ok is `NotFound` (`Scans::claim`, nothing dropped yet); an index that
+    /// could not be read is `Failed`; a job that runs is `Busy`.
     pub fn import_check(
         &self,
         volume: &str,
         owner: &str,
         args: &HashMap<String, OwnedValue>,
-    ) -> Result<(), Status> {
+    ) -> Result<ImportArgs, Status> {
         if owner.is_empty() {
             return Err(Status::NotAllowed);
         }
-        if !ruya_ids::valid_profile_id(owner)
-            || !collection::valid_volume_id(volume)
-            || !args.is_empty()
-        {
+        if !ruya_ids::valid_profile_id(owner) || !collection::valid_volume_id(volume) {
+            return Err(Status::InvalidArgument);
+        }
+        let args = import_args_of(args, self.read()?.systems_file())?;
+        if let Some(scan) = &args.scan {
+            self.scans.claim(scan, volume, false, Instant::now())?;
+        }
+        self.read()?.index()?;
+        if self.jobs.busy()? {
+            return Err(Status::Busy);
+        }
+        Ok(args)
+    }
+
+    /// Scan's checks before Devices1 is asked: a volume id as Import's (`InvalidArgument`), an
+    /// index that could not be read (`Failed`: no duplicate could be predicted), a job that runs
+    /// (`Busy`, A16 point 8).
+    pub fn scan_check(&self, volume: &str) -> Result<(), Status> {
+        if !collection::valid_volume_id(volume) {
             return Err(Status::InvalidArgument);
         }
         self.read()?.index()?;
@@ -212,6 +241,42 @@ impl GameDataIface {
             return Err(Status::Busy);
         }
         Ok(())
+    }
+
+    /// ScanResult: the Scan record, its ScanSystem and ScanIncomplete records (empty while it
+    /// runs); `not-found` with empty records when no scan held has that id.
+    pub fn scan_result_reply(&self, id: &str) -> (String, Dict, Vec<Dict>, Vec<Dict>) {
+        match self.scans.result(id, Instant::now()) {
+            Ok(view) => {
+                let (systems, incomplete) = match &view {
+                    View::Running => (Vec::new(), Vec::new()),
+                    View::Finished(summary) => (
+                        summary.systems.iter().map(scan_system_record).collect(),
+                        summary
+                            .incomplete
+                            .iter()
+                            .map(scan_incomplete_record)
+                            .collect(),
+                    ),
+                };
+                (
+                    Status::Ok.as_str().to_owned(),
+                    scan_record(&view),
+                    systems,
+                    incomplete,
+                )
+            }
+            Err(status) => (
+                status.as_str().to_owned(),
+                Dict::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+        }
+    }
+
+    pub fn cancel_scan_reply(&self, id: &str) -> String {
+        self.scans.cancel(id, Instant::now()).as_str().to_owned()
     }
 
     pub fn list_jobs_reply(&self) -> (String, Vec<(String, JobDict)>) {
@@ -426,39 +491,66 @@ struct ImportStart {
     jobs: Arc<Jobs>,
     folders: Folders,
     places: ImportPlaces,
+    scans: Arc<Scans>,
     connection: zbus::Connection,
 }
 
-/// Start an import of the volume `id` of `volumes` for `owner` (`volume.rs`: one plain name below
-/// the media folder, opened and checked on its handle; else `NotFound`, logged with why), then
-/// its job's thread (`import::run`). Blocking (the bus method runs it off the executor).
-fn start_import(
-    start: ImportStart,
-    volumes: &[Volume],
+/// The volume `id` of `volumes` as `Import` and `Scan` take it (`volume.rs`: one plain name below
+/// the media folder, opened and checked on its handle; else `NotFound`, logged with why), with
+/// its opened folder, and the import helper's uid (`Failed` when its user does not exist).
+fn open_volume<'a>(
+    what: &str,
+    places: &ImportPlaces,
+    folders: &Folders,
+    volumes: &'a [Volume],
     id: &str,
-    owner: &str,
-) -> Result<String, Status> {
-    let Some((found, name)) = volume::find(volumes, id, &start.places.media) else {
-        eprintln!("ruya-gamedata: Import: volume {id:?} is not a mounted removable volume in the media folder");
+) -> Result<(&'a Volume, ruya_fs::Dir, u32), Status> {
+    let Some((found, name)) = volume::find(volumes, id, &places.media) else {
+        eprintln!("ruya-gamedata: {what}: volume {id:?} is not a mounted removable volume in the media folder");
         return Err(Status::NotFound);
     };
-    let var_dev = volume::device_of(&start.folders.collection).map_err(|e| {
-        eprintln!("ruya-gamedata: Import: the collection's device is not read: {e}");
+    let var_dev = volume::device_of(&folders.collection).map_err(|e| {
+        eprintln!("ruya-gamedata: {what}: the collection's device is not read: {e}");
         Status::Failed
     })?;
-    let drive = volume::open_drive(&start.places.media, name, var_dev).map_err(|e| {
-        eprintln!("ruya-gamedata: Import: volume {id:?} is refused: {e}");
+    let drive = volume::open_drive(&places.media, name, var_dev).map_err(|e| {
+        eprintln!("ruya-gamedata: {what}: volume {id:?} is refused: {e}");
         Status::NotFound
     })?;
     let helper_uid =
         ruya_users::uid_of(ruya_romimport_wire::wire::HELPER_USER).ok_or_else(|| {
             eprintln!(
-                "ruya-gamedata: Import: no user {}",
+                "ruya-gamedata: {what}: no user {}",
                 ruya_romimport_wire::wire::HELPER_USER
             );
             Status::Failed
         })?;
+    Ok((found, drive, helper_uid))
+}
+
+/// Start an import of the volume `id` of `volumes` for `owner` (`open_volume`), then its job's
+/// thread (`import::run`); a `scan` in `args` is dropped once the job started (A16 point 6).
+/// Blocking (the bus method runs it off the executor).
+fn start_import(
+    start: ImportStart,
+    volumes: &[Volume],
+    id: &str,
+    owner: &str,
+    args: ImportArgs,
+) -> Result<String, Status> {
+    let (found, drive, helper_uid) =
+        open_volume("Import", &start.places, &start.folders, volumes, id)?;
     let (job, control) = start.jobs.start(owner, &found.title(), now_secs())?;
+    if let Some(scan) = &args.scan {
+        // Checked before Devices1 was asked; a scan dropped since (an unplug, a new Scan) leaves
+        // nothing to consume, and the import is still of the groups it was asked for.
+        if let Err(status) = start.scans.claim(scan, id, true, Instant::now()) {
+            eprintln!(
+                "ruya-gamedata: Import: scan {scan} was no longer held ({})",
+                status.as_str()
+            );
+        }
+    }
     let connection = start.connection;
     let mut run = HelperRun {
         drive,
@@ -467,6 +559,7 @@ fn start_import(
         socket: start.places.socket,
         folders: start.folders,
         helper_uid,
+        wanted: args.wanted,
         added: Box::new(
             move |added| match SignalEmitter::new(&connection, OBJECT_PATH) {
                 Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
@@ -494,6 +587,76 @@ fn start_import(
         return Err(Status::Failed);
     }
     Ok(job)
+}
+
+/// What a scan's start needs off the bus's executor.
+struct ScanStart {
+    shared: Arc<Shared>,
+    folders: Folders,
+    places: ImportPlaces,
+    scans: Arc<Scans>,
+    connection: zbus::Connection,
+}
+
+/// Start a scan of the volume `id` of `volumes` (`open_volume`, as Import), held from now on
+/// (it replaces the held one), then its thread (`scan::run`), which sends `ScanFinished` once.
+/// Blocking (the bus method runs it off the executor).
+fn start_scan(start: ScanStart, volumes: &[Volume], id: &str) -> Result<String, Status> {
+    let (_, drive, _) = open_volume("Scan", &start.places, &start.folders, volumes, id)?;
+    let (scan_id, control) = start.scans.start(id, Instant::now())?;
+    let mut io = HelperScan {
+        drive,
+        socket: start.places.socket,
+    };
+    let connection = start.connection;
+    let (scans, shared, thread_id) = (Arc::clone(&start.scans), start.shared, scan_id.clone());
+    let spawned = std::thread::Builder::new()
+        .name("scan".into())
+        .spawn(move || {
+            let finished = |scan: &str| match SignalEmitter::new(&connection, OBJECT_PATH) {
+                Ok(emitter) => {
+                    if let Err(e) =
+                        futures_lite::future::block_on(GameDataIface::scan_finished(&emitter, scan))
+                    {
+                        eprintln!("ruya-gamedata: ScanFinished not sent: {e}");
+                    }
+                }
+                Err(e) => eprintln!("ruya-gamedata: ScanFinished not sent: {e}"),
+            };
+            scan::run(
+                &mut io,
+                &scans,
+                &shared,
+                &thread_id,
+                &control,
+                &finished,
+                &Instant::now,
+            )
+        });
+    if let Err(e) = spawned {
+        eprintln!("ruya-gamedata: Scan: the scan's thread does not start: {e}");
+        start.scans.forget(&scan_id);
+        return Err(Status::Failed);
+    }
+    Ok(scan_id)
+}
+
+/// `Import`'s `args` from its `a{sv}`: `scan` (s) and `systems` (as), their rules
+/// `ImportArgs::new`'s against `systems`; another key (`location` included, RUY-1420) or another
+/// type is `InvalidArgument`.
+pub fn import_args_of(
+    dict: &HashMap<String, OwnedValue>,
+    systems: &ruya_systems::Systems,
+) -> Result<ImportArgs, Status> {
+    let (mut scan, mut chosen) = (None, None);
+    for (key, value) in dict {
+        match key.as_str() {
+            "scan" => scan = Some(string(value)?),
+            "systems" => chosen = Some(strings(value)?),
+            _ => return Err(Status::InvalidArgument),
+        }
+    }
+    ImportArgs::new(scan, chosen, systems)
 }
 
 /// FixMatch's `fix` from its `a{sv}`: exactly one key, its value an `s` (`Fix::new` checks the
@@ -588,6 +751,50 @@ pub fn location_record(l: &Location) -> Dict {
         ("entries", Value::from(l.entries)),
         ("bytes", Value::from(l.bytes)),
         ("free", Value::from(l.free)),
+    ])
+}
+
+/// The Scan record `ScanResult` serves (public for the contract test): while the scan runs its
+/// state, an empty status and reason and every count 0.
+pub fn scan_record(view: &View) -> Dict {
+    let ended;
+    let (state, status, reason, c) = match view {
+        View::Running => {
+            ended = scan::Counts::default();
+            (scan::STATE_RUNNING, "", "", &ended)
+        }
+        View::Finished(s) => (scan::STATE_FINISHED, s.status, s.reason, &s.counts),
+    };
+    dict([
+        ("state", Value::from(state)),
+        ("status", Value::from(status)),
+        ("reason", Value::from(reason)),
+        ("files", Value::from(c.files)),
+        ("folders", Value::from(c.folders)),
+        ("games", Value::from(c.games)),
+        ("bytes", Value::from(c.bytes)),
+        ("duplicates", Value::from(c.duplicates)),
+        ("not_games", Value::from(c.not_games)),
+        ("incomplete", Value::from(c.incomplete)),
+        ("problems", Value::from(c.problems)),
+    ])
+}
+
+/// The ScanSystem record (public for the contract test).
+pub fn scan_system_record(row: &SystemRow) -> Dict {
+    dict([
+        ("system", Value::from(row.system.clone())),
+        ("games", Value::from(row.games)),
+        ("multi_disc", Value::from(row.multi_disc)),
+        ("bytes", Value::from(row.bytes)),
+    ])
+}
+
+/// The ScanIncomplete record (public for the contract test): names only, never a path.
+pub fn scan_incomplete_record(i: &ruya_romimport_wire::wire::ScanIncomplete) -> Dict {
+    dict([
+        ("title", Value::from(i.title.clone())),
+        ("missing", Value::from(i.missing.clone())),
     ])
 }
 
@@ -733,6 +940,45 @@ macro_rules! gamedata_interface {
                 reply
             }
 
+            /// Starts a scan (`start_scan`, off the executor) after `scan_check` and one
+            /// `ListVolumes` of Devices1; its id, or "" with the status.
+            async fn scan(
+                &self,
+                #[zbus(connection)] connection: &zbus::Connection,
+                volume: String,
+            ) -> (String, String) {
+                if let Err(status) = self.scan_check(&volume) {
+                    return (status.as_str().to_owned(), String::new());
+                }
+                let volumes = match crate::devices::list_volumes(connection).await {
+                    Ok(volumes) => volumes,
+                    Err(e) => {
+                        eprintln!("ruya-gamedata: Scan: Devices1's volumes are not read: {e}");
+                        return (Status::NotFound.as_str().to_owned(), String::new());
+                    }
+                };
+                let start = ScanStart {
+                    shared: self.shared(),
+                    folders: self.folders.clone(),
+                    places: self.places.clone(),
+                    scans: self.scans(),
+                    connection: connection.clone(),
+                };
+                reply(blocking::unblock(move || start_scan(start, &volumes, &volume)).await)
+            }
+
+            fn scan_result(&self, scan: String) -> (String, Dict, Vec<Dict>, Vec<Dict>) {
+                self.scan_result_reply(&scan)
+            }
+
+            fn cancel_scan(&self, scan: String) -> String {
+                self.cancel_scan_reply(&scan)
+            }
+
+            /// A scan stopped running, whatever the reason (sent once per scan by its thread).
+            #[zbus(signal)]
+            async fn scan_finished(emitter: &SignalEmitter<'_>, scan: &str) -> zbus::Result<()>;
+
             /// Starts an import job (`start_import`, off the executor) after `import_check` and
             /// one `ListVolumes` of Devices1; its id, or "" with the status.
             async fn import(
@@ -742,9 +988,10 @@ macro_rules! gamedata_interface {
                 owner: String,
                 args: HashMap<String, OwnedValue>,
             ) -> (String, String) {
-                if let Err(status) = self.import_check(&volume, &owner, &args) {
-                    return (status.as_str().to_owned(), String::new());
-                }
+                let args = match self.import_check(&volume, &owner, &args) {
+                    Ok(args) => args,
+                    Err(status) => return (status.as_str().to_owned(), String::new()),
+                };
                 let volumes = match crate::devices::list_volumes(connection).await {
                     Ok(volumes) => volumes,
                     Err(e) => {
@@ -757,9 +1004,13 @@ macro_rules! gamedata_interface {
                     jobs: self.jobs(),
                     folders: self.folders.clone(),
                     places: self.places.clone(),
+                    scans: self.scans(),
                     connection: connection.clone(),
                 };
-                reply(blocking::unblock(move || start_import(start, &volumes, &volume, &owner)).await)
+                reply(
+                    blocking::unblock(move || start_import(start, &volumes, &volume, &owner, args))
+                        .await,
+                )
             }
 
             fn list_jobs(&self) -> (String, Vec<(String, JobDict)>) {

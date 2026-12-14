@@ -60,7 +60,19 @@
 #            its members and sizes, the m3u's disc count 2; the cue with a missing track INCOMPLETE by its stem
 #            and the missing file; the problems as in import; SCANDONE with 2 not games, 1 incomplete, 3
 #            problems; no import message and the staging folder unchanged; root refused; the journal line has
-#            the scan's totals and names no file of the drive
+#            the scan's totals and names no file of the drive. Then over the bus (RUY-1745, ADR-048 A16), whatever the
+#            stick: as ruya-platform Scan, ScanResult and CancelScan are AccessDenied; with the BLANK stick of `import`
+#            (none: SKIP) and an nes entry planted in the collection (the service restarted around it), the architect's
+#            drive written onto it (an nes file, a gb file, a cue of three tracks, an m3u whose disc 2 is missing, a
+#            README.txt, a cover.jpg, a zip holding an sfc, and dup.nes, the planted entry's name and size):
+#            ruya-shell's Scan answers ok and a scan id; ScanResult ends finished ok with exactly 12 files, 4 folders,
+#            4 games and their bytes, 1 duplicate, 2 not games, 1 incomplete, 0 problems, the rows nes, snes, gb and
+#            "" (the cue) in that order, the m3u incomplete by its stem and its missing disc; no job folder in the
+#            staging folder, and the bytes of the staging folder and the collection, the index, the job table and
+#            pending.json unchanged (the service's writable places: /var as a whole moves with the journal); a second
+#            Scan replaces the first (not-found); CancelScan drops the held scan (ok, then not-found); the stick
+#            unmounted under the service (an unplug, as root) drops a third scan (ScanResult not-found), and once it
+#            is mounted again Import of that scan is not-found; busctl monitor saw ScanFinished once per scan
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -76,7 +88,8 @@
 #            mkdir + fchmod(0770) works under RestrictSUIDSGID. The real helper runs in `import`, the real
 #            gamedata job folder with RUY-1384.
 #   manage   the ROM Manager's members (ADR-048 A12.2; RUY-1366, RUY-1399): every member GameData1.xml marks
-#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation, Import) is AccessDenied
+#            org.ruyaos.Caller "shell" (CountEntries, EntriesOn, Delete, Move, AddLocation, RemoveLocation, Import, Scan,
+#            ScanResult, CancelScan) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move, AddLocation and RemoveLocation are
 #            declared, not built: UnknownMethod); ruya-platform's forwarded members ManageList, ManageSystems,
 #            Candidates, GetSettings, SetSetting (an unknown key, nothing written), ListLocations and FixMatch answer;
@@ -142,6 +155,8 @@ xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
 seed_sys=chip8
 seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8="$(id_of 29)"
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
+# scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
+sc_dup="$(id_of 30)"
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
 # ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
 # up after 120 s) and for a restarted service's offline match; the pause that lets an off switch be seen.
@@ -265,7 +280,7 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
     rm -rf "${coll:?}/$seed_sys/$seed_c8"
@@ -542,17 +557,27 @@ seed_chip8() {
 }
 
 # manage: who may call the manager's members, then FixMatch and Delete on a planted collection (RUY-1399).
-check_manage() {
-    local out m ghost
-    echo "--- manage: the ROM Manager's members (ADR-048 A12.2)"
-    ghost="$(id_of 99)"
-    # The shell's members: never ruya-platform's (lint-bus-policies rule 7); the shell's calls reach the service.
-    for m in "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move asss 1 $ghost internal p1" \
-        "AddLocation s /org/freedesktop/UDisks2/block_devices/sdz1" "RemoveLocation s $ghost" "Import ssa{sv} vol p1 0"; do
+# platform_denied "<member> <signature> <arguments>"...: each call as ruya-platform is AccessDenied (members GameData1.xml
+# marks org.ruyaos.Caller "shell": never ruya-platform's, lint-bus-policies rule 7).
+platform_denied() {
+    local m out
+    for m in "$@"; do
         # shellcheck disable=SC2086 # the member and its arguments, split on purpose
         out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" $m)"
         expect "ruya-platform may not call ${m%% *} (the shell's)" "$out" 'Access denied|AccessDenied'
     done
+}
+# The import preview's members (RUY-1745), as platform_denied takes them.
+scan_members=("Scan s vol" "ScanResult s scan-1" "CancelScan s scan-1")
+
+check_manage() {
+    local out m ghost
+    echo "--- manage: the ROM Manager's members (ADR-048 A12.2)"
+    ghost="$(id_of 99)"
+    # The shell's members: never ruya-platform's; the shell's calls reach the service.
+    platform_denied "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move asss 1 $ghost internal p1" \
+        "AddLocation s /org/freedesktop/UDisks2/block_devices/sdz1" "RemoveLocation s $ghost" "Import ssa{sv} vol p1 0" \
+        "${scan_members[@]}"
     expect "ruya-shell may call Delete (an id no entry has: ok, none removed)" \
         "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$ghost")" '^sas "ok" 0$'
     out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Move asss 1 "$ghost" internal p1)"
@@ -814,6 +839,168 @@ check_scan() {
     if echo "$out" | grep -qE 'good\.nes|Game|Set\.zip|Missing|README'; then bad "the helper's journal names a file of the drive: '$(echo "$out" | grep -E 'good|Game|Set|Missing|README' | head -1)'"
     else pass "the helper's journal names no file of the drive"; fi
     rm -rf "$drive"
+    check_scan_bus
+}
+
+# scan_drive <dir>: the drive of the scan over the bus (the architect's list, RUY-1745): an nes file (256 bytes), a gb
+# file (128), a cue of three tracks, an m3u whose second disc is missing, a README.txt and a cover.jpg (no games), a
+# zip holding an sfc (512 bytes), and dup.nes (64 bytes), the name and size of the entry check_scan_bus plants.
+scan_drive() {
+    python3 -I - "$1" <<'PY'
+import io, os, sys, zipfile
+root = sys.argv[1]
+def put(rel, data):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(data)
+    os.chmod(p, 0o644)
+tracks = [("Game (Track 1).bin", "MODE1/2352"), ("Game (Track 2).bin", "AUDIO"), ("Game (Track 3).bin", "AUDIO")]
+put("good.nes", os.urandom(256))
+put("game.gb", os.urandom(128))
+put("cue/Game.cue", "".join('FILE "%s" BINARY\n  TRACK %02d %s\n    INDEX 01 00:00:00\n' % (t, n + 1, m) for n, (t, m) in enumerate(tracks)).encode())
+for t, _ in tracks:
+    put("cue/" + t, os.urandom(2352))
+put("m3u/Two.m3u", b"Two (Disc 1).chd\nTwo (Disc 2).chd\n")
+put("m3u/Two (Disc 1).chd", os.urandom(4096))
+put("README.txt", b"read me\n")
+put("cover.jpg", b"jpg")
+archive = io.BytesIO()
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("Mario.sfc", os.urandom(512))
+put("zip/Mario.zip", archive.getvalue())
+put("dup.nes", os.urandom(64))
+PY
+}
+# $scan_result_of, ScanResult's JSON on stdin: "STATE <status> <state> <status> <reason> files=.. folders=.. games=..
+# bytes=.. duplicates=.. not_games=.. incomplete=.. problems=..", then "SYSTEM <id, - for ""> <games> <multi_disc> <bytes>"
+# per row and "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set; nothing when it is no such answer.
+scan_result_of='
+import json, sys
+try:
+    status, rec, systems, incomplete = json.load(sys.stdin)["data"]
+except (ValueError, KeyError, TypeError):
+    sys.exit(0)
+get = lambda r, k: r.get(k, {}).get("data")
+keys = ("files", "folders", "games", "bytes", "duplicates", "not_games", "incomplete", "problems")
+print("STATE", status, get(rec, "state") or "-", get(rec, "status") or "-", get(rec, "reason") or "-", *("%s=%s" % (k, get(rec, k)) for k in keys))
+for s in systems:
+    print("SYSTEM", get(s, "system") or "-", get(s, "games"), get(s, "multi_disc"), get(s, "bytes"))
+for i in incomplete:
+    print("INCOMPLETE %s|%s" % (get(i, "title"), ",".join(get(i, "missing") or [])))
+'
+# The ScanFinished signals busctl monitor wrote: "FINISHED <scan>" per signal.
+scan_signals_of='
+import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    data = m.get("payload", {}).get("data", [])
+    if m.get("member") == "ScanFinished" and data:
+        print("FINISHED", data[0])
+'
+# shell_call <member> <signature> <arguments>...: GameData1 as ruya-shell.
+shell_call() { as ruya-shell busctl --system call "$dest" "$opath" "$dest" "$@"; }
+# scan_as_shell <volume>: ruya-shell's Scan; prints the scan id, or nothing.
+scan_as_shell() { shell_call Scan s "$1" | sed -n 's/^ss "ok" "\(scan-[0-9]*\)"$/\1/p'; }
+# scan_wait <scan>: ScanResult (as $scan_result_of prints it) once the scan ended, or its last answer after $imp_tries polls.
+scan_wait() {
+    local i out
+    for i in $(seq 1 "$imp_tries"); do
+        out="$(as ruya-shell busctl --system --json=short call "$dest" "$opath" "$dest" ScanResult s "$1" | bus_json "$scan_result_of")"
+        case "$out" in "STATE ok finished "*) break ;; esac
+        sleep "$imp_pause"
+    done
+    echo "$out"
+}
+# What a scan never changes (A16 point 2), of the service's writable places: the staging folder's entries and its
+# bytes, the collection's bytes, the index, the job table and pending.json. Its state folder also takes the
+# identification tables a restarted service may fetch meanwhile, so it is not measured whole.
+gamedata_writes() {
+    ls -A "$romstage" 2>&1 | tr -d '\r'
+    du -sb "$romstage" "$coll" 2>&1 | tr -d '\r' | cut -f1
+    sha256sum "$index" "$state/jobs" "$state/pending.json" 2>/dev/null | tr -d '\r' | cut -c1-64
+}
+
+# scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
+check_scan_bus() {
+    local stick vid mp dir out before after mon signals s1 s2 s3 n src cue_bytes want i
+    echo "--- scan over the bus: GameData1.Scan of a USB stick (RUY-1745)"
+    platform_denied "${scan_members[@]}"
+    stick="$(import_stick)"
+    if [ -z "$stick" ]; then
+        echo "SKIP: Devices1 lists no mounted removable volume in $media (attach a blank USB stick: see the header, import)"
+        return
+    fi
+    vid="${stick%% *}"; mp="${stick#* }"
+    dir="$mp/ruya-roms-check"
+    rm -rf "$dir"; mkdir -p "$dir"
+    scan_drive "$dir" || { bad "cannot write the scan's drive onto the stick at $mp"; rm -rf "$dir"; return; }
+    sync
+    # The collection holds one nes entry: dup.nes, 64 bytes, as on the stick.
+    backup_index
+    entry "$coll" "$sc_dup" || { bad "cannot plant the collection's entry"; rm -rf "$dir"; return; }
+    head -c 64 /dev/urandom > "$coll/$sys/$sc_dup/dup.nes"
+    chown "$gd_user:$gd_user" "$coll/$sys/$sc_dup/dup.nes"; chmod 0644 "$coll/$sys/$sc_dup/dup.nes"
+    write_index "$coll" "$sc_dup:dup.nes" || { bad "cannot write $index"; rm -rf "$dir"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    restart_unit || { bad "$unit did not answer after the restart"; rm -rf "$dir"; return; }
+    signals="$work/scan-signals"
+    busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath',member='ScanFinished'" > "$signals" 2>&1 &
+    mon=$!
+    sleep "$imp_pause"
+    before="$(gamedata_writes)"
+    s1="$(scan_as_shell "$vid")"
+    if [ -n "$s1" ]; then pass "ruya-shell's Scan answers ok and a scan id ($s1)"; else bad "ruya-shell's Scan: '$(shell_call Scan s "$vid")'"; fi
+    out="$(scan_wait "$s1")"
+    echo "$out" | sed 's/^/    /'
+    after="$(gamedata_writes)"
+    cue_bytes=$(( $(wc -c < "$dir/cue/Game.cue" | tr -d ' \r') + 3 * 2352 ))
+    want="files=12 folders=4 games=4 bytes=$(( 256 + 512 + 128 + cue_bytes )) duplicates=1 not_games=2 incomplete=1 problems=0"
+    expect "the scan ended ok with exact counts: 4 games, dup.nes a predicted duplicate, 2 not games, 1 incomplete" "$out" "^STATE ok finished ok - $want\$"
+    expect "its rows: nes, snes, gb, then the cue that needs a system (systems.toml's order)" "$(echo "$out" | grep '^SYSTEM' | tr '\n' ' ')" \
+        "^SYSTEM nes 1 0 256 SYSTEM snes 1 0 512 SYSTEM gb 1 0 128 SYSTEM - 1 0 $cue_bytes \$"
+    expect "the m3u is incomplete, named by its stem and its missing disc" "$out" '^INCOMPLETE Two\|Two \(Disc 2\)\.chd$'
+    if [ "$before" = "$after" ]; then pass "the scan staged nothing and wrote nothing of the collection (no job folder, the same bytes)"
+    else bad "the scan changed what gamedata writes: '$(echo "$before" | tr '\n' ' ')' -> '$(echo "$after" | tr '\n' ' ')'"; fi
+    s2="$(scan_as_shell "$vid")"
+    expect "a second Scan replaces the first: ScanResult of the first is not-found" "$(shell_call ScanResult s "$s1")" '"not-found"'
+    scan_wait "$s2" >/dev/null
+    expect "CancelScan of the held scan is ok" "$(shell_call CancelScan s "$s2")" '^s "ok"$'
+    expect "a cancelled scan is not-found" "$(shell_call ScanResult s "$s2")" '"not-found"'
+    expect "CancelScan of a dropped scan is not-found" "$(shell_call CancelScan s "$s2")" '^s "not-found"$'
+    s3="$(scan_as_shell "$vid")"
+    scan_wait "$s3" >/dev/null
+    rm -rf "$dir"; sync
+    # The unplug: the stick unmounted under the service (as root); Devices1 no longer lists it mounted.
+    src="$(findmnt -n -o SOURCE,FSTYPE,OPTIONS --target "$mp" 2>&1 | tr -d '\r' | tail -1)"
+    if umount "$mp"; then
+        for i in $(seq 1 "$imp_tries"); do
+            case "$(shell_call ScanResult s "$s3")" in *'"not-found"'*) break ;; esac
+            sleep "$imp_pause"
+        done
+        expect "the unplug drops the held scan: ScanResult is not-found" "$(shell_call ScanResult s "$s3")" '"not-found"'
+        # Mounted again as it was (source, file system, options), so Import finds the volume and only the scan is gone.
+        # shellcheck disable=SC2086 # source, type and options, split on purpose
+        set -- $src
+        mkdir -p "$mp"
+        if mount -t "$2" -o "$3" "$1" "$mp"; then
+            for i in $(seq 1 "$imp_tries"); do [ -n "$(import_stick)" ] && break; sleep "$imp_pause"; done
+            if [ -n "$(import_stick)" ]; then pass "the stick is mounted again"; else bad "Devices1 does not list the stick again after the mount"; fi
+            expect "Import of the dropped scan is not-found" "$(shell_call Import 'ssa{sv}' "$vid" check 1 scan s "$s3")" '^ss "not-found" ""$'
+        else bad "the stick is not mounted again ($src): attach it again before the next run"; fi
+    else bad "cannot unmount the stick at $mp (the unplug case)"; fi
+    sleep "$imp_pause"
+    kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
+    out="$(bus_json "$scan_signals_of" < "$signals")"
+    for i in "$s1" "$s2" "$s3"; do
+        n="$(echo "$out" | grep -cx "FINISHED $i")"
+        if [ -n "$i" ] && [ "$n" = 1 ]; then pass "ScanFinished came once for $i"; else bad "ScanFinished came $n times for '$i'"; fi
+    done
+    rm -f "$signals"
+    unplant
 }
 
 # The JSON of `busctl --json=short` on stdin, read by python3 (busctl's own text is not split safely); one
