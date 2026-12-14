@@ -108,15 +108,6 @@ DialogCard {
     readonly property real goWidth: goButton.naturalWidth
     readonly property bool stacked: cancelWidth + Theme.spaceM * u + goWidth > contentWidth
 
-    // The band the card lives in: from the top safe-area edge down to the hint bar's band (the same bound the
-    // Options menu clamps to: screen height - safe area - glyphSize - spaceM). The card is centred in it, and at a
-    // big UI size, where stacked buttons and the warning make it taller, scaled down about its centre until it
-    // fits (1 whenever it already does), so it never overlaps the hint bar.
-    readonly property real bandTop: height * Theme.safeArea
-    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
-    readonly property real fit: Math.min(1, (bandBottom - bandTop) / (column.height + 2 * paddingY))
-    readonly property real bandShift: (bandTop + bandBottom) / 2 - height / 2
-
     // The question the card asks, with the app's (cut) name in it.
     function titleText(name) {
         return rollingBack ? qsTr("Roll back %1?").arg(name) : qsTr("Uninstall %1?").arg(name)
@@ -208,8 +199,8 @@ DialogCard {
     column.objectName: "uninstallCard"
     column.width: dialog.contentWidth
     cardShown: dialog.step === "confirm"
-    cardScale: dialog.fit
-    cardShift: dialog.bandShift
+    // Centred above the hint bar, scaled down where stacked buttons and the warning make it taller (DialogCard).
+    fitAboveHints: true
 
     // Only the app's name is cut, so the question always survives ("%1 kaldırılsın mı?").
     TextMetrics {

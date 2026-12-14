@@ -291,7 +291,7 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
         answerManage(info.request, QStringLiteral("not-allowed"));
         return;
     }
-    m_manage.queue.append({m_manage.nextSeq(), info, ids});
+    m_manage.queue.append({++m_seq, info, ids});
     emit manageRequestChanged();
 }
 
@@ -406,7 +406,7 @@ void Platform::takeAccessRequest(const AccessRequestInfo &info)
         sendAccessAnswer(info.request, QStringLiteral("cancel"), {});
         return;
     }
-    m_access.queue.append({m_access.nextSeq(), info});
+    m_access.queue.append({++m_seq, info});
     emit accessRequestChanged();
 }
 

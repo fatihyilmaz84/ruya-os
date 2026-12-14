@@ -3081,7 +3081,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+106"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+130"/>
         <source>Play with</source>
         <translation>Oynatan uygulama</translation>
     </message>
@@ -3563,6 +3563,80 @@ Bu geri alınamaz.</translation>
         <location line="+10"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Zorla kapatınca kaydedilmemiş ilerleme kaybolur.</translation>
+    </message>
+</context>
+<context>
+    <name>ManageConfirm</name>
+    <message>
+        <location filename="../qml/ManageConfirm.qml" line="+30"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+147"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="-122"/>
+        <source>Delete “%1”?</source>
+        <translation>“%1” silinsin mi?</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+7"/>
+        <source>%1 and %n more</source>
+        <translation>
+            <numerusform>%1 ve %n tane daha</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+41"/>
+        <source>Delete %n game(s)?</source>
+        <translation>
+            <numerusform>%n oyun silinsin mi?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Delete this game?</source>
+        <translation>Bu oyun silinsin mi?</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+32"/>
+        <source>%n of them have several discs. Every disc is deleted.</source>
+        <translation>
+            <numerusform>Bunlardan çok diskli: %n. Her disk silinir.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>All %n disc(s) are deleted.</source>
+        <translation>
+            <numerusform>Tüm %n disk silinir.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>The files are removed from this console. This can&apos;t be undone.</source>
+        <translation>Dosyalar bu konsoldan kaldırılır. Bu geri alınamaz.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Asked by %1.</source>
+        <translation>İsteyen: %1.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+31"/>
+        <source>Delete %n game(s)</source>
+        <translation>
+            <numerusform>%n oyunu sil</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Delete</source>
+        <translation>Sil</translation>
     </message>
 </context>
 <context>
@@ -5095,7 +5169,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+79"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+80"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -6016,7 +6090,7 @@ Bu geri alınamaz.</translation>
         <translation>Düğmeleri yeniden ata</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+56"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -6026,7 +6100,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="-43"/>
         <source>Connect a controller first</source>
         <translation>Önce bir kontrolcü bağla</translation>
     </message>
@@ -6523,7 +6597,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+803"/>
+        <location filename="../qml/Shell.qml" line="+807"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -6598,12 +6672,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+821"/>
+        <location line="+865"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2272"/>
+        <location line="-2316"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -6677,7 +6751,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+764"/>
+        <location line="+808"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -6709,12 +6783,12 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-252"/>
+        <location line="-258"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2220"/>
+        <location line="-2258"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -6741,7 +6815,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+784"/>
+        <location line="+828"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -8176,12 +8250,12 @@ Bu geri alınamaz.</translation>
     <name>UninstallConfirm</name>
     <message>
         <location filename="../qml/UninstallConfirm.qml" line="+55"/>
-        <location line="+259"/>
+        <location line="+250"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-250"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -8201,7 +8275,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri dön</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+8"/>
         <source>Roll back %1?</source>
         <translation>%1 eski sürüme dönsün mü?</translation>
     </message>
