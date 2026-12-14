@@ -79,6 +79,9 @@ public:
     void stepJob();
     // The job's first JobChanged is sent before the Import reply.
     void setJobOvertakes(bool overtakes) { m_jobOvertakes = overtakes; }
+    // The service restarts as ruya-gamedata does: its scan is dropped and a running job ends
+    // "failed", reason "interrupted", both without a signal; then serviceLost and serviceStarted.
+    void restart();
 
 private:
     struct HeldScan

@@ -119,6 +119,8 @@ public:
     Q_INVOKABLE void mockHoldJob(bool hold);
     Q_INVOKABLE void mockStepJob();
     Q_INVOKABLE void mockJobOvertakes(bool overtakes);
+    // The service restarts (MockGameDataBackend::restart): no ScanFinished, no JobChanged.
+    Q_INVOKABLE void mockRestart();
 
 signals:
     void deleteFinished(quint64 call, const QString &status, const QStringList &removed);
@@ -139,6 +141,9 @@ signals:
     void locationsFinished(quint64 call, const QString &status, const QVariantList &locations);
     void jobsChanged();
     void importAvailableChanged();
+    // GameData1 stopped or restarted: its scan is gone without a ScanFinished (ImportSession ends
+    // it). The jobs and ImportAvailable are read again when it has an owner again.
+    void serviceLost();
 
 private:
     Profiles *profiles() const;
@@ -147,6 +152,7 @@ private:
     void rebuildJobs();
     void onJobsListed(quint64 call, const QString &status, const QList<GameDataJob> &jobs);
     void setImportAvailable(bool available);
+    void readImportAvailable();
 
     std::unique_ptr<GameDataBackend> m_backend;
     quint64 m_calls = 0;

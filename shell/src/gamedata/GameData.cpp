@@ -63,6 +63,13 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
         if (status == QLatin1String("ok"))
             setImportAvailable(available);
     });
+    connect(m_backend.get(), &GameDataBackend::serviceLost, this, &GameData::serviceLost);
+    // A new owner of the name: what the old one said may be stale (a running job it left is now
+    // "interrupted", with no JobChanged), so both reads are made again.
+    connect(m_backend.get(), &GameDataBackend::serviceStarted, this, [this] {
+        refreshJobs();
+        readImportAvailable();
+    });
     connect(m_backend.get(), &GameDataBackend::importAvailableChanged, this, [this](bool available) {
         m_availableCall = 0;
         setImportAvailable(available);
@@ -85,9 +92,14 @@ GameData *GameData::create(QQmlEngine *qmlEngine, QJSEngine *)
         connect(profiles, &Profiles::activeProfileChanged, gameData, &GameData::rebuildJobs);
     // Two reads for the whole life of the singleton; the signals keep both current.
     gameData->refreshJobs();
-    gameData->m_availableCall = ++gameData->m_calls;
-    gameData->m_backend->importAvailable(gameData->m_availableCall);
+    gameData->readImportAvailable();
     return gameData;
+}
+
+void GameData::readImportAvailable()
+{
+    m_availableCall = ++m_calls;
+    m_backend->importAvailable(m_availableCall);
 }
 
 Profiles *GameData::profiles() const
@@ -290,6 +302,12 @@ void GameData::mockStepJob()
 {
     if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
         mock->stepJob();
+}
+
+void GameData::mockRestart()
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->restart();
 }
 
 void GameData::mockJobOvertakes(bool overtakes)

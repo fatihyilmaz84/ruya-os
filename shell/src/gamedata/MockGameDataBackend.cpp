@@ -1,6 +1,7 @@
 #include "MockGameDataBackend.h"
 
 #include "GameDataImport.h"
+#include "ProfileId.h"
 
 #include <QPair>
 #include <QTimer>
@@ -129,17 +130,6 @@ QVariantMap jobRecord(const QString &id, const QString &state, const QString &st
             {QStringLiteral("eta_s"), quint32(0)},
             {QStringLiteral("started"), qint64(1765000000)},
             {QStringLiteral("finished"), qint64(ended ? 1765000060 : 0)}};
-}
-
-// A profile id as the service takes it: [A-Za-z0-9_-], 1 to 32 bytes.
-bool validProfile(const QString &id)
-{
-    if (id.isEmpty() || id.size() > 32)
-        return false;
-    return std::all_of(id.cbegin(), id.cend(), [](QChar c) {
-        return (c >= QLatin1Char('a') && c <= QLatin1Char('z')) || (c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
-            || (c >= QLatin1Char('0') && c <= QLatin1Char('9')) || c == QLatin1Char('_') || c == QLatin1Char('-');
-    });
 }
 
 // The service's own order: system, then title, then id.
@@ -569,7 +559,7 @@ QString MockGameDataBackend::importStatus(const QString &volume, const QString &
 {
     if (owner.isEmpty())
         return QStringLiteral("not-allowed");
-    if (!validProfile(owner) || volume.isEmpty() || volume.size() > 256)
+    if (!validProfileId(owner) || volume.isEmpty() || volume.size() > 256)
         return QStringLiteral("invalid-argument");
     for (auto it = args.cbegin(); it != args.cend(); ++it) {
         if (it.key() == QLatin1String("scan")) {
@@ -614,7 +604,12 @@ QString MockGameDataBackend::importStatus(const QString &volume, const QString &
 void MockGameDataBackend::importVolume(quint64 call, const QString &volume, const QString &owner, const QString &scan,
                                        const QStringList &systems)
 {
-    const QVariantMap args = gameDataImportArgs(scan, systems);
+    const auto built = gameDataImportArgs(scan, systems);
+    if (!built) { // no scan or no group chosen: nothing reaches the service
+        later([this, call] { emit importFinished(call, QStringLiteral("invalid-argument"), QString()); });
+        return;
+    }
+    const QVariantMap args = *built;
     m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("import")},
                                {QStringLiteral("volume"), volume},
                                {QStringLiteral("owner"), owner},
@@ -709,7 +704,7 @@ void MockGameDataBackend::cancelJob(quint64 call, const QString &job, const QStr
     QString status = m_fault.isEmpty() ? QStringLiteral("ok") : m_fault;
     if (status == QLatin1String("ok")) {
         auto it = std::find_if(m_jobs.begin(), m_jobs.end(), [&job](const GameDataJob &j) { return j.id() == job; });
-        if (!validProfile(profile))
+        if (!validProfileId(profile))
             status = QStringLiteral("not-allowed");
         else if (it == m_jobs.end())
             status = QStringLiteral("not-found");
@@ -755,4 +750,21 @@ void MockGameDataBackend::listLocations(quint64 call)
                           {QStringLiteral("free"), m_free}});
     }
     later([this, call, status, locations] { emit locationsFinished(call, status, locations); });
+}
+
+void MockGameDataBackend::restart()
+{
+    m_hasScan = false;
+    m_scan = HeldScan();
+    m_steps.clear();
+    m_stepJob.clear();
+    for (GameDataJob &job : m_jobs) {
+        if (job.record.value(QStringLiteral("state")).toString() == QLatin1String("running"))
+            job.record = jobRecord(job.id(), QStringLiteral("finished"), QStringLiteral("failed"),
+                                   QStringLiteral("interrupted"), job.record.value(QStringLiteral("phase")).toString(), 0, 0);
+    }
+    QTimer::singleShot(0, this, [this] {
+        emit serviceLost();
+        emit serviceStarted();
+    });
 }

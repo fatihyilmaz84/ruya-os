@@ -7,6 +7,7 @@
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QTimer>
 
 #include <utility>
 
@@ -39,7 +40,18 @@ void ask(const QDBusConnection &bus, QObject *owner, const QDBusMessage &msg, in
 DBusGameDataBackend::DBusGameDataBackend(QObject *parent)
     : GameDataBackend(parent)
     , m_bus(chooseBus())
+    , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this)
 {
+    // An owner that goes away (or is replaced at once by a new one) took its scan with it and
+    // left its running job to be marked interrupted, both without a signal; a new owner is read
+    // again (the pattern of DBusStoreBackend).
+    connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &oldOwner, const QString &newOwner) {
+        if (!oldOwner.isEmpty())
+            emit serviceLost();
+        if (!newOwner.isEmpty())
+            emit serviceStarted();
+    });
     m_bus.connect(Service, Path, Interface, QStringLiteral("ScanFinished"), this, SIGNAL(scanFinished(QString)));
     m_bus.connect(Service, Path, Interface, QStringLiteral("JobChanged"), this,
                   SLOT(onJobChanged(QString, QVariantMap)));
@@ -157,8 +169,13 @@ void DBusGameDataBackend::cancelPreview(quint64 call, const QString &scan)
 void DBusGameDataBackend::importVolume(quint64 call, const QString &volume, const QString &owner, const QString &scan,
                                        const QStringList &systems)
 {
+    const QVariantList arguments = gameDataImportArguments(volume, owner, scan, systems);
+    if (arguments.isEmpty()) { // no scan or no group chosen: nothing is sent
+        QTimer::singleShot(0, this, [this, call] { emit importFinished(call, QStringLiteral("invalid-argument"), QString()); });
+        return;
+    }
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Import"));
-    msg.setArguments(gameDataImportArguments(volume, owner, scan, systems));
+    msg.setArguments(arguments);
     ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
         emit importFinished(call, status,
                             status == QLatin1String("ok") ? reply.arguments().at(1).toString() : QString());

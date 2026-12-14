@@ -83,4 +83,11 @@ signals:
     void scanFinished(const QString &scan);
     void jobChanged(const GameDataJob &job);
     void importAvailableChanged(bool available);
+    // The service's bus name lost its owner (it stopped or restarted): its scan is gone without a
+    // ScanFinished, and a job that was running becomes "failed", reason "interrupted", at its next
+    // start without a JobChanged.
+    void serviceLost();
+    // The bus name has an owner again (or for the first time): ListJobs and ImportAvailable are
+    // read again.
+    void serviceStarted();
 };

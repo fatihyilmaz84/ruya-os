@@ -18,6 +18,7 @@ ImportSession::ImportSession(GameData *gameData, Storage *storage, Profiles *pro
         connect(m_gameData, &GameData::scanFinished, this, &ImportSession::onScanFinished);
         connect(m_gameData, &GameData::locationsFinished, this, &ImportSession::onLocations);
         connect(m_gameData, &GameData::importFinished, this, &ImportSession::onImported);
+        connect(m_gameData, &GameData::serviceLost, this, &ImportSession::onServiceLost);
         connect(m_gameData, &GameData::jobsChanged, this, [this] {
             if (!m_jobId.isEmpty())
                 emit jobChanged();
@@ -74,6 +75,7 @@ void ImportSession::start(const QString &volume)
         return;
     // A new Scan replaces the held one at the service: nothing to cancel first. Answers to the
     // calls before are no longer this session's (their numbers are forgotten).
+    detachImport();
     m_state = QStringLiteral("scanning");
     m_volume = volume;
     m_scanId.clear();
@@ -95,6 +97,7 @@ void ImportSession::cancel()
     if (m_gameData && !m_scanId.isEmpty())
         m_gameData->cancelPreview(m_scanId);
     // A Scan still on its way is cancelled when its reply names it (onScanReply).
+    detachImport();
     m_state = QStringLiteral("idle");
     m_volume.clear();
     m_scanId.clear();
@@ -237,8 +240,29 @@ void ImportSession::onLocations(quint64 call, const QString &status, const QVari
     emit changed();
 }
 
+void ImportSession::detachImport()
+{
+    if (m_importCall != 0)
+        m_detachedImports.append(std::exchange(m_importCall, 0));
+}
+
+void ImportSession::onServiceLost()
+{
+    // The service's scan went with it, without a ScanFinished: a session that waits for one, or
+    // holds a result it could import, ends now (an empty or unreadable drive still reads true). An
+    // Import on its way answers by itself.
+    if (m_state == QLatin1String("scanning") || m_state == QLatin1String("ready"))
+        end(QStringLiteral("failed"), QStringLiteral("restarted"));
+}
+
 void ImportSession::onImported(quint64 call, const QString &status, const QString &job)
 {
+    if (call != 0 && m_detachedImports.removeOne(call)) {
+        // The answer of an Import whose scan the session left: the caller still hears it, the
+        // state and the new scan stay as they are.
+        emit finished(status, status == QLatin1String("ok") ? job : QString());
+        return;
+    }
     if (call == 0 || call != m_importCall)
         return;
     m_importCall = 0;

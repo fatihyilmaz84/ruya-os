@@ -8,7 +8,9 @@ import RuyaShell
 // before the Scan reply, a running scan that waits, another scan's signal ignored, an unplug while
 // scanning and after; Import's answers and the gate on its owner. GameData's job book: the
 // snapshot, a JobChanged that overtakes the Import reply or a ListJobs reply, `mine`, the final
-// state, CancelJob, ImportAvailable. Its own file: the session is a singleton.
+// state, CancelJob, ImportAvailable. Round 2: a GameData1 restart (scan ended, jobs read again),
+// a late Import answer after a new start, an empty selection never sent. Its own file: the session
+// is a singleton.
 Item {
     id: host
     width: 320
@@ -17,6 +19,7 @@ Item {
     SignalSpy { id: finishedSpy; target: ImportSession; signalName: "finished" }
     SignalSpy { id: locationsSpy; target: GameData; signalName: "locationsFinished" }
     SignalSpy { id: cancelSpy; target: GameData; signalName: "cancelJobFinished" }
+    SignalSpy { id: importSpy; target: GameData; signalName: "importFinished" }
 
     // The order in which ScanFinished and the Scan reply reached the shell.
     property var events: []
@@ -56,6 +59,7 @@ Item {
             finishedSpy.clear()
             locationsSpy.clear()
             cancelSpy.clear()
+            importSpy.clear()
         }
 
         function signIn(id, pin) {
@@ -396,6 +400,69 @@ Item {
             compare(sent.profile, "p1")
             compare(sent.admin, true)
             tryVerify(() => ImportSession.job.status === "cancelled")
+        }
+
+        // An Import still on its way when the session starts another scan: its answer is repeated
+        // by finished() and leaves the new scan alone (no CancelScan, no state change).
+        function test_a_late_import_answer_leaves_the_new_scan_alone() {
+            scanTo("ready")
+            GameData.mockUnplug(drive)          // the Import will answer not-found
+            verify(ImportSession.importNow("p1"))
+            ImportSession.start("vol-b")
+            tryCompare(finishedSpy, "count", 1)
+            compare(finishedSpy.signalArguments[0][0], "not-found")
+            tryCompare(ImportSession, "state", "ready")
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            compare(ImportSession.state, "ready")
+            compare(ImportSession.volume, "vol-b")
+            verify(ImportSession.scanId !== "")
+            compare(calls("cancelScan").length, 0)
+            verify(ImportSession.importNow("p1"), "the new scan can be imported")
+        }
+
+        // The args are never built without a group: {scan} alone would import every group.
+        function test_an_empty_selection_is_never_sent() {
+            scanTo("ready")
+            GameData.importVolume(drive, "p1", ImportSession.scanId, [])
+            tryCompare(importSpy, "count", 1)
+            compare(importSpy.signalArguments[0][1], "invalid-argument")
+            compare(calls("import").length, 0)
+        }
+
+        // GameData1 restarts: its scan is gone without a ScanFinished, the session ends it.
+        function test_a_restart_ends_a_running_scan() {
+            GameData.mockHoldScan(true)
+            ImportSession.start(drive)
+            tryVerify(() => ImportSession.scanId !== "" && GameData.mockPendingReplies() === 0)
+            GameData.mockRestart()
+            tryCompare(ImportSession, "state", "failed")
+            compare(ImportSession.reason, "restarted")
+            compare(ImportSession.scanId, "")
+        }
+
+        function test_a_restart_ends_a_ready_scan() {
+            scanTo("ready")
+            GameData.mockRestart()
+            tryCompare(ImportSession, "state", "failed")
+            compare(ImportSession.reason, "restarted")
+            verify(!ImportSession.importNow("p1"))
+        }
+
+        // The running job the old owner left is "interrupted" with no JobChanged: the jobs and
+        // ImportAvailable are read again from the new owner.
+        function test_a_restart_reads_the_jobs_again() {
+            GameData.mockHoldJob(true)
+            scanTo("ready")
+            verify(ImportSession.importNow("p1"))
+            tryVerify(() => GameData.jobs.length === 1 && GameData.jobs[0].state === "running")
+            const lists = calls("listJobs").length
+            const reads = calls("importAvailable").length
+            GameData.mockRestart()
+            tryVerify(() => GameData.jobs[0].state === "finished")
+            compare(GameData.jobs[0].status, "failed")
+            compare(GameData.jobs[0].reason, "interrupted")
+            compare(calls("listJobs").length, lists + 1)
+            compare(calls("importAvailable").length, reads + 1)
         }
 
         function test_import_available_follows_the_service() {

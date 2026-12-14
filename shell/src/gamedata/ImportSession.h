@@ -28,7 +28,8 @@ class Storage;
 //                  service dropped the scan: cancelled, replaced or its volume left), the scan
 //                  ended "cancelled", or Storage stopped listing the volume
 //   failed         anything else: `reason` holds the service's word (a call's status: "busy",
-//                  "failed", "not-allowed", "invalid-argument"; or the scan's reason)
+//                  "failed", "not-allowed", "invalid-argument"; or the scan's reason), or
+//                  "restarted" (GameData1 stopped or restarted and took its scan with it)
 //
 // The rules of A16 points 1, 7 and 8: a scan is not a job. ScanFinished and ScanResult of any
 // scan but the current one are ignored. ScanFinished can arrive before the Scan reply, so after
@@ -89,7 +90,8 @@ public:
 
     // Scans `volume` (a Devices1 volume id): a new scan replaces the one held.
     Q_INVOKABLE void start(const QString &volume);
-    // Drops the held scan (CancelScan) and goes idle. An Import already sent still answers.
+    // Drops the held scan (CancelScan) and goes idle. An Import already sent still answers:
+    // finished() repeats it, the state is left alone (start() too).
     Q_INVOKABLE void cancel();
     // Chooses or leaves out a group of `systems` (state ready only).
     Q_INVOKABLE void toggle(const QString &system);
@@ -113,6 +115,9 @@ private:
     void onLocations(quint64 call, const QString &status, const QVariantList &locations);
     void onImported(quint64 call, const QString &status, const QString &job);
     void onVolumes();
+    void onServiceLost();
+    // An Import still on its way belongs to the scan before: its answer only emits finished().
+    void detachImport();
     bool volumePresent() const;
     // Leaves the scan behind: `state` with `reason`; the service holds no scan of ours any more.
     void end(const QString &state, const QString &reason = QString());
@@ -138,4 +143,5 @@ private:
     quint64 m_resultCall = 0;
     quint64 m_locationsCall = 0;
     quint64 m_importCall = 0;
+    QList<quint64> m_detachedImports; // Imports of a scan the session has left (start, cancel)
 };

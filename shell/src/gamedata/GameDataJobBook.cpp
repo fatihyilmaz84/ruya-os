@@ -27,40 +27,29 @@ QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile)
 
 quint64 GameDataJobBook::listSent()
 {
-    const quint64 request = m_seq.begin();
-    m_since.insert(request, m_signals);
-    ++m_lists;
-    return request;
+    return m_list.listSent();
 }
 
 void GameDataJobBook::listFailed(quint64 request)
 {
-    m_seq.accept(request); // a failure is an outcome: an older reply after it is stale
-    endList(request);
+    m_list.listFailed(request);
 }
 
 bool GameDataJobBook::listAnswered(quint64 request, const QList<GameDataJob> &jobs)
 {
-    if (!m_seq.accept(request)) {
-        endList(request);
+    QList<GameDataJob> newer;
+    if (!m_list.listAnswered(request, &newer))
         return false;
-    }
     m_jobs = jobs;
     // The signals that reached the shell after the request was sent are newer than the snapshot.
-    const quint64 since = m_since.value(request);
-    for (const Logged &logged : std::as_const(m_log)) {
-        if (logged.n > since)
-            apply(logged.job);
-    }
-    endList(request);
+    for (const GameDataJob &job : std::as_const(newer))
+        apply(job);
     return true;
 }
 
 void GameDataJobBook::changed(const GameDataJob &job)
 {
-    ++m_signals;
-    if (m_lists > 0)
-        m_log.append({job, m_signals});
+    m_list.signalled(job);
     apply(job);
 }
 
@@ -90,13 +79,4 @@ void GameDataJobBook::apply(const GameDataJob &job)
         }
     }
     m_jobs.append(job); // a new job is the newest
-}
-
-void GameDataJobBook::endList(quint64 request)
-{
-    m_since.remove(request);
-    if (--m_lists <= 0) {
-        m_lists = 0;
-        m_log.clear();
-    }
 }

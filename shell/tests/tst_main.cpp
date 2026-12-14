@@ -259,16 +259,17 @@ static QString checkGameDataImport()
         problem += QStringLiteral(" systems is not a string list");
     if (systems.toStringList() != QStringList{QStringLiteral("snes"), QString(), QStringLiteral("psx")})
         problem += QStringLiteral(" systems are %1").arg(systems.toStringList().join(QLatin1Char(',')));
-    // No scan: no args at all (systems without scan is invalid-argument at the service).
-    if (!gameDataImportArgs(QString(), chosen).isEmpty())
-        problem += QStringLiteral(" systems without a scan were built");
-    // No group chosen: the scan alone.
-    const QVariantMap scanOnly = gameDataImportArgs(QStringLiteral("scan-3"), {});
-    if (scanOnly.keys() != QStringList{QStringLiteral("scan")})
-        problem += QStringLiteral(" an empty selection sent systems");
+    // No scan: nothing to send (systems without scan is invalid-argument at the service, and no args
+    // would import every group).
+    if (gameDataImportArgs(QString(), chosen) || !gameDataImportArguments(QStringLiteral("vol-1"), QStringLiteral("p1"),
+                                                                           QString(), chosen).isEmpty())
+        problem += QStringLiteral(" args without a scan were built");
+    // No group chosen: nothing to send ({scan} alone would mean every group).
+    if (gameDataImportArgs(QStringLiteral("scan-3"), {}))
+        problem += QStringLiteral(" an empty selection was built (the service reads it as every group)");
     // Only the "" group: kept, not dropped as empty.
-    if (gameDataImportArgs(QStringLiteral("scan-3"), {QString()}).value(QStringLiteral("systems")).toStringList()
-        != QStringList{QString()})
+    const auto needsSystem = gameDataImportArgs(QStringLiteral("scan-3"), {QString()});
+    if (!needsSystem || needsSystem->value(QStringLiteral("systems")).toStringList() != QStringList{QString()})
         problem += QStringLiteral(" the needs-system group was lost");
     return problem.trimmed();
 }

@@ -3,6 +3,7 @@
 #include "GameDataBackend.h"
 
 #include <QDBusConnection>
+#include <QDBusServiceWatcher>
 
 // Client of org.ruyaos.GameData1 (api/dbus/org.ruyaos.GameData1.xml) on the system bus, or the
 // session bus when RUYA_DBUS=session. Shell and root only: ruya-gamedata refuses every other
@@ -34,4 +35,5 @@ private slots:
 
 private:
     QDBusConnection m_bus;
+    QDBusServiceWatcher m_watcher; // ruya-gamedata stopping or starting (serviceLost, serviceStarted)
 };

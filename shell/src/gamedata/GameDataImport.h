@@ -6,33 +6,37 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// GameData1.Import's `args` as they go on the wire (ADR-048 A16 point 6): `scan` s (a held scan of
+#include <optional>
+
+// GameData1.Import's `args` as the shell sends them (ADR-048 A16 point 6): `scan` s (a held scan of
 // the volume that ended "ok") and `systems` as (the groups to copy: systems.toml ids, "" for the
-// entries that need a system). `systems` needs `scan` (the service refuses it alone,
-// "invalid-argument"), so without a scan nothing is built: no args is "every group". An empty
-// selection leaves `systems` out, a group named twice goes once, "" is kept, and `location`
-// (planned, RUY-1420) is never sent. `systems` is a QStringList, so QtDBus sends `as` (a QML
-// array would be the `av` the service refuses). No QtDBus here, so the conversion is tested on every
-// host (tst_main.cpp, checkGameDataImport).
-inline QVariantMap gameDataImportArgs(const QString &scan, const QStringList &systems)
+// entries that need a system). The shell always imports what a scan previewed and the groups the
+// player chose, so both are required: without a scan, or with no group chosen, there are no args
+// (std::nullopt) and the backends answer "invalid-argument" without sending anything. Sending
+// `{scan}` alone, or no args, would mean "every group" to the service, which the player never chose.
+// A group named twice goes once, "" is kept, and `location` (planned, RUY-1420) is never sent.
+// `systems` is a QStringList, so QtDBus sends `as` (a QML array would be the `av` the service
+// refuses). No QtDBus here, so the conversion is tested on every host (tst_main.cpp,
+// checkGameDataImport).
+inline std::optional<QVariantMap> gameDataImportArgs(const QString &scan, const QStringList &systems)
 {
-    QVariantMap args;
-    if (scan.isEmpty())
-        return args;
-    args.insert(QStringLiteral("scan"), scan);
     QStringList wanted;
     for (const QString &system : systems) {
         if (!wanted.contains(system))
             wanted.append(system);
     }
-    if (!wanted.isEmpty())
-        args.insert(QStringLiteral("systems"), QVariant::fromValue(wanted));
-    return args;
+    if (scan.isEmpty() || wanted.isEmpty())
+        return std::nullopt;
+    return QVariantMap{{QStringLiteral("scan"), scan}, {QStringLiteral("systems"), QVariant::fromValue(wanted)}};
 }
 
-// The arguments of GameData1.Import as QtDBus marshals them: volume s, owner s, args a{sv}.
+// The arguments of GameData1.Import as QtDBus marshals them: volume s, owner s, args a{sv}; empty
+// when gameDataImportArgs refuses (nothing is sent).
 inline QVariantList gameDataImportArguments(const QString &volume, const QString &owner, const QString &scan,
                                             const QStringList &systems)
 {
-    return {volume, owner, gameDataImportArgs(scan, systems)};
+    const auto args = gameDataImportArgs(scan, systems);
+    if (!args)
+        return {};
+    return {volume, owner, *args};
 }

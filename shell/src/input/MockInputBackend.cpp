@@ -1,5 +1,7 @@
 #include "MockInputBackend.h"
 
+#include "ProfileId.h"
+
 #include "InputProfileCalls.h"
 
 #include <QCoreApplication>
@@ -444,8 +446,7 @@ namespace {
 // and a stable device id (profile.rs valid_device).
 bool consoleIdOk(const QString &profile)
 {
-    static const QRegularExpression re(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_-]{1,32}")));
-    return re.match(profile).hasMatch();
+    return validProfileId(profile);
 }
 bool deviceIdOk(const QString &device)
 {

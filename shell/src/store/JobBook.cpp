@@ -50,9 +50,8 @@ void JobBook::forgetAll()
 
 void JobBook::onChanged(const StoreJob &record)
 {
-    const Signal s{record.id, false, record, QString(), ++m_signals};
-    if (m_lists > 0)
-        m_log.append(s);
+    const Signal s{record.id, false, record, QString()};
+    m_list.signalled(s);
     emit recordChanged(record);
     if (record.state == QLatin1String("finished"))
         return; // its JobFinished follows
@@ -68,9 +67,8 @@ void JobBook::onChanged(const StoreJob &record)
 
 void JobBook::onFinished(const QString &job, const QString &status)
 {
-    const Signal s{job, true, StoreJob(), status, ++m_signals};
-    if (m_lists > 0)
-        m_log.append(s);
+    const Signal s{job, true, StoreJob(), status};
+    m_list.signalled(s);
     const QString app = m_apps.take(job);
     if (!app.isEmpty())
         emit jobFinished(app, status);
@@ -80,37 +78,21 @@ void JobBook::onFinished(const QString &job, const QString &status)
 
 quint64 JobBook::listSent()
 {
-    const quint64 request = m_seq.begin();
-    ++m_lists;
-    m_since.insert(request, m_signals);
-    return request;
-}
-
-void JobBook::endList(quint64 request)
-{
-    m_since.remove(request);
-    if (--m_lists == 0)
-        m_log.clear();
+    return m_list.listSent();
 }
 
 void JobBook::listFailed(quint64 request)
 {
-    // A failure is an outcome too: a reply to an older request arriving after it is stale.
-    m_seq.accept(request);
-    endList(request);
+    m_list.listFailed(request);
 }
 
 void JobBook::listAnswered(quint64 request, QList<StoreJob> jobs)
 {
-    const quint64 since = m_since.value(request);
-    if (!m_seq.accept(request)) {
-        endList(request);
+    QList<Signal> newer;
+    if (!m_list.listAnswered(request, &newer))
         return;
-    }
     // The table is a snapshot: bring it up to date with what the signals said since the request.
-    for (const Signal &s : std::as_const(m_log)) {
-        if (s.n <= since)
-            continue;
+    for (const Signal &s : std::as_const(newer)) {
         for (StoreJob &j : jobs) {
             if (j.id != s.job)
                 continue;
@@ -127,7 +109,6 @@ void JobBook::listAnswered(quint64 request, QList<StoreJob> jobs)
             }
         }
     }
-    endList(request);
 
     // Jobs that go on are tracked from now on. A tracked job that has ended without its JobFinished
     // reaching the shell is reported now; one that was never tracked has nothing to correct.
