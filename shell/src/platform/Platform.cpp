@@ -233,9 +233,8 @@ void Platform::onActiveProfileChanged()
     // nothing is stored) but at once taken out of the queue: it must not be shown while its answer
     // is on its way. The one whose answer is already on its way is not asked twice.
     const QList<AccessEntry> access = m_access.queue;
-    const QString active = activeProfile();
     for (const AccessEntry &entry : access) {
-        if (entry.info.profile == active || m_access.handled(entry.info.request))
+        if (mayShowAccess(entry.info) || m_access.handled(entry.info.request))
             continue;
         m_access.queue.removeAt(m_access.indexOf(entry.info.request));
         sendAccessAnswer(entry.info.request, QStringLiteral("cancel"), {});
@@ -373,12 +372,18 @@ void Platform::takeAccessRequest(const AccessRequestInfo &info)
     // Only the active profile's app is asked of the player: the others (a switch freezes the old
     // profile's apps, it does not end them), and a request the card cannot show, are cancelled at
     // once. The app hears cancelled, nothing is stored, and nobody waits for the 600 s.
-    if (info.profile.isEmpty() || info.profile != activeProfile() || !isAccessScope(info)) {
+    if (!mayShowAccess(info) || !isAccessScope(info)) {
         sendAccessAnswer(info.request, QStringLiteral("cancel"), {});
         return;
     }
     m_access.queue.append({m_access.nextSeq(), info});
     emit accessRequestChanged();
+}
+
+bool Platform::mayShowAccess(const AccessRequestInfo &info) const
+{
+    // Only the active profile's app is asked of the player (nobody signed in: nobody is asked).
+    return !info.profile.isEmpty() && info.profile == activeProfile();
 }
 
 void Platform::closeAccess(const QString &request)
@@ -425,8 +430,15 @@ void Platform::accessReplied(const QString &request, const QString &result)
     const QString app = index >= 0 ? m_access.queue.at(index).info.app : QString();
     if (result == QLatin1String("failed")) {
         // The service did not take it and keeps the request open: the player may answer again (or a
-        // later read-back asks again for one the shell cancelled on its own).
+        // later read-back asks again for one the shell cancelled on its own). The reply can come
+        // after a profile switch, which skipped this request because its answer was on its way: it is
+        // judged again, and one that is no longer the active profile's is cancelled, never shown.
         m_access.forget(request);
+        if (index >= 0 && !mayShowAccess(m_access.queue.at(index).info)) {
+            m_access.queue.removeAt(index);
+            emit accessRequestChanged();
+            sendAccessAnswer(request, QStringLiteral("cancel"), {});
+        }
     } else if (index >= 0) {
         // "invalid-argument" is the service no longer knowing the request (or not waiting for the
         // player): dropped quietly like the others.

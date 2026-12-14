@@ -14,7 +14,7 @@ Item {
     SignalSpy { id: deleteSpy; target: GameData; signalName: "deleteFinished" }
     SignalSpy { id: countSpy; target: GameData; signalName: "countFinished" }
     SignalSpy { id: listSpy; target: GameData; signalName: "entriesFinished" }
-    SignalSpy { id: systemsSpy; target: GameData; signalName: "systemsFinished" }
+    SignalSpy { id: systemsSpy; target: GameData; signalName: "systemCountsFinished" }
 
     TestCase {
         id: tc
@@ -217,7 +217,7 @@ Item {
 
         // One call gives every system with its counts: the card's systems line.
         function test_the_systems_come_in_one_call_with_their_counts() {
-            const call = GameData.listSystems()
+            const call = GameData.systemCounts()
             tryCompare(systemsSpy, "count", 1)
             compare(systemsSpy.signalArguments[0][0], call)
             compare(systemsSpy.signalArguments[0][1], "ok")
@@ -238,7 +238,7 @@ Item {
         function test_a_fault_answers_a_list_and_the_systems_too() {
             GameData.mockFault("failed")
             GameData.listEntries({ system: "psx" }, 0, 10)
-            GameData.listSystems()
+            GameData.systemCounts()
             tryCompare(listSpy, "count", 1)
             tryCompare(systemsSpy, "count", 1)
             compare(listSpy.signalArguments[0][1], "failed")

@@ -46,8 +46,8 @@ public:
     // Answered by entriesFinished.
     Q_INVOKABLE quint64 listEntries(const QVariantMap &filter, int offset, int limit);
     // Every system of systems.toml with its entry count and bytes (ManageSystems): the card's systems
-    // line for "all" in one call. Answered by systemsFinished.
-    Q_INVOKABLE quint64 listSystems();
+    // line for "all" in one call. Answered by systemCountsFinished.
+    Q_INVOKABLE quint64 systemCounts();
 
     // Tests only, and only with the mock backend (otherwise no-ops).
     Q_INVOKABLE void mockReset();
@@ -69,7 +69,7 @@ signals:
     // `entries`: gameDataEntry() maps, in the service's order.
     void entriesFinished(quint64 call, const QString &status, const QVariantList &entries);
     // `systems`: { id, name, entries, bytes } each, in systems.toml's order.
-    void systemsFinished(quint64 call, const QString &status, const QVariantList &systems);
+    void systemCountsFinished(quint64 call, const QString &status, const QVariantList &systems);
 
 private:
     std::unique_ptr<GameDataBackend> m_backend;

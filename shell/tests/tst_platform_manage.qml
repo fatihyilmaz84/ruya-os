@@ -255,6 +255,7 @@ Item {
             compare(answer(0).job, "")
             const left = Object.keys(GameData.mockEntries())
             verify(left.indexOf(e1) < 0 && left.indexOf(e3) < 0 && left.indexOf(e2) >= 0, "e1 and e3 are gone")
+            compare(left.length, tc.total - 2, "only e1 and e3 are gone")
             tryVerify(() => noCurrent())
             compare(Platform.manageBusy, false)
             compare(answeredSpy.count, 1)

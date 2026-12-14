@@ -34,12 +34,12 @@ public:
     virtual void listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) = 0;
     // Every system with its entry count and bytes (ManageSystems), in systems.toml's order: one
     // call for what a count per system would take a call each.
-    virtual void listSystems(quint64 call) = 0;
+    virtual void systemCounts(quint64 call) = 0;
 
 signals:
     void deleteFinished(quint64 call, const QString &status, const QStringList &removed);
     void countFinished(quint64 call, const QString &status, quint64 entries, quint64 bytes);
     void entriesFinished(quint64 call, const QString &status, const QList<QVariantMap> &records);
     // `systems`: { id, name, entries, bytes } each.
-    void systemsFinished(quint64 call, const QString &status, const QList<QVariantMap> &systems);
+    void systemCountsFinished(quint64 call, const QString &status, const QList<QVariantMap> &systems);
 };

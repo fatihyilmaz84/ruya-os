@@ -384,6 +384,28 @@ Item {
             tryVerify(() => noCurrent())
         }
 
+        // The "failed" reply of an answer can come after a profile switch (the switch skipped the
+        // request: its answer was on its way). The request is then another profile's: it is taken
+        // out and cancelled, never left current for the new profile's player to answer.
+        function test_a_failed_reply_after_a_switch_cancels_the_request_of_the_profile_that_left() {
+            signIn("p1", "1234")
+            const id = pick("p1", false)
+            waitCurrent(id)
+            Platform.mockAccessFault("failed")
+            Profiles.switchTo("p2", "")
+            Platform.answerAccess("once", [e1])
+            tryCompare(Profiles, "activeProfile", "p2")
+            waitAnswers(2)
+            compare(answer(0).request, id)
+            compare(answer(0).choice, "once")
+            compare(answer(1).request, id)
+            compare(answer(1).choice, "cancel")
+            compare(answer(1).ids.length, 0)
+            verify(noCurrent(), "p1's request is not p2's to answer")
+            Platform.answerAccess("always", [])
+            compare(Platform.mockAccessAnswers().length, 2, "nothing is left to answer")
+        }
+
         // A "failed" the shell got for its own cancel (a request of another profile) is retried by the
         // next read-back, not left open for its 600 s.
         function test_a_failed_cancel_of_a_foreign_request_is_retried_at_the_next_read_back() {

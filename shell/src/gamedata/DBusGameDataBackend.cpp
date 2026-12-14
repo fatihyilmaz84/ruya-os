@@ -78,7 +78,7 @@ void DBusGameDataBackend::listEntries(quint64 call, const QVariantMap &filter, q
     });
 }
 
-void DBusGameDataBackend::listSystems(quint64 call)
+void DBusGameDataBackend::systemCounts(quint64 call)
 {
     const auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ManageSystems"));
     ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
@@ -102,6 +102,6 @@ void DBusGameDataBackend::listSystems(quint64 call)
             }
             arg.endArray();
         }
-        emit systemsFinished(call, status, systems);
+        emit systemCountsFinished(call, status, systems);
     });
 }

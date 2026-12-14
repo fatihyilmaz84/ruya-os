@@ -208,6 +208,8 @@ private:
     void sendAccessAnswer(const QString &request, const QString &choice, const QStringList &ids);
     void accessReplied(const QString &request, const QString &result);
     QString activeProfile() const;
+    // The one profile check of the ROM requests (arrival, read-back, profile switch, a failed answer).
+    bool mayShowAccess(const AccessRequestInfo &info) const;
     GameData *gameData() const;
 
     std::unique_ptr<PlatformBackend> m_backend;

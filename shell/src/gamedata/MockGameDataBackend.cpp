@@ -315,7 +315,7 @@ void MockGameDataBackend::listEntries(quint64 call, const QVariantMap &filter, q
     later([this, call, status, page] { emit entriesFinished(call, status, page); });
 }
 
-void MockGameDataBackend::listSystems(quint64 call)
+void MockGameDataBackend::systemCounts(quint64 call)
 {
     m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("systems")}});
     const QString status = m_fault.isEmpty() ? QStringLiteral("ok") : m_fault;
@@ -336,5 +336,5 @@ void MockGameDataBackend::listSystems(quint64 call)
                             {QStringLiteral("bytes"), bytes}});
         }
     }
-    later([this, call, status, systems] { emit systemsFinished(call, status, systems); });
+    later([this, call, status, systems] { emit systemCountsFinished(call, status, systems); });
 }

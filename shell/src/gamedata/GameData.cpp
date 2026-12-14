@@ -18,12 +18,12 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
             entries.append(gameDataEntry(record));
         emit entriesFinished(call, status, entries);
     });
-    connect(m_backend.get(), &GameDataBackend::systemsFinished, this,
+    connect(m_backend.get(), &GameDataBackend::systemCountsFinished, this,
             [this](quint64 call, const QString &status, const QList<QVariantMap> &systems) {
         QVariantList list;
         for (const QVariantMap &system : systems)
             list.append(system);
-        emit systemsFinished(call, status, list);
+        emit systemCountsFinished(call, status, list);
     });
 }
 
@@ -60,10 +60,10 @@ quint64 GameData::listEntries(const QVariantMap &filter, int offset, int limit)
     return call;
 }
 
-quint64 GameData::listSystems()
+quint64 GameData::systemCounts()
 {
     const quint64 call = ++m_calls;
-    m_backend->listSystems(call);
+    m_backend->systemCounts(call);
     return call;
 }
 
