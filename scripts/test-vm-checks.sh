@@ -7404,9 +7404,25 @@ out="$(fpl "$fpd/.flatpak/400" "$fpd" org.example.One "$fpd/.flatpak/300" 30)"
 [ "$out" = "$fpd/.flatpak/400
 sleeps=1" ] && pass "fp_launch_dir: a record written after the launch answered is waited for" || fail "fp_launch_dir with a late record: '$out'"
 rm -rf "$fpd/.flatpak/400"
-out="$(fpl - "$fpd" org.example.Two "" 2 child)"; out2="$(fpl - "$fpd" org.example.One "" 2 child)"
+# fp_app_pid (RUY-1723): child-pid is bwrap's own process (an empty environment, as on an image); the app is its first
+# child, once its environment is there. 200's child 4243 runs the app; 4244, a later child, is not it.
+fpp="$tmp/fpproc"; mkdir -p "$fpp/4242/task/4242" "$fpp/4243" "$fpp/4244"
+: > "$fpp/4242/environ"; printf '4243 4244 \n' > "$fpp/4242/task/4242/children"
+printf 'FLATPAK_ID=org.example.Two\0DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket\0' > "$fpp/4243/environ"
+printf 'FLATPAK_ID=org.example.Two\0' > "$fpp/4244/environ"
+[ "$(FP_PROC="$fpp" fp fp_app_pid "$fpd/.flatpak/200")" = 4243 ] && pass "fp_app_pid: the first child of bwrap's process, not bwrap's own (child-pid)" || fail "fp_app_pid: '$(FP_PROC="$fpp" fp fp_app_pid "$fpd/.flatpak/200")', want 4243"
+[ -z "$(FP_PROC="$fpp" fp fp_app_pid "$fpd/.flatpak/100")" ] && pass "fp_app_pid: nothing before bwrapinfo.json names bwrap's process" || fail "fp_app_pid answered without a bwrapinfo.json"
+: > "$fpp/4243/environ"
+[ -z "$(FP_PROC="$fpp" fp fp_app_pid "$fpd/.flatpak/200")" ] && pass "fp_app_pid: nothing while the child has not exec'd the app (an empty environment)" || fail "fp_app_pid answered for a child without an environment"
+rm -rf "$fpp/4243" "$fpp/4242/task"
+[ -z "$(FP_PROC="$fpp" fp fp_app_pid "$fpd/.flatpak/200")" ] && pass "fp_app_pid: nothing once the sandbox's processes are gone" || fail "fp_app_pid answered for a gone process"
+mkdir -p "$fpp/4242/task/4242" "$fpp/4243"; printf '4243 \n' > "$fpp/4242/task/4242/children"; printf 'FLATPAK_ID=org.example.Two\0' > "$fpp/4243/environ"
+out="$(FP_PROC="$fpp" fpl - "$fpd" org.example.Two "" 2 app)"; out2="$(FP_PROC="$fpp" fpl - "$fpd" org.example.One "" 2 app)"
 [ "$out" = "$fpd/.flatpak/200
-sleeps=0" ] && [ "$out2" = "sleeps=2" ] && pass "fp_launch_dir child: only a folder whose bwrapinfo.json names the process" || fail "fp_launch_dir child: '$out' / '$out2'"
+sleeps=0" ] && [ "$out2" = "sleeps=2" ] && pass "fp_launch_dir app: only a folder whose sandbox runs the app" || fail "fp_launch_dir app: '$out' / '$out2'"
+: > "$fpp/4243/environ"
+out="$(FP_PROC="$fpp" fpl - "$fpd" org.example.Two "" 2 app)"
+[ "$out" = "sleeps=2" ] && pass "fp_launch_dir app: not while bwrap's child has not exec'd the app" || fail "fp_launch_dir app with a child that has not exec'd: '$out'"
 img=/usr/lib/ruyaos/flatpak
 [ -z "$(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One $img)" ] && pass "fp_ran_from: an app-path below the installation's app/<id>/ is no problem" || fail "fp_ran_from: a good record is a problem: $(fp fp_ran_from "$fpd/.flatpak/100/info" org.example.One $img)"
 out="$(fp fp_ran_from "$fpd/.flatpak/300/info" org.example.One $img)"
@@ -7624,8 +7640,8 @@ def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
 def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
     st["n"] += 1
-    iid, cpid = str(100 + st["n"]), str(5000 + st["n"])
-    i = {"app": app, "iid": iid, "cpid": cpid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
+    iid, cpid, apid = str(100 + st["n"]), str(5000 + st["n"]), str(6000 + st["n"])
+    i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
     d = "%s/%d/.flatpak/%s" % (run, UIDS[profile], iid)
     os.makedirs(d, exist_ok=True)
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
@@ -7634,10 +7650,15 @@ def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/
     open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
     t = 1000000 + st["n"]
     os.utime(d + "/info", (t, t))
-    os.makedirs("%s/%s" % (proc, cpid), exist_ok=True)
+    # As on an image (RUY-1723): child-pid is bwrap's own process in the sandbox, with an empty environment; the app runs as
+    # its first child, with the environment Flatpak gives it.
+    os.makedirs("%s/%s/task/%s" % (proc, cpid, cpid), exist_ok=True)
+    open("%s/%s/environ" % (proc, cpid), "w").write("")
+    open("%s/%s/task/%s/children" % (proc, cpid, cpid), "w").write(apid + " ")
+    os.makedirs("%s/%s" % (proc, apid), exist_ok=True)
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
-    if system_bus or "sandbox_gone" not in bugs:  # sandbox_gone: a sandbox without a system bus whose process ended
-        open("%s/%s/environ" % (proc, cpid), "w").write("\0".join(env) + "\0")
+    if system_bus or "sandbox_gone" not in bugs:  # sandbox_gone: a sandbox without a system bus whose app never ran
+        open("%s/%s/environ" % (proc, apid), "w").write("\0".join(env) + "\0")
     st["inst"][cpid] = i
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
@@ -7691,7 +7712,7 @@ if tool == "probe":
         print("end")
         sys.exit(0)
     m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
-    i = st["inst"].get(m.group(1)) if m else None
+    i = next((x for x in st["inst"].values() if x["apid"] == m.group(1)), None) if m else None
     if role == "spawn":
         if i is None:
             print("spawn error Gone")
@@ -7757,6 +7778,13 @@ if tool == "flatpak":
             print(REMOTE)
             sys.exit(0)
         sys.exit(1)
+    elif verb == "remote-add" and REMOTE in args:
+        st["remote"] = True
+    elif verb == "remote-delete" and REMOTE in args and "remote_kept" not in bugs:
+        st["remote"] = False
+    elif verb == "remotes":
+        if st.get("remote"):
+            print(REMOTE)
     elif verb == "info" and "--show-location" in args:
         print("/var/lib/flatpak/runtime/x/x86_64/stable/c0")
     elif verb == "info":
@@ -7782,7 +7810,7 @@ if tool == "systemctl":
         print("4321")
     elif "stop" in args:
         for i in list(st["inst"].values()):
-            if scope(i) in args or ("ruya-app-*.service" in args and i.get("unit")):
+            if (scope(i) in args and "scope_kept" not in bugs) or ("ruya-app-*.service" in args and i.get("unit")):
                 drop(i)
     elif "list-units" in args:
         for i in st["inst"].values():
@@ -7890,7 +7918,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone run_dead,no_record no_sandbox_key"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone run_dead,no_record no_sandbox_key remote_kept,scope_kept"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -7916,7 +7944,7 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "info: Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" "$mb/good/ruyaos.conf is restored (Priority=10)" \
     "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete not-allowed" \
     "p1 is signed in again" "the standard profile p2 is deleted" \
-    "info: (vi) $mb_app exports no D-Bus name" "ALL CHECKS PASSED"; do
+    "info: (vi) $mb_app exports no D-Bus name" "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED"; do
     expect_contains "platform manage: $want" "$out" "$want"
 done
 expect_lacks "platform manage: no FAIL when all is well" "$out" "FAIL"
@@ -7934,13 +7962,17 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
     "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
     "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
-    "sandbox_gone:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "sandbox_gone:its sandbox's process is gone (no readable environ)" \
-    "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true"; do
+    "sandbox_gone:FAIL: (ii) --sandbox: no instance with its sandbox's process came" \
+    "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true" \
+    "remote_kept:FAIL: left on the VM after the mode: " "remote_kept:remote:ruya-platform-test" "scope_kept:running:app-flatpak-$mb_app-"; do
     g="$(for g in $mb_groups; do case ",$g," in *",${case%%:*},"*) echo "$g" ;; esac; done)"
     out="$(cat "$mb/bug-$g.out" 2>&1)"
     expect_contains "platform manage: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+# A sandbox whose app never ran is a failure, never a refusal (no "has no system bus" for the --sandbox runs).
+g="$(for g in $mb_groups; do case ",$g," in *,sandbox_gone,*) echo "$g" ;; esac; done)"
+expect_lacks "platform manage: sandbox_gone is never counted as a sandbox without a system bus" "$(cat "$mb/bug-$g.out" 2>&1)" "its sandbox has no system bus"
 # The probe's table is the contract's: every served RomsManage member (the XML's, without the planned ones) once, with
 # its signature, and the mode's expectations name the same members in the same order.
 out="$("$realpy" -I - "$here" <<'PYEOF'

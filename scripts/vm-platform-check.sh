@@ -1736,20 +1736,21 @@ mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""
 
 mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
 # mg_instance <uid> <app id> <a folder it must not be>: the newest running instance's folder of the app once it is
-# another than $3 and its sandbox's process is known (up to $mg_wait s); nothing when none came.
-mg_instance() { fp_launch_dir "$run_user/$1" "$2" "$3" "$mg_wait" child; }
+# another than $3 and its sandbox runs the app (fp_app_pid, up to $mg_wait s); nothing when none came.
+mg_instance() { FP_PROC="$proc" fp_launch_dir "$run_user/$1" "$2" "$3" "$mg_wait" app; }
 mg_scope() { echo "app-flatpak-$(fp_info_key "$1/info" Application name)-$(basename "$1").scope"; }
-# mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as its sandbox's DBUS_<bus>_BUS_ADDRESS names
-# it, through /proc/<pid>/root. Nothing and 1 when its process is gone (no child pid, or an environ that cannot be read:
-# the run ended); nothing and 2 when the environ is read and names no such bus (a sandbox without it).
+# mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as the environment of its app's process
+# (fp_app_pid: bwrap's own first process has none, RUY-1723) names it in DBUS_<bus>_BUS_ADDRESS, through
+# /proc/<pid>/root. Nothing and 1 when that process is gone (no such process, or an environ that cannot be read: the run
+# ended); nothing and 2 when the environ is read and names no such bus (a sandbox without it).
 mg_sock() {
-    local cpid env addr
-    cpid="$(fp_child_pid "$1")"
-    [ -n "$cpid" ] || return 1
-    env="$(tr '\0' '\n' < "$proc/$cpid/environ" 2>/dev/null)" && [ -n "$env" ] || return 1
+    local apid env addr
+    apid="$(FP_PROC="$proc" fp_app_pid "$1")"
+    [ -n "$apid" ] || return 1
+    env="$(tr '\0' '\n' < "$proc/$apid/environ" 2>/dev/null)" && [ -n "$env" ] || return 1
     addr="$(echo "$env" | sed -n "s/^DBUS_$2_BUS_ADDRESS=unix:path=\([^,;]*\).*/\1/p" | head -1)"
     [ -n "$addr" ] || return 2
-    echo "$proc/$cpid/root$addr"
+    echo "$proc/$apid/root$addr"
 }
 # mg_ask <user> <instance folder> <probe words...>: the probe's calls on the instance's own connection to the door;
 # "manage connect gone" when its sandbox's process is gone, "manage connect no-system-bus" when it has no system bus.
@@ -2038,6 +2039,7 @@ mg_std_drop() {
     case "$out" in 'suu "ok"'*) ok "the standard profile $mg_std is deleted"; mg_std="" ;; *) bad "DeleteProfile $mg_std: $out" ;; esac
 }
 
+# Every instance ends before anything is uninstalled: Flatpak keeps a runtime a running instance uses.
 mg_clean() {
     local u
     systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service >/dev/null 2>&1
@@ -2046,6 +2048,18 @@ mg_clean() {
     image_ext_clean
     mg_std_drop >/dev/null
     drop_apps
+}
+# mg_left: what the mode left on the VM, one word each: a fixture ref, the /var copy or extension, the remote, or a running
+# instance (scope) of the manager or a test app; nothing when it is clean.
+mg_left() {
+    local id
+    for id in "$rt" "$appa" "$appb"; do flatpak info --system "$id" >/dev/null 2>&1 && echo "$id"; done
+    [ "$(flatpak info --system --show-origin "$image_app" 2>/dev/null)" = "$remote" ] && echo "$image_app(/var)"
+    [ "$(flatpak info --system --show-origin "$shadow_ext" f44 2>/dev/null)" = "$remote" ] && echo "$shadow_ext(/var)"
+    flatpak remotes --system --columns=name 2>/dev/null | grep -qxF "$remote" && echo "remote:$remote"
+    for id in "$appa" "$appb" "$image_app"; do
+        systemctl --user -M "$user@.host" list-units --state=active --plain --no-legend --full "app-flatpak-$id-*.scope" </dev/null 2>/dev/null | awk '{print "running:" $1}'
+    done
 }
 # var_app_clean: the /var copy of the manager's id (only one from the check's own remote).
 var_app_clean() {
@@ -2142,6 +2156,9 @@ manage)
     trap mg_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
     check_manage
     mg_clean; trap - EXIT TERM INT
+    left="$(mg_left | tr '\n' ' ')"
+    [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance of $image_app or the test apps runs" \
+        || bad "left on the VM after the mode: $left"
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 check) ;;
 *) echo "usage: $0 [check|clean|identity|deputy|perms|romlaunch|roms|rom-reader|chip8|sandbox|imageinst|manage]"; exit 2 ;;
