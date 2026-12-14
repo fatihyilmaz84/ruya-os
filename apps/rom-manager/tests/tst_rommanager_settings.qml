@@ -98,6 +98,25 @@ Item {
             compare(child(app, "creditsLabel").text, "Credits")
         }
 
+        // A row that does something says Change; the dimmed delete row and the facts name no A (the resolver, ADR-054): Tabs only.
+        function test_only_a_row_that_acts_says_change() {
+            const app = openSettings()
+            settled(app)
+            verify(child(app, "artworkRow").activeFocus)
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+            keyClick(Qt.Key_Down)
+            verify(child(app, "deleteArtworkRow").activeFocus, "the dimmed delete row is a stop")
+            verify(child(app, "deleteArtworkRow").dimmed)
+            compare(hintTexts(app).join("|"), "Tabs", "a dimmed row names no A")
+            keyClick(Qt.Key_Down)
+            verify(child(app, "storageGames").activeFocus)
+            compare(hintTexts(app).join("|"), "Tabs", "a fact names no A")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            verify(child(app, "artworkRow").activeFocus)
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+        }
+
         // A flips it and asks SetSetting once; "ok" keeps it, the door holds it, and the second note shows while it is off.
         function test_a_flips_the_switch_and_the_door_keeps_it() {
             const app = openSettings()

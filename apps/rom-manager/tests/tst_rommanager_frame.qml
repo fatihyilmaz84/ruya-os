@@ -239,7 +239,7 @@ Item {
             const button = child(app, "stateButton")
             tryVerify(() => button.activeFocus)
             verify(hintTexts(app).indexOf("Back") < 0, "no Back hint at a root")
-            compare(hintTexts(app).join("|"), "Import|Tabs")
+            compare(hintTexts(app).join("|"), "Tabs", "the first run's Import is dimmed with no USB drive: no A (RUY-1734)")
 
             const page = app.page
             for (const key of [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Back, Qt.Key_HomePage]) {
@@ -272,7 +272,7 @@ Item {
             compare(app.stack.length, 3)
             compare(app.page.title, "Gamma Saga")
             tryVerify(() => child(app, "gamePlay").activeFocus, 2000, "the game page opens on Play")
-            compare(hintTexts(app).join("|"), "Select|Back|Tabs")
+            compare(hintTexts(app).join("|"), "Back|Tabs", "Play is dimmed: no A (RUY-1734)")
 
             press(Qt.Key_Escape)
             compare(app.page.title, "PlayStation", "Back returns to the page below")
@@ -594,7 +594,7 @@ Item {
             compare(child(app, "stateButton").text, "USB’den içe aktar")
             compare(child(app, "stateReason").text, "Önce bir USB sürücü takın.")
             compare(child(app, "stateNote").text, "Görseller ve oyun bilgileri, oyunun adına göre çevrimiçi aranır. Bunu Ayarlar’dan kapatabilirsiniz.")
-            compare(hintTexts(app).join("|"), "İçe aktar|Sekmeler")
+            compare(hintTexts(app).join("|"), "Sekmeler", "the dimmed Import names no A; the Tabs word is Turkish")
         }
 
         // ---- the shots ----------------------------------------------------------------------------

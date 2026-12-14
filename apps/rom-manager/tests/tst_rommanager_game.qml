@@ -305,7 +305,7 @@ Item {
             const page = app.page
             const blocked = spyOn(child(page, "gameHeader"), "actionBlocked")
             verify(child(page, "gamePlay").dimmed, "Play is dimmed")
-            compare(hintTexts(app).join("|"), "Select|Back|Tabs")
+            compare(hintTexts(app).join("|"), "Back|Tabs", "a dimmed Play names no A (the resolver, RUY-1734)")
             press(Qt.Key_Return)
             compare(blocked.count, 1, "A on the dimmed Play says it is blocked")
             compare(blocked.signalArguments[0][0], "play")
@@ -324,6 +324,30 @@ Item {
             verify(child(app, "tabBar").activeFocus, "Up from the buttons goes to the tab pill")
             press(Qt.Key_Down)
             tryVerify(() => child(page, "gameFix").activeFocus, 2000, "and Down brings the focus back to the button")
+        }
+
+        // A dimmed header button names no A (ControlState.resolveHints, ADR-054): Play always, Fix match and Delete for a profile
+        // that is no admin; a button that is alive keeps Select. Back and Tabs stay.
+        function test_a_dimmed_button_shows_no_a_in_the_hint_bar() {
+            const app = gameApp(alpha, "Alpha Quest")
+            const names = () => app.hints.filter(h => h.action === "accept").map(h => h.text)
+            verify(child(app, "gamePlay").dimmed)
+            compare(names().length, 0, "Play is dimmed: no A")
+            compare(hintTexts(app).join("|"), "Back|Tabs")
+            press(Qt.Key_Right)
+            verify(child(app, "gameFix").activeFocus)
+            verify(!child(app, "gameFix").dimmed, "an admin's Fix match is alive")
+            compare(names().join(), "Select", "Fix match keeps A")
+            press(Qt.Key_Right)
+            verify(child(app, "gameDelete").activeFocus)
+            compare(names().join(), "Select", "Delete keeps A")
+            app.page.settings.notAdmin = true
+            verify(child(app, "gameDelete").dimmed)
+            compare(names().length, 0, "a non-admin's Delete is dimmed: no A, the focus stays")
+            press(Qt.Key_Left)
+            verify(child(app, "gameFix").activeFocus)
+            compare(names().length, 0, "a non-admin's Fix match: no A")
+            compare(hintTexts(app).join("|"), "Back|Tabs")
         }
 
         // The facts are stops, two by two under the buttons (a row the focus cannot reach is a row the player cannot see): Down from
